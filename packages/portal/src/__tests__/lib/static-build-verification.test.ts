@@ -41,6 +41,53 @@ it('does not follow redirects to another origin', async () => {
   expect(await verifyStaticResponse('https://site.example.invalid', { route: '/', status: 200, sha256: sha256('new') }, { fetchImpl, validate: async () => undefined })).toBe(false);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
+
+it('reports documented Pages retention separately from verified public absence', async () => {
+  const retained = vi.fn(), observe = vi.fn();
+  const fetchImpl = vi.fn(async url => new URL(String(url)).search
+    ? new Response(null, { status: 404 })
+    : new Response('old removed page', { headers: { 'cf-cache-status': 'DYNAMIC', age: '137000', 'cf-ray': 'a619b6442d61ee6c-MXP' } }));
+  const check = { route: '/removed/', status: 404 as const };
+  const options = { fetchImpl, validate: async () => {}, observe, onRetainedRemoval: retained };
+  expect(await verifyStaticResponse('https://site.example.invalid', check, options)).toBe(false);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(retained).not.toHaveBeenCalled();
+  fetchImpl.mockClear(); observe.mockClear();
+  expect(await verifyStaticResponse('https://site.example.invalid', check, { ...options, pagesRetention: true })).toBe(true);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(retained).toHaveBeenCalledWith(expect.objectContaining({ route: '/removed/', actual_status: 200, expected_status: 404, uncached_status: 404,
+    cf_ray: 'a619b6442d61ee6c-MXP', response_headers: expect.objectContaining({ cf_cache_status: 'DYNAMIC', age: 137000 }) }));
+  expect(observe).not.toHaveBeenCalled();
+  expect(JSON.stringify(retained.mock.calls)).not.toContain('old removed page');
+});
+
+it.each([200, 301, 403, 500])('rejects a retained removal when the uncached route returns %s', async status => {
+  const retained = vi.fn();
+  const fetchImpl = vi.fn(async url => new URL(String(url)).search ? new Response(null, { status })
+    : new Response('old', { headers: { age: '10' } }));
+  expect(await verifyStaticResponse('https://site.example.invalid', { route: '/gone/', status: 404 }, {
+    fetchImpl, validate: async () => {}, pagesRetention: true, onRetainedRemoval: retained,
+  })).toBe(false);
+  expect(retained).not.toHaveBeenCalled();
+});
+
+it('keeps current content, unknown caches and redirected removals strict with Pages retention enabled', async () => {
+  const retained = vi.fn(), options = { validate: async () => {}, pagesRetention: true, onRetainedRemoval: retained };
+  const cached = async () => new Response('old', { headers: { age: '10' } });
+  expect(await verifyStaticResponse('https://site.example.invalid', { route: '/', status: 200, sha256: sha256('new') }, { ...options, fetchImpl: cached })).toBe(false);
+  expect(await verifyStaticResponse('https://site.example.invalid', { route: '/gone/', status: 404 }, {
+    ...options, fetchImpl: async () => new Response('unknown'),
+  })).toBe(false);
+  const redirected = vi.fn().mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: '/another/' } }))
+    .mockResolvedValueOnce(new Response('old', { headers: { age: '10' } }));
+  expect(await verifyStaticResponse('https://site.example.invalid', { route: '/gone/', status: 404 }, { ...options, fetchImpl: redirected })).toBe(false);
+  expect(redirected).toHaveBeenCalledTimes(2);
+  expect(retained).not.toHaveBeenCalled();
+  // A caller that cannot record the warning cannot silently accept retained content.
+  expect(await verifyStaticResponse('https://site.example.invalid', { route: '/gone/', status: 404 }, {
+    pagesRetention: true, validate: async () => {}, fetchImpl: cached,
+  })).toBe(false);
+});
 it('accepts a Cloudflare managed robots prefix only when the original file remains byte-identical', async () => {
   const original = 'User-agent: *\nDisallow: /\n';
   const prefix = '# As a condition of accessing this website\n# BEGIN Cloudflare Managed content\nUser-agent: *\nContent-Signal: search=yes,ai-train=no\n# END Cloudflare Managed Content\n\n';

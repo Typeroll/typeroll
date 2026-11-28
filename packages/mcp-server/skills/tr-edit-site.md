@@ -103,6 +103,13 @@ reported cause. After switching an app's version (for example
 live pages keep the version they were published with until the next
 publication.
 
+From Core 0.3.55, a succeeded job can have `pages_cache_retention` and a cache
+warning: the exact static candidate passed, but a removed public URL still
+served cached content while an uncached request returned 404. Report that
+immediate public removal is not confirmed. Do not rebuild, require provider
+support or treat this known Pages retention state as a release blocker. Current
+files, candidate checks, routing errors and unknown mismatches remain strict.
+
 **Site-wide changes are composition, not a series of page edits.** "Change
 every hero", "a CTA on every product page", "our phone number in every
 footer":

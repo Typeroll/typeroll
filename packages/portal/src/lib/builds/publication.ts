@@ -4,7 +4,7 @@ import { type ProviderClient } from '../publishing/providers.mjs';
 import { buildStorage } from './storage';
 import { sha256 } from './contract.mjs';
 import type { DirectReceipt } from './direct-upload.mjs';
-import { staticManifestChecks, staticChecks, verifyStaticResponse, ProbeByteBudgetError, type RetainedImmutable, type StaticCheck, type StaticObservation } from './verification';
+import { staticManifestChecks, staticChecks, verifyStaticResponse, ProbeByteBudgetError, type RetainedImmutable, type RetainedRemoval, type StaticCheck, type StaticObservation } from './verification';
 import { staticControlsHash, changedStaticChecks, selectStaticProbes, publicStaticChecks, needsArtifactRetentionEvidence, PROBE_FILE_BYTES, PROBE_BYTES, PROBE_FILES } from './static-verifier.mjs';
 import { enqueueBuild, completedBuild } from './jobs';
 import { readEngineConfiguration, type BuildProvider } from './state';
@@ -82,10 +82,35 @@ export async function saveStaticChecks(org: string, files: Record<string, Buffer
 }
 
 /** Durable, bounded checks let the normal publication queue wait for public distribution. */
-export async function verifyStaticBatch(org: string, jobPath: string, checksKey: string, origin: string, bounded = false) {
-  const store = getStore(), checkPath = `${jobPath}/build_verifications/${sha256(`${checksKey}\0${origin}\0public-v4`)}`;
-  const state = await store.getDoc<{ cursor: number; complete: boolean; retained?: RetainedImmutable[] }>(checkPath);
-  if (state?.complete) return true;
+export async function verifyStaticBatch(org: string, jobPath: string, checksKey: string, origin: string, bounded = false, allowPagesRetention = false) {
+  const store = getStore();
+  let pagesRetention = false;
+  if (allowPagesRetention) {
+    const job = await store.getDoc<{ git_publication?: { project?: string; deployment_id?: string; candidate_verified_id?: string; static_checks_key?: string;
+      deployment_receipt?: { id: string; url: string; uses_functions: boolean; latest_stage?: { name: string; status: string } } } }>(jobPath);
+    const pub = job?.git_publication, receipt = pub?.deployment_receipt;
+    // Never infer this proof from a marker or from a successful upload. The
+    // exact deployment must already have passed candidate verification, and
+    // the candidate URL itself always keeps the strict absence checks.
+    let publicHost = false;
+    try {
+      const candidate = new URL(receipt?.url ?? ''), target = new URL(origin);
+      publicHost = !!pub?.project && candidate.protocol === 'https:' && candidate.hostname.endsWith(`.${pub.project}.pages.dev`) &&
+        candidate.origin !== target.origin && target.protocol === 'https:';
+    } catch { /* Missing candidate identity keeps strict verification. */ }
+    pagesRetention = publicHost && !!pub?.deployment_id && pub.candidate_verified_id === pub.deployment_id &&
+      !!pub.static_checks_key && receipt?.id === pub.deployment_id && receipt.uses_functions === false &&
+      receipt.latest_stage?.name === 'deploy' && receipt.latest_stage.status === 'success';
+  }
+  const checkPath = `${jobPath}/build_verifications/${sha256(`${checksKey}\0${origin}\0public-v5\0${pagesRetention}`)}`;
+  const state = await store.getDoc<{ cursor: number; complete: boolean; retained?: RetainedImmutable[]; retained_removed?: RetainedRemoval[] }>(checkPath);
+  if (state?.complete) {
+    // Replaying a completed checkpoint must also replay its durable warnings:
+    // the Worker may have stopped between saving progress and updating the job.
+    if (state.retained?.length) await recordRetainedImmutable(jobPath, origin, state.retained);
+    if (state.retained_removed?.length) await recordRetainedRemovals(jobPath, origin, state.retained_removed);
+    return true;
+  }
   const savedChecks = await buildStorage(org, async storage => JSON.parse((await storage.read(checksKey, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[]);
   // Apply the policy at consumption too so in-flight publications with older
   // persisted probe lists can recover through the normal coordinator.
@@ -108,13 +133,15 @@ export async function verifyStaticBatch(org: string, jobPath: string, checksKey:
   const observeBytes = bounded ? (bytes: number) => { downloaded += bytes; if (downloaded > 2 * PROBE_BYTES) throw new ProbeByteBudgetError(); } : undefined;
   let cursor = state?.cursor ?? 0;
   const retained: RetainedImmutable[] = cursor ? [...(state?.retained ?? [])] : [];
+  const removed: RetainedRemoval[] = cursor ? [...(state?.retained_removed ?? [])] : [];
   const limit = Math.min(checks.length, cursor + 1024), deadline = Date.now() + 20000;
   // Image libraries produce thousands of static files. Drain healthy checks
   // within the same time budget instead of paying queue backoff every 64 files.
   do {
     const batch = checks.slice(cursor, Math.min(cursor + 8, limit));
     const observations: StaticObservation[] = [];
-    const results = await Promise.all(batch.map(check => verifyStaticResponse(origin, check, { maxBytes: bounded ? PROBE_FILE_BYTES : undefined, observeBytes, observe: result => { observations.push(result); }, onRetained: item => { retained.push(item); } })));
+    const results = await Promise.all(batch.map(check => verifyStaticResponse(origin, check, { maxBytes: bounded ? PROBE_FILE_BYTES : undefined, observeBytes, observe: result => { observations.push(result); }, onRetained: item => { retained.push(item); },
+      pagesRetention, onRetainedRemoval: item => { removed.push(item); } })));
     if (!results.every(Boolean)) {
       const failure = observations.sort((a, b) => a.route.localeCompare(b.route))[0];
       await store.setDoc(checkPath, { cursor: 0, complete: false, failure: failure ?? null });
@@ -126,14 +153,30 @@ export async function verifyStaticBatch(org: string, jobPath: string, checksKey:
     }
     cursor += batch.length;
     const complete = cursor >= checks.length;
-    await store.setDoc(checkPath, { cursor, complete, ...(retained.length ? { retained: retained.slice(0, 50) } : {}) });
+    await store.setDoc(checkPath, { cursor, complete, ...(retained.length ? { retained: retained.slice(0, 50) } : {}), ...(removed.length ? { retained_removed: removed.slice(0, 50) } : {}) });
     if (complete) {
       if (bounded) console.info(JSON.stringify({ event: 'coordinator_static_probes', files: checks.length, downloaded_bytes: downloaded }));
       if (retained.length) await recordRetainedImmutable(jobPath, origin, retained);
+      if (removed.length) await recordRetainedRemovals(jobPath, origin, removed);
       await store.updateDoc(jobPath, { verification_message: null, static_probe: null }); return true;
     }
   } while (cursor < limit && Date.now() < deadline);
   return false;
+}
+
+/** A successful new publication does not claim immediate removal from Pages' regional caches. */
+async function recordRetainedRemovals(jobPath: string, origin: string, removed: RetainedRemoval[]) {
+  const store = getStore(), job = await store.getDoc<import('@typeroll/shared').DeployJob>(jobPath);
+  const known = new Set((job?.pages_cache_retention ?? []).map(item => `${item.origin}${item.route}`));
+  const checked_at = new Date().toISOString();
+  const added = removed.filter(item => !known.has(`${origin}${item.route}`)).map(item => ({ origin, ...item, checked_at }));
+  if (!added.length) return;
+  const sample = added.slice(0, 3).map(item => item.route).join(', ');
+  console.info(JSON.stringify({ event: 'publication_pages_cache_retention', origin, routes: added.slice(0, 10).map(item => item.route) }));
+  await store.updateDoc(jobPath, {
+    pages_cache_retention: [...(job?.pages_cache_retention ?? []), ...added].slice(0, 50),
+    warnings: [...(job?.warnings ?? []), `Cloudflare still showed old content at removed addresses on ${origin} (${sample}${added.length > 3 ? ', …' : ''}). The files are gone from the new version, but immediate public removal is not confirmed. Old files can stay in Cloudflare's cache for up to one week. Publishing again will not clear that cache.`],
+  });
 }
 
 /** Removed content-addressed files an edge cache still serves: verified, reported, never purged zone-wide. */

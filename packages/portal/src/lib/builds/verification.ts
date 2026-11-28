@@ -30,6 +30,11 @@ export interface StaticObservation {
  * same URL proves the deployment no longer contains the file.
  */
 export interface RetainedImmutable { route: string; cf_ray: string | null; sha256: string; response_headers: Record<string, string | number> }
+/** The exact Pages candidate is absent, but the public URL still has cached bytes. Never a verified public 404. */
+export interface RetainedRemoval {
+  route: string; cf_ray: string | null; expected_status: 404; actual_status: 200; uncached_status: 404;
+  response_headers: Record<string, string | number>;
+}
 /** Hex tokens (16–64) in a content-addressed file name under /_assets/ or /media/. */
 export function contentAddresses(route: string): string[] {
   if (!/^\/(?:_assets|media)\/[^?#]+$/.test(route)) return [];
@@ -103,7 +108,8 @@ function transportFailure(error: unknown): { reason: StaticFailureReason; error_
  * nothing about the deployment, and their bytes are returned to the budget.
  */
 export async function verifyStaticResponse(origin: string, check: StaticCheck,
-  options: { fetchImpl?: typeof fetch; validate?: typeof assertPublicDestination; observe?: (result: StaticObservation) => void; maxBytes?: number; observeBytes?: (bytes: number) => void; retryDelayMs?: number; onRetained?: (retained: RetainedImmutable) => void } = {}): Promise<boolean> {
+  options: { fetchImpl?: typeof fetch; validate?: typeof assertPublicDestination; observe?: (result: StaticObservation) => void; maxBytes?: number; observeBytes?: (bytes: number) => void; retryDelayMs?: number; onRetained?: (retained: RetainedImmutable) => void;
+    pagesRetention?: boolean; onRetainedRemoval?: (retained: RetainedRemoval) => void } = {}): Promise<boolean> {
   let last: StaticObservation | null = null;
   for (let attempt = 1; attempt <= TRANSPORT_ATTEMPTS; attempt++) {
     let counted = 0;
@@ -120,7 +126,8 @@ export async function verifyStaticResponse(origin: string, check: StaticCheck,
 }
 
 async function probeStaticResponse(origin: string, check: StaticCheck,
-  options: { fetchImpl?: typeof fetch; validate?: typeof assertPublicDestination; maxBytes?: number; observeBytes?: (bytes: number) => void; observe?: unknown; onRetained?: (retained: RetainedImmutable) => void }): Promise<true | StaticObservation> {
+  options: { fetchImpl?: typeof fetch; validate?: typeof assertPublicDestination; maxBytes?: number; observeBytes?: (bytes: number) => void; observe?: unknown; onRetained?: (retained: RetainedImmutable) => void;
+    pagesRetention?: boolean; onRetainedRemoval?: (retained: RetainedRemoval) => void }): Promise<true | StaticObservation> {
   let actualStatus: number | null = null, ray: string | null = null;
   let route = '/', finalPath = '/', headers: Record<string, string | number> = {};
   let sample: ReturnType<typeof bodySampler> | undefined;
@@ -163,6 +170,20 @@ async function probeStaticResponse(origin: string, check: StaticCheck,
           const digest = await hashBody(response, Math.min(options.maxBytes ?? RETAINED_MAX_BYTES, RETAINED_MAX_BYTES), options.observeBytes, sample);
           if (digest && addresses.some(address => digest.startsWith(address)) && await variantStatus(url, options) === 404) {
             options.onRetained?.({ route, cf_ray: ray, sha256: digest, response_headers: headers });
+            return true;
+          }
+          return failed('status_mismatch');
+        }
+        // Pages documents per-data-center retention of removed assets for up to
+        // a week. Only the public pass of an already verified static candidate
+        // opts in. Current files, candidate checks, redirects and unknown cache
+        // responses remain strict; retained removals become explicit warnings.
+        const cached = ['HIT', 'REVALIDATED', 'STALE', 'UPDATING'].includes(String(headers.cf_cache_status)) || Number(headers.age) > 0;
+        if (options.pagesRetention && options.onRetainedRemoval && check.status === 404 && response.status === 200 &&
+            cached && redirects.length === 0 && !url.search && !url.hash) {
+          await response.body?.cancel();
+          if (await variantStatus(url, options) === 404) {
+            options.onRetainedRemoval({ route, cf_ray: ray, expected_status: 404, actual_status: 200, uncached_status: 404, response_headers: headers });
             return true;
           }
           return failed('status_mismatch');

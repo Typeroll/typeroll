@@ -42,6 +42,15 @@
   Apps.
 - Keep customer sites static. Dynamic Forms and Extension requests go directly
   to the runtime owner documented by the public architecture.
+- Qualify Cloudflare Pages against its documented cache-retention behavior.
+  Keep exact candidate checks and current public-file byte checks mandatory.
+  After that same static candidate is verified, a removed public URL with
+  measured cache evidence and an uncached 404 is a durable, non-blocking
+  `pages_cache_retention` warning, not a failed build or proof of immediate
+  public removal. Preserve the actual 200/404 observations in UI/API/MCP.
+  Do not start replacement builds, require provider support or waive the whole
+  release gate for this known state. Missing candidate proof, changed current
+  content, unknown responses and routing failures remain blockers.
 - Do not add recurring background jobs that check or monitor customer websites.
   Verify a publication once, as part of the publication: before it replaces the
   live site where possible (for example, a new media host is attached and serves

@@ -982,6 +982,12 @@ it('keeps direct publication waiting for customer verification, then runs only b
   expect(await executeCustomerPublication(args)).toBe('ran');
   expect(mocks.verify.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(mocks.verify.mock.calls.every(call => call[2] === 'bounded-probes' && call[4] === true)).toBe(true);
+  const candidateChecks = mocks.verify.mock.calls.filter(call => new URL(call[3]).hostname.endsWith('.pages.dev'));
+  const publicChecks = mocks.verify.mock.calls.filter(call => call[3] === 'https://www.example.com');
+  expect(candidateChecks.length).toBeGreaterThan(0);
+  expect(candidateChecks.every(call => call[5] !== true)).toBe(true);
+  expect(publicChecks.length).toBeGreaterThan(0);
+  expect(publicChecks.every(call => call[5] === true)).toBe(true);
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', deploy_url: 'https://www.example.com' });
 });
 

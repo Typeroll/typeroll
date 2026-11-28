@@ -97,3 +97,53 @@ it('reports removed content-addressed files an edge cache still serves, once, as
   expect(saved.warnings).toHaveLength(2);
   expect(saved.warnings[1]).toContain('still served from Cloudflare');
 });
+
+const verifiedPages = { project: 'release-check', deployment_id: 'deployment', candidate_verified_id: 'deployment', static_checks_key: 'checks',
+  deployment_receipt: { id: 'deployment', url: 'https://abc.release-check.pages.dev', uses_functions: false, latest_stage: { name: 'deploy', status: 'success' } } };
+
+it('completes a verified Pages publication with durable, non-secret cache-retention warnings', async () => {
+  mocked.checks = [{ route: '/removed/', status: 404 }];
+  mocked.verify.mockImplementation(async (_origin, check, options) => {
+    if (!options.pagesRetention) return false;
+    options.onRetainedRemoval({ route: check.route, actual_status: 200, expected_status: 404, uncached_status: 404,
+      cf_ray: 'a619b6442d61ee6c-MXP', response_headers: { age: 137000, cf_cache_status: 'DYNAMIC' } });
+    return true;
+  });
+  await getStore().updateDoc(job, { git_publication: verifiedPages, warnings: ['earlier'] });
+  expect(await verifyStaticBatch('org', job, 'checks', 'https://site.example.com', true, true)).toBe(true);
+  const saved = await getStore().getDoc<any>(job);
+  expect(saved.pages_cache_retention).toEqual([expect.objectContaining({ origin: 'https://site.example.com', route: '/removed/', actual_status: 200, uncached_status: 404 })]);
+  expect(saved.warnings).toEqual(['earlier', expect.stringContaining('immediate public removal is not confirmed')]);
+  expect(saved.static_probe).toBeNull();
+  // Simulate a Worker stopping after its complete checkpoint but before the
+  // owner-visible warning was committed. Resumption must replay that evidence.
+  await getStore().updateDoc(job, { pages_cache_retention: [], warnings: ['earlier'] });
+  mocked.verify.mockClear();
+  expect(await verifyStaticBatch('org', job, 'checks', 'https://site.example.com', true, true)).toBe(true);
+  expect(mocked.verify).not.toHaveBeenCalled();
+  expect((await getStore().getDoc<any>(job)).warnings).toHaveLength(2);
+  // Re-observation must not duplicate warnings or claim that public 404 was verified.
+  expect(await verifyStaticBatch('org', job, 'rechecked', 'https://site.example.com', true, true)).toBe(true);
+  expect((await getStore().getDoc<any>(job)).warnings).toHaveLength(2);
+});
+
+it('never enables Pages retention on a candidate or without exact static candidate proof', async () => {
+  mocked.checks = [{ route: '/removed/', status: 404 }];
+  mocked.verify.mockImplementation(async (_origin, _check, options) => options.pagesRetention);
+  const invalid = [
+    {},
+    { ...verifiedPages, candidate_verified_id: 'different' },
+    { ...verifiedPages, static_checks_key: undefined },
+    { ...verifiedPages, deployment_receipt: { ...verifiedPages.deployment_receipt, id: 'different' } },
+    { ...verifiedPages, deployment_receipt: { ...verifiedPages.deployment_receipt, uses_functions: true } },
+    { ...verifiedPages, deployment_receipt: { ...verifiedPages.deployment_receipt, latest_stage: { name: 'deploy', status: 'failure' } } },
+    { ...verifiedPages, deployment_receipt: { ...verifiedPages.deployment_receipt, url: 'https://unrelated.example.com' } },
+  ];
+  for (const [i, pub] of invalid.entries()) {
+    await getStore().updateDoc(job, { git_publication: pub });
+    expect(await verifyStaticBatch('org', job, `invalid-${i}`, 'https://site.example.com', true, true)).toBe(false);
+  }
+  await getStore().updateDoc(job, { git_publication: verifiedPages });
+  expect(await verifyStaticBatch('org', job, 'candidate', verifiedPages.deployment_receipt.url, true, true)).toBe(false);
+  expect(await verifyStaticBatch('org', job, 'strict', 'https://site.example.com', true)).toBe(false);
+});
