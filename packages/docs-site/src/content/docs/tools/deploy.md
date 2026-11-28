@@ -582,7 +582,7 @@ returns the existing job; it does not start another verification chain.
 
 ### Recovering stale hosting cache
 
-**Core 0.2.117 / MCP 0.45.88 (pending release):** retry also accepts
+Retry also accepts
 `publication_cache_refresh_required`, `publication_cache_refresh_external` and
 `publication_cache_refresh_failed`. These describe a completed, already-served
 build whose normal public URL still returns old bytes. Inspect `static_probe`
@@ -600,13 +600,21 @@ or a whole Cloudflare zone, and retry no longer accepts `approve_cache_zone_id`
 Cloudflare Pages keeps its own cache, keyed by the public URL, above your zone.
 Zone purges of any scope cannot clear it, so a file removed from a publication
 can keep answering at some Cloudflare locations until its cache lifetime ends.
-Two cases follow:
+Three cases follow:
 
 - **A removed file whose name carries its content hash** (`/_assets/…-<hash>.ext`
   or `/media/<hash>-name.ext`) passes when the served bytes have exactly that
   hash and the same URL with a fresh cache key returns 404, which proves the
   deployment no longer contains it. The job lists such files in
   `retained_immutable` and `warnings`; no page shows changed content.
+- **From Core 0.3.55, a removed public URL with proven Pages cache retention**
+  is reported in `pages_cache_retention` and `warnings` after the exact static
+  candidate has passed verification. Cache evidence and an uncached 404 are
+  required. The job may succeed as **Published with a cache warning**, retaining
+  the actual public 200 and uncached 404. This does not confirm immediate public
+  removal; Pages documents retention for up to one week. Do not rebuild or wait
+  for provider support for this known state. Current public files, candidate
+  checks, unknown responses and redirects remain strict.
 - **Anything else** that stays stale ends with `publication_cache_refresh_failed`.
   `cache_recovery.layer` says where: `upstream_cache` (the deployment is correct
   and a cache above the zone holds the old response), `origin` (the deployment

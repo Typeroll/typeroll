@@ -9,6 +9,8 @@ export interface DeployProgress {
     queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null } | null;
   render_report?: DeployJob['render_report'];
   seo_report?: DeployJob['seo_report'];
+  warnings?: DeployJob['warnings'];
+  pages_cache_retention?: DeployJob['pages_cache_retention'];
   id?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   phase?: string;
@@ -36,7 +38,7 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
         if (data?.active_job?.id) {
           setJob(data.active_job);
           selectJob(data.active_job.id);
-        } else if (data?.latest_job?.status === 'succeeded' && data.latest_job.seo_report) {
+        } else if (data?.latest_job?.status === 'succeeded' && (data.latest_job.seo_report || data.latest_job.warnings?.length)) {
           setJob(data.latest_job);
         } else if (data?.latest_job?.status === 'failed') {
           setJob(data.latest_job);

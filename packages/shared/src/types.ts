@@ -2060,8 +2060,10 @@ export interface DeployJob {
   failure?: { stage: string; code: string; diagnostic?: BuildDiagnostic; provider_log?: BuildFailureLog;
     /** media_missing: referenced files whose copy to organization storage failed (at most 100), and their total. */
     missing_media?: Array<{ media_id: string; filename: string; source_host: string | null; code: string; reason: string }>; missing_media_total?: number };
-  /** Non-blocking preflight findings. The deploy still succeeds, but these
-   *  need editorial attention before launch. */
+  /** The static candidate was verified, but Pages still serves removed public URLs from its regional cache. */
+  pages_cache_retention?: Array<{ origin: string; route: string; cf_ray: string | null; checked_at: string;
+    expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;
+  /** Non-blocking editorial, preflight or hosting-cache findings. */
   warnings?: string[];
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;

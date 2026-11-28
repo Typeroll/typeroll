@@ -152,8 +152,12 @@ official static Pages uploader. The executor receives no hosting token. Existing
 matching Git-connected Pages projects have automatic builds disabled before
 source pushes. Each publication retains its exact Git commit and version branch.
 The immutable deployment and public hosts must pass publication-marker and
-actual-file byte checks; removed routes must return 404. A fresh marker with
-stale content keeps the public link hidden while distribution is pending.
+actual-file byte checks; removed routes must return 404 on the exact candidate.
+From Core 0.3.55, a verified static Pages candidate plus cache evidence and an
+uncached 404 permits a removed public URL's cached 200 as a non-blocking
+`pages_cache_retention` warning. It never claims immediate public removal.
+Current public-file mismatches, missing candidate proof and unknown responses
+remain blocking; a fresh marker alone cannot establish correct content.
 
 Uncertain Cloudflare dispatch responses are reconciled against build history.
 They do not cause an immediate second billable dispatch. No engine is enabled
@@ -161,8 +165,8 @@ solely because permission checks or the first token setup succeeded.
 
 ## Public availability checks
 
-Publishing verifies actual static response bytes and deleted routes before exposing
-the new live URL. Small publications are checked in bounded concurrent batches
+Publishing verifies actual static response bytes and records the outcome for
+deleted routes before exposing the new live URL. Small publications are checked in bounded concurrent batches
 within one observation; larger publications resume persisted progress. A skipped
 Pages Git trigger is not an uploaded deployment when migrating an existing project.
 

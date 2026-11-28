@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.55 (candidate, MCP 0.45.154)
+
+- Qualify Cloudflare Pages against its documented retention of removed public
+  URLs. Require the exact verified static candidate, current public-file bytes,
+  cache evidence and an uncached 404, then report retained public 200 responses
+  as durable `pages_cache_retention` warnings without another build. Keep
+  missing candidate proof, wrong current content and unknown responses blocking.
+- Show completed cache warnings in the Publish menu, page list, deployment
+  history, REST and MCP. Explain that publication does not confirm immediate
+  public removal. Document the same policy for Cloud and self-hosted Pages
+  publishing, without adding website monitors, Functions or zone-wide purges.
+
 ## 0.3.54 (candidate, MCP 0.45.153)
 
 - Preserve reviewed linked-text formatting through durable application queues

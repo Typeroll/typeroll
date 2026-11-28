@@ -739,12 +739,15 @@ is followed by at most three path-prefix refreshes; no implicit zone purge occur
 
 `POST /api/v1/sites/{siteId}/deploy?version=main` with
 `{ "retry_verification_job_id": "job" }` remains verification-only.
-An owning Organization admin can additionally send `approve_cache_zone_id` equal
-to the failed job's recorded zone ID after explicit owner approval. This evicts
-**all cache in the named zone**, including unrelated subdomains, then checks the
-same artifact. It cannot change source, build, upload, DNS or hosting. Site-scoped
-keys and shared-site access cannot authorize this broader operation. Wrong zones,
-changed connections, newer deployments and incomplete build receipts are rejected.
+`approve_cache_zone_id` is retired and rejected; no zone-wide purge is offered.
+From Core 0.3.55, removed public URLs retained by Cloudflare Pages are recorded in
+`job.pages_cache_retention` and `warnings` after exact static candidate
+verification, measured cache evidence and an uncached 404. The job may succeed
+with this warning, without claiming immediate public removal or starting another
+build. Each observation retains the actual public 200 and uncached 404. Current
+files, candidate checks, unknown responses and routing errors remain strict.
+Changed connections, newer deployments and incomplete build receipts still
+prevent verification-only recovery. The UI, REST and MCP expose the same result.
 
 The response distinguishes `verification_only: true` from an approved refresh
 (`verification_only: false, cache_refresh: "zone"`). Poll the same job. A successful

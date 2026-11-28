@@ -1259,14 +1259,14 @@ the same frozen build.
 
 ## Recovering stale public files
 
-**Core 0.2.117 (pending release):** after the candidate artifact and public publication marker
+After the candidate artifact and public publication marker
 are verified, Typeroll detects cached responses that still contain changed or
 removed files. It refreshes the affected URL prefix and checks the ordinary public
 URL again. Attempts are bounded (at most three affected prefixes per publication);
 each refresh allows up to six checks with queue backoff for propagation. No
 additional build, image processing or upload is started.
 
-If the same stale response remains, the deployment stops with a specific cache
+If a current file still has the wrong bytes, the deployment stops with a specific cache
 error and keeps the exact file path and Cloudflare request ID in `static_probe`.
 It does not wait out the full distribution timeout or declare old bytes correct.
 **Core 0.2.157:** Typeroll never purges a whole zone, and there is no zone-wide
@@ -1282,6 +1282,18 @@ A removed file whose name carries its content hash (`/_assets/…-<hash>.ext`,
 `/media/<hash>-name.ext`) passes when Cloudflare still serves exactly those
 bytes and a fresh cache key shows the deployment no longer has it. It is listed
 in the deployment's warnings; no page shows changed content.
+
+**From Core 0.3.55:** after the exact static Pages candidate passes verification,
+a removed public address with measured cache evidence and an uncached 404 is a
+non-blocking **Published with a cache warning** state. The job records it in
+`pages_cache_retention` and `warnings`, including the actual public 200 and
+uncached 404. This is not a verified public 404: the cached content may remain
+accessible. Pages documents retention for up to one week. Current public-file
+bytes and the exact candidate's removal checks remain strict. Unknown cache
+responses, redirects and missing candidate proof still block publication.
+See [Pages cache retention](../../publishing/cloudflare/#removed-files-and-pages-cache-retention).
+Do not start another build or wait for provider support merely to clear this
+documented state. No recurring website monitor is started.
 
 Choose **Retry verification** to check the **same publication** again later. It
 does not edit files, republish later CMS changes or change DNS. If another CDN

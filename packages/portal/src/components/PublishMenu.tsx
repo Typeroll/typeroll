@@ -244,7 +244,7 @@ export default function PublishMenu({
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
     if (job.status === 'running') return job.phase ? `${job.phase}…` : 'Building…';
-    if (job.status === 'succeeded') return 'Deployed ✓';
+    if (job.status === 'succeeded') return job.pages_cache_retention?.length ? 'Deployed · cache warning' : 'Deployed ✓';
     return 'Failed';
   })();
 
@@ -421,6 +421,10 @@ export default function PublishMenu({
             )}
 
             {busy && job?.verification_message && <p role="status" className="pmenu__hint">{job.verification_message}</p>}
+            {!!job?.warnings?.length && <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
+              <summary>{job.pages_cache_retention?.length ? job.status === 'succeeded' ? 'Published with a cache warning' : 'Cache retention observed' : 'Publication warnings'}</summary>
+              {job.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+            </details>}
             {job?.seo_report && <details className="pmenu__hint pmenu__validation">
               <summary>Publication checks: {job.seo_report.error_count} errors · {job.seo_report.warning_count} editorial warnings</summary>
               <p>{job.seo_report.checked_pages} built pages checked. Editorial warnings need review; no content was rewritten.</p>

@@ -610,7 +610,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       const origins = [...new Set([`https://${publication.website_host}`, ...(mediaHost ? [`https://${mediaHost}`] : [])])];
       for (const origin of origins) {
         const markerReady = await probePublication(origin, '/.well-known/typeroll/publication.json', publication.publication_id);
-        if (!markerReady || !await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key!, origin, true)) {
+        if (!markerReady || !await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key!, origin, true, true)) {
           if (markerReady) {
             await recoverPublicationCache(args.orgId, jobPath, publication, origin);
           }
@@ -909,7 +909,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       const currentHost = savedDomains.active?.website_host ?? fallback;
       const currentOrigin = `https://${currentHost}`;
       const markerReady = await probePublication(currentOrigin, '/.well-known/typeroll/publication.json', publication.publication_id);
-      if (!markerReady || (publication.static_checks_key && !await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key ?? publication.static_checks_key, currentOrigin, !!publication.probe_checks_key))) {
+      if (!markerReady || (publication.static_checks_key && !await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key ?? publication.static_checks_key, currentOrigin, !!publication.probe_checks_key, true))) {
         await store.updateDoc(jobPath, { phase: 'verifying replacement at the current address' });
         // The current address serves this artifact; a stale cached file there gets the same path-scoped refresh as a normal publication.
         if (markerReady) await recoverPublicationCache(args.orgId, jobPath, publication, currentOrigin);
@@ -1037,7 +1037,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
     }
     if (publication.static_checks_key) {
       for (const origin of [...new Set([`https://${publication.website_host}`, ...(mediaPreparation ? [`https://${mediaPreparation.hostname}`] : [])])]) {
-        if (!await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key ?? publication.static_checks_key, origin, !!publication.probe_checks_key)) {
+        if (!await verifyStaticBatch(args.orgId, jobPath, publication.probe_checks_key ?? publication.static_checks_key, origin, !!publication.probe_checks_key, true)) {
           await store.updateDoc(jobPath, { phase: 'waiting for updated static files' });
           await recoverPublicationCache(args.orgId, jobPath, publication, origin, origin === `https://${publication.website_host}` ? dns : mediaDns);
           return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');

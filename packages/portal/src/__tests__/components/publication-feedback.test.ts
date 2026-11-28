@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import DeploymentNotice from '../../components/DeploymentNotice';
 import PublishingDomains from '../../components/PublishingDomains';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from '../../components/PublishMenu';
+import DeployHistory from '../../components/DeployHistory';
 let root: Root;
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 async function mount(component: ReturnType<typeof createElement>) {
@@ -44,6 +45,36 @@ it('retains the latest failed publication message after a fresh page load', asyn
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ active_job: null, latest_job: { id: 'failed', status: 'failed', error } })));
   const container = await mount(createElement(DeploymentNotice, { siteId: 'synthetic' }));
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(error);
+});
+
+const retainedJob = { id: 'retained', status: 'succeeded', environment: 'production', started_at: '2026-11-28T13:00:00Z',
+  pages_cache_retention: [{ route: '/retired/', actual_status: 200, uncached_status: 404 }],
+  warnings: ['The new deployment was verified. Removed /retired/ still served cached content; immediate removal is not confirmed.'] };
+
+it('restores a completed publication cache warning on the page list without a false distributing notice', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ active_job: null, latest_job: retainedJob })));
+  const container = await mount(createElement(DeploymentNotice, { siteId: 'synthetic' }));
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Published with a cache warning');
+  expect(container.textContent).toContain('immediate removal is not confirmed');
+  expect(container.textContent).not.toContain('Distributing');
+});
+
+it('keeps the completed cache warning open in the Publish menu after navigation', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/deploy')
+    ? { latest_job: retainedJob } : url.endsWith('changes-since-deploy') ? { total: 0, changes: [] } : { ready: true, required: [] })));
+  const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
+  await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
+  const warning = [...container.querySelectorAll('details')].find(item => item.textContent?.includes('Published with a cache warning'));
+  expect(warning?.open).toBe(true);
+  expect(warning?.textContent).toContain('immediate removal is not confirmed');
+  expect(container.textContent).toContain('Deployed · cache warning');
+});
+
+it('labels a completed publication with retained URLs as a warning in deployment history', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ jobs: [retainedJob] })));
+  const container = await mount(createElement(DeployHistory, { siteId: 'synthetic' }));
+  expect(container.querySelector('.dh__status')?.textContent).toBe('Published · cache warning');
+  expect(container.textContent).toContain('immediate removal is not confirmed');
 });
 
 it('labels removed content and does not present a net comparison as partial execution', async () => {

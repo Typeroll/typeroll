@@ -125,3 +125,25 @@ addresses. Non-main versions and default-domain demos use `noindex`.
 The Publish menu shows queued, building and distribution progress. It exposes
 the public link after the actual deployment is verified at that address.
 [Deploy tools](../../tools/deploy/) provide the same workflow to AI agents.
+
+### Removed files and Pages cache retention
+
+From Core 0.3.55, a publication can finish as **Published with a cache warning**.
+The exact new static deployment has passed verification, but a removed public
+address still returns cached content while an uncached request returns 404.
+Cloudflare documents that assets can remain in a data center's cache for up to
+one week after a deployment. See [Pages asset retention](https://developers.cloudflare.com/pages/configuration/serving-pages/#asset-retention).
+
+Typeroll records the affected addresses and actual 200/404 observations in
+`job.pages_cache_retention`, with a warning in the Publish menu, page list and
+deployment history. This state does not block the publication or require another
+build. It does not confirm that the old public address has already stopped
+serving content. Immediate removal of sensitive content cannot be guaranteed by
+deleting it from a static deployment.
+
+Current public files must still match the new bytes. The exact candidate must
+still pass all its checks, including removal checks. Missing proof, unexpected
+redirects, unknown cache responses or incorrect current content still block
+publication. The same rules apply with either build provider and to Cloud or
+self-hosted Typeroll CMS using this Pages publishing path. Older Core releases
+can fail publication on this cache-retention state instead of warning.
