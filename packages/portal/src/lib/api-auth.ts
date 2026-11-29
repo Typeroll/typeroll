@@ -172,6 +172,7 @@ const EXTENSION_ROUTE_RULES: ExtensionRouteRule[] = [
   { path: /^\/delivery\/queues(?:\/[a-f0-9]{64})?$/, scope: (_w, m) => (['GET', 'POST'].includes(m) ? 'email:send' : null) },
   { path: /^\/delivery\/email\/[a-f0-9]{64}$/, scope: (_w, m) => (m === 'GET' ? 'email:send' : null) },
   { path: /^\/extensions\/self$/, scope: (w) => (w ? null : 'extension:config:read') },
+  { path: /^\/extensions\/(?:invoke|peers)$/, scope: (_w, m) => ['GET', 'POST'].includes(m) ? 'extensions:invoke' : null },
   { path: /^\/apps\/documentation$/, scope: (w) => (w ? null : 'content:read') },
   { path: /^\/(?:deploy|deploys(?:\/[^/]+)?)$/, scope: () => 'deploy:request' },
   { path: new RegExp(`^/forms/${ID}/intake-responses$`), scope: (w) => (w ? 'email:send' : 'forms:intake:read') },

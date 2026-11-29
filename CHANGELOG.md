@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.3.56
+## 0.3.56 (candidate, MCP 0.45.155)
+
+- Add scoped same-Site app invocation (Extension runtime 0.49.0): declared
+  operations, admin-approved caller permission and body-bound Core assertions.
+  Receivers retain participant, purpose and idempotency policy.
 
 - Reduce preview datastore round trips by sharing reads within each authenticated
   request and loading referenced image metadata in bounded owner batches. New

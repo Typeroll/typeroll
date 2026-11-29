@@ -29,7 +29,7 @@ export class ContractCallError extends Error {
 export async function callContractApp(
   installation: ExtensionInstallation,
   release: ExtensionVersion,
-  purpose: 'component_variants' | 'default_markup' | 'email_queue',
+  purpose: 'component_variants' | 'default_markup' | 'email_queue' | 'app_invocation',
   path: string,
   body: Record<string, unknown>,
   limits = { requestBytes: 262144, responseBytes: 262144 },

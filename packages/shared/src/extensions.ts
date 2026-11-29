@@ -11,7 +11,7 @@ export {
 } from './network-address.js';
 
 export const EXTENSION_MANIFEST_SCHEMA_VERSION = 3 as const;
-export const EXTENSION_RUNTIME_VERSION = '0.48.0';
+export const EXTENSION_RUNTIME_VERSION = '0.49.0';
 export const EXTENSION_HOST_PROTOCOL_VERSION = 3 as const;
 /**
  * Block data field in which the page author binds an Extension block instance
@@ -77,6 +77,7 @@ export type ExtensionScope =
   | 'media:write'
   | 'deploy:request'
   | 'extension:config:read'
+  | 'extensions:invoke'
   | 'page_handoff:read'
   | 'site_fields:read'
   | 'site_fields:write'
@@ -110,6 +111,7 @@ export const EXTENSION_SCOPE_REGISTRY: Readonly<Record<ExtensionScope, Extension
   'media:write': { scope: 'media:write', minimum_permission: 'write', sensitive: true, description: 'Upload and change media.' },
   'deploy:request': { scope: 'deploy:request', minimum_permission: 'admin', sensitive: true, description: 'Request a site deployment.' },
   'extension:config:read': { scope: 'extension:config:read', minimum_permission: 'admin', sensitive: true, description: 'Read this installation configuration.' },
+  'extensions:invoke': { scope: 'extensions:invoke', minimum_permission: 'admin', sensitive: true, description: 'Discover and invoke explicitly declared operations of enabled apps on this same Site. Each receiver controls its configured caller and purpose.' },
   'site_fields:read': { scope: 'site_fields:read', minimum_permission: 'read', sensitive: false, description: 'Read the site fields: settings page definitions and their values.' },
   'site_fields:write': { scope: 'site_fields:write', minimum_permission: 'admin', sensitive: true, description: 'Define settings pages and change any site field value, including administrator-only ones.' },
   'snippets:read': { scope: 'snippets:read', minimum_permission: 'read', sensitive: false, description: 'Read the site\'s live snippets.' },
@@ -332,6 +334,8 @@ export interface ExtensionManifest {
   frontend?: { components: ExtensionFrontendComponent[] };
   admin?: { pages: ExtensionAdminPage[] };
   api?: ExtensionApi;
+  /** Server-to-server operations, never an admin delegation or browser token. */
+  invocations?: { path: string; operations: Array<{ id: string; label: string }> };
   /**
    * Opt-in: this app computes published data during a build, from the frozen
    * accepted content of the version being published.
@@ -795,7 +799,7 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
   rejectUnknown(manifest, [
     'schema_version', 'id', 'name', 'version', 'runtime_compatibility', 'distribution',
     'developer', 'permissions', 'auth', 'config_schema', 'frontend', 'admin',
-    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract',
+    'api', 'events', 'data_handling', 'documentation', 'activation_policy', 'build_derivation', 'forms', 'contract', 'invocations',
   ], 'manifest', errors);
   // App contracts: who may publish one is a host decision (trusted developers), checked by the registry.
   const contract = manifest.contract !== undefined;
@@ -806,6 +810,23 @@ export function validateExtensionManifest(input: unknown): ExtensionManifestVali
   }
   if (manifest.activation_policy !== undefined && !['automatic', 'explicit'].includes(String(manifest.activation_policy))) {
     errors.push('activation_policy must be automatic or explicit');
+  }
+  if (manifest.invocations !== undefined) {
+    const invocations = asRecord(manifest.invocations, 'invocations', errors);
+    rejectUnknown(invocations, ['path', 'operations'], 'invocations', errors);
+    if (typeof invocations.path !== 'string' || !/^\/[a-zA-Z0-9_/-]+$/.test(invocations.path) || invocations.path.includes('//')) errors.push('invocations.path must be an unencoded relative API path');
+    if (!isRecord(manifest.api) || !manifest.api.base_url) errors.push('invocations requires api.base_url');
+    const operations = invocations.operations;
+    if (!Array.isArray(operations) || !operations.length || operations.length > 20) errors.push('invocations.operations must declare 1–20 operations');
+    else {
+      const ids = new Set<string>();
+      for (const raw of operations) {
+        const operation = asRecord(raw, 'invocation operation', errors);
+        rejectUnknown(operation, ['id', 'label'], 'invocation operation', errors);
+        if (typeof operation.id !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(operation.id) || ids.has(operation.id)) errors.push('Invocation operation ids must be valid and unique');
+        ids.add(String(operation.id)); requireString(operation.label, 'invocation operation label', errors);
+      }
+    }
   }
   if (manifest.forms !== undefined) {
     const forms = asRecord(manifest.forms, 'forms', errors);
