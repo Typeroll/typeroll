@@ -8,6 +8,9 @@
 - Reuse the already resolved Extension runtime when deriving preview data.
 - Report known full-build invalidations before slow storage checks, keeping
   unchecked cache availability distinct from missing or unavailable storage.
+- Freeze publication dependencies offline from the reviewed repository lock.
+  Unrelated Core builds no longer resolve newer transitive packages and
+  invalidate all rendered HTML merely because the registry changed.
 
 ## 0.3.55 (candidate, MCP 0.45.154)
 

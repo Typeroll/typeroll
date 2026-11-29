@@ -1034,6 +1034,11 @@ without waiting for the old cache object to answer. In that case
 `cache: "not_checked"` means object availability was not checked because the
 build already needs to render every route. It does not mean the cache is missing.
 
+Core 0.3.56 also freezes build dependencies from its reviewed dependency lock,
+without resolving newer transitive packages when creating each Core release.
+Dependency updates still invalidate rendering when their frozen versions change.
+The first publication with the new lock can require a baseline refresh.
+
 From Core 0.3.53, removing media can reuse preparation when every remaining
 immutable completion receipt is proven by the previous verified publication.
 Changed bytes, destinations, aliases or recipes still need preparation. This
