@@ -1029,6 +1029,11 @@ baseline is available; the build still checks every route's actual dependencies.
 unavailable storage checks. `reuse_verified` stays false before the build.
 Forecasts do not promise a route count, elapsed time or monetary savings.
 
+From Core 0.3.56, a known renderer or shared-input change is reported immediately,
+without waiting for the old cache object to answer. In that case
+`cache: "not_checked"` means object availability was not checked because the
+build already needs to render every route. It does not mean the cache is missing.
+
 From Core 0.3.53, removing media can reuse preparation when every remaining
 immutable completion receipt is proven by the previous verified publication.
 Changed bytes, destinations, aliases or recipes still need preparation. This

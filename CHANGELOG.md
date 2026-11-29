@@ -6,6 +6,8 @@
   request and loading referenced image metadata in bounded owner batches. New
   requests still validate current content, and publication snapshots remain isolated.
 - Reuse the already resolved Extension runtime when deriving preview data.
+- Report known full-build invalidations before slow storage checks, keeping
+  unchecked cache availability distinct from missing or unavailable storage.
 
 ## 0.3.55 (candidate, MCP 0.45.154)
 

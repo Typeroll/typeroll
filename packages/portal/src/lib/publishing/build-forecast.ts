@@ -8,7 +8,7 @@ import type { PublicationImpact } from './impact';
 export interface BuildForecast {
   mode: 'full' | 'automatic' | 'unknown';
   reasons: string[];
-  cache: 'available' | 'missing' | 'expired' | 'unavailable' | 'too_large';
+  cache: 'available' | 'missing' | 'expired' | 'unavailable' | 'too_large' | 'not_checked';
   stored_bytes?: number;
   /** Validates availability/renderer identity, never the per-route dependency graph. */
   reuse_verified: false;
@@ -26,6 +26,12 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
     if (!Number.isSafeInteger(pointer.created_at) || pointer.created_at <= 0 || !/^[a-f0-9]{64}$/.test(pointer.key) || !/^[a-f0-9-]{36}$/.test(pointer.lease) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
       return result('unknown', 'unavailable', ['cache_pointer_invalid']);
     if (Date.now() - pointer.created_at >= 7 * 24 * 60 * 60_000) return result('full', 'expired', ['cache_expired']);
+    // These invalidations already prove a full build, regardless of whether
+    // the old object still exists. Do not hide them behind a slow provider HEAD.
+    if (impact.changes.some(change => GLOBAL_KINDS.has(change.kind) || change.kind === 'configuration' && GLOBAL_CONFIGURATION.has(change.id)))
+      return result('full', 'not_checked', ['global_inputs_changed']);
+    if (pointer.diagnostics?.inputs?.renderer && pointer.diagnostics.inputs.renderer !== await currentPublicationRendererDigest())
+      return result('full', 'not_checked', ['renderer_changed']);
     const head = await buildStorage(orgId, async storage => {
       if (storage.account !== pointer.account) return null;
       return storage.head(`builds/${orgId}/tasks/${pointer.key}/${pointer.lease}/render-cache.json`);
@@ -35,10 +41,7 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
     if (head.bytes > MAX_RENDER_CACHE_BYTES) return result('full', 'too_large', ['cache_too_large'], head.bytes);
     if (!pointer.diagnostics?.inputs?.renderer) return result('unknown', 'available', ['cache_metadata_unavailable'], head.bytes);
     if (pointer.diagnostics.retained_routes === 0) return result('full', 'available', ['cache_empty'], head.bytes);
-    if (pointer.diagnostics.inputs.renderer !== await currentPublicationRendererDigest()) return result('full', 'available', ['renderer_changed'], head.bytes);
     if (!impact.changes_known || impact.total > impact.changes.length) return result('unknown', 'available', ['source_changes_not_fully_compared'], head.bytes);
-    if (impact.changes.some(change => GLOBAL_KINDS.has(change.kind) || change.kind === 'configuration' && GLOBAL_CONFIGURATION.has(change.id)))
-      return result('full', 'available', ['global_inputs_changed'], head.bytes);
     return result('automatic', 'available', ['route_dependencies_checked_during_build'], head.bytes);
   } catch (error) {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;

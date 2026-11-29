@@ -28,6 +28,7 @@ it('distinguishes expiry, account changes, renderer changes and missing objects'
   expect(await read()).toMatchObject({ reasons: ['cache_account_changed'] });
   await getStore().setDoc(path, pointer()); mocks.renderer.mockResolvedValue('f'.repeat(64));
   expect(await read()).toMatchObject({ mode: 'full', reasons: ['renderer_changed'] });
+  mocks.renderer.mockResolvedValue('c'.repeat(64));
   mocks.head.mockRejectedValue({ $metadata: { httpStatusCode: 404 } });
   expect(await read()).toMatchObject({ cache: 'missing', reasons: ['cache_object_missing'] });
 });
@@ -51,12 +52,27 @@ it('predicts shared-input invalidation without counting a Core provenance change
 it('bounds optional forecast waiting when storage does not answer', async () => {
   await getStore().setDoc(renderCachePath(scope), pointer());
   vi.useFakeTimers();
-  mocks.head.mockImplementation(() => new Promise(() => {}));
+  let started!: () => void;
+  const reading = new Promise<void>(resolve => { started = resolve; });
+  mocks.head.mockImplementation(() => { started(); return new Promise(() => {}); });
   try {
     const pending = read();
+    await reading;
     await vi.advanceTimersByTimeAsync(4000);
     expect(await pending).toMatchObject({ mode: 'unknown', reasons: ['cache_check_timeout'], reuse_verified: false });
   } finally { vi.useRealTimers(); }
+});
+
+it('reports known invalidation without waiting for storage or claiming that its object exists', async () => {
+  await getStore().setDoc(renderCachePath(scope), pointer());
+  mocks.head.mockImplementation(() => new Promise(() => {}));
+  mocks.renderer.mockResolvedValue('f'.repeat(64));
+  expect(await read()).toEqual({ mode: 'full', cache: 'not_checked', reasons: ['renderer_changed'], reuse_verified: false });
+  const changed = impact();
+  changed.changes.push({ kind: 'partial', id: 'header', title: 'Header', action: 'changed', fields: ['blocks'], date_updated: '', will_deploy: true });
+  changed.total = 1;
+  expect(await read(changed)).toEqual({ mode: 'full', cache: 'not_checked', reasons: ['global_inputs_changed'], reuse_verified: false });
+  expect(mocks.head).not.toHaveBeenCalled();
 });
 
 it.each([
