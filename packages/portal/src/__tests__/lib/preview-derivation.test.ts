@@ -87,6 +87,8 @@ describe('previewDerivation', () => {
     const { vstore } = await import('../../lib/version-store');
     const { getStore } = await import('../../lib/datastore');
     const { previewDerivation } = await import('../../lib/publishing/preview-derivation');
+    const extensionRuntime = await import('../../lib/extensions/runtime-snapshot');
+    const runtimeReads = vi.spyOn(extensionRuntime, 'buildExtensionRuntimeSnapshot');
     // More than 8 MiB as an in-memory projection: sites without deriving apps
     // must retain just their revision, not miss the cache on every large page.
     for (let i = 0; i < 6; i++) await getStore().setDoc(paths.page(ORG, SITE, `large${i}`), {
@@ -95,6 +97,7 @@ describe('previewDerivation', () => {
     });
     const pages = vi.spyOn(vstore, 'pages');
     const first = await previewDerivation(ORG, SITE, MAIN_VERSION_ID);
+    expect(runtimeReads).toHaveBeenCalledTimes(1);
     expect(first.content_revision).toMatch(/^[a-f0-9]{32}$/);
     const again = await previewDerivation(ORG, SITE, MAIN_VERSION_ID);
     expect(again.content_revision).toBe(first.content_revision);

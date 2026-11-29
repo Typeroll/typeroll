@@ -133,7 +133,7 @@ export async function previewDerivation(
   if (!providers.length && !wantRevision) return none();
   let runtime: Awaited<ReturnType<typeof publicationRuntime>>;
   try {
-    runtime = await publicationRuntime(orgId, siteId, versionId);
+    runtime = await publicationRuntime(orgId, siteId, versionId, extensions);
   } catch (error) {
     // A publication would refuse this runtime too (for example a form endpoint
     // that is not public HTTPS). Without deriving apps the preview is unaffected.

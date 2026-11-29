@@ -1,5 +1,6 @@
 import { isolatedPreviewOrigin, isPreviewHost, matchesPreviewOrigin, realOriginPreviewHeaders, previewOriginConfig } from '../../../lib/preview-origin';
 import { authorizeRequestTiming, measureRequestStep } from '../../../lib/runtime/request-timing';
+import { withPreviewReadCache } from '../../../lib/datastore';
 // GET /preview/{siteId}/{...slug}?t=<signed-token>
 //
 // Token-auth navigable preview for external agents. The token is minted by
@@ -65,6 +66,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     );
   }
 
+  return withPreviewReadCache(async () => {
   const raw = (params.slug ?? '') as string;
   const slugParts = raw.split('/').filter(Boolean);
 
@@ -161,6 +163,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (realOrigin) for (const [name, value] of Object.entries(realOriginPreviewHeaders())) response.headers.set(name, value);
   for (const [name, value] of Object.entries(previewStateHeaders(notices))) response.headers.set(name, value);
   return response;
+  });
 };
 
 function escapeHtml(s: string): string {

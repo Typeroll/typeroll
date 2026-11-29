@@ -111,3 +111,32 @@ it('overlaps media reads with bounded fan-out and preserves site scope and respo
     expect(result).toContain('/preview/other/media/image0?token=x');
   } finally { release(); spy.mockRestore(); }
 });
+
+it('reads a large preview image set in bounded owner RPC batches and sees metadata edits on the next request', async () => {
+  const { SqlDocumentEngine } = await import('../../lib/store/sql-engine');
+  const { nodeSqliteDriver } = await import('../../lib/store/node-sqlite');
+  const { SqlStore, localTransport } = await import('../../lib/store/sql-store');
+  const { setRuntimeStore } = await import('../../lib/datastore');
+  const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
+  const engine = new SqlDocumentEngine(nodeSqliteDriver());
+  const transport = localTransport(engine);
+  const batches: number[] = [];
+  const store = new SqlStore({ ...transport, get: async () => { throw Error('Unexpected single image read'); },
+    getMany: async paths => { batches.push(paths.length); return transport.getMany(paths); } }, () => 'id');
+  for (let i = 0; i < 130; i++) engine.commit([], [{ op: 'set', path: `organizations/org/sites/mysite/media/image${i}`, data: {
+    mime_type: 'image/png', width: 1600, height: 900, sha256: 'a'.repeat(64),
+    storage: { provider: 'organization_r2', state: 'ready' },
+    preparation: { state: 'ready', recipe: 'v2', source_sha256: 'a'.repeat(64) },
+  } }]);
+  setRuntimeStore(() => store);
+  try {
+    const html = Array.from({ length: 130 }, (_, i) => `<img src="${signed(`image${i}`)}">`).join('');
+    const result = await withPreviewResponsiveImages(html, 'org', 'mysite', TOKEN);
+    expect(batches).toEqual([64, 64, 2]);
+    expect(result).toContain('variant=w1024.avif 1024w');
+    engine.commit([], [{ op: 'set', path: 'organizations/org/sites/mysite/media/image0', data: { mime_type: 'image/png', width: 400, height: 300 } }]);
+    const updated = await withPreviewResponsiveImages(`<img src="${signed('image0')}">`, 'org', 'mysite', TOKEN);
+    expect(updated).toContain('width="400"');
+    expect(updated).not.toContain('variant=');
+  } finally { setRuntimeStore(null); }
+});

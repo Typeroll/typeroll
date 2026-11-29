@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.56
+
+- Reduce preview datastore round trips by sharing reads within each authenticated
+  request and loading referenced image metadata in bounded owner batches. New
+  requests still validate current content, and publication snapshots remain isolated.
+- Reuse the already resolved Extension runtime when deriving preview data.
+
 ## 0.3.55 (candidate, MCP 0.45.154)
 
 - Qualify Cloudflare Pages against its documented retention of removed public

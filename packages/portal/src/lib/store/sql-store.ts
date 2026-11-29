@@ -151,6 +151,15 @@ export class SqlStore implements ReadWriteStore {
     return asValue(await this.transport.get(path)) as (T & { id: string }) | null;
   }
 
+  async getDocs<T = unknown>(paths: string[]): Promise<Array<(T & { id: string }) | null>> {
+    const values: Array<(T & { id: string }) | null> = [];
+    for (let offset = 0; offset < paths.length; offset += 64) {
+      const docs = await this.transport.getMany(paths.slice(offset, offset + 64));
+      values.push(...docs.map(asValue) as Array<(T & { id: string }) | null>);
+    }
+    return values;
+  }
+
   async setDoc(path: string, data: Record<string, any>): Promise<void> {
     await this.optimistic([path], ([before]) => {
       const after = clean(data);

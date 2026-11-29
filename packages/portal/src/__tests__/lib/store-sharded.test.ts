@@ -22,6 +22,33 @@ it('routes site, organization and global paths to their objects', () => {
   expect(shardFor('api_key_lookup/k')).toEqual({ kind: 'global' });
 });
 
+it('batches document reads by owner while preserving input order, missing values and fresh data', async () => {
+  const batches: Array<{ shard: string; paths: string[] }> = [];
+  const { store } = make((shard, transport) => ({ ...transport, getMany: async paths => {
+    batches.push({ shard, paths });
+    return transport.getMany(paths);
+  } }));
+  const media = 'organizations/a/sites/photos/media';
+  for (let i = 0; i < 130; i++) await store.setDoc(`${media}/image${i}`, { label: `Image ${i}` });
+  await store.setDoc('organizations/b/sites/photos/media/image0', { label: 'Other site' });
+  await store.setDoc('organizations/a/members/editor', { role: 'editor' });
+  batches.length = 0;
+  const requested = [`${media}/image129`, 'organizations/b/sites/photos/media/image0', `${media}/missing`,
+    ...Array.from({ length: 130 }, (_, i) => `${media}/image${i}`), 'organizations/a/members/editor'];
+  const docs = await store.getDocs<{ label?: string; role?: string }>(requested);
+  expect(docs[0]).toEqual({ id: 'image129', label: 'Image 129' });
+  expect(docs[1]).toEqual({ id: 'image0', label: 'Other site' });
+  expect(docs[2]).toBeNull();
+  expect(docs[3]).toEqual({ id: 'image0', label: 'Image 0' });
+  expect(docs.at(-1)).toEqual({ id: 'editor', role: 'editor' });
+  expect(batches.map(batch => batch.paths.length).sort((a, b) => a - b)).toEqual([1, 1, 4, 64, 64]);
+  expect(batches.every(batch => new Set(batch.paths.map(path => JSON.stringify(shardFor(path)))).size === 1)).toBe(true);
+  await store.updateDoc(`${media}/image129`, { label: 'Updated' });
+  await store.deleteDoc(`${media}/image0`);
+  expect(await store.getDocs([`${media}/image129`, `${media}/image0`])).toEqual([{ id: 'image129', label: 'Updated' }, null]);
+  expect(await store.getDocs([])).toEqual([]);
+});
+
 it('keeps site data in a uid-named object and lists sites from the organization', async () => {
   const { store, engines } = make();
   await store.setDoc('organizations/o/sites/s', { name: 'Site' });
