@@ -17,6 +17,12 @@ failure keeps the current live site unchanged. Publishing readiness checks your
 configuration and exportability; `ready=true` cannot predict the result of a
 future HTML build.
 
+From Core 0.3.64, publications with many redirects prepare their matching rules
+once and reuse matches within that check. Every link and redirect-loop probe is
+still checked against the current complete artifact, including reused HTML.
+Previous validation verdicts are not reused. This optimization travels with the
+frozen publication and also works on older compatible organization engines.
+
 The publication status includes `seo_report` in the portal, deployment API and
 `get_deploy_status`. Each issue includes a URL, generated file and line, a field
 or block ID when available, and suggested remediation. Shared partial issues

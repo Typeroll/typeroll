@@ -87,18 +87,33 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     return { from, to, status: Number(status.replace('!', '')) };
   });
   redirects.unshift(...pagesBulkRedirects(String(read('_redirects') ?? '')).map(rule => ({ from: rule.from_path, to: rule.to_path, status: rule.status_code })));
+  // Compile the ordered table once. The same targets recur in navigation and
+  // cached HTML, and redirect-loop probes also revisit their destinations.
+  const redirectPatterns = redirects.map(entry => {
+    const source = new URL(entry.from, base), names = [];
+    const pattern = source.pathname.split(/(\*|:[a-zA-Z_][a-zA-Z0-9_]*)/).map(part => {
+      if (part === '*') { names.push('splat'); return '(.*)'; }
+      if (part.startsWith(':')) { names.push(part.slice(1)); return '([^/]+)'; }
+      return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }).join('');
+    return { ...entry, origin: source.origin, pattern: new RegExp('^' + pattern + '$'), names };
+  });
+  const redirectMatches = new Map();
   function redirect(url) {
-    for (const entry of redirects) {
-      const source = new URL(entry.from, base);
-      if (source.origin !== url.origin) continue;
-      const names = [];
-      const pattern = source.pathname.split(/(\*|:[a-zA-Z_][a-zA-Z0-9_]*)/).map(part => {
-        if (part === '*') { names.push('splat'); return '(.*)'; }
-        if (part.startsWith(':')) { names.push(part.slice(1)); return '([^/]+)'; }
-        return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      }).join('');
-      const match = url.pathname.match(new RegExp('^' + pattern + '$'));
-      if (match && entry.status >= 300 && entry.status < 400) return new URL(entry.to.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (token, name) => names.includes(name) ? match[names.indexOf(name) + 1] : token), url);
+    const key = url.origin + url.pathname;
+    let selected = redirectMatches.get(key);
+    if (selected === undefined) {
+      selected = null;
+      for (const entry of redirectPatterns) {
+        if (entry.origin !== url.origin || !(entry.status >= 300 && entry.status < 400)) continue;
+        const match = entry.pattern.exec(url.pathname);
+        if (match) { selected = { entry, match }; break; }
+      }
+      redirectMatches.set(key, selected);
+    }
+    if (selected) {
+      const { entry, match } = selected;
+      return new URL(entry.to.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (token, name) => entry.names.includes(name) ? match[entry.names.indexOf(name) + 1] : token), url);
     }
   }
   function target(href, from) {
