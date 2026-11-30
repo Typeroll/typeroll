@@ -159,7 +159,10 @@ export async function runnerRequest(request: Request, org: string, action: strin
     });
     if (action === 'fail') {
       const reportedCode = typeof input.code === 'string' && /^[a-z0-9_]{1,80}$/.test(input.code) ? input.code : 'shared_build_failed';
-      const stage = typeof input.stage === 'string' && /^[a-z_]{1,30}$/.test(input.stage) ? input.stage : 'build';
+      const reportedStage = typeof input.stage === 'string' && /^[a-z_]{1,30}$/.test(input.stage) ? input.stage : 'build';
+      // Core 0.3.62 engines named the final artifact callback "complete".
+      // Installed engines must retain bounded transfer recovery after an upgrade.
+      const stage = reportedStage === 'complete' ? 'artifact' : reportedStage;
       const validation = input.seo_report ? seoReport(input.seo_report, task.identity.publication_id) : undefined;
       const diagnostic = normalizeDiagnostic(input.diagnostic) ?? null;
       const code = transientFailureCode(stage, reportedCode, diagnostic);

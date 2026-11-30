@@ -575,7 +575,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
         }
       }
     }
-    setStage('complete');
+    // Close the measurement without changing artifact-transfer recovery context.
+    setStage('artifact');
     const performance = { format: 1, source: 'runner', total_ms: Date.now() - startedAt, phases: phaseTimes, media: mediaReport };
     await request('complete', job.token, { ...attempt, sha256: sha256(artifact), render_cache_sha256: cacheHash, render_report: report, seo_report: validation, build_report: performance });
     console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'completed', job: job.identity.job_id, branch: job.identity.branch, render_report: report, media_report: mediaReport, build_report: performance }));
