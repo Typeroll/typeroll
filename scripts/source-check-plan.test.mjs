@@ -1,10 +1,10 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { sourceCheckPlan, resolveSourceCheckPlan, resolvePrQualification, qualificationRecord, releaseTags, recordName } from './source-check-plan.mjs';
+import { sourceCheckPlan, resolveSourceCheckPlan, resolvePrQualification, qualificationRecord, releaseTags, recordName, DECISION_FILES } from './source-check-plan.mjs';
 
 const docs = ['packages/docs-site/src/content/docs/tools/deploy.md', 'docs/releasing.md'];
 const qualified = { files: docs, baselineQualified: true, completeRange: true };
@@ -42,23 +42,45 @@ test('GitHub baseline proof is exact and transport or history failures run full 
 const repository = 'Typeroll/typeroll';
 const main = 'b'.repeat(40), tree = 'c'.repeat(40), merge = 'd'.repeat(40), head = 'e'.repeat(40), base = 'f'.repeat(40);
 const tagRefs = 'refs/tags/core-v0.2.81 1111111111111111111111111111111111111111\n';
-const prRun = { id: 7, conclusion: 'success', status: 'completed', event: 'pull_request', head_sha: head,
+const prRun = { id: 7, conclusion: 'success', status: 'completed', event: 'pull_request', head_sha: head, head_branch: 'feature',
+  pull_requests: [{ number: 12 }],
   repository: { full_name: repository }, head_repository: { full_name: repository }, path: '.github/workflows/test.yml' };
-const record = { version: 1, repository, lane: 'full', sha: merge, tree, release_tags: releaseTags(() => tagRefs) };
+const pullRequest = { number: 12, head: { sha: head, ref: 'feature', repo: { full_name: repository } },
+  base: { ref: 'main', repo: { full_name: repository } } };
+const record = { version: 2, repository, lane: 'full', sha: merge, tree, pull_request: 12, base_sha: base, head_sha: head,
+  release_tags: releaseTags(() => tagRefs) };
+// Main, the recorded base and the PR head carry the same decision files unless a case changes one.
+const decisionBlob = file => String(DECISION_FILES.indexOf(file) + 1).repeat(40);
 function github({ run = prRun, runs = [run], artifact = { name: recordName(tree), expired: false, workflow_run: { id: 7 } },
-  commit = { sha: merge, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }] }, mainTree = tree, tags = tagRefs, calls = [] } = {}) {
+  commit = { sha: merge, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }] }, mainTree = tree, tags = tagRefs,
+  pr = pullRequest, blobs = {}, ancestor = true, calls = [] } = {}) {
   let reads = 0;
   return {
     calls,
     run: (cmd, args) => {
       calls.push([cmd, ...args].join(' '));
+      if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--verify') {
+        const [commitSha, file] = args[2].split(/:(.*)/s);
+        assert.ok([main, base, head].includes(commitSha), `unexpected blob lookup ${args[2]}`);
+        if (`${commitSha}:${file}` in blobs) {
+          if (blobs[`${commitSha}:${file}`] === null) throw Error('fatal: path does not exist');
+          return `${blobs[`${commitSha}:${file}`]}\n`;
+        }
+        return `${decisionBlob(file)}\n`;
+      }
       if (cmd === 'git' && args[0] === 'rev-parse') { assert.equal(args[1], `${main}^{tree}`); return `${mainTree}\n`; }
       if (cmd === 'git' && args[0] === 'for-each-ref') return tags;
+      if (cmd === 'git' && args[0] === 'merge-base') {
+        assert.deepEqual(args, ['merge-base', '--is-ancestor', base, main]);
+        if (!ancestor) throw Error('not an ancestor');
+        return '';
+      }
       if (cmd === 'git') throw Error('no docs-only history in this case');
       const endpoint = args[1];
       if (endpoint === `/repos/${repository}/actions/artifacts?name=${recordName(mainTree)}&per_page=100`) return JSON.stringify({ artifacts: [artifact] });
       if (endpoint === `/repos/${repository}/actions/runs/7`) return JSON.stringify(runs[Math.min(reads++, runs.length - 1)]);
       if (endpoint === `/repos/${repository}/git/commits/${merge}`) return JSON.stringify(commit);
+      if (endpoint === `/repos/${repository}/pulls/12`) return JSON.stringify(pr);
       throw Error(`unexpected ${endpoint}`);
     },
   };
@@ -67,10 +89,15 @@ const resolve = (gh, read = () => JSON.stringify(record), extra = {}) =>
   resolveSourceCheckPlan({ event: { before: '0'.repeat(40), ref: 'refs/heads/main' }, eventName: 'push', sha: main, repository, run: gh.run, read, ...extra });
 
 test('an identical tree fully qualified by a same-repository pull request run is not tested again', () => {
-  const plan = resolve(github());
+  const gh = github();
+  const plan = resolve(gh);
   assert.equal(plan.lane, 'reuse');
   assert.equal(plan.docs_only, false);
   assert.match(plan.reason, new RegExp(`run 7 at ${merge}`));
+  // Every decision file is compared on main, the recorded base and the PR head.
+  for (const file of DECISION_FILES) {
+    for (const commitSha of [main, base, head]) assert.ok(gh.calls.includes(`git rev-parse --verify ${commitSha}:${file}`), `${commitSha}:${file}`);
+  }
 });
 
 test('every unproven pull request claim selects the full gate', () => {
@@ -82,24 +109,57 @@ test('every unproven pull request claim selects the full gate', () => {
     'other repository': github({ run: { ...prRun, repository: { full_name: 'fork/typeroll' } } }),
     'push run': github({ run: { ...prRun, event: 'push' } }),
     'other workflow file': github({ run: { ...prRun, path: '.github/workflows/other.yml' } }),
+    'run for another head': github({ run: { ...prRun, head_sha: main } }),
+    'run listing another pull request': github({ run: { ...prRun, pull_requests: [{ number: 13 }] } }),
     'expired record': github({ artifact: { name: recordName(tree), expired: true, workflow_run: { id: 7 } } }),
     'other record name': github({ artifact: { name: 'pr-qualified-other', expired: false, workflow_run: { id: 7 } } }),
     'main moved after PR CI': github({ mainTree: '9'.repeat(40) }),
     'release tags changed after PR CI': github({ tags: `${tagRefs}refs/tags/core-v0.2.82 2222222222222222222222222222222222222222\n` }),
     'tested commit has another tree': github({ commit: { sha: merge, tree: { sha: '9'.repeat(40) }, parents: [{ sha: base }, { sha: head }] } }),
     'tested commit does not merge the PR head': github({ commit: { sha: merge, tree: { sha: tree }, parents: [{ sha: base }] } }),
+    'tested commit merges another base': github({ commit: { sha: merge, tree: { sha: tree }, parents: [{ sha: main }, { sha: head }] } }),
+    'tested commit has reversed parents': github({ commit: { sha: merge, tree: { sha: tree }, parents: [{ sha: head }, { sha: base }] } }),
+    'tested commit has a third parent': github({ commit: { sha: merge, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }, { sha: main }] } }),
+    'pull request with another number': github({ pr: { ...pullRequest, number: 13 } }),
+    'pull request at another head': github({ pr: { ...pullRequest, head: { ...pullRequest.head, sha: main } } }),
+    'pull request from another branch': github({ pr: { ...pullRequest, head: { ...pullRequest.head, ref: 'other' } } }),
+    'pull request from a fork': github({ pr: { ...pullRequest, head: { ...pullRequest.head, repo: { full_name: 'fork/typeroll' } } } }),
+    'pull request into another branch': github({ pr: { ...pullRequest, base: { ...pullRequest.base, ref: 'staging' } } }),
+    'recorded base outside main history': github({ ancestor: false }),
   };
+  for (const file of DECISION_FILES) {
+    cases[`${file} changed by the pull request`] = github({ blobs: { [`${head}:${file}`]: '9'.repeat(40) } });
+    cases[`${file} differs on the tested base`] = github({ blobs: { [`${base}:${file}`]: '9'.repeat(40) } });
+    cases[`${file} changed on main`] = github({ blobs: { [`${main}:${file}`]: '9'.repeat(40) } });
+    cases[`${file} missing from the pull request`] = github({ blobs: { [`${head}:${file}`]: null } });
+  }
   for (const [name, gh] of Object.entries(cases)) assert.equal(resolve(gh).lane, 'full', name);
   for (const [name, change] of Object.entries({ 'docs-only lane': { lane: 'docs' }, 'record for another tree': { tree: '9'.repeat(40) },
     'record from another repository': { repository: 'fork/typeroll' }, 'record without a commit': { sha: 'main' },
-    'unknown record version': { version: 2 }, 'record with other tags': { release_tags: '0'.repeat(64) } })) {
+    'unknown record version': { version: 3 }, 'version 1 record without its pull request': { version: 1 },
+    'record with other tags': { release_tags: '0'.repeat(64) },
+    'record for another head': { head_sha: main }, 'record without a base': { base_sha: undefined },
+    'record for another base': { base_sha: main }, 'record without a pull request': { pull_request: undefined },
+    'record with an invalid pull request': { pull_request: '12' } })) {
     assert.equal(resolve(github(), () => JSON.stringify({ ...record, ...change })).lane, 'full', name);
   }
   assert.equal(resolve(github(), () => 'not json').lane, 'full', 'unreadable record');
   assert.equal(resolve(github(), () => { throw Error('artifact download failed'); }).lane, 'full', 'download failure');
-  const unavailable = github();
-  const failing = { run: (cmd, args) => { if (cmd === 'gh' && args[1].includes('/git/commits/')) throw Error('HTTP 404'); return unavailable.run(cmd, args); } };
-  assert.equal(resolve(failing).lane, 'full', 'commit lookup failure');
+  for (const path of ['/git/commits/', '/pulls/']) {
+    const unavailable = github();
+    const failing = { run: (cmd, args) => { if (cmd === 'gh' && args[1].includes(path)) throw Error('HTTP 404'); return unavailable.run(cmd, args); } };
+    assert.equal(resolve(failing).lane, 'full', `${path} lookup failure`);
+  }
+});
+
+test('the decision files are the workflow and every local module the plan imports', () => {
+  assert.equal(DECISION_FILES[0], '.github/workflows/test.yml');
+  const source = readFileSync(new URL('./source-check-plan.mjs', import.meta.url), 'utf8');
+  const local = [...source.matchAll(/from '\.\/([^']+)'/g)].map(([, file]) => `scripts/${file}`);
+  assert.deepEqual(DECISION_FILES.slice(1).sort(), ['scripts/source-check-plan.mjs', ...local].sort());
+  const workflow = readFileSync(new URL('../.github/workflows/test.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /run: node scripts\/source-check-plan\.mjs\n/);
+  assert.match(workflow, /run: node scripts\/source-check-plan\.mjs record temp\/pr-qualification\n/);
 });
 
 test('a pull request run that GitHub is still completing is awaited, but only briefly', () => {
@@ -113,12 +173,76 @@ test('a pull request run that GitHub is still completing is awaited, but only br
   assert.equal(waited, 3);
 });
 
-test('pull request runs record the exact tested commit, tree and release tags', () => {
-  const run = (cmd, args) => args[0] === 'for-each-ref' ? tagRefs : args[1] === 'HEAD' ? `${merge}\n` : `${tree}\n`;
-  assert.deepEqual(qualificationRecord({ repository, sha: merge, run }), record);
+test('pull request runs record the exact tested merge, its pull request, tree and release tags', () => {
+  const event = { pull_request: structuredClone({ number: 12, base: { ref: 'main', sha: base, repo: { full_name: repository } },
+    head: { sha: head, repo: { full_name: repository } } }) };
+  const runner = (parents = `${merge} ${base} ${head}`) => (cmd, args) => args[0] === 'for-each-ref' ? tagRefs
+    : args[0] === 'rev-list' ? `${parents}\n` : args[1] === 'HEAD' ? `${merge}\n` : `${tree}\n`;
+  assert.deepEqual(qualificationRecord({ repository, sha: merge, event, run: runner() }), record);
   for (const input of [{ repository: 'fork/typeroll', sha: merge }, { repository, sha: head }, { repository, sha: undefined }]) {
-    assert.throws(() => qualificationRecord({ ...input, run }), /Unexpected qualification identity/);
+    assert.throws(() => qualificationRecord({ ...input, event, run: runner() }), /Unexpected qualification identity/);
   }
+  const changes = [
+    pr => { delete pr.number; }, pr => { pr.number = '12'; }, pr => { pr.number = 0; },
+    pr => { pr.base.ref = 'staging'; }, pr => { pr.base.repo.full_name = 'other/repo'; },
+    pr => { pr.head.repo.full_name = 'fork/typeroll'; }, pr => { pr.head.sha = 'HEAD'; }, pr => { pr.base.sha = ''; },
+  ];
+  for (const change of changes) {
+    const changed = structuredClone(event); change(changed.pull_request);
+    assert.throws(() => qualificationRecord({ repository, sha: merge, event: changed, run: runner() }), /Unexpected qualification identity/);
+  }
+  assert.throws(() => qualificationRecord({ repository, sha: merge, event: {}, run: runner() }), /Unexpected qualification identity/);
+  for (const parents of [`${merge} ${base}`, `${merge} ${head} ${base}`, `${merge} ${main} ${head}`, `${merge} ${base} ${head} ${main}`]) {
+    assert.throws(() => qualificationRecord({ repository, sha: merge, event, run: runner(parents) }), /Unexpected qualification identity/, parents);
+  }
+});
+
+test('real Git history: a pull request that changes its own workflow or decision script cannot be reused', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'typeroll-pr-reuse-'));
+  const git = args => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    git(['init', '--initial-branch=main']);
+    git(['config', 'user.name', 'Test']); git(['config', 'user.email', 'test@example.invalid']);
+    for (const file of [...DECISION_FILES, 'packages/shared/src/runtime.ts']) {
+      mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(dir, file), `// ${file}\n`);
+    }
+    git(['add', '.']); git(['commit', '-m', 'Baseline']);
+    const baseline = git(['rev-parse', 'HEAD']).trim();
+    const evaluate = (branch, change) => {
+      git(['checkout', '-b', branch, baseline]);
+      change();
+      git(['add', '.']); git(['commit', '-m', `Change ${branch}`]);
+      const prHead = git(['rev-parse', 'HEAD']).trim();
+      // GitHub's test merge, recorded by the pull request run, then the same merge on main.
+      git(['checkout', '-b', `${branch}-test-merge`, baseline]);
+      git(['merge', '--no-ff', '-m', 'Test merge', branch]);
+      const testMerge = git(['rev-parse', 'HEAD']).trim();
+      const event = { pull_request: { number: 12, base: { ref: 'main', sha: baseline, repo: { full_name: repository } },
+        head: { sha: prHead, repo: { full_name: repository } } } };
+      const tags = (cmd, args) => args[0] === 'for-each-ref' ? '' : git(args);
+      const prRecord = qualificationRecord({ repository, sha: testMerge, event, run: tags });
+      git(['checkout', '-b', `${branch}-main`, baseline]);
+      git(['merge', '--no-ff', '-m', 'Merge pull request', branch]);
+      const mainSha = git(['rev-parse', 'HEAD']).trim();
+      const run = (cmd, args) => {
+        if (cmd === 'git') return args[0] === 'for-each-ref' ? '' : git(args);
+        const endpoint = args[1];
+        if (endpoint.includes('/actions/artifacts?')) return JSON.stringify({ artifacts: [{ name: recordName(prRecord.tree), expired: false, workflow_run: { id: 7 } }] });
+        if (endpoint.endsWith('/actions/runs/7')) return JSON.stringify({ ...prRun, head_sha: prHead, head_branch: branch });
+        if (endpoint.endsWith(`/git/commits/${testMerge}`)) return JSON.stringify({ sha: testMerge, tree: { sha: prRecord.tree },
+          parents: [{ sha: baseline }, { sha: prHead }] });
+        if (endpoint.endsWith('/pulls/12')) return JSON.stringify({ ...pullRequest, head: { ...pullRequest.head, sha: prHead, ref: branch } });
+        throw Error(`unexpected ${endpoint}`);
+      };
+      return resolveSourceCheckPlan({ event: { before: '0'.repeat(40), ref: 'refs/heads/main' }, eventName: 'push', sha: mainSha,
+        repository, run, read: () => JSON.stringify(prRecord) }).lane;
+    };
+    assert.equal(evaluate('runtime', () => writeFileSync(path.join(dir, 'packages/shared/src/runtime.ts'), 'export const value = 2;\n')), 'reuse');
+    for (const [index, file] of DECISION_FILES.entries()) {
+      assert.equal(evaluate(`decision-${index}`, () => writeFileSync(path.join(dir, file), '// changed\n')), 'full', file);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 function docsPullRequest({ files = docs, proof = {}, parents = [merge, base, head], checkout = merge, fail, calls = [] } = {}) {

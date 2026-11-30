@@ -29,17 +29,49 @@ export function releaseTags(run) {
   return createHash('sha256').update(refs).digest('hex');
 }
 
-export function qualificationRecord({ repository, sha, run }) {
+// The files that decide whether a pull request run may record a qualification
+// and what it records. A qualifying run must have executed exactly main's copies.
+export const DECISION_FILES = ['.github/workflows/test.yml', 'scripts/source-check-plan.mjs', 'scripts/qualified-docs.mjs'];
+
+const parentsOf = (run, sha) => run('git', ['rev-list', '--parents', '-n', '1', sha]).trim().split(/\s+/).slice(1);
+
+export function qualificationRecord({ repository, sha, event, run }) {
   const head = run('git', ['rev-parse', 'HEAD']).trim();
   const tree = run('git', ['rev-parse', 'HEAD^{tree}']).trim();
-  if (repository !== 'Typeroll/typeroll' || !GIT_SHA.test(sha ?? '') || head !== sha || !GIT_SHA.test(tree)) throw Error('Unexpected qualification identity');
-  return { version: 1, repository, lane: 'full', sha, tree, release_tags: releaseTags(run) };
+  const pr = event?.pull_request;
+  if (repository !== 'Typeroll/typeroll' || !GIT_SHA.test(sha ?? '') || head !== sha || !GIT_SHA.test(tree) ||
+      !Number.isSafeInteger(pr?.number) || pr.number < 1 || pr.base?.ref !== 'main' ||
+      pr.base.repo?.full_name !== repository || pr.head?.repo?.full_name !== repository ||
+      !GIT_SHA.test(pr.base.sha ?? '') || !GIT_SHA.test(pr.head.sha ?? '')) throw Error('Unexpected qualification identity');
+  // GitHub's test merge has the event's exact base and head as its two parents.
+  const parents = parentsOf(run, sha);
+  if (parents.length !== 2 || parents[0] !== pr.base.sha || parents[1] !== pr.head.sha) throw Error('Unexpected qualification identity');
+  return { version: 2, repository, lane: 'full', sha, tree, pull_request: pr.number, base_sha: pr.base.sha,
+    head_sha: pr.head.sha, release_tags: releaseTags(run) };
 }
 
 export function prQualifiedRun(run, repository) {
   return run?.conclusion === 'success' && run.status === 'completed' && run.event === 'pull_request' &&
     run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
     run.path === '.github/workflows/test.yml';
+}
+
+// The run must be the pull request's own run, at its current head, into main.
+function samePullRequest(pr, record, item, repository) {
+  return pr?.number === record.pull_request && pr.head?.sha === item.head_sha && pr.head.ref === item.head_branch &&
+    pr.head.repo?.full_name === repository && pr.base?.repo?.full_name === repository && pr.base.ref === 'main' &&
+    (!item.pull_requests?.length || item.pull_requests.some(entry => entry?.number === record.pull_request));
+}
+
+// A recorded run executed the workflow and scripts of its test merge. When the
+// merge's base and head both carry main's exact decision files, so did the run:
+// a pull request cannot qualify a tree with a workflow it changed itself.
+function sameDecisionFiles(run, sha, record) {
+  const blob = (commit, file) => run('git', ['rev-parse', '--verify', `${commit}:${file}`]).trim();
+  return DECISION_FILES.every(file => {
+    const expected = blob(sha, file);
+    return GIT_SHA.test(expected) && blob(record.base_sha, file) === expected && blob(record.head_sha, file) === expected;
+  });
 }
 
 // For pull_request runs GITHUB_SHA is the test merge commit, which the run API does
@@ -61,11 +93,20 @@ export function resolvePrQualification({ sha, repository, run, read, wait = () =
     }
     if (!prQualifiedRun(item, repository)) continue;
     const record = JSON.parse(read(item.id, name));
-    if (record.version !== 1 || record.repository !== repository || record.lane !== 'full' ||
-        record.tree !== tree || record.release_tags !== tags || !GIT_SHA.test(record.sha ?? '')) continue;
-    // The tested commit must exist with this tree and merge the run's PR head.
+    if (record.version !== 2 || record.repository !== repository || record.lane !== 'full' ||
+        record.tree !== tree || record.release_tags !== tags || !GIT_SHA.test(record.sha ?? '') ||
+        !GIT_SHA.test(record.base_sha ?? '') || !GIT_SHA.test(record.head_sha ?? '') ||
+        record.head_sha !== item.head_sha || !Number.isSafeInteger(record.pull_request) || record.pull_request < 1) continue;
+    // The tested commit must exist with this tree and be exactly the merge of
+    // the recorded base and the run's pull request head, in that order.
     const commit = api(`git/commits/${record.sha}`);
-    if (commit.sha !== record.sha || commit.tree?.sha !== tree || !commit.parents?.some(parent => parent.sha === item.head_sha)) continue;
+    const parents = (commit.parents ?? []).map(parent => parent.sha);
+    if (commit.sha !== record.sha || commit.tree?.sha !== tree || parents.length !== 2 ||
+        parents[0] !== record.base_sha || parents[1] !== record.head_sha) continue;
+    if (!samePullRequest(api(`pulls/${record.pull_request}`), record, item, repository)) continue;
+    // The recorded base must be earlier main history, not an arbitrary commit.
+    run('git', ['merge-base', '--is-ancestor', record.base_sha, sha]);
+    if (!sameDecisionFiles(run, sha, record)) continue;
     return { run_id: item.id, sha: record.sha, tree };
   }
   return null;
@@ -118,7 +159,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [command, directory] = process.argv.slice(2);
   if (command === 'record') {
     if (!directory) throw Error('Usage: source-check-plan.mjs record DIRECTORY');
-    const record = qualificationRecord({ repository, sha: process.env.GITHUB_SHA, run });
+    const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+    const record = qualificationRecord({ repository, sha: process.env.GITHUB_SHA, event, run });
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, RECORD_FILE), `${JSON.stringify(record, null, 2)}\n`);
     appendFileSync(process.env.GITHUB_OUTPUT, `name=${recordName(record.tree)}\n`);

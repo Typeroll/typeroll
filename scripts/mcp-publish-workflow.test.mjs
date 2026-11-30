@@ -179,8 +179,64 @@ test('documentation publication verifies its source without redeploying the reti
 
 test('unchanged packages do not reinstall build dependencies during publication', () => {
   const core = jobSource(workflow, 'core');
-  assert.match(core, /Install build dependencies\n        if: steps\.published\.outputs\.exists != 'true'\n        run: npm ci/);
+  assert.match(core, /Install build dependencies\n        if: steps\.published\.outputs\.exists != 'true'\n        run: \|\n          npm ci --ignore-scripts\n/);
   assert.match(workflow, /Install MCP build dependencies\n        if: needs\.plan\.outputs\.publish_mcp == 'true'/);
+});
+
+const JOBS = ['plan', 'core', 'mcp', 'plugins', 'registry', 'docs', 'manifest'];
+// The steps of one job, each from its `- ` line up to the next step.
+const stepsOf = job => jobSource(workflow, job).split(/\n      - /).slice(1);
+const stepEnv = step => step.match(/\n        env:\n((?:          .+\n)+)/)?.[1] ?? '';
+
+test('release checkouts keep no credentials and only tag pushes receive the token', () => {
+  for (const job of JOBS) {
+    const checkouts = stepsOf(job).filter(step => step.startsWith('uses: actions/checkout@'));
+    assert.equal(checkouts.length, 1, job);
+    assert.match(checkouts[0], /\n          persist-credentials: false(?:\n|$)/, job);
+  }
+  assert.equal(workflow.match(/uses: actions\/checkout@/g).length, JOBS.length);
+  // No job-wide token: dependency code in build steps must not see it.
+  for (const job of JOBS) assert.doesNotMatch(jobSource(workflow, job).split('\n    steps:\n')[0], /GH_TOKEN/, job);
+  for (const [job, name] of [['core', 'Create verified Core tag'], ['mcp', 'Create verified MCP tag']]) {
+    const pushes = stepsOf(job).filter(step => /git push/.test(step));
+    assert.equal(pushes.length, 1, job);
+    assert.ok(pushes[0].startsWith(`name: ${name}\n`), job);
+    assert.match(stepEnv(pushes[0]), /GH_TOKEN: \$\{\{ github\.token \}\}/);
+    assert.match(pushes[0], /echo "::add-mask::\$AUTH"/);
+    // The credential lives only in this git process's environment.
+    assert.match(pushes[0], /GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='http\.https:\/\/github\.com\/\.extraheader' \\\n\s+GIT_CONFIG_VALUE_0="AUTHORIZATION: basic \$AUTH" git push origin "\$(CORE|MCP)_TAG"(?:\n|$)/);
+  }
+  assert.doesNotMatch(workflow, /git config (--global )?http|extraheader [^']|gh auth setup-git/);
+  for (const job of JOBS) {
+    for (const step of stepsOf(job).filter(step => /npm (ci|rebuild|run build)|build-plugins|release-worker-bundle\.mjs build|wrangler\.js dev/.test(step))) {
+      assert.doesNotMatch(step, /GH_TOKEN|NODE_AUTH_TOKEN|secrets\./, `${job}: ${step.split('\n')[0]}`);
+    }
+  }
+});
+
+test('release installs run no dependency lifecycle scripts beyond the native binaries Core needs', () => {
+  const installs = [...workflow.matchAll(/npm (?:ci|install)\b[^\n]*/g)].map(([line]) => line);
+  assert.ok(installs.length >= 4);
+  for (const line of installs) assert.match(line, /--ignore-scripts/, line);
+  assert.deepEqual([...workflow.matchAll(/npm rebuild[^\n]*/g)].map(([line]) => line), ['npm rebuild esbuild workerd']);
+  assert.match(jobSource(workflow, 'core'), /npm ci --ignore-scripts\n          npm rebuild esbuild workerd\n/);
+  assert.match(jobSource(workflow, 'mcp'), /run: npm ci --ignore-scripts\n/);
+  assert.match(jobSource(workflow, 'plugins'), /run: npm ci --ignore-scripts\n/);
+});
+
+test('the attested provenance commit contains the Core source the bundle records', () => {
+  const core = jobSource(workflow, 'core');
+  const check = core.indexOf('- name: Check the Core source is in the attested main history\n');
+  const attest = core.indexOf('- name: Attest Worker bundle build provenance\n');
+  assert.ok(check > core.indexOf('- name: Verify the Worker bundle and its release contract\n') && attest > check);
+  assert.match(core.slice(check, attest), /if: steps\.published\.outputs\.exists != 'true' && env\.PUBLISH == 'true'\n        run: git merge-base --is-ancestor "\$CORE_SOURCE_SHA" "\$GITHUB_SHA"\n/);
+  assert.match(core, /ref: \$\{\{ needs\.plan\.outputs\.core_source_sha \}\}\n          fetch-depth: 0\n/);
+});
+
+test('only the source plan reads pull requests, to bind a recorded qualification', () => {
+  assert.match(jobSource(testWorkflow, 'plan'), /\n    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n/);
+  assert.equal(testWorkflow.match(/pull-requests:/g).length, 1);
+  assert.doesNotMatch(testWorkflow, /: write/);
 });
 
 test('main Tests no longer prebuild or push a Core container image', () => {

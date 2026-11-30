@@ -12,7 +12,9 @@ cookies, or production exports in a report.
 Run `npm run security:audit` after changing dependencies. CI and Core releases
 run the same command. It rejects every critical or high-severity advisory and
 every advisory that is not explicitly approved in
-`scripts/audit-dependencies.mjs`.
+`scripts/audit-dependencies.mjs`. It also fails when npm's report is not an
+audit report version 2 with a vulnerabilities object, or when its totals count
+vulnerabilities that the report does not list.
 
 Temporary approvals must identify one advisory, explain why its vulnerable
 code is not reachable in Typeroll, and have a review deadline. Do not use
