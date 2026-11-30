@@ -278,7 +278,7 @@ ${previewHtml}<input type="hidden" name="_token" value="${escapeHtml(preview ? '
 <input type="hidden" name="_state" value="" />
 <input type="hidden" name="_form_id" value="${escapeHtml(form.id)}" />
 <input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />
-<p class="form-toplevel-error form-field-error" hidden tabindex="-1"></p>
+<p class="form-toplevel-error form-field-error" role="alert" hidden tabindex="-1"></p>
 ${progressHtml}${stepHtml}
 <div data-form-dynamic-step hidden></div>
 ${turnstileHtml}${actionsHtml}

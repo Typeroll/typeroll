@@ -128,7 +128,7 @@ describe('preview runtime', () => {
       const done = ctx.el('.form-done') as unknown as { innerHTML: string };
       expect(done.innerHTML).toBe('This is a preview – nothing was sent.');
       expect(ctx.window.document.querySelector('.form-done')?.getAttribute('role')).toBe('alert');
-      expect(ctx.el('.form-preview-notice').textContent).toBe('Preview – nothing is sent');
+      expect(ctx.window.document.querySelector('.form-preview-notice')).toBeNull();
       expect(ctx.requests).toHaveLength(0);
     } finally {
       await ctx.window.happyDOM.close();

@@ -208,6 +208,7 @@ it('shows an upgrade refusal as an error without success, redirect or conversion
       (el.querySelector('[name=email]') as HTMLInputElement).value='synthetic@example.test';
       submit(window,el);await until(()=>topError(el));
       expect(topError(el)).toBe(message);
+      expect(el.querySelector('.form-toplevel-error')?.getAttribute('role')).toBe('alert');
       expect(window.document.querySelector('.form-done')).toBeNull();
       expect(success).toBe(0);
       expect(window.location.href).toBe('https://site.example/contact');

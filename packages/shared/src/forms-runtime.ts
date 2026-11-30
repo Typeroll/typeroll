@@ -210,10 +210,10 @@ function previewErrors(step,fd){var errs=[];((step&&step.fields)||[]).forEach(fu
 });return errs}
 function revealDone(region){var done=$(".form-done",region)||region;if(!done.hasAttribute("tabindex"))done.setAttribute("tabindex","-1");if(done.focus)done.focus({preventScroll:true});if(done.scrollIntoView)done.scrollIntoView({block:"center",behavior:"auto"})}
 function previewDone(form){
-  var region=wrapOf(form)||form,notice=$(".form-preview-notice",form);
+  var region=wrapOf(form)||form;
   var done=document.createElement("div");done.className="form-done form-preview-result";done.setAttribute("role","alert");
   done.textContent=msg(form,"preview-refused","This is a preview – nothing was sent.");
-  region.replaceChildren();if(notice)region.append(notice);region.append(done);revealDone(region);
+  region.replaceChildren(done);revealDone(region);
 }
 function previewSubmit(form){
   var visible=$all("[data-form-step]",form).filter(function(el){return !el.hidden})[0];
