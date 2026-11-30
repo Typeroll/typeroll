@@ -59,6 +59,14 @@ Open **Styles** in the site menu. Each style has:
 The preview shows the style at the selected screen width with the site's own
 colours. Fonts load on the site itself.
 
+Native **Grid** blocks offer a container Style from Core 0.3.59. From Core
+0.3.60, a Style's gap also participates in the grid's column sizing, including
+responsive values and centered partial rows. Use one gap value for both axes
+or two values for row and column spacing. A larger gap should not unexpectedly
+reduce the requested columns when the cards still fit. Existing static sites
+need another publication to use the fix. An explicit per-block **Gap (px)**
+overrides the Style gap; leave it unset to follow the Style.
+
 Colours are best chosen from the palette (primary, secondary, accent,
 background, surface, text, text light). A palette change then flows through
 every style. `on primary`, `on secondary` and `on accent` are the text colour

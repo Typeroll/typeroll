@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.60
+
+- Keep native Grid column sizing consistent with a selected Style's column gap,
+  including responsive gaps and centered partial rows. Grids without a selected
+  Style keep their existing spacing.
+
 ## 0.3.59
 
 - Let native Grid blocks select container Styles for editable spacing and
