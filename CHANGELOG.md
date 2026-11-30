@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.65
+
+- Forecast publication reuse from a scoped completed-build receipt and active storage account without waiting for external object storage. Report that object availability is not checked; retain full cache download, integrity and dependency checks in the real build.
+
 ## 0.3.64
 
 - Compile redirect matching rules once per publication check and reuse matches for repeated targets. Preserve rule order, captures, loop detection and per-link findings while validating the complete current output, including reused HTML, on existing organization engines.

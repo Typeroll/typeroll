@@ -1022,18 +1022,25 @@ checksum or an unsuccessful cache upload. A successful publication can still
 lack a saved cache; the editor explains that separately.
 
 `get_publication_impact` adds `build_forecast`: `full`, `automatic` or `unknown`,
-with structured reasons and cache availability. It checks scoped cache metadata
-and object size without downloading page HTML. `automatic` means a compatible
-baseline is available; the build still checks every route's actual dependencies.
+with structured reasons and cache metadata. From Core 0.3.65, it uses the scoped
+completion receipt and active storage account without contacting external object
+storage. `automatic` means a compatible completed-build baseline can be tried;
+`cache: "not_checked"` states that the object itself has not been checked. The
+build still downloads and hash-checks the cache and checks every route's actual
+dependencies, falling back to a full render if the object is missing or unusable.
 `unknown` covers missing metadata from older builds, incomplete comparisons and
-unavailable storage checks. `reuse_verified` stays false before the build.
+unavailable metadata reads. `reuse_verified` stays false before the build.
 Forecasts do not promise a route count, elapsed time or monetary savings.
 
-From Core 0.3.62, the forecast checks only the exact cache object's metadata
-through the Organization's active storage connection. It does not refresh
-Cloudflare OAuth or run the build's bucket-configuration checks. The four-second
-forecast deadline cancels its outstanding storage request. An unavailable
-forecast still does not disable reuse in the real build.
+Core 0.3.62–0.3.64 checked the exact cache object's metadata
+through the Organization's active storage connection, without refreshing
+Cloudflare OAuth or running the build's bucket-configuration checks. The four-second
+forecast deadline cancelled its outstanding storage request, but a slow provider
+could still make a working cache appear unavailable. Core 0.3.65 removes that
+provider request from planning; the bounded metadata read does not open storage
+credentials or issue object grants. Older or incomplete completion receipts
+still produce `unknown`, and an unavailable forecast does not disable reuse in
+the real build.
 
 Core 0.3.62 also freezes a small, hash-checked media index for the coordinator.
 Media batches read that index instead of downloading the renderer and every Page

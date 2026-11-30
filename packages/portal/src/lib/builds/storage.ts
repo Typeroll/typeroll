@@ -13,21 +13,14 @@ async function privateStorageConnection(org: string) {
   return { ...connection, cloudflare: connection.cloudflare, encrypted_credentials: connection.encrypted_credentials };
 }
 
-/** Metadata only: never grant or download private objects, or refresh OAuth for a forecast. */
-export async function headRenderCache(org: string, pointer: { account: string; key: string; lease: string }, signal: AbortSignal): Promise<{ bytes: number } | null> {
+/** Planning checks the active storage scope, never a provider object or OAuth. */
+export async function matchesRenderCacheStorage(org: string, pointer: { account: string; key: string; lease: string }, signal: AbortSignal): Promise<boolean> {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !/^[a-f0-9]{64}$/.test(pointer.key) || !/^[a-f0-9-]{36}$/.test(pointer.lease))
     throw new ConnectionError('Invalid render cache scope.', 400);
-  const connection = await privateStorageConnection(org);
-  if (connection.cloudflare!.account_id !== pointer.account) return null;
   signal.throwIfAborted();
-  const credentials = openCredentials<CloudflareCredentials>(org, 'cloudflare', connection.encrypted_credentials!);
-  const client = new S3Client({ region: 'auto', endpoint: `https://${pointer.account}.r2.cloudflarestorage.com`, forcePathStyle: true,
-    credentials: { accessKeyId: credentials.access_key_id, secretAccessKey: credentials.secret_access_key } });
-  try {
-    const result = await client.send(new HeadObjectCommand({ Bucket: connection.cloudflare!.bucket!, Key: `builds/${org}/tasks/${pointer.key}/${pointer.lease}/render-cache.json` }), { abortSignal: signal });
-    if (!Number.isSafeInteger(result.ContentLength) || result.ContentLength! < 0) throw new ConnectionError('Build storage returned no object size.', 503);
-    return { bytes: result.ContentLength! };
-  } finally { client.destroy(); }
+  const connection = await privateStorageConnection(org);
+  signal.throwIfAborted();
+  return connection.cloudflare!.account_id === pointer.account;
 }
 
 /** Private organization storage. Only exact object grants leave the coordinator. */
