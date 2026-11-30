@@ -72,9 +72,9 @@ export async function sendApplicationEmail(scope: MailScope,
       return existing;
     }
     // Enforce at the shared sender too: app intake/review mail must not bypass
-    // the trial's own-SMTP requirement. Existing receipts remain readable.
+    // the host's own-SMTP requirement. Existing receipts remain readable.
     if ((await readOrganizationAccess(scope.orgId)).own_smtp && connector.type !== 'smtp') {
-      throw new DeliveryError('Configure your own SMTP account to send email during the trial. Saved form answers and webhooks are unaffected.', 409);
+      throw new DeliveryError('Configure your own SMTP account to send email with free Cloud access. Saved form answers and webhooks are unaffected.', 409);
     }
     const suppression = await store.getDoc(suppressionPath(scope, recipient));
     if (suppression) throw new DeliveryError('This destination is suppressed after a bounce or complaint', 409);

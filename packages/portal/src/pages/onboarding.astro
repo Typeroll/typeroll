@@ -35,7 +35,7 @@ const prefillToken = Astro.url.searchParams.get('invite') ?? undefined;
       </div>
       {organizations.length > 0 && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId} />}
       {session.orgId && <a href="/app">Back to dashboard</a>}
-      {accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
+      {accessPolicy?.mode === 'free' ? <p class="text-sm">Build and preview with a free account for as long as you need. Activate a subscription when you are ready to publish. No payment card or automatic charge.</p> : accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
       <OnboardingForm client:load prefillToken={prefillToken} next={next} />
     </div>
   </section>

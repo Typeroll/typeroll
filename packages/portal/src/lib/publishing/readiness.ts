@@ -31,7 +31,8 @@ export async function publishingReadiness(orgId: string, siteId: string, version
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!site) throw new ConnectionError('Site not found.', 404);
   const required: PublishingRequirement[] = [];
-  if (options.checkBuild !== false && !(await readOrganizationAccess(orgId)).can_write) {
+  const access = await readOrganizationAccess(orgId);
+  if (options.checkBuild !== false && (!access.can_write || !access.can_publish)) {
     return { ready: false, mode: sitePublishingMode(site),
       required: [{ code: 'organization_access_ended', message: 'Activate a subscription to continue publishing. Existing static sites remain online.', settings_url: '/app/settings/access' }] };
   }

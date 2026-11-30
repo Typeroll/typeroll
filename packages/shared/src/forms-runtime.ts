@@ -188,9 +188,8 @@ async function remoteInit(form,param){
 // Portal previews render the form with data-tr-preview: the step graph and
 // the submit endpoint's field rules and messages (formPreviewSteps). The
 // runtime then plays the endpoint's part in the browser: it validates the
-// visible step like the server, advances steps and completes with the
-// success message, or names the redirect target instead of leaving the
-// preview. It never sends a request. Only the portal's preview renderer
+// visible step like the server, advances steps and clearly reports
+// that nothing was sent instead of showing a successful submission. It never sends a request. Only the portal's preview renderer
 // emits the attribute; the published site's markup never carries it.
 var EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 function previewSteps(form){try{var steps=JSON.parse(form.getAttribute("data-tr-preview")||"[]");return Array.isArray(steps)?steps:[]}catch(e){return []}}
@@ -211,10 +210,9 @@ function previewErrors(step,fd){var errs=[];((step&&step.fields)||[]).forEach(fu
 });return errs}
 function revealDone(region){var done=$(".form-done",region)||region;if(!done.hasAttribute("tabindex"))done.setAttribute("tabindex","-1");if(done.focus)done.focus({preventScroll:true});if(done.scrollIntoView)done.scrollIntoView({block:"center",behavior:"auto"})}
 function previewDone(form){
-  var region=wrapOf(form)||form,notice=$(".form-preview-notice",form),redirect=form.getAttribute("data-redirect")||"";
-  var done=document.createElement("div");done.className="form-done";done.setAttribute("role","status");
-  if(redirect)done.textContent=msg(form,"redirect","Preview – would redirect to")+" "+redirect;
-  else done.innerHTML=msg(form,"done","Thanks!");
+  var region=wrapOf(form)||form,notice=$(".form-preview-notice",form);
+  var done=document.createElement("div");done.className="form-done form-preview-result";done.setAttribute("role","alert");
+  done.textContent=msg(form,"preview-refused","This is a preview – nothing was sent.");
   region.replaceChildren();if(notice)region.append(notice);region.append(done);revealDone(region);
 }
 function previewSubmit(form){

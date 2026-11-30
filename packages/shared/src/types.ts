@@ -19,6 +19,10 @@ export type MemberRole = 'owner' | 'admin' | 'builder' | 'editor';
 /** Optional service-host access window; no billing or payment-provider data. */
 export interface OrganizationServiceAccess {
   schema_version: 1;
+  /** Host-managed account without a content editing deadline. */
+  account_mode?: 'free';
+  /** Host-reviewed app pilots. Site administrators cannot edit this grant. */
+  app_site_ids?: string[];
   initial_period?: { starts_at: string; ends_at: string; read_until: string };
   override?: { state: 'active' | 'paused' | 'cancelled'; ends_at: string | null; read_until: string | null };
 }

@@ -36,7 +36,7 @@ export async function saveOrganizationEmail(orgId: string, actor: string, body: 
   }
   let connector = current?.email;
   if (body.type !== undefined) {
-    if ((await readOrganizationAccess(orgId)).own_smtp && body.type !== 'smtp') throw new OrganizationEmailError('During the trial, use the organization’s own SMTP account');
+    if ((await readOrganizationAccess(orgId)).own_smtp && body.type !== 'smtp') throw new OrganizationEmailError('With free Cloud access, use the organization’s own SMTP account');
     if (!body.config || typeof body.config !== 'object' || Array.isArray(body.config)) throw new OrganizationEmailError('Use an object for provider settings');
     const built = buildConnector(String(body.type), String(body.from ?? ''), body.reply_to != null ? String(body.reply_to) : undefined, body.config as Record<string, unknown>, connector);
     if (typeof built === 'string') throw new OrganizationEmailError(built);
@@ -61,7 +61,7 @@ export async function testOrganizationEmail(orgId: string, to: unknown) {
   if (typeof to !== 'string' || to.length > 254 || !/^[^\s@,;\r\n]+@[^\s@,;\r\n]+\.[^\s@,;\r\n]+$/.test(to)) throw new OrganizationEmailError('Enter one test recipient');
   const account = await getStore().getDoc<OrganizationEmailSettings>(organizationEmailPath(orgId));
   if (!account?.email) throw new OrganizationEmailError('Configure an organization email account first');
-  if ((await readOrganizationAccess(orgId)).own_smtp && account.email.type !== 'smtp') throw new OrganizationEmailError('Use your own SMTP account during the trial');
+  if ((await readOrganizationAccess(orgId)).own_smtp && account.email.type !== 'smtp') throw new OrganizationEmailError('Use your own SMTP account with free Cloud access');
   const result = await sendViaConnector(account.email, { from: account.email.from, to, subject: 'Organization email test', text: 'This is a test of your organization email account in Typeroll.' });
   if (!result.ok) throw new OrganizationEmailError('The test email could not be confirmed', 502);
   return { ok: true, id: result.id };

@@ -163,8 +163,8 @@ removes one.
 2. Preview the page (`get_preview_link` or `get_page_preview`) and confirm the
    authoring reference has expanded to a form with `data-tr-form-el` and the
    platform runtime. Click through every step: previews validate, advance steps
-   and show the success message (or name the redirect target) like the
-   published form, marked "Preview – nothing is sent". They store nothing and
+   and explicitly report that nothing was sent when the final step is submitted.
+   A free account also shows that an upgrade is needed for real submissions. They store nothing and
    run no actions, so keep the runtime in any review copy.
 3. Submit a real test entry on a deployed page and confirm it appears in
    Forms → Submissions.

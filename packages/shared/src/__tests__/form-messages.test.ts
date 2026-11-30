@@ -199,3 +199,19 @@ describe('Extension runtime fallback', () => {
     }
   });
 });
+
+it('shows an upgrade refusal as an error without success, redirect or conversion events', async () => {
+  for(const lang of ['en','sv']) {
+    const message=formMessage('account_upgrade_required',lang);
+    await withForm(CONTACT,lang,'https://site.example/contact',async()=>new Response(JSON.stringify({error:message,code:'form_account_upgrade_required'}),{status:403,headers:{'Content-Type':'application/json'}}),async(window,el)=>{
+      let success=0;el.addEventListener('typeroll:form-success',()=>success++);
+      (el.querySelector('[name=email]') as HTMLInputElement).value='synthetic@example.test';
+      submit(window,el);await until(()=>topError(el));
+      expect(topError(el)).toBe(message);
+      expect(window.document.querySelector('.form-done')).toBeNull();
+      expect(success).toBe(0);
+      expect(window.location.href).toBe('https://site.example/contact');
+      expect((el.querySelector('[name=email]') as HTMLInputElement).value).toBe('synthetic@example.test');
+    });
+  }
+});

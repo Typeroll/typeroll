@@ -84,6 +84,8 @@ export async function callFormProvider(
   purpose: "form_action" | "form_options",
   body: Record<string, unknown>,
 ) {
+  const { assertSiteAppAccess } = await import('../organization-access');
+  await assertSiteAppAccess(provider.installation.owner_org_id, provider.installation.site_id);
   const manifest = provider.version.manifest;
   const request = {
     page_id: "forms",

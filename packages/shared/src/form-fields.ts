@@ -188,7 +188,7 @@ export function defaultErrorMessage(code: FieldError['code'], label: string, lan
 export type FormMessageKey =
   // Form shell
   | 'submit' | 'continue' | 'back' | 'progress' | 'thanks' | 'fail'
-  | 'preview_notice' | 'preview_redirect'
+  | 'preview_notice' | 'preview_redirect' | 'preview_upgrade_required' | 'account_upgrade_required'
   // Yes / No answer (form/boolean, render version 16)
   | 'yes' | 'no' | 'clear_answer'
   // Forms runtime, remote-backed forms (prefill and session)
@@ -231,6 +231,14 @@ const FORM_MESSAGES: Record<FormMessageKey, { en: string; sv: string }> = {
     sv: 'Formuläret tar emot väldigt många svar just nu. Försök igen om en stund.',
   },
   preview_refused: { en: 'This is a preview – nothing was sent.', sv: 'Det här är en förhandsvisning – inget skickades.' },
+  preview_upgrade_required: {
+    en: 'Your form was not sent. This is a preview. The website’s account needs to be upgraded before it can receive submissions.',
+    sv: 'Formuläret har inte skickats. Det här är en förhandsvisning. Webbplatsens konto behöver uppgraderas för att kunna ta emot svar.',
+  },
+  account_upgrade_required: {
+    en: 'Your form was not sent. This website’s account needs to be upgraded before it can receive submissions. Please contact the website owner.',
+    sv: 'Formuläret har inte skickats. Webbplatsens konto behöver uppgraderas för att kunna ta emot svar. Kontakta webbplatsens ägare.',
+  },
   missing_token: { en: 'token and data are required', sv: 'Formuläret saknar uppgifter. Ladda om sidan och försök igen.' },
   not_configured: {
     en: 'Form signing is not configured on this server (FORMS_HMAC_SECRET missing).',

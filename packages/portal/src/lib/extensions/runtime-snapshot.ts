@@ -8,6 +8,7 @@ import {
   type PublicExtensionComponent,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { assertSiteAppAccess, OrganizationAccessError } from '../organization-access';
 import { formEmbedInfo, POW_BITS } from '../forms-signing';
 import { extensionBlockTypeId, provisionExtensionBlocks } from './provision';
 import { resolveExtensionVersion } from './resolution';
@@ -26,6 +27,11 @@ export async function buildExtensionRuntimeSnapshot(
 ): Promise<ExtensionRuntimeSnapshot> {
   const store = getStore();
   const installations = await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(orgId, siteId));
+  let appsAllowed = true;
+  if (installations.length) {
+    try { await assertSiteAppAccess(orgId, siteId); }
+    catch (error) { if (error instanceof OrganizationAccessError) appsAllowed = false; else throw error; }
+  }
   const publicInstallations: ExtensionRuntimeSnapshot['installations'] = [];
   // A Core submit token is the public capability to post to a form. A form
   // bound to an app installation (`target`) receives its submissions at that
@@ -40,6 +46,7 @@ export async function buildExtensionRuntimeSnapshot(
     return appBoundForms.get(formId)!;
   };
   for (const installation of installations) {
+    if (!appsAllowed) continue;
     if (installation.status !== 'enabled') continue;
     const version = (await resolveExtensionVersion(installation)).version;
     if (!version) {

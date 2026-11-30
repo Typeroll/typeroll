@@ -18,12 +18,14 @@ export interface FormEmbed {
   submit_token: string | null;
   /**
    * Preview mode (portal previews only — the static build never sets it):
-   * the forms runtime validates and advances steps in the browser and shows
-   * the success message or the redirect target, but sends nothing. The form
+   * the forms runtime validates and advances steps in the browser, then clearly
+   * reports that nothing was sent. The form
    * carries no submit token and a `_preview` marker the submit endpoint
    * refuses, so a preview can never create a submission.
    */
   preview?: boolean;
+  /** The host requires an account upgrade for real submissions. */
+  preview_requires_upgrade?: boolean;
   /**
    * Cloudflare Turnstile site key. When set, the form renders a Turnstile
    * widget and the runtime sends its answer as `cf-turnstile-response`.
@@ -47,6 +49,7 @@ const REMOTE_MESSAGES: ReadonlyArray<readonly [string, FormMessageKey]> = [
 
 /** Wire marker posted by preview forms; the submit endpoint refuses it. */
 export const FORM_PREVIEW_FIELD = '_preview';
+export const FORM_PREVIEW_UPGRADE_FIELD = '_preview_upgrade';
 
 /** One field of a preview step, with the server's messages resolved. */
 export interface FormPreviewField {
@@ -251,11 +254,12 @@ export function renderFormHtml(form: Form, embed: FormEmbed, opts: RenderFormOpt
   // Preview: nothing to sign or prove, and the runtime needs the step graph
   // and the server's validation rules to simulate the submit endpoint.
   const previewAttrs = preview
-    ? ` data-tr-preview="${escapeHtml(JSON.stringify(formPreviewSteps(form, opts.lang)))}" data-msg-redirect="${escapeHtml(formMessage('preview_redirect', lang))}"`
+    ? ` data-tr-preview="${escapeHtml(JSON.stringify(formPreviewSteps(form, opts.lang)))}" data-msg-preview-refused="${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_refused', lang))}" data-msg-redirect="${escapeHtml(formMessage('preview_redirect', lang))}"`
     : '';
   const previewHtml = preview
     ? `<input type="hidden" name="${FORM_PREVIEW_FIELD}" value="1" />
-<p class="form-preview-notice" role="note" style="${PREVIEW_NOTICE_STYLE}">${escapeHtml(formMessage('preview_notice', lang))}</p>
+${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UPGRADE_FIELD}" value="1" />` : ''}
+<p class="form-preview-notice" role="note" style="${PREVIEW_NOTICE_STYLE}">${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_notice', lang))}</p>
 `
     : '';
 

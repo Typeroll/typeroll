@@ -3,12 +3,16 @@ import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOG
 import { resolveBreakpointWidths } from './breakpoints.js';
 import { resolveRenderVersion } from './render-version.js';
 import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, fontFallbackFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
-/** The reserved system family never triggers a network font request. */
+/** Browser-provided families never trigger a network font request. */
 export const SYSTEM_FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'ui-serif', 'ui-sans-serif', 'ui-monospace']);
 export function isSystemFont(value: string): boolean {
-  return ['system', 'system-ui'].includes(value.trim().toLowerCase());
+  const family = value.trim().toLowerCase();
+  return ['system', 'system-ui'].includes(family) || GENERIC_FAMILIES.has(family);
 }
 export function fontFamilyCss(value: string): string {
+  const family = value.trim().toLowerCase();
+  if (GENERIC_FAMILIES.has(family)) return family;
   if (isSystemFont(value)) return SYSTEM_FONT_STACK;
   // Family names are data, never CSS declarations or HTML.
   return `'${value.replace(/[\\'\r\n<>;{}]/g, '')}'`;

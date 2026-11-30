@@ -43,7 +43,7 @@ import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/
 
 import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
-import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
+import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
 import { completedRetentionFields, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays } from '../../../lib/form-submissions';
 import {
@@ -190,7 +190,7 @@ export const POST: APIRoute = async (context) => {
   // marker outright, whatever else the request holds, so a preview (or a
   // no-JS post from one) can never store a submission or run an action.
   if (data && Object.hasOwn(data, FORM_PREVIEW_FIELD)) {
-    const message = formMessage('preview_refused', lang);
+    const message = formMessage(data[FORM_PREVIEW_UPGRADE_FIELD] === '1' ? 'preview_upgrade_required' : 'preview_refused', lang);
     if (data._protocol === '1') {
       return jsonCors({ v: 1, ok: false, preview: true, errors: [{ field: null, code: 'preview', message }] }, 403);
     }
@@ -209,13 +209,16 @@ export const POST: APIRoute = async (context) => {
     return respond(wantsHtml, { error: formMessage('invalid_token', lang) }, 403, backUrl, lang);
   }
   const { orgId, siteId, formId } = parts;
+  const store = getStore();
+  lang = await siteLanguage(store, orgId, siteId);
   try { await assertOrganizationAccess(orgId, 'forms'); }
   catch (error) {
     if (!(error instanceof OrganizationAccessError)) throw error;
+    if (['organization_subscription_required', 'organization_access_ended', 'organization_trial_ended', 'organization_access_paused'].includes(error.access.reason ?? '')) {
+      return respond(wantsHtml, { error: formMessage('account_upgrade_required', lang), code: 'form_account_upgrade_required' }, 403, backUrl, lang);
+    }
     return respond(wantsHtml, { error: error.message, code: 'form_service_unavailable' }, 503, backUrl, lang);
   }
-  const store = getStore();
-  lang = await siteLanguage(store, orgId, siteId);
 
   // 2b. Proof-of-work + per-form ceiling. A valid `_pow` (computed by the
   // forms runtime in the background) buys the normal budget; without it

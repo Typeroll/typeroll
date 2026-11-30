@@ -66,3 +66,13 @@ describe('site design tokens', () => {
     for (const value of ['unknown', 'red;display:none', 'url(https://example.com)', 'color-mix(in srgb, red;foo, #fff)']) expect(validColor(value)).toBe(false);
   });
 });
+
+it('keeps browser generic font roles local and preserves their CSS meaning', async () => {
+  const { isSystemFont, fontFamilyCss } = await import('../fonts');
+  for (const family of ['serif', 'sans-serif', 'monospace', 'ui-monospace']) {
+    expect(isSystemFont(family)).toBe(true);
+    expect(fontFamilyCss(family)).toBe(family);
+  }
+  expect(isSystemFont('Fraunces')).toBe(false);
+  expect(fontFamilyCss('Fraunces')).toBe("'Fraunces'");
+});

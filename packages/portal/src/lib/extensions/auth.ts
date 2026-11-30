@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { assertSiteAppAccess, OrganizationAccessError } from '../organization-access';
 import { contractClaim } from './contract-claim';
 import {
   EXTENSION_HOST_PROTOCOL_VERSION,
@@ -26,6 +27,14 @@ export class ExtensionAuthError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message);
     this.name = 'ExtensionAuthError';
+  }
+}
+
+async function assertAppAccess(org: string, site: string): Promise<void> {
+  try { await assertSiteAppAccess(org, site); }
+  catch (error) {
+    if (error instanceof OrganizationAccessError) throw new ExtensionAuthError(error.message, error.status);
+    throw error;
   }
 }
 
@@ -433,6 +442,7 @@ export async function issueExtensionLaunchGrant(args: {
   minimumPermission: SharePermission;
   now?: Date;
 }): Promise<{ code: string; expires_at: string }> {
+  await assertAppAccess(args.ownerOrgId, args.siteId);
   const ranks: Record<SharePermission, number> = { read: 0, write: 1, admin: 2 };
   if (ranks[args.permission] < ranks[args.minimumPermission]) throw new ExtensionAuthError('Insufficient permission', 403);
   const store = getStore();
@@ -470,6 +480,7 @@ export async function exchangeExtensionLaunchCode(args: {
   const parsed = decodeLaunchCode(args.code);
   const reject = () => { throw new ExtensionAuthError('Invalid or expired launch code', 401); };
   if (!parsed) reject();
+  await assertAppAccess(parsed!.orgId, parsed!.siteId);
   const store = getStore();
   const installation = await store.getDoc<ExtensionInstallation>(paths.extensionInstallation(parsed!.orgId, parsed!.siteId, parsed!.installationId));
   if (!installation || installation.status !== 'enabled') reject();
@@ -588,6 +599,7 @@ export async function authenticateInstallationCredential(args: {
   credential: string;
   now?: Date;
 }): Promise<{ installation: ExtensionInstallation; scopes: ExtensionScope[] }> {
+  await assertAppAccess(args.ownerOrgId, args.siteId);
   const match = /^tri_([A-Za-z0-9_-]{8})_([A-Za-z0-9_-]+)$/.exec(args.credential);
   if (!match) throw new ExtensionAuthError('Invalid installation credential', 401);
   const store = getStore();
