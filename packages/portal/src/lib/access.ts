@@ -160,8 +160,11 @@ export type SiteContext = {
    * the distinction belongs in the guard rather than in every caller.
    *
    * Used where "can this session act as the site's owner" differs from "may
-   * this session read/write": the editor preview renders block JS only for
-   * owners, because preview runs on the portal's origin.
+   * this session read/write": minting site API keys, sharing the site, the
+   * organization collection, and owner-organization data such as Hosting
+   * Groups and API key metadata. It does not gate block JS in previews: the
+   * editor canvas never runs block JS, and other previews run it in an
+   * opaque-origin sandbox, whoever views them.
    */
   is_owner: boolean;
 };

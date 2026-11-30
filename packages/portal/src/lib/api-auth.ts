@@ -517,7 +517,7 @@ async function resolveApiKey(
     return { ok: false, response: json({ error: `This token is not allowed to use organization "${declaredOrg}".`, code: 'token_organization_not_allowed' }, 403) };
   }
   const resolved = verified.personalUserId
-    ? await resolvePersonalSite(verified.personalUserId, declaredOrg!, urlSiteId)
+    ? await resolvePersonalSite(verified.personalUserId, declaredOrg!, urlSiteId, verified.allowedOrgIds)
     : await resolveTokenSite(verified.orgId, verified.siteId, urlSiteId);
   if (!resolved) {
     // The key itself is valid, so say the Site is out of reach rather than
@@ -646,14 +646,23 @@ export function requireApiCollection(ctx: ApiContext): GuardResult<ApiContext> {
 
 /**
  * True when the caller acts for the organization that owns the site: an
- * org-scoped key of that organization, a site-scoped key, or a personal
- * connection through owner-organization membership. False for any caller that
- * reaches the site through a cross-org share and for Extension installation
- * credentials. Owner-only actions (sharing the site, minting credentials,
- * changing its lifecycle) gate on this as well as on `admin`.
+ * org-scoped key of that organization, a site-scoped key the owning
+ * organization minted, or a personal connection through owner-organization
+ * membership. False for any caller that reaches the site through a cross-org
+ * share, for a site key minted through a share (see apiKeyCreatedOutsideOwner)
+ * and for Extension installation credentials. Owner-only actions (sharing the
+ * site, minting credentials, changing its lifecycle) gate on this as well as
+ * on `admin`.
+ *
+ * Site-scoped keys are stored under the owning organization whoever minted
+ * them. Before minting was restricted to the owner, an administrator of a
+ * share recipient could mint one, and it would pass the organization check.
  */
-export function isApiSiteOwner(ctx: ApiContext): boolean {
-  return !ctx.extensionIdentity && ctx.orgId === ctx.tokenOrgId;
+export async function isApiSiteOwner(ctx: ApiContext): Promise<boolean> {
+  if (ctx.extensionIdentity || ctx.orgId !== ctx.tokenOrgId) return false;
+  if (!ctx.personalUserId && ctx.tokenSiteId !== null
+    && await apiKeyCreatedOutsideOwner(ctx.orgId, ctx.tokenSiteId, ctx.keyPrefix)) return false;
+  return true;
 }
 
 /**
@@ -661,25 +670,17 @@ export function isApiSiteOwner(ctx: ApiContext): boolean {
  * archiving, restoring and purging a retired site's media.
  *
  * Owner-organization admins only, exactly as in the portal: an org-scoped key
- * of the owning organization or a site-scoped key (both resolve to `admin`).
- * A key that reaches the site through a cross-org share is refused however
- * privileged the share, and so is an Extension installation credential.
- *
- * Site-scoped keys are stored under the owning organization whoever minted
- * them. Before minting was restricted to the owner, an administrator of a
- * share recipient could mint one, and it would pass the organization check
- * above. Such a key is refused here too (see apiKeyCreatedOutsideOwner).
+ * of the owning organization or a site-scoped key it minted (both resolve to
+ * `admin`). A key that reaches the site through a cross-org share is refused
+ * however privileged the share, and so is an Extension installation
+ * credential (see isApiSiteOwner).
  */
 export async function requireApiSiteLifecycleChange(ctx: ApiContext): Promise<GuardResult<ApiContext>> {
-  if (!isApiSiteOwner(ctx)) {
+  if (!await isApiSiteOwner(ctx)) {
     return { ok: false, response: apiError('Only the owning organization can change a site lifecycle', 403, ctx) };
   }
   if (ctx.permission !== 'admin') {
     return { ok: false, response: apiError('Insufficient permission (admin required)', 403, ctx) };
-  }
-  if (!ctx.personalUserId && ctx.tokenSiteId !== null
-    && await apiKeyCreatedOutsideOwner(ctx.orgId, ctx.tokenSiteId, ctx.keyPrefix)) {
-    return { ok: false, response: apiError('Only the owning organization can change a site lifecycle', 403, ctx) };
   }
   return { ok: true, value: ctx };
 }
@@ -699,7 +700,7 @@ export const OWNER_AUTHORITY_REQUIRED = 'owner_authority_required';
  */
 export async function requireApiOwnerAuthority(ctx: ApiContext, action: string): Promise<GuardResult<ApiContext>> {
   const refuse = (message: string) => ({ ok: false as const, response: apiError(message, 403, ctx, { code: OWNER_AUTHORITY_REQUIRED }) });
-  if (!isApiSiteOwner(ctx)) return refuse(`Only an owner of the organization that owns this site can ${action}.`);
+  if (!await isApiSiteOwner(ctx)) return refuse(`Only an owner of the organization that owns this site can ${action}.`);
   if (!ctx.personalUserId) {
     return refuse(`Only an organization owner can ${action}, through their own MCP connection or personal API token. Organization and site API keys cannot.`);
   }

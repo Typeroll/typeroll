@@ -116,6 +116,34 @@ describe('POST /api/sites/{siteId}/shares', () => {
     } as any) as Response;
     expect(res.status).toBe(400);
   });
+
+  it('refuses an org_id that is not a single path segment', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    // A document that exists under a nested path must not pass as an organization.
+    await getStore().setDoc(paths.site(RECIPIENT, 'other-site'), { name: 'Other' });
+    const mod = await import('../../pages/api/sites/[siteId]/shares/index');
+    for (const orgId of [`${RECIPIENT}/sites/other-site`, '..', 'a\\b', `${RECIPIENT} `]) {
+      const res = await (mod.POST as APIRoute)({
+        request: makeRequest({ org_id: orgId, permission: 'read' }),
+        params: { siteId: SITE },
+        cookies: fakeCookies,
+        locals: {},
+      } as any) as Response;
+      expect(res.status).toBe(400);
+    }
+    expect(await getStore().listDocs(paths.shares(OWNER, SITE))).toEqual([]);
+  });
+
+  it('refuses an unknown org_slug', async () => {
+    const mod = await import('../../pages/api/sites/[siteId]/shares/index');
+    const res = await (mod.POST as APIRoute)({
+      request: makeRequest({ org_slug: 'no-such-org', permission: 'read' }),
+      params: { siteId: SITE },
+      cookies: fakeCookies,
+      locals: {},
+    } as any) as Response;
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('DELETE /api/sites/{siteId}/shares/{shareId}', () => {

@@ -381,6 +381,15 @@ see unsaved drafts; that choice is signed into the link. Anyone holding the link
 sees unpublished content, so creating one needs write permission on the site, in
 the portal as well as through the API.
 
+A link ends before its expiry when it is revoked (`revoke_preview_link`), when
+a share of the site is revoked or lowered, and when a member leaves an
+Organization that owns the site or holds a share of it. The last two end every
+preview link of the affected sites; create a new one if you still need it.
+Image addresses a preview already handed out stay valid for at most 60
+seconds, so images can take up to a minute longer to stop loading. Links
+created by an earlier Core release keep working until they expire, at most 24
+hours.
+
 From Core 0.3.39, navigation between preview pages uses ordinary browser
 history. Back and Forward restore the previous scroll position without a
 second scripted frame reload. Previews still read current CMS content when

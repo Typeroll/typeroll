@@ -70,6 +70,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     includeWorkingCopies: body.include_working_copy === true,
     renderVersion: body.render_version,
     contentRevision: derivation.content_revision,
+    previewEpoch: ctx.site.preview_epoch,
   });
 
   // Astro's Node adapter on Cloud Run drops X-Forwarded-Host and reports

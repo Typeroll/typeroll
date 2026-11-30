@@ -170,3 +170,115 @@ describe('site keys minted through a share before minting was owner-only', () =>
     expect(await verifyApiToken(ownerKey.token)).not.toBeNull();
   });
 });
+
+describe('share recipients and owner-organization data', () => {
+  async function ownerSiteKey() {
+    const { createApiKey } = await import('../../lib/api-keys');
+    const { key } = await createApiKey({ orgId: OWNER, siteId: SITE, name: 'owner', createdBy: 'owner@owner.example', createdByOrgId: OWNER });
+    await (await store()).updateDoc(paths.apiKey(OWNER, SITE, key.id), { last_used_ip: '192.0.2.10' });
+    return key.id;
+  }
+
+  async function seedSecondGroup() {
+    await (await store()).setDoc(`${paths.org(OWNER)}/hosting_groups/group-two`, {
+      name: 'Second', revision: 'r1', sites_domain: 'second.example', dns_mode: 'automatic',
+    });
+  }
+
+  async function bearerCall(mod: Promise<Record<string, unknown>>, method: string, params: Record<string, string>, token: string): Promise<Response> {
+    const handler = (await mod)[method] as APIRoute;
+    return handler({
+      request: new Request(`http://localhost/api/v1/sites/${SITE}`, { method, headers: { authorization: `Bearer ${token}` } }),
+      params,
+    } as never) as Promise<Response>;
+  }
+
+  async function orgKey(org: string) {
+    const { createApiKey } = await import('../../lib/api-keys');
+    return (await createApiKey({ orgId: org, siteId: null, name: org, createdBy: `admin@${org}.example` })).token;
+  }
+
+  it('lists site keys without creator and last address, and cannot revoke owner keys (session)', async () => {
+    await seed('admin');
+    const ownerKeyId = await ownerSiteKey();
+    const listed = await call(import('../../pages/api/sites/[siteId]/api-keys/index'), 'GET', { siteId: SITE });
+    expect(listed.status).toBe(200);
+    const [key] = (await listed.json() as { keys: Array<Record<string, unknown>> }).keys;
+    expect(key).toMatchObject({ id: ownerKeyId, name: 'owner' });
+    expect(key).not.toHaveProperty('created_by');
+    expect(key).not.toHaveProperty('last_used_ip');
+
+    const revoked = await call(import('../../pages/api/sites/[siteId]/api-keys/[prefix]'), 'DELETE', { siteId: SITE, prefix: ownerKeyId });
+    expect(revoked.status).toBe(403);
+    expect((await (await store()).getDoc<SiteApiKey>(paths.apiKey(OWNER, SITE, ownerKeyId)))?.revoked_at).toBeUndefined();
+  });
+
+  it('lists site keys without creator and last address, and cannot revoke owner keys (API)', async () => {
+    await seed('admin');
+    const ownerKeyId = await ownerSiteKey();
+    const token = await orgKey(RECIPIENT);
+    const listed = await bearerCall(import('../../pages/api/v1/sites/[siteId]/api-keys/index'), 'GET', { siteId: SITE }, token);
+    expect(listed.status).toBe(200);
+    const [key] = (await listed.json() as { keys: Array<Record<string, unknown>> }).keys;
+    expect(key).toMatchObject({ id: ownerKeyId });
+    expect(key).not.toHaveProperty('created_by');
+    expect(key).not.toHaveProperty('last_used_ip');
+
+    const revoked = await bearerCall(import('../../pages/api/v1/sites/[siteId]/api-keys/[prefix]'), 'DELETE', { siteId: SITE, prefix: ownerKeyId }, token);
+    expect(revoked.status).toBe(403);
+    expect((await (await store()).getDoc<SiteApiKey>(paths.apiKey(OWNER, SITE, ownerKeyId)))?.revoked_at).toBeUndefined();
+  });
+
+  it('can still revoke a key created outside the owning organization', async () => {
+    await seed('admin');
+    const { createApiKey } = await import('../../lib/api-keys');
+    const { key } = await createApiKey({ orgId: OWNER, siteId: SITE, name: 'minted via share', createdBy: 'dev@typeroll.local', createdByOrgId: RECIPIENT });
+    const revoked = await bearerCall(import('../../pages/api/v1/sites/[siteId]/api-keys/[prefix]'), 'DELETE', { siteId: SITE, prefix: key.id }, await orgKey(RECIPIENT));
+    expect(revoked.status).toBe(200);
+  });
+
+  it('owner callers keep the full key metadata', async () => {
+    await seed('admin');
+    const ownerKeyId = await ownerSiteKey();
+    const listed = await bearerCall(import('../../pages/api/v1/sites/[siteId]/api-keys/index'), 'GET', { siteId: SITE }, await orgKey(OWNER));
+    const keys = (await listed.json() as { keys: Array<Record<string, unknown>> }).keys;
+    expect(keys.find((key) => key.id === ownerKeyId)).toMatchObject({ created_by: 'owner@owner.example', last_used_ip: '192.0.2.10' });
+  });
+
+  it('see only the assigned Hosting Group (session and API)', async () => {
+    await seed('admin');
+    await seedSecondGroup();
+    const session = await call(import('../../pages/api/sites/[siteId]/publishing/hosting-group'), 'GET', { siteId: SITE });
+    expect(session.status).toBe(200);
+    const sessionBody = await session.json() as { selected: { id: string }; groups: Array<{ id: string }> };
+    expect(sessionBody.selected.id).toBe('default');
+    expect(sessionBody.groups.map((group) => group.id)).toEqual(['default']);
+
+    const route = import('../../pages/api/v1/sites/[siteId]/publishing/hosting-group');
+    const recipient = await bearerCall(route, 'GET', { siteId: SITE }, await orgKey(RECIPIENT));
+    expect((await recipient.json() as { groups: Array<{ id: string }> }).groups.map((group) => group.id)).toEqual(['default']);
+    const owner = await bearerCall(route, 'GET', { siteId: SITE }, await orgKey(OWNER));
+    expect((await owner.json() as { groups: Array<{ id: string }> }).groups.map((group) => group.id)).toEqual(['default', 'group-two']);
+  });
+
+  it('cannot share the site or change shares with a site key minted through the share', async () => {
+    await seed('admin');
+    const { createApiKey } = await import('../../lib/api-keys');
+    const recipientMinted = (await createApiKey({ orgId: OWNER, siteId: SITE, name: 'via share', createdBy: 'dev@typeroll.local', createdByOrgId: RECIPIENT })).token;
+    const ownerMinted = (await createApiKey({ orgId: OWNER, siteId: SITE, name: 'owner', createdBy: 'owner@owner.example', createdByOrgId: OWNER })).token;
+    const share = (token: string, method: 'POST' | 'PATCH' | 'DELETE') => {
+      const mod = method === 'POST'
+        ? import('../../pages/api/v1/sites/[siteId]/shares/index')
+        : import('../../pages/api/v1/sites/[siteId]/shares/[shareId]');
+      return mod.then(async (m) => (m as Record<string, APIRoute>)[method]({
+        request: new Request(`http://localhost/api/v1/sites/${SITE}/shares`, {
+          method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: method === 'DELETE' ? undefined : JSON.stringify(method === 'POST' ? { org_id: THIRD, permission: 'read' } : { permission: 'read' }),
+        }),
+        params: { siteId: SITE, shareId: 'share-1' },
+      } as never) as Promise<Response>);
+    };
+    for (const method of ['POST', 'PATCH', 'DELETE'] as const) expect((await share(recipientMinted, method)).status).toBe(403);
+    expect((await share(ownerMinted, 'POST')).status).toBe(201);
+  });
+});

@@ -23,6 +23,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ctx = guard.value;
   const body = await request.json().catch(() => null);
   if (body === null) return apiError('Invalid JSON', 400, ctx);
-  const outcome = await previewBlockTypeDraft(ctx, body, { allowScript: true });
+  // As in the portal: a read-only caller's definition may not carry a script.
+  const outcome = await previewBlockTypeDraft(ctx, body, { allowScript: ctx.permission !== 'read' });
   return apiResponse(ctx, outcome.body, outcome.status);
 };

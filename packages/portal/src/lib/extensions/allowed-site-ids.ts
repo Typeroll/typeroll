@@ -6,14 +6,10 @@
 // silently never matching.
 
 import { ExtensionRegistryError } from './registry';
+import { isIdSegment } from '../id-segment';
 
 export const MAX_ALLOWED_SITE_IDS = 500;
 
-/** One id segment: 1–128 characters, no separators, whitespace or control
- *  characters, and not a relative path name. Same rule as stored ids. */
-function isIdSegment(value: string): boolean {
-  return value.length >= 1 && value.length <= 128 && value !== '.' && value !== '..' && !/[/\\\s\x00-\x1f\x7f]/.test(value);
-}
 
 export function isAllowedSiteEntry(entry: string): boolean {
   const separator = entry.indexOf('/');

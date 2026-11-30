@@ -174,7 +174,7 @@ describe('review preview images', () => {
 });
 
 describe('preview media route', () => {
-  it('lets the browser keep a preview image for the review, bounded by the link', async () => {
+  it('issues storage URLs no longer than the revocation grace', async () => {
     vi.stubEnv('PREVIEW_HMAC_SECRET', 'synthetic-preview-secret-for-tests-only-0123456789');
     await connect();
     const sha = 'c'.repeat(64);
@@ -187,12 +187,22 @@ describe('preview media route', () => {
       const { token } = signPreviewTicket({ orgId: 'org', siteId: 'site', versionId: 'main', ttlSeconds });
       return GET({ params: { siteId: 'site', mediaId: 'oven' }, request: new Request(`https://cms.example.com/preview/site/media/oven?token=${encodeURIComponent(token)}${query}`) } as never);
     };
+    const { PREVIEW_MEDIA_GRACE_SECONDS } = await import('../../lib/preview-signing');
     const day = await get(86400, '&variant=w1024.webp');
     expect(day.status).toBe(302);
-    expect(day.headers.get('Cache-Control')).toBe('private, max-age=3600');
-    expect(new URL(day.headers.get('Location')!).pathname).toContain(`/prepared/v2/${sha}/w1024.webp`);
+    expect(day.headers.get('Cache-Control')).toBe(`private, max-age=${PREVIEW_MEDIA_GRACE_SECONDS - 10}`);
+    const location = new URL(day.headers.get('Location')!);
+    expect(location.pathname).toContain(`/prepared/v2/${sha}/w1024.webp`);
+    expect(Number(location.searchParams.get('X-Amz-Expires'))).toBeLessThanOrEqual(PREVIEW_MEDIA_GRACE_SECONDS);
+    expect(location.searchParams.get('response-cache-control')).toBe('private, no-store');
     // A link about to expire is not cached past its expiry.
-    expect((await get(100)).headers.get('Cache-Control')).toBe('private, no-store');
+    const now = Date.now();
+    const { token } = signPreviewTicket({ orgId: 'org', siteId: 'site', versionId: 'main', ttlSeconds: 3600 });
+    vi.spyOn(Date, 'now').mockReturnValue(now + (3600 - 8) * 1000);
+    const ending = await GET({ params: { siteId: 'site', mediaId: 'oven' }, request: new Request(`https://cms.example.com/preview/site/media/oven?token=${encodeURIComponent(token)}`) } as never);
+    vi.mocked(Date.now).mockRestore();
+    expect(ending.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(Number(new URL(ending.headers.get('Location')!).searchParams.get('X-Amz-Expires'))).toBeLessThanOrEqual(8);
     expect((await get(86400, '&variant=w4000.webp')).status).toBe(404);
   });
 });

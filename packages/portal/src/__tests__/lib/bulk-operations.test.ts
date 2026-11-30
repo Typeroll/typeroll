@@ -198,6 +198,37 @@ describe('bulkReplaceText', () => {
     expect(r.sample_diffs[0].after).toContain('$12.99');
   });
 
+  it('rejects regex patterns with unbounded backtracking', async () => {
+    await setup();
+    await seedPage('home', '<p>aaaa</p>');
+    const { bulkReplaceText, findPagesMatching } = await import('../../lib/bulk-operations');
+    await expect(
+      bulkReplaceText(ORG, SITE, MAIN_VERSION_ID, { pattern: '(a+)+$', replacement: 'x', regex: true }),
+    ).rejects.toThrow(/^Unsupported regex:/);
+    await expect(
+      findPagesMatching(ORG, SITE, MAIN_VERSION_ID, { regex: '.*a.*a.*b' }),
+    ).rejects.toThrow(/^Unsupported regex:/);
+  });
+
+  it('refuses oversized regex input before writing any page', async () => {
+    await setup();
+    const { MAX_REGEX_TEXT_LENGTH } = await import('../../lib/regex-safety');
+    await seedPage('a-small', '<p>299 kr</p>');
+    await seedPage('b-large', `<p>299 kr ${'x'.repeat(MAX_REGEX_TEXT_LENGTH)}</p>`);
+    const { bulkReplaceText, findPagesMatching } = await import('../../lib/bulk-operations');
+    await expect(
+      bulkReplaceText(ORG, SITE, MAIN_VERSION_ID, { pattern: '\\d+ kr', replacement: '349 kr', regex: true, save: true }),
+    ).rejects.toThrow('page b-large html_content');
+    const { vstore } = await import('../../lib/version-store');
+    expect((await vstore.page(ORG, SITE, MAIN_VERSION_ID, 'a-small'))?.html_content).toContain('299 kr');
+    const { listWorkingCopies } = await import('../../lib/working-copy');
+    expect(await listWorkingCopies({ orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID })).toEqual([]);
+
+    // Literal mode is linear and has no size limit.
+    const literal = await findPagesMatching(ORG, SITE, MAIN_VERSION_ID, { contains: '299 kr' });
+    expect(literal.total).toBe(2);
+  });
+
   it('rejects when pattern is missing', async () => {
     await setup();
     const { bulkReplaceText } = await import('../../lib/bulk-operations');

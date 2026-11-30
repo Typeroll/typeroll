@@ -3,7 +3,7 @@
 // block scripts" toggle, archive/restore, purging an archived site's media and
 // the media upload pre-flight.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { MAIN_VERSION_ID, paths, ARCHIVED_SITE_MESSAGE } from '@typeroll/shared';
 import type { APIRoute } from 'astro';
@@ -172,6 +172,46 @@ describe('PATCH /v1/sites/{siteId} — ai_scripts_enabled', () => {
     const res = await call(siteRoute(), 'PATCH', `/api/v1/sites/${SHARED}`, { siteId: SHARED }, orgKey, { ai_scripts_enabled: true });
     expect(res.status).toBe(403);
     expect((await siteDoc(OTHER_ORG, SHARED))?.ai_scripts_enabled).toBeUndefined();
+  });
+});
+
+describe('PATCH /v1/sites/{siteId} — domain and concurrent fields', () => {
+  beforeEach(async () => { await resetDatastore(); });
+
+  it('refuses domain and points to the domain endpoint, leaving the site unchanged', async () => {
+    const { siteKey } = await setup({ site: { domain: 'example.com', domain_status: 'live' } });
+    for (const domain of ['attacker.example', '']) {
+      const res = await call(siteRoute(), 'PATCH', `/api/v1/sites/${SITE}`, { siteId: SITE }, siteKey, { domain, name: 'Renamed' });
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error: string; code: string };
+      expect(body.code).toBe('domain_not_writable');
+      expect(body.error).toContain(`/api/v1/sites/${SITE}/domain`);
+    }
+    const doc = await siteDoc();
+    expect(doc).toMatchObject({ domain: 'example.com', domain_status: 'live', name: SITE });
+    const read = await call(siteRoute(), 'GET', `/api/v1/sites/${SITE}`, { siteId: SITE }, siteKey);
+    expect((await read.json() as { domain: string }).domain).toBe('example.com');
+  });
+
+  it('writes only the named fields over the current document', async () => {
+    const { siteKey } = await setup({ site: { slug: 'old-slug' } });
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    // Another writer changes the site between this request's read and write.
+    const original = store.compareAndReplaceDoc.bind(store);
+    let attempts = 0;
+    const spy = vi.spyOn(store, 'compareAndReplaceDoc').mockImplementation(async (...args) => {
+      if (attempts++ === 0) await store.updateDoc(paths.site(ORG, SITE), { domain: 'example.com', domain_status: 'pending' });
+      return original(...args);
+    });
+
+    const res = await call(siteRoute(), 'PATCH', `/api/v1/sites/${SITE}`, { siteId: SITE }, siteKey, { name: 'New name', slug: '' });
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(attempts).toBe(2);
+    const doc = await siteDoc();
+    expect(doc).toMatchObject({ name: 'New name', domain: 'example.com', domain_status: 'pending' });
+    expect(doc && 'slug' in doc).toBe(false);
   });
 });
 

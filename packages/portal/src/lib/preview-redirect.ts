@@ -2,11 +2,11 @@ import { isolatedPreviewOrigin, type PreviewScope } from './preview-origin';
 import { signPreviewTicket } from './preview-signing';
 
 /** Mint only after the normal portal session/site/version guard succeeds. */
-export function redirectToIsolatedPreview(request: Request, scope: PreviewScope, args: { slug: string; workingCopy?: boolean; canvas?: boolean; pageId?: string }): Response | null {
+export function redirectToIsolatedPreview(request: Request, scope: PreviewScope, args: { slug: string; workingCopy?: boolean; canvas?: boolean; pageId?: string; previewEpoch?: string }): Response | null {
   const origin = isolatedPreviewOrigin(scope);
   if (!origin) return null;
   const { token } = signPreviewTicket({ orgId: scope.org_id, siteId: scope.site_id, versionId: scope.version_id,
-    ttlSeconds: 3600, includeWorkingCopies: args.workingCopy,
+    ttlSeconds: 3600, includeWorkingCopies: args.workingCopy, previewEpoch: args.previewEpoch,
     ...(args.canvas ? { canvas: { ...(args.pageId ? { page_id: args.pageId } : {}) } } : {}),
   });
   const target = new URL(`/preview/${encodeURIComponent(scope.site_id)}/${args.slug.replace(/^\/+/, '')}`, origin);

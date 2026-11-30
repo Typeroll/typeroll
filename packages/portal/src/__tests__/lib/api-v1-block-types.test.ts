@@ -173,6 +173,27 @@ describe('v1 block types: create, validate and preview', () => {
     // Invalid package reaches validation rather than a false admin-only guard.
     expect((await call('import', 'POST', { ...asEditor, body: { zip_base64: 'x' } })).status).toBe(400);
   });
+
+  it('refuses a block script in validate and preview for a read-only caller, as the portal does', async () => {
+    const { writeShare } = await import('../../lib/shares');
+    await writeShare({
+      id: 'share-read', site_id: SITE, owner_org_id: ORG, shared_with_org_id: 'readerorg',
+      permission: 'read', created_at: Date.now(), created_by: 'owner@example.com',
+    } satisfies SiteShare);
+    const { createApiKey } = await import('../../lib/api-keys');
+    const readToken = (await createApiKey({ orgId: 'readerorg', siteId: null, name: 'reader', createdBy: 'reader' })).token;
+    const scripted = { ...card, script: 'console.log(1)' };
+    const scriptProblem = (problems: Array<{ path: string }>) => problems.some((problem) => problem.path === '/script');
+
+    const readValidate = await (await call('validate', 'POST', { token: readToken, body: scripted })).json() as { problems: Array<{ path: string }> };
+    expect(scriptProblem(readValidate.problems)).toBe(true);
+    const readPreview = await (await call('preview', 'POST', { token: readToken, body: { definition: scripted } })).json() as { ok: boolean; problems: Array<{ path: string }> };
+    expect(readPreview.ok).toBe(false);
+    expect(scriptProblem(readPreview.problems)).toBe(true);
+
+    const writeValidate = await (await call('validate', 'POST', { token: writeToken, body: scripted })).json() as { problems: Array<{ path: string }> };
+    expect(scriptProblem(writeValidate.problems)).toBe(false);
+  });
 });
 
 describe('v1 block types: changing a type in use', () => {

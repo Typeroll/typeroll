@@ -39,11 +39,11 @@ export const GET: APIRoute = async ({ request, params }) => {
 
 /**
  * Edit Site-level fields (separate from per-version settings). v1 allows
- * the agent to set name, slug, domain, language and ai_scripts_enabled
- * ("Allow AI to write block scripts", admin only — the same check as the
- * portal's Settings → Custom code toggle). slug and domain are admin only
- * too: domain becomes the canonical URL of every build. slug is
- * uniqueness-checked across the org.
+ * the agent to set name, slug, language and ai_scripts_enabled ("Allow AI
+ * to write block scripts", admin only — the same check as the portal's
+ * Settings → Custom code toggle). slug is admin only too and
+ * uniqueness-checked across the org. `domain` is owned by the domain
+ * lifecycle service (/api/v1/sites/{siteId}/domain) and refused here.
  */
 export const PATCH: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -52,8 +52,16 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   const body = (await request.json().catch(() => null)) as Partial<Site> | null;
   if (!body) return apiError('Invalid JSON body');
 
-  if ((body.slug !== undefined || body.domain !== undefined) && ctx.permission !== 'admin') {
-    return apiError('Insufficient permission (admin required to change slug or domain)', 403, ctx);
+  if (body.domain !== undefined) {
+    return apiError(
+      `domain cannot be changed here; use /api/v1/sites/${ctx.site.id}/domain (POST to add, DELETE to remove)`,
+      400,
+      ctx,
+      { code: 'domain_not_writable' },
+    );
+  }
+  if (body.slug !== undefined && ctx.permission !== 'admin') {
+    return apiError('Insufficient permission (admin required to change slug)', 403, ctx);
   }
 
   const update: Record<string, unknown> = {};
@@ -61,14 +69,6 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     const name = String(body.name).trim();
     if (!name) return apiError('name cannot be empty');
     update.name = name;
-  }
-  if (body.domain !== undefined) {
-    // Plain hostname (no scheme, no path). Empty string clears the field.
-    const domain = String(body.domain).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-      return apiError('domain must be a bare hostname, e.g. "example.com"');
-    }
-    update.domain = domain || undefined;
   }
   if (body.language !== undefined) {
     const parsed = parseSiteLanguage(body.language);
@@ -98,10 +98,20 @@ export const PATCH: APIRoute = async ({ request, params }) => {
 
   if (Object.keys(update).length === 0) return apiError('No writable fields in body');
 
+  // Replace only the named fields of the current document, so concurrent
+  // writers (domain lifecycle, publishing, settings) keep their changes and
+  // a cleared field is removed rather than merged.
   const store = getStore();
-  await store.setDoc(paths.site(ctx.orgId, ctx.site.id), { ...ctx.site, ...update });
-  const fresh = await store.getDoc<Site>(paths.site(ctx.orgId, ctx.site.id));
-  return apiResponse(ctx, {
-    ...project((fresh ?? ctx.site) as Site & { id: string }, ctx.versionId),
-  }, 200, body);
+  const sitePath = paths.site(ctx.orgId, ctx.site.id);
+  let fresh: (Site & { id: string }) | null = null;
+  for (let attempt = 0; attempt < 3 && !fresh; attempt++) {
+    const current = await store.getDoc<Site>(sitePath);
+    if (!current) return apiError('Site not found', 404, ctx);
+    const { id: _id, ...rest } = current;
+    const next: Record<string, unknown> = { ...rest, ...update };
+    for (const key of Object.keys(update)) if (next[key] === undefined) delete next[key];
+    if (await store.compareAndReplaceDoc(sitePath, current, next)) fresh = { ...(next as unknown as Site), id: current.id };
+  }
+  if (!fresh) return apiError('Site changed while saving; retry the request', 409, ctx);
+  return apiResponse(ctx, project(fresh, ctx.versionId), 200, body);
 };

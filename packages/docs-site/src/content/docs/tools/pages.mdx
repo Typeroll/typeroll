@@ -420,6 +420,16 @@ search_pages contains="calendly"   ← pages with a Calendly embed
 search_pages contains="/old-path"  ← pages with a stale internal link
 ```
 
+A `regex` is limited to 200 characters. Patterns whose matching time can grow
+out of proportion to the text are refused: backreferences, nested quantifiers
+such as `(a+)+`, and repeated parts that can match the same characters, such as
+`.*a.*` or `\d+\d+`. Separate repeated parts with a required character that
+neither can match (`\d+-\d+`). Each searched text value may be at most 50,000
+characters, and one request at most 10,000,000 characters and 2 seconds of
+regex evaluation. `bulk_replace_text` with `regex=true` applies the same
+limits and writes nothing when a limit is reached. `contains` has none of
+these limits.
+
 ## `delete_page`
 
 Permanently deletes a page. This also removes it from the next deploy.

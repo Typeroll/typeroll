@@ -221,6 +221,13 @@ export function apiKeySummary(k: SiteApiKey) {
   };
 }
 
+/** apiKeySummary for a caller that reaches the site through a share: without
+ * the owner organization's personal data (creator email, last client IP). */
+export function apiKeyShareSummary(k: SiteApiKey) {
+  const { created_by: _createdBy, last_used_ip: _lastUsedIp, ...rest } = apiKeySummary(k);
+  return rest;
+}
+
 /** Validate the human label for a new key. Same rule for UI and API. */
 export function parseApiKeyName(body: unknown): { name: string } | { error: string } {
   const raw = (body as { name?: unknown } | null)?.name;

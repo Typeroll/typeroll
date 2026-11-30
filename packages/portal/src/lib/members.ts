@@ -19,6 +19,7 @@ import {
   type Member, type MemberRole,
 } from '@typeroll/shared';
 import { getStore, type ConditionalEffect } from './datastore';
+import { rotateOrganizationPreviewEpochs } from './preview-signing';
 
 export class MemberError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) { super(message); }
@@ -123,6 +124,9 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   await store.deleteDoc(memberPath(orgId, memberId));
   // The index only discovers organizations; membership was the member document.
   await store.deleteDoc(organizationIndex(memberId, orgId)).catch(() => {});
+  // Preview links carry no member identity: end those of every site the
+  // organization reaches, so the removed member's links stop working too.
+  await rotateOrganizationPreviewEpochs(orgId);
   return { removed: true, id: memberId };
 }
 

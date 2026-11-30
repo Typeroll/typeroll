@@ -70,6 +70,9 @@ it('revokes one preview without invalidating a different link to the same site',
   const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
   makeTmpFixtures(); await resetDatastore();
   process.env.PREVIEW_HMAC_SECRET = SECRET;
+  const { getStore } = await import('../../lib/datastore');
+  const { paths } = await import('@typeroll/shared');
+  await getStore().setDoc(paths.site('org', 'site'), { name: 'Site' });
   const { signPreviewTicket, verifyActivePreviewToken, revokePreviewToken } = await import('../../lib/preview-signing');
   const one = signPreviewTicket({ orgId: 'org', siteId: 'site', versionId: 'main' });
   const two = signPreviewTicket({ orgId: 'org', siteId: 'site', versionId: 'main' });
@@ -79,4 +82,71 @@ it('revokes one preview without invalidating a different link to the same site',
   await revokePreviewToken('org', 'site', one.token);
   expect(await verifyActivePreviewToken(one.token)).toBeNull();
   expect(await verifyActivePreviewToken(two.token)).not.toBeNull();
+});
+
+describe('preview links end with the access that minted them', () => {
+  async function setup() {
+    const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
+    makeTmpFixtures(); await resetDatastore();
+    process.env.PREVIEW_HMAC_SECRET = SECRET;
+    const { getStore } = await import('../../lib/datastore');
+    const { paths } = await import('@typeroll/shared');
+    const store = getStore();
+    await store.setDoc(paths.org('owner'), { name: 'Owner' });
+    await store.setDoc(paths.org('client'), { name: 'Client' });
+    await store.setDoc(paths.site('owner', 'site'), { name: 'Site' });
+    await store.setDoc(paths.site('owner', 'other'), { name: 'Other' });
+    await store.setDoc(`${paths.members('client')}/person`, { role: 'admin', email: 'person@client.example' });
+    await store.setDoc(`${paths.members('client')}/keeper`, { role: 'owner', email: 'keeper@client.example' });
+    const { writeShare } = await import('../../lib/shares');
+    await writeShare({ id: 'share-1', site_id: 'site', owner_org_id: 'owner', shared_with_org_id: 'client', permission: 'write', created_at: Date.now(), created_by: 'owner' });
+    const preview = await import('../../lib/preview-signing');
+    const mint = async (siteId = 'site') => {
+      const site = await store.getDoc<{ preview_epoch?: string }>(paths.site('owner', siteId));
+      return preview.signPreviewTicket({ orgId: 'owner', siteId, versionId: 'main', previewEpoch: site?.preview_epoch }).token;
+    };
+    return { preview, mint, store, paths };
+  }
+
+  it('ends links when a share is revoked, keeping other sites', async () => {
+    const { preview, mint } = await setup();
+    const link = await mint();
+    const other = await mint('other');
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    const { revokeShare } = await import('../../lib/shares');
+    await revokeShare('owner', 'site', 'share-1');
+    expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+    expect(await preview.verifyActivePreviewToken(other)).not.toBeNull();
+    expect(await preview.verifyActivePreviewToken(await mint())).not.toBeNull();
+  });
+
+  it('ends links when a share is lowered, not when it is relabelled', async () => {
+    const { preview, mint } = await setup();
+    const link = await mint();
+    const { updateShare } = await import('../../lib/shares');
+    await updateShare('owner', 'site', 'share-1', { label: 'Client' });
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+    await updateShare('owner', 'site', 'share-1', { permission: 'read' });
+    expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+  });
+
+  it('ends links of shared-in sites when a member leaves the recipient organization', async () => {
+    const { preview, mint } = await setup();
+    const link = await mint();
+    const { removeMember } = await import('../../lib/members');
+    await removeMember('client', { userId: 'keeper', role: 'owner' }, 'person');
+    expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+  });
+
+  it('refuses a link whose site epoch is missing or changed, and keeps links minted without one', async () => {
+    const { preview, store, paths } = await setup();
+    await store.updateDoc(paths.site('owner', 'site'), { preview_epoch: 'current' });
+    const stale = preview.signPreviewTicket({ orgId: 'owner', siteId: 'site', versionId: 'main' }).token;
+    expect(await preview.verifyActivePreviewToken(stale)).toBeNull();
+    // A link minted before epochs existed has no `ep` and runs to its expiry.
+    const crypto = await import('node:crypto');
+    const payload = Buffer.from(JSON.stringify({ org_id: 'owner', site_id: 'site', version_id: 'main', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    const legacy = `${payload}.${crypto.createHmac('sha256', SECRET).update(payload).digest('base64url')}`;
+    expect(await preview.verifyActivePreviewToken(legacy)).not.toBeNull();
+  });
 });
