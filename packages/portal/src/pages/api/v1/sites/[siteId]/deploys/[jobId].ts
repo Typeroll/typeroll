@@ -40,7 +40,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   if (!doc) return apiError('Not found', 404);
   doc = await refreshBuildFailure(ctx.orgId, ctx.siteId, doc);
   doc = await attachBuildFailureLog(ctx.orgId, ctx.siteId, doc);
-  if (new URL(request.url).searchParams.get('diagnostics') === '1') doc = await attachBuildPerformance(ctx.orgId, ctx.siteId, { ...doc, id: jobId });
+  if (['1', 'true'].includes(new URL(request.url).searchParams.get('diagnostics') ?? '')) doc = await attachBuildPerformance(ctx.orgId, ctx.siteId, { ...doc, id: jobId });
   doc = await refreshDeploymentAvailability(ctx.orgId, ctx.siteId, doc);
 
   // Compute waited-time + auto-fail if it's been queued too long.

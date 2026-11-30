@@ -23,7 +23,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   if (!job) return json({ error: 'Not found' }, 404);
   job = await refreshBuildFailure(owner_org_id, site.id, job);
   job = await attachBuildFailureLog(owner_org_id, site.id, job);
-  if (new URL(request.url).searchParams.get('diagnostics') === '1') job = await attachBuildPerformance(owner_org_id, site.id, { ...job, id: deployId });
+  if (['1', 'true'].includes(new URL(request.url).searchParams.get('diagnostics') ?? '')) job = await attachBuildPerformance(owner_org_id, site.id, { ...job, id: deployId });
   job = await refreshDeploymentAvailability(owner_org_id, site.id, job);
   return json({ ...job, build_progress: await publicationBuildProgress(owner_org_id, site.id, { ...job, id: deployId }) });
 };

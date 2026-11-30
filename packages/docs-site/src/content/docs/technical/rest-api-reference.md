@@ -1359,6 +1359,7 @@ Status of a single deploy job. Optional top-level build_progress reports the exa
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `job_id` | path | string | yes |  |
+| `diagnostics` | query | boolean | no | Read bounded numeric build phase/media timings. For an older Cloudflare engine, reads the completed job's provider log once; returns no raw logs or credentials and starts no build. Missing measurements are not zero. |
 | `include_provider` | query | boolean | no | Also read the exact Git commit and Cloudflare build stages for a customer Git publication. Does not return build secrets. |
 
 ## Site: Design token audit
