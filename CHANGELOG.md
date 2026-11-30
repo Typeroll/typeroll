@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.64
+
+- Compile redirect matching rules once per publication check and reuse matches for repeated targets. Preserve rule order, captures, loop detection and per-link findings while validating the complete current output, including reused HTML, on existing organization engines.
+
 ## 0.3.63
 
 - Keep artifact handoff failures in the artifact recovery phase while recording build timings. Recognize the `complete` phase reported by installed 0.3.62 engines, retain prepared media and retry a timed-out handoff only once. Permanent and integrity failures remain terminal.

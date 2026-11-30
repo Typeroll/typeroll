@@ -26,6 +26,47 @@ test('correct artifact passes with an identity-bound report', () => {
   const files = { b: { sha256: 'b'.repeat(64), size: 2 }, a: { sha256: 'a'.repeat(64), size: 1 } };
   assert.equal(outputDigest(files), trustedDigest(files));
 });
+test('large redirect tables do not rebuild URL patterns for each link and loop probe', () => {
+  const f = fixture();
+  const count = 200;
+  f.files._redirects = Array.from({ length: count }, (_, i) => `/old-${i}/ /companies/ 301`).join('\n');
+  f.files['index.html'] += Array.from({ length: 30 }, () => '<a href="/companies/abc/">ABC company</a>').join('');
+  const NativeURL = globalThis.URL, NativeRegExp = globalThis.RegExp;
+  let urls = 0, patterns = 0;
+  try {
+    globalThis.URL = class extends NativeURL { constructor(...args) { super(...args); urls++; } };
+    globalThis.RegExp = class extends NativeRegExp { constructor(...args) { super(...args); patterns++; } };
+    assert.deepEqual(validatePublication(f).errors, []);
+  } finally { globalThis.URL = NativeURL; globalThis.RegExp = NativeRegExp; }
+  // An operation budget, not a machine-dependent timing assertion. Keep all
+  // redirect-loop probes and link checks without compiling the table again.
+  assert(urls < count * 20, `Constructed ${urls} URLs for ${count} rules`);
+  assert(patterns < count * 20, `Compiled ${patterns} patterns for ${count} rules`);
+});
+
+test('redirect optimization preserves rule order, named captures and repeated link findings', () => {
+  const f = fixture();
+  f.files['index.html'] += '\n<a href="/old/abc/">First ABC</a>\n<a href="/old/abc/">Second ABC</a>\n<a href="/old/missing/">Missing company</a>';
+  f.files._redirects = '/old/:company/ /companies/:company/ 301\n/old/abc/ /companies/ 301';
+  const report = validatePublication(f);
+  assert.equal(report.errors.filter(e => e.code === 'internal_target_missing').length, 1);
+  assert.equal(report.warnings.filter(e => e.code === 'internal_redirect').length, 2);
+  assert.equal(new Set(report.warnings.filter(e => e.code === 'internal_redirect').map(e => e.source.line)).size, 2);
+  // A broad earlier rule must continue to win over a later exact rule.
+  f.files._redirects = '/old/* /missing/:splat 301\n/old/abc/ /companies/ 301';
+  assert.equal(validatePublication(f).errors.filter(e => e.code === 'internal_target_missing').length, 3);
+  f.files._redirects = '/old/abc/ /companies/ 301\n/old/* /missing/:splat 301';
+  assert.equal(validatePublication(f).errors.filter(e => e.code === 'internal_target_missing').length, 1);
+});
+
+test('redirect match reuse stays within one artifact and preserves host and status matching', () => {
+  const f = fixture();
+  f.files['index.html'] += '<a href="/old/">Old company</a>';
+  f.files._redirects = 'https://other.test/old/ /missing/ 301\n/old/ /missing/ 200\n/old/ /missing/ invalid\n/old/ /companies/abc/ 301';
+  assert.deepEqual(validatePublication(f).errors, []);
+  delete f.files['companies/abc/index.html'];
+  assert(validatePublication(f).errors.some(e => e.code === 'internal_target_missing'));
+});
 test('inspection product uses documented Googlebot fallback, not UA substring matching', () => {
   const policy = 'User-agent: *\nDisallow: /\nUser-agent: Googlebot\nAllow: /';
   assert.equal(robotsAllows(policy, '/companies/', 'Google-InspectionTool'), true);
