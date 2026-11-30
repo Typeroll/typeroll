@@ -31,10 +31,12 @@ export type CloudflareBlockerWho = 'you' | 'cloudflare_account_admin' | 'organiz
 export type CloudflareBlockerCode =
   | 'oauth_cancelled' | 'state_expired' | 'wrong_browser' | 'session_expired' | 'permissions_missing' | 'no_eligible_account'
   | 'too_many_accounts' | 'account_choice_expired' | 'pages_access_denied' | 'revision_conflict' | 'locked_to_account'
+  | 'authorization_refresh_pending' | 'authorization_refresh_save_failed' | 'authorization_refresh_uncertain'
   | 'claimed_by_other_organization' | 'authorization_revoked' | 'provider_unavailable' | 'rate_limited' | 'publisher_oauth_misconfigured';
 export const CLOUDFLARE_BLOCKER_CODES: readonly CloudflareBlockerCode[] = [
   'oauth_cancelled', 'state_expired', 'wrong_browser', 'session_expired', 'permissions_missing', 'no_eligible_account',
   'too_many_accounts', 'account_choice_expired', 'pages_access_denied', 'revision_conflict', 'locked_to_account',
+  'authorization_refresh_pending', 'authorization_refresh_save_failed', 'authorization_refresh_uncertain',
   'claimed_by_other_organization', 'authorization_revoked', 'provider_unavailable', 'rate_limited', 'publisher_oauth_misconfigured',
 ];
 
@@ -185,7 +187,16 @@ export function cloudflareBlocker(code: CloudflareBlockerCode, context: Cloudfla
       return make('organization_admin', `${name} is already used by another Typeroll Organization. Several Organizations may share one Cloudflare account, but only an owner or admin of an Organization that already uses it can connect it here, so that both are under common control. If you administer that Organization too, sign in to Typeroll as that person and connect it again. Otherwise ask an owner or admin of that Organization, or Typeroll support.`,
         { kind: 'link', label: 'How shared Cloudflare accounts work', url: help(code) });
     case 'authorization_revoked':
-      return make('you', `Cloudflare no longer accepts Typeroll’s authorization for ${name}. It may have been revoked on Cloudflare or not used for a long time. Reconnect Cloudflare with the same account; sites and media are kept.`,
+      return make('you', `Cloudflare no longer accepts Typeroll’s authorization for ${name}. The saved authorization can no longer be used; this does not establish whether it expired, was revoked or a previous renewal was lost. Reconnect Cloudflare with the same account; sites and media are kept.`,
+        { kind: 'sign_in', label: 'Reconnect Cloudflare' });
+    case 'authorization_refresh_pending':
+      return make('you', 'Typeroll is renewing the Cloudflare connection. Wait a moment, then check the connection again.',
+        { kind: 'retry', label: 'Check again' }, { retry_after: 2 });
+    case 'authorization_refresh_save_failed':
+      return make('publisher', 'Typeroll could not confirm that the renewed Cloudflare connection was saved. Wait a moment and check again. If the connection cannot be recovered, reconnect the same account. Sites and media are kept.',
+        { kind: 'retry', label: 'Check again' });
+    case 'authorization_refresh_uncertain':
+      return make('you', 'Typeroll could not confirm that an earlier Cloudflare connection renewal finished. Reconnect the same account; sites, media and settings are kept. This does not mean you revoked access.',
         { kind: 'sign_in', label: 'Reconnect Cloudflare' });
     case 'provider_unavailable':
       return make('you', 'Cloudflare did not respond as expected. Nothing was changed. Try again in a moment.', retryAction(context), context.retryAfter ? { retry_after: context.retryAfter } : {});
@@ -202,9 +213,10 @@ export function cloudflareBlocker(code: CloudflareBlockerCode, context: Cloudfla
 const CONNECTED: CloudflareDiagnosisOutcome[] = ['connected', 'needs_attention'];
 const CONNECT: CloudflareDiagnosisAction = { kind: 'sign_in', label: 'Connect Cloudflare' };
 const FLOW_SIGN_IN: CloudflareBlockerCode[] = ['oauth_cancelled', 'state_expired', 'wrong_browser', 'session_expired'];
-const FLOW_RETRY: CloudflareBlockerCode[] = ['provider_unavailable', 'rate_limited', 'revision_conflict'];
+const FLOW_RETRY: CloudflareBlockerCode[] = ['provider_unavailable', 'rate_limited', 'revision_conflict', 'authorization_refresh_pending', 'authorization_refresh_save_failed'];
 /** Order in which a blocker's action becomes the card's one primary button. */
 const PRECEDENCE: CloudflareBlockerCode[] = [
+  'authorization_refresh_uncertain', 'authorization_refresh_save_failed', 'authorization_refresh_pending',
   'publisher_oauth_misconfigured', 'session_expired', 'wrong_browser', 'state_expired', 'oauth_cancelled', 'revision_conflict',
   'rate_limited', 'provider_unavailable', 'account_choice_expired', 'permissions_missing', 'locked_to_account', 'no_eligible_account',
   'too_many_accounts', 'authorization_revoked', 'pages_access_denied', 'claimed_by_other_organization',

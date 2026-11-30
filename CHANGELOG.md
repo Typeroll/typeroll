@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.61
+
+- Retry saving rotated Cloudflare OAuth credentials without repeating the
+  successful exchange, and recognize committed writes whose acknowledgements
+  were lost. Preserve a durable guard after an uncertain renewal so another
+  instance cannot replay the old refresh token.
+- Log secret-free refresh exchange and persistence stages with correlation
+  identifiers and fixed provider error codes. Distinguish a pending renewal,
+  failed save and uncertain outcome from a rejected authorization, without
+  claiming that the account owner revoked access.
+
 ## 0.3.60
 
 - Keep native Grid column sizing consistent with a selected Style's column gap,

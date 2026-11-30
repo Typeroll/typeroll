@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
 import { PORTAL_ORIGIN, e2eStore } from './helpers/store';
+import { cloudflareBlocker } from '../../src/lib/publishing/cloudflare-diagnosis';
 
 const connections = 'organizations/e2e-core/publishing_connections';
 
@@ -968,3 +969,25 @@ test('connecting with API keys asks to confirm an account another Organization u
   expect(submitted[0]).not.toHaveProperty('confirm_shared_account');
   expect(submitted[1]).toMatchObject({ account_id: staging.id, bucket: 'company-b-media', confirm_shared_account: true });
 });
+
+for (const code of ['authorization_refresh_pending', 'authorization_refresh_save_failed', 'authorization_refresh_uncertain'] as const) {
+  for (const width of [320, 1440]) test(`Cloudflare explains ${code} inside the account card at ${width}px`, async ({ page }, testInfo) => {
+    await authenticatePersona(page, 'owner');
+    await page.setViewportSize({ width, height: 900 });
+    const blocker = cloudflareBlocker(code);
+    let writes = 0;
+    await page.route('**/api/orgs/publishing', route => route.fulfill({ json: cloudflareStatus({ connected: staging,
+      diagnosis: cloudflareDiagnosis('needs_attention', { blockers: [blocker], primary_action: blocker.action,
+        accounts: [{ ...staging, usable: false, blockers: [] }], recheck_available: true }) }) }));
+    await page.route('**/api/orgs/publishing/cloudflare', route => { writes++; return route.fulfill({ json: {} }); });
+    await page.goto('/app/settings/publishing#cloudflare');
+    const card = page.getByRole('region', { name: 'Cloudflare account', exact: true });
+    await expect(card).toContainText(blocker.message);
+    await expect(card.locator('.cloudflare-connection__next').getByRole('button', { name: blocker.action!.label, exact: true })).toBeVisible();
+    await page.reload();
+    await expect(card).toContainText(blocker.message);
+    expect(await noHorizontalScroll(page)).toBe(true);
+    expect(writes).toBe(0);
+    await card.screenshot({ path: testInfo.outputPath(`cloudflare-${code}-${width}.png`) });
+  });
+}

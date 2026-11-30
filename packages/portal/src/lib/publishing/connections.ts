@@ -19,7 +19,8 @@ export interface Connection {
   github_authorization_required?: boolean;
   auth_method?: 'api_token' | 'oauth';
   media_ready?: boolean;
-  refresh_lease?: { id: string; expires_at: number } | null;
+  /** An exchanging marker cannot be stolen after expiry: the remote token may have rotated. */
+  refresh_lease?: { id: string; expires_at: number; phase?: 'exchanging'; wait_until?: number } | null;
 }
 
 function segment(value: string): string {

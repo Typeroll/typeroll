@@ -186,11 +186,39 @@ with access to the account.
 ### `authorization_revoked`
 
 **You.** Cloudflare no longer accepts Typeroll's authorization for a saved
-connection. It may have been revoked in Cloudflare, or not used for a long
-time. Select **Reconnect Cloudflare** and approve the same account; sites,
+connection. The error does not establish whether it expired, was revoked or
+a previous renewal was lost. Select **Reconnect Cloudflare** and approve the same account; sites,
 media and settings are kept.
 
 ## Temporary problems
+
+### `authorization_refresh_pending`
+
+Another request is renewing the saved authorization. Wait a moment and select
+**Check again**. Do not start another publication to retry the connection.
+
+### `authorization_refresh_save_failed`
+
+Typeroll could not confirm that the renewed authorization was saved. It retries
+the same encrypted credentials and checks whether the write already committed,
+without repeating a successful exchange. Select **Check again** after storage
+recovers. In Cloud, contact support if this persists; on a self-hosted
+installation, the operator checks storage and the refresh lifecycle logs.
+
+### `authorization_refresh_uncertain`
+
+The outcome of an earlier renewal could not be confirmed. Typeroll keeps a
+persistent guard so another server instance cannot reuse the old refresh token,
+even after the normal request wait expires. Select **Reconnect Cloudflare**
+and approve the same account. Sites, media and settings are kept. This message
+does not mean you revoked access.
+
+From Core 0.3.61, saved Cloudflare authorizations use this guarded recovery.
+Temporary save failures are retried without another token exchange. If the
+provider rotated a token but its response was lost, or storage remained
+unavailable until the process ended, a new consent can still be necessary.
+Refresh logs contain correlation identifiers, stages and fixed status/error
+codes; they never contain credentials or provider response bodies.
 
 ### `provider_unavailable`
 
