@@ -23,7 +23,7 @@
 
 import {
   blockStyleRefs, blockTypeRefs, CORE_VERSION, contentPagePath, DEFAULT_CONTENT_TYPE, globalBlockRefs,
-  packageMediaUrl, PACKAGE_LIMITS, paths, portableBlockType, rewriteBlockReferences, sitePackageErrors, SITE_PACKAGE_FORMAT,
+  packageMediaUrl, PACKAGE_LIMITS, UPLOADABLE_MEDIA_TYPE, paths, portableBlockType, rewriteBlockReferences, sitePackageErrors, SITE_PACKAGE_FORMAT,
   SITE_PACKAGE_FORMAT_VERSION, STYLE_ELEMENT_ROLES, validateSiteStyle,
   type Block, type BlockTemplate, type BlockType, type ClipboardMediaRef, type Media, type Menu, type MenuItem, type PackageBlockTemplate,
   type PackageDesign, type PackageFont, type PackageGlobalBlock, type PackageMedia, type PackagePage, type PackagePageTemplate,
@@ -536,8 +536,15 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
   const packageMedia = new Map<string, PackageMedia>();
   const replacements = new Map<string, string>();
   const byMediaId = new Map<string, string>();
+  const unpackable = new Set<string>();
   for (const address of [...found].sort()) {
     const media = addressOwner.get(address)!;
+    // A package carries only the file types the Media library accepts on import.
+    if (!UPLOADABLE_MEDIA_TYPE.test(media.mime_type ?? '')) {
+      if (!unpackable.has(media.id)) warnings.push(`The media file ${media.filename || media.id} is a ${media.mime_type || 'file of unknown type'}, which a package cannot carry; references to it are left out.`);
+      unpackable.add(media.id);
+      continue;
+    }
     let id = byMediaId.get(media.id);
     if (!id) {
       const bytes = await io.read(orgId, siteId, media);

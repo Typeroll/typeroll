@@ -36,7 +36,7 @@ import { exportSitePackage } from '../packages/package-export';
 import { importSitePackageIntoVersion, localizePackage, preparePackageImport, trustedPackageKeys, type PackageImportReport, type PreparedImport, type TemplateLanguage } from '../packages/package-import';
 import { placePackageBlocks } from '../packages/package-place';
 import { packageIntegrity, readSitePackageZip, type PackageFiles } from '../packages/package-zip';
-import type { PackageMediaIO } from '../packages/package-media';
+import { mediaAcceptable, type PackageMediaIO } from '../packages/package-media';
 import { packageFailureBody } from '../packages/package-requests';
 import { CollectionFileError, collectGarbage, defaultCollectionFileIO, type CollectionFileIO } from './collection-files';
 
@@ -338,6 +338,11 @@ export async function addPackageToCollection(orgId: string, bytes: Uint8Array, a
   else if (signature.status === 'unknown_key') warnings.push(`The package is signed with a key this portal does not know (${pkg.signature?.key_id}); its publisher is not verified.`);
   const split = splitPackage(pkg, read.files);
   warnings.push(...split.warnings);
+  // The same media types and sizes as a package imported into a site.
+  for (const media of split.entries.flatMap(item => item.pkg.media)) {
+    const problem = mediaAcceptable(media.content_type, media.bytes);
+    if (problem) throw new CollectionError(`media ${media.filename}: ${problem}`, 422, 'collection_entry_invalid');
+  }
   await assertRoom(orgId, split.entries.length);
   const stamp = nowOf(deps).toISOString();
   const source: CollectionEntrySource = {

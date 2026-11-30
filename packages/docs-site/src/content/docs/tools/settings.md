@@ -256,6 +256,13 @@ remove it.
 | `on_secondary` | unset     | Text colour on secondary; unset is automatic. See below. |
 | `on_accent`    | unset     | Text colour on accent; unset is automatic. See below.    |
 
+`primary` through `text_light` take a CSS colour: hex (`#rgb`, `#rrggbb`, with
+or without alpha), `rgb()`/`rgba()`, `hsl()`/`hsla()` with plain numbers or
+percentages, a basic colour name such as `white` or `navy`,
+`var(--color-…)` or `color-mix()` of those. Any other value is refused with
+`400`, in the portal, the API and the chat. A value stored before this check
+that is not a colour renders as if it were missing.
+
 ### Text on theme colours
 
 Buttons, badges, tabs, call-to-action sections and styles using the
@@ -291,7 +298,7 @@ together with the automatic alternative.
 | `accent`    | unset     | Eyebrows and quotes (render version 15); unset uses the body family. `null` clears it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `load`      | unset     | Weights and italics to load per role beyond those the site uses (render version 15; from 17 the site's CSS counts as use too), such as `{ "body": { "weights": [300], "italic": [400] } }`. See [weights in use](../fonts/#weights-in-use). `null` clears it                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `services`  | unset     | Up to four font services loaded from their CDN: Adobe Fonts kits and Bunny Fonts or Fontshare stylesheets, each with the `families` it defines. See [Adobe Fonts, Bunny Fonts and Fontshare](../fonts/#adobe-fonts-bunny-fonts-and-fontshare). `null` clears it                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `size_base` | `16`      | Base font size in px, from 12 to 24                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `size_base` | `16`      | Base font size in px: a number from 12 to 24                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `smoothing` | unset     | `auto` (browser default) or `antialiased`. Unset is `auto` from render version 6 and `antialiased` before it. `antialiased` draws thinner text on macOS and can suit light text on a dark background; `null` clears it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `delivery`  | unset     | `self_hosted` (unset) or `google`. Self-hosted: Typeroll copies the theme's font files from Google Fonts while preparing each publication and publishes them on the site's own origin, so a visitor's browser never contacts Google, including before any consent choice, and no build engine needs network access for them. A failed copy is retried; if Google stays unreachable, the previous publication's identical fonts are reused, and otherwise the publication stops with `theme_fonts_unavailable` before anything changes. `google` loads the fonts from the Google Fonts CDN, which sends each visitor's IP address to Google. Editor previews still load fonts from Google. `null` clears it. |
 
@@ -658,10 +665,15 @@ The answer adds `started_from`: `kind` (`site`, `collection_entry` or
 
 ## `update_site`
 
-Changes a site's name, slug, domain, language or `ai_scripts_enabled`. Over REST
-this is `PATCH /api/v1/sites/{siteId}`. Changing `slug` or `domain` requires
-admin permission on the site (`403` otherwise): the domain becomes the canonical
-URL of every build. Name and language need write permission.
+Changes a site's name, slug, language or `ai_scripts_enabled`. Over REST this
+is `PATCH /api/v1/sites/{siteId}`. Changing `slug` requires admin permission on
+the site (`403` otherwise). Name and language need write permission. The PATCH
+writes only the fields it names; other fields of the site are left as they are.
+
+`domain` is read-only here. A `domain` in the PATCH body is refused with `400`
+and code `domain_not_writable`; attach or remove a domain with `add_domain` and
+`remove_domain` (`/api/v1/sites/{siteId}/domain`), which run the domain
+lifecycle checks. `get_site` still returns the current `domain`.
 
 The slug is a URL-stable identifier, uniqueness-checked within the
 Organization. Changing it changes no hosting or DNS: website and media hosts

@@ -18,7 +18,7 @@ import { DESIGN_NOTES_STARTER } from './design-notes';
 import { PLAYBOOK_STARTER } from './playbook';
 import { pageLiveUrl, pagePreviewUrl } from './site-urls';
 import { checkRedirectWrite } from './redirect-write';
-import { paths, routeOverrideEntries, siteFontsErrors, slugify } from '@typeroll/shared';
+import { fontSizeBaseError, isOnColorValue, ON_COLOR_TOKENS, paths, routeOverrideEntries, siteFontsErrors, slugify, THEME_COLOR_KEYS, themeColorError } from '@typeroll/shared';
 import type { Block, BlockType } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES } from '@typeroll/shared';
 import {
@@ -2173,6 +2173,20 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       // user action in /app/sites/{id}/settings.
       const SAFE_TOP_LEVEL = new Set(['site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'default_seo_suffix', 'default_meta_description', 'image_sizes_default']);
       const SAFE_NESTED = new Set(['colors', 'fonts', 'contact', 'social']);
+
+      // Colours and the base font size are checked as in the portal and the public API.
+      for (const key of ['colors', 'fonts'] as const) {
+        if (input[key] !== undefined && (!input[key] || typeof input[key] !== 'object' || Array.isArray(input[key]))) return { result: { error: `${key} must be an object` } };
+      }
+      for (const [key, value] of Object.entries((input.colors ?? {}) as Record<string, unknown>)) {
+        if (value === undefined) continue;
+        const error = (THEME_COLOR_KEYS as readonly string[]).includes(key) ? themeColorError(key, value)
+          : (ON_COLOR_TOKENS as readonly string[]).includes(key) || key === 'surface_hover' ? (value === null || isOnColorValue(value) ? null : `colors.${key} must be a hex colour such as "#ffffff", or null for the automatic choice`)
+          : null;
+        if (error) return { result: { error } };
+      }
+      const sizeBase = (input.fonts as Record<string, unknown> | undefined)?.size_base;
+      if (sizeBase !== undefined) { const error = fontSizeBaseError(sizeBase); if (error) return { result: { error } }; }
 
       const existing = ((await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? {}) as Record<string, unknown>;
       const update: Record<string, unknown> = {};

@@ -4,7 +4,7 @@ import { isDesignSettingsSection, isSiteSettingsSection, scopedSettings } from '
 import { vstore } from '../../../../lib/version-store';
 import { requireSiteAccess, requirePermission, requireDesign } from '../../../../lib/access';
 import { getStore } from '../../../../lib/datastore';
-import { siteFontsErrors, contentWidthsError, siteTimeZone, timeZoneError, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, defaultSiteSettings, normalizeIframeAllowedHosts, paths, isOnColorValue, ON_COLOR_TOKENS, COOKIE_CONSENT_LABEL_KEYS, COOKIE_CONSENT_MANAGE_BUTTONS, normalizeCookieConsentLabels } from '@typeroll/shared';
+import { siteFontsErrors, contentWidthsError, siteTimeZone, timeZoneError, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, defaultSiteSettings, normalizeIframeAllowedHosts, paths, isOnColorValue, ON_COLOR_TOKENS, THEME_COLOR_KEYS, themeColorError, COOKIE_CONSENT_LABEL_KEYS, COOKIE_CONSENT_MANAGE_BUTTONS, normalizeCookieConsentLabels } from '@typeroll/shared';
 import type { SiteSettings } from '@typeroll/shared';
 import { normalizeOrganization, normalizeStagingUrl, normalizeTwitterHandle } from '../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../lib/fonts/font-library';
@@ -154,9 +154,12 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     fonts,
   };
 
-  for (const key of ['primary', 'secondary', 'accent', 'background', 'surface', 'text', 'text_light'] as const) {
+  for (const key of THEME_COLOR_KEYS) {
     const v = form.get(`colors.${key}`);
-    if (typeof v === 'string' && v) colors[key] = v;
+    if (typeof v !== 'string' || !v) continue;
+    const error = themeColorError(key, v);
+    if (error) return new Response(error, { status: 400 });
+    colors[key] = v;
   }
   // Text on theme colours: "auto" clears the choice, "custom" stores the picked colour.
   for (const key of ON_COLOR_TOKENS) {

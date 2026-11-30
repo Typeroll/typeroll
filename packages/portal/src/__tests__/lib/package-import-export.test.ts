@@ -161,6 +161,15 @@ describe('package export', () => {
     await expect(exportHero({ fonts: { families: ['Inter'], redistributable_confirmed: true } })).rejects.toMatchObject({ code: 'package_selection_invalid' });
   });
 
+  it('leaves out media of a type a package cannot carry, with a warning', async () => {
+    await getStore().updateDoc(`${paths.media(SRC_ORG, SRC)}/${mediaIdOf(mediaUrl)}`, { mime_type: 'audio/mpeg' });
+    const result = await exportHero();
+    const { manifest } = await readSitePackageZip(result.zip);
+    expect(manifest.media).toEqual([]);
+    expect(manifest.contents.block_templates![0]).not.toHaveProperty('preview');
+    expect(result.warnings.join(' ')).toMatch(/audio\/mpeg, which a package cannot carry/);
+  });
+
   it('refuses unknown selections and meta', async () => {
     expect(() => parseExportSelection({ kind: 'collection', block_templates: ['nope'], extra: 1 })).toThrow(/Unknown selection keys/);
     expect(() => parseExportMeta({ id: 'Bad Id', name: 'x', version: '1' })).toThrow(/slug/);

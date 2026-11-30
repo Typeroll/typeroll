@@ -179,6 +179,10 @@ export interface Site {
   git_repository?: string;
   /** First publication serializes assignment; moving hosting then requires migration. */
   hosting_assignment_locked?: boolean;
+  /** Preview links minted under another value are refused. Replaced when a
+   *  share of the site is revoked or lowered, or a member leaves an
+   *  organization that reaches it, so those links end with the access. */
+  preview_epoch?: string;
   /**
    * Anonymous, random short id (10 chars, [0-9a-z]) used as the PUBLIC media
    * R2-key prefix: `media/{media_id}/{filename}`. Deliberately NOT the org or

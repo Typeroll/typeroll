@@ -2,11 +2,14 @@
 // package that is damaged, changed, oversized, a zip bomb or carries files
 // outside the whitelist is refused before anything is used. Offline.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { createHash } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { PACKAGE_LIMITS, type SitePackage } from '@typeroll/shared';
-import { packageIntegrity, readSitePackageZip, writeSitePackageZip } from '../../lib/packages/package-zip';
+import { packageIntegrity, readSitePackageZip, writeSitePackageZip, zipDeclaredEntryCount } from '../../lib/packages/package-zip';
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
@@ -81,5 +84,46 @@ describe('package zip', () => {
     const many: Record<string, string> = { 'typeroll.json': '{}' };
     for (let index = 0; index <= PACKAGE_LIMITS.entries; index++) many[`media/${index.toString(16).padStart(64, '0')}.png`] = '';
     await expect(readSitePackageZip(await rawZip(many))).rejects.toMatchObject({ code: 'package_too_large' });
+  });
+
+  it('checks the declared entry count before opening the zip', async () => {
+    const files = new Map([[imagePath, image]]);
+    const written = await writeSitePackageZip(manifest(files), files);
+    expect(zipDeclaredEntryCount(written)).toBe(2);
+    expect(zipDeclaredEntryCount(new TextEncoder().encode('not a zip at all, just some text'))).toBeUndefined();
+    const open = vi.spyOn(JSZip, 'loadAsync');
+    const many: Record<string, string> = { 'typeroll.json': '{}' };
+    for (let index = 0; index <= PACKAGE_LIMITS.entries; index++) many[`media/${index.toString(16).padStart(64, '0')}.png`] = '';
+    const zip = await rawZip(many);
+    open.mockClear();
+    await expect(readSitePackageZip(zip)).rejects.toMatchObject({ status: 413, code: 'package_too_large' });
+    // A ZIP64 placeholder count is more entries than a package may have.
+    const placeholder = written.slice();
+    const view = new DataView(placeholder.buffer);
+    const record = placeholder.byteLength - 22;
+    expect(view.getUint32(record, true)).toBe(0x06054b50);
+    view.setUint16(record + 8, 0xffff, true);
+    view.setUint16(record + 10, 0xffff, true);
+    await expect(readSitePackageZip(placeholder)).rejects.toMatchObject({ status: 413, code: 'package_too_large' });
+    expect(open).not.toHaveBeenCalled();
+    await readSitePackageZip(written);
+    expect(open).toHaveBeenCalledWith(written, { checkCRC32: false });
+  });
+
+  it('verifies files by their sha256, not by the zip checksum', async () => {
+    const files = new Map([[imagePath, image]]);
+    const zip = new JSZip();
+    zip.file('typeroll.json', JSON.stringify(manifest(files)));
+    zip.file(imagePath, image, { compression: 'STORE' });
+    const written = await zip.generateAsync({ type: 'uint8array' });
+    // Replace the image's CRC-32 in its local and central headers.
+    const crc = new Uint8Array(new Uint32Array([crc32(image)]).buffer);
+    let replaced = 0;
+    for (let offset = 0; offset <= written.byteLength - 4; offset++) {
+      if (crc.every((byte, index) => written[offset + index] === byte)) { written.set([0, 0, 0, 0], offset); replaced++; }
+    }
+    expect(replaced).toBe(2);
+    const read = await readSitePackageZip(written);
+    expect(Buffer.from(read.files.get(imagePath)!).equals(Buffer.from(image))).toBe(true);
   });
 });

@@ -15,21 +15,23 @@
 // the import validates each definition with the shared block type validator
 // (lib/block-type-write.ts → importBlockTypePackage).
 //
-// Security: this module enforces hard size + entry-count caps before any
-// content is parsed. Zip-bomb resistance: each entry's uncompressed size
-// is checked against the cap before decompression completes. Entry names
-// are validated to reject absolute paths, `..` segments, and anything
-// outside the expected `<block_dir>/file` layout. No filesystem writes
-// happen during import — block types are written through the datastore.
+// Limits: the zip size and entry count are checked before any content is
+// read. Each file is decompressed as a stream that stops as soon as it passes
+// the per-file cap or the package total, so an oversized entry is refused
+// without being expanded in full. Entry names are validated to reject
+// absolute paths, `..` segments, backslashes and control characters, and
+// block directories must be slugs. No filesystem writes happen during
+// import — block types are written through the datastore.
 
 import JSZip from 'jszip';
 import type { BlockType, FieldDefinition } from '@typeroll/shared';
+import { inflateZipEntry } from './packages/package-zip';
 
 const MAX_ZIP_SIZE = 50 * 1024 * 1024;   // 50 MB input zip
 const MAX_TOTAL_UNCOMPRESSED = 200 * 1024 * 1024; // 200 MB after decompress
 const MAX_ENTRIES = 5_000;
 const MAX_BLOCKS_PER_PACKAGE = 200;
-const MAX_FILE_SIZE = 2 * 1024 * 1024;   // 2 MB per single asset
+const MAX_FILE_SIZE = 2 * 1024 * 1024;   // 2 MB per file, manifest.json and block.json included
 
 export interface PackageManifest {
   name: string;
@@ -168,7 +170,8 @@ export async function unpackBlockPackage(
   if (!manifestFile) {
     throw new BlockPackageError('Missing manifest.json at zip root.', 'invalid');
   }
-  const manifestText = await readEntry(manifestFile);
+  const budget: Budget = { left: MAX_TOTAL_UNCOMPRESSED };
+  const manifestText = await readEntry(manifestFile, budget);
   const manifest = parseManifest(manifestText);
   if (manifest.blocks.length > MAX_BLOCKS_PER_PACKAGE) {
     throw new BlockPackageError(
@@ -180,7 +183,6 @@ export async function unpackBlockPackage(
   const warnings: string[] = [];
   const importedBlocks: ImportedBlock[] = [];
   const importedAt = new Date().toISOString();
-  let totalBytes = 0;
 
   const packageName = context.package_name_hint ?? manifest.name;
 
@@ -194,33 +196,16 @@ export async function unpackBlockPackage(
       continue;
     }
 
-    const metaText = await readEntry(metaFile);
-    totalBytes += metaText.length;
+    const metaText = await readEntry(metaFile, budget);
     const meta = parseBlockMeta(metaText, dir);
 
     const templateFile = zip.file(`${dir}/template.html`);
     const stylesFile = zip.file(`${dir}/styles.css`);
     const scriptFile = zip.file(`${dir}/script.js`);
 
-    const template = templateFile ? await readEntry(templateFile) : '';
-    const styles = stylesFile ? await readEntry(stylesFile) : '';
-    const script = scriptFile ? await readEntry(scriptFile) : '';
-
-    for (const len of [template.length, styles.length, script.length]) {
-      if (len > MAX_FILE_SIZE) {
-        throw new BlockPackageError(
-          `Asset in block "${dir}" exceeds ${MAX_FILE_SIZE} bytes.`,
-          'too_large',
-        );
-      }
-      totalBytes += len;
-    }
-    if (totalBytes > MAX_TOTAL_UNCOMPRESSED) {
-      throw new BlockPackageError(
-        `Total uncompressed size exceeds ${MAX_TOTAL_UNCOMPRESSED} bytes (zip bomb guard).`,
-        'too_large',
-      );
-    }
+    const template = templateFile ? await readEntry(templateFile, budget) : '';
+    const styles = stylesFile ? await readEntry(stylesFile, budget) : '';
+    const script = scriptFile ? await readEntry(scriptFile, budget) : '';
 
     // Flat id — datastore lists docs directly in a dir; a slash would
     // route the write into a subcollection invisible to listDocs.
@@ -274,8 +259,21 @@ function isSafeDirName(dir: string): boolean {
   return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(dir);
 }
 
-async function readEntry(file: JSZip.JSZipObject): Promise<string> {
-  return file.async('string');
+interface Budget { left: number }
+
+/** Read one file as UTF-8 text, refusing as soon as it passes MAX_FILE_SIZE or the package total. */
+async function readEntry(file: JSZip.JSZipObject, budget: Budget): Promise<string> {
+  let total = 0;
+  const bytes = await inflateZipEntry(file, chunk => {
+    total += chunk;
+    budget.left -= chunk;
+    if (total > MAX_FILE_SIZE) return new BlockPackageError(`"${file.name}" exceeds ${MAX_FILE_SIZE} bytes.`, 'too_large');
+    if (budget.left < 0) return new BlockPackageError(`Total uncompressed size exceeds ${MAX_TOTAL_UNCOMPRESSED} bytes.`, 'too_large');
+    return undefined;
+  }).catch((error: Error) => {
+    throw error instanceof BlockPackageError ? error : new BlockPackageError(`Could not read "${file.name}": ${error.message}`, 'invalid');
+  });
+  return new TextDecoder().decode(bytes);
 }
 
 function parseManifest(text: string): PackageManifest {

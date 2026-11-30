@@ -7,10 +7,13 @@
 //
 // A package usually comes from someone else, so reading one treats it as
 // hostile input. Before anything is parsed the zip size and the entry count
-// are checked; every entry name must be on the whitelist above; each entry is
-// decompressed as a stream that stops at its own cap (the manifest, a media
-// file, a font file) and at the package total, so a zip bomb is refused
-// without being expanded. The manifest is then checked with
+// its end-of-central-directory record declares are checked. Opening the zip
+// reads only its directory: nothing is decompressed (no CRC-32 pass), because
+// the manifest is parsed and validated and every other file is checked
+// against its sha256 instead. Every entry name must be on the whitelist above;
+// each entry is decompressed as a stream that stops at its own cap (the
+// manifest, a media file, a font file) and at the package total, so a zip
+// bomb is refused without being expanded. The manifest is then checked with
 // sitePackageErrors, and every file's sha256 must equal its integrity entry,
 // with no file missing and none extra. Nothing is written anywhere while
 // reading.
@@ -71,10 +74,25 @@ function declaredSize(entry: JSZip.JSZipObject): number | undefined {
   return typeof size === 'number' && Number.isFinite(size) ? size : undefined;
 }
 
-interface Budget { left: number }
+/**
+ * The entry count a zip's end-of-central-directory record declares, read
+ * without opening the zip; undefined when there is no such record. A ZIP64
+ * placeholder (0xffff) is returned as is.
+ */
+export function zipDeclaredEntryCount(bytes: Uint8Array): number | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // The record is 22 bytes plus a comment of at most 65535 bytes, at the end.
+  for (let offset = bytes.byteLength - 22; offset >= Math.max(0, bytes.byteLength - 22 - 0xffff); offset--) {
+    if (view.getUint32(offset, true) === 0x06054b50) return Math.max(view.getUint16(offset + 8, true), view.getUint16(offset + 10, true));
+  }
+  return undefined;
+}
 
-/** Decompress one entry, refusing as soon as it passes its cap or the package total. */
-function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Promise<Uint8Array> {
+/**
+ * Decompress one zip entry as a stream. `take` sees each chunk's size and
+ * returns an error to stop reading at once; stream errors reject as they are.
+ */
+export function inflateZipEntry(entry: JSZip.JSZipObject, take: (chunkBytes: number) => Error | undefined): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -84,13 +102,12 @@ function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Prom
     stream
       .on('data', (chunk: Uint8Array) => {
         if (done) return;
+        const refused = take(chunk.byteLength);
+        if (refused) { stream.pause(); fail(refused); return; }
         total += chunk.byteLength;
-        budget.left -= chunk.byteLength;
-        if (total > cap) { stream.pause(); fail(new PackageError(`${entry.name} is larger than ${cap} bytes`, 413, 'package_too_large')); return; }
-        if (budget.left < 0) { stream.pause(); fail(new PackageError(`The package expands to more than ${PACKAGE_LIMITS.uncompressed_bytes} bytes`, 413, 'package_too_large')); return; }
         chunks.push(chunk);
       })
-      .on('error', (error: Error) => fail(new PackageError(`${entry.name} could not be read: ${error.message}`, 400, 'package_invalid')))
+      .on('error', (error: Error) => fail(error))
       .on('end', () => {
         if (done) return;
         done = true;
@@ -103,6 +120,22 @@ function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Prom
   });
 }
 
+interface Budget { left: number }
+
+/** Decompress one entry, refusing as soon as it passes its cap or the package total. */
+function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Promise<Uint8Array> {
+  let total = 0;
+  return inflateZipEntry(entry, bytes => {
+    total += bytes;
+    budget.left -= bytes;
+    if (total > cap) return new PackageError(`${entry.name} is larger than ${cap} bytes`, 413, 'package_too_large');
+    if (budget.left < 0) return new PackageError(`The package expands to more than ${PACKAGE_LIMITS.uncompressed_bytes} bytes`, 413, 'package_too_large');
+    return undefined;
+  }).catch((error: Error) => {
+    throw error instanceof PackageError ? error : new PackageError(`${entry.name} could not be read: ${error.message}`, 400, 'package_invalid');
+  });
+}
+
 /**
  * Read and verify a `.typeroll` file. Throws PackageError for anything that
  * is not a complete, intact package.
@@ -110,8 +143,11 @@ function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Prom
 export async function readSitePackageZip(bytes: Uint8Array): Promise<PackageFiles> {
   if (bytes.byteLength > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package is larger than ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB`, 413, 'package_too_large');
   if (bytes.byteLength < 22) throw new PackageError('The file is not a Typeroll package (not a zip file)', 400, 'package_invalid');
+  const count = zipDeclaredEntryCount(bytes);
+  if (count !== undefined && count > PACKAGE_LIMITS.entries) throw new PackageError(`The package has ${count === 0xffff ? 'too many' : count} entries; at most ${PACKAGE_LIMITS.entries} are allowed`, 413, 'package_too_large');
   let zip: JSZip;
-  try { zip = await JSZip.loadAsync(bytes, { checkCRC32: true }); }
+  // The directory only: entries are decompressed below, each with its cap.
+  try { zip = await JSZip.loadAsync(bytes, { checkCRC32: false }); }
   catch (error) { throw new PackageError(`The file is not a Typeroll package: ${error instanceof Error ? error.message : 'unreadable zip'}`, 400, 'package_invalid'); }
 
   const entries = Object.values(zip.files);

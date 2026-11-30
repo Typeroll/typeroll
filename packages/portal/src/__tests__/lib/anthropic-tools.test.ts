@@ -854,6 +854,29 @@ describe('update_site_settings whitelist', () => {
     expect(settings.default_seo_suffix).toBe(' | My Site');
     expect(settings.scripts_head).toBeUndefined();
   });
+
+  it('checks colours and the base font size as the settings API does', async () => {
+    const { ctx, runTool } = await setup();
+    const { vstore } = await import('../../lib/version-store');
+    for (const input of [
+      { colors: { primary: 'red;}body{display:none' } },
+      { colors: { text: 'url(https://example.com/a.png)' } },
+      { colors: { on_primary: 'white' } },
+      { colors: 'red' },
+      { fonts: { size_base: '16px' } },
+      { fonts: { size_base: 40 } },
+    ]) {
+      const out = await runTool('update_site_settings', input, ctx);
+      expect((out.result as { error?: string }).error, JSON.stringify(input)).toMatch(/must be/);
+      expect(out.action).toBeUndefined();
+    }
+    expect((await vstore.settings(ORG, SITE, MAIN_VERSION_ID))?.colors?.primary).not.toBe('red;}body{display:none');
+    const ok = await runTool('update_site_settings', { colors: { primary: '#0a6', on_primary: null }, fonts: { size_base: 18 } }, ctx);
+    expect(ok.result).toEqual({ ok: true });
+    const settings = await vstore.settings(ORG, SITE, MAIN_VERSION_ID);
+    expect(settings?.colors?.primary).toBe('#0a6');
+    expect(settings?.fonts?.size_base).toBe(18);
+  });
 });
 
 // The chat UI links each action to the editor of what changed. Block types,

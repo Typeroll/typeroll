@@ -36,6 +36,12 @@ export const SITE_PACKAGE_EXTENSION = '.typeroll';
 export const SITE_PACKAGE_MANIFEST = 'typeroll.json';
 export const SITE_PACKAGE_MEDIA_TYPE = 'application/vnd.typeroll.package+zip';
 
+/**
+ * Media people can upload: images, PDFs and web-ready video (MP4, WebM).
+ * Package media is limited to the same types.
+ */
+export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/;
+
 export const PACKAGE_LIMITS = {
   zip_bytes: 200 * 1024 * 1024,
   uncompressed_bytes: 400 * 1024 * 1024,
@@ -340,6 +346,11 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown, max: number) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
+/** Whether a package's author or licence address is an http(s) URL; only those are shown as links. */
+export function packageLinkUrl(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 500 && /^https?:\/\/\S/i.test(value);
+}
+
 /** Check a package manifest. Returns the errors; an empty list means it can be imported. */
 export function sitePackageErrors(input: unknown): string[] {
   const errors: string[] = [];
@@ -353,7 +364,9 @@ export function sitePackageErrors(input: unknown): string[] {
   if (!text(p.version, 32)) errors.push('version is required (at most 32 characters)');
   if (p.description !== undefined && (typeof p.description !== 'string' || p.description.length > 2000)) errors.push('description must be at most 2000 characters');
   if (p.author !== undefined && (!isObject(p.author) || !text(p.author.name, 120))) errors.push('author must be { name, url? }');
+  else if (p.author?.url !== undefined && !packageLinkUrl(p.author.url)) errors.push('author.url must be an http(s) address');
   if (p.licence !== undefined && (!isObject(p.licence) || !text(p.licence.name, 120))) errors.push('licence must be { name, url? }');
+  else if (p.licence?.url !== undefined && !packageLinkUrl(p.licence.url)) errors.push('licence.url must be an http(s) address');
   if (typeof p.created_at !== 'string' || Number.isNaN(Date.parse(p.created_at))) errors.push('created_at must be a date');
   if (!isObject(p.contents)) { errors.push('contents must be an object'); return errors; }
   const c = p.contents as SitePackage['contents'];
@@ -420,7 +433,7 @@ export function sitePackageErrors(input: unknown): string[] {
     if (!FILE_PATH.test(media.path) || !media.path.startsWith('media/')) errors.push(`media ${media.id}: path must be media/<sha256>.<ext>`);
     if (!SHA256.test(media.sha256) || !media.path.includes(media.sha256)) errors.push(`media ${media.id}: sha256 must match its path`);
     if (!Number.isInteger(media.bytes) || media.bytes <= 0 || media.bytes > PACKAGE_LIMITS.media_bytes) errors.push(`media ${media.id}: bytes must be 1–${PACKAGE_LIMITS.media_bytes}`);
-    if (typeof media.content_type !== 'string' || !/^[a-z]+\/[a-z0-9.+-]+$/i.test(media.content_type)) errors.push(`media ${media.id}: content_type is required`);
+    if (typeof media.content_type !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(media.content_type)) errors.push(`media ${media.id}: content_type must be an image, PDF, MP4 or WebM type`);
     if (!text(media.filename, 200)) errors.push(`media ${media.id}: filename is required`);
     if (files && files[media.path] !== media.sha256) errors.push(`media ${media.id}: missing from integrity`);
   }

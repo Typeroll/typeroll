@@ -165,6 +165,22 @@ describe('text colour on theme colours', () => {
     expect((await storedColors()).on_secondary).toBe('#111827');
   });
 
+  it('accepts only CSS colours for the palette and a base size from 12 to 24', async () => {
+    await setup();
+    for (const bad of ['red;}body{display:none', 'url(https://example.com/a.png)', 'primary', 12]) {
+      const res = await patchSettings({ colors: { accent: bad } });
+      expect(res.status, String(bad)).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/^colors\.accent must be a CSS colour/);
+    }
+    for (const bad of [11, 25, '16px']) {
+      const res = await patchSettings({ fonts: { size_base: bad } });
+      expect(res.status, String(bad)).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe('fonts.size_base must be a number from 12 to 24');
+    }
+    expect((await patchSettings({ colors: { accent: 'rgb(245 158 11)', text: 'color-mix(in srgb, #000, #fff 10%)' } })).status).toBe(200);
+    expect(await storedColors()).toMatchObject({ accent: 'rgb(245 158 11)', text: 'color-mix(in srgb, #000, #fff 10%)' });
+  });
+
   it('renders an explicit on-colour on every render version', async () => {
     const { renderPreview } = await import('../../lib/render-preview');
     for (const version of [1, 7, 8]) {

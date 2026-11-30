@@ -75,7 +75,10 @@ anything outside these paths, or that breaks a limit:
 package. In content, its address becomes a token, `typeroll-media:<id>`. Import
 adds each file to the site's Media library through the normal private upload
 path and replaces the tokens with the new addresses. A file the library
-already has, with the same bytes, is reused.
+already has, with the same bytes, is reused. A media file's `content_type` must
+be a type the Media library accepts: an image (`image/…`), `application/pdf`,
+`video/mp4` or `video/webm`. A package with any other type is refused, and so
+is an export of content that uses such a file.
 
 The author can mark files as **demo content** (`demo_media`). Imported demo
 files carry a demo badge in the Media library, and the
@@ -340,6 +343,9 @@ admin, like the content export.
   }
 }
 ```
+
+`author` and `licence` take a name or `{ name, url? }`; a `url` must be an
+`http://` or `https://` address, on export and on import.
 
 `block_templates`, `page_templates`, `global_blocks`, `block_types` and
 `menus` take a list of ids or `"all"`; `styles` is `"used"` (default) or

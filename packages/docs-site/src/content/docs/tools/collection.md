@@ -140,7 +140,8 @@ styles, block types, global blocks and media it depends on. A site package is
 kept whole as one `package` entry. The package's menus, design, settings pages
 and font files are not entries; import the package into a site to use them.
 The answer is `{ entries, warnings }`. Each entry records the package, its
-publisher and whether its signature was verified.
+publisher and whether its signature was verified. Media files follow the same
+types and size limit as a package imported into a site.
 
 ## Start a new site from a collection package
 
@@ -182,7 +183,12 @@ save from a site or insert entries; people do that.
 | `POST /api/v1/sites/{siteId}/collection/{entryId}/insert`         | `{ target: "library" }` or `{ target: "page", page_id, … }` | `{ report, page? }`              |
 | `PATCH /api/v1/sites/{siteId}/collection/{entryId}`               | `{ name?, description?, category? }`                        | `{ entry }`                      |
 | `DELETE /api/v1/sites/{siteId}/collection/{entryId}`              |                                                             | `{ deleted, id, files_removed }` |
-| `GET /api/v1/sites/{siteId}/collection/{entryId}/media/{mediaId}` |                                                             | The preview image                |
+| `GET /api/v1/sites/{siteId}/collection/{entryId}/media/{mediaId}` |                                                             | The preview image (see below)    |
+
+An entry's media file is shown inline only when it is a raster image (PNG,
+JPEG, GIF, WebP, AVIF, BMP or ICO); any other type, SVG and PDF included, is
+sent as a download (`Content-Disposition: attachment`). Every answer carries
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`.
 
 The portal uses the same paths under `/api/sites/{siteId}/collection`, with a
 multipart upload (`file`) for `import`. Refusals carry a `code`, such as

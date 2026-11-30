@@ -4,7 +4,7 @@
 // logic lives in package-import-model.ts.
 
 import { useId, useRef, useState } from 'react';
-import type { PackageDesignMode } from '@typeroll/shared';
+import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
   ACCEPTED_PACKAGE_FILES, DESIGN_MODES, KIND_LABELS, WHOLE_LOOK_ADMIN_NOTE,
   choosableEntries, countLines, designLines, fontLine, formatBytes, importBlockers, importOptions, onlyFromSelection,
@@ -291,9 +291,9 @@ export function PackageSummary({ result }: { result: InspectResult }) {
       </div>
       <dl className="pk-facts">
         <dt>Publisher</dt>
-        <dd>{publisherLine(result)}{pkg.author?.url && <> · <a href={pkg.author.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.author.url}</a></>}</dd>
+        <dd>{publisherLine(result)}{packageLinkUrl(pkg.author?.url) && <> · <a href={pkg.author.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.author.url}</a></>}</dd>
         <dt>Licence</dt>
-        <dd>{pkg.licence ? (pkg.licence.url ? <a href={pkg.licence.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.licence.name}</a> : pkg.licence.name) : <span className="muted">Not stated: ask the publisher what you may do with it.</span>}</dd>
+        <dd>{pkg.licence ? (packageLinkUrl(pkg.licence.url) ? <a href={pkg.licence.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.licence.name}</a> : pkg.licence.name) : <span className="muted">Not stated: ask the publisher what you may do with it.</span>}</dd>
         {pkg.languages && pkg.languages.length > 0 && <><dt>Sample text</dt><dd>{pkg.languages.join(', ')}</dd></>}
         <dt>Contains</dt>
         <dd>{counts.length ? counts.join(', ') : 'Nothing'}</dd>
