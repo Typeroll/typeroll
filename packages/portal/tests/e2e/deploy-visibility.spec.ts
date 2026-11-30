@@ -29,7 +29,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
         const response = await route.fetch();
         const value = await response.json();
         await route.fulfill({ response, json: { ...value, impact: { ...value.impact, build_forecast: {
-          mode: 'automatic', cache: 'available', reasons: ['route_dependencies_checked_during_build'], reuse_verified: false,
+          mode: 'automatic', cache: 'not_checked', reasons: ['cache_receipt_available', 'route_dependencies_checked_during_build'], reuse_verified: false,
         } } } });
       });
       await page.setViewportSize({ width, height });
@@ -39,7 +39,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.getByRole('link', { name: 'Live URL' })).toHaveCount(0);
       const deploy = page.getByRole('button', { name: 'Deploy site', exact: true });
       await expect(deploy).toBeInViewport({ ratio: 1 });
-      await expect(page.getByText('Build forecast: compatible render cache is available. The build checks each route before reusing it.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Build forecast: a compatible previous build is recorded. The build checks its cache file and each route before reusing HTML.', { exact: true })).toBeVisible();
       const status = page.getByRole('combobox', { name: 'Publishing status' });
       await expect(status.locator('option:checked')).toHaveText('Published');
       await status.scrollIntoViewIfNeeded();
