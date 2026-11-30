@@ -17,12 +17,15 @@
 //   domain_status                canonical's verification state
 //   domain_alias_status          alias variant's verification state
 //   domain_dns_target            CNAME / ALIAS target both variants point at
+//   domain_requirements          DNS records to add for the canonical hostname
+//   domain_notes                 explanations for the canonical hostname
+//   domain_alias_requirements    / domain_alias_notes: the same for the alias
 //
 // Callers must have already passed `requireSiteAccess` +
 // `requirePermission(ctx, 'admin')` — these mutations aren't an
 // editor-level action.
 
-import { paths, type Site } from '@typeroll/shared';
+import { paths, type Site, type SiteDomainDnsRecord } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { classifyHostname, isValidHostname, normalizeHostname, pickCanonical } from './domain-pair';
 import { ConnectionError } from './publishing/connections';
@@ -46,6 +49,12 @@ export interface DomainStateResponse {
   dns_target: string;
   verified_at: string | null;
   failure_reason: string | null;
+  /** DNS records to add for the hostname, such as an ownership TXT record
+   *  and the traffic record, each `required` or already `configured`. A
+   *  pending hostname with required records waits for them; it has not failed. */
+  requirements: SiteDomainDnsRecord[];
+  /** Explanations of the current state, safe to show as they are. */
+  notes: string[];
   /** When the canonical hostname has a sister variant registered, this
    *  carries its hostname + per-variant status. Null when the site is a
    *  single-domain subdomain registration. */
@@ -53,6 +62,8 @@ export interface DomainStateResponse {
     hostname: string;
     status: 'pending' | 'verified' | 'live' | 'failed';
     failure_reason: string | null;
+    requirements: SiteDomainDnsRecord[];
+    notes: string[];
   } | null;
   /** Which variant is treated as canonical. Drives both the UI label
    *  ("apex / www") and the direction of the cross-host 301. Undefined
@@ -87,6 +98,8 @@ function toResponse(site: Site): DomainStateResponse | null {
         hostname: site.domain_alias,
         status: site.domain_alias_status ?? 'pending',
         failure_reason: site.domain_alias_failure_reason ?? null,
+        requirements: site.domain_alias_requirements ?? [],
+        notes: site.domain_alias_notes ?? [],
       }
     : null;
   return {
@@ -97,6 +110,8 @@ function toResponse(site: Site): DomainStateResponse | null {
     dns_target: site.domain_dns_target ?? '',
     verified_at: site.domain_verified_at ?? null,
     failure_reason: site.domain_failure_reason ?? null,
+    requirements: site.domain_requirements ?? [],
+    notes: site.domain_notes ?? [],
     alias,
     canonical_kind: site.domain_canonical,
   };
@@ -172,9 +187,15 @@ export async function declareDomainAtCreation(
     catch (e) { console.warn(`[create-site] hosted domain "${rawHostname}" was not added for ${siteId}: ${e instanceof Error ? e.message : String(e)}`); }
     return;
   }
-  const { getSiteDomains, saveSiteDomains } = await import('./publishing/domain-config');
-  const config = await getSiteDomains(orgId, siteId);
-  await saveSiteDomains(orgId, siteId, { revision: config.revision, website_host: rawHostname, dns_mode: 'automatic' });
+  // An invalid domain, or one another site of the Organization uses, is dropped with a warning.
+  const { getSiteDomains, isDomainDroppedAtCreation, saveSiteDomains } = await import('./publishing/domain-config');
+  try {
+    const config = await getSiteDomains(orgId, siteId);
+    await saveSiteDomains(orgId, siteId, { revision: config.revision, website_host: rawHostname, dns_mode: 'automatic' });
+  } catch (error) {
+    if (!isDomainDroppedAtCreation(error)) throw error;
+    console.warn(`[create-site] dropped domain "${rawHostname}" for ${siteId}: ${error.message}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -199,10 +220,39 @@ async function hosted<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function hostedState(status: HostingDomainStatus, launchedPrimary: boolean): { status: 'pending' | 'verified' | 'live' | 'failed'; reason: string | null } {
-  if (status.action === 'blocked') return { status: 'failed', reason: status.errors.join(' ') || 'Cloudflare blocked this hostname. Contact support.' };
-  if (status.live) return { status: launchedPrimary ? 'live' : 'verified', reason: null };
-  return { status: 'pending', reason: status.errors.length ? status.errors.join(' ') : null };
+const MAX_DNS_RECORDS = 10;
+const MAX_NOTES = 10;
+const RECORD_TYPES = new Set(['TXT', 'CNAME', 'A']);
+const text = (value: unknown, max: number) => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+
+/** The DNS records the service reports, reduced to the fields Core shows. */
+function dnsRecords(input: unknown): SiteDomainDnsRecord[] {
+  if (!Array.isArray(input)) return [];
+  return input.flatMap((record): SiteDomainDnsRecord[] => {
+    if (!record || typeof record !== 'object') return [];
+    const { phase, type, name, content, status } = record as Record<string, unknown>;
+    const fields = { name: text(name, 253), content: text(content, 2048) };
+    if (typeof type !== 'string' || !RECORD_TYPES.has(type) || !fields.name || !fields.content) return [];
+    return [{ phase: phase === 'validation' ? 'validation' : 'traffic', type: type as SiteDomainDnsRecord['type'], name: fields.name, content: fields.content,
+      status: status === 'configured' ? 'configured' : 'required' }];
+  }).slice(0, MAX_DNS_RECORDS);
+}
+
+function notesOf(...lists: unknown[]): string[] {
+  const notes = lists.flatMap(list => Array.isArray(list) ? list.map(item => text(item, 500)).filter((item): item is string => item !== null) : []);
+  return [...new Set(notes)].slice(0, MAX_NOTES);
+}
+
+/**
+ * Core's state of one hostname. Only a blocked hostname has failed; one that waits for DNS records (`configure_dns`,
+ * for example while ownership is verified) or for its certificate is pending, and what the service reports about it
+ * is kept as notes next to the records to add, not as a failure reason.
+ */
+function hostedState(status: HostingDomainStatus, launchedPrimary: boolean): { status: 'pending' | 'verified' | 'live' | 'failed'; reason: string | null; requirements: SiteDomainDnsRecord[]; notes: string[] } {
+  const requirements = dnsRecords(status.requirements);
+  if (status.action === 'blocked') return { status: 'failed', reason: notesOf(status.errors).join(' ') || 'Cloudflare blocked this hostname. Contact support.', requirements, notes: notesOf(status.notes) };
+  if (status.live) return { status: launchedPrimary ? 'live' : 'verified', reason: null, requirements, notes: notesOf(status.notes) };
+  return { status: 'pending', reason: null, requirements, notes: notesOf(status.notes, status.errors) };
 }
 
 /** Write the mirror of the hosted hostnames onto the site document. */
@@ -221,10 +271,14 @@ async function writeHostedMirror(orgId: string, site: HostedDomainSite, input: {
     domain_added_at: site.domain_added_at ?? new Date().toISOString(),
     domain_dns_target: input.launch.dns_target || site.domain_dns_target,
     domain_failure_reason: canonical.reason ?? undefined,
+    domain_requirements: canonical.requirements,
+    domain_notes: canonical.notes,
     ...(canonical.status === 'verified' && !site.domain_verified_at ? { domain_verified_at: new Date().toISOString() } : {}),
     domain_alias: input.alias ?? undefined,
     domain_alias_status: alias?.status,
     domain_alias_failure_reason: alias?.reason ?? undefined,
+    domain_alias_requirements: alias?.requirements,
+    domain_alias_notes: alias?.notes,
     domain_canonical: input.alias ? input.canonicalKind : undefined,
     hosting_config: { ...(site.hosting_config ?? {}), launched: input.launch.launched },
   };
@@ -306,6 +360,7 @@ async function hostedRemoveDomain(orgId: string, site: HostedDomainSite): Promis
     await getStore().updateDoc(paths.site(orgId, site.id), {
       domain: undefined, domain_status: undefined, domain_added_at: undefined, domain_verified_at: undefined, domain_dns_target: undefined,
       domain_failure_reason: undefined, domain_alias: undefined, domain_alias_status: undefined, domain_alias_failure_reason: undefined, domain_canonical: undefined,
+      domain_requirements: undefined, domain_notes: undefined, domain_alias_requirements: undefined, domain_alias_notes: undefined,
       ...(wasPrimary && before.launched ? { hosting_config: { ...(site.hosting_config ?? {}), launched: false } } : {}),
     });
     return { ok: true as const };

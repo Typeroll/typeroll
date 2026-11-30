@@ -319,7 +319,10 @@ function pageLinkRefs(blocks: readonly Block[]): string[] {
  */
 export async function exportSitePackage(ctx: ExportCtx, selection: PackageExportSelection, meta: PackageExportMeta, options: { media?: PackageMediaIO; now?: Date } = {}): Promise<PackageExportResult> {
   const { manifest, files, warnings } = await buildSitePackage(ctx, selection, meta, options);
-  const total = [...files.values()].reduce((sum, file) => sum + file.byteLength, 0);
+  // Import counts the manifest within the unpacked total, so an export it would refuse is refused here.
+  const manifestBytes = Buffer.byteLength(JSON.stringify(manifest, null, 2));
+  if (manifestBytes > PACKAGE_LIMITS.manifest_bytes) throw new PackageError(`The package manifest would be ${Math.round(manifestBytes / 1024 / 1024)} MB; at most ${PACKAGE_LIMITS.manifest_bytes / 1024 / 1024} MB are allowed. Export fewer pages or templates at a time.`, 413, 'package_too_large');
+  const total = [...files.values()].reduce((sum, file) => sum + file.byteLength, manifestBytes);
   if (total > PACKAGE_LIMITS.uncompressed_bytes) throw new PackageError(`The package would hold ${Math.round(total / 1024 / 1024)} MB of files; at most ${PACKAGE_LIMITS.uncompressed_bytes / 1024 / 1024} MB are allowed`, 413, 'package_too_large');
   const zip = await writeSitePackageZip(manifest, files);
   if (zip.byteLength > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package would be ${Math.round(zip.byteLength / 1024 / 1024)} MB; at most ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB are allowed`, 413, 'package_too_large');

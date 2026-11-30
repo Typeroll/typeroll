@@ -185,7 +185,8 @@ describe('organization collection', () => {
       return addPackageToCollection(ORG, zip, actor);
     };
     await expect(add('image/png', photo, 'png')).resolves.toMatchObject({ entries: [expect.objectContaining({ kind: 'block_template' })] });
-    await expect(add('image/svg+xml', new Uint8Array(26 * 1024 * 1024), 'svg')).rejects.toMatchObject({ status: 422, code: 'collection_entry_invalid', message: expect.stringMatching(/larger than 25 MB/) });
+    // One package file may hold at most 24 MB, below the Media library's 25 MB, so the package itself refuses it.
+    await expect(add('image/svg+xml', new Uint8Array(26 * 1024 * 1024), 'svg')).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: expect.stringMatching(/larger than the 24 MB allowed for one file/) });
     await expect(add('text/html', photo, 'htm')).rejects.toMatchObject({ status: 422, code: 'package_invalid' });
   });
 

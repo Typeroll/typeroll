@@ -20,8 +20,8 @@ const DESIGN =
   'Font files in the package are added to the Fonts library only with options.font_licence_confirmed: true, which means the user confirmed the font licence allows use on this site; ask the user, never assume it. options.fonts: false leaves the fonts out. Adobe Fonts, Bunny Fonts and Fontshare kits never transfer: only the family names, with a warning.';
 
 const source = {
-  data_base64: z.string().optional().describe('The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url.'),
-  source_url: z.string().optional().describe('An https:// address to download the package from (up to 200 MB), instead of data_base64.'),
+  data_base64: z.string().optional().describe('The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url.'),
+  source_url: z.string().optional().describe('An https:// address to download the package from (up to 24 MB), instead of data_base64.'),
 };
 const options = z.object({
   design: z.enum(['content', 'styles', 'full']).optional(),

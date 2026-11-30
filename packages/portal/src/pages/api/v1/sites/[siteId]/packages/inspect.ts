@@ -1,8 +1,8 @@
 // POST /api/v1/sites/{siteId}/packages/inspect   — what importing a package would do
 //      JSON: { data_base64 | source_url, options? } → { package, signature, plan, warnings, errors, needs }
 //
-// data_base64 holds at most 32 MB; source_url (https, public address) up to
-// the package limit of 200 MB. Writes nothing, so read permission is enough.
+// data_base64 holds at most 16 MB; source_url (https, public address) up to
+// the package limit of 24 MB. Writes nothing, so read permission is enough.
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';

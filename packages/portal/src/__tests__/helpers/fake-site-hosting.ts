@@ -30,10 +30,14 @@ export class FakeSiteHosting implements SiteHostingMethods {
     return state;
   }
 
+  /** A status the service reports for a hostname instead of the default, e.g. while ownership is verified. */
+  readonly statuses = new Map<string, Partial<HostingDomainStatus>>();
+
   private status(hostname: string): HostingDomainStatus {
     const live = this.active.has(hostname);
     return { hostname, status: live ? 'active' : 'pending', ssl_status: live ? 'active' : 'pending_validation', certificate_ready: live, live,
-      action: live ? 'ready' : 'configure_dns', requirements: live ? [] : [{ phase: 'traffic', type: 'CNAME', name: hostname, content: this.dnsTarget, status: 'required' }], notes: [], errors: [] };
+      action: live ? 'ready' : 'configure_dns', requirements: live ? [] : [{ phase: 'traffic', type: 'CNAME', name: hostname, content: this.dnsTarget, status: 'required' }], notes: [], errors: [],
+      ...this.statuses.get(hostname) };
   }
 
   /** The files a hostname serves now, or null (what a visitor would get). */

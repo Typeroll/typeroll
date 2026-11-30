@@ -91,25 +91,38 @@ export function zipDeclaredEntryCount(bytes: Uint8Array): number | undefined {
 /**
  * Decompress one zip entry as a stream. `take` sees each chunk's size and
  * returns an error to stop reading at once; stream errors reject as they are.
+ * With `expectedBytes` (the size the zip declares, already checked against
+ * its cap) the output is allocated once and filled in place, so an entry is
+ * never held twice; an entry of any other size is refused.
  */
-export function inflateZipEntry(entry: JSZip.JSZipObject, take: (chunkBytes: number) => Error | undefined): Promise<Uint8Array> {
+export function inflateZipEntry(entry: JSZip.JSZipObject, take: (chunkBytes: number) => Error | undefined, expectedBytes?: number): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
+    const preallocated = expectedBytes === undefined ? null : new Uint8Array(expectedBytes);
     let total = 0;
     let done = false;
-    const fail = (error: Error) => { if (!done) { done = true; reject(error); } };
     const stream = (entry as unknown as { internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array> }).internalStream('uint8array');
+    const fail = (error: Error) => { if (!done) { done = true; stream.pause(); reject(error); } };
     stream
       .on('data', (chunk: Uint8Array) => {
         if (done) return;
         const refused = take(chunk.byteLength);
-        if (refused) { stream.pause(); fail(refused); return; }
+        if (refused) { fail(refused); return; }
+        if (preallocated) {
+          if (total + chunk.byteLength > preallocated.byteLength) { fail(new Error(`more data than the ${preallocated.byteLength} bytes its directory declares`)); return; }
+          preallocated.set(chunk, total);
+        } else chunks.push(chunk);
         total += chunk.byteLength;
-        chunks.push(chunk);
       })
       .on('error', (error: Error) => fail(error))
       .on('end', () => {
         if (done) return;
+        if (preallocated) {
+          if (total !== preallocated.byteLength) { fail(new Error(`${total} bytes, not the ${preallocated.byteLength} bytes its directory declares`)); return; }
+          done = true;
+          resolve(preallocated);
+          return;
+        }
         done = true;
         const out = new Uint8Array(total);
         let offset = 0;
@@ -120,6 +133,17 @@ export function inflateZipEntry(entry: JSZip.JSZipObject, take: (chunkBytes: num
   });
 }
 
+const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+const tooLarge = (message: string) => new PackageError(message, 413, 'package_too_large');
+
+/** The refusal of a package file over the size limit. */
+export function packageFileTooLarge(bytes?: number): PackageError {
+  return tooLarge(`${bytes === undefined ? 'The package' : `The package (${megabytes(bytes)})`} is larger than the ${megabytes(PACKAGE_LIMITS.zip_bytes)} a package file may have`);
+}
+
+const entryTooLarge = (name: string, cap: number) => tooLarge(`${name} is larger than the ${megabytes(cap)} allowed for ${name === SITE_PACKAGE_MANIFEST ? 'the manifest' : 'one file'} in a package`);
+const unpackedTooLarge = () => tooLarge(`The package unpacks to more than the ${megabytes(PACKAGE_LIMITS.uncompressed_bytes)} allowed`);
+
 interface Budget { left: number }
 
 /** Decompress one entry, refusing as soon as it passes its cap or the package total. */
@@ -128,10 +152,10 @@ function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Prom
   return inflateZipEntry(entry, bytes => {
     total += bytes;
     budget.left -= bytes;
-    if (total > cap) return new PackageError(`${entry.name} is larger than ${cap} bytes`, 413, 'package_too_large');
-    if (budget.left < 0) return new PackageError(`The package expands to more than ${PACKAGE_LIMITS.uncompressed_bytes} bytes`, 413, 'package_too_large');
+    if (total > cap) return entryTooLarge(entry.name, cap);
+    if (budget.left < 0) return unpackedTooLarge();
     return undefined;
-  }).catch((error: Error) => {
+  }, declaredSize(entry)).catch((error: Error) => {
     throw error instanceof PackageError ? error : new PackageError(`${entry.name} could not be read: ${error.message}`, 400, 'package_invalid');
   });
 }
@@ -141,7 +165,7 @@ function readCapped(entry: JSZip.JSZipObject, cap: number, budget: Budget): Prom
  * is not a complete, intact package.
  */
 export async function readSitePackageZip(bytes: Uint8Array): Promise<PackageFiles> {
-  if (bytes.byteLength > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package is larger than ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB`, 413, 'package_too_large');
+  if (bytes.byteLength > PACKAGE_LIMITS.zip_bytes) throw packageFileTooLarge(bytes.byteLength);
   if (bytes.byteLength < 22) throw new PackageError('The file is not a Typeroll package (not a zip file)', 400, 'package_invalid');
   const count = zipDeclaredEntryCount(bytes);
   if (count !== undefined && count > PACKAGE_LIMITS.entries) throw new PackageError(`The package has ${count === 0xffff ? 'too many' : count} entries; at most ${PACKAGE_LIMITS.entries} are allowed`, 413, 'package_too_large');
@@ -160,11 +184,11 @@ export async function readSitePackageZip(bytes: Uint8Array): Promise<PackageFile
     if (!cap) throw unsafe(entry.name);
     const size = declaredSize(entry);
     if (size !== undefined) {
-      if (size > cap) throw new PackageError(`${entry.name} is larger than ${cap} bytes`, 413, 'package_too_large');
+      if (size > cap) throw entryTooLarge(entry.name, cap);
       declared += size;
     }
   }
-  if (declared > PACKAGE_LIMITS.uncompressed_bytes) throw new PackageError(`The package expands to more than ${PACKAGE_LIMITS.uncompressed_bytes} bytes`, 413, 'package_too_large');
+  if (declared > PACKAGE_LIMITS.uncompressed_bytes) throw unpackedTooLarge();
 
   const manifestEntry = zip.file(SITE_PACKAGE_MANIFEST);
   if (!manifestEntry) throw new PackageError(`The package has no ${SITE_PACKAGE_MANIFEST}`, 400, 'package_invalid');

@@ -318,6 +318,40 @@ describe('with a bound hosting service', () => {
     expect(await publicationTargets(ORG, SITE)).toMatchObject({ production: false, live_domains: [] });
   });
 
+  it('reports the DNS records a hostname waits for, such as an ownership TXT record, as pending instead of failed', async () => {
+    await seedSite();
+    const txt = { phase: 'validation' as const, type: 'TXT' as const, name: '_verify.shop.example.com', content: 'verify=abc123', status: 'required' as const };
+    const cname = { phase: 'traffic' as const, type: 'CNAME' as const, name: 'shop.example.com', content: 'customers.example-sites.test', status: 'required' as const };
+    hosting.statuses.set('shop.example.com', { status: 'verification_pending', action: 'configure_dns', requirements: [txt, cname],
+      notes: ['Add the TXT record to prove you own the hostname.'], errors: ['The ownership record was not found yet.'] });
+    const pending = { status: 'pending', failure_reason: null, requirements: [txt, cname], notes: ['Add the TXT record to prove you own the hostname.', 'The ownership record was not found yet.'] };
+    expect(await requestDomain(ORG, SITE, 'shop.example.com')).toMatchObject({ hostname: 'shop.example.com', ...pending, alias: null });
+    expect(await getDomainState(ORG, SITE)).toMatchObject(pending);
+    expect(await getStore().getDoc(paths.site(ORG, SITE))).toMatchObject({ domain_status: 'pending', domain_requirements: [txt, cname], domain_notes: pending.notes });
+    expect(await getStore().getDoc(paths.site(ORG, SITE))).not.toHaveProperty('domain_failure_reason');
+
+    // The TXT record is found; the traffic record is still missing. Unknown fields are not passed on.
+    hosting.statuses.set('shop.example.com', { action: 'configure_dns', requirements: [{ ...txt, status: 'configured', extra: 'x' } as never, cname, { type: 'MX', name: 'x', content: 'y' } as never], notes: [], errors: [] });
+    expect(await pollDomainStatus(ORG, SITE)).toMatchObject({ status: 'pending', failure_reason: null, requirements: [{ ...txt, status: 'configured' }, cname], notes: [] });
+    expect((await getDomainState(ORG, SITE))!.requirements[0]).not.toHaveProperty('extra');
+
+    hosting.statuses.set('shop.example.com', { action: 'blocked', requirements: [], notes: [], errors: ['This hostname cannot be used.'] });
+    expect(await pollDomainStatus(ORG, SITE)).toMatchObject({ status: 'failed', failure_reason: 'This hostname cannot be used.', requirements: [] });
+
+    hosting.statuses.delete('shop.example.com'); hosting.activateHostname('shop.example.com');
+    expect(await pollDomainStatus(ORG, SITE)).toMatchObject({ status: 'verified', failure_reason: null, requirements: [], notes: [] });
+    await removeDomain(ORG, SITE);
+    const site = await getStore().getDoc(paths.site(ORG, SITE));
+    for (const field of ['domain_requirements', 'domain_notes', 'domain_alias_requirements', 'domain_alias_notes']) expect(site).not.toHaveProperty(field);
+  });
+
+  it('reports the records of both hostnames of an apex/www pair', async () => {
+    await seedSite();
+    const added = await requestDomain(ORG, SITE, 'example.com');
+    expect(added.requirements).toEqual([{ phase: 'traffic', type: 'CNAME', name: 'example.com', content: 'customers.example-sites.test', status: 'required' }]);
+    expect(added.alias).toMatchObject({ hostname: 'www.example.com', requirements: [{ type: 'CNAME', name: 'www.example.com' }], notes: [] });
+  });
+
   it('launches on the platform address without a custom domain', async () => {
     await seedSite();
     await publish('first');

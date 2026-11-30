@@ -51,23 +51,32 @@ The manifest lists the sha256 of every file. Import refuses a package whose
 files do not match, that is missing a file or carries one more, that holds
 anything outside these paths, or that breaks a limit:
 
-| Limit                         | Value  |
-| ----------------------------- | ------ |
-| Package file                  | 200 MB |
-| Unpacked files in total       | 400 MB |
-| Manifest                      | 20 MB  |
-| Entries                       | 5,000  |
-| Media files                   | 2,000  |
-| One media file in a package   | 50 MB  |
-| One file in the Media library | 25 MB  |
-| Font files                    | 60     |
-| Block templates               | 500    |
-| Page templates                | 100    |
-| Global blocks                 | 200    |
-| Block types                   | 200    |
-| Styles                        | 300    |
-| Menus                         | 50     |
-| Pages                         | 2,000  |
+| Limit                         | Value |
+| ----------------------------- | ----- |
+| Package file                  | 24 MB |
+| Unpacked files in total       | 32 MB |
+| Manifest                      | 8 MB  |
+| Entries                       | 5,000 |
+| Media files                   | 2,000 |
+| One media file in a package   | 24 MB |
+| One file in the Media library | 25 MB |
+| Font files                    | 60    |
+| Block templates               | 500   |
+| Page templates                | 100   |
+| Global blocks                 | 200   |
+| Block types                   | 200   |
+| Styles                        | 300   |
+| Menus                         | 50    |
+| Pages                         | 2,000 |
+
+A package is read and imported in one request, in memory, so the size limits
+keep it well within the memory of a single request. Since Core 0.3.66 they are
+lower than before (200 MB package file, 400 MB unpacked, 20 MB manifest, 50 MB
+per media file). A larger package, including one exported under the earlier
+limits, is refused with `package_too_large` and a message that names the limit;
+nothing is imported. Export the content in smaller parts, for example a few
+templates or pages at a time, and import each part. Export refuses a package
+that import would refuse, including a manifest over 8 MB.
 
 ## What travels
 
@@ -359,8 +368,8 @@ block templates, each with its `template_id` (see
 ## `inspect_package`
 
 Read a package and show what importing it would do, without changing
-anything. Send `data_base64` (at most 32 MB) or `source_url` (an `https://`
-address, up to 200 MB) and `options`. The answer is
+anything. Send `data_base64` (at most 16 MB) or `source_url` (an `https://`
+address, up to 24 MB) and `options`. The answer is
 `{ package, signature, plan, warnings, errors, needs }`: the plan lists each
 style, block type, template, global block, menu, page and media file with its
 action (`create`, `reuse`, `rename`, `replace`, `skip`), and the id maps.

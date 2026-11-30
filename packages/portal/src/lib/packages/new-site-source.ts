@@ -34,7 +34,7 @@ import { collectionEntryPackage, readCollectionEntry, type CollectionDeps } from
 import { buildSitePackage } from './package-export';
 import { trustedPackageKeys } from './package-import';
 import { isRecord } from './package-common';
-import { fetchPackageSource, MAX_INLINE_PACKAGE_BYTES } from './package-requests';
+import { decodeBase64, fetchPackageSource, inlinePackageTooLarge, MAX_INLINE_PACKAGE_BYTES } from './package-requests';
 import type { PackageMediaIO } from './package-media';
 import { PackageError, readSitePackageZip, type PackageFiles } from './package-zip';
 
@@ -117,9 +117,9 @@ export async function parseNewSiteFrom(input: unknown, options: { allowPackage: 
 function decodeBase64Package(value: unknown): Uint8Array {
   if (typeof value !== 'string' || !value) throw invalid('from.package.data_base64 must be the package file, base64-encoded');
   const raw = (value.startsWith('data:') ? value.slice(value.indexOf(',') + 1) : value).replace(/\s+/g, '');
-  if (raw.length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 4) throw new PackageError(`A package sent as data_base64 may be at most ${MAX_INLINE_PACKAGE_BYTES / 1024 / 1024} MB; send a larger one as source_url`, 413, 'package_too_large');
+  if (raw.length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 4) throw inlinePackageTooLarge();
   if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(raw)) throw invalid('from.package.data_base64 is not valid base64');
-  return new Uint8Array(Buffer.from(raw, 'base64'));
+  return decodeBase64(raw);
 }
 
 // ── Settings of a site copy ───────────────────────────────────────────────

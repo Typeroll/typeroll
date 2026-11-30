@@ -42,13 +42,21 @@ export const SITE_PACKAGE_MEDIA_TYPE = 'application/vnd.typeroll.package+zip';
  */
 export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/;
 
+/**
+ * A package is read and imported in one request, in memory: the zip bytes, every unpacked file and the parsed
+ * manifest are held together until the import completes. A Cloudflare Worker isolate has 128 MB, shared with the
+ * runtime and the rest of the request, so the byte limits keep that peak well below it:
+ *   zip (24) + unpacked files, manifest included (32) + parsed manifest (about 4 × 8) ≈ 88 MB at most,
+ * and about 60 MB for a typical package, whose media are stored uncompressed and whose manifest is a few MB.
+ * A multipart upload briefly holds the zip twice (48 MB) before it is read.
+ */
 export const PACKAGE_LIMITS = {
-  zip_bytes: 200 * 1024 * 1024,
-  uncompressed_bytes: 400 * 1024 * 1024,
-  manifest_bytes: 20 * 1024 * 1024,
+  zip_bytes: 24 * 1024 * 1024,
+  uncompressed_bytes: 32 * 1024 * 1024,
+  manifest_bytes: 8 * 1024 * 1024,
   entries: 5000,
   media: 2000,
-  media_bytes: 50 * 1024 * 1024,
+  media_bytes: 24 * 1024 * 1024,
   fonts: 60,
   block_templates: 500,
   page_templates: 100,

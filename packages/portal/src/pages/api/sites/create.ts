@@ -19,8 +19,8 @@ import { createSite } from '../../../lib/site-create';
 import { parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions, type NewSiteFrom } from '../../../lib/packages/new-site-source';
 import { sessionNewSiteFrom } from '../../../lib/packages/new-site-requests';
-import { packageFailureBody } from '../../../lib/packages/package-requests';
-import { PackageError } from '../../../lib/packages/package-zip';
+import { packageFailureBody, packageFormData } from '../../../lib/packages/package-requests';
+import { packageFileTooLarge } from '../../../lib/packages/package-zip';
 import { PACKAGE_LIMITS } from '@typeroll/shared';
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
@@ -40,14 +40,12 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       fields = body as Record<string, unknown>;
       if (fields.from !== undefined && fields.from !== null) from = await parseNewSiteFrom(fields.from, { allowPackage: false });
     } else {
-      const length = Number(request.headers.get('content-length') ?? '');
-      if (Number.isFinite(length) && length > PACKAGE_LIMITS.zip_bytes + 1024 * 1024) throw new PackageError(`The package is larger than ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB`, 413, 'package_too_large');
-      const form = await request.formData();
+      const form = await packageFormData(request);
       fields = {};
       for (const [key, value] of form.entries()) if (typeof value === 'string') fields[key] = value;
       const file = form.get('package');
       if (file && typeof file !== 'string') {
-        if (file.size > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package is larger than ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB`, 413, 'package_too_large');
+        if (file.size > PACKAGE_LIMITS.zip_bytes) throw packageFileTooLarge(file.size);
         from = { kind: 'package', bytes: new Uint8Array(await file.arrayBuffer()) };
       } else if (typeof fields.from === 'string' && fields.from) {
         let parsed: unknown;

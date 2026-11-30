@@ -17,7 +17,7 @@ describe('the package file', () => {
     expect(packageFileProblem(null)).toBe('Choose a .typeroll file.');
     expect(packageFileProblem({ name: 'pack.zip', size: 10 })).toContain('ending in .typeroll');
     expect(packageFileProblem({ name: 'pack.typeroll', size: 0 })).toBe('The file is empty.');
-    expect(packageFileProblem({ name: 'pack.typeroll', size: 300 * 1024 * 1024 })).toContain('at most 200.0 MB');
+    expect(packageFileProblem({ name: 'pack.typeroll', size: 30 * 1024 * 1024 })).toContain('at most 24.0 MB');
     expect(packageFileProblem({ name: 'Pack.TYPEROLL', size: 10 })).toBeNull();
   });
 

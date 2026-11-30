@@ -617,7 +617,11 @@ further than the caller. Nothing here returns a new secret.
   hostname_used_by_other_organization`, and one whose record points at another
   site of the same Organization `409 hostname_used_by_other_site`. Saving site
   domains with a host another site of the Organization holds returns `409
-  domain_host_in_use` with `details.host` and `details.field`.
+  domain_host_in_use` with `details.host` and `details.field`. The check is
+  atomic: when two sites save the same host at the same time, one save succeeds
+  and the other is refused. A site holds a host while its saved, published,
+  live, retained media or previous hosts name it; the host is free for another
+  site once none of them does.
   `POST /publishing/connections/github` answers `409` with `error`,
   `connect_url` and `diagnosis`, because GitHub is connected by a person in a
   browser. `github_setup` reports `app_configured` and `encryption_available`

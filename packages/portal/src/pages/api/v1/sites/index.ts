@@ -15,7 +15,8 @@ import { parseNewSiteOptions, SiteIdTakenError, unknownFieldsError } from '../..
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions } from '../../../../lib/packages/new-site-source';
 import { apiNewSiteFrom } from '../../../../lib/packages/new-site-requests';
 import { packageApiFailure } from '../../../../lib/packages/package-api';
-import { MAX_INLINE_PACKAGE_BYTES } from '../../../../lib/packages/package-requests';
+import { inlinePackageTooLarge, MAX_INLINE_PACKAGE_BODY_BYTES, readBoundedRequest } from '../../../../lib/packages/package-requests';
+import { PackageError } from '../../../../lib/packages/package-zip';
 import { apiUpdatedBy } from '../../../../lib/snippet-write';
 
 /** Every field POST /api/v1/sites accepts; any other is refused with 400. */
@@ -73,14 +74,11 @@ export const POST: APIRoute = async ({ request }) => {
     return apiError('Creating sites requires an org-scoped API key. This key is bound to a single site.', 403);
   }
 
-  const length = Number(request.headers.get('content-length') ?? '');
-  if (Number.isFinite(length) && length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 1024 * 1024) {
-    return apiError(`A package sent as data_base64 may be at most ${MAX_INLINE_PACKAGE_BYTES / 1024 / 1024} MB; send a larger one as source_url`, 413, undefined, { code: 'package_too_large' });
-  }
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
+    body = await readBoundedRequest(request, MAX_INLINE_PACKAGE_BODY_BYTES, inlinePackageTooLarge, response => response.json()) as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof PackageError) return apiError(error.message, error.status, undefined, { code: error.code });
     return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
@@ -99,7 +97,10 @@ export const POST: APIRoute = async ({ request }) => {
     let start: Parameters<typeof createSite>[0]['from'];
     if (body.from !== undefined && body.from !== null) {
       const importOptions = parseNewSiteImportOptions(body.options);
-      const from = await apiNewSiteFrom(ctx.tokenOrgId, await parseNewSiteFrom(body.from, { allowPackage: true }));
+      const parsedFrom = await parseNewSiteFrom(body.from, { allowPackage: true });
+      // Only the decoded package is needed from here on; drop the base64 text before the package is read.
+      delete body.from;
+      const from = await apiNewSiteFrom(ctx.tokenOrgId, parsedFrom);
       fromAudit = from.kind === 'site' ? { site_id: from.site_id, ...(from.version ? { version: from.version } : {}) } : from.kind === 'collection_entry' ? { collection_entry: from.entry_id } : { package: true };
       start = { source: await loadNewSiteSource(ctx.tokenOrgId, from, importOptions), options: importOptions };
       fromAudit.options = importOptions;
