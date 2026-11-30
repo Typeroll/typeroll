@@ -76,3 +76,10 @@ export function passwordResetMail(to: string, url: string): AccountMail {
     'Choose a new password', url,
     'The link expires in one hour and signs you out everywhere once used. If you did not ask for this, you can ignore this email.');
 }
+
+export function existingAccountSignUpMail(to: string, url: string): AccountMail {
+  return linkMail(to, 'Someone tried to create a Typeroll account with your email address',
+    'Someone tried to create a Typeroll account with this email address, which already has an account. No new account was created and your account was not changed.',
+    'Sign in or reset your password', url,
+    'If this was you, sign in, or choose "Forgot password?" on the sign-in page. If it was not you, you can ignore this email.');
+}

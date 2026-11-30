@@ -44,6 +44,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function signedUp(email: string): Promise<{ browser: Browser; userId: string }> {
   const browser = new Browser(auth.handler);
   expect((await browser.post('/api/auth/sign-up/email', { email, password: PASSWORD, name: 'Person' })).status).toBe(200);
+  // Sign-up starts no session (it does not reveal existing accounts); sign in.
+  expect((await browser.post('/api/auth/sign-in/email', { email, password: PASSWORD })).status).toBe(200);
   const current = await (await browser.request('/api/auth/get-session')).json() as { user: { id: string } };
   await store.updateDoc(`auth_user/${current.user.id}`, { emailVerified: true });
   return { browser, userId: current.user.id };

@@ -300,6 +300,12 @@ async function requireExtensionApiCredential(
   }
   const limit = await rateLimit(`${isWrite ? 'ew' : 'er'}:${installationId}`, isWrite ? WRITE_LIMIT : READ_LIMIT, WINDOW_MS, { scope: paths.site(ownerOrgId, urlSiteId) });
   if (!limit.allowed) return { ok: false, response: json({ error: 'Rate limit exceeded' }, 429) };
+  // Block code (an Embed block's JavaScript and other fields a block type
+  // declares as code) stays with site administrators, on every content route.
+  if (isWrite && requiredScope === 'content:write') {
+    const refused = await installationCodeRefusal(request, pathname, { orgId: ownerOrgId, siteId: urlSiteId, versionId });
+    if (refused) return { ok: false, response: refused };
+  }
   return {
     ok: true,
     value: {
@@ -316,6 +322,25 @@ async function requireExtensionApiCredential(
       extensionIdentity: { installationId, extensionId: authenticated.installation.extension_id, scopes: authenticated.scopes, scope: requiredScope },
     },
   };
+}
+
+/**
+ * A 403 when an installation credential's JSON body would add or change block
+ * code (lib/installation-script-guard.ts), else null. The body is read from a
+ * clone whatever its declared content type, because routes parse JSON without
+ * checking it; a body that is not JSON carries no block tree.
+ */
+async function installationCodeRefusal(
+  request: Request,
+  pathname: string,
+  ctx: { orgId: string; siteId: string; versionId: string },
+): Promise<Response | null> {
+  let body: unknown;
+  try { body = JSON.parse(await request.clone().text()); } catch { return null; }
+  const { INSTALLATION_SCRIPT_REFUSAL, installationCodeWrites } = await import('./installation-script-guard');
+  const rest = (SITE_API_PATH.exec(pathname)?.[1] ?? '').replace(/\/+$/, '');
+  const refused = await installationCodeWrites(ctx, rest, body);
+  return refused.length ? json({ error: INSTALLATION_SCRIPT_REFUSAL, code: 'installation_code_refused', details: { paths: refused } }, 403) : null;
 }
 
 function clientIp(request: Request): string | undefined {

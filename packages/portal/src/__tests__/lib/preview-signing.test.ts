@@ -130,12 +130,36 @@ describe('preview links end with the access that minted them', () => {
     expect(await preview.verifyActivePreviewToken(link)).toBeNull();
   });
 
-  it('ends links of shared-in sites when a member leaves the recipient organization', async () => {
+  it('keeps links when a member of the recipient organization is removed or given a lower role', async () => {
     const { preview, mint } = await setup();
     const link = await mint();
-    const { removeMember } = await import('../../lib/members');
+    const { removeMember, updateMemberRole } = await import('../../lib/members');
+    await updateMemberRole('client', { userId: 'keeper', role: 'owner' }, 'person', 'editor');
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
     await removeMember('client', { userId: 'keeper', role: 'owner' }, 'person');
+    expect(await preview.verifyActivePreviewToken(link)).not.toBeNull();
+  });
+
+  it('ends links of the key\'s site when a site API key is revoked, keeping other sites', async () => {
+    const { preview, mint } = await setup();
+    const { createApiKey, revokeApiKey } = await import('../../lib/api-keys');
+    const key = await createApiKey({ orgId: 'owner', siteId: 'site', name: 'agent', createdBy: 'owner' });
+    const link = await mint();
+    const other = await mint('other');
+    expect(await revokeApiKey('owner', 'site', key.key.id)).toBe(true);
     expect(await preview.verifyActivePreviewToken(link)).toBeNull();
+    expect(await preview.verifyActivePreviewToken(other)).not.toBeNull();
+  });
+
+  it('ends links of every site an organization API key reaches when it is revoked', async () => {
+    const { preview, mint } = await setup();
+    const { createApiKey, revokeApiKey } = await import('../../lib/api-keys');
+    const key = await createApiKey({ orgId: 'client', siteId: null, name: 'agent', createdBy: 'keeper' });
+    const shared = await mint();
+    const unshared = await mint('other');
+    expect(await revokeApiKey('client', null, key.key.id)).toBe(true);
+    expect(await preview.verifyActivePreviewToken(shared)).toBeNull();
+    expect(await preview.verifyActivePreviewToken(unshared)).not.toBeNull();
   });
 
   it('refuses a link whose site epoch is missing or changed, and keeps links minted without one', async () => {

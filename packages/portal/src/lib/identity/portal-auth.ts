@@ -1,6 +1,7 @@
 // The portal's Better Auth instance: email + password, optional GitHub,
 // email confirmation and password reset, database sessions without a cookie
 // cache (sign-out takes effect at once), and a store-backed rate limit.
+// Sign-up does not reveal whether an address already has an account.
 //
 // Identity rows live in the document store under `auth_*` collections (the
 // global object). User ids imported from Firebase keep their Firebase UID, so
@@ -18,7 +19,7 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { createAuthMiddleware } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
-import { sendAccountMail, verificationMail, passwordResetMail } from './account-mail';
+import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { isProductionRuntime } from '../local-e2e';
@@ -79,8 +80,15 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       enabled: true,
       minPasswordLength: 12,
       maxPasswordLength: 128,
-      autoSignIn: true,
+      // No session at sign-up: Better Auth then answers a sign-up for an
+      // address that already has an account exactly like a new one (same
+      // status and body shape), and mails the owner instead. A new account
+      // signs in through the confirmation link (autoSignInAfterVerification).
+      // Password sign-in of an unconfirmed account still works and reaches
+      // only "Check your email" (lib/auth.ts), so earlier accounts keep access.
+      autoSignIn: false,
       requireEmailVerification: false,
+      onExistingUserSignUp: async ({ user }) => { await sendAccountMail(existingAccountSignUpMail(user.email, `${origin}/login`)); },
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
       password: { hash: hashPassword, verify: verifyAccountPassword },
@@ -97,11 +105,17 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     socialProviders: config.github ? {
       // Sign-in reads the person's email addresses and nothing else. GitHub
       // reports whether the address is verified; Better Auth links to an
-      // existing account only when both sides have confirmed it.
+      // existing account only when GitHub has verified it. An existing
+      // account whose address was never confirmed is claimed: see
+      // claimUnconfirmedAccount below.
       github: { clientId: config.github.clientId, clientSecret: config.github.clientSecret, scope: ['read:user', 'user:email'] },
     } : {},
     account: {
-      accountLinking: { enabled: true, trustedProviders: [], allowDifferentEmails: false, requireLocalEmailVerified: true },
+      // requireLocalEmailVerified is off so that a password account someone
+      // created with another person's address, and never confirmed, does not
+      // lock the address's verified owner out of GitHub sign-in. The account
+      // hook below removes that unconfirmed password before the link.
+      accountLinking: { enabled: true, trustedProviders: [], allowDifferentEmails: false, requireLocalEmailVerified: false },
       encryptOAuthTokens: true,
       // GitHub access tokens are not used after sign-in.
       storeAccountCookie: false,
@@ -135,6 +149,22 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       defaultCookieAttributes: { sameSite: 'lax', httpOnly: true, path: '/' },
     },
     databaseHooks: {
+      user: {
+        create: {
+          // Better Auth answers a sign-up for an existing address with a
+          // stand-in user whose absent optional fields are null. Store them
+          // as null too, so a new account's answer has the same keys.
+          before: async (user) => ({ data: { ...user, image: user.image ?? null } }),
+        },
+      },
+      account: {
+        create: {
+          before: async (account, ctx) => {
+            if (account.providerId === 'credential' || !ctx) return;
+            await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+          },
+        },
+      },
       session: {
         create: {
           before: async (session, ctx) => {
@@ -167,6 +197,33 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     },
     telemetry: { enabled: false },
   } satisfies BetterAuthOptions;
+}
+
+type AccountAdapter = {
+  findUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
+  findAccounts(userId: string): Promise<Array<{ id: string; providerId: string }>>;
+  deleteAccount(id: string): Promise<void>;
+  deleteUserSessions(userId: string): Promise<void>;
+};
+
+/**
+ * A social account is about to be linked to `userId`. Better Auth links only
+ * when the provider verified the same address (no trusted providers, equal
+ * emails), so the person signing in controls it. If the local account never
+ * confirmed its address, whoever chose its password did not prove that
+ * control: remove the password, end its sessions and delegated credentials,
+ * and let the verified owner take the account over. Better Auth then marks the
+ * address confirmed. A confirmed account is left unchanged.
+ */
+export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: () => ReadWriteStore, userId: string): Promise<boolean> {
+  const user = await adapter.findUserById(userId);
+  if (!user || user.emailVerified) return false;
+  const passwords = (await adapter.findAccounts(userId)).filter(account => account.providerId === 'credential');
+  if (!passwords.length) return false;
+  for (const account of passwords) await adapter.deleteAccount(account.id);
+  await adapter.deleteUserSessions(userId);
+  await revokeDelegatedCredentials(store, userId);
+  return true;
 }
 
 /**

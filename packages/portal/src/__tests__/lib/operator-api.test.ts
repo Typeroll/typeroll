@@ -158,6 +158,8 @@ describe('operator people administration', () => {
   async function signUp(email: string) {
     const browser = new Browser(auth().handler, `198.51.100.${email.length}`);
     expect((await browser.post('/api/auth/sign-up/email', { email, password: 'correct horse battery', name: email.split('@')[0] })).status).toBe(200);
+    // Sign-up starts no session (it does not reveal existing accounts); sign in.
+    expect((await browser.post('/api/auth/sign-in/email', { email, password: 'correct horse battery' })).status).toBe(200);
     return browser;
   }
   const signedIn = async (browser: Browser) => (await (await browser.request('/api/auth/get-session')).json()) !== null;

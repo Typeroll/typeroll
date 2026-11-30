@@ -18,7 +18,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   const body = await request.json().catch(() => null);
   if (body === null) return apiError('Invalid JSON', 400, ctx);
   const typeId = new URL(request.url).searchParams.get('type_id') ?? undefined;
-  // As in the portal: a read-only caller's definition may not carry a script.
-  const outcome = await validateBlockTypeDraft(ctx, body, { typeId, allowScript: ctx.permission !== 'read' });
+  // As in the portal: a read-only caller's definition may not carry a script,
+  // nor may an Extension installation's (lib/installation-script-guard.ts).
+  const outcome = await validateBlockTypeDraft(ctx, body, { typeId, allowScript: ctx.permission !== 'read' && !ctx.extensionIdentity });
   return apiResponse(ctx, outcome.body, outcome.status);
 };

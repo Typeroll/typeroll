@@ -78,8 +78,9 @@ const frameName = `tr-extension-${installationId}-${pageId}`;
       window.addEventListener('pagehide', cleanup, { once: true });
     }
   </script>
-  <script is:inline>
-    document.querySelector('[data-extension-launch]')?.submit();
+  <script>
+    // A bundled script, not an inline one, so the portal's script-src allows it.
+    document.querySelector<HTMLFormElement>('[data-extension-launch]')?.submit();
   </script>
   <style>
     .extension-admin-host { display: flex; flex-direction: column; min-height: calc(100vh - 4rem); }

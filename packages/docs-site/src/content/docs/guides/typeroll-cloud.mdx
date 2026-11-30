@@ -34,11 +34,15 @@ before retrying. Older portal releases may still show the Google button.
 
 In Core releases after 0.2.84, every account confirms its email address
 before it can do anything else. After you sign up, Typeroll sends a
-confirmation link and shows **Check your email**. Open the link: the page
-checks with Typeroll and continues by itself once the address is confirmed,
-also when you open the link on another device. If the message does not arrive, check your spam
-folder and choose **Resend confirmation email**; resending is limited to a
-few messages every ten minutes.
+confirmation link and asks you to check your email. From Core 0.3.66, sign-up
+does not sign you in: open the link, which confirms the address and signs you
+in, also on another device. If the address already has an account, sign-up
+answers the same way and the email instead tells the account's owner that
+someone tried to sign up, with a link to sign in or reset the password; the
+sign-up page never shows whether an address is registered. If the message does
+not arrive, check your spam folder, sign in with your email and password, and
+choose **Resend confirmation email** on **Check your email**; resending is
+limited to a few messages every ten minutes.
 
 Until your address is confirmed you cannot create or join an Organization,
 accept an invitation, open a Site, create or use API keys or connect an AI
@@ -55,9 +59,14 @@ address and public profile, never for repository access. GitHub addresses
 are not confirmed for Typeroll, so a new GitHub sign-in also confirms its
 email address on the **Check your email** page.
 
-If your GitHub email address already has a Typeroll password account, the
-sign-in page asks for that password and then links GitHub to the same
-account. If you used Google before, choose **Forgot password?** first.
+If your GitHub email address already has a Typeroll password account and
+GitHub has verified the address, GitHub sign-in links to that account. If that
+account never confirmed its email address, for example because someone else
+signed up with your address, GitHub sign-in takes it over from Core 0.3.66: the
+unconfirmed password is removed, its sessions and personal API tokens end, and
+the address counts as confirmed. Set a new password later with **Forgot
+password?** if you want one. If you used Google before, choose **Forgot
+password?** first.
 
 Signing in with GitHub does not connect GitHub for publishing. Publishing uses
 the Organization's GitHub connection, which an owner or admin sets up under

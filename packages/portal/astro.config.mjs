@@ -22,6 +22,21 @@ export default defineConfig({
   // requests and the HMAC-protected /api/forms/submit endpoint. Cookie-
   // authed requests still need a matching Origin header — browsers send
   // that automatically on every state-changing fetch.
-  security: { checkOrigin: false },
+  //
+  // Content Security Policy for portal pages (Astro's built-in support adds a
+  // <meta http-equiv> with hashes of the scripts Astro emits). script-src
+  // allows only the portal's own bundles, Astro's hashed inline scripts and
+  // blob: modules (Extension native admin modules, verified by digest before
+  // they are imported). Styles stay open: React style attributes, CodeMirror
+  // and sandboxed font previews (srcdoc frames inherit this policy) need
+  // inline styles and font service stylesheets. Preview documents are
+  // endpoint responses with their own sandbox policy and are not affected.
+  security: {
+    checkOrigin: false,
+    csp: {
+      scriptDirective: { resources: ["'self'", 'blob:'] },
+      styleDirective: { resources: ["'self'", "'unsafe-inline'", 'https:'] },
+    },
+  },
   vite: { resolve: { alias: [mcpServerSourceAlias] } },
 });

@@ -68,6 +68,22 @@ describe('portal anti-framing headers', () => {
     }) });
     const response = await respond('/app', immutable);
     expect(response.headers.get('x-frame-options')).toBe('DENY');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
+describe('portal content type sniffing', () => {
+  it('sends nosniff on every response, HTML or not, and keeps a route\'s own value', async () => {
+    for (const [pathname, response] of [
+      ['/app', html()],
+      ['/api/sites/s1', new Response('{}', { headers: { 'Content-Type': 'application/json' } })],
+      ['/api/forms/submit', html()],
+      ['/api/sites/s1/preview/p1', html({ 'Content-Security-Policy': 'sandbox' })],
+    ] as const) {
+      expect((await respond(pathname, response)).headers.get('x-content-type-options'), pathname).toBe('nosniff');
+    }
+    const redirect = await respond('/app', Response.redirect('https://cms.example.test/login', 302));
+    expect(redirect.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });
 

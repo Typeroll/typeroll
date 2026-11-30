@@ -11,6 +11,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { unpackBlockPackage, BlockPackageError } from '../../../../../../lib/block-packages';
 import { BLOCK_TYPE_WRITE_REQUIRED, importBlockTypePackage, parseConflictMode } from '../../../../../../lib/block-type-write';
+import { INSTALLATION_SCRIPT_REFUSAL, installationPackageCodeWrites } from '../../../../../../lib/installation-script-guard';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -47,6 +48,12 @@ export const POST: APIRoute = async ({ request, params }) => {
 
   // `script` in a package is accepted under the key holder's authority, as
   // on create (see lib/block-script-gate.ts); the import is audit-logged.
+  // An Extension installation credential cannot import code: neither a type's
+  // `script` nor code fields in a composition (lib/installation-script-guard.ts).
+  if (ctx.extensionIdentity) {
+    const refused = await installationPackageCodeWrites(ctx, result.blocks);
+    if (refused.length) return apiError(INSTALLATION_SCRIPT_REFUSAL, 403, ctx, { code: 'installation_code_refused', details: { paths: refused } });
+  }
   const outcome = await importBlockTypePackage(ctx, result.blocks, { onConflict, allowScript: true });
   return apiResponse(ctx, { manifest: result.manifest, on_conflict: onConflict, ...outcome, warnings: result.warnings }, 200, { on_conflict: onConflict, manifest: result.manifest });
 };

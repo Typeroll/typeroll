@@ -32,6 +32,8 @@ function requestCookies(jar: Map<string, string>) {
 async function signUp(email: string, name = 'Person') {
   const browser = new Browser(getPortalAuth()!.handler);
   expect((await browser.post('/api/auth/sign-up/email', { email, password: 'correct horse battery', name })).status).toBe(200);
+  // Sign-up starts no session (it does not reveal existing accounts); sign in.
+  expect((await browser.post('/api/auth/sign-in/email', { email, password: 'correct horse battery' })).status).toBe(200);
   return browser;
 }
 

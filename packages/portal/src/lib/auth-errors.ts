@@ -14,7 +14,7 @@ export function authErrorMessage(error: unknown): string {
 export function oauthErrorMessage(code: string | null): string | null {
   if (!code) return null;
   if (code === 'unable_to_link_account' || code === 'account_not_linked') {
-    return 'An account already uses this email address. Sign in with your email and password, confirm your email address, then try GitHub again.';
+    return 'An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings, or sign in with your email and password.';
   }
   if (code === 'account_already_linked_to_different_user') return 'This GitHub account is already linked to another Typeroll account.';
   if (code === 'email_not_found') return 'GitHub did not share an email address. Add a verified email address on GitHub and try again.';

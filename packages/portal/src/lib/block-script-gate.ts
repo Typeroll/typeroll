@@ -19,6 +19,10 @@
 //
 // Portal-cookie surfaces (BlockTypeEditor with its consent toggle) are not
 // gated here — a human in the UI is the trusted author.
+//
+// - **Extension installation credentials** cannot add or change block code
+//   at all, like `scripts_head` in the settings route; see
+//   lib/installation-script-guard.ts.
 
 import { buildCoreBlockRegistry } from '@typeroll/shared';
 import type { BlockType, Site } from '@typeroll/shared';

@@ -170,7 +170,7 @@ export async function rotateSitePreviewEpoch(ownerOrgId: string, siteId: string)
 }
 
 /** End the preview links of every site an organization owns or is shared,
- *  after someone loses membership in it. */
+ *  when an organization API key is revoked. */
 export async function rotateOrganizationPreviewEpochs(orgId: string): Promise<void> {
   const { getStore } = await import('./datastore');
   const { listSharedWithOrg } = await import('./shares');

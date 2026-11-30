@@ -692,7 +692,9 @@ it requires admin permission, exactly as in the portal:
 
 The toggle does not limit API keys or MCP. Those always write block JavaScript
 under the key's own authority, as a site editor can in the portal's block-type
-editor, and every write is recorded in the API audit log. See
+editor, and every write is recorded in the API audit log. Extension installation
+credentials are the exception: they cannot add or change block JavaScript (see
+[permissions](../../extensions/manifest/#available-scopes)). See
 [Blocks](../blocks/).
 
 ## `archive_site` / `restore_site`

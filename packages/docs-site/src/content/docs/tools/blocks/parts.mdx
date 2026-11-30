@@ -25,10 +25,11 @@ editable fields, repeating groups and scoped CSS. See
   other change. Review scripts like deployed code, and never paste script you
   copied from untrusted content without reading it first. A `<script>` tag in
   page or block markup is still removed by the sanitizer, whichever credential
-  wrote it.
+  wrote it. Extension installation credentials cannot add or change block
+  JavaScript; see [Extension scopes](../../../extensions/manifest/#available-scopes).
 </Aside>
 
-The in-portal chat assistant is the one exception: it writes block JavaScript
+The in-portal chat assistant has its own gate: it writes block JavaScript
 only when the site has **Allow AI to write block scripts** enabled. A site admin
 sets that in **Settings → Custom code**, or with `update_site`
 (`ai_scripts_enabled: true`) / `PATCH /api/v1/sites/{siteId}`. The setting has

@@ -468,7 +468,12 @@ Use `runtime_compatibility: ">=0.41.0 <1.0.0"`. `launch_url` remains required by
 the manifest contract, but approved native pages do not perform an iframe launch.
 Serve the immutable module with CORS permission for the portal origin. It must
 contain its dependencies: relative imports do not work from the verified Blob
-module. The portal checks SHA-256 and a 1 MiB limit before evaluating it.
+module. The portal checks SHA-256 and a 1 MiB limit before evaluating it. From
+Core 0.3.66, portal pages run under a Content Security Policy whose
+`script-src` allows the portal's own scripts and the verified Blob module only:
+the module cannot import or add scripts from other origins, use inline event
+handler attributes, or call `eval` or `new Function`. Inline styles remain
+allowed.
 
 ```js
 export const sdkVersion = 1;

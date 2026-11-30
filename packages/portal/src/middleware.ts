@@ -103,6 +103,24 @@ function applyFramingPolicy(pathname: string, response: Response, isolatedHost =
   }
 }
 
+/**
+ * Browsers must use the declared Content-Type of every portal response (API
+ * JSON, media, uploads, previews) instead of guessing one, so a response is
+ * never run as a script or rendered as HTML it was not served as.
+ */
+function applyNoSniff(response: Response): Response {
+  if (response.headers.has('x-content-type-options')) return response;
+  try {
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    return response;
+  } catch {
+    // Immutable headers (Response.redirect, fetched responses): copy once.
+    const copy = new Response(response.body, response);
+    copy.headers.set('X-Content-Type-Options', 'nosniff');
+    return copy;
+  }
+}
+
 const handleRequest = (async (context, next) => {
   if (isPreviewHost(context.url) && !previewHostAllows(context.request)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
   if (!['/api/healthz', '/api/version'].includes(context.url.pathname)) {
@@ -169,4 +187,4 @@ const handleRequest = (async (context, next) => {
   }
 }) satisfies MiddlewareHandler;
 
-export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () => handleRequest(context, next)));
+export const onRequest = defineMiddleware((context, next) => withApiRequestTiming(context.request, async () => applyNoSniff(await handleRequest(context, next))));

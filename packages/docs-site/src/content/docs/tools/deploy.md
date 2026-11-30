@@ -382,9 +382,12 @@ sees unpublished content, so creating one needs write permission on the site, in
 the portal as well as through the API.
 
 A link ends before its expiry when it is revoked (`revoke_preview_link`), when
-a share of the site is revoked or lowered, and when a member leaves an
-Organization that owns the site or holds a share of it. The last two end every
-preview link of the affected sites; create a new one if you still need it.
+a share of the site is revoked or lowered, and when an API key is revoked: a
+site key ends the links of its site, an Organization key those of every site it
+reaches. Apart from `revoke_preview_link`, each of these ends every preview link
+of the affected sites; create a new one if you still need it. Removing a member
+or giving them a lower role does not end the links they created: like API keys
+and invitations, they belong to the Organization.
 Image addresses a preview already handed out stay valid for at most 60
 seconds, so images can take up to a minute longer to stop loading. Links
 created by an earlier Core release keep working until they expire, at most 24
