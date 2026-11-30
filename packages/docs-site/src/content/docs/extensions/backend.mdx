@@ -247,6 +247,89 @@ repeats with `confirm_form_targets: true`. A publication that meets such a
 Form fails with `form_app_endpoint_unavailable`, naming the Form, installation,
 path and active version; the live site stays as it was.
 
+## Invoking another app on the same Site
+
+Available in Core 0.3.56, Extension runtime 0.49.0. An older deployment does
+not provide this contract. Check `capabilities.app_invocation === 1` on
+`GET /extensions/self` before enabling a connection.
+
+An app can declare a fixed receiving endpoint and named operations:
+
+```json
+{
+  "invocations": {
+    "path": "/invoke",
+    "operations": [{ "id": "trigger", "label": "Start a reviewed process" }]
+  }
+}
+```
+
+The path is relative to the release's approved `api.base_url`. The calling
+installation must request the sensitive, administrator-approved
+`extensions:invoke` scope. This grants transport to declared operations; the
+receiving app still checks the configured connection, participant and purpose.
+No end-user authority or consent is inferred from the transport permission.
+
+`GET /extensions/peers` returns up to 200 enabled, callable installations on
+this Site, with their identity, name and declared operations. It returns no
+credentials, configuration or participant records. To call one, use the
+installation server credential with `POST /extensions/invoke`:
+
+```json
+{
+  "installation_id": "target-installation",
+  "operation": "trigger",
+  "event_id": "stable-source-event",
+  "payload": {
+    "process_id": "reviewed-process",
+    "participant": "opaque-reference"
+  }
+}
+```
+
+Core rechecks both installations, the current release, the caller's scope and
+the target's trusted origin. It refuses targets outside the authenticated
+Organization and Site. The request is at most 64 KiB; the response is at most
+64 KiB. The destination is fixed by the released manifest. Redirects and
+arbitrary URLs are refused.
+
+The target receives the object below and a short-lived ES256 installation
+assertion. Verify the issuer against the paired installation, audience against
+your app, target Organization/Site/installation, `token_use: "app_invocation"`,
+current version/contract, and `body_sha256` against the exact request bytes.
+A proof for Forms or an admin page is not an invocation proof.
+
+```json
+{
+  "protocol": 1,
+  "operation": "trigger",
+  "event_id": "stable-source-event",
+  "payload": {
+    "process_id": "reviewed-process",
+    "participant": "opaque-reference"
+  },
+  "caller": {
+    "installation_id": "source-installation",
+    "extension_id": "com.vendor.source",
+    "version": "1.0.0",
+    "contract": 1
+  }
+}
+```
+
+Core supplies `caller`; the source cannot set it in the request envelope.
+Treat identities inside `payload` as untrusted data. The receiver must enforce
+its own reviewed source connection, allowed event, purpose and current permission.
+Delayed actions must check those permissions again. Keep subscriber data in its
+own app; a callback can resolve only the participant covered by that connection.
+
+Core does not execute workflows, coordinate a transaction across app databases,
+or guarantee an application's exactly-once behavior. A timeout may follow a
+successful call. Persist the source event and exact payload before invoking;
+reuse its event ID after a lost acknowledgement. The receiver must deduplicate
+that identity and refuse reuse with different data. Keep uncertain outcomes
+visible instead of creating a replacement event.
+
 ## Versioned backends
 
 When each release of your app runs as its own backend (for example one Worker

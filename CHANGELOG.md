@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.56 (candidate, MCP 0.45.155)
+
+- Add scoped same-Site app invocation (Extension runtime 0.49.0): declared
+  operations, admin-approved caller permission and body-bound Core assertions.
+  Receivers retain participant, purpose and idempotency policy.
+
+- Reduce preview datastore round trips by sharing reads within each authenticated
+  request and loading referenced image metadata in bounded owner batches. New
+  requests still validate current content, and publication snapshots remain isolated.
+- Reuse the already resolved Extension runtime when deriving preview data.
+- Report known full-build invalidations before slow storage checks, keeping
+  unchecked cache availability distinct from missing or unavailable storage.
+- Freeze publication dependencies offline from the reviewed repository lock.
+  Unrelated Core builds no longer resolve newer transitive packages and
+  invalidate all rendered HTML merely because the registry changed.
+
 ## 0.3.55 (candidate, MCP 0.45.154)
 
 - Qualify Cloudflare Pages against its documented retention of removed public

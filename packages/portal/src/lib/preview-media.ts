@@ -81,7 +81,7 @@ export async function withPreviewResponsiveImages(html: string, orgId: string, s
 }
 
 async function responsiveImages(html: string, orgId: string, siteId: string, token: string): Promise<string> {
-  const { getStore } = await import('./datastore');
+  const { getDocuments } = await import('./datastore');
   const { buildMediaLookup, paths, transformBodyForSeo } = await import('@typeroll/shared');
   const { preparedVariantSlots, hydratePreparedWidths } = await import('./publishing/media-storage');
   const { runMaintenance } = await import('./runtime/background-tasks');
@@ -95,13 +95,9 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     } catch { /* not ours */ }
   }
   if (!ids.size) return transformBodyForSeo(html, buildMediaLookup([]));
-  const items: Array<(import('@typeroll/shared').Media & { id: string }) | null> = [];
   const selected = [...ids].slice(0, 500);
-  // Bound fan-out even on very large pages. Each referenced id is read once.
-  for (let offset = 0; offset < selected.length; offset += 8) {
-    items.push(...await Promise.all(selected.slice(offset, offset + 8).map(id =>
-      getStore().getDoc<import('@typeroll/shared').Media>(`${paths.media(orgId, siteId)}/${id}`))));
-  }
+  // Site-owned metadata travels in bounded RPC batches, not one round trip per image.
+  const items = await getDocuments<import('@typeroll/shared').Media>(selected.map(id => `${paths.media(orgId, siteId)}/${id}`));
   const media = [];
   for (const item of items) {
     if (!item) continue;

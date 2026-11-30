@@ -332,3 +332,13 @@ submissions. They cannot run as abandoned-partial actions. Use live option sourc
 for data that changes independently of static publication. See
 [provider form requests](../backend/#ordinary-forms-with-provider-actions) for
 body-bound authentication, field mapping, retries and public success results.
+
+## Server invocations
+
+Core 0.3.56 (runtime 0.49.0) accepts optional `invocations` with a relative
+`path` under `api.base_url` and 1–20 distinct `operations` (`id`, `label`).
+IDs use lowercase letters, digits, hyphens or underscores and start with a
+letter; paths cannot contain encoded segments, traversal or doubled slashes.
+The caller requests `extensions:invoke` with a reason; an administrator must
+approve that sensitive permission. Receiving an operation still requires
+app-owned authorization. See [server invocation and retry semantics](../backend/#invoking-another-app-on-the-same-site).

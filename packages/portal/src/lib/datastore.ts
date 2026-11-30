@@ -39,6 +39,7 @@ const readContext = new AsyncLocalStorage<ReadWriteStore>();
 function inReadContext<T>(reader: SnapshotReader, work: () => Promise<T>): Promise<T> {
   const readOnly = new Proxy(reader, { get(target, key) {
     if (key === 'getDoc' || key === 'listDocs') return target[key].bind(target);
+    if (key === 'getDocs') return undefined;
     return () => { throw new Error('Writes are not allowed while capturing publication content'); };
   } }) as ReadWriteStore;
   return readContext.run(readOnly, work);
@@ -68,7 +69,7 @@ export function withWriteReadCache<T>(work: () => Promise<T>): Promise<T> {
     };
     const fn = Reflect.get(target, key);
     if (typeof fn !== 'function') return fn;
-    if (['listDocs', 'listTree', 'readSnapshot'].includes(String(key))) return fn.bind(target);
+    if (['getDocs', 'listDocs', 'listDocsCached', 'listTree', 'readSnapshot', 'readSnapshotCached'].includes(String(key))) return fn.bind(target);
     return async (...args: any[]) => {
       const invalidate = () => {
         if (key === 'compareAndReplaceDoc') { reads.clear(); return; }
@@ -84,19 +85,45 @@ export function withWriteReadCache<T>(work: () => Promise<T>): Promise<T> {
   return readContext.run(proxy, work);
 }
 
-/** Preview requests may reuse raw collections only after owner validation.
- * Version/organization/site paths remain in the cache key; auth runs outside it. */
+const previewReaders = new WeakSet<ReadWriteStore>();
+
+/** Reuse reads within one preview; raw collection reuse across requests still
+ * requires owner validation. Authentication must run before entering this scope. */
 export function withPreviewReadCache<T>(work: () => Promise<T>): Promise<T> {
   const store = getStore();
-  if (!store.listDocsCached) return work();
-  return readContext.run(new Proxy(store, { get(target, key) {
-    if (key === 'listDocs') return target.listDocsCached!.bind(target);
-    const value = Reflect.get(target, key);
-    return typeof value === 'function' ? value.bind(target) : value;
-  } }), work);
+  if (previewReaders.has(store)) return work();
+  return withWriteReadCache(async () => {
+    const lists = new Map<string, Promise<unknown>>();
+    const proxy = new Proxy(getStore(), { get(target, key) {
+      if (key === 'listDocs') return async (path: string, opts?: Parameters<ReadWriteStore['listDocs']>[1]) => {
+        const cacheKey = JSON.stringify([path, opts ?? null]);
+        let pending = lists.get(cacheKey);
+        if (!pending) {
+          pending = target.listDocsCached ? target.listDocsCached(path, opts) : target.listDocs(path, opts);
+          lists.set(cacheKey, pending);
+          pending.catch(() => { if (lists.get(cacheKey) === pending) lists.delete(cacheKey); });
+        }
+        return structuredClone(await pending);
+      };
+      const value = Reflect.get(target, key);
+      if (typeof value !== 'function') return value;
+      if (['setDoc', 'createDocIfMissing', 'updateDoc', 'deleteDoc', 'deleteTree', 'addDoc', 'compareAndReplaceDoc', 'compareAndUpdateDoc'].includes(String(key))) {
+        return async (...args: any[]) => {
+          lists.clear();
+          try { return await value.apply(target, args); }
+          finally { lists.clear(); }
+        };
+      }
+      return value.bind(target);
+    } });
+    previewReaders.add(proxy);
+    return readContext.run(proxy, work);
+  });
 }
 
 export interface ReadWriteStore {
+  /** Ordered document reads, including nulls; implementations bound each RPC batch. */
+  getDocs?<T = unknown>(paths: string[]): Promise<Array<(T & { id: string }) | null>>;
   listDocsCached?<T = unknown>(collectionPath: string, opts?: { filters?: Filter[]; limit?: number; startAfterId?: string }): Promise<Array<T & { id: string }>>;
   /** Coherent content reads; writes remain outside the snapshot. */
   readSnapshot?<T>(root: string, work: () => Promise<T>): Promise<T>;
@@ -141,6 +168,17 @@ export interface ReadWriteStore {
     check: (current: T & { id: string }) => boolean,
     data: Record<string, any>,
   ): Promise<(T & { id: string }) | null>;
+}
+
+/** Read only named documents. Older/local stores retain bounded single reads. */
+export async function getDocuments<T>(paths: string[]): Promise<Array<(T & { id: string }) | null>> {
+  const store = getStore();
+  if (store.getDocs) return store.getDocs<T>(paths);
+  const values: Array<(T & { id: string }) | null> = [];
+  for (let offset = 0; offset < paths.length; offset += 8) {
+    values.push(...await Promise.all(paths.slice(offset, offset + 8).map(path => store.getDoc<T>(path))));
+  }
+  return values;
 }
 
 // ─── Fixtures (read+write) ───────────────────────────────────────────────

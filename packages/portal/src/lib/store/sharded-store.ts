@@ -169,6 +169,25 @@ export class ShardedStore implements ReadWriteStore {
     return (await this.storeFor(path)).getDoc<T>(path);
   }
 
+  async getDocs<T = unknown>(paths: string[]): Promise<Array<(T & { id: string }) | null>> {
+    const groups = new Map<string, Array<{ path: string; index: number }>>();
+    paths.forEach((path, index) => {
+      const key = JSON.stringify(shardFor(path));
+      const group = groups.get(key) ?? [];
+      group.push({ path, index });
+      groups.set(key, group);
+    });
+    const values: Array<(T & { id: string }) | null> = Array(paths.length).fill(null);
+    const batches = [...groups.values()];
+    for (let offset = 0; offset < batches.length; offset += 8) {
+      await Promise.all(batches.slice(offset, offset + 8).map(async group => {
+        const docs = await (await this.storeFor(group[0]!.path)).getDocs<T>(group.map(item => item.path));
+        group.forEach((item, index) => { values[item.index] = docs[index]!; });
+      }));
+    }
+    return values;
+  }
+
   async setDoc(path: string, data: Record<string, any>): Promise<void> {
     if (isMirrored(path)) return this.siteDoc(path, () => ({ after: data, result: undefined }));
     await (await this.storeFor(path)).setDoc(path, data);

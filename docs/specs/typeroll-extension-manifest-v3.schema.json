@@ -106,7 +106,8 @@
               "collection:write",
               "site:handover",
               "snippets:read",
-              "snippets:write"
+              "snippets:write",
+              "extensions:invoke"
             ]
           },
           "reason": {
@@ -609,6 +610,44 @@
       },
       "additionalProperties": false,
       "description": "Runtime 0.45+: granted forms:actions and an approved API origin are required. Operations receive purpose-bound, body-bound server assertions."
+    },
+    "invocations": {
+      "type": "object",
+      "required": [
+        "path",
+        "operations"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/[a-zA-Z0-9_/-]+$"
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      }
     }
   },
   "additionalProperties": false,
@@ -856,5 +895,19 @@
       },
       "additionalProperties": false
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "invocations"
+        ]
+      },
+      "then": {
+        "required": [
+          "api"
+        ]
+      }
+    }
+  ]
 }

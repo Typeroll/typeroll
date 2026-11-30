@@ -8,11 +8,12 @@ import { parsePublicHttpsUrl } from '../extensions/public-http';
 import { publicTurnstileSiteKey } from '../forms/turnstile';
 
 /** Reuse the same public runtime contracts as preview. No action credentials cross this boundary. */
-export async function publicationRuntime(orgId: string, siteId: string, versionId = 'main') {
+export async function publicationRuntime(orgId: string, siteId: string, versionId = 'main',
+  resolvedExtensions?: Awaited<ReturnType<typeof buildExtensionRuntimeSnapshot>>) {
   const store = getStore();
   const [storedApps, storedForms, extensions, site] = await Promise.all([
     store.getDoc<SiteApps>(paths.apps(orgId, siteId)), store.listDocs<Form>(paths.forms(orgId, siteId)),
-    buildExtensionRuntimeSnapshot(orgId, siteId, { reconcileBlocks: false, strict: true, versionId }),
+    resolvedExtensions ?? buildExtensionRuntimeSnapshot(orgId, siteId, { reconcileBlocks: false, strict: true, versionId }),
     store.getDoc<Site>(paths.site(orgId, siteId)),
   ]);
   const apps = publicAppsSnapshot(storedApps ?? undefined);

@@ -24,6 +24,12 @@ the first deployment and does not require a domain or connected publishing
 accounts. Internal links stay within the preview. Save editor changes first to
 include them.
 
+From Core 0.3.56, preview navigation shares repeated reads within each request
+and loads image metadata in bounded groups. Each new request checks current saved
+content with the datastore before reusing an unchanged collection. This does not
+require publishing the Site. A shared preview still checks its signed link on every request; these
+optimizations do not cache access decisions or rendered pages between visitors.
+
 ## External forms and embeds in previews
 
 Core 0.3.41 supports a separate preview origin when the installation configures

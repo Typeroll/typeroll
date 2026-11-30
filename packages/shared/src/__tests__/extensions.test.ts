@@ -60,6 +60,20 @@ function manifest(): ExtensionManifest {
   };
 }
 
+it('validates declared app invocations and their sensitive installation scope', () => {
+  const value = manifest();
+  value.permissions.push({ scope: 'extensions:invoke', reason: 'Invoke an explicitly connected peer.' });
+  value.api = { base_url: 'https://app.example.test/v1', authentication: 'none', routes: [] };
+  value.invocations = { path: '/invoke', operations: [{ id: 'trigger', label: 'Start a workflow' }] };
+  expect(validateExtensionManifest(value).valid).toBe(true);
+  for (const path of ['https://evil.test/invoke', '/%2e/invoke', '/a//b', '/../invoke']) {
+    expect(validateExtensionManifest({ ...value, invocations: { ...value.invocations, path } }).valid).toBe(false);
+  }
+  expect(validateExtensionManifest({ ...value, api: undefined }).valid).toBe(false);
+  expect(validateExtensionManifest({ ...value, invocations: { path: '/invoke', operations: [value.invocations.operations[0], value.invocations.operations[0]] } }).valid).toBe(false);
+  expect(validateExtensionManifest({ ...value, invocations: { path: '/invoke', operations: [] } }).valid).toBe(false);
+});
+
 describe('extension manifest', () => {
   it('validates native admin modules without treating declarations as host approval', () => {
     const value = manifest();
@@ -481,7 +495,7 @@ describe('extension renderer capabilities', () => {
       supports_extension_page_handoff: true,
       supports_extension_contracts: true,
       extension_protocol_version: 3,
-      extension_runtime_version: '0.48.0',
+      extension_runtime_version: '0.49.0',
       supports_extension_installation_config_api: true,
       supports_indexing_diagnostics: true,
       supports_migration_launch_report: true,
