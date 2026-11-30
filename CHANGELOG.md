@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.66
+
+- Start bounded build-forecast metadata reads alongside source loading, before projecting and fingerprinting large sites. Stop further metadata requests after a timeout and preserve known full-build invalidations.
+- Find referenced media across publication source in one pass using the publisher's URL boundaries instead of scanning every Page again for each library address, alias and variant.
+
 ## 0.3.65
 
 - Forecast publication reuse from a scoped completed-build receipt and active storage account without waiting for external object storage. Report that object availability is not checked; retain full cache download, integrity and dependency checks in the real build.

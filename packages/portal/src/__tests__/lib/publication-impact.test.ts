@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { captureImpact, compareImpact, legacyBaseline, withImpactOrigins } from '../../lib/publishing/impact';
 import { digest } from '../../lib/publishing/providers.mjs';
 
@@ -59,6 +59,29 @@ it('fingerprints referenced media bytes without exposing storage secrets or unre
   expect(compareImpact(a, b)).toMatchObject({ total: 1, classification: 'site_wide', changes: [{ kind: 'media', id: 'photo' }] });
   expect(JSON.stringify(b)).not.toContain('never-in-report');
   expect(b.entries.some(entry => entry.id === 'unused')).toBe(false);
+});
+it('uses the publisher reference boundaries for aliases, variants and filename prefixes', () => {
+  const input = { ...source(), pages: [{ ...page('one'), html_content: '<img src="https://cdn.example/one.jpg-large?width=900"><a href="https://old.example/two.png#download">File</a>' }] };
+  const result = captureImpact(input, 'org', 'site', [
+    { id: 'unused-prefix', cdn_url: 'https://cdn.example/one.jpg' },
+    { id: 'variant', cdn_url: 'https://cdn.example/original.jpg', variants: [{ cdn_url: 'https://cdn.example/one.jpg-large' }] },
+    { id: 'alias', cdn_url: 'https://cdn.example/two.png', source_aliases: ['https://old.example/two.png'] },
+  ]);
+  expect(result.entries.filter(entry => entry.kind === 'media').map(entry => entry.id).sort()).toEqual(['alias', 'variant']);
+});
+it('does not rescan all page bodies for each unused library URL', () => {
+  const input = { ...source(), pages: Array.from({ length: 261 }, (_, i) => ({ ...page(String(i)), html_content: '<p>Article content.</p>'.repeat(100) })) };
+  const media = Array.from({ length: 1000 }, (_, i) => ({ id: String(i), cdn_url: `https://cdn.example/unused-${i}.jpg` }));
+  const includes = String.prototype.includes;
+  let scanned = 0;
+  const spy = vi.spyOn(String.prototype, 'includes').mockImplementation(function (this: string, search: string, position?: number) {
+    if (typeof search === 'string' && search.startsWith('https://cdn.example/')) scanned += this.length;
+    return includes.call(this, search, position);
+  });
+  try {
+    expect(captureImpact(input, 'org', 'site', media).entries.some(entry => entry.kind === 'media')).toBe(false);
+    expect(scanned).toBeLessThan(JSON.stringify(input).length * 3);
+  } finally { spy.mockRestore(); }
 });
 it('canonicalizes object ordering while retaining array order and full counts beyond the response limit', () => {
   expect(compareImpact(snapshot({ ...source(), settings: { a: 1, b: 2 } }), snapshot({ ...source(), settings: { b: 2, a: 1 } })).total).toBe(0);

@@ -1,4 +1,5 @@
 import { digest } from './providers.mjs';
+import { findReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 
 export interface ImpactEntry {
   kind: string; id: string; title: string; content_type?: string;
@@ -179,9 +180,11 @@ export function captureImpact(publication: any, orgId: string, siteId: string, m
   // Only a publication with site fields lists them, so earlier snapshots compare unchanged.
   if (publication.siteFields) entries.push(configurationEntry({ id: 'siteFields', name: 'Site fields', value: publication.siteFields }));
   const content = JSON.stringify(publication);
+  const mediaUrls = (item: any): string[] => [item.cdn_url, ...(item.source_aliases ?? []), ...(item.variants ?? []).map((variant: any) => variant.cdn_url)]
+    .filter((url): url is string => typeof url === 'string' && Boolean(url));
+  const referenced = findReferences(content, media.flatMap(mediaUrls));
   for (const item of media) {
-    const urls = [item.cdn_url, ...(item.source_aliases ?? []), ...(item.variants ?? []).map((variant: any) => variant.cdn_url)];
-    if (!urls.some(url => typeof url === 'string' && url && content.includes(url))) continue;
+    if (!mediaUrls(item).some(url => referenced.has(url))) continue;
     // No storage credentials, bucket paths or migration bookkeeping are exposed.
     add('media', { id: item.id, sha256: item.sha256 ?? null, size_bytes: item.size_bytes ?? null,
       mime_type: item.mime_type ?? null, width: item.width ?? null, height: item.height ?? null,
