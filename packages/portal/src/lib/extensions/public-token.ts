@@ -6,6 +6,7 @@ import {
 } from '@typeroll/shared';
 import { publishingRuntimeOrigins } from '../publishing/runtime-origins';
 import { getStore } from '../datastore';
+import { assertSiteAppAccess, OrganizationAccessError } from '../organization-access';
 import { clientIp, rateLimit } from '../rate-limit';
 import { signPublicExtensionToken } from './auth';
 import { resolveExtensionVersion } from './resolution';
@@ -69,6 +70,11 @@ export async function issuePublicExtensionToken(args: {
   installationId: string;
 }): Promise<{ token: string; expires_in: number; cors: Record<string, string> }> {
   const cors = await publicExtensionCors(args);
+  try { await assertSiteAppAccess(args.orgId, args.siteId); }
+  catch (error) {
+    if (error instanceof OrganizationAccessError) throw new PublicExtensionTokenError('App access is unavailable for this Site', 403);
+    throw error;
+  }
   const limit = await rateLimit(
     `extension-public-token:${args.siteId}:${args.installationId}:${clientIp(args.request.headers, args.clientAddress)}`,
     60,

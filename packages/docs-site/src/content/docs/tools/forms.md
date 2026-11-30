@@ -291,9 +291,9 @@ on the form, and you can click through it as a visitor would:
 - each step is validated with the same rules and messages as the server, and
   the next step follows the form's step order and `next` links (dynamic steps
   are shown too);
-- the last step shows the success message. With `success_redirect_url` the
-  preview names the target ("Preview – would redirect to /tack/") instead of
-  leaving the preview;
+- the last step clearly reports that nothing was sent. A free account also
+  explains that an upgrade is required to accept submissions. Previews do not
+  display a successful-submission message or follow a success redirect;
 - nothing is sent: no submission or partial answer is stored, no email,
   webhook or app action runs, and nothing counts towards the submissions inbox.
 

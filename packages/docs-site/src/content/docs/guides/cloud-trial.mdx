@@ -1,109 +1,105 @@
 ---
-title: Cloud trial and access
-description: Try Typeroll Cloud without a payment card, understand expiry, and keep control of your static websites.
+title: Cloud accounts and subscriptions
+description: Build and preview with a free Cloud account, and activate a subscription when you are ready to publish.
 ---
 
 :::note[Availability]
-New Cloud organizations get the trial from Core 0.2.98. Existing
-organizations keep their current access. Self-hosted Typeroll CMS
-has no trial deadline by default and needs no Cloud or Autopilot Pulse account.
+The free-account policy requires Core 0.3.57 and a Cloud rollout that enables it.
+Check **Account → Organization access** for the policy on your deployment.
+Earlier Cloud releases use the original 30-day trial and 90-day read/export
+window. Existing organizations without an access record keep their current
+access until the host explicitly changes it. Self-hosted Typeroll CMS has no
+Cloud subscription requirement by default.
 :::
 
-## Thirty days, no payment card
+## Build and preview for free
 
-A new Cloud organization receives 30 days for editing, previews and publishing.
-The deadline starts when the organization is created. Creating another Site,
-inviting a colleague or reconnecting GitHub does not restart it. Nothing is
-charged automatically when it ends.
+A free account has no editing deadline. Create Sites, connect your AI agent,
+upload media, invite colleagues and review changes through temporary preview
+links. A preview link expires and can be revoked; create another when you need
+one. It is excluded from search engines and does not provide a permanent address.
+No payment card is needed and nothing is charged automatically.
 
-The portal shows the exact deadline under **Account → Organization access**.
-Use the subscription contact there to arrange continued Cloud access. Prices
-and a self-service checkout are not announced by this feature.
+Your AI assistant and hosting providers bill their own usage separately.
+Normal permissions, email verification and abuse rate limits still apply.
 
-You can build content before connecting publishing accounts. To publish, connect
-your own GitHub, Cloudflare and verified media storage in **Publishing**. These
-providers bill their own usage separately. Their free allowances and limits are
-independent of the Typeroll trial.
+## Preview Forms before publishing
 
-The built-in AI assistant uses your organization's own provider API key. There
-is no trial-specific AI credit allowance. Normal permissions and rate limits
-still apply. Your own AI agent can use OAuth or an API key through the same
-site-specific authorization as the editor.
+Preview links show Forms and simulate their steps and validation. The final
+submit attempt clearly says that nothing was sent; it does
+not show a normal thank-you confirmation. A free account also explains that an
+upgrade is required to accept real submissions. Nothing is saved, emailed or
+sent to a webhook. This applies even
+when the Organization has an active subscription: previewing a page does not
+start a real submission.
 
-## Forms during the trial
+A free account does not accept real form submissions. An active subscription
+is required for Forms on the published site. If access has ended, the form
+explicitly says that the submission was not sent and the website owner must
+upgrade the account. Configure email and webhooks before
+publishing if your form needs them. Forms and account signup are separate:
+email verification and signup rate limits still protect account creation.
 
-Forms can receive submissions and deliver configured webhooks. Email is optional:
-open the Site's **Settings → Integrations → Email & notifications**, select **SMTP**, and enter
-your own mail provider's settings to send notification or confirmation emails.
-Test the connection before relying on it. Without SMTP, submissions and webhooks
-still work, but email actions are skipped. Typeroll does not silently supply a
-paid mail service. Authentication and trial reminder emails are separate
-platform messages.
+## Publish with a subscription
 
-## When the trial ends
+An active subscription belongs to the Organization that owns the Site.
+Organizations use the same Cloud plan, including organizations managing client
+sites. Invite clients as Site users when the Site stays in your Organization.
 
-Without an active subscription:
+Use **Account → Organization access → Request a subscription** to send an order
+request. The team confirms the terms and invoices you before activating access.
+This does not authorize an automatic charge.
 
-- New editing, imports, uploads, previews and publications stop.
-- Existing signed preview links stop working. They are not permanent hosting.
-- Forms refuse new submissions with an unavailable response. They do not claim
-  success and discard a visitor's data.
-- Previously accepted publications and deliveries can finish. A future scheduled
-  publication is paused if access has ended when it is due.
-- You retain read and export access for **90 days after expiry**. Activating a
-  subscription restores editing without changing the original trial dates.
+Before publishing, connect the Organization's hosting and repository accounts
+and finish [publishing setup](../customer-publishing/). A subscription does not
+replace Cloudflare's or GitHub's own requirements and limits.
 
-Your published static pages remain on your own hosting account. Typeroll does
-not delete your deployed sites, Git repositories, R2 objects or domains when
-Cloud access ends. Dynamic Forms are separate from those static files: make
-alternative contact details visible before the trial ends if you will not renew.
+Apps are enabled separately per Site. A free-account app pilot must be approved
+manually for that owning Organization and Site. An app upgrade alone does not
+start a campaign or activate a customer installation.
 
-Organization owners and administrators receive reminders seven days and one day
-before expiry, and an expiry notice. A delivery outage does not cause a backlog
-of outdated reminders to be sent to newly invited administrators.
+## If a subscription ends
 
-After the read/export deadline, contact support about restoring content access.
-That deadline is not an automatic deletion of all your customer records.
+Editing, reading, export and temporary previews remain available on the free
+account. New publications and live-site form submissions stop. Apps stop unless
+the host has explicitly approved a Site pilot. Previously deployed static pages,
+media and repositories remain on your hosting account.
 
-## Continue after the trial
+Accepted publication work may finish. Future scheduled publications are refused
+if there is no publishing entitlement when they are due. Review missed schedules
+before arranging another publication. Make alternative contact details visible
+on the public site when you will not renew.
 
-Contact [Typeroll support](mailto:thomas@autopilot.se?subject=Typeroll%20Cloud%20subscription)
-with your Organization name to arrange a subscription. The team confirms the
-terms before activating continued access. The trial does not create a payment
-agreement, and no payment card or automatic charge is involved.
+Historical trial deadlines are retained in the access record for audit; they do
+not close free editing after the free-account policy is enabled. Trial-expiry
+reminders stop with that policy. No content is automatically deleted by this
+change. Any future inactive-Site cleanup requires a separately announced policy
+and reviewed inventory.
 
-## Export before leaving
+## Export your content
 
-A Site administrator can open **Site settings → Advanced → Export your content → Download
-content export**. The authenticated API equivalent is
-`GET /api/v1/sites/{siteId}/export`; add `?version={id}` for a site version.
-The content ZIP includes CMS content, Content types, templates, configuration
-and media references for the open-source renderer. Media binaries remain in
-customer storage and need a separate copy. Credentials and private app-owned
-records require separate handling; configure authentication and provider access
-again when self-hosting.
+A Site administrator can open **Site settings → Advanced → Export your content
+→ Download content export**. The authenticated API equivalent is
+`GET /api/v1/sites/{siteId}/export`; add `?version={id}` for a Site version.
+The ZIP contains CMS content, Content types, templates, configuration and media
+references. Copy media binaries and private app records separately; credentials
+are not portable content.
 
-A generated publication repository contains the output needed for that published
-site. It is **not a complete CMS backup**. See [self-hosting](../self-hosting/)
-for the separate full installation backup and restoration procedure.
+A generated publication repository is not a complete CMS backup. See
+[self-hosting](../self-hosting/) for installation backup and restoration.
 
 ## For AI agents and API clients
 
-Select the Site first. `read_organization_access` reports its owning
-organization's access, deadlines and subscription contact. A shared Site uses
-its owner's access status, not the collaborating user's own organization's trial.
-The REST equivalent is `GET /api/v1/sites/{siteId}/access`; organization members
-can also use `GET /api/v1/access` with `Typeroll-Organization`.
+Read `GET /api/v1/access` or the Site access endpoint before an operation. The
+response distinguishes `can_write`, `can_publish`, `can_use_apps` and
+`can_accept_forms`. Site pilot grants remain scoped; an Organization-wide false
+app flag does not describe an individually approved pilot.
 
-Locked operations return HTTP 403 with a stable code such as
-`organization_trial_ended`, `organization_access_ended` or
-`organization_access_paused`, plus permitted recovery actions. Explain the
-condition and offer read/export or subscription contact. Do not repeatedly retry
-a locked write, create another organization as a workaround, or change customer
-hosting. Public Forms returns `form_service_unavailable` without exposing private
-subscription details.
+`get_preview_link` returns an expiring review URL. On the Site overview,
+**Share a preview** creates a four-hour link. The API counterpart is
+`POST /api/v1/sites/{siteId}/preview-link`. Forms on these links stay simulated;
+never remove their preview marker or inject a submission token.
 
-Scheduled page changes that fall due after access expires are paused. Restoring
-access does not publish that backlog automatically: review the affected Pages
-and set new publication dates. Already accepted publication jobs and webhook
-deliveries may finish.
+A refusal includes an access reason and recovery information. Do not retry a
+blocked publication or misreport a free account as read-only. Use the owning
+Organization's access state when working on a shared Site.

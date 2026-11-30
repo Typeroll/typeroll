@@ -54,7 +54,7 @@ export function applicationEmailQueues() {
     preflight: async (scope, recipient, group) => {
       const configuration = await readSiteEmailConfiguration(scope.orgId, scope.siteId);
       if (!configuration.connector) throw new EmailQueueError('Configure an authorized outgoing account in Site email settings before sending', 409);
-      if ((await readOrganizationAccess(scope.orgId)).own_smtp && configuration.connector.type !== 'smtp') throw new EmailQueueError('Configure your own SMTP account before sending during the trial', 409);
+      if ((await readOrganizationAccess(scope.orgId)).own_smtp && configuration.connector.type !== 'smtp') throw new EmailQueueError('Configure your own SMTP account before sending with free Cloud access', 409);
       if (await store.getDoc(queueOptoutPath(scope, queueRecipientDigest(scope, group, recipient)))) return 'suppressed';
       const digest = hash(`${scope.orgId}\0${scope.siteId}\0${recipient.trim().toLowerCase()}`);
       if (await store.getDoc(`${paths.site(scope.orgId, scope.siteId)}/mail_suppressions/${digest}`)) return 'suppressed';
@@ -84,7 +84,7 @@ export function applicationEmailQueues() {
         if (error instanceof DeliveryError && error.retry_after) throw new EmailQueueError('Site sending interval has not elapsed', 429, 'pacing', error.retry_after);
         if (error instanceof DeliveryError && error.status === 429) throw new EmailQueueError('Site daily campaign limit reached', 429, 'quota');
         if (error instanceof DeliveryError && ['This destination is suppressed after a bounce or complaint', 'This destination opted out of this email category'].includes(error.message)) throw new EmailQueueError('Recipient is suppressed', 409, 'suppressed');
-        if (error instanceof DeliveryError && ['Site email delivery is not configured', 'Configure your own SMTP account to send email during the trial. Saved form answers and webhooks are unaffected.'].includes(error.message)) throw new EmailQueueError('Outgoing account is unavailable. Check Site email settings before resuming.', 409, 'account_unavailable');
+        if (error instanceof DeliveryError && ['Site email delivery is not configured', 'Configure your own SMTP account to send email with free Cloud access. Saved form answers and webhooks are unaffected.'].includes(error.message)) throw new EmailQueueError('Outgoing account is unavailable. Check Site email settings before resuming.', 409, 'account_unavailable');
         throw error;
       }
     },

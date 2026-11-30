@@ -67,8 +67,8 @@ test('a preview link clicks through a multi-step form without creating a submiss
 
     await company.fill('Acme');
     await send.click();
-    await expect(frame.getByRole('status')).toHaveText('Thanks, we will call you.');
-    await expect(frame.getByRole('note')).toHaveText('Preview – nothing is sent');
+    await expect(frame.getByRole('alert')).toHaveText('This is a preview – nothing was sent.');
+    await expect(frame.getByRole('note')).toHaveCount(0);
 
     expect(submits).toEqual([]);
 

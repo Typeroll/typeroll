@@ -1,6 +1,6 @@
 // Forms in previews: the portal renders them with `preview` and the runtime
 // plays the submit endpoint's part in the browser. Steps advance, validation
-// and the success message or redirect behave as in production, and nothing
+// and the completion clearly reports that nothing was sent, and nothing
 // is ever sent.
 import { Window } from 'happy-dom';
 import { describe, it, expect, vi } from 'vitest';
@@ -76,9 +76,9 @@ describe('preview form markup', () => {
 
 type El = { value: string; checked: boolean; hidden: boolean; textContent: string | null };
 
-async function mount(form: Form, url = 'https://portal.example/preview/site/contact?t=x') {
+async function mount(form: Form, url = 'https://portal.example/preview/site/contact?t=x', upgrade = false) {
   const window = new Window({ url });
-  window.document.body.innerHTML = render(form);
+  window.document.body.innerHTML = renderFormHtml(form, {submit_url:'https://forms.example/api/forms/submit',submit_token:null,preview:true,preview_requires_upgrade:upgrade}, {registry,lang:'en'});
   const requests: unknown[] = [];
   window.fetch = (async (...args: unknown[]) => { requests.push(args); return new Response('{}'); }) as never;
   window.eval(FORMS_RUNTIME_JS);
@@ -126,19 +126,20 @@ describe('preview runtime', () => {
       await ctx.submit();
 
       const done = ctx.el('.form-done') as unknown as { innerHTML: string };
-      expect(done.innerHTML).toBe('Thanks, <strong>talk soon</strong>.');
-      expect(ctx.el('.form-preview-notice').textContent).toBe('Preview – nothing is sent');
+      expect(done.innerHTML).toBe('This is a preview – nothing was sent.');
+      expect(ctx.window.document.querySelector('.form-done')?.getAttribute('role')).toBe('alert');
+      expect(ctx.window.document.querySelector('.form-preview-notice')).toBeNull();
       expect(ctx.requests).toHaveLength(0);
     } finally {
       await ctx.window.happyDOM.close();
     }
   });
 
-  it('names the redirect target instead of leaving the preview', async () => {
+  it('reports non-delivery instead of redirecting or implying success', async () => {
     const ctx = await mount({ ...FORM, success_redirect_url: '/tack/', steps: [FORM.steps![2]!] });
     try {
       await ctx.submit();
-      expect(ctx.el('.form-done').textContent).toBe('Preview – would redirect to /tack/');
+      expect(ctx.el('.form-done').textContent).toBe('This is a preview – nothing was sent.');
       expect(ctx.window.location.href).toBe('https://portal.example/preview/site/contact?t=x');
       expect(ctx.requests).toHaveLength(0);
     } finally {
@@ -176,5 +177,15 @@ it('focuses and reveals the success message after preview completion', async () 
     expect(done).toBeTruthy();
     expect(ctx.window.document.activeElement).toBe(done);
     expect(scroll).toHaveBeenCalledWith({ block: 'center', behavior: 'auto' });
+  } finally { await ctx.window.happyDOM.close(); }
+});
+
+it('explains the required account upgrade after a preview attempt without sending a request', async () => {
+  const ctx=await mount({...FORM,steps:[FORM.steps![2]!]},undefined,true);
+  try {
+    await ctx.submit();
+    expect(ctx.el('.form-done').textContent).toBe('Your form was not sent. This is a preview. The website’s account needs to be upgraded before it can receive submissions.');
+    expect(ctx.requests).toHaveLength(0);
+    expect(ctx.window.document.querySelector('.form-done')?.getAttribute('role')).toBe('alert');
   } finally { await ctx.window.happyDOM.close(); }
 });

@@ -6,6 +6,7 @@ import { getStore } from '../../../../lib/datastore';
 import { paths, structureLocked } from '@typeroll/shared';
 import { HandoverCard, HandoverStartView } from '../../../../components/HandoverStartView.tsx';
 import type { Site, Page, SiteSettings, SiteVersion } from '@typeroll/shared';
+import SharePreviewLink from '../../../../components/SharePreviewLink';
 import DeployBanner from '../../../../components/DeployBanner.tsx';
 import DeployHistory from '../../../../components/DeployHistory.tsx';
 import SiteReadiness from '../../../../components/SiteReadiness.tsx';
@@ -92,6 +93,8 @@ const startView = handover && !design ? {
       {aiChatEnabled && <a href={`/app/sites/${siteId}/ai`} class="btn">AI chat</a>}
     </div>
   </div>
+
+  {permission !== 'read' && <SharePreviewLink client:load siteId={siteId} versionId={versionId} />}
 
   {startView && handover && <HandoverStartView siteId={siteId} siteName={site.name} handover={handover} startPage={startView.startPage} pages={startView.pages} locked={startView.locked} />}
   {handover && design && <HandoverCard siteId={siteId} handover={handover} />}

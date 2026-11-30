@@ -15,6 +15,7 @@ import {
   type ExtensionVersion,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { assertSiteAppAccess } from '../organization-access';
 import { adminDestination, requestApprovedAdmin } from './admin-request';
 import { extensionIssuer, signInstallationAssertion } from './auth';
 import { resolveExtensionVersion } from './resolution';
@@ -34,6 +35,7 @@ export async function callContractApp(
   body: Record<string, unknown>,
   limits = { requestBytes: 262144, responseBytes: 262144 },
 ): Promise<Record<string, unknown>> {
+  await assertSiteAppAccess(installation.owner_org_id, installation.site_id);
   const base = release.manifest.api?.base_url;
   if (!base) throw new ContractCallError('The app declares no API');
   const request = { page_id: purpose, method: 'POST' as const, path, body };

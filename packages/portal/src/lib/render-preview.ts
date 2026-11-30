@@ -835,6 +835,8 @@ async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: 
 }
 
 async function previewFormSource(orgId: string, siteId: string, blockRegistry: ReturnType<typeof buildCoreBlockRegistry>, settings: SiteSettings, assetBlocks: Block[]) {
+    const { readOrganizationAccess } = await import('./organization-access');
+    const access = await readOrganizationAccess(orgId);
     const { renderFormHtml, formPresentationOptions } = await import('@typeroll/shared');
     const { formSubmitUrl } = await import('./forms-signing');
     const { resolveAppFormEndpoint } = await import('./apps/form-endpoint');
@@ -859,7 +861,7 @@ async function previewFormSource(orgId: string, siteId: string, blockRegistry: R
       // the runtime simulates submission and sends nothing. No token is
       // minted, and even a no-JS post goes to the core endpoint, which
       // refuses the preview marker — never to an app's endpoint.
-      return renderFormHtml(form, { submit_url: formSubmitUrl(), submit_token: null, preview: true }, {
+      return renderFormHtml(form, { submit_url: formSubmitUrl(), submit_token: null, preview: true, preview_requires_upgrade: access.state === 'free' }, {
         // The core/form block's width, alignment and submit button settings (render version 16).
         ...formPresentationOptions(block),
         registry: blockRegistry,

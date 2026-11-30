@@ -76,7 +76,8 @@ class Client:
         if trusted_portal(self.config) + '/api/mcp?tools=full' != self.url:
             raise ValueError('Workspace portal changed after the client was created')
         headers = {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
-                   'Accept': 'application/json, text/event-stream'}
+                   'Accept': 'application/json, text/event-stream',
+                   'User-Agent': 'Typeroll-Workspace/1.0'}
         if self.session:
             headers['Mcp-Session-Id'] = self.session
         request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers=headers)
@@ -138,7 +139,10 @@ class Client:
         if 'structuredContent' in result:
             return result['structuredContent']
         text = ''.join(c.get('text', '') for c in result.get('content', []) if c.get('type') == 'text')
-        return json.loads(text)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
 
 
 def decode_rpc(raw, request_id):

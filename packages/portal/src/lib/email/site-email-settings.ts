@@ -73,7 +73,7 @@ export async function saveEmailSettings(orgId: string, siteId: string, body: Ema
   }
   if (source !== 'site') throw new EmailSettingsError('Shared account credentials can only be changed in Organization email settings', 400);
   if (!isSecretCryptoConfigured()) throw new EmailSettingsError('Email secrets cannot be saved: INTEGRATIONS_SECRET_KEY is not configured on the server.', 503);
-  if ((await readOrganizationAccess(orgId)).own_smtp && body.type !== 'smtp') throw new EmailSettingsError('During the trial, use your own SMTP account. Form submissions and webhooks work without email.', 400);
+  if ((await readOrganizationAccess(orgId)).own_smtp && body.type !== 'smtp') throw new EmailSettingsError('With free Cloud access, use your own SMTP account. Form submissions and webhooks work without email.', 400);
   const config = body.config ?? {};
   if (typeof config !== 'object' || Array.isArray(config) || config === null) {
     throw new EmailSettingsError('config must be an object of provider fields', 400);
@@ -128,7 +128,7 @@ export async function sendTestEmail(orgId: string, site: { id: string; name: str
   if (!to) throw new EmailSettingsError('A recipient "to" is required for the test', 400);
   const connector = await resolveSiteEmailConnector(orgId, site.id);
   if (!connector) throw new EmailSettingsError('No authorized email connector configured yet', 400);
-  if ((await readOrganizationAccess(orgId)).own_smtp && connector.type !== 'smtp') throw new EmailSettingsError('Configure your own SMTP account during the trial.', 400);
+  if ((await readOrganizationAccess(orgId)).own_smtp && connector.type !== 'smtp') throw new EmailSettingsError('Configure your own SMTP account with free Cloud access.', 400);
   try {
     const res = await sendViaConnector(connector, {
       from: connector.from,

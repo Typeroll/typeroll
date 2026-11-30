@@ -1,5 +1,6 @@
 import { paths, type Extension, type ExtensionInstallation, type ExtensionVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
+import { assertSiteAppAccess, OrganizationAccessError } from '../organization-access';
 
 export interface NativeAdminApproval {
   developer_org_id: string;
@@ -10,6 +11,8 @@ export interface NativeAdminApproval {
 
 /** This host-owned collection has no extension/developer write API. */
 export async function approvedNativeAdmin(installation: ExtensionInstallation, version: ExtensionVersion): Promise<boolean> {
+  try { await assertSiteAppAccess(installation.owner_org_id, installation.site_id); }
+  catch (error) { if (error instanceof OrganizationAccessError) return false; throw error; }
   if (!/^[a-f0-9]{64}$/.test(version.manifest_sha256)) return false;
   const extension = await getStore().getDoc<Extension>(paths.extension(installation.developer_org_id, installation.extension_id));
   if (extension?.status !== 'active') return false;

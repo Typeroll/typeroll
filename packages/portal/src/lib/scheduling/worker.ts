@@ -37,7 +37,7 @@ export async function executeScheduledWork(id: string, generation?: string, now 
   if (!acquired) throw new Error('Scheduled work is already running');
   try {
     const parts = current.source.split('/'), org = parts[1], siteId = parts[3];
-    if (['page_schedule', 'site_publish'].includes(current.kind) && !(await readOrganizationAccess(org)).can_write) {
+    if (['page_schedule', 'site_publish'].includes(current.kind) && !(await readOrganizationAccess(org)).can_publish) {
       await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && value.lease_owner === owner,
         { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null, blocked_by: 'organization_access' });
       return result;

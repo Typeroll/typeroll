@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.57 (candidate, MCP 0.45.156)
+
+- Support a host policy with unlimited free editing, export and temporary
+  previews, with separate publishing, Forms and app entitlements. Expired
+  subscriptions return to free editing; reviewed Site app pilots stay scoped.
+- Show an explicit non-delivery message after preview form attempts, and explain
+  the required account upgrade when a published form cannot receive answers.
+  Preview forms never save, send, redirect or report a successful submission.
+- Add a shareable preview-link control on the Site overview. Retain existing
+  account verification and rate limits without adding usage caps.
+- Support browser generic font families as local theme roles without fetching
+  them from a webfont provider. Identify workspace API clients and preserve
+  plain-text MCP guide and skill responses.
+
 ## 0.3.56 (candidate, MCP 0.45.155)
 
 - Add scoped same-Site app invocation (Extension runtime 0.49.0): declared

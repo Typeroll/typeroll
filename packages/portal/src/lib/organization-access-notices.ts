@@ -17,7 +17,7 @@ export function accessNoticeSender(raw = process.env.TYPEROLL_ACCESS_NOTICE_SEND
 export async function deliverAccessNotice(orgId: string, endsAt: string, daysBefore: number, now = Date.now(), send = sendApplicationEmail) {
   if (![7, 1, 0].includes(daysBefore)) throw new Error('Invalid access notice offset');
   const policy = organizationAccessPolicy();
-  if (!policy) return;
+  if (!policy || policy.mode === 'free') return;
   const store = getStore();
   const org = await store.getDoc<Organization>(paths.org(orgId));
   if (!org?.service_access?.initial_period || org.service_access.override || org.service_access.initial_period.ends_at !== endsAt) return;
