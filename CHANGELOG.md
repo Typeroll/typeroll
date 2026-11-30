@@ -2,6 +2,8 @@
 
 ## 0.3.59
 
+- Let native Grid blocks select container Styles for editable spacing and
+  presentation instead of silently ignoring their selected style.
 - Keep live website redirect hosts out of separate Version publications and
   repair inherited checks when an older publication checkpoint resumes.
 - Publish deterministic, versioned Agent Plugins and Claude plugin downloads
