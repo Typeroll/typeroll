@@ -5,10 +5,10 @@ import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publicat
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /** Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key. */
-export async function createBuildMediaGrants(client: S3Client, manifest: any, publicationId: string, ttlSeconds = 21600) {
+export async function createBuildMediaGrants(client: S3Client, manifest: any, publicationId: string, ttlSeconds = 21600, materializeOnly = false) {
   if (!/^[a-f0-9]{64}$/.test(publicationId) || !manifest.site_prefix || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 86400) throw new Error('Invalid media grant scope');
   const read = (bucket: string, key: string) => getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: ttlSeconds });
-  const objects: Record<string, { get: string; put: string; headers: Record<string, string> }> = {};
+  const objects: Record<string, { get: string; put?: string; headers?: Record<string, string> }> = {};
   const prepared: Record<string, { get: string; put: string; headers: Record<string, string> }> = {};
   const originals: Record<string, string> = {};
   for (const entry of manifest.entries) {
@@ -19,7 +19,7 @@ export async function createBuildMediaGrants(client: S3Client, manifest: any, pu
       for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
         for (const tail of ['', '.receipt.json']) {
           const key = `private/${manifest.site_prefix}/prepared/${MEDIA_RECIPE_VERSION}/${entry.sha256}/${slot}.${format}${tail}`;
-          if (prepared[key]) continue;
+          if (prepared[key] || materializeOnly) continue;
           const headers = { 'content-type': tail ? 'application/json' : `image/${format}`, 'cache-control': 'private, no-store', 'if-none-match': '*' };
           prepared[key] = { get: await read(manifest.original_bucket, key), headers,
             put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.original_bucket, Key: key, ContentType: headers['content-type'], CacheControl: headers['cache-control'], IfNoneMatch: '*' }),
@@ -34,13 +34,14 @@ export async function createBuildMediaGrants(client: S3Client, manifest: any, pu
     // The og:image copy of a share image on a separate media host, and its receipt.
     const share = shareCopyTarget(manifest, entry);
     if (share) suffixes.push({ suffix: share.suffix, mime: share.mime_type }, { suffix: share.suffix + '.receipt.json', mime: 'application/json' });
-    for (const base of [entry.public_key, ...(entry.aliases ?? []).map((alias: any) => alias.key)]) {
+    for (const base of [entry.public_key, ...(materializeOnly ? [] : entry.aliases ?? []).map((alias: any) => alias.key)]) {
       if (!base.startsWith(`${manifest.site_prefix}/`) || base.split('/').some((part: string) => part === '..' || part === '.')) throw new Error('Public object escaped publication scope');
       for (const { suffix, mime } of suffixes) {
         if (suffix.endsWith('.receipt.json') && base !== entry.public_key) continue;
         if (suffix.startsWith(`.prepared-${MEDIA_RECIPE_VERSION}.`) && base !== entry.public_key) continue;
         const key = base + suffix;
-        if (objects[key]) continue;
+        if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${MEDIA_RECIPE_VERSION}.`) && !suffix.includes('.share-')) continue;
+        if (materializeOnly) { objects[key] = { get: await read(manifest.public_bucket, key) }; continue; }
         const headers = { 'content-type': mime, 'cache-control': 'public, max-age=31536000, immutable', 'if-none-match': '*' };
         objects[key] = { get: await read(manifest.public_bucket, key), headers,
           put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.public_bucket, Key: key, ContentType: mime, CacheControl: headers['cache-control'], IfNoneMatch: '*' }),

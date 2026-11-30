@@ -5,7 +5,7 @@ import { renderCachePath } from '../../lib/builds/state';
 import { compareImpact } from '../../lib/publishing/impact';
 import { forecastPublicationBuild } from '../../lib/publishing/build-forecast';
 const mocks = vi.hoisted(() => ({ head: vi.fn(), renderer: vi.fn() }));
-vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, work: any) => work({ account: 'owner-account', head: mocks.head }) }));
+vi.mock('../../lib/builds/storage', () => ({ headRenderCache: async (org: string, pointer: any, signal: AbortSignal) => pointer.account === 'owner-account' ? mocks.head(org, pointer, signal) : null }));
 vi.mock('../../lib/publishing/source-tree', () => ({ currentPublicationRendererDigest: mocks.renderer }));
 const scope = { org_id: 'org', site_id: 'site', version_id: 'main' };
 const pointer = () => ({ key: 'a'.repeat(64), lease: '11111111-1111-4111-8111-111111111111', sha256: 'b'.repeat(64), account: 'owner-account', created_at: Date.now(),
@@ -60,6 +60,7 @@ it('bounds optional forecast waiting when storage does not answer', async () => 
     await reading;
     await vi.advanceTimersByTimeAsync(4000);
     expect(await pending).toMatchObject({ mode: 'unknown', reasons: ['cache_check_timeout'], reuse_verified: false });
+    expect(mocks.head.mock.calls[0][2].aborted).toBe(true);
   } finally { vi.useRealTimers(); }
 });
 

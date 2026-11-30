@@ -635,3 +635,16 @@ older engine or renderer, not a successful cache save. Gzip caches remain scoped
 to the Site and Version, bounded to 32 MiB stored and 128 MiB decoded. Large
 sites retain a useful subset; missing routes render normally. Required output
 and publication verification are unchanged.
+
+From Core 0.3.62, `get_deploy_status({ job_id, diagnostics: true })` requests
+numeric performance diagnostics. The equivalent REST query is
+`GET /api/v1/sites/{site}/deploys/{job}?diagnostics=1`. Updated organization
+engines send `job.build_report` with measured runner phases in milliseconds
+(`source`, `sandbox`, `dependencies`, `media`, `extension_assets`, `rendering`,
+`artifact`) and media materialization/rendering time plus reused file/byte counts.
+Provider startup and subsequent public verification are outside runner timings.
+For completed older Cloudflare builds, the explicit diagnostics request can
+recover their existing media measurements from the provider result once, marked
+`source: provider_log`. Missing phases are unmeasured, not zero. No raw log,
+credential, new build or background monitoring is involved; an unavailable
+diagnostic never changes a successful publication's status.

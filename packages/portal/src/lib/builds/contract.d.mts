@@ -6,6 +6,8 @@ export const MAX_ARTIFACT_BYTES: number;
 export const MAX_RENDER_CACHE_BYTES: number;
 export interface RenderReport { format: 1; mode: 'full' | 'partial'; rendered: number; reused: number; total: number; removed: number; reason: string; cache?: NonNullable<import('@typeroll/shared').DeployJob['render_report']>['cache'] }
 export function renderReport(value: unknown): RenderReport | undefined;
+export type BuildReport = NonNullable<import('@typeroll/shared').DeployJob['build_report']>;
+export function buildReport(value: unknown): BuildReport | undefined;
 export interface BuildIdentity { protocol: 1; org_id: string; site_id: string; version_id: string; job_id: string; publication_id: string; source_sha256: string; commit: string; branch: string; node_version: string }
 export function sha256(bytes: string | Uint8Array): string;
 export function assertFilePath(name: string, options?: { artifact?: boolean }): void;

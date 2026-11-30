@@ -5,6 +5,31 @@ import { assertPrivateOriginalBucket } from '../publishing/cloudflare-connection
 import type { CloudflareCredentials } from '../publishing/cloudflare-connection';
 import { MAX_ARTIFACT_BYTES, sha256 } from './contract.mjs';
 
+async function privateStorageConnection(org: string) {
+  const connection = await getConnection(org, 'cloudflare');
+  if (connection.status !== 'connected' || !connection.media_ready || !connection.cloudflare?.bucket || !connection.encrypted_credentials)
+    throw new ConnectionError('Prepare Media storage in Publishing before setting up shared builds.', 409, 'build_storage_required');
+  if (connection.cloudflare.bucket === connection.cloudflare.public_bucket) throw new ConnectionError('Build storage must use the private originals bucket.', 409);
+  return { ...connection, cloudflare: connection.cloudflare, encrypted_credentials: connection.encrypted_credentials };
+}
+
+/** Metadata only: never grant or download private objects, or refresh OAuth for a forecast. */
+export async function headRenderCache(org: string, pointer: { account: string; key: string; lease: string }, signal: AbortSignal): Promise<{ bytes: number } | null> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !/^[a-f0-9]{64}$/.test(pointer.key) || !/^[a-f0-9-]{36}$/.test(pointer.lease))
+    throw new ConnectionError('Invalid render cache scope.', 400);
+  const connection = await privateStorageConnection(org);
+  if (connection.cloudflare!.account_id !== pointer.account) return null;
+  signal.throwIfAborted();
+  const credentials = openCredentials<CloudflareCredentials>(org, 'cloudflare', connection.encrypted_credentials!);
+  const client = new S3Client({ region: 'auto', endpoint: `https://${pointer.account}.r2.cloudflarestorage.com`, forcePathStyle: true,
+    credentials: { accessKeyId: credentials.access_key_id, secretAccessKey: credentials.secret_access_key } });
+  try {
+    const result = await client.send(new HeadObjectCommand({ Bucket: connection.cloudflare!.bucket!, Key: `builds/${org}/tasks/${pointer.key}/${pointer.lease}/render-cache.json` }), { abortSignal: signal });
+    if (!Number.isSafeInteger(result.ContentLength) || result.ContentLength! < 0) throw new ConnectionError('Build storage returned no object size.', 503);
+    return { bytes: result.ContentLength! };
+  } finally { client.destroy(); }
+}
+
 /** Private organization storage. Only exact object grants leave the coordinator. */
 export async function buildStorage<T>(org: string, work: (storage: {
   account: string; put: (key: string, bytes: Buffer) => Promise<void>;
@@ -14,10 +39,7 @@ export async function buildStorage<T>(org: string, work: (storage: {
   stream: (key: string, limit?: number) => AsyncIterable<Uint8Array>;
   grant: (key: string, write?: boolean, contentType?: 'application/json' | 'application/octet-stream') => Promise<string>;
 }) => Promise<T>): Promise<T> {
-  const connection = await getConnection(org, 'cloudflare');
-  if (connection.status !== 'connected' || !connection.media_ready || !connection.cloudflare?.bucket || !connection.encrypted_credentials)
-    throw new ConnectionError('Prepare Media storage in Publishing before setting up shared builds.', 409, 'build_storage_required');
-  if (connection.cloudflare.bucket === connection.cloudflare.public_bucket) throw new ConnectionError('Build storage must use the private originals bucket.', 409);
+  const connection = await privateStorageConnection(org);
   const provider = await cloudflareClient(org);
   await assertPrivateOriginalBucket(provider, connection.cloudflare.account_id, connection.cloudflare.bucket);
   const credentials = openCredentials<CloudflareCredentials>(org, 'cloudflare', connection.encrypted_credentials);

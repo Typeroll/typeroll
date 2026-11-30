@@ -67,6 +67,13 @@ it('reads customer provider build status only when explicitly requested', async 
   ]);
 });
 
+it('requests numeric build diagnostics through the scoped deploy endpoint', async () => {
+  const { client, siteId, calls } = setup(() => jsonResponse({ job: { status: 'succeeded', build_report: { format: 1, source: 'provider_log', phases: {} } } }));
+  const result = await find(deployTools, 'get_deploy_status').handler({ job_id: 'job', diagnostics: true } as never, { client, siteId });
+  expect(result.isError).toBeFalsy();
+  expect(calls).toEqual([{ method: 'GET', url: 'https://example.test/api/v1/sites/mysite/deploys/job?diagnostics=1', body: null }]);
+});
+
 it('reads provisional publication impact on the requested version without deploying', async () => {
   const { client, siteId, calls } = setup(() => jsonResponse({ execution: 'automatic', reuse_verified: false, provisional: true }));
   const result = await find(deployTools, 'get_publication_impact').handler({ version: 'redesign' } as never, { client, siteId });

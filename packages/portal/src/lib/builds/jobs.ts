@@ -13,6 +13,7 @@ import { inspectArtifact } from './artifact-stream';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadline, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
 import { readEngineConfiguration, buildInputPath, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
+import { freezeBuildMedia } from './media-source';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
 
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean } = {}) {
@@ -21,11 +22,14 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const source = encodeSource(files);
   const frozen: BuildIdentity = { ...identity, source_sha256: sha256(source), protocol: BUILD_PROTOCOL, node_version: BUILD_RUNTIME };
   const sourceKey = `builds/${identity.org_id}/sources/${frozen.source_sha256}.json`;
+  const publication = ['publication', 'media_preparation'].includes(kind) ? JSON.parse(files['publication.json']) : null;
+  const mediaSource = publication ? freezeBuildMedia(publication, frozen.source_sha256) : null;
+  const mediaHash = mediaSource ? sha256(mediaSource) : null;
   await buildStorage(identity.org_id, async storage => {
     if (storage.account !== config.account_id) throw new ConnectionError('Build storage changed. Set up the shared engine again.', 409);
     await storage.put(sourceKey, source);
+    if (mediaSource) await storage.put(`builds/${identity.org_id}/sources/${mediaHash}.media.json`, mediaSource);
   });
-  const publication = ['publication', 'media_preparation'].includes(kind) ? JSON.parse(files['publication.json']) : null;
   // Domain-only publications can retain an older immutable renderer. Do not
   // send batch commands to a source template that predates that protocol.
   const validation = kind === 'publication' ? {
@@ -38,6 +42,7 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const reuse = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
   await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
+    ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true } : {}),
     ...(options.directUpload === false ? { direct_upload: false } : {}) } satisfies BuildInput);
   if (options.requeueFailed && ['failed', 'cancelled'].includes(queued.task.status)) {
     // The same frozen build, retried once on an updated engine: a fresh dispatch, not the failed one's.

@@ -5,6 +5,26 @@ import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publicat
 
 afterEach(() => vi.restoreAllMocks());
 
+it('issues read-only materialization grants without private variant writes or historical aliases', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const sign = vi.spyOn(client, 'presign');
+  const entry = { source_key: 'private/media/site/originals/a.png', public_key: 'media/site/a.png', public_path: '/a.png', sha256: 'a'.repeat(64), mime_type: 'image/png', aliases: [{ key: 'media/site/old.png' }] };
+  const manifest = { account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public', entries: [entry] };
+  await createBuildMediaGrants(client, manifest, 'b'.repeat(64));
+  const coldSignatures = sign.mock.calls.length, coldBytes = Buffer.byteLength(JSON.stringify(grant)); sign.mockClear();
+  await createBuildMediaGrants(client, manifest, 'b'.repeat(64), 21600, true);
+  expect(grant.prepared).toEqual({});
+  expect(Object.keys(grant.objects)).toHaveLength(12); // Original, ten variants and the durable completion receipt.
+  expect(grant.objects[mediaReceiptKey(manifest, entry)]).toEqual({ get: expect.any(String) });
+  expect(Object.values(grant.objects).every((value: any) => Object.keys(value).join() === 'get')).toBe(true);
+  expect(Object.keys(grant.objects).some(key => key.includes('/old.png'))).toBe(false);
+  expect(sign.mock.calls.length).toBeLessThan(coldSignatures / 4);
+  expect(Buffer.byteLength(JSON.stringify(grant))).toBeLessThan(coldBytes / 4);
+  client.destroy();
+});
+
 it('grants the exact completion receipt and keeps private preparation unpublished', async () => {
   const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
   let grant: any;

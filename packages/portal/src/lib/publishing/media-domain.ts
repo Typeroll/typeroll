@@ -20,7 +20,7 @@ export interface PublicMediaManifest {
 export type MediaDeliveryIssue = 'domain_pending' | 'domain_inactive' | 'certificate_pending' | 'dns_missing' | 'not_served' | 'wrong_bytes' | 'unreachable';
 export interface MediaDeliveryPending { host: string; issue: MediaDeliveryIssue; message: string; url?: string; http_status?: number }
 export type MediaDeliveryResult =
-  | { ready: true; scope: string; checked: number }
+  | { ready: true; scope: string; checked: number; duration_ms?: number }
   | { ready: false; scope: string; checked: number; pending: MediaDeliveryPending };
 
 /** Hosts Typeroll attaches to the public bucket for this manifest. */
@@ -73,13 +73,45 @@ async function fetchBytes(url: string, maxBytes: number): Promise<{ bytes?: Uint
     // The guarded fetch resolves, validates and connects in one step and caps the streamed body.
     const response = await safeFetch(parsePublicHttpsUrl(url), { redirect: 'error', headers: { 'Cache-Control': 'no-cache' } },
       { label: 'Media URL', timeoutMs: 10_000, maxBytes });
-    if (!response.ok) return { status: response.status };
-    if (Number(response.headers.get('content-length')) > maxBytes) return { status: 413 };
+    if (!response.ok) { await response.body?.cancel(); return { status: response.status }; }
+    if (Number(response.headers.get('content-length')) > maxBytes) { await response.body?.cancel(); return { status: 413 }; }
     return { bytes: new Uint8Array(await response.arrayBuffer()) };
   } catch (error) { return { error }; }
 }
 
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/** Hash streams so concurrent checks never buffer several 25 MiB originals. */
+async function fetchDigest(url: string): Promise<{ digest?: string; status?: number; error?: unknown }> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const response = await safeFetch(parsePublicHttpsUrl(url), { redirect: 'error', headers: { 'Cache-Control': 'no-cache' } },
+      { label: 'Media URL', timeoutMs: 10_000, maxBytes: MAX_MEDIA_CHECK_BYTES });
+    if (!response.ok) { await response.body?.cancel(); return { status: response.status }; }
+    reader = response.body?.getReader();
+    if (!reader) return { error: new Error('Media response has no body.') };
+    const digest = createHash('sha256'); let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return { digest: digest.digest('hex') };
+      size += value.length;
+      if (size > MAX_MEDIA_CHECK_BYTES) return { status: 413 };
+      digest.update(value);
+    }
+  } catch (error) { return { error }; }
+  finally { await reader?.cancel().catch(() => {}); }
+}
+
+/** Drain the current bounded group, and report the first failure in manifest order. */
+async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>) {
+  let checked = 0;
+  for (let offset = 0; offset < values.length; offset += 6) {
+    const results = await Promise.all(values.slice(offset, offset + 6).map(check));
+    for (const result of results) {
+      if (typeof result !== 'number') return { checked, pending: result };
+      checked += result;
+    }
+  }
+  return { checked };
+}
 
 /**
  * Read-only proof that every public media host serves this manifest's exact
@@ -88,26 +120,25 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
  */
 export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, organizationHost?: string | null): Promise<MediaDeliveryResult> {
   const scope = mediaDeliveryScope(manifest, organizationHost);
-  let checked = 0;
-  for (const check of byteChecks(manifest)) {
-    const result = await fetchBytes(check.url, MAX_MEDIA_CHECK_BYTES);
-    if (!result.bytes || sha256(result.bytes) !== check.hash) return { ready: false, scope, checked, pending: pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.bytes) }) };
-    checked++;
-  }
+  const started = Date.now();
+  const originals = await checkMediaBatches(byteChecks(manifest), async check => {
+    const result = await fetchDigest(check.url);
+    return result.digest === check.hash ? 1 : pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.digest) });
+  });
+  if (originals.pending) return { ready: false, scope, ...originals, pending: originals.pending };
   // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
-  for (const entry of manifest.entries) {
-    const target = shareCopyTarget(manifest, entry);
-    if (!target) continue;
+  const targets = manifest.entries.map(entry => shareCopyTarget(manifest, entry)).filter(target => target !== null);
+  const shares = await checkMediaBatches(targets, async target => {
     const receipt = await fetchBytes(target.receipt_url, MAX_RECEIPT_BYTES);
-    if (receipt.status === 404) continue;
-    if (!receipt.bytes) return { ready: false, scope, checked, pending: pendingFor(manifest, target.receipt_url, receipt) };
+    if (receipt.status === 404) return 0;
+    if (!receipt.bytes) return pendingFor(manifest, target.receipt_url, receipt);
     let expected: string | undefined;
     try { expected = JSON.parse(Buffer.from(receipt.bytes).toString()).sha256; } catch { expected = undefined; }
-    const copy = await fetchBytes(target.url, MAX_MEDIA_CHECK_BYTES);
-    if (!copy.bytes || !expected || sha256(copy.bytes) !== expected) return { ready: false, scope, checked, pending: pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.bytes) }) };
-    checked++;
-  }
-  return { ready: true, scope, checked };
+    const copy = await fetchDigest(target.url);
+    return copy.digest && expected && copy.digest === expected ? 1 : pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
+  });
+  const checked = originals.checked + shares.checked;
+  return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, duration_ms: Date.now() - started };
 }
 
 /**

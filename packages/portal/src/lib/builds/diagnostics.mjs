@@ -42,7 +42,7 @@ export function secretValues(value, found = new Set()) {
 }
 
 const STACK = /^\s+at\s|^\s*\^+\s*$|^Node\.js v\d/;
-const THROWN = /^(?:Uncaught\s+)?(?:[A-Z][A-Za-z]*Error|Error)(?:\s*\[[A-Z0-9_]+\])?:\s*\S/;
+const THROWN = /^(?:Uncaught\s+)?(?:[A-Z][A-Za-z]*Error|Error|DOMException\s*\[[A-Za-z]+\])(?:\s*\[[A-Z0-9_]+\])?:\s*\S/;
 const FAILURE = /\b(?:error|errors|failed|failure|fatal|exception|cannot|could not|not found|exit code [1-9])\b|\bERR!/i;
 const GENERIC = /^(?:build failed|failed: build command exited with code|error: exit code|npm err! a complete log|npm error a complete log|exit status \d+|TYPEROLL_BUILD_FAILED\b)/i;
 

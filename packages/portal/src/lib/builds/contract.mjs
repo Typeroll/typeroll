@@ -39,6 +39,19 @@ export function seoReport(value, publicationId) {
     error_count: value.error_count, warning_count: value.warning_count, errors: value.errors.map(issue), warnings: value.warnings.map(issue) };
 }
 
+/** Accept only bounded numeric diagnostics; engines cannot reflect URLs or credentials. */
+export function buildReport(value) {
+  if (!value || value.format !== 1 || !['runner', 'provider_log'].includes(value.source)) return undefined;
+  const integer = (n, max = 24 * 60 * 60_000) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+  const phases = Object.fromEntries(['source', 'sandbox', 'dependencies', 'media', 'extension_assets', 'rendering', 'artifact']
+    .filter(key => integer(value.phases?.[key])).map(key => [key, value.phases[key]]));
+  const media = value.media;
+  const validMedia = media && integer(media.reused_files, 20000) && integer(media.reused_bytes, 1024 ** 4) && integer(media.materialization_ms) && integer(media.rendering_ms);
+  if (!Object.keys(phases).length && !validMedia) return undefined;
+  return { format: 1, source: value.source, phases, ...(integer(value.total_ms) ? { total_ms: value.total_ms } : {}),
+    ...(validMedia ? { media: Object.fromEntries(['reused_files', 'reused_bytes', 'materialization_ms', 'rendering_ms'].map(key => [key, media[key]])) } : {}) };
+}
+
 export function renderReport(value) {
   if (!value || value.format !== 1 || !['full', 'partial'].includes(value.mode)
     || !['rendered', 'reused', 'total', 'removed'].every(key => Number.isSafeInteger(value[key]) && value[key] >= 0 && value[key] <= 20000)

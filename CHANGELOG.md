@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.62
+
+- Check publication forecasts through a bounded, cancellable storage metadata request without refreshing Cloudflare OAuth.
+- Read a hash-bound media index instead of the full frozen source for every media batch, and issue read-only grants after preparation completes. Existing build engines remain supported.
+- Verify public media in bounded concurrent groups using streaming SHA-256 checks instead of reading every address sequentially; keep all current-byte and retained-alias checks.
+- Record numeric build phase and media transfer measurements; recover older Cloudflare engines' existing media measurements through explicit API/MCP diagnostics.
+- Retry transient Extension asset transfers in frozen builds while preserving digest, size and public-destination checks; report aborted transfers accurately.
+
 ## 0.3.61
 
 - Retry saving rotated Cloudflare OAuth credentials without repeating the
