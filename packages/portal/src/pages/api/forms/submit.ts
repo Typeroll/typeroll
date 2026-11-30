@@ -215,7 +215,8 @@ export const POST: APIRoute = async (context) => {
   catch (error) {
     if (!(error instanceof OrganizationAccessError)) throw error;
     if (['organization_subscription_required', 'organization_access_ended', 'organization_trial_ended', 'organization_access_paused'].includes(error.access.reason ?? '')) {
-      return respond(wantsHtml, { error: formMessage('account_upgrade_required', lang), code: 'form_account_upgrade_required' }, 403, backUrl, lang);
+      const freeModel = error.access.account_mode === 'free';
+      return respond(wantsHtml, { error: formMessage('account_upgrade_required', lang), code: freeModel ? 'form_account_upgrade_required' : 'form_service_unavailable' }, freeModel ? 403 : 503, backUrl, lang);
     }
     return respond(wantsHtml, { error: error.message, code: 'form_service_unavailable' }, 503, backUrl, lang);
   }
