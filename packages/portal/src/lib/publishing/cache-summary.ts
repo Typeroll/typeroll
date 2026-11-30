@@ -17,7 +17,7 @@ export function cacheSummary(cache: NonNullable<DeployJob['render_report']>['cac
   return messages.join(' ');
 }
 export function forecastSummary(forecast: BuildForecast): string {
-  if (forecast.mode === 'automatic') return 'Build forecast: compatible render cache is available. The build checks each route before reusing it.';
+  if (forecast.mode === 'automatic') return 'Build forecast: a compatible previous build is recorded. The build checks its cache file and each route before reusing HTML.';
   if (forecast.mode === 'unknown') return 'Build forecast: cache reuse cannot be determined yet. The build reports the actual result.';
   const reason = forecast.reasons[0];
   const detail: Record<string, string> = { cache_missing: 'no previous render cache', cache_object_missing: 'the cache file is missing', cache_expired: 'the cache expired',

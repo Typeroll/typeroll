@@ -1,6 +1,6 @@
 import { getStore } from '../datastore';
 import { renderCachePath, type RenderCachePointer } from '../builds/state';
-import { headRenderCache } from '../builds/storage';
+import { matchesRenderCacheStorage } from '../builds/storage';
 import { MAX_RENDER_CACHE_BYTES } from '../builds/contract.mjs';
 import { currentPublicationRendererDigest } from './source-tree';
 import type { PublicationImpact } from './impact';
@@ -10,14 +10,14 @@ export interface BuildForecast {
   reasons: string[];
   cache: 'available' | 'missing' | 'expired' | 'unavailable' | 'too_large' | 'not_checked';
   stored_bytes?: number;
-  /** Validates availability/renderer identity, never the per-route dependency graph. */
+  /** Uses completed-build metadata; object integrity and route dependencies are checked by the build. */
   reuse_verified: false;
 }
 const GLOBAL_KINDS = new Set(['partial', 'menu', 'template', 'block_type', 'content_type', 'form']);
 const GLOBAL_CONFIGURATION = new Set(['site', 'settings', 'apps', 'runtime_dependencies', 'extensions', 'impact_origins']);
 
 /** A scoped read-only prediction. No rendered HTML is downloaded or trusted here. */
-async function readForecast(orgId: string, siteId: string, versionId: string, impact: PublicationImpact, signal: AbortSignal): Promise<BuildForecast> {
+async function readForecast(orgId: string, siteId: string, versionId: string, impact: PublicationImpact, signal: AbortSignal, stage: (value: string) => void): Promise<BuildForecast> {
   const result = (mode: BuildForecast['mode'], cache: BuildForecast['cache'], reasons: string[], stored_bytes?: number): BuildForecast =>
     ({ mode, cache, reasons, reuse_verified: false, ...(stored_bytes !== undefined ? { stored_bytes } : {}) });
   try {
@@ -26,35 +26,42 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
     if (!Number.isSafeInteger(pointer.created_at) || pointer.created_at <= 0 || !/^[a-f0-9]{64}$/.test(pointer.key) || !/^[a-f0-9-]{36}$/.test(pointer.lease) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
       return result('unknown', 'unavailable', ['cache_pointer_invalid']);
     if (Date.now() - pointer.created_at >= 7 * 24 * 60 * 60_000) return result('full', 'expired', ['cache_expired']);
-    // These invalidations already prove a full build, regardless of whether
-    // the old object still exists. Do not hide them behind a slow provider HEAD.
+    // Known invalidations already prove a full build; no storage scope read is needed.
     if (impact.changes.some(change => GLOBAL_KINDS.has(change.kind) || change.kind === 'configuration' && GLOBAL_CONFIGURATION.has(change.id)))
       return result('full', 'not_checked', ['global_inputs_changed']);
-    if (pointer.diagnostics?.inputs?.renderer && pointer.diagnostics.inputs.renderer !== await currentPublicationRendererDigest())
-      return result('full', 'not_checked', ['renderer_changed']);
+    if (pointer.diagnostics?.inputs?.renderer) {
+      stage('renderer_identity');
+      if (pointer.diagnostics.inputs.renderer !== await currentPublicationRendererDigest()) return result('full', 'not_checked', ['renderer_changed']);
+    }
     signal.throwIfAborted();
-    const head = await headRenderCache(orgId, pointer, signal);
-    if (!head) return result('full', 'unavailable', ['cache_account_changed']);
-    if (head.bytes === 0) return result('full', 'available', ['cache_empty'], 0);
-    if (head.bytes > MAX_RENDER_CACHE_BYTES) return result('full', 'too_large', ['cache_too_large'], head.bytes);
-    if (!pointer.diagnostics?.inputs?.renderer) return result('unknown', 'available', ['cache_metadata_unavailable'], head.bytes);
-    if (pointer.diagnostics.retained_routes === 0) return result('full', 'available', ['cache_empty'], head.bytes);
-    if (!impact.changes_known || impact.total > impact.changes.length) return result('unknown', 'available', ['source_changes_not_fully_compared'], head.bytes);
-    return result('automatic', 'available', ['route_dependencies_checked_during_build'], head.bytes);
-  } catch (error) {
-    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-    return status === 404 ? result('full', 'missing', ['cache_object_missing']) : result('unknown', 'unavailable', ['cache_check_unavailable']);
+    stage('storage_scope');
+    if (!await matchesRenderCacheStorage(orgId, pointer, signal)) return result('full', 'unavailable', ['cache_account_changed']);
+    stage('completion_receipt');
+    const receipt = pointer.diagnostics, bytes = receipt?.stored_bytes;
+    // The coordinator saves this receipt only for a completed attempt. Planning
+    // must not wait on external storage or claim the object still exists: the
+    // executor downloads/hash-checks it and falls back safely if unavailable.
+    if (receipt?.storage !== 'uploaded' || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0 || !receipt.inputs?.renderer || typeof receipt.retained_routes !== 'number' || !Number.isSafeInteger(receipt.retained_routes) || receipt.retained_routes < 0)
+      return result('unknown', 'not_checked', ['cache_metadata_unavailable']);
+    if (bytes === 0 || receipt.retained_routes === 0) return result('full', 'not_checked', ['cache_empty'], bytes);
+    if (bytes > MAX_RENDER_CACHE_BYTES) return result('full', 'too_large', ['cache_too_large'], bytes);
+    if (!impact.changes_known || impact.total > impact.changes.length) return result('unknown', 'not_checked', ['source_changes_not_fully_compared'], bytes);
+    return result('automatic', 'not_checked', ['cache_receipt_available', 'route_dependencies_checked_during_build'], bytes);
+  } catch {
+    return result('unknown', 'unavailable', ['cache_check_unavailable']);
   }
 }
 
 /** Provider outages must not hold the source-impact screen indefinitely. */
 export async function forecastPublicationBuild(orgId: string, siteId: string, versionId: string, impact: PublicationImpact): Promise<BuildForecast> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stage = 'cache_pointer';
   const controller = new AbortController();
   try {
     return await Promise.race([
-      readForecast(orgId, siteId, versionId, impact, controller.signal),
+      readForecast(orgId, siteId, versionId, impact, controller.signal, value => { stage = value; }),
       new Promise<BuildForecast>(resolve => { timer = setTimeout(() => {
+        console.warn(JSON.stringify({ event: 'publication_forecast_timeout', org_id: orgId, site_id: siteId, version_id: versionId, stage, budget_ms: 4000 }));
         resolve({ mode: 'unknown', cache: 'unavailable', reasons: ['cache_check_timeout'], reuse_verified: false });
         controller.abort();
       }, 4000); }),
