@@ -1029,6 +1029,39 @@ baseline is available; the build still checks every route's actual dependencies.
 unavailable storage checks. `reuse_verified` stays false before the build.
 Forecasts do not promise a route count, elapsed time or monetary savings.
 
+From Core 0.3.62, the forecast checks only the exact cache object's metadata
+through the Organization's active storage connection. It does not refresh
+Cloudflare OAuth or run the build's bucket-configuration checks. The four-second
+forecast deadline cancels its outstanding storage request. An unavailable
+forecast still does not disable reuse in the real build.
+
+Core 0.3.62 also freezes a small, hash-checked media index for the coordinator.
+Media batches read that index instead of downloading the renderer and every Page
+again. After preparation completes, materialization gets read-only object grants;
+it does not receive private variant writes or historical alias writes. These
+coordinator changes work with existing engines. Publications frozen earlier
+continue through the verified full-source fallback.
+
+Public media verification still checks every required address and its SHA-256,
+including retained aliases and stored share copies. It runs at most six checks
+concurrently and hashes image streams without buffering whole originals. The
+publication's `git_publication.public_media_receipt.duration_ms`, when present,
+measures that public-media check separately from the runner.
+
+HTML reuse does not measure total publishing time. Updated organization engines
+record `job.build_report`: `phases` contains measured milliseconds for source,
+sandbox, dependency installation, media, Extension assets, rendering and artifact
+transfer; `media` records materialization/rendering time and reused file/byte
+counts. These are runner measurements, excluding provider startup and the later
+static-verification step. Missing phases are unmeasured, not zero.
+
+For an older Cloudflare engine, call `get_deploy_status` with `diagnostics: true`
+or `GET /api/v1/sites/{site}/deploys/{job}?diagnostics=1` after success. Typeroll
+reads that job's existing provider result once and stores its numeric media
+measurements, when available, with `source: "provider_log"`. It returns no raw
+log or credentials, starts no build and does not change a successful status when
+diagnostics are unavailable. Ordinary polling does not fetch provider logs.
+
 From Core 0.3.56, a known renderer or shared-input change is reported immediately,
 without waiting for the old cache object to answer. In that case
 `cache: "not_checked"` means object availability was not checked because the

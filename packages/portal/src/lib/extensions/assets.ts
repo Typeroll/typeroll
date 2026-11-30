@@ -46,7 +46,7 @@ export async function vendorExtensionAssets(
     for (const component of installation.components) {
       if (component.render_mode !== 'bundled_component') continue;
       const entry = component.entry as { script_url: string; script_sha256: string; style_url?: string; style_sha256?: string };
-      const script = await fetchPublicAsset(entry.script_url, MAX_EXTENSION_SCRIPT_BYTES, fetchImpl);
+      const script = await fetchPublicAsset(entry.script_url, MAX_EXTENSION_SCRIPT_BYTES, fetchImpl, {}, { retryTransient: true });
       assertExtensionAssetDigest(script, entry.script_sha256, `${component.id} script`);
       const scriptPath = path.join(buildDir, String(component.local_script_url).replace(/^\//, ''));
       await fs.promises.mkdir(path.dirname(scriptPath), { recursive: true });
@@ -54,7 +54,7 @@ export async function vendorExtensionAssets(
       files += 1;
       bytes += script.byteLength;
       if (entry.style_url && component.local_style_url) {
-        const style = await fetchPublicAsset(entry.style_url, MAX_EXTENSION_STYLE_BYTES, fetchImpl);
+        const style = await fetchPublicAsset(entry.style_url, MAX_EXTENSION_STYLE_BYTES, fetchImpl, {}, { retryTransient: true });
         assertExtensionAssetDigest(style, String(entry.style_sha256 ?? ''), `${component.id} style`);
         const stylePath = path.join(buildDir, component.local_style_url.replace(/^\//, ''));
         await fs.promises.mkdir(path.dirname(stylePath), { recursive: true });

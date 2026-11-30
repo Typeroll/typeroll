@@ -1,6 +1,7 @@
 import { publicationBuildProgress } from '../../../../../lib/builds/public-progress';
 import { refreshBuildFailure } from '../../../../../lib/builds/failure-status';
 import { attachBuildFailureLog } from '../../../../../lib/builds/failure-log';
+import { attachBuildPerformance } from '../../../../../lib/builds/performance';
 // Poll endpoint for a deploy job. The client hits this every couple of
 // seconds while the job is in 'queued' or 'running' state.
 
@@ -11,7 +12,7 @@ import { paths } from '@typeroll/shared';
 import type { DeployJob } from '@typeroll/shared';
 import { refreshDeploymentAvailability } from '../../../../../lib/deploy/availability';
 
-export const GET: APIRoute = async ({ cookies, params, locals }) => {
+export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
   const { session, site, owner_org_id } = guard.value;
@@ -22,6 +23,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   if (!job) return json({ error: 'Not found' }, 404);
   job = await refreshBuildFailure(owner_org_id, site.id, job);
   job = await attachBuildFailureLog(owner_org_id, site.id, job);
+  if (['1', 'true'].includes(new URL(request.url).searchParams.get('diagnostics') ?? '')) job = await attachBuildPerformance(owner_org_id, site.id, { ...job, id: deployId });
   job = await refreshDeploymentAvailability(owner_org_id, site.id, job);
   return json({ ...job, build_progress: await publicationBuildProgress(owner_org_id, site.id, { ...job, id: deployId }) });
 };

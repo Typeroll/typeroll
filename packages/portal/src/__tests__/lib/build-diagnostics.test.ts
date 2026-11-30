@@ -26,6 +26,7 @@ it('picks a specific failure line over a generic one when nothing was thrown', (
   expect(diagnosticCause(['npm error code ERESOLVE', 'npm error A complete log of this run can be found in /tmp/x.log'])).toBe('npm error code ERESOLVE');
   expect(diagnosticCause(['Error [ERR_MODULE_NOT_FOUND]: Cannot find package \'sharp\' imported from /work/scripts/media.mjs'])).toMatch(/^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package/);
   expect(diagnosticCause(['all good'])).toBeNull();
+  expect(diagnosticCause(['Error.captureStackTrace(err);', 'DOMException [AbortError]: This operation was aborted', '    at fetchPublicAsset'])).toBe('DOMException [AbortError]: This operation was aborted');
   // The supervisor's own cause line wins, so a provider log names the same cause as the job.
   expect(diagnosticCause(['Error: inner', 'TYPEROLL_BUILD_CAUSE Error: Invalid media completion receipt', 'TYPEROLL_BUILD_FAILED media_build_process_exit_1'])).toBe('Error: Invalid media completion receipt');
 });

@@ -4,7 +4,7 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 import { siteMediaPrefix } from '../media-keys';
 import { createBuildMediaGrants } from './r2-build-grants';
 
-export async function customerBuildMediaAccess(orgId: string, siteId: string, manifest: any, publicationId: string, retained: any[] = []) {
+export async function customerBuildMediaAccess(orgId: string, siteId: string, manifest: any, publicationId: string, retained: any[] = [], materializeOnly = false) {
   const connection = await getConnection(orgId, 'cloudflare');
   if (connection.status !== 'connected' || !connection.media_ready || !connection.cloudflare?.public_bucket || !connection.encrypted_credentials) {
     throw new ConnectionError('Prepare private and public media storage in Publishing before deploying images.', 409, 'media_storage_required');
@@ -18,7 +18,7 @@ export async function customerBuildMediaAccess(orgId: string, siteId: string, ma
     credentials: { accessKeyId: credentials.access_key_id, secretAccessKey: credentials.secret_access_key }, forcePathStyle: true });
   try {
     for (const previous of retained) if (previous.account_id !== accountId || previous.original_bucket !== manifest.original_bucket || previous.public_bucket !== manifest.public_bucket || previous.site_prefix !== prefix) throw new ConnectionError('Retained media belongs to another storage target.', 409);
-    return await createBuildMediaGrants(client, { ...manifest, entries: [...manifest.entries, ...retained.flatMap(previous => previous.entries)] }, publicationId);
+    return await createBuildMediaGrants(client, { ...manifest, entries: [...manifest.entries, ...retained.flatMap(previous => previous.entries)] }, publicationId, 21600, materializeOnly);
   }
   finally { client.destroy(); }
 }

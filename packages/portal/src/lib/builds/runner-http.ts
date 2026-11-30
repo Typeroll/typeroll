@@ -13,9 +13,10 @@ import { rateLimit } from '../rate-limit';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
 import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
+import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode } from './diagnostics.mjs';
-import { decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, seoReport, outputDigest } from './contract.mjs';
+import { decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
 import { publicationStillRunning } from './jobs';
 import { qualificationFiles } from './qualification';
 import { enginePath, type BuildEngine } from './cloudflare';
@@ -48,11 +49,18 @@ export async function runnerRequest(request: Request, org: string, action: strin
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
         let mediaAccess, batchedAccess = false;
         if (['publication', 'media_preparation'].includes(metadata.kind)) {
-          const source = decodeSource(await storage.read(metadata.source_key, MAX_SOURCE_BYTES), claim.identity.source_sha256);
-          const publication = JSON.parse(source['publication.json']);
-          batchedAccess = input.media_batch_access === true && source['scripts/media.mjs']?.includes('materialize = false');
-          if (!batchedAccess && (publication.media_manifest?.entries?.length || publication.retained_media_manifests?.length))
-            mediaAccess = await customerBuildMediaAccess(org, claim.identity.site_id, publication.media_manifest, claim.identity.publication_id, publication.retained_media_manifests);
+          let publication;
+          if (metadata.media_batched !== undefined) batchedAccess = input.media_batch_access === true && metadata.media_batched;
+          else {
+            const source = decodeSource(await storage.read(metadata.source_key, MAX_SOURCE_BYTES), claim.identity.source_sha256);
+            batchedAccess = input.media_batch_access === true && source['scripts/media.mjs']?.includes('materialize = false');
+            publication = JSON.parse(source['publication.json']);
+          }
+          if (!batchedAccess) {
+            publication ??= await readBuildMedia(storage, metadata, claim.identity);
+            if (publication.media_manifest?.entries?.length || publication.retained_media_manifests?.length)
+              mediaAccess = await customerBuildMediaAccess(org, claim.identity.site_id, publication.media_manifest, claim.identity.publication_id, publication.retained_media_manifests);
+          }
         }
         let renderCache, assetCache;
         let renderCacheState = 'pointer_missing';
@@ -105,16 +113,18 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This task has no media.', 409);
       const cursor = Number(input.cursor);
       if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor >= (task.media_total ?? 0)) throw new ConnectionError('Invalid media access cursor.', 400);
-      return buildStorage(org, async storage => {
+      return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
-        const source = decodeSource(await storage.read(metadata.source_key, MAX_SOURCE_BYTES), task.identity.source_sha256);
-        const publication = JSON.parse(source['publication.json']);
+        const publication = await readBuildMedia(storage, metadata, task.identity);
         const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
         const flattened = manifests.flatMap(manifest => manifest.entries.map((entry: unknown) => ({ manifest, entry })));
         if (flattened.length !== task.media_total) throw new ConnectionError('Media preparation scope changed.', 409);
         const selected = flattened.slice(cursor, cursor + 100);
         const scoped = { ...selected[0].manifest, entries: selected.map(value => value.entry) };
-        return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id));
+        // Completion is coordinator-owned. Old engines get the same read-only
+        // materialization grants without needing a new capability handshake.
+        const materializeOnly = metadata.kind === 'publication' && metadata.media_batched === true && task.media_cursor === task.media_total;
+        return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id, [], materializeOnly));
       });
     }
     if (action === 'direct-upload') {
@@ -135,7 +145,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
     }
     if (action === 'render-cache-upload') {
       if (metadata.kind !== 'publication') throw new ConnectionError('This task has no render cache.', 409);
-      return buildStorage(org, async storage => {
+      return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
         return privateJson({ url: await storage.grant(`builds/${org}/tasks/${key}/${lease}/render-cache.json`, true) });
       });
@@ -223,7 +233,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       }
     });
     await queue.complete(org, key, lease, token, { sha256: String(input.sha256), key: artifactKey,
-      ...(metadata.kind === 'publication' ? { render_report: renderReport(input.render_report), seo_report: { ...validation!, artifact_sha256: String(input.sha256) } } : {}) });
+      ...(metadata.kind === 'publication' ? { render_report: renderReport(input.render_report), build_report: buildReport(input.build_report), seo_report: { ...validation!, artifact_sha256: String(input.sha256) } } : {}) });
     if (metadata.kind === 'publication' && cacheableAssets) {
       const pointer: AssetCachePointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at };
       try {

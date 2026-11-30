@@ -34,6 +34,9 @@ export interface EngineConfiguration { publication_validation?: number; media_pr
 export const engineConfigurationPath = (org: string, provider: BuildProvider = 'cloudflare') => `organizations/${org}/publishing_private/${provider === 'github' ? 'github_build_engine' : 'build_engine'}`;
 export const buildInputPath = (org: string, key: string) => `organizations/${org}/build_inputs/${key}`;
 export interface BuildInput {
+  /** Exact frozen media subset, under sources/<digest>.media.json. Older jobs read their full source. */
+  media_source_sha256?: string;
+  media_batched?: boolean;
   validation_source_sha256?: string;
   validation_configuration_sha256?: string; provider?: BuildProvider; dispatch_nonce?: string; source_key: string; kind: 'qualification' | 'publication' | 'media_preparation' | 'static_verification';
   /** False when the publication is not hosted on Pages (hosted sites): the engine returns the whole site. */

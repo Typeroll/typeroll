@@ -8,6 +8,7 @@ import { engineConfigurationPath, buildInputPath, renderCachePath, assetCachePat
 import { enginePath } from '../../lib/builds/cloudflare';
 import { runnerRequest } from '../../lib/builds/runner-http';
 import { encodeSource, encodeArtifact, sha256, outputDigest, BUILD_PROTOCOL, BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
+import { freezeBuildMedia } from '../../lib/builds/media-source';
 import { siteHostingGroup } from '../../lib/publishing/hosting-groups';
 import { qualificationFiles } from '../../lib/builds/qualification';
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
@@ -59,7 +60,8 @@ it('publishes a cache pointer and measured render report only after exact artifa
   const files = Object.fromEntries(Object.entries(qualificationFiles(identity.publication_id)).map(([name, value]) => [name, Buffer.from(value)]));
   const artifact = encodeArtifact(frozen, files);
   const report = { format: 1, mode: 'partial', rendered: 1, reused: 49, total: 50, removed: 0, reason: 'unchanged_routes_reused' };
-  const complete = { ...attempt, seo_report: validSeoReport(files), sha256: sha256(artifact), render_report: { ...report, secret: 'excluded' }, render_cache_sha256: 'd'.repeat(64) };
+  const performance = { format: 1, source: 'runner', phases: { media: 1200, rendering: 5000 } };
+  const complete = { ...attempt, seo_report: validSeoReport(files), sha256: sha256(artifact), render_report: { ...report, secret: 'excluded' }, build_report: { ...performance, secret: 'excluded' }, render_cache_sha256: 'd'.repeat(64) };
   expect((await request('complete', claim.token, complete)).status).not.toBe(200);
   expect(await getStore().getDoc(renderCachePath(frozen))).toBeNull();
   expect(enqueuePublication).not.toHaveBeenCalled();
@@ -70,6 +72,7 @@ it('publishes a cache pointer and measured render report only after exact artifa
   expect(await getStore().getDoc(workPath(paths.deploy('org', 'site', 'job'), 'publication'))).toMatchObject({ payload: { token: `result:${key}` } });
   expect(await getStore().getDoc(renderCachePath(frozen))).toMatchObject({ key, lease: claim.lease_id, sha256: 'd'.repeat(64) });
   expect(await getStore().getDoc(`${buildTasksPath(org)}/${key}`)).toMatchObject({ render_report: report });
+  expect((await getStore().getDoc<any>(`${buildTasksPath(org)}/${key}`)).build_report).toEqual(performance);
   expect((await request('render-cache-upload', claim.token, attempt)).status).toBe(409);
 });
 
@@ -389,6 +392,18 @@ it('issues media grants in bounded slices and retains frozen source integrity', 
   expect((await request('media-access', claim.token, attempt)).status).toBe(200);
   const selected = vi.mocked(customerBuildMediaAccess).mock.calls[0][2].entries;
   expect(selected).toHaveLength(100); expect(selected[0].id).toBe('450'); expect(selected.at(-1).id).toBe('549');
+  expect(vi.mocked(customerBuildMediaAccess).mock.calls[0][5]).toBe(false);
+  await getStore().updateDoc(`${buildTasksPath(org)}/${queued.key}`, { media_cursor: 1000 });
+  await getStore().updateDoc(buildInputPath(org, queued.key), { media_batched: true });
+  expect((await request('media-access', claim.token, attempt)).status).toBe(200);
+  expect(vi.mocked(customerBuildMediaAccess).mock.calls.at(-1)?.[5]).toBe(true);
+  const index = freezeBuildMedia(publication, frozen.source_sha256), indexHash = sha256(index);
+  storage.objects.set(`builds/org/sources/${indexHash}.media.json`, index);
+  await getStore().updateDoc(buildInputPath(org, queued.key), { media_source_sha256: indexHash, media_batched: true });
+  storage.objects.delete('batch-source'); // An installed old engine still calls the same media-access action.
+  expect((await request('media-access', claim.token, attempt)).status).toBe(200);
+  storage.objects.set(`builds/org/sources/${indexHash}.media.json`, Buffer.from('changed'));
+  expect((await request('media-access', claim.token, attempt)).status).toBe(409);
   expect((await request('media-access', claim.token, { ...attempt, cursor: 1000 })).status).toBe(400);
   await new OrganizationBuildQueue().cancel(org, queued.key);
   expect((await request('media-access', claim.token, attempt)).status).toBe(409);

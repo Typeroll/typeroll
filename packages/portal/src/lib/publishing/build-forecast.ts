@@ -1,6 +1,6 @@
 import { getStore } from '../datastore';
 import { renderCachePath, type RenderCachePointer } from '../builds/state';
-import { buildStorage } from '../builds/storage';
+import { headRenderCache } from '../builds/storage';
 import { MAX_RENDER_CACHE_BYTES } from '../builds/contract.mjs';
 import { currentPublicationRendererDigest } from './source-tree';
 import type { PublicationImpact } from './impact';
@@ -17,7 +17,7 @@ const GLOBAL_KINDS = new Set(['partial', 'menu', 'template', 'block_type', 'cont
 const GLOBAL_CONFIGURATION = new Set(['site', 'settings', 'apps', 'runtime_dependencies', 'extensions', 'impact_origins']);
 
 /** A scoped read-only prediction. No rendered HTML is downloaded or trusted here. */
-async function readForecast(orgId: string, siteId: string, versionId: string, impact: PublicationImpact): Promise<BuildForecast> {
+async function readForecast(orgId: string, siteId: string, versionId: string, impact: PublicationImpact, signal: AbortSignal): Promise<BuildForecast> {
   const result = (mode: BuildForecast['mode'], cache: BuildForecast['cache'], reasons: string[], stored_bytes?: number): BuildForecast =>
     ({ mode, cache, reasons, reuse_verified: false, ...(stored_bytes !== undefined ? { stored_bytes } : {}) });
   try {
@@ -32,10 +32,8 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
       return result('full', 'not_checked', ['global_inputs_changed']);
     if (pointer.diagnostics?.inputs?.renderer && pointer.diagnostics.inputs.renderer !== await currentPublicationRendererDigest())
       return result('full', 'not_checked', ['renderer_changed']);
-    const head = await buildStorage(orgId, async storage => {
-      if (storage.account !== pointer.account) return null;
-      return storage.head(`builds/${orgId}/tasks/${pointer.key}/${pointer.lease}/render-cache.json`);
-    });
+    signal.throwIfAborted();
+    const head = await headRenderCache(orgId, pointer, signal);
     if (!head) return result('full', 'unavailable', ['cache_account_changed']);
     if (head.bytes === 0) return result('full', 'available', ['cache_empty'], 0);
     if (head.bytes > MAX_RENDER_CACHE_BYTES) return result('full', 'too_large', ['cache_too_large'], head.bytes);
@@ -52,10 +50,14 @@ async function readForecast(orgId: string, siteId: string, versionId: string, im
 /** Provider outages must not hold the source-impact screen indefinitely. */
 export async function forecastPublicationBuild(orgId: string, siteId: string, versionId: string, impact: PublicationImpact): Promise<BuildForecast> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const controller = new AbortController();
   try {
     return await Promise.race([
-      readForecast(orgId, siteId, versionId, impact),
-      new Promise<BuildForecast>(resolve => { timer = setTimeout(() => resolve({ mode: 'unknown', cache: 'unavailable', reasons: ['cache_check_timeout'], reuse_verified: false }), 4000); }),
+      readForecast(orgId, siteId, versionId, impact, controller.signal),
+      new Promise<BuildForecast>(resolve => { timer = setTimeout(() => {
+        resolve({ mode: 'unknown', cache: 'unavailable', reasons: ['cache_check_timeout'], reuse_verified: false });
+        controller.abort();
+      }, 4000); }),
     ]);
   } finally { if (timer !== undefined) clearTimeout(timer); }
 }

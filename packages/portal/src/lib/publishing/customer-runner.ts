@@ -79,7 +79,7 @@ interface GitPublication extends CustomerVerification {
   bulk_activated?: boolean;
   candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any; project_prepared?: boolean; website_preparation?: import('./domain-provider').DomainPreparation | null; media_preparation?: import('./domain-provider').DomainPreparation | null; public_media_prepared?: boolean; traffic_applied?: boolean;
   /** Set only after this publication's media hosts were provisioned and served its exact files. The older boolean alone is never proof. */
-  public_media_receipt?: { scope: string; verified_at: string; checked: number } | null;
+  public_media_receipt?: { scope: string; verified_at: string; checked: number; duration_ms?: number } | null;
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
   hosting_group_id?: string; hosting_group_revision?: string;
   owner: string; repo: string; project: string; account_id: string; branch: string;
@@ -223,7 +223,8 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       console.info(JSON.stringify({ event: 'publication_media_pending', site_id: args.siteId, job_id: args.jobId, host: result.pending.host, issue: result.pending.issue, http_status: result.pending.http_status ?? null }));
       return null;
     }
-    const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked } };
+    const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked,
+      ...(result.duration_ms !== undefined ? { duration_ms: result.duration_ms } : {}) } };
     await assertLease();
     await store.updateDoc(jobPath, { git_publication: next, ...(current?.media_delivery ? { media_delivery: null, verification_message: null } : {}) });
     return next;
@@ -790,7 +791,8 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
         if (result.direct && engine.static_verification) publication = { ...publication, ...await saveCustomerVerification(args.orgId, publication, result.direct, acquired.last_publication) };
         await store.updateDoc(jobPath, { git_publication: publication, phase: 'uploading static files to the Hosting Group',
           ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}),
-          ...(result.task.render_report ? { render_report: result.task.render_report } : {}) });
+          ...(result.task.render_report ? { render_report: result.task.render_report } : {}),
+          ...(result.task.build_report ? { build_report: result.task.build_report } : {}) });
         if (!deployment && !publication.public_media_receipt) {
           // Attach and verify every public media host before the deployment
           // replaces the live site: a published page must never reference a

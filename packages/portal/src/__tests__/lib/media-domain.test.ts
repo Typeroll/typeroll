@@ -51,6 +51,35 @@ beforeEach(() => {
   vi.mocked(safeFetch).mockClear();
 });
 
+it('streams all public checks with at most six requests in flight', async () => {
+  let active = 0, peak = 0;
+  const entries = Array.from({ length: 13 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  vi.mocked(safeFetch).mockReset();
+  vi.mocked(safeFetch).mockImplementation(async () => {
+    active++; peak = Math.max(peak, active);
+    await Promise.resolve(); await Promise.resolve(); active--;
+    const response = new Response(bytes);
+    vi.spyOn(response, 'arrayBuffer').mockRejectedValue(Error('Do not buffer the whole image'));
+    return response;
+  });
+  try {
+    expect(await verifyPublicMediaDelivery(manifest({ entries }))).toMatchObject({ ready: true, checked: 13, duration_ms: expect.any(Number) });
+    expect(peak).toBe(6); expect(active).toBe(0); expect(safeFetch).toHaveBeenCalledTimes(13);
+  } finally { vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 })); }
+});
+
+it('drains a failed group and reports the first mismatch without checking later groups', async () => {
+  const entries = Array.from({ length: 13 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  for (let index = 0; index < entries.length; index++) serve(entries[index].cdn_url, index === 2 || index === 4 ? 'wrong bytes' : bytes);
+  expect(await verifyPublicMediaDelivery(manifest({ entries }))).toMatchObject({ ready: false, checked: 2, pending: { issue: 'wrong_bytes', url: entries[2].cdn_url } });
+  expect(safeFetch).toHaveBeenCalledTimes(6);
+});
+
+it('refuses an interrupted public stream instead of accepting its partial digest', async () => {
+  state.responses.set(`https://${host}/photo.png`, () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(bytes)); controller.error(Error('interrupted')); } })));
+  expect(await verifyPublicMediaDelivery(manifest())).toMatchObject({ ready: false, checked: 0, pending: { issue: 'unreachable' } });
+});
+
 it('provisions a new site media host, its namespace rule, and proves the bytes', async () => {
   serve(`https://${host}/photo.png`, bytes);
   const result = await preparePublicMediaDelivery('org', manifest());

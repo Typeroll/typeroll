@@ -43,22 +43,39 @@ export async function fetchPublicAsset(
   maxBytes: number,
   fetchImpl: typeof fetch = fetch,
   headers: Record<string, string> = {},
+  options: { retryTransient?: boolean } = {},
 ): Promise<Uint8Array> {
   const url = parsePublicHttpsUrl(rawUrl, 'Asset URL');
   await assertPublicDestination(url);
+  const attempts = options.retryTransient ? 3 : 1;
+  for (let attempt = 1; ; attempt++) {
+    try { return await readPublicAsset(url, maxBytes, fetchImpl, headers); }
+    catch (error) {
+      const failure = error as { name?: string; transient?: boolean };
+      if (attempt >= attempts || !(error instanceof TypeError || failure.name === 'AbortError' || failure.name === 'TimeoutError' || failure.transient)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+    }
+  }
+}
+
+async function readPublicAsset(url: URL, maxBytes: number, fetchImpl: typeof fetch, headers: Record<string, string>): Promise<Uint8Array> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await fetchImpl(url, {
       redirect: 'manual',
       signal: controller.signal,
       headers: { 'User-Agent': 'Typeroll-Extension-Assets/1.0', ...headers },
     });
-    if (!response.ok) throw new Error(`Asset responded with HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(new Error(`Asset responded with HTTP ${response.status}`), { transient: [429, 500, 502, 503, 504].includes(response.status) });
+    }
     if (response.status >= 300 && response.status < 400) throw new Error('Asset redirects are not allowed');
     const declaredLength = Number(response.headers.get('content-length'));
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) throw new Error(`Asset exceeds ${maxBytes} bytes`);
-    const reader = response.body?.getReader();
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) { await response.body?.cancel(); throw new Error(`Asset exceeds ${maxBytes} bytes`); }
+    reader = response.body?.getReader();
     if (!reader) throw new Error('Asset returned no body');
     const chunks: Uint8Array[] = [];
     let length = 0;
@@ -75,5 +92,6 @@ export async function fetchPublicAsset(
     return bytes;
   } finally {
     clearTimeout(timeout);
+    await reader?.cancel().catch(() => {});
   }
 }
