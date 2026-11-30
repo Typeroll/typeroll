@@ -30,6 +30,14 @@ async function certificate(url: string): Promise<string> {
   return pem;
 }
 
+/**
+ * Oldest accepted notification. SNS keeps a message's Timestamp across its
+ * delivery retries, so the subscription's HTTP retry policy must finish within
+ * this window (documented); an older signed envelope is refused as a replay.
+ * Subscription confirmations are not limited.
+ */
+export const SNS_NOTIFICATION_MAX_AGE_MS = 60 * 60 * 1000;
+
 /** Exact topic allowlist and AWS certificate host are checked before network I/O. */
 export async function verifySesEnvelope(body: Record<string, unknown>, topics: string[], loadCertificate = certificate) {
   const topic = typeof body.TopicArn === 'string' ? body.TopicArn : '';
@@ -45,7 +53,8 @@ export async function verifySesEnvelope(body: Record<string, unknown>, topics: s
     : ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type'];
   if (keys.some(key => typeof body[key] !== 'string') || typeof body.Signature !== 'string' || !['1', '2'].includes(String(body.SignatureVersion))) throw new DeliveryError('Invalid mail signature', 403);
   const timestamp = Date.parse(String(body.Timestamp));
-  if (!Number.isFinite(timestamp) || timestamp > Date.now() + 300_000) throw new DeliveryError('Invalid mail timestamp', 403);
+  if (!Number.isFinite(timestamp) || timestamp > Date.now() + 300_000 ||
+      (body.Type === 'Notification' && timestamp < Date.now() - SNS_NOTIFICATION_MAX_AGE_MS)) throw new DeliveryError('Invalid mail timestamp', 403);
   const pem = await loadCertificate(cert.href);
   const x509 = new X509Certificate(pem);
   if (Date.now() < Date.parse(x509.validFrom) || Date.now() > Date.parse(x509.validTo)) throw new DeliveryError('Expired mail certificate', 403);

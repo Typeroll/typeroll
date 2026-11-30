@@ -25,14 +25,19 @@ import { buildEmailMessage, emailFieldsFromForm } from '../email/render-email';
 import { sendViaConnector } from '../email';
 import type { EmailMessage } from '../email/types';
 import { rateLimit } from '../rate-limit';
+import { reserveDailyTransactionalMail } from '../email/delivery';
 
 // Recipients a visitor chooses (`to: "{{email}}"` autoresponders) turn a
 // public form into a relay for the site's sender: anyone can make it mail
 // any address. Each visitor-chosen address gets a small per-site budget, and
-// one submission may name only a few of them.
+// one submission may name only a few of them. All such mail of a site also
+// counts against its daily transactional mail quota, under one sender key.
 const VISITOR_RECIPIENT_LIMIT = 3;
 const VISITOR_RECIPIENT_WINDOW_MS = 60 * 60 * 1000;
 const MAX_VISITOR_RECIPIENTS = 3;
+/** Emails to submitted addresses one site may send per UTC day. */
+export const VISITOR_RECIPIENT_DAILY_LIMIT = 100;
+const VISITOR_RECIPIENT_QUOTA_SENDER = 'core:forms:submitted-recipients';
 
 /**
  * Addresses in a built message that came from submitted values rather than
@@ -161,6 +166,11 @@ const CORE_ACTIONS: FormActionDef[] = [
       const visitorRecipients = visitorChosenRecipients(action.config as Partial<EmailActionConfig>, message);
       if (visitorRecipients.length && !await visitorRecipientsAllowed(ctx.orgId, ctx.siteId, visitorRecipients)) {
         console.warn(`[form action] email skipped — submitted recipient address over its limit for site ${ctx.siteId}`);
+        return;
+      }
+      if (visitorRecipients.length &&
+          !await reserveDailyTransactionalMail({ orgId: ctx.orgId, siteId: ctx.siteId }, VISITOR_RECIPIENT_QUOTA_SENDER, VISITOR_RECIPIENT_DAILY_LIMIT)) {
+        console.warn(`[form action] email skipped — daily limit for submitted recipient addresses reached for site ${ctx.siteId}`);
         return;
       }
       await sendViaConnector(connector, message);

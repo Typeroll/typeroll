@@ -70,3 +70,34 @@ describe('clientIp', () => {
     expect(clientIp(headers)).toBe('unknown');
   });
 });
+
+describe('rate-limit addresses', () => {
+  afterEach(() => { delete process.env.AUTH_TRUST_PROXY_HOPS; });
+
+  it('groups IPv6 by /64, leaves IPv4 alone and unwraps IPv4-mapped IPv6', async () => {
+    const { rateLimitAddress } = await import('../../lib/rate-limit');
+    expect(rateLimitAddress('203.0.113.5')).toBe('203.0.113.5');
+    expect(rateLimitAddress('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(rateLimitAddress('2001:0DB8:0001:0002::1')).toBe('2001:db8:1:2::/64');
+    expect(rateLimitAddress('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(rateLimitAddress('[2001:db8:1:2::9]')).toBe('2001:db8:1:2::/64');
+    expect(rateLimitAddress('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(rateLimitAddress('::ffff:203.0.113.5')).toBe('203.0.113.5');
+    expect(rateLimitAddress('::ffff:cb00:7105')).toBe('203.0.113.5');
+    expect(rateLimitAddress('64:ff9b::203.0.113.5')).toBe('64:ff9b:0:0::/64');
+    expect(rateLimitAddress('::1')).toBe('0:0:0:0::/64');
+    for (const value of ['unknown', '1:2:3', '1::2::3', '2001:db8::g', '1:2:3:4:5:6:7:8:9', '::ffff:300.1.1.1'])
+      expect(rateLimitAddress(value)).toBe(value);
+  });
+
+  it('gives every address of one /64 the same key and keeps the actual address available', async () => {
+    const { clientAddress, clientIp } = await import('../../lib/rate-limit');
+    process.env.AUTH_TRUST_PROXY_HOPS = '1';
+    const a = new Headers({ 'x-forwarded-for': '2001:db8:1:2::1' });
+    const b = new Headers({ 'x-forwarded-for': '2001:db8:1:2:ffff::2' });
+    const other = new Headers({ 'x-forwarded-for': '2001:db8:1:3::1' });
+    expect(clientIp(a)).toBe(clientIp(b));
+    expect(clientIp(a)).not.toBe(clientIp(other));
+    expect(clientAddress(a)).toBe('2001:db8:1:2::1');
+  });
+});

@@ -1323,9 +1323,10 @@ async function installSyntheticDerivation() {
   } });
   mocks.derive.mockImplementation(async (_url, request) => {
     const { derivationInputDigest } = await import('../../lib/publishing/build-derivation');
-    return { status: 200, data: { input_digest: derivationInputDigest(request.body),
-      sources: [{ id: 'example.records', records: [{ id: 'home', text: request.body.content.pages[0].title }] }],
-      receipts: [{ kind: 'records', id: 'all', count: request.body.content.pages.length }] } };
+    const body = JSON.parse(request.bodyJson);
+    return { status: 200, data: { input_digest: derivationInputDigest(body),
+      sources: [{ id: 'example.records', records: [{ id: 'home', text: body.content.pages[0].title }] }],
+      receipts: [{ kind: 'records', id: 'all', count: body.content.pages.length }] } };
   });
 }
 it.each(['cloudflare', 'github'] as const)('freezes derived output once before dispatch to %s and preserves live output on provider failure', async provider => {

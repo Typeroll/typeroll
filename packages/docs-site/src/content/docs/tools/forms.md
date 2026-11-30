@@ -174,6 +174,11 @@ id (`Idempotency-Key`), so deduplicate on it. On a self-hosted installation the
 retries run on the same scheduler as scheduled publishing, so their timing
 follows its interval.
 
+`to`, `cc`, `bcc` and `reply_to` take one address or a comma-separated list.
+After placeholders are filled in, values that are not email addresses are
+dropped. An action left without a valid `to` is skipped; an invalid
+`reply_to` falls back to the site's default Reply-To.
+
 `include_all` appends every submitted value to the email, one row per field
 in the order the fields appear in the form. Each row uses the field's label
 (the field name when it has none) and choice fields show the label of the

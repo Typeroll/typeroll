@@ -205,14 +205,15 @@ export function buildEmailMessage(
 
   const cc = action.cc ? resolveRecipients(action.cc, data) ?? undefined : undefined;
   const bcc = action.bcc ? resolveRecipients(action.bcc, data) ?? undefined : undefined;
-  const replyTo = action.reply_to ? renderTemplate(action.reply_to, data, false).trim() : undefined;
+  // Validated like recipients: a submitted value that is not an address is dropped.
+  const replyTo = action.reply_to ? resolveRecipients(action.reply_to, data) ?? undefined : undefined;
 
   const message: EmailMessage = {
     from: connector.from,
     to,
     cc,
     bcc,
-    replyTo: replyTo || undefined,
+    replyTo,
     subject,
     ...(format === 'html' ? { html: body } : { text: body }),
   };

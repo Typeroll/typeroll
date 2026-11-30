@@ -117,6 +117,12 @@ describe('MIME composition', () => {
     expect(message).toContain('Auto-Submitted: auto-generated\r\nX-Auto-Response-Suppress: All\r\nX-Typeroll-Forwarded: 1\r\n');
   });
 
+  it('writes each Reply-To address of a list', () => {
+    const message = composeMessage({ from: 'site@example.com', to: 'a@example.net', replyTo: 'r@example.com, Help <h@example.com>', subject: 's', text: 't' },
+      { messageId: '<id@example.com>', boundary });
+    expect(message).toContain('Reply-To: r@example.com, Help <h@example.com>\r\n');
+  });
+
   it('cannot inject headers through addresses or the subject', () => {
     const message = composeMessage({ from: 'site@example.com', to: 'a@example.net', replyTo: 'x@example.com\r\nBcc: evil@example.org',
       subject: 'Hi\r\nBcc: evil@example.org', text: 't' }, { messageId: '<id@example.com>', boundary });

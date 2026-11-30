@@ -161,7 +161,9 @@ disabled. This endpoint validates the SNS signature against an exact allowed top
 and regional AWS certificate URL; it confirms a valid subscription automatically.
 It is separate from the outbound SES delivery-events webhook.
 
-Set bounded HTTP retry policies and alarm on notification failures. Receipt and
+Set bounded HTTP retry policies that finish within one hour and alarm on
+notification failures. SNS keeps a notification's `Timestamp` on retries, and
+Typeroll refuses a notification whose `Timestamp` is more than one hour old. Receipt and
 quota records carry an expiry (`expires_at`); public receipt access stops at
 expiry.
 SNS signature verification needs no AWS secret. S3 reads/deletes use a separate

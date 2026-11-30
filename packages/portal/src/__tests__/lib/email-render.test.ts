@@ -212,3 +212,13 @@ describe('email render: labelled include_all listing', () => {
     expect(renderAllValues({ email: 'a@b.se' }, 'text', repeated)).toBe('E-post: a@b.se');
   });
 });
+
+describe('email render: reply-to', () => {
+  const base: EmailActionConfig = { to: 'owner@site.com', subject: 's', body: 'b' };
+  it('validates a templated reply-to like recipients and drops invalid values', () => {
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'visitor@example.com' }, connector).message!.replyTo).toBe('visitor@example.com');
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'not an address' }, connector).message!.replyTo).toBeUndefined();
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'x@example.com\r\nBcc: evil@example.org' }, connector).message!.replyTo).toBeUndefined();
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}, help@site.com' }, { email: 'bad' }, connector).message!.replyTo).toBe('help@site.com');
+  });
+});

@@ -1,13 +1,17 @@
 import { safeFetch } from '../net/safe-fetch';
 import { parsePublicHttpsUrl, assertPublicDestination } from './public-http';
 
-export interface AdminRequest { page_id: string; path: string; method: 'GET' | 'POST'; query?: Record<string, string>; body?: unknown }
+export interface AdminRequest {
+  page_id: string; path: string; method: 'GET' | 'POST'; query?: Record<string, string>; body?: unknown;
+  /** JSON already serialized, sent verbatim instead of `body`, so a proof can hash the exact bytes. */
+  bodyJson?: string;
+}
 /** Only a relative operation below the approved release's API base is allowed. */
 export function adminDestination(base: string, input: AdminRequest): URL {
   if (!input || !['GET', 'POST'].includes(input.method) || typeof input.page_id !== 'string' ||
       typeof input.path !== 'string' || !/^\/[a-zA-Z0-9_/-]+$/.test(input.path) || input.path.includes('//'))
     throw new Error('Supply a page, GET or POST, and an unencoded relative app path');
-  if (input.method === 'GET' && input.body !== undefined) throw new Error('GET cannot contain a body');
+  if (input.method === 'GET' && (input.body !== undefined || input.bodyJson !== undefined)) throw new Error('GET cannot contain a body');
   const url = parsePublicHttpsUrl(base, 'Approved app API');
   if (url.search) throw new Error('Approved app API cannot contain query parameters');
   url.pathname = `${url.pathname.replace(/\/$/, '')}${input.path}`;
@@ -25,7 +29,7 @@ export function adminDestination(base: string, input: AdminRequest): URL {
 export async function requestApprovedAdmin(url: URL, input: AdminRequest, token: string, issuer: string,
   limits = { requestBytes: 262144, responseBytes: 262144 }) {
   await assertPublicDestination(url);
-  const body = input.body === undefined ? undefined : JSON.stringify(input.body);
+  const body = input.bodyJson ?? (input.body === undefined ? undefined : JSON.stringify(input.body));
   if (body && Buffer.byteLength(body) > limits.requestBytes) throw new Error(`App request exceeds ${limits.requestBytes / 1024} KiB`);
   // The connection is pinned to the validated address; the streamed limit below keeps its own message.
   const response = await safeFetch(url, { method: input.method, body, redirect: 'manual', signal: AbortSignal.timeout(15_000),

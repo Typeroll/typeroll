@@ -190,3 +190,36 @@ it('separates submitted recipient addresses from configured ones', async () => {
   expect(visitorChosenRecipients({ to: 'owner@site.com', bcc: '{{{email}}}' }, { to: 'owner@site.com', bcc: 'a@x.com' })).toEqual(['a@x.com']);
   expect(visitorChosenRecipients({ to: 'owner@site.com' }, { to: 'owner@site.com' })).toEqual([]);
 });
+it('counts mail to submitted addresses against the site daily quota and skips it at the limit', async () => {
+  const { createHash } = await import('node:crypto');
+  const { VISITOR_RECIPIENT_DAILY_LIMIT } = await import('../../lib/forms/actions');
+  await setup(); await seedFormWithEmailAction(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  const quotaPath = `${paths.site(ORG, SITE)}/mail_quotas/${new Date().toISOString().slice(0, 10)}`;
+  const sender = createHash('sha256').update('core:forms:submitted-recipients').digest('hex');
+
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'first@example.com' }))).status).toBe(200);
+  // Only the autoresponder counts; the configured owner address does not.
+  expect(await getStore().getDoc(quotaPath)).toMatchObject({ total: 1, installations: { [sender]: 1 } });
+
+  await getStore().setDoc(quotaPath, { total: 1, installations: { [sender]: VISITOR_RECIPIENT_DAILY_LIMIT } });
+  sendMock.mockClear();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'second@example.com' }))).status).toBe(200);
+  expect(sendMock.mock.calls.map((c) => (c[1] as { to: string }).to)).toEqual(['admin@site.com']);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('daily limit'));
+  warn.mockRestore();
+  expect(await getStore().listDocs(paths.submissions(ORG, SITE))).toHaveLength(2);
+});
+it('stops mail to submitted addresses when the site reached its daily transactional quota', async () => {
+  const { DAILY_TRANSACTIONAL_SITE_LIMIT } = await import('../../lib/email/delivery');
+  await setup(); await seedFormWithEmailAction(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  await getStore().setDoc(`${paths.site(ORG, SITE)}/mail_quotas/${new Date().toISOString().slice(0, 10)}`, { total: DAILY_TRANSACTIONAL_SITE_LIMIT, installations: {} });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'third@example.com' }))).status).toBe(200);
+  expect(sendMock.mock.calls.map((c) => (c[1] as { to: string }).to)).toEqual(['admin@site.com']);
+  vi.mocked(console.warn).mockRestore();
+});

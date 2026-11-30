@@ -60,3 +60,12 @@ it('marks forwarded mail to prevent automatic replies without copying original h
     ] } },
   });
 });
+
+it('sends each address of a comma-separated To, Cc, Bcc and Reply-To as its own entry', async () => {
+  const { requests } = ses(() => Response.json({ MessageId: 'list' }));
+  await sesProvider.send(config, { from: config.from, to: 'a@example.com, b@example.com', cc: 'c@example.com', bcc: 'd@example.com,e@example.com',
+    replyTo: 'r@example.com, s@example.com', subject: 's', text: 't' });
+  expect(requests[0]!.body.Destination).toEqual({ ToAddresses: ['a@example.com', 'b@example.com'], CcAddresses: ['c@example.com'],
+    BccAddresses: ['d@example.com', 'e@example.com'] });
+  expect(requests[0]!.body.ReplyToAddresses).toEqual(['r@example.com', 's@example.com']);
+});

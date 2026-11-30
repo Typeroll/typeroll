@@ -32,6 +32,19 @@ it('uses the frozen release and config with bounded signed transport, not mutabl
   expect(JSON.stringify(transport.request.mock.calls)).not.toContain('PRIVATE-SENTINEL');
   await expect(provider.request({ ...input, content_digest: 'stale' })).rejects.toThrow('inconsistent');
 });
+it('binds the proof to the exact request bytes it sends', async () => {
+  const { createHash } = await import('node:crypto');
+  const [provider] = await providers();
+  const content = { version_id: 'main', pages: [{ id: 'å', fields: {} }], content_types: [] };
+  const input = { org_id: 'org', site_id: 'site', version_id: 'main', provider_version: '1.0.0', content, content_digest: stableDigest(content),
+    config: provider.config, config_digest: stableDigest(provider.config) };
+  await provider.request(input);
+  const sent = transport.request.mock.calls[0][1];
+  expect(sent).toMatchObject({ method: 'POST', page_id: 'build', path: '/derive', bodyJson: JSON.stringify(input) });
+  expect(sent.body).toBeUndefined();
+  expect(transport.sign).toHaveBeenCalledWith(expect.objectContaining({
+    purpose: 'build_derivation', bodySha256: createHash('sha256').update(Buffer.from(sent.bodyJson, 'utf8')).digest('hex') }));
+});
 it('refuses revoked, disabled, unknown and scope-reduced installations before calling a provider', async () => {
   await getStore().updateDoc(installationPath, { status: 'disabled' });
   await expect(providers()).rejects.toThrow('Installation changed');

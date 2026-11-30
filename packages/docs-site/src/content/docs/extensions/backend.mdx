@@ -77,9 +77,13 @@ Content-Type: application/json
 ```
 
 Validate the returned ES256 JWT against the issuer's discovery document and
-JWKS. Check at least `iss`, `aud`, `developer_org_id`, `sub`, `org_id`,
-`site_id`, `installation_id`, `permission`, `scopes`, `jti`, `iat`, and
-`exp`. The client
+JWKS. Check at least `iss`, `aud`, `developer_org_id`, `token_use`, `sub`,
+`org_id`, `site_id`, `installation_id`, `permission`, `scopes`, `jti`, `iat`,
+and `exp`. An admin launch token has `token_use: "delegated_user"`; refuse
+any other value, so that another proof signed by the same issuer is never
+accepted as a person's identity. Launch tokens live five minutes, so a
+provider can require the claim as soon as its issuer runs a release that sets
+it. The client
 secret and access token must never reach frontend code or logs.
 
 ## Direct frontend requests
@@ -679,7 +683,9 @@ to `/api/webhooks/email/ses`, and explicitly allow its exact topic ARN through
 certificate URL; configured subscriptions are confirmed automatically. It is
 unavailable when no topics are configured. Keep topic publishing restricted to
 the intended SES account/configuration. Provider acceptance alone does not prove
-this event wiring works.
+this event wiring works. A notification whose SNS `Timestamp` is more than one
+hour old is refused, and SNS keeps that timestamp on retries, so keep the
+subscription's HTTP retry policy within one hour.
 
 Permanent bounces and complaints suppress that destination for all apps on the
 site. This suppression protects delivery; it does not replace campaign opt-outs.
@@ -721,7 +727,8 @@ version's projected public `pages` and `content_types`; drafts, working copies,
 pending proposals, private fields and provenance are excluded. Configuration is
 only this installation's frozen public configuration. Authenticate the short-lived
 installation assertion with purpose `build_derivation` and verify the audience,
-developer Organization, installation, site and version. Recheck authorization, but do not reread live Pages or live
+developer Organization, installation, site and version, and that `body_sha256`
+is the SHA-256 (hex) of the exact request body bytes. Recheck authorization, but do not reread live Pages or live
 configuration to calculate output. An approval made during a build belongs to the
 next publication.
 
@@ -949,8 +956,11 @@ that identity with different input must fail instead of applying another effect.
 Required app effects run before optional email/webhook notifications. Core saves
 a frozen completion snapshot and supports explicit retry of the same answers.
 A failed effect is not a successful registration. A known retryable failure may
-be resumed; an operation with an unknown running outcome is not reclaimed on a
-timer. Submission reads expose action_status but never the frozen configuration.
+be resumed. A retry takes over an operation still marked running after five
+minutes and calls the app again with the same submission_id and operation, so
+the app's idempotency rule must make that call safe. Optional notifications
+that may have been sent are never repeated. Submission reads expose
+action_status but never the frozen configuration.
 
 An option source is configured as
 `{field, type, config, notice_field?}` in `Form.option_sources`. Its field must be
@@ -960,7 +970,9 @@ values), optionally `notice: {version,text}`. Core displays that notice and subm
 its version. Return current choices; the provider must still enforce capacity,
 availability and other business rules when it receives the completed action.
 No customer-site rebuild is required for changed choices. Failure to load choices
-blocks submission rather than using stale static labels.
+blocks submission rather than using stale static labels. Core limits choice
+requests per visitor address (IPv6 per /64) and per form, so the app receives
+a bounded number of `form_options` calls.
 
 An action may return a small `public_result` object containing only safe public
 identifiers and outcomes. Never return recipient identity, private answers or

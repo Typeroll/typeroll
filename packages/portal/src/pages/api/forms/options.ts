@@ -16,6 +16,12 @@ const headers = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
 };
+// Each refresh calls the app that owns the choices. The per-address limit
+// stops one visitor; the per-form limit bounds what many addresses can make
+// one form send to its app.
+const RATE_LIMIT_PER_IP = 60;
+const RATE_LIMIT_PER_FORM = 300;
+const RATE_LIMIT_WINDOW_MS = 60_000;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers });
 export const OPTIONS: APIRoute = () =>
@@ -28,8 +34,8 @@ export const POST: APIRoute = async (ctx) => {
   if (
     !(await rateLimit(
       `form-options:${clientIp(ctx.request.headers, socket)}`,
-      60,
-      60_000,
+      RATE_LIMIT_PER_IP,
+      RATE_LIMIT_WINDOW_MS,
     )).allowed
   )
     return json({ error: "Please wait before refreshing choices" }, 429);
@@ -44,6 +50,15 @@ export const POST: APIRoute = async (ctx) => {
   const parts =
     typeof body?.token === "string" ? verifyFormToken(body.token) : null;
   if (!parts) return json({ error: "Invalid form token" }, 403);
+  if (
+    !(await rateLimit(
+      `form-options-form:${parts.orgId}:${parts.siteId}:${parts.formId}`,
+      RATE_LIMIT_PER_FORM,
+      RATE_LIMIT_WINDOW_MS,
+      { scope: paths.org(parts.orgId) },
+    )).allowed
+  )
+    return json({ error: "Please wait before refreshing choices" }, 429);
   try {
     await assertOrganizationAccess(parts.orgId, "forms");
     const form = await getStore().getDoc<Form>(
