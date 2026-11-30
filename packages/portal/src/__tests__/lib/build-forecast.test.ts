@@ -3,7 +3,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { renderCachePath } from '../../lib/builds/state';
 import { compareImpact } from '../../lib/publishing/impact';
-import { forecastPublicationBuild } from '../../lib/publishing/build-forecast';
+import { completePublicationBuildForecast, forecastPublicationBuild, preparePublicationBuildForecast } from '../../lib/publishing/build-forecast';
 const mocks = vi.hoisted(() => ({ storage: vi.fn(), renderer: vi.fn() }));
 vi.mock('../../lib/builds/storage', () => ({ matchesRenderCacheStorage: async (org: string, pointer: any, signal: AbortSignal) => pointer.account === 'owner-account' ? mocks.storage(org, pointer, signal) : false }));
 vi.mock('../../lib/publishing/source-tree', () => ({ currentPublicationRendererDigest: mocks.renderer }));
@@ -96,4 +96,42 @@ it.each([
   const value = pointer();
   await getStore().setDoc(renderCachePath(scope), { ...value, diagnostics: { ...value.diagnostics, ...patch } });
   expect(await read()).toMatchObject({ mode: 'unknown', cache: 'not_checked', reasons: ['cache_metadata_unavailable'], reuse_verified: false });
+});
+
+it('finishes optional metadata reads before expensive source comparison and classifies without more I/O', async () => {
+  await getStore().setDoc(renderCachePath(scope), pointer());
+  vi.useFakeTimers();
+  try {
+    const prepared = await preparePublicationBuildForecast('org', 'site', 'main');
+    expect(prepared.mode).toBe('automatic');
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(completePublicationBuildForecast(prepared, impact())).toEqual(prepared);
+    const truncated = impact(); truncated.total = 100;
+    expect(completePublicationBuildForecast(prepared, truncated)).toMatchObject({ mode: 'unknown', reasons: ['source_changes_not_fully_compared'] });
+    expect(mocks.storage).toHaveBeenCalledTimes(1);
+    expect(mocks.renderer).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('retains a known global invalidation when optional metadata is unavailable', () => {
+  const changed = impact(); changed.changes.push({ kind: 'template', id: 'shared', title: 'Shared', action: 'changed', fields: ['blocks'], date_updated: '', will_deploy: true });
+  expect(completePublicationBuildForecast({ mode: 'unknown', cache: 'unavailable', reasons: ['cache_check_timeout'], reuse_verified: false }, changed))
+    .toEqual({ mode: 'full', cache: 'not_checked', reasons: ['global_inputs_changed'], reuse_verified: false });
+});
+
+it('does not start later metadata reads after the cache-pointer budget expires', async () => {
+  vi.useFakeTimers();
+  let respond!: (value: any) => void;
+  const get = vi.spyOn(getStore(), 'getDoc').mockImplementation(() => new Promise(resolve => { respond = resolve as never; }));
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const pending = preparePublicationBuildForecast('org', 'site', 'main');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await pending).toMatchObject({ mode: 'unknown', reasons: ['cache_check_timeout'] });
+    respond(pointer());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.renderer).not.toHaveBeenCalled();
+    expect(mocks.storage).not.toHaveBeenCalled();
+  } finally { get.mockRestore(); warning.mockRestore(); vi.useRealTimers(); }
 });

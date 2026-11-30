@@ -9,7 +9,7 @@ import { readSnapshot } from './publication-snapshot';
 import { captureImpact, compareImpact, legacyBaseline, withImpactOrigins, type BaselineUnavailableReason, type ImpactSnapshot } from './impact';
 import { digest } from './providers.mjs';
 import { attributeConfigurationChanges } from './impact-attribution';
-import { forecastPublicationBuild } from './build-forecast';
+import { completePublicationBuildForecast, forecastPublicationBuild, preparePublicationBuildForecast } from './build-forecast';
 import { publicationRendererDigest } from './source-tree';
 
 /** The addresses a publication's fingerprint records. */
@@ -68,9 +68,11 @@ export async function previewPublicationImpact(orgId: string, siteId: string, ve
     const impact = compareImpact(null, { protocol: 2, org_id: orgId, site_id: siteId, version_id: versionId, core_commit: '', entries: [] }, true, baseline.reason);
     return { ...impact, build_forecast: await forecastPublicationBuild(orgId, siteId, versionId, impact) };
   }
-  const [site, savedDomains, organization, group, resolved, runtime, media] = await Promise.all([
+  const forecast = preparePublicationBuildForecast(orgId, siteId, versionId);
+  const [site, savedDomains, organization, group, resolved, runtime, media, preparedForecast] = await Promise.all([
     store.getDoc<Site>(paths.site(orgId, siteId)), getSiteDomains(orgId, siteId), getOrganizationDomains(orgId), siteHostingGroup(orgId, siteId),
     resolvePublicationVersion(orgId, siteId, versionId), publicationRuntime(orgId, siteId, versionId), store.listDocs<any>(paths.media(orgId, siteId)),
+    forecast,
   ]);
   const domains = activePublicationDomains(savedDomains, site?.publishing_migration?.website_host);
   const prefix = digest(`${orgId}\0${siteId}`).slice(0, 16);
@@ -87,5 +89,5 @@ export async function previewPublicationImpact(orgId: string, siteId: string, ve
   await attributeConfigurationChanges(orgId, siteId, baseline.publication?.published_at, impact).catch(error => {
     console.warn(JSON.stringify({ event: 'publication_impact_attribution_failed', org_id: orgId, site_id: siteId, error: error instanceof Error ? error.name : 'unknown' }));
   });
-  return { ...impact, build_forecast: await forecastPublicationBuild(orgId, siteId, versionId, impact), baseline_publication_id: baseline.publication_id, compared_at: new Date().toISOString() };
+  return { ...impact, build_forecast: completePublicationBuildForecast(preparedForecast, impact), baseline_publication_id: baseline.publication_id, compared_at: new Date().toISOString() };
 }

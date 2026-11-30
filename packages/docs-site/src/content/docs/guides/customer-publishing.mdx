@@ -1032,6 +1032,14 @@ dependencies, falling back to a full render if the object is missing or unusable
 unavailable metadata reads. `reuse_verified` stays false before the build.
 Forecasts do not promise a route count, elapsed time or monetary savings.
 
+From Core 0.3.66, the bounded metadata check runs alongside source loading and
+finishes before large Page bodies are projected and compared. The comparison
+finds referenced media together, using the same URL boundaries as publication,
+instead of searching every Page again for each library address and alias. Known
+shared-input changes still report a full build even if optional cache metadata
+is unavailable. A timeout stops later metadata reads; it never disables the
+real build's independent cache checks.
+
 Core 0.3.62–0.3.64 checked the exact cache object's metadata
 through the Organization's active storage connection, without refreshing
 Cloudflare OAuth or running the build's bucket-configuration checks. The four-second
