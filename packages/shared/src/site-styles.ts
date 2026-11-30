@@ -563,8 +563,9 @@ export function styleRules(style: SiteStyle, selectors: readonly string[], break
   if (base.length) rules.push(`${selector}{${base.join(';')}}`);
   if (style.base.gap) rules.push(gridGap(style.base));
   for (const bp of STYLE_BREAKPOINTS) {
-    const decls = style.at?.[bp] ? declarations(style.at[bp]!) : [];
-    if (decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}${gridGap(style.at[bp]!)}}`);
+    const props = style.at?.[bp];
+    const decls = props ? declarations(props) : [];
+    if (props && decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}${gridGap(props)}}`);
   }
   if (style.hover) {
     const hover = declarations(style.hover);
