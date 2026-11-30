@@ -1,9 +1,37 @@
 import { gotoReady } from './helpers/ready';
 import { DEFAULT_MAIN, PORTAL_ORIGIN, e2eStore } from './helpers/store';
 import { test, expect } from '@playwright/test';
-import { buildCoreBlockRegistry, collectBlockAssets, renderBlocks, siteThemeCss, siteStylesCss, defaultSiteSettings, resolveBreakpointWidths, type Block } from '@typeroll/shared';
+import { buildCoreBlockRegistry, collectBlockAssets, renderBlocks, siteThemeCss, siteStylesCss, defaultSiteSettings, resolveBreakpointWidths, type Block, type SiteStyle } from '@typeroll/shared';
 import { sanitizeBody } from '../../../site-template/src/lib/sanitize';
 const registry = buildCoreBlockRegistry();
+test('named Grid Style gaps preserve columns, responsive spacing and centered rows', async ({ page }) => {
+  const styles: SiteStyle[] = [{ id: 'cards', name: 'Cards', targets: ['container'], base: { gap: '24px 32px' }, at: { tablet: { gap: '40px 48px' } } }];
+  const cards = (id: string, centered: boolean, styled = true): Block => ({
+    id, type: 'core/grid', data: { cols: { mobile: 1, tablet: 3 }, gap: 'none', last_row: centered ? 'center' : 'start', ...(styled ? { style_id: 'cards' } : {}) },
+    children: Array.from({ length: 5 }, (_, i) => ({ id: `${id}-${i}`, type: 'core/prose', data: { html: `<p>Card ${i + 1}</p>` } })),
+  });
+  const override = cards('override', false);
+  override.data.gap_px = 0;
+  const blocks = [cards('start', false), cards('center', true), cards('unstyled', false, false), override];
+  const widths = resolveBreakpointWidths({ tablet: 768 });
+  const options = { registry, renderVersion: 18, context: { site: { responsive_breakpoints: widths } } };
+  const assets = collectBlockAssets(blocks, registry, options);
+  const markup = sanitizeBody(renderBlocks(blocks, options));
+  const theme = siteStylesCss(styles, { colors: defaultSiteSettings.colors, breakpoints: widths, renderVersion: 18 });
+  for (const width of [375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.setContent(`<style>${siteThemeCss({ ...defaultSiteSettings, render_version: 18 })}${assets.css}${theme} body{margin:0} main{width:min(100%,1180px);margin:auto}</style><main>${markup}</main>`);
+    await page.mouse.move(0, 999);
+    for (const id of ['start', 'center']) {
+      const grid = page.locator(`[data-bid="${id}"]`);
+      await expect(grid).toHaveCSS('column-gap', width < 768 ? '32px' : '48px');
+      const positions = await grid.locator(':scope > *').evaluateAll(elements => elements.map(el => ({ x: el.getBoundingClientRect().x, y: el.getBoundingClientRect().y })));
+      expect(positions.filter(p => Math.abs(p.y - positions[0].y) < 1)).toHaveLength(width < 768 ? 1 : 3);
+    }
+    await expect(page.locator('[data-bid="unstyled"]')).toHaveCSS('gap', '0px');
+    await expect(page.locator('[data-bid="override"]')).toHaveCSS('gap', '0px');
+  }
+});
 const blocks: Block[] = [
   { id:'header',type:'core/section',data:{background:'primary',text_color:'on_primary',padding_y:'compact'},children:[{id:'nav',type:'core/navigation_links',data:{color:'on_primary',links:[{label:'Home',href:'#home'},{label:'About',href:'#about'}]}}]},
   { id:'card',type:'core/post_card',data:{title:'A reusable card',excerpt:'The site palette controls this card.',background:'surface',hover_background:'surface_hover',href:'#about',appearance:'card',whole_card_link:true,body_padding_x_px:'lg',body_padding_y_px:'lg'}},

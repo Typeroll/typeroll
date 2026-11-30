@@ -553,11 +553,18 @@ function scopedCss(css: string, selector: string): string {
 export function styleRules(style: SiteStyle, selectors: readonly string[], breakpoints: BreakpointWidths): string[] {
   const rules: string[] = [];
   const selector = selectors.join(',');
+  // Native grids size both auto-fill tracks and centered flex cells from
+  // --container-gap. Keep that calculation in step with the visible Style
+  // gap, including its column value when row and column spacing differ.
+  const gridGap = (props: StyleProps) => props.gap
+    ? `${selectors.map(one => `[data-block="grid"]${one}`).join(',')}{--container-gap:${spacingCss(props.gap.trim().split(/\s+/).at(-1)!)};gap:var(--gap_px,${spacingCss(props.gap)})}`
+    : '';
   const base = declarations(style.base);
   if (base.length) rules.push(`${selector}{${base.join(';')}}`);
+  if (style.base.gap) rules.push(gridGap(style.base));
   for (const bp of STYLE_BREAKPOINTS) {
     const decls = style.at?.[bp] ? declarations(style.at[bp]!) : [];
-    if (decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}}`);
+    if (decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}${gridGap(style.at[bp]!)}}`);
   }
   if (style.hover) {
     const hover = declarations(style.hover);
