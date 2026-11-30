@@ -97,7 +97,7 @@ test('MCP publication verifies npm before creating the release tag', () => {
   assert.match(workflow, /PUBLISHED_SHA.*!=.*SOURCE_SHA/);
 });
 
-test('the release train publishes Core, MCP and docs in parallel before the manifest', () => {
+test('the release manifest waits for Core, MCP, docs and verified plugin assets', () => {
   const core = workflow.indexOf('\n  core:');
   const mcp = workflow.indexOf('\n  mcp:');
   const docs = workflow.indexOf('\n  docs:');
@@ -105,7 +105,12 @@ test('the release train publishes Core, MCP and docs in parallel before the mani
   assert.ok(core > 0 && mcp > core && docs > mcp && manifest > docs);
   assert.match(workflow, /mcp:[\s\S]*needs: plan/);
   assert.match(workflow, /docs:[\s\S]*needs: plan/);
-  assert.match(workflow, /manifest:[\s\S]*needs: \[plan, core, mcp, docs\]/);
+  assert.match(jobSource(workflow, 'manifest'), /needs: \[plan, core, mcp, docs, plugins\]/);
+  const plugins = jobSource(workflow, 'plugins');
+  assert.match(plugins, /needs: \[plan, core, mcp\]/);
+  assert.match(plugins, /ref: \$\{\{ needs\.plan\.outputs\.source_sha \}\}/);
+  assert.match(plugins, /Publish and verify immutable plugin assets\n        if: github\.event_name != 'workflow_dispatch' \|\| inputs\.dry_run != true/);
+  assert.match(plugins, /node scripts\/publish-plugin-assets\.mjs temp\/agent-plugins/);
   assert.match(workflow, /RELEASE_TYPEROLL_OSS/);
 });
 

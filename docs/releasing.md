@@ -67,7 +67,11 @@ steps:
    Publishing, verify npm, then create `mcp-vX.Y.Z`;
 4. in the same parallel phase, deploy the already built documentation from the
    exact source commit;
-5. after all three outputs succeed, upload `oss-upstream.lock.json`, containing
+5. after Core and MCP succeed, build the deterministic, versioned agent plugin
+   ZIPs and receipt, add missing assets to the Core release, and verify the
+   downloaded bytes; existing assets must match and are never replaced;
+6. after Core, MCP, docs and verified plugin assets succeed, upload
+   `oss-upstream.lock.json`, containing
    the exact Core source commit,
    digest, Core/MCP versions, schema range, template capabilities, and Extension
    protocol/runtime versions.
@@ -106,7 +110,7 @@ other labels or any registry error builds exactly as before. When a record
 exists, an existing `core-vX.Y.Z` image must point at the recorded digest.
 
 `publish-mcp.yml` has no default token permissions; each job requests only what
-its steps use (`contents: write` only for the Core and MCP tag pushes,
+its steps use (`contents: write` for the Core and MCP tag pushes and plugin assets,
 `packages: write` only for Core, `id-token: write` only for npm Trusted
 Publishing). External actions are pinned to full commit SHAs with the release
 tag in a comment; update the SHA and the comment together. The documentation
