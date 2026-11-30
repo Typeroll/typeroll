@@ -15,7 +15,7 @@ import { getStore } from '../../../../../lib/datastore';
 import { siteMediaPrefix } from '../../../../../lib/media-keys';
 import { paths } from '@typeroll/shared';
 import { usesPrivateMedia } from '../../../../../lib/publishing/media-policy';
-import { createMediaUpload, UPLOADABLE_MEDIA_TYPE } from '../../../../../lib/publishing/media-storage';
+import { createMediaUpload, directUploadSignedHeaders, UPLOADABLE_MEDIA_TYPE } from '../../../../../lib/publishing/media-storage';
 import { connectionFailure } from '../../../../../lib/publishing/http';
 import { withMediaExtension } from '../../../../../lib/media/file-types';
 import { platformSvgStaging, requiresSvgSanitization, SVG_MEDIA_TYPE } from '../../../../../lib/media/svg-media';
@@ -68,6 +68,11 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
       503
     );
   }
+  // Every key in the platform bucket is public: the grant binds the declared
+  // type and exact byte length, so the PUT cannot store other content.
+  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_SIZE) {
+    return json({ error: `size is required: the file's exact byte length (1 to ${MAX_SIZE}). The upload must send exactly this Content-Length.`, code: 'media_size_required' }, 400);
+  }
 
   // Namespace by the site's anonymous random media_id (see lib/media-keys.ts):
   // unique per site, keeps org/site names out of the public URL, and survives
@@ -94,8 +99,8 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
 
   const uploadUrl = await getSignedUrl(
     r2,
-    new PutObjectCommand({ Bucket: staging?.bucket ?? bucket, Key: staging?.key ?? key, ContentType: contentType }),
-    { expiresIn: await organizationUploadTtl(owner_org_id) }
+    new PutObjectCommand({ Bucket: staging?.bucket ?? bucket, Key: staging?.key ?? key, ContentType: contentType, ContentLength: size }),
+    { expiresIn: await organizationUploadTtl(owner_org_id), signableHeaders: directUploadSignedHeaders() }
   );
 
   const cdnUrl = `${publicBase.replace(/\/$/, '')}/${key}`;

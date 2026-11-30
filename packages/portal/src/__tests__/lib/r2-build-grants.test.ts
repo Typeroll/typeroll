@@ -62,3 +62,29 @@ it('grants the exact share copy and receipt of a share image on a separate media
     expect(Object.keys(grant.objects).some(key => key.includes('.share-'))).toBe(false);
   } finally { client.destroy(); }
 });
+
+it('grants each entry with its own manifest and refuses manifests from another storage target', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const storage = { account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public' };
+  const logo = (name: string) => ({ source_key: `private/media/site/originals/${name}.svg`, public_key: `media/site/${name}.svg`, public_path: `/${name}.svg`,
+    cdn_url: `https://media.example.com/${name}.svg`, sha256: (name === 'old' ? 'a' : 'c').repeat(64), mime_type: 'image/svg+xml', share_source: true });
+  const retained = { ...storage, delivery: 'static', website_host: 'www.example.com', entries: [logo('old')] };
+  const current = { ...storage, delivery: 'r2', media_host: 'media.example.com', website_host: 'www.example.com', share_background: '#fbfaf6', entries: [logo('new')] };
+  try {
+    await createBuildMediaGrants(client, [retained, current], 'b'.repeat(64));
+    const separate = await createBuildMediaGrants(client, current, 'b'.repeat(64)).then(() => grant);
+    await createBuildMediaGrants(client, [retained, current], 'b'.repeat(64));
+    for (const [manifest, entry] of [[retained, retained.entries[0]], [current, current.entries[0]]] as const) {
+      expect(grant.objects[mediaReceiptKey(manifest, entry)]).toBeDefined();
+      expect(grant.originals[entry.source_key]).toBeDefined();
+    }
+    // The current manifest's share copy is granted only for its own entry.
+    const shares = Object.keys(grant.objects).filter(key => key.includes('.share-'));
+    expect(shares.length).toBeGreaterThan(0);
+    expect(shares.every(key => key.startsWith('media/site/new.svg'))).toBe(true);
+    expect(shares.sort()).toEqual(Object.keys(separate.objects).filter(key => key.includes('.share-')).sort());
+    await expect(createBuildMediaGrants(client, [current, { ...retained, public_bucket: 'other' }], 'b'.repeat(64))).rejects.toThrow('Invalid media grant scope');
+  } finally { client.destroy(); }
+});

@@ -17,7 +17,7 @@ import { getStore } from '../../../../../../lib/datastore';
 import { siteMediaPrefix } from '../../../../../../lib/media-keys';
 import { paths } from '@typeroll/shared';
 import { usesPrivateMedia } from '../../../../../../lib/publishing/media-policy';
-import { createMediaUpload, UPLOADABLE_MEDIA_TYPE } from '../../../../../../lib/publishing/media-storage';
+import { createMediaUpload, directUploadSignedHeaders, UPLOADABLE_MEDIA_TYPE } from '../../../../../../lib/publishing/media-storage';
 import { connectionFailure } from '../../../../../../lib/publishing/http';
 import { withMediaExtension } from '../../../../../../lib/media/file-types';
 import { platformSvgStaging, requiresSvgSanitization, SVG_MEDIA_TYPE } from '../../../../../../lib/media/svg-media';
@@ -70,6 +70,11 @@ export const POST: APIRoute = async ({ request, params }) => {
       503,
     );
   }
+  // Every key in the platform bucket is public: the grant binds the declared
+  // type and exact byte length, so the PUT cannot store other content.
+  if (!Number.isSafeInteger(size) || size! < 1 || size! > MAX_SIZE) {
+    return apiError(`size is required: the file's exact byte length (1 to ${MAX_SIZE}). The upload must send exactly this Content-Length.`, 400, ctx, { code: 'media_size_required' });
+  }
 
   const prefix = await siteMediaPrefix(ctx.orgId, ctx.siteId);
   const key = `${prefix}/${Date.now()}-${sanitize(filename)}`;
@@ -93,8 +98,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   const uploadTtl = await organizationUploadTtl(ctx.orgId);
   const uploadUrl = await getSignedUrl(
     r2,
-    new PutObjectCommand({ Bucket: staging?.bucket ?? bucket, Key: staging?.key ?? key, ContentType: contentType }),
-    { expiresIn: uploadTtl },
+    new PutObjectCommand({ Bucket: staging?.bucket ?? bucket, Key: staging?.key ?? key, ContentType: contentType, ContentLength: size }),
+    { expiresIn: uploadTtl, signableHeaders: directUploadSignedHeaders() },
   );
   const cdnUrl = `${publicBase.replace(/\/$/, '')}/${key}`;
 

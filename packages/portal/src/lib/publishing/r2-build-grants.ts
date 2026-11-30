@@ -4,14 +4,21 @@ import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publicat
 
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
-/** Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key. */
-export async function createBuildMediaGrants(client: S3Client, manifest: any, publicationId: string, ttlSeconds = 21600, materializeOnly = false) {
-  if (!/^[a-f0-9]{64}$/.test(publicationId) || !manifest.site_prefix || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 86400) throw new Error('Invalid media grant scope');
+/**
+ * Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key.
+ * Each entry is granted with its own manifest (receipt keys, share copies and cache-only depend
+ * on it), as the engine prepares it; all manifests must share one storage target.
+ */
+export async function createBuildMediaGrants(client: S3Client, scope: any, publicationId: string, ttlSeconds = 21600, materializeOnly = false) {
+  const manifests: any[] = Array.isArray(scope) ? scope : [scope];
+  const base = manifests[0];
+  if (!/^[a-f0-9]{64}$/.test(publicationId) || !base?.site_prefix || !Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 86400 ||
+      manifests.some(manifest => ['site_prefix', 'account_id', 'original_bucket', 'public_bucket'].some(field => manifest[field] !== base[field]))) throw new Error('Invalid media grant scope');
   const read = (bucket: string, key: string) => getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: ttlSeconds });
   const objects: Record<string, { get: string; put?: string; headers?: Record<string, string> }> = {};
   const prepared: Record<string, { get: string; put: string; headers: Record<string, string> }> = {};
   const originals: Record<string, string> = {};
-  for (const entry of manifest.entries) {
+  for (const manifest of manifests) for (const entry of manifest.entries) {
     if (!entry.source_key.startsWith(`private/${manifest.site_prefix}/originals/`)) throw new Error('Original escaped publication scope');
     originals[entry.source_key] = await read(manifest.original_bucket, entry.source_key);
     const suffixes = [{ suffix: '', mime: entry.mime_type }];
@@ -49,10 +56,11 @@ export async function createBuildMediaGrants(client: S3Client, manifest: any, pu
       }
     }
   }
-  const grants = { format: 1, publication_id: publicationId, account_id: manifest.account_id, original_bucket: manifest.original_bucket,
-    public_bucket: manifest.public_bucket, expires_at: Date.now() + ttlSeconds * 1000, originals, objects: manifest.cache_only ? {} : objects, prepared };
+  // A cache-only manifest adds no public objects (see above).
+  const grants = { format: 1, publication_id: publicationId, account_id: base.account_id, original_bucket: base.original_bucket,
+    public_bucket: base.public_bucket, expires_at: Date.now() + ttlSeconds * 1000, originals, objects, prepared };
   const bytes = Buffer.from(JSON.stringify(grants));
-  const key = `build-grants/${manifest.site_prefix}/${randomUUID()}.json`;
-  await client.send(new PutObjectCommand({ Bucket: manifest.original_bucket, Key: key, Body: bytes, ContentType: 'application/json', CacheControl: 'private, no-store' }));
-  return { grant_url: await read(manifest.original_bucket, key), sha256: createHash('sha256').update(bytes).digest('hex'), publication_id: publicationId };
+  const key = `build-grants/${base.site_prefix}/${randomUUID()}.json`;
+  await client.send(new PutObjectCommand({ Bucket: base.original_bucket, Key: key, Body: bytes, ContentType: 'application/json', CacheControl: 'private, no-store' }));
+  return { grant_url: await read(base.original_bucket, key), sha256: createHash('sha256').update(bytes).digest('hex'), publication_id: publicationId };
 }
