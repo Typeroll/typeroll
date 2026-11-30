@@ -16,6 +16,7 @@ import { cloudflareAccountAccess, joinCloudflareAccount, leaveCloudflareAccount,
 import { mapPublicationParts } from './parallel';
 import { createProviderClient, ProviderError, type ProviderClient } from './providers.mjs';
 import { withoutRedirects } from '../net/no-redirect.mjs';
+import { CLOUDFLARE_REFRESH_LEASE_MS, cloudflareRefreshAttempt, persistCloudflareRefresh, releaseCloudflareRefresh, safeCloudflareOAuthError, type CloudflareRefreshAttempt } from './cloudflare-refresh';
 
 export { CLOUDFLARE_BUILD_SCOPES, CLOUDFLARE_CALLBACK, CLOUDFLARE_MEDIA_SCOPES, CLOUDFLARE_OPTIONAL_DNS_SCOPES, CLOUDFLARE_SCOPES, cloudflareOAuthConfiguration, cloudflareSetup, CloudflareFlowError };
 export const CLOUDFLARE_COOKIE = 'typeroll_publishing_cloudflare';
@@ -81,9 +82,18 @@ const PUBLISHER_ERRORS: Record<string, string> = {
  * Exchange an authorization code or refresh token. Only Cloudflare's fixed OAuth error identifiers are interpreted;
  * descriptions and bodies are never shown or stored.
  */
-async function exchange(parameters: Record<string, string>, fetchImpl: typeof fetch, options: { previous?: CloudflareOAuthTokens; groupId?: string; requested?: string } = {}): Promise<CloudflareOAuthTokens> {
+async function exchange(parameters: Record<string, string>, fetchImpl: typeof fetch, options: { previous?: CloudflareOAuthTokens; groupId?: string; requested?: string; refresh?: CloudflareRefreshAttempt } = {}): Promise<CloudflareOAuthTokens> {
   const config = cloudflareOAuthConfiguration();
   const refreshing = parameters.grant_type === 'refresh_token';
+  const attempt = options.refresh;
+  const fail = (code: CloudflareBlockerCode, context: Parameters<typeof cloudflareBlocker>[1] = {}, status = 409, rejected = false, response?: Response, providerError?: string): never => {
+    if (attempt) {
+      attempt.disposition = rejected ? 'rejected' : 'uncertain';
+      attempt.log(rejected ? 'exchange_rejected' : 'exchange_uncertain', { ...(response ? { http_status: response.status } : {}),
+        ...(providerError ? { provider_error: safeCloudflareOAuthError(providerError) } : {}) });
+    }
+    throw flow(code, context, status);
+  };
   const send = (method: 'basic' | 'post') => withoutRedirects(fetchImpl)(TOKEN_URL, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30_000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json',
@@ -93,29 +103,31 @@ async function exchange(parameters: Record<string, string>, fetchImpl: typeof fe
   const read = async (response: Response) => { try { return await response.json(); } catch { return null; } };
   let response: Response, data: any;
   try {
+    if (attempt) { attempt.disposition = 'uncertain'; attempt.log('exchange_started'); }
     response = await send('basic');
     data = await read(response);
     // A client registered for client_secret_post rejects HTTP Basic as invalid_client before it reads the code or
     // refresh token, so the same request can be sent once with the credentials in the body.
     if (response.status === 401 && data?.error === 'invalid_client') { response = await send('post'); data = await read(response); }
-  } catch { throw flow('provider_unavailable', {}, 502); }
+  } catch { return fail('provider_unavailable', {}, 502); }
   if (!response.ok) {
     const error = typeof data?.error === 'string' ? data.error : '';
-    if (error === 'invalid_grant') throw refreshing ? flow('authorization_revoked') : flow('state_expired');
-    if (error in PUBLISHER_ERRORS) throw flow('publisher_oauth_misconfigured', { detail: PUBLISHER_ERRORS[error] }, 503);
-    if (response.status === 429) throw flow('rate_limited', {}, 502);
-    throw flow('provider_unavailable', {}, 502);
+    if (error === 'invalid_grant') return fail(refreshing ? 'authorization_revoked' : 'state_expired', {}, 409, true, response, error);
+    if (Object.hasOwn(PUBLISHER_ERRORS, error)) return fail('publisher_oauth_misconfigured', { detail: PUBLISHER_ERRORS[error] }, 503, true, response, error);
+    if (response.status === 429) return fail('rate_limited', {}, 502, true, response);
+    return fail('provider_unavailable', {}, 502, false, response, error);
   }
   const refresh = data?.refresh_token ?? options.previous?.refresh_token;
-  if (data?.token_type?.toLowerCase() !== 'bearer' || typeof data.access_token !== 'string' || !data.access_token || data.access_token.length > 16384 ||
-    !Number.isFinite(data.expires_in) || data.expires_in <= 0 || data.expires_in > 365 * 86400) throw flow('provider_unavailable', {}, 502);
+  if (typeof data?.token_type !== 'string' || data.token_type.toLowerCase() !== 'bearer' || typeof data.access_token !== 'string' || !data.access_token || data.access_token.length > 16384 ||
+    !Number.isFinite(data.expires_in) || data.expires_in <= 0 || data.expires_in > 365 * 86400) return fail('provider_unavailable', {}, 502, false, response);
   if (typeof refresh !== 'string' || !refresh || refresh.length > 16384) {
-    throw flow('publisher_oauth_misconfigured', { detail: 'Cloudflare issued no refresh token; the OAuth client must allow the refresh_token grant' }, 503);
+    return fail('publisher_oauth_misconfigured', { detail: 'Cloudflare issued no refresh token; the OAuth client must allow the refresh_token grant' }, 503, false, response);
   }
   const scope = typeof data.scope === 'string' ? data.scope : options.previous?.scope ?? options.requested;
   const granted = (scope ?? '').split(/[\s,]+/).filter(Boolean);
   const missing = requiredCloudflareScopes(options.groupId ?? 'default').filter(required => !granted.includes(required));
-  if (missing.length) throw new CloudflareFlowError(cloudflareBlocker('permissions_missing', { permissions: missing }), 403);
+  if (missing.length) return fail('permissions_missing', { permissions: missing }, 403, false, response);
+  if (attempt) { attempt.disposition = 'succeeded'; attempt.log('exchange_succeeded', { http_status: response.status }); }
   return { access_token: data.access_token, refresh_token: refresh, expires_at: Date.now() + data.expires_in * 1000, scope: granted.join(' ') };
 }
 
@@ -453,7 +465,7 @@ export async function selectCloudflareAccount(session: FullSession, accountId: s
     attempt.revision = selection.revision;
     attempt.consentedAt = selection.consented_at ?? null;
     let tokens = openCredentials<CloudflareOAuthTokens>(session.orgId, 'cloudflare', selection.encrypted_tokens, groupId);
-    if (tokens.expires_at <= Date.now() + 60_000) tokens = await exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, fetchImpl, { previous: tokens, groupId });
+    if (tokens.expires_at <= Date.now() + 60_000) tokens = await exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, fetchImpl, { previous: tokens, groupId, refresh: cloudflareRefreshAttempt(session.orgId, groupId, selection.revision, randomUUID()) });
     try { await saveAccount(session, accountId, tokens, selection.revision, fetchImpl, groupId, options.confirmShared); }
     catch (error) {
       if (error instanceof ConnectionError && error.code === 'shared_account_confirmation_required') {
@@ -561,7 +573,7 @@ export async function recheckCloudflareDiagnosis(actor: Actor, groupId: string, 
   try {
     let tokens = openCredentials<CloudflareOAuthTokens>(actor.orgId, 'cloudflare', selection.encrypted_tokens!, groupId);
     if (tokens.expires_at <= now + 60_000) {
-      tokens = await exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, fetchImpl, { previous: tokens, groupId });
+      tokens = await exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token }, fetchImpl, { previous: tokens, groupId, refresh: cloudflareRefreshAttempt(actor.orgId, groupId, connection.revision, randomUUID()) });
       await getStore().compareAndUpdateDoc<Selection>(choicePath(actor.orgId), value => value.id === selection.id, { encrypted_tokens: sealCredentials(actor.orgId, 'cloudflare', tokens, groupId) });
     }
     await evaluateConsent(actor, attempt, tokens, connection, fetchImpl, { automatic: false, recheckedAt: now });
@@ -615,23 +627,37 @@ async function cloudflareAccess(orgId: string, fetchImpl: typeof fetch = fetch, 
     const identity = JSON.stringify([connection.cloudflare?.account_id, connection.connected_at, connection.auth_method]);
     if (!credentials.oauth) return { token: credentials.api_token!, revision: connection.revision, identity };
     if (credentials.oauth.expires_at > Date.now() + 60_000) return { token: credentials.oauth.access_token, revision: connection.revision, identity };
+    if (connection.refresh_lease?.phase === 'exchanging') {
+      if ((connection.refresh_lease.wait_until ?? connection.refresh_lease.expires_at) <= Date.now()) {
+        cloudflareRefreshAttempt(orgId, groupId, connection.revision, connection.refresh_lease.id).log('previous_attempt_uncertain');
+        throw flow('authorization_refresh_uncertain');
+      }
+      await new Promise(resolve => setTimeout(resolve, 250)); continue;
+    }
     const lease = randomUUID();
     const acquired = await store.compareAndUpdateDoc<Connection>(path, value => value.status === 'connected' && value.revision === connection.revision &&
-      value.encrypted_credentials === connection.encrypted_credentials && (!value.refresh_lease || value.refresh_lease.expires_at <= Date.now()),
-    { refresh_lease: { id: lease, expires_at: Date.now() + 45_000 } });
+      value.encrypted_credentials === connection.encrypted_credentials && value.refresh_lease?.phase !== 'exchanging'
+      && (!value.refresh_lease || value.refresh_lease.expires_at <= Date.now()),
+    // Older readers also respect expires_at: keep the fence across a rollback.
+    // Only the bounded wait expires; the old token must never become reusable.
+    { refresh_lease: { id: lease, expires_at: Number.MAX_SAFE_INTEGER, wait_until: Date.now() + CLOUDFLARE_REFRESH_LEASE_MS, phase: 'exchanging' } });
     if (!acquired) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
+    const attempt = cloudflareRefreshAttempt(orgId, groupId, connection.revision, lease);
+    attempt.log('lease_acquired');
     try {
-      const tokens = await exchange({ grant_type: 'refresh_token', refresh_token: credentials.oauth.refresh_token }, fetchImpl, { previous: credentials.oauth, groupId });
+      const tokens = await exchange({ grant_type: 'refresh_token', refresh_token: credentials.oauth.refresh_token }, fetchImpl,
+        { previous: credentials.oauth, groupId, refresh: attempt });
       const revision = randomUUID();
-      const saved = await store.compareAndUpdateDoc<Connection>(path, value => value.status === 'connected' && value.revision === connection.revision && value.refresh_lease?.id === lease,
-        { encrypted_credentials: sealCredentials(orgId, 'cloudflare', { ...credentials, oauth: tokens }, groupId), refresh_lease: null, revision });
-      if (!saved) throw new ConnectionError('Cloudflare connection changed while renewing authorization.', 409);
+      await persistCloudflareRefresh(attempt, connection, sealCredentials(orgId, 'cloudflare', { ...credentials, oauth: tokens }, groupId), revision);
       return { token: tokens.access_token, revision, identity };
+    } catch (error) {
+      if (attempt.disposition === 'uncertain') throw flow('authorization_refresh_uncertain');
+      throw error;
     } finally {
-      await store.compareAndUpdateDoc<Connection>(path, value => value.refresh_lease?.id === lease, { refresh_lease: null });
+      if (attempt.disposition === 'not_sent' || attempt.disposition === 'rejected') await releaseCloudflareRefresh(attempt);
     }
   }
-  throw new ConnectionError('Cloudflare authorization is being renewed. Try again shortly.', 503);
+  throw flow('authorization_refresh_pending', {}, 503);
 }
 
 export async function cloudflareClient(orgId: string, fetchImpl: typeof fetch = fetch, expectedRevision?: string, groupId = 'default') {
