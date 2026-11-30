@@ -2,6 +2,10 @@
 
 ## 0.3.58
 
+- Return early Form refusals as JSON to the multipart JavaScript runtime, so
+  subscription-upgrade errors are displayed instead of a generic retry message.
+  Plain browser form posts continue to receive a readable HTML error page.
+
 - Keep responsive and share-image addresses separate from original-file aliases
   during publication. Repeated publication of WebP/AVIF images no longer tries
   to overwrite a prepared variant with the original bytes; existing public
