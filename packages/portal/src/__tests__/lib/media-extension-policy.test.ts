@@ -336,7 +336,7 @@ describe('publication media manifest', () => {
   });
 
   it.each(['webp', 'avif', 'jpg'])('does not promote a %s responsive copy as original bytes after a previous publication', async format => {
-    const url = await seed('photo', { filename: `photo.${format}`, mime_type: `image/${format === 'jpg' ? 'jpeg' : format}` });
+    await seed('photo', { filename: `photo.${format}`, mime_type: `image/${format === 'jpg' ? 'jpeg' : format}` });
     const digest = sha(Buffer.from('photo'));
     const legacy = `https://media.example.net/media/abcdefghij/${digest.slice(0,16)}-photo.${format}`;
     const variants = ['v1', 'v2'].flatMap(recipe => ['w320', 'original'].map(slot => `${legacy}.${recipe}.${slot}.${digest.slice(0,16)}.${format}`));
@@ -348,7 +348,7 @@ describe('publication media manifest', () => {
     // responsive object must retain its own different byte identity.
     expect(entry.legacy_urls).toEqual([legacy]);
     expect(entry.aliases).toContainEqual({ url: legacy, key: `media/abcdefghij/${digest.slice(0,16)}-photo.${format}` });
-    expect(entry.aliases.some(alias => variants.includes(alias.url))).toBe(false);
+    expect(entry.aliases.some((alias: { url: string }) => variants.includes(alias.url))).toBe(false);
     expect(result.content.html).toContain(entry.cdn_url);
     expect((await getStore().getDoc<Media>(mediaPath('photo')))!.source_aliases).toEqual([legacy, ...variants]);
   });
