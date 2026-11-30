@@ -63,6 +63,7 @@ const jobPath = paths.deploy('org', 'site', 'job');
 cacheLayerProbe.status = async () => 404;
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore(); vi.clearAllMocks();
+  redirectProbe.mockResolvedValue({ ok: true, status: 301, location: null });
   fonts.freeze.mockResolvedValue({ plan: fontPlan, theme_fonts: null });
   mocks.runtime = { forms: [], apps: { apps: {} }, extensions: { installations: [] }, dependencies: [] };
   vi.stubEnv('TYPEROLL_SOURCE_SHA', 'a'.repeat(40));
@@ -278,6 +279,37 @@ it('gives two long versions distinct branches within Cloudflare\'s 28-character 
   const versionArgs = await longVersion('seo-sharing-render-refresh-2026-11-04');
   expect(await executeCustomerPublication(versionArgs)).toBe('waiting');
   expect(mocks.push.mock.calls[0][1].branch).toBe(first);
+});
+
+it.each([false, true])('keeps live redirect hosts out of a Version publication, including a resumed checkpoint (%s)', async staleCheckpoint => {
+  const versionArgs = await longVersion('isolated-verification');
+  const store = getStore();
+  const domains = await getSiteDomains('org', 'site');
+  await store.updateDoc(siteDomainConfigPath('org', 'site'), {
+    desired: { ...domains.desired, redirect_hosts: ['www.future.example.com'] },
+    active: { ...domains.active, redirect_hosts: ['www.future.example.com'] },
+  });
+  expect(await executeCustomerPublication(versionArgs)).toBe('waiting');
+  const frozen = await store.getDoc<any>(jobPath);
+  expect(frozen.git_publication.redirect_hosts ?? []).toEqual([]);
+  if (staleCheckpoint) await store.updateDoc(jobPath, {
+    git_publication: { ...frozen.git_publication, redirect_hosts: ['www.future.example.com'],
+      redirect_preparations: [{ hostname: 'www.future.example.com' }] },
+    redirect_checks: [{ host: 'www.future.example.com', ok: false, status: 301 }],
+    verification_message: 'The live host does not redirect to the Version address.',
+  });
+  complete(mocks.push.mock.calls[0][1].branch);
+  mocks.probe.mockResolvedValue(true);
+  redirectProbe.mockResolvedValue({ ok: false, status: 301, location: 'https://future.example.com/' });
+  expect(await executeCustomerPublication(versionArgs)).toBe('ran');
+  const finished = await store.getDoc<any>(jobPath);
+  expect(finished.status).toBe('succeeded');
+  expect(finished.git_publication.redirect_hosts ?? []).toEqual([]);
+  expect(finished.redirect_checks ?? []).toEqual([]);
+  expect(redirectProbe).not.toHaveBeenCalled();
+  expect(mocks.cloudflare.mock.calls.some(([route, options]) =>
+    String(route).includes('name=www.future.example.com') || options?.body?.name === 'www.future.example.com')).toBe(false);
+  expect((await getSiteDomains('org', 'site')).desired.redirect_hosts).toEqual(['www.future.example.com']);
 });
 
 it('stops with a clear error when an activated test address does not serve a build its branch alias serves', async () => {

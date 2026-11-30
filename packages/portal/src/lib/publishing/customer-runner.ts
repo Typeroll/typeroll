@@ -120,7 +120,7 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
 }
 
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication }
-export type GitJob = DeployJob & { bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean };
+export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean };
 /** One bounded queue attempt. Build waiting is durable queue backoff, never a sleeping Astro process. */
 export async function executeCustomerPublication(args: EnqueueArgs): Promise<DeployRunOutcome> {
   const attemptStarted = performance.now();
@@ -380,6 +380,13 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
     }
     const identity = gitConnection.github!;
     let publication = job.git_publication;
+    // Older coordinators could copy live redirect hosts into a Version's
+    // checkpoint. Repair that scope before normal or verification-only resume.
+    if (publication && args.versionId !== 'main' &&
+      (publication.redirect_hosts?.length || publication.redirect_preparations?.length || job.redirect_checks?.length)) {
+      publication = { ...publication, redirect_hosts: [], redirect_preparations: null };
+      await store.updateDoc(jobPath, { git_publication: publication, redirect_checks: [], verification_message: null });
+    }
     // A legacy preview is not the currently deployed main output and cannot switch traffic.
     if (publication?.release_branch) throw new ConnectionError('Publish for the new domain again to replace the current site. This older preparation used a separate preview.', 409, 'domain_republication_required');
     if (!publication) {
@@ -886,7 +893,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
         branch: publication.branch, deployment: publication.deployment_receipt ?? deployment, hostname: mediaManifest.media_host, dnsMode: domains.dns_mode,
         dnsProvider: mediaDns?.provider, dnsAccountId: mediaDns?.accountId, configureTraffic: !preparingDomain && domains.cutover_approved_revision !== domains.revision, orgId: args.orgId });
     }
-    if (!sameRedirectHosts({ ...domains.desired, redirect_hosts: publication.redirect_hosts }, domains.desired)) {
+    if (args.versionId === 'main' && !sameRedirectHosts({ ...domains.desired, redirect_hosts: publication.redirect_hosts }, domains.desired)) {
       publication = { ...publication, redirect_hosts: domains.desired.redirect_hosts ?? [], redirect_preparations: null };
       await store.updateDoc(jobPath, { git_publication: publication });
     }

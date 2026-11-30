@@ -209,6 +209,16 @@ describe('block style_id', () => {
     expect(button).toContain('class="block-button-link s-button"');
   });
 
+  it('offers a container Style on a native Grid and emits its selected class', () => {
+    const grid = registry.get('core/grid')!;
+    expect(grid.schema).toContainEqual(expect.objectContaining({ name: 'style_id', type: 'style', style_target: 'container' }));
+    const html = renderBlocks([{ id: 'cards', type: 'core/grid', data: {
+      cols: 3, style_id: 'peer-cards', last_row: 'start',
+    }, children: [{ id: 'copy', type: 'core/prose', data: { html: '<p>Card</p>' } }] }], { registry });
+    expect(html).toMatch(/<div[^>]*data-block="grid"[^>]*class="s-peer-cards"/);
+    expect(html).toContain('<p>Card</p>');
+  });
+
   it('ignores invalid ids and blocks without a style_id field', () => {
     expect(renderBlocks([{ id: 'h', type: 'core/heading', data: { text: 'Hi', style_id: 'Bad id"' } }], { registry })).not.toContain('s-');
     expect(renderBlocks([{ id: 'l', type: 'core/logo_item', data: { src: '/media/logo.svg', style_id: 'lead' } }], { registry })).not.toContain('s-lead');

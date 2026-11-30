@@ -197,6 +197,7 @@ const grid: BlockType = {
   category: 'layout',
   container: true,
   schema: [
+    { name: 'style_id', type: 'style', label: 'Grid style', style_target: 'container', editor_group: 'content' },
     { name: 'cols', type: 'number', label: 'Columns', default: 3, min: 1, max: 6, responsive: true },
     { name: 'gap', type: 'select', label: 'Gap', options: ['auto', 'none', 'xs', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true },
     pixels('gap_px', 'Gap (px)', 0, 240),

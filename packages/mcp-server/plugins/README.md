@@ -20,6 +20,12 @@ and [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference)
 The endpoint is the only deployment-specific setting. Installing a package
 never grants access until the person completes Typeroll OAuth consent.
 
+`Release OSS` publishes versioned `typeroll-agent-plugin-<MCP version>.zip`
+and `typeroll-claude-plugin-<MCP version>.zip` assets on its Core release, with
+a checksum receipt. ZIP bytes are deterministic. A rerun verifies an existing
+asset instead of replacing it. The portable Agent Plugins format is also
+supported by Cursor; this is format support, not a vendor directory approval.
+
 ## Submission checklist — not submitted
 
 - Release and qualify the matching Core endpoint before testing either package.

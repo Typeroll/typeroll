@@ -341,6 +341,31 @@ jobs:
           git tag -a "$MCP_TAG" -m "Release $MCP_TAG"
           git push origin "$MCP_TAG"
 
+  plugins:
+    name: Publish versioned agent plugins
+    needs: [plan, core, mcp]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.23.5'
+          cache: npm
+      - run: npm ci
+      - name: Build deterministic plugin packages
+        run: node packages/mcp-server/scripts/build-plugins.mjs
+      - name: Publish and verify immutable plugin assets
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MCP_VERSION: ${{ needs.plan.outputs.mcp_version }}
+          CORE_TAG: ${{ needs.plan.outputs.core_tag }}
+        run: node scripts/publish-plugin-assets.mjs temp/agent-plugins
+
   # Lists the released MCP package in the official MCP Registry
   # (registry.modelcontextprotocol.io). GitHub OIDC proves the
   # io.github.Typeroll/* namespace; the registry also checks that the npm
@@ -462,7 +487,7 @@ jobs:
   manifest:
     name: Record release manifest
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
-    needs: [plan, core, mcp, docs]
+    needs: [plan, core, mcp, docs, plugins]
     runs-on: ubuntu-latest
     permissions:
       contents: read
