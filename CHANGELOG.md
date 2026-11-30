@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.58
+
+- Keep responsive and share-image addresses separate from original-file aliases
+  during publication. Repeated publication of WebP/AVIF images no longer tries
+  to overwrite a prepared variant with the original bytes; existing public
+  files and byte-integrity checks are preserved.
+
 ## 0.3.57 (candidate, MCP 0.45.156)
 
 - Support a host policy with unlimited free editing, export and temporary
