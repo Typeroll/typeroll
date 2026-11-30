@@ -125,9 +125,10 @@ export const POST: APIRoute = async (context) => {
   // `wantsHtml` tracks which response format the client gets back: JSON for
   // fetch-based embeds, a minimal HTML page for plain no-JS form POSTs.
   const contentType = request.headers.get('content-type') ?? '';
-  const wantsHtml =
+  const isFormBody =
     contentType.includes('application/x-www-form-urlencoded') ||
     contentType.includes('multipart/form-data');
+  let wantsHtml = isFormBody && !(request.headers.get('accept') ?? '').includes('application/json');
   const backUrl = safeReferer(request.headers.get('referer'));
 
   // 1. Rate limit.
@@ -157,7 +158,7 @@ export const POST: APIRoute = async (context) => {
 
   let token: string | undefined;
   let data: Record<string, unknown> | undefined;
-  if (wantsHtml) {
+  if (isFormBody) {
     const fd = await parseFormBody(raw, contentType);
     if (fd) {
       token = String(fd.get('_token') ?? '') || undefined;
@@ -185,6 +186,10 @@ export const POST: APIRoute = async (context) => {
       ? body.data as Record<string, unknown>
       : undefined;
   }
+  // Multipart is the request encoding used by the shared JavaScript runtime,
+  // too. Its protocol marker asks for JSON even before normal step handling,
+  // including token/access refusals. Plain no-JS posts keep the HTML page.
+  if (data?._protocol === '1') wantsHtml = false;
   // Forms rendered in a portal preview carry the preview marker and never a
   // token; their runtime simulates submission and sends nothing. Refuse the
   // marker outright, whatever else the request holds, so a preview (or a

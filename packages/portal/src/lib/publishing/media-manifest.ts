@@ -257,6 +257,11 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
         const parsed = new URL(address!);
         if (parsed.username || parsed.password || parsed.search || parsed.hash || !knownHosts.has(parsed.hostname)) continue;
         const legacy = /\/([a-f0-9]{16}-[^/]+)$/.exec(decodeURIComponent(parsed.pathname));
+        // source_aliases includes responsive/share copies for reference lookup.
+        // Their bytes differ from the original, even when the extension matches.
+        // Keep them in the lookup, never in the list promoted as original bytes.
+        const derivative = /\.(?:v\d+\.(?:w\d+|original)|share-s\d+\.(?:photo|card))\.([a-f0-9]{16})(?:\.[a-f0-9]{6})?\.(?:webp|avif|jpg|png)$/.exec(legacy?.[1] ?? '');
+        if (derivative?.[1] === item.sha256!.slice(0, 16)) continue;
         if (legacy?.[1].startsWith(`${item.sha256!.slice(0, 16)}-`) && mediaNameMatchesType(legacy[1], item.mime_type)) {
           oldPaths.add(`/${legacy[1]}`); legacyUrls.push(parsed.href);
         }

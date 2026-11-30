@@ -95,3 +95,17 @@ it('refuses submissions on a published Site after its subscription ends, in the 
   }
   expect(await store.listDocs(paths.submissions('default','live'))).toHaveLength(0);
 });
+
+
+it('returns the upgrade refusal as JSON to the real multipart Forms runtime', async () => {
+  const store=getStore();
+  await store.setDoc(paths.site('default','live-runtime'),{name:'Runtime Site',language:'sv'});
+  await store.updateDoc(paths.org('default'),{service_access:{schema_version:1,account_mode:'free',override:{state:'cancelled',ends_at:new Date().toISOString(),read_until:null}}});
+  const {POST}=await import('../../pages/api/forms/submit');
+  const data=new FormData();data.set('_token',signFormToken('default','live-runtime','contact'));data.set('_protocol','1');data.set('email','synthetic@example.test');
+  const response=await POST({request:new Request('https://forms.test/api/forms/submit',{method:'POST',headers:{Accept:'application/json'},body:data})} as never) as Response;
+  expect(response.status).toBe(403);
+  expect(response.headers.get('content-type')).toContain('application/json');
+  expect(await response.json()).toMatchObject({code:'form_account_upgrade_required',error:expect.stringContaining('Formuläret har inte skickats')});
+  expect(await store.listDocs(paths.submissions('default','live-runtime'))).toHaveLength(0);
+});

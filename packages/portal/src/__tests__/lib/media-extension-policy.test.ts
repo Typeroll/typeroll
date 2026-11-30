@@ -335,6 +335,24 @@ describe('publication media manifest', () => {
     expect(rebuilt.manifest!.entries[0].aliases).toEqual(expect.arrayContaining(renamed.manifest!.entries[0].aliases));
   });
 
+  it.each(['webp', 'avif', 'jpg'])('does not promote a %s responsive copy as original bytes after a previous publication', async format => {
+    await seed('photo', { filename: `photo.${format}`, mime_type: `image/${format === 'jpg' ? 'jpeg' : format}` });
+    const digest = sha(Buffer.from('photo'));
+    const legacy = `https://media.example.net/media/abcdefghij/${digest.slice(0,16)}-photo.${format}`;
+    const variants = ['v1', 'v2'].flatMap(recipe => ['w320', 'original'].map(slot => `${legacy}.${recipe}.${slot}.${digest.slice(0,16)}.${format}`));
+    if (format === 'jpg') variants.push(`${legacy}.share-s1.photo.${digest.slice(0,16)}.jpg`);
+    await getStore().updateDoc(mediaPath('photo'), { source_aliases: [legacy, ...variants] });
+    const result = await publicationMediaManifest('org', 'site', { html: `<img src="${variants[0]}">` }, 'site.demos.example.com');
+    const entry = result.manifest!.entries[0];
+    // Historical original addresses still receive original bytes. A generated
+    // responsive object must retain its own different byte identity.
+    expect(entry.legacy_urls).toEqual([legacy]);
+    expect(entry.aliases).toContainEqual({ url: legacy, key: `media/abcdefghij/${digest.slice(0,16)}-photo.${format}` });
+    expect(entry.aliases.some((alias: { url: string }) => variants.includes(alias.url))).toBe(false);
+    expect(result.content.html).toContain(entry.cdn_url);
+    expect((await getStore().getDoc<Media>(mediaPath('photo')))!.source_aliases).toEqual([legacy, ...variants]);
+  });
+
   it('does not serve unsafe entries of older manifests again', () => {
     const manifest = (entries: unknown[]) => ({ account_id: 'account', original_bucket: 'private', public_bucket: 'public', site_prefix: 'media', delivery: 'static',
       media_host: 'site.example.test', website_host: 'site.example.test', media_path_prefix: '/media', entries });
