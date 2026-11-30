@@ -212,13 +212,14 @@ async function attachDomain(orgId: string, siteId: string, domain: string | unde
   } else if (domain) {
     // The site publishes through its organization: the typed domain is saved
     // as the future website host, prepared and verified by Publishing. An
-    // invalid one is dropped; it never fails the site that was just created.
+    // invalid one, or one another site uses, is dropped; it never fails the
+    // site that was just created.
     try {
       const config = await getSiteDomains(orgId, siteId);
       await saveSiteDomains(orgId, siteId, { revision: config.revision, website_host: domain, dns_mode: 'automatic' });
     } catch (error) {
-      if (!(error instanceof ConnectionError) || error.status !== 400) throw error;
-      console.warn(`[create-site] dropped invalid domain "${domain}" for ${siteId}: ${error.message}`);
+      if (!(error instanceof ConnectionError) || (error.status !== 400 && error.code !== 'domain_host_in_use')) throw error;
+      console.warn(`[create-site] dropped domain "${domain}" for ${siteId}: ${error.message}`);
     }
   }
 }

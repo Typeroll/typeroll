@@ -131,9 +131,17 @@ class Typeroll_Helper_SEO {
 
 	private static function yoast_site() {
 		$titles = get_option( 'wpseo_titles', array() );
-		$social = get_option( 'wpseo', array() );
+		// Yoast keeps social profiles and the default OG image in `wpseo_social`.
+		$social = get_option( 'wpseo_social', array() );
 		if ( ! is_array( $titles ) ) $titles = array();
 		if ( ! is_array( $social ) ) $social = array();
+		$twitter = isset( $social['twitter_site'] ) && is_string( $social['twitter_site'] ) && $social['twitter_site'] !== ''
+			? $social['twitter_site']
+			: null;
+		// Yoast 20+ stores other profiles as a list in `other_social_urls`.
+		$other = isset( $social['other_social_urls'] ) && is_array( $social['other_social_urls'] )
+			? array_values( array_filter( $social['other_social_urls'], 'is_string' ) )
+			: array();
 
 		return array(
 			'title_separator'         => self::yoast_separator_char( $titles['separator'] ?? null ),
@@ -142,19 +150,19 @@ class Typeroll_Helper_SEO {
 			'organization'            => array(
 				'name'    => $titles['company_name'] ?? null,
 				'logo'    => $titles['company_logo'] ?? null,
-				'same_as' => array_values( array_filter( array(
+				'same_as' => array_values( array_unique( array_filter( array_merge( array(
 					$social['facebook_site']  ?? null,
 					$social['instagram_url']  ?? null,
 					$social['linkedin_url']   ?? null,
 					$social['youtube_url']    ?? null,
-					$social['twitter_site']   ? 'https://twitter.com/' . ltrim( $social['twitter_site'], '@' ) : null,
-				) ) ),
+					$twitter !== null ? 'https://twitter.com/' . ltrim( $twitter, '@' ) : null,
+				), $other ) ) ) ),
 			),
 			'social'                  => array(
 				'facebook'  => $social['facebook_site']  ?? null,
 				'instagram' => $social['instagram_url']  ?? null,
 				'linkedin'  => $social['linkedin_url']   ?? null,
-				'twitter'   => $social['twitter_site']   ?? null,
+				'twitter'   => $twitter,
 				'youtube'   => $social['youtube_url']    ?? null,
 			),
 			'default_og_image'        => $social['og_default_image']  ?? null,

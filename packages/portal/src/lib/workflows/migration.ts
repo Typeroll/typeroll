@@ -25,7 +25,7 @@ import { extractImageUrls } from '../wp/extract-image-urls';
 import { extractInternalLinks, resolveSourceRedirectsInHtml } from '../wp/internal-links';
 import { discoverSitemap } from '../wp/sitemap';
 import { addInventoryUrl, addWordPressBareSlugGuess, analyzeCoverage, pathFromUrl } from '../wp/url-inventory';
-import { WPHelperClient, type HelperItem } from '../wp/helper-client';
+import { HelperTransportError, WPHelperClient, unsupportedRedirectReason, type HelperInfo, type HelperItem } from '../wp/helper-client';
 import { normalizeWordPressPlainText } from '../wp/plain-text';
 import { wordpressDate } from '../wp/dates';
 import { sameSourceSite } from '../net/safe-fetch';
@@ -110,7 +110,18 @@ export const migrationWorkflow: WorkflowDef = {
         const helperKey = String(ctx.config.helper_api_key ?? '').trim() || null;
 
         const client = new WPClient(url);
-        const helperInfo = helperKey ? await new WPHelperClient(url, helperKey).info() : null;
+        // A configured key must work: a missing plugin, a wrong key or a site
+        // without HTTPS fails the run instead of importing less through the
+        // standard REST API. Start without the key to use standard REST.
+        let helperInfo: HelperInfo | null = null;
+        if (helperKey) {
+          try {
+            helperInfo = await new WPHelperClient(url, helperKey).info();
+          } catch (e) {
+            const reason = e instanceof Error ? e.message : String(e);
+            throw new Error(`${reason}${e instanceof HelperTransportError ? '' : ' Check that Typeroll Helper is active and the key is current.'} To import through the standard WordPress REST API instead, start again without the helper key.`);
+          }
+        }
         if (helperInfo) {
           const [major, minor, patch] = helperInfo.plugin_version.split('.').map(Number);
           if (!(major > 0 || minor > 3 || (minor === 3 && patch >= 2))) {
@@ -835,7 +846,13 @@ export const migrationWorkflow: WorkflowDef = {
         if (helperKey) {
           try {
             const { redirects, sources, total } = await new WPHelperClient(wpUrl, helperKey).redirects();
+            const skipped: Record<string, number> = {};
             for (const r of redirects) {
+              const unsupported = unsupportedRedirectReason(r);
+              if (unsupported) {
+                skipped[unsupported] = (skipped[unsupported] ?? 0) + 1;
+                continue;
+              }
               const oldPath = relativize(r.from, sourceOrigin);
               const newPath = relativize(r.to, sourceOrigin);
               if (!oldPath || oldPath === newPath) continue;
@@ -844,7 +861,7 @@ export const migrationWorkflow: WorkflowDef = {
                 to_path: newPath,
                 // The schema only supports 301/302; map other 3xx codes down
                 // to the closest equivalent.
-                status_code: r.status_code === 302 ? 302 : 301,
+                status_code: r.status_code === 302 || r.status_code === 303 || r.status_code === 307 ? 302 : 301,
                 auto_generated: true,
               };
               const id = redirectId(oldPath);
@@ -854,6 +871,11 @@ export const migrationWorkflow: WorkflowDef = {
             if (total > 0) {
               const breakdown = Object.entries(sources).map(([k, v]) => `${k}=${v}`).join(', ');
               ctx.log(`Imported ${importedExisting} existing redirect(s) from WP (${breakdown}).`);
+            }
+            const skippedTotal = Object.values(skipped).reduce((sum, n) => sum + n, 0);
+            if (skippedTotal > 0) {
+              const reasons = Object.entries(skipped).map(([k, v]) => `${k}=${v}`).join(', ');
+              ctx.log(`Skipped ${skippedTotal} WP redirect rule(s) a static path redirect cannot represent (${reasons}); recreate them manually if still needed.`);
             }
           } catch (e) {
             ctx.log(`Existing-redirects import skipped: ${e instanceof Error ? e.message : 'unknown error'}.`);

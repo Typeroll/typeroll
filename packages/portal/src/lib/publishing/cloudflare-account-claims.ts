@@ -353,14 +353,28 @@ async function recordConnectionBuckets(orgId: string, accountId: string): Promis
 
 /**
  * A traffic record that points at a Pages project another Organization owns in the same account belongs to that
- * Organization's site. Never prepare or approve replacing it from here.
+ * Organization's site. Never prepare or approve replacing it from here. Within one Organization, a record that
+ * points at another site's Pages project belongs to that site: pass the requesting site (or its own Pages project,
+ * whose ownership record names the site) to refuse it too. Records of the requesting site, and projects recorded
+ * without a site, stay switchable.
  */
-export async function assertTrafficNotOwnedByOtherOrganization(orgId: string, accountId: string, records: Array<{ type: string; content: string }>): Promise<void> {
+export async function assertTrafficNotOwnedByOtherOrganization(orgId: string, accountId: string, records: Array<{ type: string; content: string }>,
+  requester: { siteId?: string | null; project?: string | null } = {}): Promise<void> {
+  let requestingSite: string | null | undefined = requester.siteId ?? undefined;
   for (const record of records) {
     if (record.type !== 'CNAME') continue;
     const match = /^(?:[a-z0-9-]+\.)?([a-z0-9-]{1,58})\.pages\.dev\.?$/.exec(record.content.toLowerCase());
     if (!match) continue;
-    const owner = await cloudflareResourceOwner(accountId, 'pages_project', match[1]);
-    if (owner && owner !== orgId) throw new ConnectionError('This hostname serves a site of another Typeroll Organization that uses the same Cloudflare account. Typeroll will not replace it. Choose another hostname, or remove it from the other site first.', 409, 'hostname_used_by_other_organization');
+    const owner = await getStore().getDoc<ResourceRecord>(resourcePath(accountId, 'pages_project', match[1]));
+    if (owner && owner.org_id !== orgId) throw new ConnectionError('This hostname serves a site of another Typeroll Organization that uses the same Cloudflare account. Typeroll will not replace it. Choose another hostname, or remove it from the other site first.', 409, 'hostname_used_by_other_organization');
+    if (!owner?.site_id || match[1] === requester.project) continue;
+    if (requestingSite === undefined) {
+      requestingSite = requester.project && /^[a-z0-9-]{1,58}$/.test(requester.project)
+        ? (await getStore().getDoc<ResourceRecord>(resourcePath(accountId, 'pages_project', requester.project)))?.site_id ?? null
+        : null;
+    }
+    if (requestingSite && owner.site_id !== requestingSite) {
+      throw new ConnectionError('This hostname serves another site of this Organization. Typeroll will not replace it. Remove the hostname from that site first, or choose another hostname.', 409, 'hostname_used_by_other_site');
+    }
   }
 }

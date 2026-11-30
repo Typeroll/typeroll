@@ -221,11 +221,61 @@ export function domainPublicationRevision(config: DomainConfiguration): string {
   return config.publication_revision ?? config.revision;
 }
 
+/**
+ * Hostnames a site's domain settings hold: saved, live, published, retained media aliases and previous website
+ * hosts. Media hosts keep their path prefix: older sites share one media host under separate prefixes.
+ */
+export function siteDomainHosts(config: DomainConfiguration): { exclusive: Set<string>; media: Array<{ host: string; prefix: string }> } {
+  const exclusive = new Set<string>();
+  const media: Array<{ host: string; prefix: string }> = [];
+  const add = (value?: PublicationHosts | null) => {
+    if (!value) return;
+    for (const host of [value.website_host, ...value.redirect_hosts ?? []]) if (host) exclusive.add(host);
+    if (value.media_host) media.push({ host: value.media_host, prefix: value.media_path_prefix ?? '' });
+  };
+  add(config.desired); add(config.active); add(config.published?.hosts);
+  for (const alias of config.media_aliases ?? []) add(alias);
+  for (const previous of config.previous_hosts ?? []) if (previous.host) exclusive.add(previous.host);
+  return { exclusive, media };
+}
+
+function overlappingPaths(a: string, b: string): boolean {
+  const dir = (path: string) => path.replace(/\/+$/, '') + '/';
+  return !a || !b || dir(a).startsWith(dir(b)) || dir(b).startsWith(dir(a));
+}
+
+/**
+ * A hostname this site adds must not be held by another site of the Organization. A media host may be shared only
+ * as a media host under separate, non-empty path prefixes. Hosts the site already holds may move between its fields.
+ */
+async function assertHostsUnusedByOtherSites(orgId: string, siteId: string, previous: DomainConfiguration, desired: PublicationHosts) {
+  const own = siteDomainHosts(previous);
+  const prefix = desired.media_path_prefix;
+  const held = (field: string, host: string) => own.exclusive.has(host) ||
+    own.media.some(entry => entry.host === host && (field !== 'media_host' || entry.prefix === prefix));
+  const added = ([['website_host', desired.website_host], ['media_host', desired.media_host], ...(desired.redirect_hosts ?? []).map(host => ['redirect_hosts', host])] as Array<[string, string | null]>)
+    .filter((entry): entry is [string, string] => Boolean(entry[1]) && !held(entry[0], entry[1]!));
+  if (!added.length) return;
+  const store = getStore();
+  for (const site of await store.listDocs(paths.sites(orgId))) {
+    if (site.id === siteId) continue;
+    const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, site.id));
+    if (!other) continue;
+    const theirs = siteDomainHosts(other);
+    const conflict = added.find(([field, host]) => theirs.exclusive.has(host) ||
+      theirs.media.some(entry => entry.host === host && (field !== 'media_host' || overlappingPaths(prefix, entry.prefix))));
+    if (conflict) {
+      throw new ConnectionError(`${conflict[1]} is already used by another site in this Organization. Remove it from that site's domain settings first, or choose another hostname.`, 409, 'domain_host_in_use', { host: conflict[1], field: conflict[0] });
+    }
+  }
+}
+
 export async function saveSiteDomains(orgId: string, siteId: string, input: Record<string, unknown>) {
   const previous = await getSiteDomains(orgId, siteId);
   const desired = parsePublicationHosts(input);
   if (!['automatic', 'external'].includes(String(input.dns_mode))) throw new ConnectionError('Select automatic or external DNS management.', 400);
   if (previous.revision !== input.revision) throw new ConnectionError('Domain settings changed. Reload before saving.', 409, 'domain_revision_conflict');
+  await assertHostsUnusedByOtherSites(orgId, siteId, previous, desired);
   const wwwRedirect = parseWwwRedirect(input.www_redirect, previous.www_redirect !== false);
   // The opt-out is not a traffic setting: it never touches the revision, preparation or an approval in progress.
   const wwwChange = wwwRedirect !== (previous.www_redirect !== false) ? { www_redirect: wwwRedirect } : null;

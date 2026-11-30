@@ -13,6 +13,10 @@
  *   - Yoast Premium (storage: option `wpseo-premium-redirects`)
  *
  * Each is normalized to { from, to, status_code, source } before returning.
+ * Rules that are not a plain path-to-URL redirect also carry `regex: true`
+ * (pattern source), `action_type` (Redirection: url, error, random, pass,
+ * nothing) or `match_type` (Redirection: url, login, referrer, ...), so the
+ * migrator can skip what a static redirect cannot represent.
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -75,7 +79,7 @@ class Typeroll_Helper_Redirects {
 		$exists = $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $table ) );
 		if ( $exists !== $table ) return array();
 
-		$rows = $wpdb->get_results( "SELECT url, action_data, action_code, status FROM {$table} WHERE status = 'enabled' LIMIT 5000" );
+		$rows = $wpdb->get_results( "SELECT url, regex, action_type, action_data, action_code, match_type, status FROM {$table} WHERE status = 'enabled' LIMIT 5000" );
 		if ( ! is_array( $rows ) ) return array();
 
 		$out = array();
@@ -84,6 +88,9 @@ class Typeroll_Helper_Redirects {
 				'from'        => (string) $r->url,
 				'to'          => (string) $r->action_data,
 				'status_code' => (int) ( $r->action_code ?: 301 ),
+				'regex'       => ! empty( $r->regex ),
+				'action_type' => (string) ( $r->action_type ?: 'url' ),
+				'match_type'  => (string) ( $r->match_type ?: 'url' ),
 			);
 		}
 		return $out;
@@ -108,6 +115,7 @@ class Typeroll_Helper_Redirects {
 				'from'        => (string) $from,
 				'to'          => (string) $to,
 				'status_code' => (int) ( $code ?: 301 ),
+				'regex'       => (bool) get_post_meta( $p->ID, '_redirect_rule_from_regex', true ),
 			);
 		}
 		return $out;

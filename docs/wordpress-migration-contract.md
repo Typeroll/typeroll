@@ -126,8 +126,9 @@ logged and never fail the migration.
 
 Run focused workflow, taxonomy, media preservation and launch-report tests; the
 shared renderer tests; `php wp-helper-plugin/tests/taxonomies.php`,
-`php wp-helper-plugin/tests/menus.php` and
-`php wp-helper-plugin/tests/security.php`; browser
+`php wp-helper-plugin/tests/menus.php`,
+`php wp-helper-plugin/tests/security.php` and
+`php wp-helper-plugin/tests/seo-redirects.php`; browser
 `article-layout.spec.ts`; then `node scripts/oss-release-check.mjs`.
 The regression tests must reject the previous workflow/renderer. Production
 cutover also requires source-specific screenshots and live integration checks.

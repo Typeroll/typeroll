@@ -127,7 +127,6 @@ class Typeroll_Helper_Rest_API {
 			'name'             => get_bloginfo( 'name' ),
 			'description'      => get_bloginfo( 'description' ),
 			'url'              => home_url( '/' ),
-			'admin_email'      => get_bloginfo( 'admin_email' ),
 			'wp_version'       => get_bloginfo( 'version' ),
 			'plugin_version'   => TYPEROLL_HELPER_VERSION,
 			'acf_active'       => Typeroll_Helper_ACF::is_active(),

@@ -5,7 +5,7 @@ import { LIVE_DOMAIN_CONFIRMATION_CODE, liveDomainConfirmMessage } from './liveD
 interface FieldDef {
   name: string;
   label: string;
-  type: 'text' | 'textarea' | 'select' | 'number';
+  type: 'text' | 'password' | 'textarea' | 'select' | 'number';
   placeholder?: string;
   options?: string[];
   default?: string;
@@ -25,10 +25,10 @@ const fieldsByWorkflow: Partial<Record<WorkflowType, FieldDef[]>> = {
     {
       name: 'helper_api_key',
       label: 'Typeroll Helper API key (optional)',
-      type: 'text',
+      type: 'password',
       placeholder: '',
       optional: true,
-      help: 'Install the Typeroll Helper plugin on the WP site for reliable access to custom post types, ACF fields, and featured images. Copy the API key from Settings → Typeroll in WP admin. Leave blank to use only the standard /wp-json/wp/v2/.',
+      help: 'Install the Typeroll Helper plugin on the WP site for reliable access to custom post types, ACF fields, and featured images. Copy the API key from Settings → Typeroll in WP admin. The key is sent only over HTTPS. Leave blank to use only the standard /wp-json/wp/v2/.',
     },
   ],
   site_planning: [
@@ -172,7 +172,8 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
               </select>
             ) : (
               <input
-                type={f.type === 'number' ? 'number' : 'text'}
+                type={f.type === 'number' || f.type === 'password' ? f.type : 'text'}
+                autoComplete={f.type === 'password' ? 'off' : undefined}
                 value={values[f.name] ?? ''}
                 onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
                 placeholder={f.placeholder}

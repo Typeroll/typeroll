@@ -171,6 +171,11 @@ confirm. Sites stay separate:
   hostname. Two Organizations never share a bucket.
 - A hostname that serves another Organization's site in the same account is
   never prepared for replacement (`hostname_used_by_other_organization`).
+  Within one Organization, a hostname whose record points at another site's
+  Pages project is refused the same way (`hostname_used_by_other_site`), and a
+  site cannot save a website, media or redirect host that another site of the
+  Organization holds (`domain_host_in_use`). Remove it from the other site
+  first.
 - The shared build engine never uses the account's only build token by
   assumption when other Organizations use the account: select the token on
   this Organization's build project in Cloudflare.

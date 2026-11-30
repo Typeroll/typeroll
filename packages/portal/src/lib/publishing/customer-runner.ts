@@ -901,7 +901,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
     }
     // Redirect hosts never reach Pages: a zone redirect rule answers them once their record is proxied.
     const redirectPreparations: RedirectPreparation[] = publication.redirect_preparations ?? (publication.redirect_hosts?.length
-      ? await prepareRedirectHosts(args.orgId, group.id, { hosts: publication.redirect_hosts, target: publication.website_host, dnsMode, configureTraffic: !preparingDomain && domains.cutover_approved_revision !== domains.revision })
+      ? await prepareRedirectHosts(args.orgId, group.id, { hosts: publication.redirect_hosts, target: publication.website_host, dnsMode, configureTraffic: !preparingDomain && domains.cutover_approved_revision !== domains.revision, siteId: args.siteId })
       : []);
     const redirectBlockers = redirectPreparations.map(redirectApprovalBlocker).filter((blocker): blocker is { code: string; message: string } => Boolean(blocker));
     if (preparation.action === 'verify' && preparation.certificate_ready) {
