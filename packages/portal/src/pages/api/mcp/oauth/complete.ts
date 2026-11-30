@@ -5,6 +5,7 @@ import { issueAuthorizationCode } from '../../../../lib/mcp-tokens';
 import { consentError, publicMcpUrl } from '../../../../lib/mcp-consent';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../../lib/auth-request';
 import { listOrganizations } from '../../../../lib/organization-session';
+import { hasRecentSignIn, reauthenticationPath } from '../../../../lib/recent-sign-in';
 
 export const prerender = false;
 export const POST: APIRoute = async ({ request, cookies }) => {
@@ -29,6 +30,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   if (state) redirect.searchParams.set('state', state);
   if (form.get('decision') === 'deny') {
     redirect.searchParams.set('error', 'access_denied');
+  } else if (!hasRecentSignIn(session)) {
+    // Approval needs a recent sign-in; the consent page asks again afterwards.
+    return new Response(null, { status: 303, headers: {
+      Location: reauthenticationPath(`/mcp/consent?${params}`), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    } });
   } else {
     // Remember legacy membership before issuing an identity-bound connection.
     // The connection itself has no selected organization or inherited admin key.

@@ -1,4 +1,5 @@
 import { requireAuthOrigin } from './auth-request';
+import { isLoopbackUrl, isProductionRuntime } from './local-e2e';
 // Hand-rolled CSRF / origin protection. Replaces Astro's built-in
 // `checkOrigin` because that middleware unconditionally blocked
 // bearer-authed API DELETE calls (no Origin header on a curl/MCP
@@ -53,43 +54,27 @@ const CSRF_EXEMPT_PREFIXES = [
   '/api/extensions/public-token/',
 ];
 
-// Hosts the portal is legitimately served on. We can't trust `url.origin`
-// because Astro's Node adapter on Cloud Run falls back to "localhost"
-// when constructing request.url (it ignores the X-Forwarded-Host that
-// Cloud Run injects). Compare browser-sent Origin against this list
-// instead — Origin is trustworthy for "the browsing context the request
-// came from".
-//
-// PORTAL_PUBLIC_URL is appended at runtime so self-hosted deployments and
-// preview branches Just Work without a code change.
-const HOST_ALLOWLIST: RegExp[] = [
-  /^localhost(:\d+)?$/,
-  /^127\.0\.0\.1(:\d+)?$/,
-  /^\[::1\](:\d+)?$/,
-  /^app\.typeroll\.com$/,
-  /^app\.internal-test\.typeroll\.com$/,
-  // Cloud Run default hostnames; deployment terminates TLS here before
-  // domain mapping is in place. `<svc>-<hash>-<region>.run.app`.
-  /^[^.]+\.run\.app$/,
-];
-
-function originAllowed(origin: string): boolean {
+// The one origin the portal's own pages post from: PORTAL_PUBLIC_URL,
+// compared as scheme, host and port. Preview hosts accept only GET/HEAD and
+// the Forms role serves only the exempt Forms and Analytics routes, so no
+// other origin needs cookie-authenticated writes. A local run without
+// PORTAL_PUBLIC_URL accepts only its own loopback origin.
+function originAllowed(origin: string, url: URL, env: Record<string, string | undefined> = process.env): boolean {
+  let candidate: string;
   try {
-    const u = new URL(origin);
-    if (HOST_ALLOWLIST.some((re) => re.test(u.host))) return true;
-    const portalUrl = process.env.PORTAL_PUBLIC_URL?.replace(/\/$/, '');
-    if (portalUrl) {
-      try {
-        const allowedHost = new URL(portalUrl).host;
-        if (u.host === allowedHost) return true;
-      } catch {
-        // PORTAL_PUBLIC_URL is malformed — skip silently.
-      }
-    }
-    return false;
+    candidate = new URL(origin).origin;
   } catch {
     return false;
   }
+  const configured = env.PORTAL_PUBLIC_URL?.trim();
+  if (configured) {
+    try {
+      return candidate === new URL(configured).origin;
+    } catch {
+      return false;
+    }
+  }
+  return !isProductionRuntime(env) && isLoopbackUrl(url) && candidate === url.origin;
 }
 
 /**
@@ -105,8 +90,8 @@ function originAllowed(origin: string): boolean {
  *  - Installation bearer credentials: pass only on the site-bound public API,
  *    where every route authenticates the credential and its granted scopes.
  *  - Exempt paths: pass.
- *  - Otherwise: require an Origin header whose host is in the allowlist
- *    (or matches PORTAL_PUBLIC_URL). Real browsers send Origin on every
+ *  - Otherwise: require an Origin header equal to the PORTAL_PUBLIC_URL
+ *    origin (scheme, host and port). Real browsers send Origin on every
  *    state-changing fetch, so cookie-authed editor calls keep working.
  *    Non-browser clients without an API key get a structured 403
  *    pointing at the fix.
@@ -129,13 +114,13 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
   if (url.pathname.startsWith('/api/v1/sites/') && /^Bearer tri_\S+$/i.test(auth)) return null;
 
   const origin = request.headers.get('origin');
-  if (origin && originAllowed(origin)) return null;
+  if (origin && originAllowed(origin, url)) return null;
 
   return new Response(
     JSON.stringify({
       error: 'CSRF check failed: Origin header missing or not allowed.',
       detail: origin
-        ? `Got Origin "${origin}"; the host isn't in the allowlist. Set PORTAL_PUBLIC_URL to your portal's canonical URL if this is a self-hosted deployment.`
+        ? `Got Origin "${origin}", which is not this portal's origin. Set PORTAL_PUBLIC_URL to your portal's canonical URL if this is a self-hosted deployment.`
         : `No Origin header on ${request.method} request. Browsers send this automatically; non-browser clients should authenticate with an API key (Authorization: Bearer typeroll_live_…) instead.`,
       method: request.method,
       url: url.pathname,

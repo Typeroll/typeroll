@@ -169,7 +169,7 @@ describe('developer organization claim on installation tokens', () => {
     });
     const exchanged = await exchangeExtensionLaunchCode({ code: launch.code, clientId: extension.client_id, clientSecret: client_secret });
     expect(verifyDelegatedExtensionToken(exchanged.access_token, EXTENSION_ID))
-      .toMatchObject({ aud: EXTENSION_ID, developer_org_id: VICTIM_ORG, org_id: OWNER_ORG });
+      .toMatchObject({ aud: EXTENSION_ID, developer_org_id: VICTIM_ORG, org_id: OWNER_ORG, token_use: 'delegated_user' });
 
     await getStore().setDoc(paths.site(OWNER_ORG, SITE), {
       name: 'Customer site', domain: 'customer.example', hosting_adapter: 'cloudflare', created_at: new Date().toISOString(),

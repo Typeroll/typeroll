@@ -18,13 +18,34 @@
   },
   "main": "./dist/index.js",
   "exports": {
-    ".": "./dist/index.js",
-    "./server": "./src/server.ts",
-    "./client": "./src/client.ts",
-    "./version": "./src/version.ts",
-    "./tools/helpers": "./src/tools/helpers.ts",
-    "./structured-data": "./src/structured-data.ts",
-    "./bundled-content": "./src/bundled-content.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./version": {
+      "types": "./dist/version.d.ts",
+      "default": "./dist/version.js"
+    },
+    "./tools/helpers": {
+      "types": "./dist/tools/helpers.d.ts",
+      "default": "./dist/tools/helpers.js"
+    },
+    "./structured-data": {
+      "types": "./dist/structured-data.d.ts",
+      "default": "./dist/structured-data.js"
+    },
+    "./bundled-content": {
+      "types": "./dist/bundled-content.d.ts",
+      "default": "./dist/bundled-content.js"
+    }
   },
   "files": [
     "dist",

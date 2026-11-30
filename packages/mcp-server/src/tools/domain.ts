@@ -156,7 +156,7 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'read_site_hosting_group',
-    description: 'Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default.',
+    description: 'Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default. A caller that reaches the site through a share sees only the selected group.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'publishing/hosting-group'))),
   },

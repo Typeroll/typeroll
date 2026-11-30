@@ -11,6 +11,8 @@ interface Props {
   githubSignIn?: boolean;
   /** Message for a failed GitHub sign-in (`/login?error=…`). */
   initialError?: string | null;
+  /** Prefilled address when a signed-in person signs in again. */
+  initialEmail?: string;
 }
 
 interface AuthResult { user?: { emailVerified?: boolean }; url?: string; redirect?: boolean }
@@ -41,11 +43,11 @@ function verifyEmailPath(next: string | null, sent: boolean): string {
   return `/verify-email${query ? `?${query}` : ''}`;
 }
 
-export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, initialError = null }: Props) {
+export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, initialError = null, initialEmail = '' }: Props) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);

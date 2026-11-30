@@ -1,5 +1,5 @@
 import type { AstroCookies } from 'astro';
-import { json, requireFullSession, requireOrgAdmin } from '../access';
+import { json, requireOrganizationOwnerOrAdmin } from '../access';
 import { requireAnyApiKey } from '../api-auth';
 
 export type DeveloperAccessResult =
@@ -19,9 +19,8 @@ export async function requireDeveloperAccess(
     }
     return { ok: true, orgId: key.value.tokenOrgId, actorId: `api:${key.value.keyPrefix}` };
   }
-  const session = await requireFullSession(cookies);
+  // Developer credentials: an owner or admin role, also without role enforcement.
+  const session = await requireOrganizationOwnerOrAdmin(cookies, 'Only Organization owners and admins can manage Extensions.');
   if (!session.ok) return session;
-  const admin = await requireOrgAdmin(session.value);
-  if (!admin.ok) return admin;
   return { ok: true, orgId: session.value.orgId, actorId: session.value.userId };
 }

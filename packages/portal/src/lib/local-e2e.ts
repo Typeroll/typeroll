@@ -35,14 +35,29 @@ export function isLoopbackPortal(env: Record<string, string | undefined> = proce
 }
 
 /**
- * Whether the portal's own cookies carry `Secure`: always in production,
- * except on a plain-http loopback portal (a local Worker), where clients other
- * than browsers would otherwise drop them. Better Auth applies the same rule.
+ * Whether this process serves a deployment rather than a local run. A deployed
+ * Worker has no NODE_ENV at runtime, so its runtime marker
+ * (TYPEROLL_RUNTIME=workers, set in wrangler.jsonc) counts as production unless
+ * the portal's own origin is loopback (`wrangler dev`, the local E2E Worker).
+ */
+export function isProductionRuntime(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.NODE_ENV?.trim() === 'production') return true;
+  return env.TYPEROLL_RUNTIME?.trim() === 'workers' && !isLoopbackPortal(env);
+}
+
+/**
+ * Whether the portal's own cookies carry `Secure`: whenever the portal's
+ * public origin is https. Without a configured origin, only a local run
+ * drops the attribute; a malformed origin keeps it.
  */
 export function portalCookiesSecure(env: Record<string, string | undefined> = process.env): boolean {
-  if (env.NODE_ENV !== 'production') return false;
   const portal = env.PORTAL_PUBLIC_URL?.trim();
-  return !(isLoopbackPortal(env) && portal?.startsWith('http:'));
+  if (!portal) return isProductionRuntime(env);
+  try {
+    return new URL(portal).protocol !== 'http:';
+  } catch {
+    return true;
+  }
 }
 
 export function isLocalE2EMode(env: Record<string, string | undefined> = process.env): boolean {

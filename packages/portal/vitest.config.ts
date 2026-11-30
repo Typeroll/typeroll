@@ -1,7 +1,9 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vitest/config';
+import { mcpServerSourceAlias } from './mcp-server-source.mjs';
 
 export default defineConfig({
+  resolve: { alias: [mcpServerSourceAlias] },
   test: {
     // Unit + integration tests live next to the code under __tests__/.
     include: ['src/**/__tests__/**/*.test.ts', 'src/**/*.test.ts'],

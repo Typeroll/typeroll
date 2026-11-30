@@ -17,6 +17,7 @@ beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
 
 const ORG = 'default';
 const SITE = 'mysite';
+const CLIENT = 'mcp-test-client';
 
 async function setupSiteAndKey(): Promise<{ apiKey: string }> {
   const { getStore } = await import('../../lib/datastore');
@@ -193,6 +194,7 @@ describe('OAuth shim — /token authorization_code grant', () => {
       audience: 'https://portal.test/api/mcp',
       pkce: challenge,
       redirectUri,
+      clientId: CLIENT,
     });
 
     const mod = await import('../../pages/api/mcp/oauth/token');
@@ -204,6 +206,7 @@ describe('OAuth shim — /token authorization_code grant', () => {
         code,
         code_verifier: verifier,
         redirect_uri: redirectUri,
+        client_id: CLIENT,
       }),
     });
     const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
@@ -225,6 +228,7 @@ describe('OAuth shim — /token authorization_code grant', () => {
       audience: 'https://portal.test/api/mcp',
       pkce: challenge,
       redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      clientId: CLIENT,
     });
 
     const mod = await import('../../pages/api/mcp/oauth/token');
@@ -236,6 +240,7 @@ describe('OAuth shim — /token authorization_code grant', () => {
         code,
         code_verifier: 'not-the-original',
         redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        client_id: CLIENT,
       }),
     });
     const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
@@ -252,6 +257,7 @@ describe('OAuth shim — /token authorization_code grant', () => {
       apiKey,
       audience: 'https://portal.test/api/mcp',
       kind: 'access',
+      clientId: CLIENT,
     });
     const mod = await import('../../pages/api/mcp/oauth/token');
     const req = new Request('https://portal.test/api/mcp/oauth/token', {
@@ -262,19 +268,21 @@ describe('OAuth shim — /token authorization_code grant', () => {
         code: notACode,
         code_verifier: 'whatever',
         redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        client_id: CLIENT,
       }),
     });
     const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
     expect(res.status).toBe(400);
   });
 
-  it('refresh grant re-issues an access token', async () => {
+  it('refresh grant re-issues an access token and a rotated refresh token', async () => {
     const { apiKey } = await setupSiteAndKey();
     const { issueToken } = await import('../../lib/mcp-tokens');
     const { token: refresh } = issueToken({
       apiKey,
       audience: 'https://portal.test/api/mcp',
       kind: 'refresh',
+      clientId: CLIENT,
     });
     const mod = await import('../../pages/api/mcp/oauth/token');
     const req = new Request('https://portal.test/api/mcp/oauth/token', {
@@ -283,13 +291,26 @@ describe('OAuth shim — /token authorization_code grant', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: refresh,
+        client_id: CLIENT,
       }),
     });
     const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(typeof data.access_token).toBe('string');
-    expect(data.refresh_token).toBeUndefined();
+    expect(typeof data.refresh_token).toBe('string');
+  });
+
+  it('requires client_id for an authorization code exchange', async () => {
+    const mod = await import('../../pages/api/mcp/oauth/token');
+    const req = new Request('https://portal.test/api/mcp/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'authorization_code', code: 'x'.repeat(43), code_verifier: 'v'.repeat(43), redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }),
+    });
+    const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe('invalid_request');
   });
 
   it('refresh grant fails when the underlying key has been revoked', async () => {
@@ -303,12 +324,13 @@ describe('OAuth shim — /token authorization_code grant', () => {
       apiKey,
       audience: 'https://portal.test/api/mcp',
       kind: 'refresh',
+      clientId: CLIENT,
     });
     const mod = await import('../../pages/api/mcp/oauth/token');
     const req = new Request('https://portal.test/api/mcp/oauth/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refresh }),
+      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refresh, client_id: CLIENT }),
     });
     const res = await (mod.POST as APIRoute)({ request: req } as any) as Response;
     expect(res.status).toBe(400);
@@ -335,6 +357,7 @@ describe('OAuth shim — authorization codes are single-use', () => {
       audience: 'https://portal.test/api/mcp',
       pkce: challenge,
       redirectUri,
+      clientId: CLIENT,
     });
 
     const tokenMod = await import('../../pages/api/mcp/oauth/token');
@@ -347,6 +370,7 @@ describe('OAuth shim — authorization codes are single-use', () => {
           code,
           code_verifier: verifier,
           redirect_uri: redirectUri,
+          client_id: CLIENT,
         }),
       });
 

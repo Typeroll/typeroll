@@ -185,7 +185,8 @@ the full reference + concrete operation recipes.
 - **Discovery** — `get_site`, `create_site` (bootstrap a new site — org-scoped
   key only), `create_site_and_migrate` / `create_site_and_plan` (new site plus a
   WordPress migration or AI site plan — org-scoped key only), `update_site`
-  (name/slug/domain/language, and `ai_scripts_enabled` for admins),
+  (name/slug/language, and `ai_scripts_enabled` for admins; domains go
+  through `add_domain` / `remove_domain`),
   `list_versions`, `read_site_settings`, `update_site_settings` (admin; every
   field the portal Settings form accepts, including `default_og_image`,
   `twitter_handle`, `organization` JSON-LD and `staging_url`).

@@ -26,7 +26,9 @@ approved directory listings.
    [client compatibility](../../getting-started/client-compatibility/).
 3. Sign in to Typeroll and select **Allow access**. Owners, administrators and
    editors use this same flow. There is no organization picker or API key field
-   in consent: the connection belongs to you.
+   in consent: the connection belongs to you. If your last sign-in is more than
+   ten minutes old, Typeroll asks you to sign in again before it shows the
+   consent page.
 4. Tell the assistant which site you want to work on. It lists accessible sites,
    confirms the organization, site and version, and selects that context.
 
@@ -89,7 +91,11 @@ reviews changes. Saving a draft and publishing a site are separate actions.
 Open **Account → AI connections → Revoke connection**. Revocation stops its
 access and refresh tokens. Other connections and manual API keys remain active.
 A connection does not expire: it lasts until it is revoked, or until the
-person loses access to Typeroll. Site contexts
+person loses access to Typeroll. Resetting your password, or changing it with
+**sign out other sessions**, ends every connection approved before the change.
+Each refresh token works once. A client that retries the refresh token it has
+just used, within a minute, receives the same new token; presenting an older
+refresh token revokes the connection. Site contexts
 expire after 24 hours, at which point the assistant selects the site again.
 Older organization-scoped connections are still revoked from **API keys**.
 

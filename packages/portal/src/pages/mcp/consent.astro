@@ -3,6 +3,7 @@ import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
 import { listOrganizations } from '../../lib/organization-session';
 import { consentError, publicMcpUrl } from '../../lib/mcp-consent';
+import { hasRecentSignIn, reauthenticationPath } from '../../lib/recent-sign-in';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
@@ -13,6 +14,8 @@ const session = error ? null : await getSession(Astro.cookies);
 const continuation = Astro.url.pathname + Astro.url.search;
 if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(continuation)}`);
 if (!error && session && !session.orgId) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
+// Approving a connection needs a recent sign-in.
+if (!error && session && !hasRecentSignIn(session)) return Astro.redirect(reauthenticationPath(continuation));
 const organizations = session ? await listOrganizations(session) : [];
 const callback = error ? '' : new URL(params.get('redirect_uri')!);
 const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope'].includes(name));

@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import react from '@astrojs/react';
+import { mcpServerSourceAlias } from './mcp-server-source.mjs';
 
 
 // Portal is SSR by default and runs as a Cloudflare Worker (src/worker.ts,
@@ -22,4 +23,5 @@ export default defineConfig({
   // authed requests still need a matching Origin header — browsers send
   // that automatically on every state-changing fetch.
   security: { checkOrigin: false },
+  vite: { resolve: { alias: [mcpServerSourceAlias] } },
 });

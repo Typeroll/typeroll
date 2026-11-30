@@ -45,8 +45,8 @@ COPY packages/docs-site/src/content/ packages/docs-site/src/content/
 COPY packages/portal/ packages/portal/
 COPY packages/site-template/ packages/site-template/
 # Source for @typeroll/mcp-server/server — imported by the hosted-MCP
-# route. The "./server" export points at src/server.ts so we need the
-# real source, not just the package.json stub.
+# route. The portal compiles it from src/ (packages/portal/mcp-server-source.mjs),
+# so we need the real source, not just the package.json stub.
 COPY packages/mcp-server/ packages/mcp-server/
 COPY scripts/ scripts/
 COPY LICENSE ./

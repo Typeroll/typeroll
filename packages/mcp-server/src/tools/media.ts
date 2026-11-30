@@ -102,7 +102,7 @@ export const mediaTools: ToolDef[] = [
     inputSchema: {
       filename: z.string().min(1).describe('Should end in an extension of content_type (e.g. logo.png with image/png). When the extension is missing or belongs to another type, the type\'s extension is appended (logo → logo.png, photo.html → photo.html.png); the response returns the stored filename. Unsupported types answer 415.'),
       content_type: z.string().min(1).describe('e.g. "image/png", "image/jpeg", "application/pdf". SVGs are sanitized at finalize; an SVG that cannot be sanitized is refused.'),
-      size: z.number().int().nonnegative().optional(),
+      size: z.number().int().positive().describe('Exact file size in bytes. The signed URL binds Content-Type and this Content-Length: the PUT must send the same Content-Type header and exactly this many bytes.'),
       alt_text: z.string().optional(),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {

@@ -21,6 +21,7 @@ import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { storeAdapter, storeRateLimitStorage } from './store-adapter';
+import { isProductionRuntime } from '../local-e2e';
 
 import { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX } from './constants';
 
@@ -67,8 +68,10 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         // Set by platform operators; a disabled person cannot sign in and
         // existing sessions stop working.
         disabled: { type: 'boolean', required: false, defaultValue: false, input: false },
-        // Delegated credentials (MCP/OAuth connections) granted before this
-        // moment stop working; set when an operator revokes them.
+        // Delegated credentials (personal API tokens, MCP/OAuth connections)
+        // granted before this moment stop working; set when an operator
+        // revokes them, on a password reset and on a password change that
+        // signs out other sessions.
         credentialsValidAfter: { type: 'date', required: false, input: false, returned: false },
       },
     },
@@ -82,6 +85,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       resetPasswordTokenExpiresIn: 60 * 60,
       password: { hash: hashPassword, verify: verifyAccountPassword },
       sendResetPassword: async ({ user, url }) => { await sendAccountMail(passwordResetMail(user.email, url)); },
+      onPasswordReset: async ({ user }) => { await revokeDelegatedCredentials(store, user.id); },
     },
     emailVerification: {
       sendOnSignUp: true,
@@ -144,6 +148,13 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // An imported Firebase hash is replaced with the default algorithm on
       // the first successful sign-in; nobody has to reset a password.
       after: createAuthMiddleware(async ctx => {
+        // A password change that signs out other sessions also ends delegated
+        // credentials. The new session belongs to the person, not to a grant.
+        if (ctx.path === '/change-password') {
+          const userId = ctx.context.newSession?.user.id;
+          if (userId && (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true) await revokeDelegatedCredentials(store, userId);
+          return;
+        }
         if (ctx.path !== '/sign-in/email') return;
         const userId = ctx.context.newSession?.user.id;
         const password = (ctx.body as { password?: unknown } | undefined)?.password;
@@ -158,6 +169,16 @@ export function portalAuthOptions(config: PortalAuthConfig) {
   } satisfies BetterAuthOptions;
 }
 
+/**
+ * Refuse every personal API token and MCP/OAuth connection the person granted
+ * until now (identity/account-standing.ts). Portal sessions are not affected.
+ */
+async function revokeDelegatedCredentials(store: () => ReadWriteStore, userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  const updated = await store().compareAndUpdateDoc(`${PORTAL_AUTH_PREFIX}_user/${userId}`, () => true, { credentialsValidAfter: now });
+  if (!updated) throw new Error('Could not revoke delegated credentials');
+}
+
 export function createPortalAuth(config: PortalAuthConfig) {
   return betterAuth(portalAuthOptions(config));
 }
@@ -169,7 +190,8 @@ let cached: { key: string; auth: PortalAuth } | null = null;
 /** The configured instance, or null when AUTH_SECRET is not set. */
 export function getPortalAuth(env: Record<string, string | undefined> = process.env): PortalAuth | null {
   if (!isIdentityConfigured(env)) return null;
-  const baseURL = env.PORTAL_PUBLIC_URL?.trim() || (env.NODE_ENV === 'production' ? '' : 'http://localhost:4321');
+  // Only a local run falls back to the development origin.
+  const baseURL = env.PORTAL_PUBLIC_URL?.trim() || (isProductionRuntime(env) ? '' : 'http://localhost:4321');
   if (!baseURL) throw new Error('PORTAL_PUBLIC_URL is required for sign-in');
   const github = githubSignInConfigured(env) ? { clientId: env.GITHUB_SIGNIN_CLIENT_ID!.trim(), clientSecret: env.GITHUB_SIGNIN_CLIENT_SECRET!.trim() } : undefined;
   const key = JSON.stringify([env.AUTH_SECRET, baseURL, github?.clientId]);

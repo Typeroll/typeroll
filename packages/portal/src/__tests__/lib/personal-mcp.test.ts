@@ -13,7 +13,7 @@ import { POST as complete } from '../../pages/api/mcp/oauth/complete';
 import { signClientId, exchangeAuthorizationCode } from '../../lib/mcp-tokens';
 import crypto from 'node:crypto';
 
-vi.mock('../../lib/auth', () => ({ getSession: async () => ({ userId: 'person', email: 'person@example.test', orgId: 'alpha' }) }));
+vi.mock('../../lib/auth', () => ({ getSession: async () => ({ userId: 'person', email: 'person@example.test', orgId: 'alpha', authSource: 'account', signedInAtMs: Date.now() }) }));
 let token: string;
 let prefix: string;
 const origin = 'https://portal.test';
@@ -115,6 +115,21 @@ describe('stateless site selection', () => {
     expect((await callTool('select_site', { organization_id: 'alpha', site_id: 'same-id', version: 'missing' })).isError).toBe(true);
     await getStore().deleteDoc(`${paths.members('alpha')}/person`);
     expect((await callTool('get_site', { site_context: alpha.site_context })).isError).toBe(true);
+  });
+
+  it('applies a personal API token\'s organization and read-only limits to site selection', async () => {
+    ({ token } = await createPersonalConnection('person', 'Limited script', 'api_token', { allowed_org_ids: ['beta'], read_only: true }));
+    const refused = await callTool('select_site', { organization_id: 'alpha', site_id: 'same-id', version: 'main' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/not allowed to use organization "alpha"/);
+    const beta = JSON.parse((await callTool('select_site', { organization_id: 'beta', site_id: 'same-id', version: 'main' })).content[0].text);
+    expect(beta.permission).toBe('read');
+  });
+
+  it('points an unauthenticated client at absolute protected resource metadata', async () => {
+    const response = await hosted({ request: new Request(`${origin}/api/mcp`, { method: 'POST' }) } as never) as Response;
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain(`resource_metadata="${origin}/.well-known/oauth-protected-resource"`);
   });
 });
 

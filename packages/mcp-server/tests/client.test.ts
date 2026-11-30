@@ -82,6 +82,28 @@ describe('TyperollClient', () => {
     expect(calls[0].init?.body).toBe(JSON.stringify({ title: 'hi' }));
   });
 
+  it('refuses dot segments in IDs before sending a request', () => {
+    const { fetch, calls } = mockFetch(() => json({}));
+    const c = new TyperollClient({ baseUrl: 'https://example.test', apiKey: 'k', fetchImpl: fetch });
+    for (const id of ['.', '..']) {
+      expect(() => c.get('site1', `pages/${encodeURIComponent(id)}`), id).toThrow(/not allowed/);
+      expect(() => c.get(id, 'pages'), id).toThrow(/not allowed/);
+      expect(() => c.rootGet(`organization/${encodeURIComponent(id)}`), id).toThrow(/not allowed/);
+      expect(() => c.developer('GET', `extensions/${encodeURIComponent(id)}`), id).toThrow(/not allowed/);
+    }
+    for (const path of ['pages/%2e%2e', 'pages/%2E', 'pages/..\\x', 'pages/../x?q=1']) {
+      expect(() => c.post('site1', path), path).toThrow(/not allowed/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps IDs that only contain dots alongside other characters', async () => {
+    const { fetch, calls } = mockFetch(() => json({}));
+    const c = new TyperollClient({ baseUrl: 'https://example.test', apiKey: 'k', fetchImpl: fetch });
+    await c.get('site1', `pages/${encodeURIComponent('...')}/a.b`, { q: '..' });
+    expect(calls[0]!.url).toBe('https://example.test/api/v1/sites/site1/pages/.../a.b?q=..');
+  });
+
   it('rootGet uses /v1 without a site prefix', async () => {
     const { fetch, calls } = mockFetch(() => json({ sites: [{ id: 's1', name: 'S1' }] }));
     const c = new TyperollClient({ baseUrl: 'https://example.test', apiKey: 'k', fetchImpl: fetch });
