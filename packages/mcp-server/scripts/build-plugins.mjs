@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,6 +13,7 @@ if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || 
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const manifest = { name: 'typeroll', version, description: 'Edit Typeroll CMS pages, create reusable design components and preview changes on one selected site.' };
 const recipe = await readFile(path.join(root, 'skills/tr-edit-site.md'), 'utf8');
+const archives = [];
 for (const client of ['openai', 'claude']) {
   const files = {
     'skills/tr-edit-site/SKILL.md': recipe,
@@ -29,8 +31,13 @@ for (const client of ['openai', 'claude']) {
     const destination = path.join(output, client, name);
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, body + '\n');
-    zip.file(name, body + '\n', { date: new Date('2026-01-01T00:00:00Z') });
+    zip.file(name, body + '\n', { date: new Date('2026-01-01T00:00:00Z'), createFolders: false });
   }
-  await writeFile(path.join(output, `typeroll-${client}.zip`), await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+  const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  const filename = `typeroll-${client === 'openai' ? 'agent' : 'claude'}-plugin-${version}.zip`;
+  await writeFile(path.join(output, `typeroll-${client}.zip`), bytes);
+  await writeFile(path.join(output, filename), bytes);
+  archives.push({ filename, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length });
 }
+await writeFile(path.join(output, `typeroll-plugins-${version}.json`), JSON.stringify({ version, endpoint: endpoint.href, archives }, null, 2) + '\n');
 console.log(`Prepared OpenAI and Claude plugin packages in ${output}`);

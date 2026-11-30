@@ -191,6 +191,25 @@ client that only sends fixed headers can use `Authorization: Bearer <your-api-ke
 with an [API key](../mcp-server/#choose-credentials). Never put a key in the URL.
 Clients that launch local processes can use the stdio command above.
 
+## Downloadable plugin packages
+
+From Core 0.3.59, each [GitHub release](https://github.com/Typeroll/typeroll/releases)
+also carries versioned plugin downloads under **Assets**:
+
+- `typeroll-agent-plugin-<MCP version>.zip`: the portable Agent Plugins format,
+  including a root manifest, the MCP connection and the editing skill. Cursor
+  supports this format alongside its own plugin format.
+- `typeroll-claude-plugin-<MCP version>.zip`: the Claude plugin layout with the
+  same connection and editing skill.
+- `typeroll-plugins-<MCP version>.json`: archive sizes and SHA-256 checksums.
+
+The packages use the Cloud OAuth endpoint and contain no API key, private App
+guide, hook or local process. Installation still requires your own sign-in and
+consent. They are downloadable packages, not a claim of vendor directory
+approval or completed testing in every client. Self-hosted operators can build
+the same packages with their own portal address; see the
+[plugin source instructions](https://github.com/Typeroll/typeroll/tree/main/packages/mcp-server/plugins).
+
 ## Help your agent read the docs
 
 Point the agent at the [documentation index for agents](../../llms.txt). It

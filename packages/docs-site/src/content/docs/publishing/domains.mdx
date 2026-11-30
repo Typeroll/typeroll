@@ -177,6 +177,12 @@ redirects without being listed; see below.
 
 ### The www counterpart redirects automatically
 
+Redirect hosts belong to the main website publication. Publishing another
+Version verifies its own review address, without changing or requiring the
+main website's www redirect. Core 0.3.59 also repairs older Version checkpoints
+that incorrectly inherited those redirect checks; the same job can continue
+without another build.
+
 Available from the Core release after 0.3.24. The apex and `www` of a website
 host belong together: with `www.example.com` as the website host,
 `example.com` answers 301 to it, and with `example.com` as the website host,

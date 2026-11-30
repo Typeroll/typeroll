@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.59
+
+- Keep live website redirect hosts out of separate Version publications and
+  repair inherited checks when an older publication checkpoint resumes.
+- Publish deterministic, versioned Agent Plugins and Claude plugin downloads
+  with checksum receipts. Release reruns verify existing bytes without
+  replacing assets. MCP advances to 0.45.157.
+
 ## 0.3.58
 
 - Return early Form refusals as JSON to the multipart JavaScript runtime, so

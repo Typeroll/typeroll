@@ -380,6 +380,13 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
     }
     const identity = gitConnection.github!;
     let publication = job.git_publication;
+    // Older coordinators could copy live redirect hosts into a Version's
+    // checkpoint. Repair that scope before normal or verification-only resume.
+    if (publication && args.versionId !== 'main' &&
+      (publication.redirect_hosts?.length || publication.redirect_preparations?.length || job.redirect_checks?.length)) {
+      publication = { ...publication, redirect_hosts: [], redirect_preparations: null };
+      await store.updateDoc(jobPath, { git_publication: publication, redirect_checks: [], verification_message: null });
+    }
     // A legacy preview is not the currently deployed main output and cannot switch traffic.
     if (publication?.release_branch) throw new ConnectionError('Publish for the new domain again to replace the current site. This older preparation used a separate preview.', 409, 'domain_republication_required');
     if (!publication) {
@@ -886,7 +893,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
         branch: publication.branch, deployment: publication.deployment_receipt ?? deployment, hostname: mediaManifest.media_host, dnsMode: domains.dns_mode,
         dnsProvider: mediaDns?.provider, dnsAccountId: mediaDns?.accountId, configureTraffic: !preparingDomain && domains.cutover_approved_revision !== domains.revision, orgId: args.orgId });
     }
-    if (!sameRedirectHosts({ ...domains.desired, redirect_hosts: publication.redirect_hosts }, domains.desired)) {
+    if (args.versionId === 'main' && !sameRedirectHosts({ ...domains.desired, redirect_hosts: publication.redirect_hosts }, domains.desired)) {
       publication = { ...publication, redirect_hosts: domains.desired.redirect_hosts ?? [], redirect_preparations: null };
       await store.updateDoc(jobPath, { git_publication: publication });
     }
