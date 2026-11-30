@@ -1053,7 +1053,9 @@ record `job.build_report`: `phases` contains measured milliseconds for source,
 sandbox, dependency installation, media, Extension assets, rendering and artifact
 transfer; `media` records materialization/rendering time and reused file/byte
 counts. These are runner measurements, excluding provider startup and the later
-static-verification step. Missing phases are unmeasured, not zero.
+static-verification step. The snapshot is taken before the final coordinator
+acknowledgement, so that request is outside the recorded runner timings.
+Missing phases are unmeasured, not zero.
 
 For an older Cloudflare engine, call `get_deploy_status` with `diagnostics: true`
 or `GET /api/v1/sites/{site}/deploys/{job}?diagnostics=1` after success. Typeroll
@@ -1061,6 +1063,11 @@ reads that job's existing provider result once and stores its numeric media
 measurements, when available, with `source: "provider_log"`. It returns no raw
 log or credentials, starts no build and does not change a successful status when
 diagnostics are unavailable. Ordinary polling does not fetch provider logs.
+
+Core 0.3.63 keeps the final handoff in the artifact recovery phase and recognizes
+the `complete` phase reported by installed 0.3.62 engines. A timed-out handoff
+still gets one bounded retry with its prepared media; permanent or integrity
+failures are not retried as transfer outages.
 
 From Core 0.3.56, a known renderer or shared-input change is reported immediately,
 without waiting for the old cache object to answer. In that case

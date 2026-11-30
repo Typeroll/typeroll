@@ -273,38 +273,38 @@ it('runs a publication build once more when build storage refused its artifact, 
 });
 
 // moveria-fr (2026-11-11, mwccjpmuxkwrx5): an engine request timed out after 30 s while the built site was handed over.
-it('runs a publication build once more when a request timed out while handing over the built site', async () => {
+it.each(['artifact', 'complete'])('recovers a timed-out publication handoff reported as %s only once', async stage => {
   const { key } = await prepare('publication');
   const path = `${buildTasksPath(org)}/${key}`;
   const timedOut = { cause: 'TimeoutError: The operation was aborted due to timeout', lines: ['TimeoutError: The operation was aborted due to timeout'] };
   const first = await (await request('claim', runnerToken, { protocol: 1 })).json();
-  expect((await request('fail', first.token, { key, lease_id: first.lease_id, stage: 'artifact', code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
+  expect((await request('fail', first.token, { key, lease_id: first.lease_id, stage, code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
   expect(await getStore().getDoc(path)).toMatchObject({ status: 'queued', artifact_upload_retried: true, error_code: 'artifact_transfer_timeout' });
   const second = await (await request('claim', runnerToken, { protocol: 1 })).json();
-  expect((await request('fail', second.token, { key, lease_id: second.lease_id, stage: 'artifact', code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
+  expect((await request('fail', second.token, { key, lease_id: second.lease_id, stage, code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
   expect(await getStore().getDoc(path)).toMatchObject({ status: 'failed', error_code: 'artifact_transfer_timeout' });
 });
 
-it('does not retry another failure of the artifact stage that is not a timeout', async () => {
+it.each(['artifact', 'complete'])('does not retry a permanent handoff failure reported as %s', async stage => {
   const { key } = await prepare('publication');
   const claim = await (await request('claim', runnerToken, { protocol: 1 })).json();
   const diagnostic = { cause: 'Error: publication_validation_failed', lines: [] };
-  expect((await request('fail', claim.token, { key, lease_id: claim.lease_id, stage: 'artifact', code: 'build_failed', diagnostic })).status).toBe(200);
+  expect((await request('fail', claim.token, { key, lease_id: claim.lease_id, stage, code: 'build_failed', diagnostic })).status).toBe(200);
   expect(await getStore().getDoc(`${buildTasksPath(org)}/${key}`)).toMatchObject({ status: 'failed', error_code: 'artifact_build_failed' });
 });
 
 // autopilot-sverige-ab-4 (2026-11-16): an engine update's verification timed out handing over its artifact once and the update was discarded.
-it('verifies an engine update once more when handing over its artifact timed out, and gives it up after a second failure', async () => {
+it.each(['artifact', 'complete'])('recovers an engine qualification handoff reported as %s only once', async stage => {
   const { key } = await prepare('qualification');
   const path = `${buildTasksPath(org)}/${key}`;
   const timedOut = { cause: 'TimeoutError: The operation was aborted due to timeout', lines: [] };
   const first = await (await request('claim', runnerToken, { protocol: 1 })).json();
-  expect((await request('fail', first.token, { key, lease_id: first.lease_id, stage: 'artifact', code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
+  expect((await request('fail', first.token, { key, lease_id: first.lease_id, stage, code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
   expect(await getStore().getDoc(path)).toMatchObject({ status: 'queued', artifact_upload_retried: true, error_code: 'artifact_transfer_timeout' });
   expect(await getStore().getDoc(engineConfigurationPath(org))).toMatchObject({ status: 'qualifying' });
   const second = await (await request('claim', runnerToken, { protocol: 1 })).json();
   expect(second).toMatchObject({ key });
-  expect((await request('fail', second.token, { key, lease_id: second.lease_id, stage: 'artifact', code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
+  expect((await request('fail', second.token, { key, lease_id: second.lease_id, stage, code: 'build_failed', diagnostic: timedOut })).status).toBe(200);
   expect(await getStore().getDoc(path)).toMatchObject({ status: 'failed', error_code: 'artifact_transfer_timeout' });
   expect(await getStore().getDoc(engineConfigurationPath(org))).toMatchObject({ status: 'disabled' });
 });

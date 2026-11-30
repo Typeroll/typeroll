@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.63
+
+- Keep artifact handoff failures in the artifact recovery phase while recording build timings. Recognize the `complete` phase reported by installed 0.3.62 engines, retain prepared media and retry a timed-out handoff only once. Permanent and integrity failures remain terminal.
+
 ## 0.3.62
 
 - Check publication forecasts through a bounded, cancellable storage metadata request without refreshing Cloudflare OAuth.
