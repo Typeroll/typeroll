@@ -190,13 +190,13 @@ export function cloudflareBlocker(code: CloudflareBlockerCode, context: Cloudfla
       return make('you', `Cloudflare no longer accepts Typeroll’s authorization for ${name}. The saved authorization can no longer be used; this does not establish whether it expired, was revoked or a previous renewal was lost. Reconnect Cloudflare with the same account; sites and media are kept.`,
         { kind: 'sign_in', label: 'Reconnect Cloudflare' });
     case 'authorization_refresh_pending':
-      return make('you', 'Cloudflare authorization is being renewed by another request. Wait a moment, then check the connection again.',
+      return make('you', 'Typeroll is renewing the Cloudflare connection. Wait a moment, then check the connection again.',
         { kind: 'retry', label: 'Check again' }, { retry_after: 2 });
     case 'authorization_refresh_save_failed':
-      return make('publisher', 'Typeroll could not confirm that the renewed Cloudflare authorization was saved. Check again after storage recovers. Typeroll will not replay the old refresh token. If the renewal remains uncertain, reconnect the same account.',
+      return make('publisher', 'Typeroll could not confirm that the renewed Cloudflare connection was saved. Wait a moment and check again. If the connection cannot be recovered, reconnect the same account. Sites and media are kept.',
         { kind: 'retry', label: 'Check again' });
     case 'authorization_refresh_uncertain':
-      return make('you', 'Typeroll could not confirm the outcome of a previous Cloudflare authorization renewal. It will not reuse the old refresh token. Reconnect the same account; sites, media and settings are kept. This does not mean you revoked access.',
+      return make('you', 'Typeroll could not confirm that an earlier Cloudflare connection renewal finished. Reconnect the same account; sites, media and settings are kept. This does not mean you revoked access.',
         { kind: 'sign_in', label: 'Reconnect Cloudflare' });
     case 'provider_unavailable':
       return make('you', 'Cloudflare did not respond as expected. Nothing was changed. Try again in a moment.', retryAction(context), context.retryAfter ? { retry_after: context.retryAfter } : {});

@@ -32,7 +32,7 @@ export function cloudflareRefreshAttempt(orgId: string, groupId: string, revisio
 }
 
 export class CloudflareRefreshSaveError extends ConnectionError {
-  constructor() { super('Typeroll could not confirm that the renewed Cloudflare authorization was saved. Check the connection again; the old refresh token will not be replayed.', 503, 'authorization_refresh_save_failed'); }
+  constructor() { super('Typeroll could not confirm that the renewed Cloudflare connection was saved. Wait a moment and check the connection again.', 503, 'authorization_refresh_save_failed'); }
 }
 
 /** Same ciphertext/revision on every retry also recognizes a committed write whose acknowledgement was lost. */
