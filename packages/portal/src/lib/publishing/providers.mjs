@@ -272,13 +272,29 @@ export async function publishTree(github, { owner, repo, branch = 'main', files,
   return { commit: commit.sha, changed: true, branch };
 }
 
+/**
+ * The command a Pages project without a shared build engine runs on each pushed
+ * publication. Dependency install scripts are skipped: the build may hold
+ * TYPEROLL_BUILD_MEDIA_ACCESS, and its native tools (esbuild, sharp, Pagefind)
+ * load prebuilt binaries from their platform packages without them.
+ */
+export const PAGES_BUILD_COMMAND = 'npm ci --ignore-scripts && npm run build';
+/** The command projects created before Core 0.3.66 were given; the next publication replaces it. */
+export const LEGACY_PAGES_BUILD_COMMAND = 'npm ci && npm run build';
+const PAGES_BUILD_CONFIG = { build_command: PAGES_BUILD_COMMAND, destination_dir: 'dist', root_dir: '/' };
+
+/** Whether a Pages project runs a build command Typeroll configured: the current one, or the one it replaces. */
+export function isPagesBuildCommand(command) {
+  return command === PAGES_BUILD_COMMAND || command === LEGACY_PAGES_BUILD_COMMAND;
+}
+
 export function pagesProjectBody({ owner, repo, repository, project }) {
   repoRoute(owner, repo);
   if (!/^[a-z0-9][a-z0-9-]{0,57}$/.test(project)) throw new Error('Invalid Pages project name');
   return {
     name: project,
     production_branch: 'main',
-    build_config: { build_command: 'npm ci && npm run build', destination_dir: 'dist', root_dir: '/' },
+    build_config: { ...PAGES_BUILD_CONFIG },
     deployment_configs: Object.fromEntries(['production', 'preview'].map((environment) => [environment, {
       env_vars: { NODE_VERSION: { type: 'plain_text', value: BUILD_RUNTIME }, SKIP_DEPENDENCY_INSTALL: { type: 'plain_text', value: 'true' } },
     }])),
@@ -305,7 +321,8 @@ export function assertPagesProject(actual, expected) {
       a?.repo_name !== e.repo_name || a?.production_branch !== 'main' || a?.production_deployments_enabled !== true ||
       a?.preview_deployment_setting !== 'custom' || JSON.stringify(a?.preview_branch_includes) !== '["version-*"]' ||
       (a?.preview_branch_excludes?.length ?? 0) !== 0 ||
-      actual.build_config?.build_command !== expected.build_config.build_command ||
+      (actual.build_config?.build_command !== expected.build_config.build_command &&
+        !(expected.build_config.build_command === PAGES_BUILD_COMMAND && actual.build_config?.build_command === LEGACY_PAGES_BUILD_COMMAND)) ||
       actual.build_config?.destination_dir !== 'dist' || !['', '/'].includes(actual.build_config?.root_dir ?? '') ||
       !environmentMatches || (actual.domains ?? []).some((domain) => domain !== `${expected.name}.pages.dev`) || actual.uses_functions === true) {
     throw new Error('Pages project does not match the isolated static Git publication plan');
@@ -362,4 +379,24 @@ export async function setPagesBuildMediaAccess(provider, projectRoot, environmen
   return provider(projectRoot, { method: 'PATCH', body: { deployment_configs: {
     [environment]: { env_vars: { TYPEROLL_BUILD_MEDIA_ACCESS: { type: 'secret_text', value: JSON.stringify(access) } } },
   } } });
+}
+
+/**
+ * Remove the media grant from one Pages environment once the build that needed
+ * it has finished. Pages deletes an environment variable that is set to null.
+ */
+export async function clearPagesBuildMediaAccess(provider, projectRoot, environment) {
+  if (!['production', 'preview'].includes(environment)) throw new Error('Invalid Pages build environment');
+  return provider(projectRoot, { method: 'PATCH', body: { deployment_configs: {
+    [environment]: { env_vars: { TYPEROLL_BUILD_MEDIA_ACCESS: null } },
+  } } });
+}
+
+/**
+ * Give a project created by an earlier release the current build command
+ * before its next build. Only the three build settings Typeroll manages are
+ * sent, with the values a new project gets.
+ */
+export async function setPagesBuildCommand(provider, projectRoot) {
+  return provider(projectRoot, { method: 'PATCH', body: { build_config: { ...PAGES_BUILD_CONFIG } } });
 }

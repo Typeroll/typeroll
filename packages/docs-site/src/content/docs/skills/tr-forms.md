@@ -125,6 +125,11 @@ update_form form_id=contact patch={ actions: [
 ] }
 ```
 
+`include_all` appends every submitted value only to emails with fixed
+recipients. An email whose `to`, `cc` or `bcc` uses a `{{field}}` (the
+confirmation above) contains only its own subject and body; put the values it
+should show in the body as `{{field}}` placeholders.
+
 An email action with `trigger: "partial_abandoned"` and `after_hours: 2` is
 sent once for a multi-step submission that stopped part-way and has not moved
 on for two hours (never for completed ones) — opt-in follow-up on leads who

@@ -55,7 +55,7 @@ const actionSchema = z.object({
   id: z.string().optional().describe('Keep an existing action\'s id to update it in place (webhooks keep their stored secret).'),
   type: z.string().describe('"email", "webhook", or an action type provided by an installed app (see get_form_capabilities).'),
   config: z.record(z.string(), z.unknown()).describe(
-    'email: { to, subject, body, cc?, bcc?, reply_to?, include_all?, format?: "html"|"text" } — to/subject/body may use {{field}} placeholders, e.g. to: "{{email}}" for a confirmation to the visitor. ' +
+    'email: { to, subject, body, cc?, bcc?, reply_to?, include_all?, format?: "html"|"text" } — to/subject/body may use {{field}} placeholders, e.g. to: "{{email}}" for a confirmation to the visitor. include_all appends every submitted value, but only when to, cc and bcc are fixed addresses; with a {{field}} recipient it is ignored and the email contains only its subject and body. ' +
     'webhook: { url (https), fields: ["name","email"] (only these values are sent), secret (signing secret; send "••••••••" to keep the stored one) }.',
   ),
   trigger: z.enum(['complete', 'partial_abandoned']).optional().describe(

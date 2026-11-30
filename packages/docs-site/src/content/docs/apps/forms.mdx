@@ -75,6 +75,14 @@ also run configured actions, such as sending an email notification. Email
 credentials are configured separately under the site's email settings and
 stored encrypted.
 
+An email whose `to`, `cc` or `bcc` takes an address from the answers (for
+example a confirmation to `{{email}}`) contains only its own subject and body.
+It never appends the list of all submitted values, even when **Append all
+submitted values** (`include_all`) is set; `{{field}}` placeholders in its
+subject and body are still filled in. Notifications to fixed addresses append
+the list as configured. See
+[Email notifications and webhooks](../../tools/forms/#email-notifications-and-webhooks).
+
 ## Privacy and retention
 
 A submission stores the answers, its status and step, and timestamps. The

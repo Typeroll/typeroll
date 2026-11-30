@@ -144,7 +144,7 @@ const CORE_ACTIONS: FormActionDef[] = [
       { key: 'to', label: 'To', type: 'text', required: true, help: 'Supports {{field}} — e.g. {{email}} for an autoresponder.' },
       { key: 'subject', label: 'Subject', type: 'text', required: true },
       { key: 'body', label: 'Body', type: 'text', required: true },
-      { key: 'include_all', label: 'Append all submitted values', type: 'boolean', default: true },
+      { key: 'include_all', label: 'Append all submitted values', type: 'boolean', default: true, help: 'Ignored when To, Cc or Bcc uses a {{field}}: an email to a submitted address contains only its own subject and body.' },
     ],
     run: async (action, ctx) => {
       const connector = await resolveSiteEmailConnector(ctx.orgId, ctx.siteId);

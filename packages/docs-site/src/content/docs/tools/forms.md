@@ -186,6 +186,13 @@ chosen option. Hidden fields with no value, such as `utm_source` when the
 visitor did not arrive from a campaign, are left out. Multi-line answers keep
 their line breaks.
 
+`include_all` applies only to emails with fixed recipients. When `to`, `cc` or
+`bcc` contains a `{{field}}` placeholder, such as a confirmation to
+`{{email}}`, the email contains only its own subject and body and
+`include_all` is ignored (the stored value is kept). Put the values the
+recipient should see in the body as `{{field}}` placeholders. To send yourself
+the full list as well, use a separate action addressed to a fixed address.
+
 Reading and writing actions needs admin permission, as in the portal. With
 other permissions `read_form` returns `actions: []` and a write that includes
 `actions` is refused with `403`.

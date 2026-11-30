@@ -11,12 +11,17 @@ export function githubSsoUrl(value: unknown): string | null;
 export function digest(value: string | Uint8Array): string;
 export function publishTree(client: ProviderClient, options: { owner: string; repo: string; branch?: string; files: Record<string, string>; message: string; retryDelays?: number[] }): Promise<{ commit: string; changed: boolean; branch: string }>;
 export function pagesProjectBody(options: { owner: string; repo: string; repository: any; project: string }): any;
+export const PAGES_BUILD_COMMAND: string;
+export const LEGACY_PAGES_BUILD_COMMAND: string;
+export function isPagesBuildCommand(command: unknown): boolean;
 export function matchingDeployment(deployments: any[], target: { project: string; commit: string; branch: string; ignoreSkipped?: boolean }): any;
 export function assertSuccessfulStaticDeployment(deployment: any, project?: any): void;
 
 export function findPublicationDeployment(provider: ProviderClient, projectRoot: string, target: { project: string; commit: string; branch: string; ignoreSkipped?: boolean }): Promise<any>;
 export function setPagesBuildMediaAccess(provider: ProviderClient, projectRoot: string, environment: string, access: unknown): Promise<any>;
 export function setPagesNodeVersion(provider: ProviderClient, projectRoot: string): Promise<any>;
+export function clearPagesBuildMediaAccess(provider: ProviderClient, projectRoot: string, environment: string): Promise<any>;
+export function setPagesBuildCommand(provider: ProviderClient, projectRoot: string): Promise<any>;
 
 export function ensureGithubMainBranch(client: ProviderClient, options: { owner: string; repo: string; repository: any }): Promise<any>;
 

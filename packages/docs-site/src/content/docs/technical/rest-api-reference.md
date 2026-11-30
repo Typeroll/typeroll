@@ -1065,8 +1065,8 @@ Add a Typeroll package (.typeroll) to the organization collection without changi
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB). |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB). |
 
 ### `insert_from_collection`
 
@@ -1409,7 +1409,7 @@ Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-
 
 Permission: `read`
 
-Read the current state of the site's custom domain. Returns `{ hostname, status, dns_target, verified_at, failure_reason }` or `null` when no domain is attached. Status is one of 'pending' (DNS not yet verified), 'verified' (DNS + cert OK, awaiting customer activation), 'live' (production URL is now the custom domain), 'failed' (Cloudflare returned an error — see failure_reason).
+Read the current state of the site's custom domain. Returns `{ hostname, status, dns_target, verified_at, failure_reason, requirements, notes, alias }` or `null` when no domain is attached. Status is one of 'pending' (DNS not yet verified), 'verified' (DNS + cert OK, awaiting customer activation), 'live' (production URL is now the custom domain), 'failed' (Cloudflare returned an error — see failure_reason). `requirements` lists the DNS records to add, each `{ phase, type, name, content, status }`: phase 'validation' proves ownership (for example a TXT record), 'traffic' routes visitors; status 'required' still has to be added, 'configured' was found. A pending domain with required records is waiting for them, not failing: show the user exactly these records and the `notes`. `alias` carries the same fields for the other hostname of an apex/www pair. Older servers omit requirements and notes; then point a CNAME at dns_target.
 
 ### `add_domain`
 
@@ -1417,7 +1417,7 @@ Read the current state of the site's custom domain. Returns `{ hostname, status,
 
 Permission: `write`
 
-Attach a custom domain to this site. The site MUST NOT already have a domain set — remove the existing one first. Declaring the domain makes it canonical immediately and queues a production deploy by default; point DNS only after that deploy. Returns the CNAME target. Use `poll_domain` to observe DNS/SSL verification. There is no separate activation step in the current domain-first workflow.
+Attach a custom domain to this site. The site MUST NOT already have a domain set — remove the existing one first. Declaring the domain makes it canonical immediately and queues a production deploy by default; point DNS only after that deploy. Returns the domain state as read_domain does: add the DNS records in `requirements` (or a CNAME to dns_target when none are listed). Use `poll_domain` to observe DNS/SSL verification. There is no separate activation step in the current domain-first workflow.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1431,7 +1431,7 @@ Attach a custom domain to this site. The site MUST NOT already have a domain set
 
 Permission: `write`
 
-Ask Cloudflare for the current state of the attached domain and update the site doc accordingly. Idempotent — call after DNS changes propagate. Returns the new state; status may have advanced from 'pending' to 'verified' or 'failed'.
+Ask Cloudflare for the current state of the attached domain and update the site doc accordingly. Idempotent — call after DNS changes propagate. Returns the new state; status may have advanced from 'pending' to 'verified' or 'failed'. While pending, `requirements` shows which DNS records are still required and which were found.
 
 ### `activate_domain`
 
@@ -2684,8 +2684,8 @@ Read a Typeroll package and show what importing it into the site would do, witho
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB), instead of data_base64. |
 | `options` | body | object | no |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -2699,8 +2699,8 @@ Import a Typeroll package into the site: media first (into the Media library, re
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB), instead of data_base64. |
 | `options` | body | object | yes |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -4523,8 +4523,8 @@ Create + bootstrap a NEW site in your org. Blank (default): seeds default settin
 | `from_site_id` | body | string | no | Start as a copy of this site of your organization. REST body: `from: { site_id }`. |
 | `from_site_version` | body | string | no | With from_site_id: copy this version (branch) of the site instead of main. REST body: `from.version`. |
 | `from_collection_entry` | body | string | no | Start from this `package` entry of the organization collection. REST body: `from: { collection_entry }`. |
-| `from_package_base64` | body | string | no | Start from a whole-site .typeroll package, base64-encoded (at most 32 MB). REST body: `from: { package: { data_base64 } }`. |
-| `from_package_url` | body | string | no | Start from a whole-site .typeroll package downloaded from this https:// address (up to 200 MB). REST body: `from: { package: { source_url } }`. |
+| `from_package_base64` | body | string | no | Start from a whole-site .typeroll package, base64-encoded (at most 16 MB). REST body: `from: { package: { data_base64 } }`. |
+| `from_package_url` | body | string | no | Start from a whole-site .typeroll package downloaded from this https:// address (up to 24 MB). REST body: `from: { package: { source_url } }`. |
 | `design` | body | "full" \| "styles" \| "content" | no | With a template: how much of its look to take (default "full"). REST body: `options.design`. |
 | `fonts` | body | boolean | no | With a template and design "full": take its font roles and font files (default true). REST body: `options.fonts`. |
 | `font_licence_confirmed` | body | boolean | no | true: the user confirmed the licence of the template's font files allows use on the new site. REST body: `options.font_licence_confirmed`. |

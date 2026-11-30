@@ -223,3 +223,24 @@ it('stops mail to submitted addresses when the site reached its daily transactio
   expect(sendMock.mock.calls.map((c) => (c[1] as { to: string }).to)).toEqual(['admin@site.com']);
   vi.mocked(console.warn).mockRestore();
 });
+it('sends a confirmation to a submitted address without the other submitted values, even with include_all', async () => {
+  await setup(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  await getStore().setDoc(`${paths.forms(ORG, SITE)}/kontakt`, {
+    name: 'Kontakt',
+    steps: [{ id: 'main', blocks: [
+      { id: 'f-email', type: 'form/email', data: { name: 'email', label: 'E-post', required: true } },
+      { id: 'f-message', type: 'form/textarea', data: { name: 'message', label: 'Meddelande' } },
+    ] }],
+    actions: [
+      { type: 'email', config: { to: 'admin@site.com', subject: 'New', body: '<p>got one</p>', include_all: true } },
+      { type: 'email', config: { to: '{{email}}', subject: 'Thanks', body: '<p>Hi {{email}}</p>', include_all: true } },
+    ],
+    created_at: new Date().toISOString(),
+  });
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'someone@example.com', message: 'Unsolicited text' }))).status).toBe(200);
+  const byRecipient = new Map(sendMock.mock.calls.map((c) => [(c[1] as { to: string }).to, c[1] as { html: string }]));
+  expect(byRecipient.get('someone@example.com')!.html).toBe('<p>Hi someone@example.com</p>');
+  expect(byRecipient.get('admin@site.com')!.html).toContain('Unsolicited text');
+});

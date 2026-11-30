@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import {
   digest, createProviderClient, assertInstallation, publishTree, pagesProjectBody,
   assertPagesProject, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, setPagesNodeVersion, assertSuccessfulStaticDeployment,
+  clearPagesBuildMediaAccess, setPagesBuildCommand, isPagesBuildCommand, PAGES_BUILD_COMMAND, LEGACY_PAGES_BUILD_COMMAND,
 } from './lib/customer-publishing.mjs';
 import {
   buildPublishingProbePlan, probePublicationFiles, prepareProbeDirectory,
@@ -157,6 +158,7 @@ test('Pages validation rejects another repo, dynamic execution, custom domains a
     { ...expected, uses_functions: true }, { ...expected, domains: ['customer.example'] },
     { ...expected, deployment_configs: {} },
     { ...expected, build_config: { ...expected.build_config, destination_dir: 'other' } },
+    { ...expected, build_config: { ...expected.build_config, build_command: 'npm install && npm run build' } },
     { ...expected, source: { type: 'github', config: { ...expected.source.config, repo_id: '99' } } },
     { ...expected, source: { type: 'github', config: { ...expected.source.config, preview_deployment_setting: 'all' } } },
   ]) assert.throws(() => assertPagesProject(actual, expected), /does not match/);
@@ -364,4 +366,30 @@ test('a Pages project builds with the current build runtime, also one created by
     production: { env_vars: { NODE_VERSION: { type: 'plain_text', value: BUILD_RUNTIME } } },
     preview: { env_vars: { NODE_VERSION: { type: 'plain_text', value: BUILD_RUNTIME } } },
   } } } }]);
+});
+
+test('a new Pages project installs dependencies without their install scripts; an earlier project is switched in place', async () => {
+  assert.equal(PAGES_BUILD_COMMAND, 'npm ci --ignore-scripts && npm run build');
+  assert.equal(LEGACY_PAGES_BUILD_COMMAND, 'npm ci && npm run build');
+  const expected = pagesProjectBody({ owner: 'owner', repo: 'site', project: 'site', repository: { id: 17, owner: { id: 18 } } });
+  assert.deepEqual(expected.build_config, { build_command: PAGES_BUILD_COMMAND, destination_dir: 'dist', root_dir: '/' });
+  // A project created by an earlier release still matches until its next publication switches it.
+  assert.doesNotThrow(() => assertPagesProject({ ...expected, build_config: { ...expected.build_config, build_command: LEGACY_PAGES_BUILD_COMMAND } }, expected));
+  for (const command of [PAGES_BUILD_COMMAND, LEGACY_PAGES_BUILD_COMMAND]) assert.equal(isPagesBuildCommand(command), true);
+  for (const command of ['npm install && npm run build', 'npm ci --ignore-scripts && npm run build && curl x', undefined, '']) assert.equal(isPagesBuildCommand(command), false);
+  const calls = [];
+  await setPagesBuildCommand(async (route, options) => { calls.push({ route, options }); }, '/projects/site');
+  // Only the build settings Typeroll manages: environment variables and the source stay untouched.
+  assert.deepEqual(calls, [{ route: '/projects/site', options: { method: 'PATCH', body: { build_config: { build_command: PAGES_BUILD_COMMAND, destination_dir: 'dist', root_dir: '/' } } } }]);
+});
+
+test('Pages media access is removed from one environment only, by setting the variable to null', async () => {
+  const calls = [];
+  const provider = async (route, options) => { calls.push({ route, options }); };
+  for (const environment of ['production', 'preview']) {
+    await clearPagesBuildMediaAccess(provider, '/projects/synthetic', environment);
+    assert.deepEqual(calls.at(-1), { route: '/projects/synthetic', options: { method: 'PATCH', body: { deployment_configs: { [environment]: { env_vars: { TYPEROLL_BUILD_MEDIA_ACCESS: null } } } } } });
+  }
+  await assert.rejects(clearPagesBuildMediaAccess(provider, '/projects/synthetic', 'other'), /Invalid/);
+  assert.equal(calls.length, 2);
 });

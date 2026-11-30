@@ -820,6 +820,16 @@ publishing. Background image preparation waits for that update. A Cloudflare
 Pages project that builds the publication itself gets the new `NODE_VERSION`
 with the next publication.
 
+From Core 0.3.66 a Cloudflare Pages project that builds the publication itself,
+without a shared build engine, runs `npm ci --ignore-scripts && npm run build`.
+Dependency install scripts do not run while the build holds the temporary media
+grant; esbuild, sharp and Pagefind use their prebuilt platform packages. A
+project created by an earlier Core runs `npm ci && npm run build` until its next
+publication, which switches the command before pushing. After the build has
+finished, the publication removes the media grant from the project's
+environment variables; a grant that could not be removed expires on its own.
+Shared build engines already install without install scripts.
+
 From Core 0.3.35 each engine in `read_organization_build_engine` reports
 `node_version`, the Node.js version its builds run on, and
 `required_node_version`, the one this Typeroll builds with.

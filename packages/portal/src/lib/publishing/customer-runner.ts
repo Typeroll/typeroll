@@ -30,7 +30,7 @@ import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
-import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, setPagesNodeVersion, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError } from './providers.mjs';
+import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError } from './providers.mjs';
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
@@ -210,6 +210,24 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
   };
   const releaseBuildAccess = async () => {
     for (const environment of ['production', 'preview']) await store.compareAndUpdateDoc<any>(`${paths.site(args.orgId, args.siteId)}/publishing_build_slots/${environment}`, value => value.job_id === args.jobId, { job_id: null });
+  };
+  /**
+   * After this job's Pages build has finished, remove the media grant it set
+   * on the project. Only the job holding an environment's build slot set that
+   * grant, and no other job can set a new one before the slot is released, so
+   * call this before releaseBuildAccess. A failed removal does not stop the
+   * publication; the grant expires on its own.
+   */
+  const clearBuildMediaAccess = async (provider: Awaited<ReturnType<typeof cloudflareClient>>, projectRoot: string) => {
+    for (const environment of ['production', 'preview'] as const) {
+      const slot = await store.getDoc<{ job_id: string | null }>(`${paths.site(args.orgId, args.siteId)}/publishing_build_slots/${environment}`);
+      if (slot?.job_id !== args.jobId) continue;
+      try { await clearPagesBuildMediaAccess(provider, projectRoot, environment); }
+      catch (error) {
+        console.warn(JSON.stringify({ event: 'pages_build_media_access_not_cleared', site_id: args.siteId, job_id: args.jobId, environment,
+          ...(error instanceof ProviderError ? { status: error.status, codes: error.codes } : {}) }));
+      }
+    }
   };
   /**
    * Record the outcome of a media delivery check. Ready returns the publication
@@ -683,6 +701,8 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       // A Pages project builds this publication itself: give it the runtime the site template needs.
       if (!publication.build_engine_revision) await setPagesNodeVersion(cloudflare, projectRoot);
       if (!publication.build_engine_revision && (connectedProject.source?.type !== 'github' || String(connectedProject.source.config?.repo_id) !== String(repository.id))) throw new ConnectionError('Cloudflare is connected to a different repository.', 409);
+      // Projects created before Core 0.3.66 run dependency install scripts; switch them before this push starts a build.
+      if (!publication.build_engine_revision && connectedProject.build_config?.build_command === LEGACY_PAGES_BUILD_COMMAND) await setPagesBuildCommand(cloudflare, projectRoot);
       if (!publication.build_engine_revision && (frozen.media_manifest?.entries?.length || frozen.retained_media_manifests?.length)) {
         const environment = publication.branch === 'main' ? 'production' : 'preview';
         // Pages shares preview environment variables across version branches. Keep the grant stable until this build finishes.
@@ -719,7 +739,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       project = await cloudflare(projectRoot);
     }
     if (!publication.build_engine_revision && !publication.candidate_verified_id && (project.source?.type !== 'github' || project.source.config?.owner !== publication.owner || project.source.config?.repo_name !== publication.repo ||
-        project.production_branch !== 'main' || project.build_config?.build_command !== 'npm ci && npm run build')) {
+        project.production_branch !== 'main' || !isPagesBuildCommand(project.build_config?.build_command))) {
       throw new ConnectionError('Cloudflare must use the generated GitHub repository and static build configuration.', 409);
     }
     if (!publication.commit) throw new Error('Frozen publication has no Git commit');
@@ -839,6 +859,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       if (!matchingDeployment([deployment], { project: publication.project, commit: publication.commit!, branch: publication.branch })) throw new ConnectionError('Cloudflare returned a different deployment. Retry verification of the generated Git commit.', 409, 'deployment_identity_mismatch');
       try { assertSuccessfulStaticDeployment(deployment, project); }
       catch { throw new ConnectionError('Cloudflare has not confirmed that this exact deployment uses static files only. Open the Cloudflare build status before retrying.', 409, 'static_build_verification_required'); }
+      if (!publication.build_engine_revision) await clearBuildMediaAccess(cloudflare, projectRoot);
       await releaseBuildAccess();
       if (candidate.protocol !== 'https:' || !candidate.hostname.endsWith(`.${publication.project}.pages.dev`) || candidate.username || candidate.password || candidate.port) throw new Error('Unexpected Cloudflare deployment origin');
       if (preparingDomain && args.versionId === 'main' && domains.cutover_approved_revision !== domains.revision) {
