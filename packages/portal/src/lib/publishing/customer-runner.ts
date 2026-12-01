@@ -79,7 +79,7 @@ interface GitPublication extends CustomerVerification {
   bulk_activated?: boolean;
   candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any; project_prepared?: boolean; website_preparation?: import('./domain-provider').DomainPreparation | null; media_preparation?: import('./domain-provider').DomainPreparation | null; public_media_prepared?: boolean; traffic_applied?: boolean;
   /** Set only after this publication's media hosts were provisioned and served its exact files. The older boolean alone is never proof. */
-  public_media_receipt?: { scope: string; verified_at: string; checked: number; duration_ms?: number } | null;
+  public_media_receipt?: { scope: string; verified_at: string; checked: number; reused?: number; duration_ms?: number } | null;
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
   hosting_group_id?: string; hosting_group_revision?: string;
   owner: string; repo: string; project: string; account_id: string; branch: string;
@@ -241,7 +241,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
       console.info(JSON.stringify({ event: 'publication_media_pending', site_id: args.siteId, job_id: args.jobId, host: result.pending.host, issue: result.pending.issue, http_status: result.pending.http_status ?? null }));
       return null;
     }
-    const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked,
+    const next = { ...publication, public_media_prepared: true, public_media_receipt: { scope: result.scope, verified_at: new Date().toISOString(), checked: result.checked, ...(result.reused !== undefined ? { reused: result.reused } : {}),
       ...(result.duration_ms !== undefined ? { duration_ms: result.duration_ms } : {}) } };
     await assertLease();
     await store.updateDoc(jobPath, { git_publication: next, ...(current?.media_delivery ? { media_delivery: null, verification_message: null } : {}) });
@@ -819,7 +819,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
           // media host that does not serve its files yet, share copies included.
           const snapshot = await readSnapshot(args, publication);
           if (snapshot.media_manifest?.entries?.length) {
-            const prepared = await recordMediaDelivery(publication, await preparePublicMediaDelivery(args.orgId, snapshot.media_manifest));
+            const prepared = await recordMediaDelivery(publication, await preparePublicMediaDelivery(args.orgId, snapshot.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication.domain_revision }));
             if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
             publication = prepared;
           }
@@ -894,7 +894,7 @@ export async function executeCustomerPublication(args: EnqueueArgs): Promise<Dep
     // build stores its media while it deploys; a job resumed from before media
     // receipts existed, or whose preparation never finished, is checked now.
     if (!publication.public_media_receipt && frozen.media_manifest?.entries?.length) {
-      const prepared = await recordMediaDelivery(publication, await preparePublicMediaDelivery(args.orgId, frozen.media_manifest));
+      const prepared = await recordMediaDelivery(publication, await preparePublicMediaDelivery(args.orgId, frozen.media_manifest, { reuseVerified: !preparingDomain, domainRevision: publication.domain_revision }));
       if (!prepared) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
       publication = prepared;
     }

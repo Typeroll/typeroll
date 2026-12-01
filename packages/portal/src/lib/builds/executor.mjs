@@ -1,3 +1,5 @@
+import { dependencyCacheKey } from './dependency-cache-key.mjs';
+import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -349,7 +351,7 @@ export function runStep(binary, args, { cwd, env, timeout, signal }) {
   });
 }
 
-export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
+export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob) {
   if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
   const origin = new URL(config.origin);
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password || !/^[a-zA-Z0-9_-]{1,128}$/.test(config.org_id)) throw Error('invalid_build_coordinator');
@@ -360,7 +362,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
     if (!response.ok) throw Error(`coordinator_${response.status}`);
     return response.json();
   };
-  const job = await request('claim', runnerToken, { protocol: 1, media_batch_access: true, static_verification: true, render_cache: true, asset_cache: true, diagnostics: true });
+  const job = claimedJob ?? await request('claim', runnerToken, { protocol: 1, media_batch_access: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, diagnostics: true });
   if (!job) { console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'idle' })); return; }
   // Exact credential values this attempt holds; removed from anything it reports.
   const secrets = secretValues([runnerToken, job.token, job.media_access]);
@@ -391,8 +393,10 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
     if (url.protocol !== 'https:' || url.hostname !== `${job.storage_account_id}.r2.cloudflarestorage.com` || url.username || url.password || url.port) throw Error('invalid_build_storage');
     return url;
   };
-  let previousAssets, reusableFiles = {}, preparedMediaFiles = [], materializePublication, renderPublication;
-  const mediaReport = { reused_files: 0, reused_bytes: 0, materialization_ms: 0, rendering_ms: 0 };
+  let dependencyHash;
+  let previousAssets, reusableFiles = {}, preparedEntries = {}, preparedMediaFiles = [], materializePublication, renderPublication;
+  const dependencyReport = { cache: 'ineligible', bytes: 0 };
+  const mediaReport = { metadata_reused: 0, reused_files: 0, reused_bytes: 0, materialization_ms: 0, rendering_ms: 0 };
   try {
     await fs.mkdir(work);
     const bytes = await responseBytes(await fetchImpl(storageUrl(job.source_url), { redirect: 'error', signal: AbortSignal.timeout(60000) }), MAX_SOURCE_BYTES);
@@ -415,7 +419,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
       });
       const upload = await request('upload', job.token, { ...attempt, artifact_format: 2 });
       await putArtifact(fetchImpl, storageUrl(upload.artifact_url), { contentType: upload.content_type, body: artifact, timeout: 60000 });
-      await request('complete', job.token, { ...attempt, sha256: sha256(artifact) });
+      await request('complete', job.token, { ...attempt, sha256: sha256(artifact), verification_report: { duration_ms: Date.now() - startedAt, checked: cursor, execution: claimedJob ? 'warm' : 'cold' } });
       console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'verified', job: job.identity.job_id, completed: cursor, total: job.media_total, downloaded_bytes: downloaded, peak_rss_kib: process.resourceUsage().maxRSS }));
       return;
     }
@@ -449,6 +453,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
         previousAssets = validateDirectReceipt(JSON.parse(cached[DIRECT_RECEIPT].toString('utf8')));
         const grant = await request('direct-upload', job.token, attempt);
         reusableFiles = await availablePagesAssets(previousAssets, grant, fetchImpl);
+        preparedEntries = previousAssets.prepared_entries ?? {};
       } catch (error) {
         previousAssets = undefined; reusableFiles = {};
         console.log(`TYPEROLL_MEDIA_CACHE unavailable (${transferFailureReason(error)}); downloading every required media file instead of reusing the previous publication's`);
@@ -482,7 +487,32 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
       await run(['qualification.mjs']);
     } else {
       setStage('dependencies');
-      await run(['/runtime/lib/node_modules/npm/bin/npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], true);
+      const dependencyScope = dependencyCacheKey(files, BUILD_RUNTIME);
+      dependencyReport.cache = dependencyScope ? 'miss' : 'ineligible';
+      let restoredDependencies = false;
+      if (dependencyScope && job.dependency_cache?.scope === dependencyScope) {
+        try {
+          const response = await fetchImpl(storageUrl(job.dependency_cache.url), { redirect: 'error', signal: AbortSignal.timeout(30000) });
+          if (!response.ok) throw Error('dependency_cache_unavailable');
+          const cached = await responseBytes(response, MAX_DEPENDENCY_CACHE_BYTES);
+          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256);
+          restoredDependencies = true; dependencyReport.cache = 'hit'; dependencyReport.bytes = cached.length;
+          console.log('TYPEROLL_DEPENDENCIES restored verified locked dependencies');
+        } catch { console.log('TYPEROLL_DEPENDENCIES cache unavailable; installing the locked dependencies'); }
+      }
+      if (!restoredDependencies) {
+        await run(['/runtime/lib/node_modules/npm/bin/npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], true);
+        if (dependencyScope) {
+          try {
+            // Capture before running any source script. Later build mutations
+            // never enter a shared dependency cache.
+            const cached = await packDependencies(work, dependencyScope);
+            const grant = await request('dependency-cache-upload', job.token, attempt);
+            await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/octet-stream', body: cached, timeout: 60000 });
+            dependencyHash = sha256(cached);
+          } catch { console.log('TYPEROLL_DEPENDENCIES could not retain optional locked dependency cache'); }
+        }
+      }
       await fs.mkdir(path.join(work, '.typeroll-runner'));
       await writeWorkFile(work, '.typeroll-runner/prepare.mjs',
         "import fs from 'node:fs/promises'; import { prepareMedia } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const files=await prepareMedia(publication,'/work'); await fs.writeFile('/work/.typeroll-runner/prepared.json',JSON.stringify({publication_id:publication.publication_id,media:publication.media,files}));\n");
@@ -512,27 +542,29 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
         await writeWorkFile(work, 'dist/preparation.json', JSON.stringify({ publication_id: job.identity.publication_id, completed: job.media_total }));
       } else {
       materializePublication = async reusable => {
-        const materializationStarted = Date.now();
+        const materializationStarted = Date.now(); mediaReport.metadata_reused = 0;
         await writeWorkFile(work, '.typeroll-runner/reusable-media.json', JSON.stringify(reusable));
+        await writeWorkFile(work, '.typeroll-runner/prepared-entries.json', JSON.stringify(preparedEntries));
         // Only this trusted media stage receives exact publication-scoped object grants.
         if (job.media_access_batched && job.media_total) {
-          const prepared = { publication_id: job.identity.publication_id, media: [], files: [] };
+          const prepared = { publication_id: job.identity.publication_id, media: [], files: [], prepared_entries: {} };
           let cursor = 0;
           while (cursor < job.media_total) {
             const access = await request('media-access', job.token, { ...attempt, cursor });
             secretValues(access, secrets);
             await writeWorkFile(work, '.typeroll-runner/materialize.mjs',
-              "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const result=await prepareMediaBatch(publication,'/work'," + cursor + ",{materialize:true,reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8'))}); await fs.writeFile('/work/.typeroll-runner/materialized.json',JSON.stringify(result));");
+              "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const result=await prepareMediaBatch(publication,'/work'," + cursor + ",{materialize:true,reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8')),preparedEntries:JSON.parse(await fs.readFile('/work/.typeroll-runner/prepared-entries.json','utf8'))}); await fs.writeFile('/work/.typeroll-runner/materialized.json',JSON.stringify(result));");
             await run(['.typeroll-runner/materialize.mjs'], true, { TYPEROLL_BUILD_MEDIA_ACCESS: JSON.stringify(access) });
             const result = JSON.parse(await readWorkFile(work, '.typeroll-runner/materialized.json'));
             if (result.cursor <= cursor || result.cursor > Math.min(cursor + 100, job.media_total) || result.total !== job.media_total || !Array.isArray(result.files) || !Array.isArray(result.media)) throw Error('media_materialization_scope_mismatch');
-            prepared.files.push(...result.files); prepared.media.push(...result.media); cursor = result.cursor;
+            prepared.files.push(...result.files); prepared.media.push(...result.media); Object.assign(prepared.prepared_entries, result.prepared_entries ?? {}); mediaReport.metadata_reused += result.metadata_reused ?? 0; cursor = result.cursor;
           }
           const byId = new Map(prepared.media.map(media => [media.id, media]));
           const publication = JSON.parse(files['publication.json']);
           if (publication.media_manifest.entries.some(entry => !byId.has(entry.id))) throw Error('media_materialization_incomplete');
           prepared.media = publication.media.map(media => byId.get(media.id) ?? media);
           preparedMediaFiles = prepared.files;
+          preparedEntries = prepared.prepared_entries;
           // Validate source-provided reuse descriptors against the trusted receipt.
           reusedMediaReceipt(preparedMediaFiles, previousAssets);
           await writeWorkFile(work, '.typeroll-runner/prepared.json', JSON.stringify(prepared));
@@ -599,6 +631,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
         });
       }
       const receipt = mergeDirectReceipt(description, manifest, reused, grant.target);
+      if (Buffer.byteLength(JSON.stringify(preparedEntries)) <= 4 * 1024 * 1024) receipt.prepared_entries = preparedEntries;
       if (!await retainPagesAssets(reused, grant, fetchImpl)) console.log('TYPEROLL_MEDIA_CACHE availability index refresh failed; future builds may download files again');
       mediaReport.reused_files = Object.keys(reused.files).length;
       mediaReport.reused_bytes = Object.values(reused.files).reduce((total, file) => total + file.size, 0);
@@ -644,9 +677,23 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
     }
     // Close the measurement without changing artifact-transfer recovery context.
     setStage('artifact');
-    const performance = { format: 1, source: 'runner', total_ms: Date.now() - startedAt, phases: phaseTimes, media: mediaReport };
-    await request('complete', job.token, { ...attempt, sha256: sha256(artifact), render_cache_sha256: cacheHash, render_report: report, seo_report: validation, build_report: performance });
+    const performance = { format: 1, source: 'runner', total_ms: Date.now() - startedAt, phases: phaseTimes, media: mediaReport, dependencies: dependencyReport };
+    const completed = await request('complete', job.token, { ...attempt, keep_warm: job.kind === 'publication' && Date.now() - startedAt < 10 * 60000, dependency_cache_sha256: dependencyHash, sha256: sha256(artifact), render_cache_sha256: cacheHash, render_report: report, seo_report: validation, build_report: performance });
     console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'completed', job: job.identity.job_id, branch: job.identity.branch, render_report: report, media_report: mediaReport, build_report: performance }));
+    if (completed.warm_verification === true) {
+      // The completed lease no longer owns build actions. Its narrow warm token
+      // can obtain only this publication's verification; no other org work.
+      clearInterval(heartbeat);
+      const until = Math.min(Date.now() + 175000, job.deadline - 120000);
+      while (Date.now() < until) {
+        let next;
+        try { next = await request('warm-claim', job.token, attempt); }
+        catch { break; } // The durable queue retains the same verification task.
+        if (!next) break;
+        if (!next.pending) { await executeBuild(config, runnerToken, fetchImpl, next); break; }
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+    }
   } catch (error) {
     let validation;
     if (job.kind === 'publication') { try { validation = await readSeoReport(work, job.identity.publication_id); } catch { /* A renderer may fail before validation. */ } }

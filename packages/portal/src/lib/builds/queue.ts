@@ -33,6 +33,9 @@ export interface BuildTask {
   error_code: string | null;
   /** What the failed step printed: its cause and last lines, redacted. */
   error_detail?: BuildDiagnostic | null;
+  warm_token_hash?: string | null;
+  warm_until?: number;
+  warm_deadline?: number;
   render_report?: RenderReport;
   build_report?: BuildReport;
   seo_report?: SeoReport;
@@ -165,12 +168,13 @@ export class OrganizationBuildQueue {
         media_cursor: cursor, media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
     if (!won) throw rejected();
   }
-  async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport }) {
+  async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport; keep_warm?: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(artifact.sha256) || artifact.key !== `builds/${pathPart(org)}/tasks/${pathPart(key)}/${lease}/artifact.json`) throw new ConnectionError('Invalid build artifact scope', 400);
     const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
       current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
       current.lease_until > this.clock() && equalToken(token, current.token_hash),
       { status: 'completed', completed_at: this.clock(), token_hash: null, lease_until: 0, artifact_sha256: artifact.sha256, artifact_key: artifact.key,
+        ...(artifact.keep_warm ? { warm_token_hash: sha256(token), warm_until: this.clock() + 15000, warm_deadline: this.clock() + 180000 } : {}),
         ...(artifact.seo_report ? { seo_report: artifact.seo_report } : {}),
         ...(artifact.build_report ? { build_report: artifact.build_report } : {}),
         ...(artifact.render_report ? { render_report: artifact.render_report } : {}) });

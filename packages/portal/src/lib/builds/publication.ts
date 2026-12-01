@@ -48,7 +48,7 @@ export async function verifyCustomerCandidate(org: string, jobPath: string, curr
     // A domain promotion retains the built artifact but publishes a new commit on main.
     // Its verification callback must identify that promoted deployment, not the source branch.
     const identity = { ...task.identity, commit: current.commit, branch: current.branch };
-    const queued = await enqueueBuild(config, identity, { 'verification.json': JSON.stringify({ publication_id: task.identity.publication_id, origin, checks }) }, 'static_verification', { requeueFailed });
+    const queued = await enqueueBuild(config, identity, { 'verification.json': JSON.stringify({ publication_id: task.identity.publication_id, origin, checks }) }, 'static_verification', { requeueFailed, ...((task.warm_until ?? 0) > Date.now() && !requeueFailed ? { warmParent: current.build_task_key! } : {}) });
     key = queued.key; current.verification_task_key = key;
     await store.updateDoc(jobPath, { git_publication: current });
   }

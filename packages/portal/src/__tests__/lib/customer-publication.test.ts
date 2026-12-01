@@ -1044,7 +1044,7 @@ it('attaches and verifies the media host before the deployment replaces the live
   // The new media host does not serve the files yet: the live site must stay as it is.
   mediaDomains.mockResolvedValue(mediaPending('dns_missing'));
   expect(await executeCustomerPublication(args)).toBe('waiting');
-  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }));
+  expect(mediaDomains).toHaveBeenCalledWith('org', expect.objectContaining({ media_host: 'media.example.org', delivery: 'r2' }), { reuseVerified: true, domainRevision: expect.any(String) });
   expect(mocks.direct).not.toHaveBeenCalled();
   const waiting = await store.getDoc<any>(jobPath);
   // The job names what remains instead of a bare phase.

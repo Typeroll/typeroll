@@ -1,3 +1,4 @@
+import { dependencyCacheKey } from './dependency-cache-key.mjs';
 import { mediaPreparationScope } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { DIRECT_RECEIPT, validateDirectReceipt } from './direct-upload.mjs';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +17,7 @@ import { buildStorage } from './storage';
 import { freezeBuildMedia } from './media-source';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
 
-export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean } = {}) {
+export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
     throw new ConnectionError('This frozen renderer predates publication checks. Publish the site with the current Core release before preparing a domain change.', 409, 'publication_renderer_update_required');
   const source = encodeSource(files);
@@ -40,10 +41,12 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const mediaTotal = kind === 'static_verification' ? JSON.parse(files['verification.json']).checks.length : supportsMediaBatches ? (publication?.media_manifest?.entries?.length ?? 0) + (publication?.retained_media_manifests ?? []).reduce((sum: number, manifest: any) => sum + manifest.entries.length, 0) : 0;
   const scope = publication && kind === 'publication' ? mediaPreparationScope(publication) : null;
   const reuse = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
-  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
+  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
     ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true } : {}),
-    ...(options.directUpload === false ? { direct_upload: false } : {}) } satisfies BuildInput);
+    ...(options.directUpload === false ? { direct_upload: false } : {}),
+    ...(kind === 'static_verification' && options.warmParent ? { warm_parent: options.warmParent } : {}) } satisfies BuildInput);
   if (options.requeueFailed && ['failed', 'cancelled'].includes(queued.task.status)) {
     // The same frozen build, retried once on an updated engine: a fresh dispatch, not the failed one's.
     await getStore().updateDoc(buildInputPath(identity.org_id, queued.key), { dispatch_id: null, dispatch_uncertain: false, dispatch_attempt: 0, dispatch_lease_until: 0, dispatch_nonce: null, provider_status: null, provider_status_at: null, storage_account_id: config.account_id });
@@ -67,6 +70,13 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   const task = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`);
   const input = await store.getDoc<BuildInput>(inputPath);
   if (!task || !input || !['queued', 'running'].includes(task.status) || task.lease_until > Date.now()) return;
+  if (input.kind === 'static_verification' && input.warm_parent) {
+    const parent = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${input.warm_parent}`);
+    // A live runner renews this short reservation. If it disappears, the normal
+    // durable queue starts a cold verification without changing the candidate.
+    if (parent?.status === 'completed' && parent.engine_revision === config.revision && parent.warm_token_hash &&
+        (parent.warm_until ?? 0) > Date.now() && (parent.warm_deadline ?? 0) > Date.now()) return;
+  }
   if (queuedBuildExpired(task)) {
     await expireQueuedBuild(store, org, key);
     throw new ConnectionError('The verification runner did not start before the queue deadline. Retry verification without rebuilding.', 409, 'build_queue_timeout');

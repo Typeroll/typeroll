@@ -508,3 +508,25 @@ for (const publicPath of ['/photo.png', '/photo-2.png', '/2024/05/Höstlöv.png'
   stored.set(entry.public_key, Buffer.from('another version'));
   await assert.rejects(() => prepareMedia(publication, root), /different bytes/);
 }, 1, false, 640, [publicPath]));
+
+test('warm publication reuses prepared metadata without grants or receipt reads and repairs missing Pages assets', async () => withMediaFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication, root);
+  const first = await prepareMediaBatch(publication, root, 0, { materialize: true });
+  const reusableFiles = Object.fromEntries(Object.values(first.prepared_entries).flatMap(entry => entry.files).map(file => [file.path.slice(1), { sha256: file.sha256, size: file.size }]));
+  const before = globalThis.fetch; let reads = 0;
+  globalThis.fetch = (...args) => { reads++; return before(...args); };
+  const next = await prepareMediaBatch(publication, root, 0, { materialize: true, preparedEntries: first.prepared_entries, reusableFiles });
+  assert.equal(reads, 0); assert.equal(next.files.length, first.files.length); assert.ok(next.files.every(file => file.reused));
+  assert.deepEqual(next.media, first.media);
+  const editorial = structuredClone(publication); editorial.media_manifest.entries[0].alt = 'Updated accessible description';
+  const updated = await prepareMediaBatch(editorial, root, 0, { materialize: true, preparedEntries: first.prepared_entries, reusableFiles });
+  assert.equal(reads, 0); assert.equal(updated.media[0].alt, 'Updated accessible description');
+  delete reusableFiles[first.files[0].path.slice(1)];
+  const repaired = await prepareMediaBatch(publication, root, 0, { materialize: true, preparedEntries: first.prepared_entries, reusableFiles });
+  assert.ok(reads > 0); assert.equal(repaired.files.length, first.files.length);
+  const changed = structuredClone(publication); changed.media_manifest.entries[0].public_path = '/new-path.png';
+  reads = 0;
+  const moved = await prepareMediaBatch(changed, root, 0, { materialize: true, preparedEntries: first.prepared_entries, reusableFiles });
+  assert.ok(moved.files.some(file => file.path === '/new-path.png' && !file.reused));
+  assert.ok(reads > 0, 'new paths cannot inherit another entry’s prepared metadata');
+}, 1, true));
