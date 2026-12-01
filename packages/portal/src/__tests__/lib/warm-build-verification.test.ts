@@ -51,3 +51,17 @@ it('never hands a warm token a different job even if its key was substituted', a
   expect(await claimWarmVerification('org', parent.key, claim.lease_id, claim.token)).toBeNull();
   expect(await store.getDoc(`${buildTasksPath('org')}/${unrelated.key}`)).toMatchObject({ status: 'queued', attempt: 0 });
 });
+
+it('resumes the same frozen verification on a cold runner after a warm lease is lost', async () => {
+  const { store, queue, parent, claim } = await fixture();
+  const next = await queue.enqueue({ ...identity(), source_sha256: sha256('verification') }, 'engine', 2, 'static_verification');
+  await store.setDoc(buildInputPath('org', next.key), { kind: 'static_verification', warm_parent: parent.key });
+  await store.updateDoc(paths.deploy('org', 'site', 'job'), { git_publication: { ...(await store.getDoc<any>(paths.deploy('org', 'site', 'job')))!.git_publication, verification_task_key: next.key } });
+  const warm = (await claimWarmVerification('org', parent.key, claim.lease_id, claim.token))!.claim!;
+  now += 90001;
+  const cold = (await queue.claim('org', 'engine', 1))!;
+  expect(cold.key).toBe(warm.key); expect(cold.identity).toEqual(warm.identity);
+  expect(cold.lease_id).not.toBe(warm.lease_id);
+  expect(await store.getDoc(`${buildTasksPath('org')}/${cold.key}`)).toMatchObject({ attempt: 2, provider_dispatch_id: null });
+  await expect(queue.heartbeat('org', warm.key, warm.lease_id, warm.token)).rejects.toMatchObject({ code: 'build_lease_lost' });
+});
