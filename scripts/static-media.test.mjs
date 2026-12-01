@@ -21,6 +21,7 @@ test('unchanged publication reads one completion receipt and downloads each requ
   reads.length = 0;
   const result = await prepareMediaBatch(publication, root, 0, { materialize: true });
   assert.equal(result.files.length, 5);
+  assert.deepEqual(result.prepared_entries, {}, 'older engines do not request the optional metadata index');
   assert.equal(reads.length, 7, 'one grant, one completion receipt, original and four variants');
   assert.equal(reads.filter(key => key === entry.source_key).length, 1);
   assert.equal(reads.some(key => key.includes('/prepared/') || key.startsWith(entry.aliases[0].key) || key.endsWith('.receipt.json')), false);
@@ -511,7 +512,7 @@ for (const publicPath of ['/photo.png', '/photo-2.png', '/2024/05/Höstlöv.png'
 
 test('warm publication reuses prepared metadata without grants or receipt reads and repairs missing Pages assets', async () => withMediaFixture(async ({ publication, root }) => {
   await prepareMediaBatch(publication, root);
-  const first = await prepareMediaBatch(publication, root, 0, { materialize: true });
+  const first = await prepareMediaBatch(publication, root, 0, { materialize: true, captureMetadata: true });
   const reusableFiles = Object.fromEntries(Object.values(first.prepared_entries).flatMap(entry => entry.files).map(file => [file.path.slice(1), { sha256: file.sha256, size: file.size }]));
   const before = globalThis.fetch; let reads = 0;
   globalThis.fetch = (...args) => { reads++; return before(...args); };
