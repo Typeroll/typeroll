@@ -279,7 +279,7 @@ export async function publishTree(github, { owner, repo, branch = 'main', files,
  * load prebuilt binaries from their platform packages without them.
  */
 export const PAGES_BUILD_COMMAND = 'npm ci --ignore-scripts && npm run build';
-/** The command projects created before Core 0.3.66 were given; the next publication replaces it. */
+/** The command projects created before Core 0.3.67 were given; the next publication replaces it. */
 export const LEGACY_PAGES_BUILD_COMMAND = 'npm ci && npm run build';
 const PAGES_BUILD_CONFIG = { build_command: PAGES_BUILD_COMMAND, destination_dir: 'dist', root_dir: '/' };
 

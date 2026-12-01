@@ -820,7 +820,7 @@ publishing. Background image preparation waits for that update. A Cloudflare
 Pages project that builds the publication itself gets the new `NODE_VERSION`
 with the next publication.
 
-From Core 0.3.66 a Cloudflare Pages project that builds the publication itself,
+From Core 0.3.67 a Cloudflare Pages project that builds the publication itself,
 without a shared build engine, runs `npm ci --ignore-scripts && npm run build`.
 Dependency install scripts do not run while the build holds the temporary media
 grant; esbuild, sharp and Pagefind use their prebuilt platform packages. A
