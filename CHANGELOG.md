@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.71
+
+- Update the WebSocket toolchain to ws 8.23.1 and Firebase's existing WebSocket driver to 0.8.3, retaining the current Node runtime and Firebase SDK versions.
+
 ## 0.3.70
 
 - Reuse byte-verified remote share copies for offline fallbacks, avoiding redundant original/variant downloads while preserving icon inputs and missing/corrupt-copy checks.
