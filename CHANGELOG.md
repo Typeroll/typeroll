@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.69
+
+- Invalidate prepared media metadata when a PNG/JPEG/WebP is newly selected as a share image, so repeat builds retain the verified local input needed for its share derivative.
+
 ## 0.3.68
 
 - Reuse source-bound prepared media metadata and available Pages assets during repeat publications, without repeating per-image receipt downloads. Keep local favicon/share inputs and missing-asset recovery.

@@ -112,7 +112,7 @@ media to produce a complete local output directory.
 
 From Core 0.3.68, updated shared build engines retain preparation metadata for
 unchanged media. The metadata is bound to the source file, storage paths, image
-recipe and favicon/share-image role. Files omitted from the local output must
+recipe and favicon/share-image role. From Core 0.3.69, changing which PNG, JPEG or WebP is selected as a share image also invalidates that image’s metadata, so its local share input is prepared even on a warm build. Files omitted from the local output must
 still be available in the exact Pages project; missing files are downloaded
 and checked again. Older engines continue using their existing build path.
 
