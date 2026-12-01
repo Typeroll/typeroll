@@ -85,6 +85,38 @@ it('preserves another site and foreign account rules through a shared-list switc
   await finish(p, other);
   expect(p.state.writes).toHaveLength(writes);
 });
+it('retains exact unchanged redirect bytes across publications and moves rollback ownership', async () => {
+  const p = provider(); await finish(p);
+  const before = structuredClone(p.state.items), writes = p.state.writes.length;
+  const next = { ...ctx, publication: 'page-only-change', job: ctx.job + '-page-only' };
+  await finish(p, next, rules, false);
+  await finish(p, next);
+  expect(p.state.items).toEqual(before);
+  expect(p.state.writes).toHaveLength(writes);
+  // Its inherited comment still names the first publication. That is not
+  // authority for an earlier rollback to erase the newer publication's rules.
+  await expect(rollbackBulkRedirects(ctx, p.client)).rejects.toMatchObject({ code: 'bulk_redirect_rollback_conflict' });
+  expect(p.state.items).toEqual(before);
+  expect(p.state.writes).toHaveLength(writes);
+});
+it('rechecks provider mappings rather than trusting an unchanged requested plan', async () => {
+  const p = provider(); await finish(p);
+  const active = p.state.rules[0].action_parameters.from_list.name;
+  const list = p.state.lists.find(item => item.name === active);
+  p.state.items[list.id][0].redirect.target_url = 'https://www.example.test/drift/';
+  const next = { ...ctx, publication: 'restore-authored-mapping', job: ctx.job + '-next' };
+  await finish(p, next);
+  const current = p.state.rules[0].action_parameters.from_list.name;
+  expect(p.state.items[p.state.lists.find(item => item.name === current).id][0].redirect.target_url).toBe('https://www.example.test/new/?fixed=1#part');
+});
+it('does not reuse mappings belonging to another host or another site', async () => {
+  const p = provider(); await finish(p);
+  const next = { ...ctx, site: 'other', host: 'other.example.test', publication: 'other', job: ctx.job + '-other' };
+  await finish(p, next);
+  const active = p.state.rules[0].action_parameters.from_list.name;
+  const items = p.state.items[p.state.lists.find(item => item.name === active).id];
+  expect(items.map((item: any) => item.redirect.source_url).sort()).toEqual(['other.example.test/old/', 'www.example.test/old/']);
+});
 it('recovers a lost write response without activating partial contents', async () => {
   const p = provider(); p.state.uncertain = true;
   await expect(prepareBulkRedirects(ctx, rules, p.client)).rejects.toThrow('connection lost');
@@ -147,6 +179,15 @@ it('binds receipt plans to frozen rules and rejects changed targets', async () =
   expect(await readBulkPlan(ctx.job, reference)).toHaveLength(10);
   await getStore().setDoc(ctx.job + '/bulk_redirect_plan/0', { data: '[]' });
   await expect(readBulkPlan(ctx.job, reference)).rejects.toThrow('integrity');
+});
+it('reads canonical empty plans from their exact digest while preserving old coordinator chunks', async () => {
+  const reference = await saveBulkPlan(ctx.job, []);
+  expect(reference).toMatchObject({ chunks: 1, count: 0 });
+  expect(await getStore().getDoc(ctx.job + '/bulk_redirect_plan/0')).toMatchObject({ data: '[]' });
+  await getStore().deleteDoc(ctx.job + '/bulk_redirect_plan/0');
+  expect(await readBulkPlan(ctx.job, reference)).toEqual([]);
+  await expect(readBulkPlan(ctx.job, { ...reference, digest: '0'.repeat(64) })).rejects.toThrow('Missing');
+  await expect(readBulkPlan(ctx.job, { ...reference, count: 1 })).rejects.toThrow('Missing');
 });
 it('verifies real redirect statuses and destinations in bounded publication batches', async () => {
   const redirects = Array.from({ length: 12 }, (_, i) => ({ from_path: `/old-${i}`, to_path: '/new/#part', status_code: 301 as const }));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.72
+
+- Reuse prepared remote share-image metadata when the frozen redirect-capacity proof makes local fallbacks unnecessary. Verify cold/new inputs, preserve icons and exhausted-capacity fallbacks, and refuse a changed offline redirect budget.
+- Preserve unchanged Bulk Redirect mappings without rewriting publication comments; retain current provider-state checks and protect newer ownership from stale rollback.
+- Remove redundant shared-build Pages discovery and reuse completed same-job domain preparation while retaining exact candidate/file verification and recovery.
+
 ## 0.3.71
 
 - Update the WebSocket toolchain to ws 8.23.1 and Firebase's existing WebSocket driver to 0.8.3, retaining the current Node runtime and Firebase SDK versions.

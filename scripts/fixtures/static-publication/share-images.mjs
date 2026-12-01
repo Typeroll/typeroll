@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
+import { SHARE_REDIRECT_LIMIT, staticShareRedirects, shareFallbackPlan } from './share-fallback.mjs';
 
 // Facebook, LinkedIn, X and Slack do not show SVG (or AVIF/TIFF) share images.
 // When a page's og:image is such a file from the site's verified publication
@@ -165,9 +166,6 @@ function storedShareCopy(publication, url, kind) {
 }
 
 // Pages allows 2000 static redirects; leave room for the publication's own.
-const REDIRECT_BUDGET = 2000;
-const staticRedirects = text => text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'))
-  .filter(line => { const from = line.split(/\s+/)[0]; return !from.includes('*') && !/(^|[/.]):[A-Za-z_]/.test(from); }).length;
 
 /**
  * Rewrite every built page whose og:image is a non-raster publication image
@@ -178,7 +176,9 @@ export async function writeShareImages(dist, publication, readImage, readVariant
   const background = backgroundColor(publication.settings);
   const redirectsFile = path.join(dist, '_redirects');
   const existingRedirects = await fs.readFile(redirectsFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
-  let redirectRoom = Math.max(0, REDIRECT_BUDGET - staticRedirects(existingRedirects));
+  const fixedRedirects = staticShareRedirects(existingRedirects), fallbackPlan = shareFallbackPlan(publication);
+  if (fallbackPlan && fixedRedirects > fallbackPlan.static_redirects) throw new Error('share_fallback_plan_changed');
+  let redirectRoom = Math.max(0, SHARE_REDIRECT_LIMIT - fixedRedirects);
   const legacy = new Map();
   /** Use a stored media-host copy; its earlier website address redirects there. Null when none or no redirect room is left. */
   function stored(url, kind, extension) {
@@ -186,7 +186,10 @@ export async function writeShareImages(dist, publication, readImage, readVariant
     if (!copy) return null;
     const from = `/_assets/share/share-${copy.sha256.slice(0, 20)}.${extension}`;
     if (!legacy.has(from)) {
-      if (!redirectRoom) return null;
+      if (!redirectRoom) {
+        if (fallbackPlan) throw new Error('share_fallback_capacity_changed');
+        return null;
+      }
       legacy.set(from, copy.url); redirectRoom--;
     }
     return { url: copy.url, width: copy.width, height: copy.height };
