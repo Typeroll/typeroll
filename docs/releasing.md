@@ -161,10 +161,12 @@ the locked build tools (Astro, Vite, Wrangler, TypeScript) that `Tests` ran for
 the same source.
 
 External actions are pinned to full commit SHAs with the release tag in a
-comment; update the SHA and the comment together. The npm and MCP Registry
-publishing jobs use no GitHub deployment environment. If one is added to the
-npm publishing job, configure the same environment name in the npm trusted
-publisher for `@typeroll/mcp-server` in the same change.
+comment; update the SHA and the comment together. The npm publishing job
+runs in the `npm-publish` environment and the MCP Registry job in
+`mcp-registry`; both environments allow deployments from `main` only. After the
+first release through `npm-publish`, set the same environment name in the npm
+trusted publisher for `@typeroll/mcp-server`; setting it there first would stop
+publishing.
 
 A manual workflow dispatch is dry-run-only by default; a real
 manual release also requires `RELEASE_TYPEROLL_OSS`. The npm trusted publisher
