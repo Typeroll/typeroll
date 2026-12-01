@@ -1082,6 +1082,29 @@ static-verification step. The snapshot is taken before the final coordinator
 acknowledgement, so that request is outside the recorded runner timings.
 Missing phases are unmeasured, not zero.
 
+Starting with Core 0.3.71, the CMS also emits one
+`publication_coordinator_timing` structured log for each bounded coordinator
+invocation. It reports fixed operation names such as `build_receipt`,
+`static_checks_save`, `media_prepare`, `deployment_finalize`, `domain_prepare`
+and the final media/status/cleanup operations. Each measured step has a call
+count, wall time, maximum call time and error count. Job and invocation IDs
+correlate the reports; content, URLs, credentials and error text are excluded.
+
+`total_ms` includes the invocation's awaited cleanup. `measured_ms` is the union
+of completed measured intervals, so overlapping work counts once;
+`unattributed_ms` is the remaining invocation time. Individual step totals may
+overlap and must not be added as exclusive costs. An absent step is unmeasured
+or was not executed, rather than a measured zero. These timings are wall time,
+including I/O waits, not CPU time. External build waiting between invocations
+is excluded. A site's end-to-end job duration can also end before cleanup
+finishes, so it is distinct from the invocation totals.
+
+The existing `git_publication.public_media_receipt.duration_ms` measures only
+byte verification inside `media_prepare`. It excludes the surrounding media
+domain/receipt preparation and must not be added again to that enclosing step.
+Coordinator timing requires the updated CMS runtime; it does not require an
+organization build-engine update and does not change the job's API contract.
+
 For an older Cloudflare engine, call `get_deploy_status` with `diagnostics: true`
 or `GET /api/v1/sites/{site}/deploys/{job}?diagnostics=1` after success. Typeroll
 reads that job's existing provider result once and stores its numeric media

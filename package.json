@@ -1,6 +1,6 @@
 {
   "name": "typeroll",
-  "version": "0.3.70",
+  "version": "0.3.71",
   "private": true,
   "description": "Typeroll CMS – an open-source CMS for static websites, with AI-agent workflows and a client-friendly visual editor for managing multiple client sites.",
   "workspaces": [
@@ -43,6 +43,7 @@
     "google-auth-library": "10.9.1"
   },
   "overrides": {
+    "ws@8": "8.23.1",
     "sharp": "0.35.5",
     "@grpc/grpc-js": "^1.14.5",
     "astro": "7.4.12",
