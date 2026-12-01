@@ -21,7 +21,7 @@ export const searchTools: ToolDef[] = [
       'Example: search_pages({"regex": "\\\\d{3}-\\\\d{3}"}) finds pages with phone-number patterns.',
     inputSchema: {
       contains: z.string().optional().describe('Case-insensitive literal substring. Example: "kontakta oss"'),
-      regex: z.string().optional().describe('JS regex source without surrounding slashes, case-insensitive, at most 200 characters. Backreferences, nested quantifiers and repeated parts that can match the same text (such as ".*a.*") are refused; each text value may be at most 50,000 characters. Example: "\\\\d{3}-\\\\d{3}" matches phone patterns.'),
+      regex: z.string().optional().describe('JS regex source without surrounding slashes, case-insensitive, at most 200 characters. Backreferences, nested quantifiers and repeated parts that can match the same text (such as ".*a.*") are refused; each text value may be at most 50,000 characters. A matching-work budget can refuse expensive evaluations before the native regex engine runs. Example: "\\\\d{3}-\\\\d{3}" matches phone patterns.'),
       limit: z.number().int().min(1).max(500).optional(),
       version: versionParam,
     },

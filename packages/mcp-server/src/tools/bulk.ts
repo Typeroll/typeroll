@@ -22,7 +22,7 @@ export const bulkTools: ToolDef[] = [
     inputSchema: {
       pattern: z.string().min(1).describe('Literal substring (default) or JS regex source if regex=true.'),
       replacement: z.string(),
-      regex: z.boolean().optional().describe('Treat pattern as a regex source. Always case-insensitive + global. Same limits as search_pages regex: at most 200 characters, no backreferences, nested quantifiers or overlapping repeated parts, text values up to 50,000 characters. A refused pattern writes nothing.'),
+      regex: z.boolean().optional().describe('Treat pattern as a regex source. Always case-insensitive + global. Same limits as search_pages regex: at most 200 characters, no backreferences, nested quantifiers or overlapping repeated parts, text values up to 50,000 characters and a matching-work budget checked before native evaluation. A refused pattern writes nothing.'),
       scope: z.enum(['pages', 'partials', 'all']).optional().describe('Resource family to scan. Defaults to pages.'),
       page_ids: z.array(z.string()).optional().describe('Restrict to these page ids. Omit to apply to every matching page.'),
       content_type: z.string().optional().describe('Restrict replacement to Pages of this content type.'),

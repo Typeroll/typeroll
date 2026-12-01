@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   compileBoundedRegex,
   MAX_REGEX_PATTERN_LENGTH,
@@ -65,14 +65,31 @@ describe('compileBoundedRegex', () => {
     expect(() => compileBoundedRegex('(unclosed', 'i')).toThrow(/^Invalid regex:/);
   });
 
-  it('keeps accepted patterns fast on adversarial text', () => {
+  it('refuses quadratic searches before the native engine sees adversarial text', () => {
     const text = 'a'.repeat(MAX_REGEX_TEXT_LENGTH);
     for (const pattern of ['a+b', '[a-z]+-[0-9]+', '(?:aa)+b']) {
       const re = compileBoundedRegex(pattern, 'i');
-      const started = Date.now();
-      re.exec(text);
-      expect(Date.now() - started).toBeLessThan(REGEX_TIME_BUDGET_MS);
+      const native = vi.spyOn(RegExp.prototype, 'exec');
+      try {
+        expect(() => re.exec(text)).toThrow('work budget');
+        expect(native.mock.contexts.filter(value => value === re)).toHaveLength(0);
+      } finally { native.mockRestore(); }
     }
+  });
+
+  it('retains native capture, replacement, Unicode and global progress semantics within budget', () => {
+    const re = compileBoundedRegex('(?<year>\\d{4})-(\\d{2})', 'gi');
+    expect('2026-11 2027-01'.replace(re, '$2/$<year>')).toBe('11/2026 01/2027');
+    expect('a'.repeat(10_000).match(compileBoundedRegex('a', 'g'))).toHaveLength(10_000);
+    expect(compileBoundedRegex('^a+$', 'i').test('a'.repeat(MAX_REGEX_TEXT_LENGTH))).toBe(true);
+    expect(compileBoundedRegex('(?<=price: )\\d+', 'i').exec('price: 123')?.[0]).toBe('123');
+    expect(compileBoundedRegex('😀', 'g').exec('x😀')?.index).toBe(1);
+  });
+
+  it('bounds total matching work across values even when the clock is frozen', () => {
+    const re = compileBoundedRegex('a+b', 'i');
+    expect(() => { for (let i = 0; i < 1000; i++) re.test('a'.repeat(1000)); }).toThrow('work budget');
+    expect(() => compileBoundedRegex('^((a{1000}){1000}){1000}$', 'i').test('a'.repeat(50_000))).toThrow('work budget');
   });
 });
 

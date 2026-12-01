@@ -2,6 +2,8 @@
 
 ## 0.3.67
 
+- Bound estimated native regex work before execution, including unanchored repetition and expanded alternative paths; preserve captures and global replacement behavior within the budget.
+
 - Read and write packages as streams, so a package larger than the memory of one request can be imported, exported, added to the collection and used to start a site. An uploaded package and a `source_url` download are written to private storage (the Organization's R2, the platform's private bucket, or the datastore on a portal without R2) as they arrive, read back by range with the manifest first and one media or font file at a time, and removed when the request ends; an export is written there as it is generated and served from there. The limits are 200 MB per package file, 400 MB unpacked, 8 MB for the manifest, 25 MB per media file (the Media library's limit) and 16 MB for `data_base64`; earlier versions accepted a 20 MB manifest and 50 MB media files in a package. A body over a limit is refused with `package_too_large` by its `Content-Length` or as soon as it passes the limit, an entry that inflates beyond its declared size is refused while it is read, and ZIP64 archives are refused. Export refuses a package that import would refuse.
 - `.tcblocks` block type packages may be at most 8 MB and unpack to at most 24 MB (previously 50 MB and 200 MB); a larger request body is refused with HTTP 413 before it is buffered.
 - Limit package and collection media to the image, PDF and video types the Media library accepts, serve collection files under a sandbox policy, and require http(s) author and licence links. Exports leave out media of other types with a warning.

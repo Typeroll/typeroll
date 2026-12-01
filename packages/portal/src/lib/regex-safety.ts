@@ -25,6 +25,8 @@ export const MAX_REGEX_TEXT_LENGTH = 50_000;
 export const MAX_REGEX_SCAN_CHARS = 10_000_000;
 /** Wall-clock budget for regex evaluation in one request. */
 export const REGEX_TIME_BUDGET_MS = 2_000;
+/** Conservative matching-work allowance, enforced before entering the native engine. */
+export const MAX_REGEX_WORK_UNITS = 100_000_000;
 
 type Atom =
   | { kind: 'char'; src: string }
@@ -217,6 +219,48 @@ function walk(seq: Term[], pending: CharSet[], flags: string): CharSet[] {
   return current;
 }
 
+/** Account for fixed expansion and alternative paths as well as input length. */
+function expressionWork(alts: Term[][]): { symbols: number; paths: number; variable: boolean } {
+  const cap = (value: number) => Math.min(MAX_REGEX_WORK_UNITS + 1, value);
+  let symbols = 1, paths = 0, variable = false;
+  for (const seq of alts) {
+    let size = 0, choices = 1;
+    for (const term of seq) {
+      const inner = term.atom.kind === 'group' ? expressionWork(term.atom.alts) : { symbols: 1, paths: 1, variable: false };
+      const repetitions = Number.isFinite(term.max) ? term.max : 1;
+      size = cap(size + inner.symbols * repetitions);
+      choices = cap(choices * cap(inner.paths ** repetitions) * (Number.isFinite(term.max) ? term.max - term.min + 1 : 1));
+      variable ||= !Number.isFinite(term.max) || inner.variable;
+    }
+    symbols = Math.max(symbols, size);
+    paths = cap(paths + choices);
+  }
+  return { symbols, paths, variable };
+}
+
+function boundNativeWork(re: RegExp, alts: Term[][]): RegExp {
+  const shape = expressionWork(alts);
+  const quadratic = shape.variable && !(re.source.startsWith('^') && alts.length === 1 && !re.multiline);
+  const units = (length: number) => shape.symbols * shape.paths * length * (quadratic ? length : 1);
+  let spent = 0;
+  // RegExp test, String match and String replace all dispatch through exec.
+  // A wall timer cannot interrupt one synchronous native match, and Worker
+  // clocks need not advance during CPU work, so it is only a secondary guard.
+  Object.defineProperty(re, 'exec', { value(input: string): RegExpExecArray | null {
+    const text = String(input);
+    const start = re.global || re.sticky ? Math.min(text.length, Math.max(0, Math.floor(Number(re.lastIndex) || 0))) : 0;
+    const remaining = text.length - start;
+    if (text.length > MAX_REGEX_TEXT_LENGTH || units(remaining) > MAX_REGEX_WORK_UNITS - spent)
+      throw new Error('Regex evaluation would exceed its work budget. Use a more specific pattern, a literal search or a narrower selection.');
+    const match = RegExp.prototype.exec.call(re, text);
+    // Global matching advances over the input. Charge the distance actually
+    // consumed so many short matches do not repeatedly charge the whole tail.
+    spent += units(match ? Math.min(remaining, Math.max(1, match.index + match[0].length - start)) : remaining);
+    return match;
+  } });
+  return re;
+}
+
 /**
  * Compiles a caller-supplied regex after checking that its backtracking is
  * bounded. Throws an Error with a caller-facing message otherwise.
@@ -232,12 +276,13 @@ export function compileBoundedRegex(source: string, flags: string): RegExp {
     throw new Error(`Invalid regex: ${e instanceof Error ? e.message : String(e)}`);
   }
   try {
-    for (const alt of parse(source)) walk(alt, [], flags);
+    const alts = parse(source);
+    for (const alt of alts) walk(alt, [], flags);
+    return boundNativeWork(re, alts);
   } catch (e) {
     if (e instanceof UnsafeRegexError) throw new Error(`Unsupported regex: ${e.message}`);
     throw e;
   }
-  return re;
 }
 
 /** Tracks the text and time one request spends on regex evaluation. */

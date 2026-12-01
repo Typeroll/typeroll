@@ -958,7 +958,7 @@ Replace a literal substring or regex across Page bodies, custom Page fields, and
 | --- | --- | --- | --- | --- |
 | `pattern` | body | string | yes | Literal substring (default) or JS regex source if regex=true. |
 | `replacement` | body | string | yes |  |
-| `regex` | body | boolean | no | Treat pattern as a regex source. Always case-insensitive + global. Same limits as search_pages regex: at most 200 characters, no backreferences, nested quantifiers or overlapping repeated parts, text values up to 50,000 characters. A refused pattern writes nothing. |
+| `regex` | body | boolean | no | Treat pattern as a regex source. Always case-insensitive + global. Same limits as search_pages regex: at most 200 characters, no backreferences, nested quantifiers or overlapping repeated parts, text values up to 50,000 characters and a matching-work budget checked before native evaluation. A refused pattern writes nothing. |
 | `scope` | body | "pages" \| "partials" \| "all" | no | Resource family to scan. Defaults to pages. |
 | `page_ids` | body | string[] | no | Restrict to these page ids. Omit to apply to every matching page. |
 | `content_type` | body | string | no | Restrict replacement to Pages of this content type. |
@@ -3959,7 +3959,7 @@ Search saved page content by literal substring or regex: block data in block-mod
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `contains` | query | string | no | Case-insensitive literal substring. Example: "kontakta oss" |
-| `regex` | query | string | no | JS regex source without surrounding slashes, case-insensitive, at most 200 characters. Backreferences, nested quantifiers and repeated parts that can match the same text (such as ".*a.*") are refused; each text value may be at most 50,000 characters. Example: "\\d{3}-\\d{3}" matches phone patterns. |
+| `regex` | query | string | no | JS regex source without surrounding slashes, case-insensitive, at most 200 characters. Backreferences, nested quantifiers and repeated parts that can match the same text (such as ".*a.*") are refused; each text value may be at most 50,000 characters. A matching-work budget can refuse expensive evaluations before the native regex engine runs. Example: "\\d{3}-\\d{3}" matches phone patterns. |
 | `limit` | query | integer | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 

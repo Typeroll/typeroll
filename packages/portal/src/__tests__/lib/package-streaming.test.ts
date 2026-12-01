@@ -164,7 +164,12 @@ describe('streamed packages', () => {
       const verify = measured(source, baseline);
       const read = await readSitePackageZip(verify.source);
       expect(read.manifest.media).toHaveLength(20);
-      expect(verify.stats.peak).toBeLessThan(3 * 4 * MB + READ_AHEAD_BYTES);
+      // Besides the bounded file copies/window, parsing retains the manifest,
+      // directory and ZIP32 end-record/comment. They are small but not zero.
+      const metadata = new TextEncoder().encode(JSON.stringify(manifest)).byteLength
+        + (manifest.media.length + 1) * (46 + 128) + 22 + 0xffff + 8192;
+      const memoryBudget = 3 * 4 * MB + READ_AHEAD_BYTES + metadata;
+      expect(verify.stats.peak).toBeLessThan(memoryBudget);
       expect(r2.largestGet).toBeLessThanOrEqual(READ_AHEAD_BYTES);
 
       // An import reads the files again one at a time, each checked against its sha256.
@@ -174,7 +179,7 @@ describe('streamed packages', () => {
         expect(sha(bytes)).toBe(manifest.integrity.files[path]);
         peak = Math.max(peak, liveBuffers() - baseline);
       }
-      expect(peak).toBeLessThan(3 * 4 * MB + READ_AHEAD_BYTES);
+      expect(peak).toBeLessThan(memoryBudget);
     } finally {
       await upload.discard();
     }
