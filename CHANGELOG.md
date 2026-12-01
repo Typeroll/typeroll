@@ -3,6 +3,7 @@
 ## 0.3.71
 
 - Update the WebSocket toolchain to ws 8.23.1 and Firebase's existing WebSocket driver to 0.8.3, retaining the current Node runtime and Firebase SDK versions.
+- Measure individual publication-coordinator operations and cleanup in fixed-label logs, separating measured wall time from unattributed work without exposing content, credentials or provider addresses. Preserve publication results and retries when logging fails.
 
 ## 0.3.70
 

@@ -521,6 +521,13 @@ it('identifies missing Git installation in an extra hosting account without aski
 });
 
 it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the live link until actual static files are verified', async providerName => {
+  let clock = 0;
+  const timings: Array<Record<string, any>> = [];
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  vi.spyOn(console, 'info').mockImplementation(value => {
+    const report = JSON.parse(String(value));
+    if (report.event === 'publication_coordinator_timing') timings.push(report);
+  });
   await getStore().setDoc('organizations/org/publishing/build_selection', { provider: providerName, revision: 'selection' });
   await getStore().setDoc(`organizations/org/publishing_private/${providerName === 'github' ? 'github_build_engine' : 'build_engine'}`, { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, provider: providerName, revision: 'engine-1', account_id: 'a'.repeat(32) });
   const provider = mocks.cloudflare.getMockImplementation()!;
@@ -545,7 +552,7 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   complete(); const finished = mocks.deployment;
   // Disabled Pages Git integrations still emit a skipped deployment for this commit.
   mocks.deployment = { ...finished, id: 'skipped-git-build', is_skipped: true, latest_stage: { name: 'queued', status: 'idle' } };
-  mocks.direct.mockImplementation(async () => { mocks.deployment = finished; return finished; });
+  mocks.direct.mockImplementation(async () => { clock += 137; mocks.deployment = finished; return finished; });
   mocks.probe.mockResolvedValue(true); mocks.verify.mockResolvedValue(false);
   expect(await executeCustomerPublication(args)).toBe('waiting');
   expect(mocks.direct).toHaveBeenCalledWith(mocks.cloudflare, expect.objectContaining({ account: 'a'.repeat(32), project, branch: 'main' }), { format: 1, controls: {} });
@@ -556,6 +563,11 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', execution_backend: providerName === 'github' ? 'organization_github' : 'organization_cloudflare' });
   expect(mocks.push).toHaveBeenCalledTimes(1); expect(mocks.enqueue).toHaveBeenCalledTimes(1); expect(mocks.direct).toHaveBeenCalledTimes(1);
   expect(mocks.push.mock.calls[0][1].files['publication.json']).not.toContain('New unsaved');
+  const finalization = timings.find(report => report.steps.deployment_finalize);
+  expect(finalization).toMatchObject({ job_id: args.jobId, total_ms: 137, measured_ms: 137, unattributed_ms: 0,
+    steps: { deployment_finalize: { count: 1, ms: 137, max_ms: 137, errors: 0 }, static_checks_save: { count: 1 } } });
+  expect(timings.at(-1)?.steps).toMatchObject({ finish_media_check: { count: 1 }, cleanup_retention: { count: 1 } });
+  expect(JSON.stringify(timings)).not.toMatch(/example\.com|synthetic-reference|New unsaved|Frozen first version/);
 });
 it('refuses a whole-site artifact from an engine without direct uploads and uploads nothing', async () => {
   await getStore().setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
