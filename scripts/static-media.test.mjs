@@ -531,3 +531,18 @@ test('warm publication reuses prepared metadata without grants or receipt reads 
   assert.ok(moved.files.some(file => file.path === '/new-path.png' && !file.reused));
   assert.ok(reads > 0, 'new paths cannot inherit another entry’s prepared metadata');
 }, 1, true));
+
+for (const selection of ['frozen flag', 'Page metadata']) test(`new raster share selection from ${selection} materializes its local derivative after a warm build`, async () => withMediaFixture(async ({ publication, root, entries: [entry] }) => {
+  publication.media_manifest.delivery = 'r2';
+  await prepareMediaBatch(publication, root);
+  const first = await prepareMediaBatch(publication, root, 0, { materialize: true, captureMetadata: true });
+  assert.equal(first.files.length, 0, 'an ordinary remote image needs no local output');
+  const selected = structuredClone(publication);
+  if (selection === 'frozen flag') selected.media_manifest.entries[0].share_source = true;
+  else selected.pages = [{ og_image: entry.cdn_url }];
+  const next = await prepareMediaBatch(selected, root, 0, { materialize: true, preparedEntries: first.prepared_entries });
+  assert.equal(next.metadata_reused, 0, 'a newly selected share image must prepare its new rendering role');
+  const local = next.files.find(file => file.local_only);
+  assert.ok(local?.source, 'the offline renderer receives verified local bytes for the share derivative');
+  assert.ok((await fs.stat(local.source)).size > 0);
+}, 1, true, 2100));

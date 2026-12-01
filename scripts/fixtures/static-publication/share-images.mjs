@@ -57,13 +57,17 @@ function matchesEntry(publication, entry, raw) {
   catch { return false; }
 }
 
-/** A manifest entry that some page may share and that networks cannot show as it is. */
-export function isShareImageEntry(publication, entry) {
-  if (!RASTERIZE.has(essence(entry.mime_type))) return false;
+/** Whether the frozen publication selects this entry for a share image. */
+export function isSelectedShareImage(publication, entry) {
   // The portal marks share images; the build's media stage has no pages to find them.
   if (entry.share_source === true) return true;
   for (const source of shareImageSources(publication)) if (matchesEntry(publication, entry, source)) return true;
   return false;
+}
+
+/** A selected image that networks cannot show as it is. */
+export function isShareImageEntry(publication, entry) {
+  return RASTERIZE.has(essence(entry.mime_type)) && isSelectedShareImage(publication, entry);
 }
 
 /** Resolve only verified, locally prepared publication media, never arbitrary URLs or paths. */
@@ -109,9 +113,7 @@ const MAX_DERIVATIVES = 2_000;
 /** True when some page or the site may share this entry and it is a raster image too large to share as it is. */
 export function needsShareDerivative(publication, entry, width, sizeBytes = entry.size_bytes) {
   if (!RASTER_SHARE.has(essence(entry.mime_type)) || !(Number(sizeBytes) > SHARE_MAX_BYTES || Number(width) > SHARE_WIDTH)) return false;
-  if (entry.share_source === true) return true;
-  for (const source of shareImageSources(publication)) if (matchesEntry(publication, entry, source)) return true;
-  return false;
+  return isSelectedShareImage(publication, entry);
 }
 
 /** Of the prepared variant widths, the one a share copy is made from: the smallest at least 1200 px, else the largest. */
