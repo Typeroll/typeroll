@@ -116,6 +116,15 @@ recipe and favicon/share-image role. From Core 0.3.69, changing which PNG, JPEG 
 still be available in the exact Pages project; missing files are downloaded
 and checked again. Older engines continue using their existing build path.
 
+From Core 0.3.70, a verified share-image copy on a separate media host can supply the
+offline website fallback. Its receipt and bytes are still checked, but the
+builder does not download the original or prepared variant again just to make
+the same copy. When no copy has been prepared, the normal verified local input
+is still required. A missing or corrupt object covered by a copy receipt stops
+publication. Unchanged page HTML is restored from the exact
+verified render-cache snapshot; each restored page still receives the complete
+publication validation.
+
 The engines can also restore a verified dependency archive for the same package
 manifest, dependency lock, npm settings and Linux/Node runtime. The archive is
 captured immediately after `npm ci --ignore-scripts`, before site scripts run.
@@ -145,6 +154,11 @@ Build diagnostics distinguish dependency-cache hits, reused media metadata,
 locally reused files and warm/cold candidate verification. A first publication,
 renderer change, media change or provider queue can still take longer than a
 small repeat publication; these optimizations are not a time guarantee.
+From Core 0.3.70, build logs also separate media object reads by role and report render-cache
+transport, Astro, output processing, validation and cache-save timings. These
+records contain counts, byte totals and durations rather than media addresses
+or page content. Overlapping media reads have summed I/O durations, not an
+extra sequential phase in the total build time.
 
 Shared organization media URLs remain available. Optional site media hosts and
 legacy media paths are handled by [domain settings](../domains/).

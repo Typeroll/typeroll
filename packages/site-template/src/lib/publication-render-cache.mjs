@@ -61,6 +61,20 @@ export function validCacheEntry(entry, fingerprint) {
     && Buffer.byteLength(entry.html) <= 4 * 1024 * 1024 && digest(entry.html) === entry.sha256;
 }
 
+/** Restore an unchanged route only from this build's exact verified cache snapshot. */
+export function hydrateRouteReceipt(receipt, cache, snapshotSha256) {
+  if (!Object.hasOwn(receipt, 'cache_reference')) return receipt;
+  const reference = receipt.cache_reference;
+  const previous = cache?.routes?.[receipt.pathname];
+  if (receipt.reused !== true || receipt.reason !== 'unchanged' || !reference ||
+      !/^[a-f0-9]{64}$/.test(snapshotSha256 ?? '') || reference.snapshot_sha256 !== snapshotSha256 ||
+      reference.html_sha256 !== previous?.sha256 || reference.dependency_hash !== previous?.dependencyHash ||
+      !validCacheEntry(previous, reference.fingerprint)) throw Error('Cached route reference does not match the verified snapshot');
+  // Never merge output fields from a reference. Its bytes and dependency
+  // metadata come only from the same parent-held cache the renderer received.
+  return { ...previous, pathname: receipt.pathname, reused: true, reason: 'unchanged' };
+}
+
 /** Legacy JSON and bounded gzip use the same route/integrity contract. */
 export function inspectRenderCache(bytes, { maxDecodedBytes = MAX_RENDER_CACHE_DECODED_BYTES } = {}) {
   maxDecodedBytes = Math.min(maxDecodedBytes, MAX_RENDER_CACHE_DECODED_BYTES);

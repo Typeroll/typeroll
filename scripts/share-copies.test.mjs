@@ -101,6 +101,68 @@ test('a batched build stores copies while preparing and reads them back while ma
   assert.equal(result.media.find(item => item.id === 'logo').share_copy.url, shareCopyTarget(manifest, entries[0]).url);
 }));
 
+test('warm share copies verify their own bytes without downloading unused source images or variants', t => withShareFixture(async ({ publication, manifest, entries, root }) => {
+  await prepareMediaBatch(publication(), root);
+  await fs.rm(path.join(root, '.publication-media'), { recursive: true, force: true });
+  const logs = []; t.mock.method(console, 'log', line => logs.push(line));
+  const fetchBefore = globalThis.fetch, reads = [];
+  globalThis.fetch = (url, options) => { assert.notEqual(options?.method, 'PUT'); reads.push(new URL(url).pathname.slice(1)); return fetchBefore(url, options); };
+  const result = await prepareMediaBatch(publication(), root, 0, { materialize: true });
+  const expected = ['grant', ...entries.flatMap(entry => {
+    const target = shareCopyTarget(manifest, entry);
+    return [mediaReceiptKey(manifest, entry), target.receipt_key, target.key];
+  })];
+  assert.deepEqual(reads.sort(), expected.sort(), 'only completion/share receipts and the final share bytes are read');
+  const metric = JSON.parse(logs.find(line => line.startsWith('TYPEROLL_MEDIA_IO ')).slice('TYPEROLL_MEDIA_IO '.length));
+  assert.equal(metric.share_sources_avoided, 2);
+  for (const role of ['completion_receipt', 'share_receipt', 'share_copy']) {
+    assert.equal(metric.roles[role].reads, 2);
+    assert.ok(metric.roles[role].bytes > 0);
+    assert.ok(Number.isSafeInteger(metric.roles[role].ms) && metric.roles[role].ms >= 0);
+  }
+  assert.ok(logs.every(line => !line.includes('https:') && !line.includes('logo') && !line.includes('photo')));
+  assert.equal(result.files.length, 2);
+  for (const file of result.files) {
+    assert.equal(file.local_only, true);
+    assert.equal(sha(await fs.readFile(file.source)), file.share_copy_sha256);
+  }
+}));
+
+test('warm materialization refuses a missing or corrupted stored share copy', () => withShareFixture(async ({ publication, manifest, entries, stored, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const target = shareCopyTarget(manifest, entries[1]), original = stored.get(target.key);
+  stored.delete(target.key);
+  await assert.rejects(prepareMediaBatch(publication(), root, 0, { materialize: true }), /byte verification/);
+  stored.set(target.key, Buffer.from('tampered'));
+  await assert.rejects(prepareMediaBatch(publication(), root, 0, { materialize: true }), /byte verification/);
+  stored.set(target.key, original);
+}));
+
+test('the offline website fallback reuses verified stored share bytes when redirect capacity is exhausted', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const pub = publication();
+  const prepared = await prepareMediaBatch(pub, root, 0, { materialize: true });
+  pub.media = prepared.media;
+  const dist = path.join(root, 'dist'); await fs.mkdir(dist);
+  const full = Array.from({ length: 2000 }, (_, index) => `/r${index} /t 301`).join('\n');
+  await fs.writeFile(path.join(dist, '_redirects'), full);
+  for (const [index, item] of pub.media.entries()) {
+    const name = index ? 'photo.html' : 'index.html';
+    await fs.writeFile(path.join(dist, name), `<html><head><meta property="og:image" content="${item.cdn_url}"><meta name="twitter:image" content="${item.cdn_url}"></head></html>`);
+  }
+  const result = await writeShareImages(dist, pub,
+    async () => { throw Error('The original must not be downloaded or rendered again'); },
+    async () => { throw Error('The WebP must not be downloaded or rendered again'); },
+    async copy => fs.readFile(prepared.files.find(file => file.share_copy_sha256 === copy.sha256).source));
+  assert.deepEqual(result, { pages: 2, images: 2 });
+  for (const [index, item] of pub.media.entries()) {
+    const extension = index ? 'jpg' : 'png', relative = `/_assets/share/share-${item.share_copy.sha256.slice(0, 20)}.${extension}`;
+    assert.equal(sha(await fs.readFile(path.join(dist, relative))), item.share_copy.sha256);
+    assert.ok((await fs.readFile(path.join(dist, index ? 'photo.html' : 'index.html'), 'utf8')).includes(new URL(relative, pub.site_url).href));
+  }
+  assert.equal(await fs.readFile(path.join(dist, '_redirects'), 'utf8'), full);
+}));
+
 test('a copy stored before an interrupted receipt is described, never rendered again', () => withShareFixture(async ({ publication, manifest, entries, stored, root }) => {
   const target = shareCopyTarget(manifest, entries[0]);
   const earlier = await sharp({ create: { width: 1200, height: 630, channels: 3, background: '#000000' } }).png().toBuffer();
