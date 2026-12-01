@@ -9,6 +9,9 @@ export interface RenderCachePointer { key: string; lease: string; sha256: string
 export const assetCachePath = (identity: BuildIdentity) => `organizations/${identity.org_id}/build_asset_caches/${sha256(`${identity.site_id}\0${identity.version_id}`)}`;
 export interface AssetCachePointer extends RenderCachePointer { identity: BuildIdentity }
 
+export const dependencyCachePath = (org: string, scope: string) => `organizations/${org}/build_dependency_caches/${scope}`;
+export interface DependencyCachePointer extends RenderCachePointer { scope: string }
+
 export type BuildProvider = 'cloudflare' | 'github';
 export const selectionPath = (org: string) => `organizations/${org}/publishing/build_selection`;
 /**
@@ -35,6 +38,8 @@ export const engineConfigurationPath = (org: string, provider: BuildProvider = '
 export const buildInputPath = (org: string, key: string) => `organizations/${org}/build_inputs/${key}`;
 export interface BuildInput {
   /** Exact frozen media subset, under sources/<digest>.media.json. Older jobs read their full source. */
+  dependency_cache_scope?: string;
+  warm_parent?: string;
   media_source_sha256?: string;
   media_batched?: boolean;
   validation_source_sha256?: string;

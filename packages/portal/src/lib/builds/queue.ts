@@ -7,7 +7,7 @@ import type { BuildDiagnostic } from './diagnostics.mjs';
 export interface BuildTask {
   identity: BuildIdentity;
   engine_revision: string;
-  provider_dispatch_id?: string;
+  provider_dispatch_id?: string | null;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   created_at: number;
   queued_at?: number;
@@ -33,9 +33,16 @@ export interface BuildTask {
   error_code: string | null;
   /** What the failed step printed: its cause and last lines, redacted. */
   error_detail?: BuildDiagnostic | null;
+  warm_token_hash?: string | null;
+  warm_until?: number;
+  warm_deadline?: number;
   render_report?: RenderReport;
   build_report?: BuildReport;
   seo_report?: SeoReport;
+}
+export interface BuildClaim {
+  key: string; identity: BuildIdentity; lease_id: string; token: string;
+  expires_at: number; deadline: number; media_cursor: number; media_total: number;
 }
 const pathPart = (value: string) => { if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value)) throw new ConnectionError('Invalid build identifier', 400); return value; };
 export const buildTasksPath = (org: string) => `organizations/${pathPart(org)}/build_tasks`;
@@ -105,7 +112,7 @@ export class OrganizationBuildQueue {
       media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null });
     return this.store.getDoc<BuildTask>(path);
   }
-  async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }) {
+  async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }): Promise<BuildClaim | null> {
     if (protocol !== BUILD_PROTOCOL) throw new ConnectionError('Update the build engine before claiming work.', 409, 'build_protocol_unsupported');
     // One equality filter avoids requiring a provider-specific composite index.
     const exact = expected ? await this.store.getDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(expected.key)}`) : null;
@@ -122,6 +129,17 @@ export class OrganizationBuildQueue {
       if (!['queued', 'running'].includes(task.status) || task.engine_revision !== engineRevision || task.lease_until > this.clock() || (expected && task.provider_dispatch_id === expected.dispatch_id)) continue;
       const path = `${buildTasksPath(org)}/${task.id}`;
       if (queuedBuildExpired(task, this.clock())) { await expireQueuedBuild(this.store, org, task.id, this.clock()); continue; }
+      if (task.status === 'running' && task.provider_dispatch_id?.startsWith('warm:') && task.deadline > this.clock() && task.attempt < buildAttemptLimit(task)) {
+        const input = await this.store.getDoc<{ kind: string }>(`organizations/${org}/build_inputs/${task.id}`);
+        if (input?.kind === 'static_verification') {
+          // Verification is read-only and bound to an immutable candidate. A
+          // lost warm runner may resume the same checks on a cold runner.
+          const recovered = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.status === 'running' &&
+            current.lease_id === task.lease_id && current.lease_until <= this.clock() && current.provider_dispatch_id === task.provider_dispatch_id,
+            { status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null });
+          if (recovered) return this.claim(org, engineRevision, protocol, expected);
+        }
+      }
       if (task.status === 'running' || buildDeadline(task, this.clock()) <= this.clock() || task.attempt >= buildAttemptLimit(task)) {
         await this.store.compareAndUpdateDoc<BuildTask>(path, current => ['queued', 'running'].includes(current.status) && current.lease_until <= this.clock(),
           { status: 'failed', token_hash: null, error_code: task.status === 'running' ? 'build_connection_lost' : 'build_timeout', completed_at: this.clock() });
@@ -134,7 +152,7 @@ export class OrganizationBuildQueue {
       const won = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.engine_revision === engineRevision &&
         current.status === 'queued' && !queuedBuildExpired(current, now) && current.lease_until <= now && current.deadline === task.deadline && queuedSince(current) === queuedSince(task) &&
         deadline > now && current.attempt === task.attempt && (!expected || current.provider_dispatch_id !== expected.dispatch_id),
-        { status: 'running', lease_id: lease, token_hash: sha256(token), lease_until: now + LEASE_MS, attempt: task.attempt + 1, claimed_at: now, deadline, ...(expected ? { provider_dispatch_id: expected.dispatch_id } : {}) });
+        { status: 'running', lease_id: lease, token_hash: sha256(token), lease_until: now + LEASE_MS, attempt: task.attempt + 1, claimed_at: now, deadline, provider_dispatch_id: expected?.dispatch_id ?? null });
       if (won) return { key: task.id, identity: task.identity, lease_id: lease, token, expires_at: now + LEASE_MS, deadline, media_cursor: task.media_cursor ?? 0, media_total: task.media_total ?? 0 };
     }
     return null;
@@ -165,12 +183,13 @@ export class OrganizationBuildQueue {
         media_cursor: cursor, media_checkpoint_attempt: task.attempt - (retainLease ? 1 : 0), media_batches: (task.media_batches ?? 0) + (retainLease ? 0 : 1), error_code: null, error_detail: null });
     if (!won) throw rejected();
   }
-  async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport }) {
+  async complete(org: string, key: string, lease: string, token: string, artifact: { sha256: string; key: string; render_report?: RenderReport; seo_report?: SeoReport; build_report?: BuildReport; keep_warm?: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(artifact.sha256) || artifact.key !== `builds/${pathPart(org)}/tasks/${pathPart(key)}/${lease}/artifact.json`) throw new ConnectionError('Invalid build artifact scope', 400);
     const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
       current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.deadline > this.clock() &&
       current.lease_until > this.clock() && equalToken(token, current.token_hash),
       { status: 'completed', completed_at: this.clock(), token_hash: null, lease_until: 0, artifact_sha256: artifact.sha256, artifact_key: artifact.key,
+        ...(artifact.keep_warm ? { warm_token_hash: sha256(token), warm_until: this.clock() + 15000, warm_deadline: this.clock() + 180000 } : {}),
         ...(artifact.seo_report ? { seo_report: artifact.seo_report } : {}),
         ...(artifact.build_report ? { build_report: artifact.build_report } : {}),
         ...(artifact.render_report ? { render_report: artifact.render_report } : {}) });

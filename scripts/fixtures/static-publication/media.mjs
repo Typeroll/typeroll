@@ -492,21 +492,56 @@ export async function prepareMedia(publication, root, options = {}) {
   return [...retainedFiles, ...sameHostFiles];
 }
 
+/** Prepared metadata belongs to the exact entry, delivery paths and local rendering role. */
+export function preparedEntryKey(publication, manifest, entry) {
+  return hash(JSON.stringify({ format: 1, recipe: MEDIA_RECIPE_VERSION, share_recipe: SHARE_RECIPE_VERSION,
+    receipt: mediaReceiptKey(manifest, entry), delivery: manifest.delivery, website_host: manifest.website_host, media_host: manifest.media_host, share_background: manifest.share_background,
+    icon: isSiteIconEntry(publication, entry), share: isShareImageEntry(publication, entry) }));
+}
+
 /** Prepare a bounded slice of the frozen library; the coordinator owns the cursor. */
-export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntries = 100, budgetMs = 120000, clock = Date.now, cacheOnly = false, materialize = false, reusableFiles = {}, access = {} } = {}) {
+export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntries = 100, budgetMs = 120000, clock = Date.now, cacheOnly = false, materialize = false, reusableFiles = {}, preparedEntries = {}, captureMetadata = false, access = {} } = {}) {
   const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
   const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
   if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > entries.length || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('Invalid media preparation cursor');
-  const started = clock(), files = [], media = []; let next = cursor;
+  const started = clock(), files = [], media = [], prepared = {}; let next = cursor, metadataReused = 0;
+  const metadataEnabled = captureMetadata || Object.keys(preparedEntries).length > 0;
   while (next < entries.length && next - cursor < maxEntries && (next === cursor || clock() - started < budgetMs)) {
     // Prime the shared grant once, then overlap independent files. Only a fully
     // verified contiguous group advances the cursor; drain siblings on failure.
     const size = next === cursor ? 1 : mediaTransferGroupSize(entries, next, Math.min(transferConcurrency, maxEntries - (next - cursor)));
     const group = entries.slice(next, next + size);
     const results = await Promise.allSettled(group.map(async ({ manifest, entry }) => {
-      const prepared = { ...publication, retained_media_manifests: [], media_manifest: { ...manifest, entries: [entry] }, media: [{ ...entry }] };
-      const output = await mediaContext.run(entry, () => prepareMedia(prepared, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles }));
-      if (materialize) { files.push(...output); if (manifest === publication.media_manifest) media.push(...prepared.media); }
+      const key = metadataEnabled ? preparedEntryKey(publication, manifest, entry) : null, prior = key ? preparedEntries[key] : undefined;
+      // Local favicon/share rendering still needs bytes. Every website file
+      // omitted here must independently exist in the exact Pages target.
+      const reusable = materialize && prior?.media?.[0]?.id === entry.id && Array.isArray(prior.files) &&
+        !isSiteIconEntry(publication, entry) && !isShareImageEntry(publication, entry) &&
+        prior.files.every(file => !file.local_only && typeof file.path === 'string' &&
+          reusableFiles[file.path.slice(1)]?.sha256 === file.sha256 && reusableFiles[file.path.slice(1)]?.size === file.size);
+      if (reusable) {
+        files.push(...prior.files.map(file => ({ path: file.path, sha256: file.sha256, size: file.size, reused: true })));
+        if (manifest === publication.media_manifest) {
+          const generated = Object.fromEntries(['width', 'height', 'variants', 'share_copy'].filter(name => Object.hasOwn(prior.media[0], name)).map(name => [name, prior.media[0][name]]));
+          media.push({ ...entry, ...generated });
+        }
+        prepared[key] = prior; metadataReused++;
+        return;
+      }
+      const current = { ...publication, retained_media_manifests: [], media_manifest: { ...manifest, entries: [entry] }, media: [{ ...entry }] };
+      const output = await mediaContext.run(entry, () => prepareMedia(current, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles }));
+      if (materialize) {
+        files.push(...output); if (manifest === publication.media_manifest) media.push(...current.media);
+        // Older engines do not consume this index; keep their I/O unchanged.
+        if (!metadataEnabled) return;
+        // Metadata is captured before any customer rendering, never with local paths.
+        const descriptors = await Promise.all(output.map(async file => {
+          if (file.reused) return { path: file.path, sha256: file.sha256, size: file.size };
+          const bytes = await fs.readFile(file.source);
+          return { path: file.path, sha256: hash(bytes), size: bytes.length, ...(file.local_only ? { local_only: true } : {}) };
+        }));
+        prepared[key] = { media: current.media, files: descriptors };
+      }
     }));
     const failure = results.find(result => result.status === 'rejected');
     if (failure) {
@@ -516,5 +551,5 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
     }
     next += group.length;
   }
-  return { cursor: next, total: entries.length, ...(materialize ? { files, media } : {}) };
+  return { cursor: next, total: entries.length, ...(materialize ? { files, media, prepared_entries: prepared, metadata_reused: metadataReused } : {}) };
 }

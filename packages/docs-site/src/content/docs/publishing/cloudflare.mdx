@@ -108,6 +108,44 @@ back to normal downloads. The first build seeds this cache; both Cloudflare and
 GitHub build execution support it. Independent repository builds still download
 media to produce a complete local output directory.
 
+### Faster repeat publications
+
+From Core 0.3.68, updated shared build engines retain preparation metadata for
+unchanged media. The metadata is bound to the source file, storage paths, image
+recipe and favicon/share-image role. Files omitted from the local output must
+still be available in the exact Pages project; missing files are downloaded
+and checked again. Older engines continue using their existing build path.
+
+The engines can also restore a verified dependency archive for the same package
+manifest, dependency lock, npm settings and Linux/Node runtime. The archive is
+captured immediately after `npm ci --ignore-scripts`, before site scripts run.
+Changed inputs, missing archives or integrity failures use a fresh locked
+installation. Workspace links are allowed only into the publication’s frozen
+source, whose contents are included in the cache identity. Other local dependency
+layouts, workspace executable links and nested workspace installations are not
+cached. Large native dependencies use a streamed archive rather than the
+per-file limits for public website assets.
+
+A running engine can verify its own finished publication without starting a
+second provider build. This reservation is short-lived and scoped to the exact
+Site, Version, source commit and publication. If the engine stops, the normal
+queue verifies the same candidate in another run. Checks are not skipped.
+
+For ordinary repeat publications, unchanged media on an already configured
+external media host can reuse successful byte checks for up to 24 hours. The
+receipt is bound to the storage connection and domain configuration, URL and
+SHA-256. New or changed files are downloaded and checked, each origin has a
+current byte check, and share-copy receipts are reread. Reuse preserves the
+original check time; publishing does not extend its lifetime. Removed URLs
+are not carried into the new receipt. Explicit full media verification still
+checks every current file. A reused receipt is prior evidence, not a claim
+that every unchanged public URL was downloaded again for this publication.
+
+Build diagnostics distinguish dependency-cache hits, reused media metadata,
+locally reused files and warm/cold candidate verification. A first publication,
+renderer change, media change or provider queue can still take longer than a
+small repeat publication; these optimizations are not a time guarantee.
+
 Shared organization media URLs remain available. Optional site media hosts and
 legacy media paths are handled by [domain settings](../domains/).
 Once organization storage is verified, new browser uploads go directly to R2.

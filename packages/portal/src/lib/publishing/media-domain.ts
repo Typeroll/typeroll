@@ -1,3 +1,5 @@
+import { getStore } from '../datastore';
+import { mediaDeliveryReceiptPath, reusableMediaChecks, type MediaDeliveryReceipt, type VerifiedMediaCheck } from './media-delivery-receipt';
 import { createHash } from 'node:crypto';
 import { getConnection, ConnectionError } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
@@ -20,7 +22,7 @@ export interface PublicMediaManifest {
 export type MediaDeliveryIssue = 'domain_pending' | 'domain_inactive' | 'certificate_pending' | 'dns_missing' | 'not_served' | 'wrong_bytes' | 'unreachable';
 export interface MediaDeliveryPending { host: string; issue: MediaDeliveryIssue; message: string; url?: string; http_status?: number }
 export type MediaDeliveryResult =
-  | { ready: true; scope: string; checked: number; duration_ms?: number }
+  | { ready: true; scope: string; checked: number; reused?: number; receipt?: MediaDeliveryReceipt; duration_ms?: number }
   | { ready: false; scope: string; checked: number; pending: MediaDeliveryPending };
 
 /** Hosts Typeroll attaches to the public bucket for this manifest. */
@@ -118,12 +120,21 @@ async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<nu
  * bytes: entries, retained aliases and stored share copies. The first failure
  * is returned with what remains to be done.
  */
-export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, organizationHost?: string | null): Promise<MediaDeliveryResult> {
+export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, organizationHost?: string | null, options: { previous?: MediaDeliveryReceipt | null; context?: string; now?: number } = {}): Promise<MediaDeliveryResult> {
   const scope = mediaDeliveryScope(manifest, organizationHost);
-  const started = Date.now();
+  const started = Date.now(), now = options.now ?? Date.now();
+  const previous = reusableMediaChecks(options.previous, options.context ?? '', now), checks: VerifiedMediaCheck[] = [];
+  const observedHosts = new Set<string>(); let reused = 0;
   const originals = await checkMediaBatches(byteChecks(manifest), async check => {
+    const prior = previous.get(`${check.url}\0${check.hash}`), host = new URL(check.url).origin;
+    // One current byte check per origin also catches a broken host or rewrite.
+    // Other unchanged files retain their original timestamp, never a sliding TTL.
+    const probe = !observedHosts.has(host); observedHosts.add(host);
+    if (prior && !probe) { checks.push(prior); reused++; return 0; }
     const result = await fetchDigest(check.url);
-    return result.digest === check.hash ? 1 : pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.digest) });
+    if (result.digest !== check.hash) return pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.digest) });
+    checks.push({ url: check.url, sha256: check.hash, verified_at: now });
+    return 1;
   });
   if (originals.pending) return { ready: false, scope, ...originals, pending: originals.pending };
   // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
@@ -134,11 +145,16 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
     if (!receipt.bytes) return pendingFor(manifest, target.receipt_url, receipt);
     let expected: string | undefined;
     try { expected = JSON.parse(Buffer.from(receipt.bytes).toString()).sha256; } catch { expected = undefined; }
+    // The small source-bound share receipt is checked every time; an unchanged
+    // hash may reuse the prior byte check, while a changed copy is downloaded.
+    const prior = expected ? previous.get(`${target.url}\0${expected}`) : null;
+    if (prior) { checks.push(prior); reused++; return 0; }
     const copy = await fetchDigest(target.url);
-    return copy.digest && expected && copy.digest === expected ? 1 : pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
+    if (!copy.digest || !expected || copy.digest !== expected) return pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
+    checks.push({ url: target.url, sha256: copy.digest, verified_at: now }); return 1;
   });
   const checked = originals.checked + shares.checked;
-  return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, duration_ms: Date.now() - started };
+  return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, ...(options.context ? { reused, receipt: { format: 1, context: options.context, checks } as MediaDeliveryReceipt } : {}), duration_ms: Date.now() - started };
 }
 
 /**
@@ -147,7 +163,7 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
  * rewrite maps a site host to its stable namespace. Each step reads before it
  * writes, so retrying after a partial failure finishes the remaining steps.
  */
-export async function preparePublicMediaDelivery(orgId: string, manifest: PublicMediaManifest): Promise<MediaDeliveryResult> {
+export async function preparePublicMediaDelivery(orgId: string, manifest: PublicMediaManifest, options: { reuseVerified?: boolean; domainRevision?: string } = {}): Promise<MediaDeliveryResult> {
   const connection = await getConnection(orgId, 'cloudflare');
   if (connection.cloudflare?.account_id !== manifest.account_id || connection.cloudflare.public_bucket !== manifest.public_bucket) throw new ConnectionError('The media storage connection changed.', 409);
   const provider = await cloudflareClient(orgId, fetch, connection.revision);
@@ -196,8 +212,18 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
     if (ssl && ssl !== 'active') return { ready: false, scope, checked: 0, pending: { host, issue: 'certificate_pending',
       message: `The HTTPS certificate for ${host} is ${ssl}, not active. Cloudflare issues it after the R2 custom domain is active; this usually takes a few minutes.` } };
   }
-  // Verify real bytes on every retained public host, before making website traffic point at this publication.
-  return verifyPublicMediaDelivery(manifest, organizationHost);
+  if (!options.reuseVerified) return verifyPublicMediaDelivery(manifest, organizationHost);
+  const context = createHash('sha256').update(JSON.stringify({ format: 1, account: manifest.account_id, bucket: manifest.public_bucket,
+    prefix: manifest.site_prefix, media_host: manifest.media_host, website_host: manifest.website_host, delivery: manifest.delivery,
+    connection_revision: connection.revision, domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost) })).digest('hex');
+  const receiptPath = mediaDeliveryReceiptPath(orgId, manifest.site_prefix);
+  let previous: MediaDeliveryReceipt | null = null;
+  try { previous = await getStore().getDoc<MediaDeliveryReceipt>(receiptPath); } catch { /* Availability never grants reuse. */ }
+  const result = await verifyPublicMediaDelivery(manifest, organizationHost, { previous, context });
+  if (result.ready && result.receipt) {
+    try { await getStore().setDoc(receiptPath, result.receipt); } catch { /* Only the next publication loses the optimization. */ }
+  }
+  return result;
 }
 
 /** Attach media hosts and report only whether they serve their files. */

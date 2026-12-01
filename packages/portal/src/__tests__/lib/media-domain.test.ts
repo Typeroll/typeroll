@@ -174,3 +174,21 @@ it('proves stored share copies through the media host before pages may reference
 it('keeps the connection guard', async () => {
   await expect(preparePublicMediaDelivery('org', manifest({ public_bucket: 'other' }))).rejects.toBeInstanceOf(ConnectionError);
 });
+
+it('reuses unchanged media proofs, checks changed bytes and keeps original expiry timestamps', async () => {
+  const entries = Array.from({ length: 10 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  const context = 'storage-and-routing-revision', now = Date.now();
+  const first = await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now });
+  expect(first).toMatchObject({ ready: true, checked: 10, reused: 0 }); if (!first.ready) return;
+  vi.mocked(safeFetch).mockClear();
+  const second = await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now: now + 1000, previous: first.receipt });
+  expect(second).toMatchObject({ ready: true, checked: 1, reused: 9 }); expect(safeFetch).toHaveBeenCalledTimes(1); if (!second.ready) return;
+  expect(second.receipt?.checks.find(check => check.url === entries[1].cdn_url)?.verified_at).toBe(now);
+  const changed = [...entries, { ...entries[0], cdn_url: `https://${host}/new.png` }]; serve(changed.at(-1)!.cdn_url, bytes);
+  expect(await verifyPublicMediaDelivery(manifest({ entries: changed }), null, { context, now: now + 2000, previous: second.receipt })).toMatchObject({ ready: true, checked: 2, reused: 9 });
+  expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context: 'new-storage-revision', now: now + 2000, previous: second.receipt })).toMatchObject({ ready: true, checked: 10, reused: 0 });
+  expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now: now + 24 * 3600000 + 1001, previous: second.receipt })).toMatchObject({ ready: true, checked: 10, reused: 0 });
+  serve(entries[0].cdn_url, 'host now serves wrong bytes');
+  expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now: now + 2000, previous: second.receipt })).toMatchObject({ ready: false, pending: { issue: 'wrong_bytes' } });
+});

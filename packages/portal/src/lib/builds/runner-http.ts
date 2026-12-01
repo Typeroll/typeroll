@@ -1,3 +1,4 @@
+import { claimWarmVerification } from './warm-verification';
 import { preparationStillRunning } from '../media/preparation';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
@@ -11,7 +12,7 @@ import { privateJson, publishingJsonBody, connectionFailure } from '../publishin
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
-import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
+import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
@@ -27,17 +28,20 @@ import { restorePreviousEngine } from './engine-restore';
 /** These endpoints never use browser cookies or organization API keys. */
 export async function runnerRequest(request: Request, org: string, action: string) {
   try {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload'].includes(action)) return privateJson({ error: 'Not found' }, 404);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org) || !['claim', 'heartbeat', 'upload', 'complete', 'fail', 'media-checkpoint', 'direct-upload', 'media-access', 'verification-checkpoint', 'render-cache-upload', 'dependency-cache-upload', 'warm-claim'].includes(action)) return privateJson({ error: 'Not found' }, 404);
     const token = request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_.-]{1,16384})$/)?.[1];
     if (!token) return privateJson({ error: 'Build authentication required.' }, 401);
     const input = await publishingJsonBody(request, ['complete', 'fail'].includes(action) ? MAX_RUNNER_RESULT_BYTES : 8192);
     const queue = new OrganizationBuildQueue(), store = getStore();
-    if (action === 'claim') {
+    if (action === 'claim' || action === 'warm-claim') {
+      const warm = action === 'warm-claim' ? await claimWarmVerification(org, String(input.key), String(input.lease_id), token) : undefined;
+      if (warm === null) return privateJson(null);
+      if (warm?.pending) return privateJson({ pending: true });
       const authorized = input.provider === 'github' ? await authorizeGithubClaim(org, token, input) : null;
-      const engine = authorized?.engine ?? await authorizeEngine(org, token, String(input.revision));
+      const engine = warm?.engine ?? authorized?.engine ?? await authorizeEngine(org, token, String(input.revision));
       // GitHub applies its authenticated per-run limit before acquiring a lease.
-      if (!authorized && !(await rateLimit(`build-claim:${org}`, 30, 60000, { scope: `organizations/${org}` })).allowed) return privateJson({ error: 'Too many build claims.' }, 429);
-      const claim = authorized?.claim ?? await queue.claim(org, engine.revision, Number(input.protocol));
+      if (!warm && !authorized && !(await rateLimit(`build-claim:${org}`, 30, 60000, { scope: `organizations/${org}` })).allowed) return privateJson({ error: 'Too many build claims.' }, 429);
+      const claim = warm?.claim ?? authorized?.claim ?? await queue.claim(org, engine.revision, Number(input.protocol));
       if (!claim) return privateJson(null);
       const task = await queue.authorize(org, claim.key, claim.lease_id, claim.token);
       const metadata = await store.getDoc<BuildInput>(buildInputPath(org, claim.key));
@@ -62,7 +66,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
               mediaAccess = await customerBuildMediaAccess(org, claim.identity.site_id, publication.media_manifest, claim.identity.publication_id, publication.retained_media_manifests);
           }
         }
-        let renderCache, assetCache;
+        let renderCache, assetCache, dependencyCache;
         let renderCacheState = 'pointer_missing';
         if (metadata.kind === 'publication' && input.render_cache === true) {
           try {
@@ -82,10 +86,19 @@ export async function runnerRequest(request: Request, org: string, action: strin
               assetCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/artifact.json`), sha256: cached.sha256, identity: cached.identity };
           } catch { /* Expired or unavailable receipts fall back to ordinary downloads. */ }
         }
+        if (metadata.kind === 'publication' && input.dependency_cache === true && metadata.dependency_cache_scope) {
+          try {
+            const cached = await store.getDoc<DependencyCachePointer>(dependencyCachePath(org, metadata.dependency_cache_scope));
+            if (cached?.account === storage.account && cached.scope === metadata.dependency_cache_scope && /^[a-f0-9]{64}$/.test(cached.key) &&
+                /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease))
+              dependencyCache = { scope: cached.scope, sha256: cached.sha256, url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/dependencies.bin`) };
+          } catch { /* Optional; npm ci is the authoritative fallback. */ }
+        }
         return privateJson({ ...claim, kind: metadata.kind, source_url: await storage.grant(metadata.source_key),
           storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
           ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
           ...(assetCache ? { asset_cache: assetCache } : {}),
+          ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
           ...(mediaAccess ? { media_access: mediaAccess } : {}) });
       });
     }
@@ -145,6 +158,13 @@ export async function runnerRequest(request: Request, org: string, action: strin
       const grant = await client(`/accounts/${publication.account_id}/pages/projects/${publication.project}/upload-token`);
       if (typeof grant.jwt !== 'string') throw new ConnectionError('Cloudflare did not issue an asset upload grant.', 502);
       return privateJson({ jwt: grant.jwt, target: { account: publication.account_id, project: publication.project } });
+    }
+    if (action === 'dependency-cache-upload') {
+      if (metadata.kind !== 'publication' || !metadata.dependency_cache_scope) throw new ConnectionError('This task has no dependency cache.', 409);
+      return await buildStorage(org, async storage => {
+        if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
+        return privateJson({ url: await storage.grant(`builds/${org}/tasks/${key}/${lease}/dependencies.bin`, true, 'application/octet-stream') });
+      });
     }
     if (action === 'render-cache-upload') {
       if (metadata.kind !== 'publication') throw new ConnectionError('This task has no render cache.', 409);
@@ -238,8 +258,27 @@ export async function runnerRequest(request: Request, org: string, action: strin
           throw new ConnectionError('Build verification returned a different artifact.', 409);
       }
     });
-    await queue.complete(org, key, lease, token, { sha256: String(input.sha256), key: artifactKey,
+    await queue.complete(org, key, lease, token, { sha256: String(input.sha256), key: artifactKey, keep_warm: metadata.kind === 'publication' && input.keep_warm === true,
       ...(metadata.kind === 'publication' ? { render_report: renderReport(input.render_report), build_report: buildReport(input.build_report), seo_report: { ...validation!, artifact_sha256: String(input.sha256) } } : {}) });
+    if (metadata.kind === 'static_verification') {
+      const report = input.verification_report as Record<string, unknown> | undefined;
+      if (report && Number.isSafeInteger(report.duration_ms) && Number(report.duration_ms) >= 0 && Number(report.duration_ms) <= 24 * 3600000 && report.checked === task.media_total) {
+        const path = paths.deploy(org, task.identity.site_id, task.identity.job_id);
+        const job = await store.getDoc<DeployJob>(path);
+        if (job?.build_report && (job as any).git_publication?.verification_task_key === key)
+          await store.compareAndUpdateDoc<DeployJob>(path, current => (current as any).git_publication?.verification_task_key === key,
+            { build_report: { ...job.build_report, verification: { execution: task.provider_dispatch_id?.startsWith('warm:') ? 'warm' : 'cold', duration_ms: Number(report.duration_ms), checked: task.media_total! } } });
+      }
+    }
+    if (metadata.kind === 'publication' && metadata.dependency_cache_scope && typeof input.dependency_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.dependency_cache_sha256)) {
+      const pointer: DependencyCachePointer = { scope: metadata.dependency_cache_scope, key, lease, sha256: input.dependency_cache_sha256,
+        account: metadata.storage_account_id, created_at: task.created_at };
+      try {
+        const path = dependencyCachePath(org, pointer.scope);
+        await store.createDocIfMissing(path, pointer);
+        await store.compareAndUpdateDoc<DependencyCachePointer>(path, value => value.created_at <= pointer.created_at, pointer);
+      } catch { console.warn('[dependency-cache] optional pointer could not be saved'); }
+    }
     if (metadata.kind === 'publication' && cacheableAssets) {
       const pointer: AssetCachePointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at };
       try {
@@ -269,8 +308,12 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (activated) await store.updateDoc(enginePath(org, provider), { revision: randomUUID(), state: 'ready', enabled: true, checked_at: new Date().toISOString(),
         issue: null } satisfies Partial<BuildEngine>);
     }
+    if (metadata.kind === 'publication' && input.keep_warm === true) {
+      await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${key}`, current => current.status === 'completed' && current.warm_token_hash === task.token_hash,
+        { warm_until: Date.now() + 15000, warm_deadline: Date.now() + 180000 });
+    }
     try { await wakeCompletedPublication(org, key, metadata.kind); }
     catch { console.warn('[build completion] immediate publication continuation unavailable; durable completion work remains indexed'); }
-    return privateJson({ ok: true });
+    return privateJson({ ok: true, ...(metadata.kind === 'publication' && input.keep_warm === true ? { warm_verification: true } : {}) });
   } catch (error) { return connectionFailure(error, { route: 'build_runner', org_id: org, action }); }
 }

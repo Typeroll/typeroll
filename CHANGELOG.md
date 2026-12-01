@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.68
+
+- Reuse source-bound prepared media metadata and available Pages assets during repeat publications, without repeating per-image receipt downloads. Keep local favicon/share inputs and missing-asset recovery.
+- Verify a finished static candidate on the same trusted runner when available; scope its short-lived reservation to the exact publication and retain durable cold-runner fallback.
+- Reuse unchanged external-media delivery proofs for up to 24 hours, with current origin probes, source-bound share receipts and connection/domain invalidation; report actual checked and reused counts. Explicit verification and domain changes remain exhaustive.
+- Restore bounded, integrity-checked locked npm dependencies captured before site scripts execute, and expose dependency-cache and warm-verification diagnostics.
+
 ## 0.3.67
 
 - Bound estimated native regex work before execution, including unanchored repetition and expanded alternative paths; preserve captures and global replacement behavior within the budget.

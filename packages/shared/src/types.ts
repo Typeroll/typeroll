@@ -2065,7 +2065,9 @@ export interface DeployJob {
   render_report?: { format: 1; mode: 'full' | 'partial'; rendered: number; reused: number; total: number; removed: number; reason: string; cache?: { read?: string; save?: string; encoding?: string; transfer?: string; transfer_reason?: string; storage?: string; read_bytes?: number; stored_bytes?: number; decoded_bytes?: number; retained_routes?: number; omitted_routes?: number; invalidations?: string[]; inputs?: { renderer: string; globals: string; environment: string } } };
   /** Numeric build diagnostics. Missing phases are unmeasured, never zero. */
   build_report?: { format: 1; source: 'runner' | 'provider_log'; total_ms?: number; phases: { [phase in 'source' | 'sandbox' | 'dependencies' | 'media' | 'extension_assets' | 'rendering' | 'artifact']?: number };
-    media?: { reused_files: number; reused_bytes: number; materialization_ms: number; rendering_ms: number } };
+    dependencies?: { cache: 'hit' | 'miss' | 'ineligible'; bytes: number };
+    verification?: { execution: 'warm' | 'cold'; duration_ms: number; checked: number };
+    media?: { metadata_reused?: number; reused_files: number; reused_bytes: number; materialization_ms: number; rendering_ms: number } };
   /** Last completed CMS checkpoint, excluding time waiting on the customer's build provider. */
   coordinator?: { phase: string; duration_ms: number; updated_at: string };
   /** Last queue observation; scheduled recovery only wakes abandoned chains. */

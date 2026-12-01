@@ -87,6 +87,20 @@ export function validateDirectReceipt(value) {
     if (bytes.toString('base64') !== encoded || bytes.length !== value.files[name]?.size || createHash('sha256').update(bytes).digest('hex') !== value.files[name]?.sha256) throw Error('invalid_direct_controls');
   }
   for (const name of ['_headers', '_redirects']) if (value.files[name] && !(name in value.controls)) throw Error('missing_direct_controls');
+  if (value.prepared_entries !== undefined && (!value.prepared_entries || typeof value.prepared_entries !== 'object' ||
+      Array.isArray(value.prepared_entries) || Object.keys(value.prepared_entries).length > 20000 ||
+      Object.keys(value.prepared_entries).some(key => !/^[a-f0-9]{64}$/.test(key)) ||
+      Buffer.byteLength(JSON.stringify(value.prepared_entries)) > 4 * 1024 * 1024)) throw Error('invalid_prepared_metadata');
+  for (const entry of Object.values(value.prepared_entries ?? {})) {
+    if (!entry || !Array.isArray(entry.media) || entry.media.length !== 1 || typeof entry.media[0]?.id !== 'string' ||
+        !Array.isArray(entry.files) || entry.files.length > 20000) throw Error('invalid_prepared_metadata');
+    for (const file of entry.files) {
+      if (!file || typeof file.path !== 'string' || !file.path.startsWith('/') || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') ||
+          !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 25 * 1024 * 1024 ||
+          file.local_only !== undefined && typeof file.local_only !== 'boolean') throw Error('invalid_prepared_metadata');
+      assertFilePath(file.path.slice(1), { artifact: true });
+    }
+  }
   return value;
 }
 
