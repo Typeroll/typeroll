@@ -80,6 +80,14 @@ datastore. An uploaded package is removed when its request ends, an export from
 the portal once it is downloaded, and an export through the API or MCP after
 an hour.
 
+The host can impose a smaller limit on incoming requests. A direct upload can
+receive HTTP `413` before Typeroll runs, even when the file fits the package
+limit. Streaming keeps memory use bounded; it does not raise that hosting
+limit. For a larger package on Typeroll Cloud, use the API or MCP with
+`source_url`: Typeroll fetches the file from its HTTPS address instead of
+receiving it in the upload request. The package limits still apply. Exported
+files are downloaded as streams and do not need an upload request of that size.
+
 The manifest is read whole, so it has its own limit, and one media file may be
 as large as the Media library accepts. `data_base64` arrives inside a JSON body
 and is decoded in memory, so it is limited to 16 MB: send a larger package as
