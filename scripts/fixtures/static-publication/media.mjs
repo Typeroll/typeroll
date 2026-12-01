@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_WIDTHS, SHARE_RECIPE_VERSION, mediaVariantCandidates, mediaVariantSuffix, shareBackground, shareCopyTarget } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
-import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
+import { isSelectedShareImage, isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const cache = 'public, max-age=31536000, immutable';
@@ -496,7 +496,7 @@ export async function prepareMedia(publication, root, options = {}) {
 export function preparedEntryKey(publication, manifest, entry) {
   return hash(JSON.stringify({ format: 1, recipe: MEDIA_RECIPE_VERSION, share_recipe: SHARE_RECIPE_VERSION,
     receipt: mediaReceiptKey(manifest, entry), delivery: manifest.delivery, website_host: manifest.website_host, media_host: manifest.media_host, share_background: manifest.share_background,
-    icon: isSiteIconEntry(publication, entry), share: isShareImageEntry(publication, entry) }));
+    icon: isSiteIconEntry(publication, entry), share: isSelectedShareImage(publication, entry) }));
 }
 
 /** Prepare a bounded slice of the frozen library; the coordinator owns the cursor. */
