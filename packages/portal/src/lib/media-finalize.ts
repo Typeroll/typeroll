@@ -42,6 +42,8 @@ import { ConnectionError } from './publishing/connections';
 import type { SvgMedia } from './media/svg-media';
 
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+/** The upload limit (upload-url): finalize reads an original whole. */
+const MAX_FINALIZE_BYTES = 25 * 1024 * 1024;
 
 export interface FinalizeConfig {
   accountId: string;
@@ -151,7 +153,15 @@ export async function finalizeMedia(
     return finalizePlatformSvg(orgId, siteId, mediaId, media as SvgMedia & { r2_key: string }, r2, config, opts?.expectedSha256);
   }
   const obj = await r2.send(new GetObjectCommand({ Bucket: config.bucket, Key: media.r2_key }));
+  // Check the stored size before reading the body into memory.
+  if (!obj.Body || (obj.ContentLength !== undefined && obj.ContentLength > MAX_FINALIZE_BYTES)) {
+    await (obj.Body as { cancel?: () => Promise<void> } | undefined)?.cancel?.().catch(() => {});
+    throw new MediaIntegrityError(`The stored file has an unexpected size (${obj.ContentLength ?? 'unknown'} bytes; limit ${MAX_FINALIZE_BYTES}). Upload it again.`);
+  }
   const bytes = Buffer.from(await (obj.Body as { transformToByteArray(): Promise<Uint8Array> }).transformToByteArray());
+  if (bytes.length > MAX_FINALIZE_BYTES) {
+    throw new MediaIntegrityError(`The stored file has an unexpected size (${bytes.length} bytes; limit ${MAX_FINALIZE_BYTES}). Upload it again.`);
+  }
   const { createHash } = await import('node:crypto');
   const sha256 = createHash('sha256').update(bytes).digest('hex');
 

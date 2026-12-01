@@ -409,6 +409,35 @@ it('issues media grants in bounded slices and retains frozen source integrity', 
   expect((await request('media-access', claim.token, attempt)).status).toBe(409);
 });
 
+it('grants a media slice that spans retained and current manifests with each entry\'s own manifest', async () => {
+  const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
+  const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
+  const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };
+  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': 'export async function prepareMediaBatch() {}' });
+  const frozen = { ...identity, source_sha256: sha256(source) };
+  const queued = await new OrganizationBuildQueue().enqueue(frozen, revision, 230);
+  storage.objects.set('batch-source', source);
+  await getStore().setDoc(buildInputPath(org, queued.key), { source_key: 'batch-source', kind: 'publication', storage_account_id: 'a'.repeat(32) });
+  await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken) });
+  await getStore().setDoc(paths.deploy(org, 'site', 'job'), { status: 'running', version_id: 'main' });
+  const { customerBuildMediaAccess } = await import('../../lib/publishing/r2-build-credentials');
+  vi.mocked(customerBuildMediaAccess).mockClear();
+  vi.mocked(customerBuildMediaAccess).mockResolvedValue({ grant_url: 'https://example.invalid/scoped', sha256: 'a'.repeat(64), publication_id: identity.publication_id });
+  const claim = await (await request('claim', runnerToken, { protocol: 1, media_batch_access: true })).json();
+  vi.mocked(customerBuildMediaAccess).mockClear();
+  expect((await request('media-access', claim.token, { key: queued.key, lease_id: claim.lease_id, cursor: 10 })).status).toBe(200);
+  const [, , scoped, , others] = vi.mocked(customerBuildMediaAccess).mock.calls[0];
+  expect(scoped).toMatchObject({ media_host: 'old.example.com' });
+  expect(scoped.entries.map((entry: { id: string }) => entry.id)).toEqual(Array.from({ length: 20 }, (_, id) => `r${id + 10}`));
+  expect(others).toHaveLength(1);
+  expect(others![0]).toMatchObject({ media_host: 'media.example.com' });
+  expect(others![0].entries.map((entry: { id: string }) => entry.id)).toEqual(Array.from({ length: 80 }, (_, id) => `c${id}`));
+  // A slice within one manifest passes no others.
+  expect((await request('media-access', claim.token, { key: queued.key, lease_id: claim.lease_id, cursor: 100 })).status).toBe(200);
+  expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][2]).toMatchObject({ media_host: 'media.example.com' });
+  expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][4]).toEqual([]);
+});
+
 it('accepts a direct upload receipt only with its matching frozen publication marker', async () => {
   const { frozen, key } = await prepare();
   const claim = await (await request('claim', runnerToken, { protocol: 1 })).json();

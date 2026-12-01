@@ -2,7 +2,7 @@ import { organizationUploadTtl } from '../organization-access';
 import { remoteTransfersEnabled, verifyWithTransferService, type TransferReceipt } from '../media/remote-transfer';
 import { createHash, randomUUID } from 'node:crypto';
 import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, getSignedUrl } from '../net/s3';
-import { paths, type Media } from '@typeroll/shared';
+import { paths, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { getConnection, connectionSummary, openCredentials, ConnectionError } from './connections';
@@ -52,11 +52,21 @@ async function uploadDestination(orgId: string) {
 }
 
 /**
- * Media people can upload: images, PDFs and web-ready video (MP4, WebM). Video
- * follows the same 25 MB limit as everything else, because publication reads
- * each file whole; a phone original is prepared to fit first (Advanced Design).
+ * Media people can upload: images, PDFs and web-ready video (MP4, WebM), the
+ * same types a package may carry (shared site-package.ts). Video follows the
+ * same 25 MB limit as everything else, because publication reads each file
+ * whole; a phone original is prepared to fit first (Advanced Design).
  */
-export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/;
+export { UPLOADABLE_MEDIA_TYPE };
+
+/**
+ * Headers bound to a presigned direct-upload PUT. The uploader must send the
+ * declared Content-Type and, when a size was declared, exactly that
+ * Content-Length; storage refuses any other request with the URL.
+ */
+export function directUploadSignedHeaders(): Set<string> {
+  return new Set(['content-type', 'content-length']);
+}
 
 export async function createMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size?: number; altText?: string; actor: string }) {
   if (typeof input.filename !== 'string' || !input.filename || input.filename.length > 255 || typeof input.contentType !== 'string' ||
@@ -75,7 +85,7 @@ export async function createMediaUpload(orgId: string, siteId: string, input: { 
   const r2 = await storageClient(orgId, storage);
   try {
     const uploadUrl = await getSignedUrl(r2, new PutObjectCommand({ Bucket: storage.bucket, Key: key,
-      ContentType: input.contentType, ...(input.size ? { ContentLength: input.size } : {}) }), { expiresIn: uploadTtl });
+      ContentType: input.contentType, ...(input.size ? { ContentLength: input.size } : {}) }), { expiresIn: uploadTtl, signableHeaders: directUploadSignedHeaders() });
     const base = process.env.PORTAL_PUBLIC_URL?.replace(/\/$/, '');
     if (!base) throw new ConnectionError('The administrator must configure the public portal address.', 503);
     const cdnUrl = `${base}/api/sites/${encodeURIComponent(siteId)}/media/${id}/content`;

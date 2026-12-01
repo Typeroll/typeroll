@@ -1,0 +1,137 @@
+// Personal API tokens and MCP connections outlive the session that creates
+// them: creating one needs a recent sign-in, and a password reset or a
+// password change that signs out other sessions ends those already granted.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import { setRuntimeStore, type ReadWriteStore } from '../../lib/datastore';
+import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
+import { createPortalAuth, getPortalAuth, _resetPortalAuthForTests, type PortalAuth } from '../../lib/identity/portal-auth';
+import { _setAccountMailSenderForTests, type AccountMail } from '../../lib/identity/account-mail';
+import { createPersonalConnection, verifyApiToken } from '../../lib/api-keys';
+import { hasRecentSignIn, RECENT_SIGN_IN_MS } from '../../lib/recent-sign-in';
+import { signClientId } from '../../lib/mcp-tokens';
+import { POST as createToken } from '../../pages/api/account/api-tokens';
+import { POST as complete } from '../../pages/api/mcp/oauth/complete';
+
+const { session } = vi.hoisted(() => ({ session: vi.fn() }));
+vi.mock('../../lib/auth', () => ({ getSession: session }));
+
+const SECRET = 'test-auth-secret-0123456789abcdef-0123456789';
+const PASSWORD = 'correct horse battery';
+let store: ReadWriteStore;
+let auth: PortalAuth;
+let mail: AccountMail[];
+
+beforeEach(() => {
+  store = memoryStore();
+  setRuntimeStore(() => store);
+  auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store });
+  mail = [];
+  _setAccountMailSenderForTests(async message => { mail.push(message); });
+  vi.stubEnv('AUTH_SECRET', SECRET);
+  vi.stubEnv('PORTAL_PUBLIC_URL', ORIGIN);
+  vi.stubEnv('MCP_OAUTH_SIGNING_KEY', 'synthetic-reauthentication-signing-key-32-characters');
+});
+
+afterEach(() => {
+  setRuntimeStore(null);
+  vi.unstubAllEnvs();
+  _resetPortalAuthForTests();
+});
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+
+async function signedUp(email: string): Promise<{ browser: Browser; userId: string }> {
+  const browser = new Browser(auth.handler);
+  expect((await browser.post('/api/auth/sign-up/email', { email, password: PASSWORD, name: 'Person' })).status).toBe(200);
+  // Sign-up starts no session (it does not reveal existing accounts); sign in.
+  expect((await browser.post('/api/auth/sign-in/email', { email, password: PASSWORD })).status).toBe(200);
+  const current = await (await browser.request('/api/auth/get-session')).json() as { user: { id: string } };
+  await store.updateDoc(`auth_user/${current.user.id}`, { emailVerified: true });
+  return { browser, userId: current.user.id };
+}
+
+describe('recent sign-in', () => {
+  it('requires an account sign-in from the last ten minutes', () => {
+    const now = Date.now();
+    expect(hasRecentSignIn({ authSource: 'account', signedInAtMs: now - 60_000 }, now)).toBe(true);
+    expect(hasRecentSignIn({ authSource: 'account', signedInAtMs: now - RECENT_SIGN_IN_MS }, now)).toBe(false);
+    expect(hasRecentSignIn({ authSource: 'account', signedInAtMs: now + 120_000 }, now)).toBe(false);
+    expect(hasRecentSignIn({ authSource: 'account' }, now)).toBe(false);
+    expect(hasRecentSignIn({}, now)).toBe(false);
+    expect(hasRecentSignIn({ authSource: 'dev' }, now)).toBe(true);
+    expect(hasRecentSignIn({ authSource: 'e2e' }, now)).toBe(true);
+  });
+
+  it('asks for a new sign-in before creating a personal API token', async () => {
+    const request = () => new Request(`${ORIGIN}/api/account/api-tokens`, { method: 'POST', headers: { Origin: ORIGIN }, body: JSON.stringify({ name: 'Script' }) });
+    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
+    const stale = await createToken({ request: request(), cookies: {} } as never) as Response;
+    expect(stale.status).toBe(403);
+    expect(await stale.json()).toMatchObject({ code: 'reauthentication_required' });
+    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() });
+    const fresh = await createToken({ request: request(), cookies: {} } as never) as Response;
+    expect(fresh.status).toBe(201);
+  });
+
+  it('sends an old sign-in back through the sign-in page before approving an MCP connection', async () => {
+    const callback = 'https://client.test/callback';
+    const form = (decision: string) => new URLSearchParams({ decision, client_id: signClientId([callback]), redirect_uri: callback,
+      code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), code_challenge_method: 'S256', state: 'opaque' });
+    const approve = (decision: string) => complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN }, body: form(decision) }) } as never) as Promise<Response>;
+    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
+    const stale = await approve('allow');
+    expect(stale.status).toBe(303);
+    const location = new URL(stale.headers.get('location')!, ORIGIN);
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('reauth')).toBe('1');
+    const next = new URL(location.searchParams.get('next')!, ORIGIN);
+    expect(next.pathname).toBe('/mcp/consent');
+    expect(next.searchParams.get('state')).toBe('opaque');
+    expect(next.searchParams.get('decision')).toBeNull();
+    // Cancelling never needs a new sign-in.
+    const denied = await approve('deny');
+    expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied');
+  });
+});
+
+describe('ending delegated credentials', () => {
+  it('a password reset ends personal tokens and MCP connections granted before it', async () => {
+    const { userId } = await signedUp('reset@example.test');
+    const before = await createPersonalConnection(userId, 'Script', 'api_token');
+    const connection = await createPersonalConnection(userId, 'MCP: client.test');
+    expect(await verifyApiToken(before.token)).toMatchObject({ personalUserId: userId });
+    await tick();
+    mail = [];
+    expect((await new Browser(auth.handler).post('/api/auth/request-password-reset', { email: 'reset@example.test', redirectTo: '/reset-password' })).status).toBe(200);
+    const link = new URL(mail[0]!.text.match(/https?:\/\/\S+/)![0]);
+    const token = link.pathname.split('/').pop()!;
+    expect((await new Browser(auth.handler).post('/api/auth/reset-password', { token, newPassword: 'a whole new password' })).status).toBe(200);
+    expect(await verifyApiToken(before.token)).toBeNull();
+    expect(await verifyApiToken(connection.token)).toBeNull();
+    await tick();
+    const after = await createPersonalConnection(userId, 'New script', 'api_token');
+    expect(await verifyApiToken(after.token)).toMatchObject({ personalUserId: userId });
+  });
+
+  it('a password change that signs out other sessions ends them too and keeps this session', async () => {
+    const { browser, userId } = await signedUp('change@example.test');
+    const kept = await createPersonalConnection(userId, 'Script', 'api_token');
+    await tick();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password' })).status).toBe(200);
+    expect(await verifyApiToken(kept.token)).not.toBeNull();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: 'another long password', newPassword: 'a third long password', revokeOtherSessions: true })).status).toBe(200);
+    expect(await verifyApiToken(kept.token)).toBeNull();
+    expect(await (await browser.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
+  });
+});
+
+describe('portal origin', () => {
+  it('falls back to the development origin only in a local run', () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', '');
+    expect(getPortalAuth()).not.toBeNull();
+    _resetPortalAuthForTests();
+    vi.stubEnv('TYPEROLL_RUNTIME', 'workers');
+    expect(() => getPortalAuth()).toThrow(/PORTAL_PUBLIC_URL is required/);
+  });
+});

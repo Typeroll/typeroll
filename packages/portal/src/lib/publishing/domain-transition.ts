@@ -68,7 +68,7 @@ export async function prepareDomainTransition(orgId: string, siteId: string, inp
     };
     const preparation = await refresh(domains.preparation);
     const media = domains.media_preparation ? await refresh(domains.media_preparation) : null;
-    const redirects = await prepareRedirectHosts(orgId, group.id, { hosts: domains.desired.redirect_hosts ?? [], target: domains.desired.website_host, dnsMode: domains.dns_mode, configureTraffic: false });
+    const redirects = await prepareRedirectHosts(orgId, group.id, { hosts: domains.desired.redirect_hosts ?? [], target: domains.desired.website_host, dnsMode: domains.dns_mode, configureTraffic: false, siteId });
     const previousPreparations = domains.previous_host_preparations?.length ? await preparePreviousHosts(orgId, group.id,
       (domains.previous_host_preparations ?? []).map(item => item.host), domains.desired.website_host,
       await cloudflareClient(orgId, fetch, undefined, group.id), publication.account_id, publication.project) : [];

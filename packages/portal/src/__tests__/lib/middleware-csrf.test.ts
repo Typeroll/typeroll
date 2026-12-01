@@ -1,7 +1,7 @@
 // Tests for the hand-rolled CSRF protection. Calls enforceCsrf directly
 // — pure function, no Astro runtime needed.
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { enforceCsrf } from '../../lib/csrf';
 
 async function callMiddleware(opts: {
@@ -198,59 +198,39 @@ describe('middleware CSRF — cookie-authed origin check', () => {
   });
 });
 
-describe('middleware CSRF — Cloud Run / production hosts', () => {
-  // The Node adapter on Cloud Run silently builds request.url with
-  // hostname="localhost" because the upstream X-Forwarded-Host isn't
-  // copied. The CSRF check must NOT compare to url.origin — it must
-  // check Origin against an allowlist of known portal hosts.
+describe('middleware CSRF — configured portal origin', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
 
-  it('Origin=app.typeroll.com passes even when url.origin is localhost', async () => {
-    const res = await callMiddleware({
-      method: 'POST',
-      pathname: '/api/sites/x/pages/create',
-      origin: 'https://app.typeroll.com',
-    });
-    expect(res.status).toBe(200);
-  });
-
-  it('Origin=app.internal-test.typeroll.com passes', async () => {
-    const res = await callMiddleware({
-      method: 'POST',
-      origin: 'https://app.internal-test.typeroll.com',
-    });
-    expect(res.status).toBe(200);
-  });
-
-  it('Cloud Run default *.run.app hostnames pass', async () => {
-    const res = await callMiddleware({
-      method: 'POST',
-      origin: 'https://portal-abc123-ew.a.run.app',
-    });
-    // run.app subdomains have varying label counts; the regex matches
-    // any single-label-before-run.app form.
-    const single = await callMiddleware({
-      method: 'POST',
-      origin: 'https://portal.run.app',
-    });
-    expect(single.status).toBe(200);
-    // multi-label run.app variants we don't strictly allow — that's OK,
-    // we only care the common formats work and the more specific
-    // app.typeroll.com path works.
-    void res;
-  });
-
-  it('PORTAL_PUBLIC_URL adds the deployment\'s canonical host', async () => {
-    const prev = process.env.PORTAL_PUBLIC_URL;
-    process.env.PORTAL_PUBLIC_URL = 'https://customer.example.com';
-    try {
-      const res = await callMiddleware({
-        method: 'POST',
-        origin: 'https://customer.example.com',
-      });
-      expect(res.status).toBe(200);
-    } finally {
-      if (prev === undefined) delete process.env.PORTAL_PUBLIC_URL;
-      else process.env.PORTAL_PUBLIC_URL = prev;
+  it('accepts only the exact PORTAL_PUBLIC_URL origin', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://customer.example.com/');
+    expect((await callMiddleware({ method: 'POST', origin: 'https://customer.example.com' })).status).toBe(200);
+    for (const origin of ['http://customer.example.com', 'https://customer.example.com:8443', 'https://other.customer.example.com', 'http://localhost:4321', 'null']) {
+      expect((await callMiddleware({ method: 'POST', origin })).status, origin).toBe(403);
     }
+  });
+
+  it('accepts no built-in hosting hostnames', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://customer.example.com');
+    for (const origin of ['https://app.typeroll.com', 'https://app.internal-test.typeroll.com', 'https://portal.run.app', 'http://127.0.0.1:4321', 'http://[::1]:4321']) {
+      expect((await callMiddleware({ method: 'POST', origin })).status, origin).toBe(403);
+    }
+  });
+
+  it('accepts a loopback origin only when the portal itself is that loopback origin', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://127.0.0.1:4322');
+    expect((await callMiddleware({ method: 'POST', origin: 'http://127.0.0.1:4322' })).status).toBe(200);
+    expect((await callMiddleware({ method: 'POST', origin: 'http://127.0.0.1:9999' })).status).toBe(403);
+    expect((await callMiddleware({ method: 'POST', origin: 'http://localhost:4322' })).status).toBe(403);
+  });
+
+  it('without PORTAL_PUBLIC_URL, accepts the loopback request origin only in a local run', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', '');
+    expect((await callMiddleware({ method: 'POST', origin: 'http://localhost:4321' })).status).toBe(200);
+    expect((await callMiddleware({ method: 'POST', origin: 'http://localhost:9999' })).status).toBe(403);
+    vi.stubEnv('TYPEROLL_RUNTIME', 'workers');
+    expect((await callMiddleware({ method: 'POST', origin: 'http://localhost:4321' })).status).toBe(403);
+    vi.stubEnv('TYPEROLL_RUNTIME', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    expect((await callMiddleware({ method: 'POST', origin: 'http://localhost:4321' })).status).toBe(403);
   });
 });

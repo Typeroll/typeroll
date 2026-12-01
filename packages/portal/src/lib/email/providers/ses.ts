@@ -1,5 +1,6 @@
 import { AwsClient } from 'aws4fetch';
 import type { EmailProvider } from '../provider';
+import { addressList } from '../mime';
 
 export const sesProvider: EmailProvider = {
   type: 'ses', label: 'Amazon SES',
@@ -21,9 +22,10 @@ export const sesProvider: EmailProvider = {
       // SES v2 SendEmail over its JSON API, signed with SigV4.
       const request = {
         FromEmailAddress: msg.from,
-        Destination: { ToAddresses: [msg.to], ...(msg.cc ? { CcAddresses: msg.cc.split(',').map(s => s.trim()) } : {}),
-          ...(msg.bcc ? { BccAddresses: msg.bcc.split(',').map(s => s.trim()) } : {}) },
-        ...(msg.replyTo ? { ReplyToAddresses: [msg.replyTo] } : {}),
+        // Recipient fields hold comma-separated lists; SES takes one address per entry.
+        Destination: { ToAddresses: addressList(msg.to), ...(msg.cc ? { CcAddresses: addressList(msg.cc) } : {}),
+          ...(msg.bcc ? { BccAddresses: addressList(msg.bcc) } : {}) },
+        ...(msg.replyTo ? { ReplyToAddresses: addressList(msg.replyTo) } : {}),
         ConfigurationSetName: String(config.values.configuration_set ?? ''),
         ...(msg.deliveryId ? { EmailTags: [{ Name: 'typeroll_delivery', Value: msg.deliveryId }] } : {}),
         Content: { Simple: { ...(msg.calendar?{Attachments:[{FileName:msg.calendar.filename,RawContent:Buffer.from(msg.calendar.content).toString('base64'),ContentType:'text/calendar; charset=utf-8; method=PUBLISH',ContentDisposition:'ATTACHMENT' as const}]}:{}), ...(msg.forwarded ? { Headers: [

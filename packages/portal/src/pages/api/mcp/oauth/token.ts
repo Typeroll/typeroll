@@ -8,7 +8,11 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 //     used at /authorize.
 //   - refresh_token: re-issue an access_token from a still-valid refresh
 //     token. Re-runs verifyApiToken on the embedded api_key so a revoked
-//     key invalidates the refresh chain.
+//     key invalidates the refresh chain. Each refresh token is single-use;
+//     the one just rotated is accepted again for a short time and returns
+//     the same successor (lib/mcp-tokens.ts).
+//
+// Every token is bound to the registered client_id.
 
 import type { APIRoute } from 'astro';
 import { verifyApiToken, revokeVerifiedConnection } from '../../../../lib/api-keys';
@@ -61,10 +65,11 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     const code = body.code;
     const codeVerifier = body.code_verifier;
     const redirectUri = body.redirect_uri;
-    if (!code || !codeVerifier || !redirectUri) {
-      return err('invalid_request', 'code, code_verifier, redirect_uri required');
+    const clientId = body.client_id;
+    if (!code || !codeVerifier || !redirectUri || !clientId) {
+      return err('invalid_request', 'code, code_verifier, redirect_uri, client_id required');
     }
-    const apiKey = await exchangeAuthorizationCode({ code, audience, codeVerifier, redirectUri, clientId: body.client_id });
+    const apiKey = await exchangeAuthorizationCode({ code, audience, codeVerifier, redirectUri, clientId });
     if (!apiKey) return err('invalid_grant', 'Code is invalid, expired, already used, or does not match the request');
     // Re-validate the api_key so a key revoked between consent and token
     // exchange can't slip through.
@@ -72,10 +77,10 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (!live) {
       return err('invalid_grant', 'This Typeroll connection was revoked, or its account no longer has access. Reconnect Typeroll in your assistant’s connector settings.');
     }
-    const access = issueToken({ apiKey, audience, kind: 'access', clientId: body.client_id });
+    const access = issueToken({ apiKey, audience, kind: 'access', clientId });
     const jti = newTokenId();
-    const refresh = issueToken({ apiKey, audience, kind: 'refresh', clientId: body.client_id, jti });
-    if (body.client_id) await startRefreshChain(live.prefix, body.client_id, jti);
+    const refresh = issueToken({ apiKey, audience, kind: 'refresh', clientId, jti });
+    await startRefreshChain(live.prefix, clientId, jti);
     return new Response(
       JSON.stringify({
         token_type: 'Bearer',
@@ -95,24 +100,24 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (!verified || verified.kind !== 'refresh') {
       return err('invalid_grant', 'This Typeroll connection has expired or its refresh token is invalid. Reconnect Typeroll in your assistant’s connector settings.');
     }
-    if (verified.clientId && body.client_id !== verified.clientId) return err('invalid_grant', 'Client does not match this connection');
+    if (body.client_id !== verified.clientId) return err('invalid_grant', 'Client does not match this connection');
     const live = await verifyApiToken(verified.apiKey);
     if (!live) {
       return err('invalid_grant', 'This Typeroll connection was revoked, or its account no longer has access. Reconnect Typeroll in your assistant’s connector settings.');
     }
-    const nextJti = newTokenId();
-    if (verified.clientId && !await advanceRefreshChain({ ...verified, clientId: verified.clientId }, live.prefix, nextJti)) {
+    const successor = await advanceRefreshChain(verified, live.prefix, newTokenId());
+    if (!successor) {
       await revokeVerifiedConnection(live);
       return err('invalid_grant', 'This refresh token was used twice, so Typeroll revoked the connection to protect it. Reconnect Typeroll in your assistant’s connector settings.');
     }
     const access = issueToken({ apiKey: verified.apiKey, audience, kind: 'access', clientId: verified.clientId });
-    const refresh = verified.clientId ? issueToken({ apiKey: verified.apiKey, audience, kind: 'refresh', clientId: verified.clientId, jti: nextJti }) : null;
+    const refresh = issueToken({ apiKey: verified.apiKey, audience, kind: 'refresh', clientId: verified.clientId, jti: successor });
     return new Response(
       JSON.stringify({
         token_type: 'Bearer',
         access_token: access.token,
         expires_in: access.expiresIn,
-        ...(refresh ? { refresh_token: refresh.token } : {}),
+        refresh_token: refresh.token,
         scope: 'mcp',
       }),
       { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },

@@ -6,23 +6,25 @@
 //
 // Reads: list keys (metadata only; the plaintext secret has been
 // unrecoverable since creation). Site admins only: the metadata names who
-// created each key and from which address it was last used.
+// created each key and from which address it was last used, which a share
+// recipient does not see.
 // Writes: create a new key (returns the plaintext token exactly once). Only
 // the owning organization mints keys: a key is stored under the owner and is
 // not bound to a share, so a share recipient's key would outlive the share.
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requireOwnerPermission } from '../../../../../lib/access';
-import { apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../../lib/api-keys';
+import { apiKeyShareSummary, apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../../lib/api-keys';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
   // Not requirePermission: listing stays possible on an archived site.
   if (guard.value.permission !== 'admin') return json({ error: 'Insufficient permission' }, 403);
-  const { site, owner_org_id } = guard.value;
+  const { site, owner_org_id, is_owner } = guard.value;
   const keys = await listApiKeys(owner_org_id, site.id);
-  return json({ keys: keys.map(apiKeySummary) });
+  const summary = is_owner ? apiKeySummary : apiKeyShareSummary;
+  return json({ keys: keys.map((key) => summary(key)) });
 };
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {

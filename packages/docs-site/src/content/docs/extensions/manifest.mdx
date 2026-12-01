@@ -160,6 +160,19 @@ installation may change presentational site settings but not scripts, custom
 CSS, robots and indexing settings, the staging URL, iframe hosts, external
 routes, the render version or agent instructions.
 
+Executable code stays with site administrators in block content as well. An
+installation credential cannot set a block type's `script` (`POST` and `PATCH
+/block-types`), cannot add or change a field that a block type declares as code,
+such as `js` on a `core/embed` block, on any page, partial, template, block
+template, content type or block type composition, and cannot import a block
+package that contains either. Such a request answers HTTP 403 with
+`code: "installation_code_refused"` and the JSON paths in `details.paths`; nothing
+is written. Clearing an existing script or code field is allowed, and so is
+sending back the exact value the target already holds, for example when an
+Extension rewrites a page that contains an administrator's Embed block. The
+scripts of an Extension's own bundled components are part of its reviewed
+release and are not affected.
+
 `forms:submit` is deliberately narrower than `forms:write`: it permits a
 component to submit to its declared bindings, but cannot create or edit forms
 or read submitted data.

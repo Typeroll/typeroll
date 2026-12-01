@@ -38,34 +38,36 @@ function resolveApiKey(rawToken: string, audience: string): string | null {
   return verified.apiKey;
 }
 
-function publicMcpUrl(request: Request): string {
-  const fromEnv = process.env.PORTAL_PUBLIC_URL?.replace(/\/+$/, '');
-  if (fromEnv) return `${fromEnv}/api/mcp`;
-  const url = new URL(request.url);
-  return `${url.origin}/api/mcp`;
+function publicBase(request: Request): string {
+  return process.env.PORTAL_PUBLIC_URL?.replace(/\/+$/, '') || new URL(request.url).origin;
 }
 
-function unauthorized(): Response {
-  // The WWW-Authenticate header points Claude at the OAuth flow per RFC 9728.
+function publicMcpUrl(request: Request): string {
+  return `${publicBase(request)}/api/mcp`;
+}
+
+function unauthorized(request: Request): Response {
+  // The WWW-Authenticate header points the client at the OAuth flow; RFC 9728
+  // requires an absolute metadata URL.
+  const metadata = `${publicBase(request)}/.well-known/oauth-protected-resource`;
   return new Response(JSON.stringify({ error: 'unauthorized' }), {
     status: 401,
     headers: {
       'Content-Type': 'application/json',
-      'WWW-Authenticate':
-        'Bearer realm="typeroll-mcp", resource_metadata="/.well-known/oauth-protected-resource"',
+      'WWW-Authenticate': `Bearer realm="typeroll-mcp", resource_metadata="${metadata}"`,
     },
   });
 }
 
 async function handle(request: Request): Promise<Response> {
   const token = bearer(request);
-  if (!token) return unauthorized();
+  if (!token) return unauthorized(request);
   const audience = publicMcpUrl(request);
   const apiKey = resolveApiKey(token, audience);
-  if (!apiKey) return unauthorized();
+  if (!apiKey) return unauthorized(request);
 
   const verified = await verifyApiToken(apiKey);
-  if (!verified) return unauthorized();
+  if (!verified) return unauthorized(request);
   const limited = await rateLimit(`mcp:${verified.prefix}`, 600, 60_000);
   if (!limited.allowed) return new Response('Too many MCP requests. Try again shortly.', { status: 429, headers: { 'Retry-After': '60' } });
 
@@ -78,12 +80,17 @@ async function handle(request: Request): Promise<Response> {
   const personalUserId = verified.personalUserId;
   const resolveSelection = async (organizationId: string, siteId: string, version: string) => {
     // Revalidate the connection and membership on each call, including a batch request.
-    if (!await verifyApiToken(apiKey)) throw new Error('Connection revoked. Reconnect your AI tool.');
-    const selected = await resolvePersonalSite(personalUserId!, organizationId, siteId);
+    const current = await verifyApiToken(apiKey);
+    if (!current) throw new Error('Connection revoked. Reconnect your AI tool.');
+    // A personal API token's own limits apply as on the REST API.
+    if (current.allowedOrgIds && !current.allowedOrgIds.includes(organizationId)) {
+      throw new Error(`This token is not allowed to use organization "${organizationId}".`);
+    }
+    const selected = await resolvePersonalSite(personalUserId!, organizationId, siteId, current.allowedOrgIds);
     if (!selected) throw new Error('This site is no longer accessible. Use list_sites.');
     const resolved = await resolveRequestedVersion(organizationId, siteId, version);
     if (!resolved.ok) throw new Error(`Unknown version "${version}". Select an existing version.`);
-    return { ...selected, version: resolved.versionId };
+    return { ...selected, ...(current.readOnly ? { permission: 'read' as const } : {}), version: resolved.versionId };
   };
   const server = personalUserId ? buildServer({ client, toolMode, info: serverInfo(process.env.PORTAL_PUBLIC_URL || request.url), selection: {
     select: async (organizationId, siteId, version) => {

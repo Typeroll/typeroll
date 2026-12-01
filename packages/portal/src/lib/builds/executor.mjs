@@ -122,6 +122,72 @@ export async function responseBytes(response, limit) {
   for await (const chunk of response.body) { size += chunk.length; if (size > limit) throw Error('build_transfer_limit'); chunks.push(Buffer.from(chunk)); }
   return Buffer.concat(chunks);
 }
+/**
+ * Supervisor file access under the build's work directory. The sandbox can
+ * write anything below work between steps, including symlinks and hard links,
+ * so the supervisor never follows a link there: every parent must be a real
+ * directory inside work, reads open only a single-link regular file, and
+ * writes replace whatever the sandbox left with a new file.
+ */
+const workFileError = () => Error('unsafe_build_work_file');
+async function workTarget(work, relative) {
+  const real = await fs.realpath(work);
+  const parts = relative.split('/');
+  if (!relative || path.isAbsolute(relative) || parts.some(part => !part || part === '.' || part === '..')) throw workFileError();
+  let dir = real;
+  for (const part of parts.slice(0, -1)) {
+    dir = path.join(dir, part);
+    const stat = await fs.lstat(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw workFileError();
+  }
+  const parent = await fs.realpath(dir);
+  if (parent !== dir || (parent !== real && !parent.startsWith(real + path.sep))) throw workFileError();
+  return path.join(dir, parts[parts.length - 1]);
+}
+/** Create `relative` and its parents as real directories under work. */
+export async function workDirectory(work, relative) {
+  const real = await fs.realpath(work);
+  let dir = real;
+  for (const part of relative.split('/')) {
+    if (!part || part === '.' || part === '..') throw workFileError();
+    dir = path.join(dir, part);
+    try { await fs.mkdir(dir); } catch (error) { if (error?.code !== 'EEXIST') throw error; }
+    const stat = await fs.lstat(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(dir) !== dir) throw workFileError();
+  }
+  return dir;
+}
+/** A real directory under work, never a link to one elsewhere. */
+export async function assertWorkDirectory(work, relative) {
+  const target = await workTarget(work, relative);
+  const stat = await fs.lstat(target);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || await fs.realpath(target) !== target) throw workFileError();
+  return target;
+}
+export async function writeWorkFile(work, relative, data) {
+  const target = await workTarget(work, relative);
+  try {
+    if ((await fs.lstat(target)).isDirectory()) throw workFileError();
+    await fs.unlink(target);
+  } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  const handle = await fs.open(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+  try { await handle.writeFile(data); } finally { await handle.close(); }
+}
+/**
+ * @param {string} work @param {string} relative @param {number} [limit]
+ * @param {BufferEncoding | null} [encoding] null returns the bytes
+ */
+export async function readWorkFile(work, relative, limit = 64 * 1024 * 1024, encoding = /** @type {BufferEncoding | null} */ ('utf8')) {
+  const target = await workTarget(work, relative);
+  // Non-blocking, so a FIFO left in place of the file cannot stall the supervisor.
+  const handle = await fs.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) throw workFileError();
+    return await handle.readFile(encoding ? { encoding } : {});
+  } finally { await handle.close(); }
+}
+
 export async function outputFiles(root) {
   const files = Object.create(null); let size = 0;
   async function walk(dir, prefix = '') {
@@ -418,17 +484,17 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
       setStage('dependencies');
       await run(['/runtime/lib/node_modules/npm/bin/npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], true);
       await fs.mkdir(path.join(work, '.typeroll-runner'));
-      await fs.writeFile(path.join(work, '.typeroll-runner/prepare.mjs'),
-        "import fs from 'node:fs/promises'; import { prepareMedia } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const files=await prepareMedia(publication,'/work'); await fs.writeFile('/work/.typeroll-runner/prepared.json',JSON.stringify({publication_id:publication.publication_id,media:publication.media,files}));\n", { flag: 'wx' });
+      await writeWorkFile(work, '.typeroll-runner/prepare.mjs',
+        "import fs from 'node:fs/promises'; import { prepareMedia } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const files=await prepareMedia(publication,'/work'); await fs.writeFile('/work/.typeroll-runner/prepared.json',JSON.stringify({publication_id:publication.publication_id,media:publication.media,files}));\n");
       setStage('media');
       let mediaCursor = job.media_cursor ?? 0;
       while (job.media_total > mediaCursor) {
-        await fs.writeFile(path.join(work, '.typeroll-runner/media-batch.mjs'),
+        await writeWorkFile(work, '.typeroll-runner/media-batch.mjs',
           "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const progress=await prepareMediaBatch(publication,'/work'," + JSON.stringify(mediaCursor) + ", { cacheOnly: " + JSON.stringify(job.kind === 'media_preparation') + " }); await fs.writeFile('/work/.typeroll-runner/media-progress.json',JSON.stringify(progress));\n");
         const access = job.media_access_batched ? await request('media-access', job.token, { ...attempt, cursor: mediaCursor }) : job.media_access;
         secretValues(access, secrets);
         await run(['.typeroll-runner/media-batch.mjs'], true, access ? { TYPEROLL_BUILD_MEDIA_ACCESS: JSON.stringify(access) } : {});
-        const progress = JSON.parse(await fs.readFile(path.join(work, '.typeroll-runner/media-progress.json'), 'utf8'));
+        const progress = JSON.parse(await readWorkFile(work, '.typeroll-runner/media-progress.json'));
         if (progress.total !== job.media_total) throw Error('media_preparation_scope_mismatch');
         // Leave two minutes for shutdown and coordinator retries. Every batch
         // is durable even when the provider kills this process between batches.
@@ -441,13 +507,13 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
         }
       }
       if (job.kind === 'media_preparation') {
-        await fs.mkdir(path.join(work, 'dist/.well-known/typeroll'), { recursive: true });
-        await fs.writeFile(path.join(work, 'dist/.well-known/typeroll/publication.json'), JSON.stringify({ id: job.identity.publication_id }));
-        await fs.writeFile(path.join(work, 'dist/preparation.json'), JSON.stringify({ publication_id: job.identity.publication_id, completed: job.media_total }));
+        await workDirectory(work, 'dist/.well-known/typeroll');
+        await writeWorkFile(work, 'dist/.well-known/typeroll/publication.json', JSON.stringify({ id: job.identity.publication_id }));
+        await writeWorkFile(work, 'dist/preparation.json', JSON.stringify({ publication_id: job.identity.publication_id, completed: job.media_total }));
       } else {
       materializePublication = async reusable => {
         const materializationStarted = Date.now();
-        await fs.writeFile(path.join(work, '.typeroll-runner/reusable-media.json'), JSON.stringify(reusable));
+        await writeWorkFile(work, '.typeroll-runner/reusable-media.json', JSON.stringify(reusable));
         // Only this trusted media stage receives exact publication-scoped object grants.
         if (job.media_access_batched && job.media_total) {
           const prepared = { publication_id: job.identity.publication_id, media: [], files: [] };
@@ -455,10 +521,10 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
           while (cursor < job.media_total) {
             const access = await request('media-access', job.token, { ...attempt, cursor });
             secretValues(access, secrets);
-            await fs.writeFile(path.join(work, '.typeroll-runner/materialize.mjs'),
+            await writeWorkFile(work, '.typeroll-runner/materialize.mjs',
               "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const result=await prepareMediaBatch(publication,'/work'," + cursor + ",{materialize:true,reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8'))}); await fs.writeFile('/work/.typeroll-runner/materialized.json',JSON.stringify(result));");
             await run(['.typeroll-runner/materialize.mjs'], true, { TYPEROLL_BUILD_MEDIA_ACCESS: JSON.stringify(access) });
-            const result = JSON.parse(await fs.readFile(path.join(work, '.typeroll-runner/materialized.json'), 'utf8'));
+            const result = JSON.parse(await readWorkFile(work, '.typeroll-runner/materialized.json'));
             if (result.cursor <= cursor || result.cursor > Math.min(cursor + 100, job.media_total) || result.total !== job.media_total || !Array.isArray(result.files) || !Array.isArray(result.media)) throw Error('media_materialization_scope_mismatch');
             prepared.files.push(...result.files); prepared.media.push(...result.media); cursor = result.cursor;
           }
@@ -469,16 +535,16 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
           preparedMediaFiles = prepared.files;
           // Validate source-provided reuse descriptors against the trusted receipt.
           reusedMediaReceipt(preparedMediaFiles, previousAssets);
-          await fs.writeFile(path.join(work, '.typeroll-runner/prepared.json'), JSON.stringify(prepared));
+          await writeWorkFile(work, '.typeroll-runner/prepared.json', JSON.stringify(prepared));
         } else await run(['.typeroll-runner/prepare.mjs'], true, job.media_access ? { TYPEROLL_BUILD_MEDIA_ACCESS: JSON.stringify(job.media_access) } : {});
         mediaReport.materialization_ms += Date.now() - materializationStarted;
       };
       await materializePublication(reusableFiles);
       setStage('extension_assets');
-      await fs.copyFile(new URL('./assets.mjs', import.meta.url), path.join(work, '.typeroll-runner/assets.mjs'));
+      await writeWorkFile(work, '.typeroll-runner/assets.mjs', await fs.readFile(new URL('./assets.mjs', import.meta.url)));
       await run(['--input-type=module', '-e', "import { prepareAssets } from './.typeroll-runner/assets.mjs'; await prepareAssets('/work');"], true);
       setStage('rendering');
-      await fs.writeFile(path.join(work, '.typeroll-runner/render.mjs'), RENDER_ADAPTER, { flag: 'wx' });
+      await writeWorkFile(work, '.typeroll-runner/render.mjs', RENDER_ADAPTER);
       renderPublication = async () => {
         const renderingStarted = Date.now();
         await run(['.typeroll-runner/render.mjs'], false, { TYPEROLL_BUILD_MEDIA_PREPARED: '/work/.typeroll-runner/prepared.json' });
@@ -490,7 +556,6 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
     setStage('artifact');
     let artifactFiles, validation;
     if (job.kind === 'publication' && job.direct_upload) {
-      const dist = path.join(work, 'dist');
       let grant = await request('direct-upload', job.token, attempt);
       secretValues(grant, secrets);
       let reused = reusedMediaReceipt(preparedMediaFiles, previousAssets);
@@ -506,6 +571,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
           secretValues(grant, secrets);
         }
       }
+      // Checked after the last sandbox step: a dist replaced with a link is refused before it is walked.
+      const dist = await assertWorkDirectory(work, 'dist');
       const description = await describeStaticOutput(dist);
       validation = await readSeoReport(work, job.identity.publication_id);
       if (!validation.passed || validation.artifact_tree_sha256 !== outputDigest({ ...description.files, ...reused.files })) throw Error('publication_validation_failed');
@@ -536,9 +603,9 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch) {
       mediaReport.reused_files = Object.keys(reused.files).length;
       mediaReport.reused_bytes = Object.values(reused.files).reduce((total, file) => total + file.size, 0);
       artifactFiles = { [DIRECT_RECEIPT]: Buffer.from(JSON.stringify(receipt)),
-        '.well-known/typeroll/publication.json': await fs.readFile(path.join(dist, '.well-known/typeroll/publication.json')) };
+        '.well-known/typeroll/publication.json': await readWorkFile(work, 'dist/.well-known/typeroll/publication.json', 64 * 1024, null) };
     } else {
-      artifactFiles = await outputFiles(path.join(work, 'dist'));
+      artifactFiles = await outputFiles(await assertWorkDirectory(work, 'dist'));
       if (job.kind === 'publication') {
         validation = await readSeoReport(work, job.identity.publication_id);
         const tree = Object.fromEntries(Object.entries(artifactFiles).map(([name, bytes]) => [name, { sha256: sha256(bytes), size: bytes.length }]));

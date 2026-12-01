@@ -51,7 +51,10 @@ with `git_publication.snapshot_pruned_at`. One run prunes at most 25
 publications, so an older backlog drains over the next publications.
 
 The generated repository includes a dependency lock, source integrity manifest
-and public publication manifest. `npm ci && npm run build` produces `dist/`.
+and public publication manifest. `npm ci && npm run build` produces `dist/`;
+Typeroll's own builds install with `npm ci --ignore-scripts`, which the
+publication's dependencies support (esbuild, sharp and Pagefind load prebuilt
+platform packages).
 It is a static publication snapshot, not a complete CMS backup. Independent
 builds require access to the referenced customer media. Forms, Apps and
 Extensions may still depend on their declared runtime owners.

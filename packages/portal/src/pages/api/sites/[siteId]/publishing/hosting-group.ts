@@ -6,7 +6,13 @@ import { siteHostingGroup, assignHostingGroup, listHostingGroups } from '../../.
 export const GET: APIRoute = async context => {
   const guard = await requireSiteAccess(context.cookies, context.params.siteId, context.locals);
   if (!guard.ok) return guard.response;
-  try { return privateJson({ selected: await siteHostingGroup(guard.value.owner_org_id, guard.value.site.id), groups: (await listHostingGroups(guard.value.owner_org_id)).map(({ id, name, sites_domain }) => ({ id, name, sites_domain })) }); }
+  // A share recipient sees only the assigned group, not the owner
+  // organization's other Hosting Groups.
+  try {
+    const selected = await siteHostingGroup(guard.value.owner_org_id, guard.value.site.id);
+    const groups = guard.value.is_owner ? await listHostingGroups(guard.value.owner_org_id) : [selected];
+    return privateJson({ selected, groups: groups.map(({ id, name, sites_domain }) => ({ id, name, sites_domain })) });
+  }
   catch (error) { return connectionFailure(error); }
 };
 

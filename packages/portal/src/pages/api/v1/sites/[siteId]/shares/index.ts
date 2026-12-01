@@ -28,7 +28,7 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError(ADMIN_REQUIRED, 403, ctx);
-  if (!isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
+  if (!await isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
 
   let body: unknown;
   try { body = await request.json(); } catch { return apiError('Invalid JSON body. Expected { org_id | org_slug, permission?, label? }.', 400, ctx); }

@@ -55,7 +55,7 @@ export async function rateLimit(key: string, limit: number, windowMs: number, op
 }
 
 /**
- * The caller's address for rate limiting and audit records.
+ * The caller's address.
  *
  * The leftmost X-Forwarded-For entry (and X-Real-IP) is whatever the client
  * sent, so trusting it lets every request pick a fresh rate-limit bucket.
@@ -64,6 +64,58 @@ export async function rateLimit(key: string, limit: number, windowMs: number, op
  * Without configured hops it falls back to the adapter's socket address,
  * which behind an unconfigured proxy is shared by all visitors.
  */
-export function clientIp(headers: Headers, socketAddress?: string): string {
+export function clientAddress(headers: Headers, socketAddress?: string): string {
   return authClientAddress({ headers } as Request, socketAddress || 'unknown');
+}
+
+/**
+ * The caller's rate-limit identity: clientAddress with IPv6 grouped by /64.
+ * One subscriber usually holds a whole /64, so per-address IPv6 keys would
+ * give a single client billions of buckets. Use clientAddress where the
+ * actual address is needed.
+ */
+export function clientIp(headers: Headers, socketAddress?: string): string {
+  return rateLimitAddress(clientAddress(headers, socketAddress));
+}
+
+/**
+ * IPv4 unchanged, IPv4-mapped IPv6 as IPv4, other IPv6 as its /64 prefix
+ * (`2001:db8:1:2::/64`). Anything unparseable is returned as given.
+ */
+export function rateLimitAddress(address: string): string {
+  const hextets = parseIpv6(address);
+  if (!hextets) return address;
+  if (hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff)
+    return [hextets[6]! >> 8, hextets[6]! & 0xff, hextets[7]! >> 8, hextets[7]! & 0xff].join('.');
+  return `${hextets.slice(0, 4).map((h) => h.toString(16)).join(':')}::/64`;
+}
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+/** Eight 16-bit groups, or null when `value` is not an IPv6 address. Accepts brackets, a zone and a dotted IPv4 tail. */
+function parseIpv6(value: string): number[] | null {
+  let text = value.trim();
+  if (text.startsWith('[') && text.endsWith(']')) text = text.slice(1, -1);
+  text = text.replace(/%[^%]*$/, '');
+  if (!text.includes(':') || text.length > 45) return null;
+  let tail: number[] = [];
+  const lastColon = text.lastIndexOf(':');
+  const last = text.slice(lastColon + 1);
+  if (last.includes('.')) {
+    if (!IPV4.test(last)) return null;
+    const octets = last.split('.').map(Number);
+    tail = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
+    // Keep a `::` that ends right before the dotted part ("::ffff:" → "::ffff", "64:ff9b::" stays).
+    text = text[lastColon - 1] === ':' ? text.slice(0, lastColon + 1) : text.slice(0, lastColon);
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const groups = (part: string) => (part === '' ? [] : part.split(':'));
+  const head = groups(halves[0]!);
+  const rest = halves.length === 2 ? groups(halves[1]!) : [];
+  if ([...head, ...rest].some((g) => !/^[0-9a-fA-F]{1,4}$/.test(g))) return null;
+  const known = head.length + rest.length + tail.length;
+  if (halves.length === 1 ? known !== 8 : known > 7) return null;
+  const hex = (g: string) => parseInt(g, 16);
+  return [...head.map(hex), ...new Array(8 - known).fill(0), ...rest.map(hex), ...tail];
 }

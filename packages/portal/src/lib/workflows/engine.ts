@@ -29,7 +29,7 @@ import { requireImportStorage } from '../media/import-policy';
 import { paths } from '@typeroll/shared';
 import type { ReadWriteStore } from '../datastore';
 import { getStore } from '../datastore';
-import { WORKFLOW_HEARTBEAT_INTERVAL_MS } from './run-lifecycle';
+import { clearedRunSecrets, WORKFLOW_HEARTBEAT_INTERVAL_MS } from './run-lifecycle';
 import { workflowChunkQueue, type WorkflowChunkQueue, type WorkflowChunkRef } from './queue';
 import {
   type StepResult,
@@ -265,7 +265,7 @@ export class WorkflowEngine {
       const i = current.step_index;
       const step = def.steps[i];
       if (!step) {
-        return (await commit({ status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, log }))
+        return (await commit({ status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log }))
           ? { outcome: 'completed' } : { outcome: 'stopped' };
       }
 
@@ -329,6 +329,7 @@ export class WorkflowEngine {
           // API and MCP callers need not parse the message.
           ...(failureCode(e) ? { failure_code: failureCode(e) } : {}),
           chunk: null,
+          ...clearedRunSecrets({ config: wf.config, state }),
           log,
         });
         return { outcome: failed ? 'failed' : 'stopped' };
@@ -362,7 +363,7 @@ export class WorkflowEngine {
       const nextStep = def.steps[i + 1];
 
       if (!nextStep) {
-        const completed = await commit({ state, results, progress, status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, log });
+        const completed = await commit({ state, results, progress, status: 'completed', current_step: undefined, completed_at: this.iso(), chunk: null, ...clearedRunSecrets({ config: wf.config, state }), log });
         return { outcome: completed ? 'completed' : 'stopped' };
       }
 

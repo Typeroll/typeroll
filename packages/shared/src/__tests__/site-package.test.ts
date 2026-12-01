@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  blockStyleRefs, canonicalJson, freeId, packageMediaRefs, planPackageImport, portableBlockType, replaceStrings,
+  blockStyleRefs, canonicalJson, freeId, packageLinkUrl, packageMediaRefs, planPackageImport, portableBlockType, replaceStrings,
   rewriteBlockReferences, signSitePackage, sitePackageDigest, sitePackageErrors, verifySitePackage,
   type Block, type PackageImportTarget, type SitePackage, type SiteStyle,
 } from '../index.js';
@@ -55,6 +55,27 @@ describe('sitePackageErrors', () => {
     expect(sitePackageErrors(core)).toContain('contents.block_types may hold only site block types (not core/ or template/)');
     const font = pkg({ fonts: [{ ...pkg().fonts![0], redistributable: false as never }] });
     expect(sitePackageErrors(font)[0]).toMatch(/may be passed on/);
+  });
+
+  it('limits package media to the types the Media library accepts', () => {
+    for (const type of ['image/png', 'image/svg+xml', 'application/pdf', 'video/mp4', 'video/webm']) {
+      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toEqual([]);
+    }
+    for (const type of ['text/html', 'application/xhtml+xml', 'application/javascript', 'text/plain', 'image/png; charset=x', 'Text/HTML']) {
+      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toContain('media photo: content_type must be an image, PDF, MP4 or WebM type');
+    }
+  });
+
+  it('accepts only http(s) author and licence addresses', () => {
+    expect(sitePackageErrors(pkg({ author: { name: 'Acme', url: 'https://acme.example' }, licence: { name: 'MIT', url: 'http://licence.example/mit' } }))).toEqual([]);
+    for (const url of ['javascript:alert(1)', 'data:text/html,x', '//acme.example', 'ftp://acme.example', '', 'https://']) {
+      const errors = sitePackageErrors(pkg({ author: { name: 'Acme', url }, licence: { name: 'MIT', url } }));
+      expect(errors).toContain('author.url must be an http(s) address');
+      expect(errors).toContain('licence.url must be an http(s) address');
+    }
+    expect(packageLinkUrl('https://acme.example')).toBe(true);
+    expect(packageLinkUrl(' javascript:x')).toBe(false);
+    expect(packageLinkUrl(undefined)).toBe(false);
   });
 
   it('refuses unsafe paths and a newer format', () => {

@@ -42,7 +42,13 @@ export interface PutObjectInput extends ObjectInput {
   IfNoneMatch?: string;
   IfMatch?: string;
 }
-export interface GetObjectInput extends ObjectInput { ResponseCacheControl?: string; ResponseContentType?: string; ResponseContentDisposition?: string }
+export interface GetObjectInput extends ObjectInput {
+  ResponseCacheControl?: string;
+  ResponseContentType?: string;
+  ResponseContentDisposition?: string;
+  /** An HTTP byte range (`bytes=0-1023`); the answer is 206 with only those bytes. */
+  Range?: string;
+}
 export interface CopyObjectInput extends ObjectInput {
   CopySource: string;
   CopySourceIfMatch?: string;
@@ -141,6 +147,7 @@ export class S3Client {
       const query: Array<[string, string | undefined]> = [['response-cache-control', command.input.ResponseCacheControl],
         ['response-content-type', command.input.ResponseContentType], ['response-content-disposition', command.input.ResponseContentDisposition]];
       for (const [name, value] of query) if (value !== undefined) url.searchParams.set(name, value);
+      set('range', command.input.Range);
       return { method: 'GET', url, headers };
     }
     if (command instanceof HeadObjectCommand) return { method: 'HEAD', url, headers };

@@ -313,7 +313,7 @@ describe('platform storage routes', () => {
     expectInert(objects.get(`legacy-public/${data.key}`)!.body);
 
     const png = await callRoute(import('../../pages/api/v1/sites/[siteId]/media/upload-url'), 'https://cms.example.com/api/v1/sites/site/media/upload-url',
-      { siteId: 'site' }, token, { filename: 'photo.png', content_type: 'image/png' });
+      { siteId: 'site' }, token, { filename: 'photo.png', content_type: 'image/png', size: 3 });
     const pngData = await png.json() as { upload_url: string; key: string };
     expect(new URL(pngData.upload_url).hostname.split('.')[0]).toBe('legacy-public');
     expect(new URL(pngData.upload_url).pathname).toBe(`/${pngData.key}`);
@@ -322,7 +322,7 @@ describe('platform storage routes', () => {
   it('answers 400 for an SVG upload that cannot be sanitized', async () => {
     const token = await setup();
     const response = await callRoute(import('../../pages/api/v1/sites/[siteId]/media/upload-url'), 'https://cms.example.com/api/v1/sites/site/media/upload-url',
-      { siteId: 'site' }, token, { filename: 'logo.svg', content_type: 'image/svg+xml' });
+      { siteId: 'site' }, token, { filename: 'logo.svg', content_type: 'image/svg+xml', size: NOT_SVG.length });
     const data = await response.json() as { upload_url: string; media_id: string };
     objects.set(`private-drafts${new URL(data.upload_url).pathname}`, { body: NOT_SVG, etag: '"client-put"' });
     const finalized = await callRoute(import('../../pages/api/v1/sites/[siteId]/media/[mediaId]/finalize'), `https://cms.example.com/api/v1/sites/site/media/${data.media_id}/finalize`,
@@ -336,7 +336,7 @@ describe('platform storage routes', () => {
     const token = await setup();
     vi.stubEnv('R2_PRIVATE_BUCKET', '');
     const response = await callRoute(import('../../pages/api/v1/sites/[siteId]/media/upload-url'), 'https://cms.example.com/api/v1/sites/site/media/upload-url',
-      { siteId: 'site' }, token, { filename: 'logo.svg', content_type: 'image/svg+xml' });
+      { siteId: 'site' }, token, { filename: 'logo.svg', content_type: 'image/svg+xml', size: NOT_SVG.length });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: 'svg_staging_unavailable' });
   });

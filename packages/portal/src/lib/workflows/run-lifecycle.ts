@@ -40,6 +40,24 @@ export const WORKFLOW_MAX_RESUMES = 3;
 /** failure_code of a run closed because its process stopped executing it. */
 export const WORKFLOW_INTERRUPTED = 'workflow_interrupted';
 
+/** Config and state keys that carry credentials. Kept while the run can continue, cleared when it ends. */
+export const WORKFLOW_SECRET_KEYS: readonly string[] = ['helper_api_key'];
+
+/**
+ * The config and state fields of a finished run with credential keys set to
+ * null, for the write that ends it. Only fields that hold a credential are
+ * returned. Null rather than omission: stores merge nested maps.
+ */
+export function clearedRunSecrets(wf: { config?: Record<string, unknown> | null; state?: Record<string, unknown> | null }): { config?: Record<string, unknown>; state?: Record<string, unknown> } {
+  const out: { config?: Record<string, unknown>; state?: Record<string, unknown> } = {};
+  for (const field of ['config', 'state'] as const) {
+    const value = wf[field];
+    if (!value || !WORKFLOW_SECRET_KEYS.some((key) => value[key] != null)) continue;
+    out[field] = { ...value, ...Object.fromEntries(WORKFLOW_SECRET_KEYS.filter((key) => key in value).map((key) => [key, null])) };
+  }
+  return out;
+}
+
 /** Statuses a person may cancel. Finished runs stay as they ended. */
 export const CANCELLABLE_STATUSES: ReadonlySet<WorkflowStatus> = new Set<WorkflowStatus>(['pending', 'running', 'paused_for_review']);
 
@@ -141,6 +159,8 @@ export async function settleInterruptedRun(store: ReadWriteStore, path: string, 
     failure_code: WORKFLOW_INTERRUPTED,
     failure_reason: reason,
     ...(wf.chunk ? { chunk: null } : {}),
+    // The log check below pins the state this was read with.
+    ...clearedRunSecrets(wf),
     log: [...(wf.log ?? []), `[${wf.current_step ?? 'workflow'}] ERROR: ${reason}`],
   };
   const previous = await store.compareAndUpdateDoc<WorkflowRecord>(
@@ -167,7 +187,12 @@ export async function cancelRun(store: ReadWriteStore, path: string, cancelledBy
   const previous = await store.compareAndUpdateDoc<WorkflowRecord>(path, (current) => CANCELLABLE_STATUSES.has(current.status), update);
   if (!previous) return null;
   const log = [...(previous.log ?? []), `[${previous.current_step ?? 'workflow'}] cancelled by ${cancelledBy}`];
+  // The engine commits nothing after the status change, so the config and
+  // state that won the check are final. Clear their credentials with the log.
+  const secrets = clearedRunSecrets(previous);
   // The log append is best-effort: the status above is what stops the run.
-  await store.updateDoc(path, { log }).catch(() => {});
-  return { ...previous, ...update, log };
+  await store.updateDoc(path, { log, ...secrets }).catch((err) => {
+    if (Object.keys(secrets).length) console.warn(`[workflow ${previous.id}] could not clear credentials after cancellation:`, err);
+  });
+  return { ...previous, ...update, ...secrets, log };
 }

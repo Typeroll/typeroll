@@ -212,3 +212,41 @@ describe('email render: labelled include_all listing', () => {
     expect(renderAllValues({ email: 'a@b.se' }, 'text', repeated)).toBe('E-post: a@b.se');
   });
 });
+
+describe('email render: reply-to', () => {
+  const base: EmailActionConfig = { to: 'owner@site.com', subject: 's', body: 'b' };
+  it('validates a templated reply-to like recipients and drops invalid values', () => {
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'visitor@example.com' }, connector).message!.replyTo).toBe('visitor@example.com');
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'not an address' }, connector).message!.replyTo).toBeUndefined();
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}' }, { email: 'x@example.com\r\nBcc: evil@example.org' }, connector).message!.replyTo).toBeUndefined();
+    expect(buildEmailMessage({ ...base, reply_to: '{{email}}, help@site.com' }, { email: 'bad' }, connector).message!.replyTo).toBe('help@site.com');
+  });
+});
+
+describe('email render: include_all with a submitted recipient', () => {
+  const data = { email: 'visitor@example.com', name: 'Al', message: 'secret note' };
+
+  it('never appends all values when to, cc or bcc comes from a submitted field', () => {
+    for (const recipients of [{ to: '{{email}}' }, { to: '{{{email}}}' }, { to: 'owner@site.com, {{ email }}' },
+      { to: 'owner@site.com', cc: '{{email}}' }, { to: 'owner@site.com', bcc: '{{email}}' }]) {
+      const action: EmailActionConfig = { ...recipients, subject: 'Thanks {{name}}', body: '<p>Hi {{name}}</p>', include_all: true };
+      const html = buildEmailMessage(action, data, connector).message!.html!;
+      expect(html).toBe('<p>Hi Al</p>');
+      expect(html).not.toContain('secret note');
+      const text = buildEmailMessage({ ...action, format: 'text' }, data, connector).message!.text!;
+      expect(text).toBe('<p>Hi Al</p>');
+    }
+  });
+
+  it('still renders explicit {{field}} tokens in a confirmation', () => {
+    const action: EmailActionConfig = { to: '{{email}}', subject: 'About {{message}}', body: 'You wrote: {{message}}', include_all: true, format: 'text' };
+    const { message } = buildEmailMessage(action, data, connector);
+    expect(message!.subject).toBe('About secret note');
+    expect(message!.text).toBe('You wrote: secret note');
+  });
+
+  it('keeps include_all for fixed recipients, including a templated reply-to', () => {
+    const action: EmailActionConfig = { to: 'owner@site.com', cc: 'sales@site.com', reply_to: '{{email}}', subject: 's', body: 'b', include_all: true, format: 'text' };
+    expect(buildEmailMessage(action, data, connector).message!.text).toBe('b\n\nemail: visitor@example.com\nname: Al\nmessage: secret note');
+  });
+});

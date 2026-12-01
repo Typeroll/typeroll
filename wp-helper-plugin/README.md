@@ -26,7 +26,7 @@ public links.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /wp-json/typeroll/v1/info` | Site name, WP version, ACF presence — useful for the migrator's connection check. |
+| `GET /wp-json/typeroll/v1/info` | Site name, WP version, ACF presence — useful for the migrator's connection check. No personal data. |
 | `GET /wp-json/typeroll/v1/post-types` | Every registered post type with item counts. |
 | `GET /wp-json/typeroll/v1/taxonomies` | Public taxonomy definitions, including non-REST taxonomies. |
 | `GET /wp-json/typeroll/v1/terms/{taxonomy}?page=&per_page=` | Shared terms with names, archive URLs, descriptions, parents and custom fields. Paginated with `X-WP-TotalPages`. |
@@ -36,7 +36,7 @@ public links.
 | `GET /wp-json/typeroll/v1/menus` | Navigation menus with their theme locations and items (title, URL, parent, linked object). |
 
 | `GET /wp-json/typeroll/v1/urls` | Public post, term and other source URLs for migration discovery. |
-| `GET /wp-json/typeroll/v1/redirects` | Redirect rules detected from supported redirect plugins. |
+| `GET /wp-json/typeroll/v1/redirects` | Redirect rules detected from supported redirect plugins. Pattern rules carry `regex: true`; Redirection rules also carry `action_type` and `match_type`. |
 | `GET /wp-json/typeroll/v1/seo` | Site-level SEO settings detected from supported SEO plugins. |
 | `GET /wp-json/typeroll/v1/postmeta/{id}/{key}` | Read one post-meta key of a published, unprotected item when a builder stores data outside normalized item fields. Underscore-prefixed keys are refused except `_thumbnail_id`, `_wp_page_template` and Elementor/Breakdance data. |
 
@@ -67,7 +67,7 @@ The plugin is just PHP — no build step. To package it as a WP-installable zip:
 
 ```bash
 cd wp-helper-plugin
-zip -r ../typeroll-helper-0.4.1.zip . -x "*.git*" -x "*.DS_Store"
+zip -r ../typeroll-helper-0.4.2.zip . -x "*.git*" -x "*.DS_Store"
 ```
 
 ## Repo layout
@@ -111,6 +111,7 @@ managed service, but no separate Cloud-only plugin is required.
 - The settings page rotation form is protected by a WordPress nonce.
 - All endpoints require a valid key — there's no anonymous access.
 - The plugin makes no outbound network calls. Data only leaves your site when the migrator pulls it.
+- The migrator sends the key only over HTTPS. An `http://` site URL is upgraded to `https://` for helper calls; a site without working HTTPS, or one that redirects to plain HTTP, cannot be imported with the key.
 
 ## License
 

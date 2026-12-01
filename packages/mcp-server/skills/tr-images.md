@@ -108,12 +108,11 @@ curl --fail-with-body -sS -X PUT -H "Content-Type: image/png" \
 Send the same `Content-Type` used to request the upload URL. Do not attach your
 Typeroll API key or copy the URL's signing query parameters into headers.
 
-> The signed URL embeds checksum-related query parameters
-> (`x-amz-checksum-crc32`, `x-amz-sdk-checksum-algorithm`) for legacy
-> SDK compatibility, but `X-Amz-SignedHeaders=host` — only the host
-> header is part of the signature. Sending the `x-amz-*` values as
-> request headers yields `403 SignatureDoesNotMatch`. Don't. Just
-> `--data-binary` the file at the URL.
+> The signature binds `host`, `content-type` and `content-length`: the
+> PUT must send the requested `Content-Type` and exactly `size` bytes,
+> or storage answers `403 SignatureDoesNotMatch`. `curl --data-binary`
+> and `fetch` set `Content-Length` from the body. Do not send the URL's
+> `x-amz-*` query parameters as request headers.
 
 Or from JS (Claude Code can run a one-line script):
 

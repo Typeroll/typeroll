@@ -51,23 +51,46 @@ The manifest lists the sha256 of every file. Import refuses a package whose
 files do not match, that is missing a file or carries one more, that holds
 anything outside these paths, or that breaks a limit:
 
-| Limit                         | Value  |
-| ----------------------------- | ------ |
-| Package file                  | 200 MB |
-| Unpacked files in total       | 400 MB |
-| Manifest                      | 20 MB  |
-| Entries                       | 5,000  |
-| Media files                   | 2,000  |
-| One media file in a package   | 50 MB  |
-| One file in the Media library | 25 MB  |
-| Font files                    | 60     |
-| Block templates               | 500    |
-| Page templates                | 100    |
-| Global blocks                 | 200    |
-| Block types                   | 200    |
-| Styles                        | 300    |
-| Menus                         | 50     |
-| Pages                         | 2,000  |
+| Limit                                    | Value  |
+| ---------------------------------------- | ------ |
+| Package file                             | 200 MB |
+| Unpacked files in total                  | 400 MB |
+| Manifest                                 | 8 MB   |
+| `data_base64` (the package inside JSON)  | 16 MB  |
+| Entries                                  | 5,000  |
+| Media files                              | 2,000  |
+| One media file (the Media library limit) | 25 MB  |
+| Font files                               | 60     |
+| Block templates                          | 500    |
+| Page templates                           | 100    |
+| Global blocks                            | 200    |
+| Block types                              | 200    |
+| Styles                                   | 300    |
+| Menus                                    | 50     |
+| Pages                                    | 2,000  |
+
+A package is never held in memory whole. An uploaded file and a `source_url`
+download are written to private storage as they arrive, and then read from
+there one file at a time: the manifest first, then each media and font file,
+which is checked against its sha256 before it is used. An export is written to
+private storage as it is generated and downloaded from there. The private
+storage is the one the Fonts library uses: the Organization's R2 bucket, the
+platform's private bucket, or, on a self-hosted portal without R2, the
+datastore. An uploaded package is removed when its request ends, an export from
+the portal once it is downloaded, and an export through the API or MCP after
+an hour.
+
+The manifest is read whole, so it has its own limit, and one media file may be
+as large as the Media library accepts. `data_base64` arrives inside a JSON body
+and is decoded in memory, so it is limited to 16 MB: send a larger package as
+`source_url`, or upload it in the portal. A package that breaks a limit is
+refused with `package_too_large` and a message that names the limit, before
+anything is imported; an upload or download is refused as soon as it passes
+200 MB, without reading the rest. Earlier versions accepted a manifest of up to
+20 MB and media files of up to 50 MB in a package; such a package is refused.
+Export refuses a package that import would refuse, including a manifest over
+8 MB: export the content in smaller parts, for example a few templates or pages
+at a time.
 
 ## What travels
 
@@ -75,7 +98,10 @@ anything outside these paths, or that breaks a limit:
 package. In content, its address becomes a token, `typeroll-media:<id>`. Import
 adds each file to the site's Media library through the normal private upload
 path and replaces the tokens with the new addresses. A file the library
-already has, with the same bytes, is reused.
+already has, with the same bytes, is reused. A media file's `content_type` must
+be a type the Media library accepts: an image (`image/…`), `application/pdf`,
+`video/mp4` or `video/webm`. A package with any other type is refused, and so
+is an export of content that uses such a file.
 
 The author can mark files as **demo content** (`demo_media`). Imported demo
 files carry a demo badge in the Media library, and the
@@ -341,6 +367,9 @@ admin, like the content export.
 }
 ```
 
+`author` and `licence` take a name or `{ name, url? }`; a `url` must be an
+`http://` or `https://` address, on export and on import.
+
 `block_templates`, `page_templates`, `global_blocks`, `block_types` and
 `menus` take a list of ids or `"all"`; `styles` is `"used"` (default) or
 `"all"`; `site_fields` adds the settings page definitions. `kind: "site"`
@@ -353,7 +382,7 @@ block templates, each with its `template_id` (see
 ## `inspect_package`
 
 Read a package and show what importing it would do, without changing
-anything. Send `data_base64` (at most 32 MB) or `source_url` (an `https://`
+anything. Send `data_base64` (at most 16 MB) or `source_url` (an `https://`
 address, up to 200 MB) and `options`. The answer is
 `{ package, signature, plan, warnings, errors, needs }`: the plan lists each
 style, block type, template, global block, menu, page and media file with its

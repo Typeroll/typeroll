@@ -1,7 +1,7 @@
 // Pack/unpack round-trip + boundary tests for the .tcblocks format.
 
 import { describe, it, expect } from 'vitest';
-import { packBlockTypes, unpackBlockPackage, BlockPackageError } from '../../lib/block-packages';
+import { MAX_BLOCK_PACKAGE_ZIP_BYTES, packBlockTypes, unpackBlockPackage } from '../../lib/block-packages';
 import type { BlockType } from '@typeroll/shared';
 import JSZip from 'jszip';
 
@@ -118,8 +118,38 @@ describe('unpackBlockPackage — validation', () => {
   });
 
   it('rejects oversized zip', async () => {
-    const big = Buffer.alloc(51 * 1024 * 1024);
-    await expect(unpackBlockPackage(big)).rejects.toThrowError(BlockPackageError);
+    const big = Buffer.alloc(MAX_BLOCK_PACKAGE_ZIP_BYTES + 1);
+    await expect(unpackBlockPackage(big)).rejects.toMatchObject({ code: 'too_large', message: expect.stringContaining(`Zip exceeds ${MAX_BLOCK_PACKAGE_ZIP_BYTES} bytes`) });
+  });
+
+  it('stops at the unpacked total of 24 MB', async () => {
+    const zip = new JSZip();
+    const blocks = ['a', 'b', 'c', 'd', 'e'];
+    zip.file('manifest.json', JSON.stringify({ name: 'big', version: '1', blocks }));
+    for (const dir of blocks) {
+      zip.file(`${dir}/block.json`, JSON.stringify({ name: dir, label: dir, category: 'content', container: false, schema: [] }));
+      for (const file of ['template.html', 'styles.css', 'script.js']) zip.file(`${dir}/${file}`, ' '.repeat(2 * 1024 * 1024 - 1));
+    }
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(buf.byteLength).toBeLessThan(MAX_BLOCK_PACKAGE_ZIP_BYTES);
+    await expect(unpackBlockPackage(buf)).rejects.toMatchObject({ code: 'too_large', message: expect.stringMatching(/Total uncompressed size exceeds 25165824 bytes/) });
+  });
+
+  it('stops reading a file at the per-file cap', async () => {
+    const zip = new JSZip();
+    zip.file('manifest.json', JSON.stringify({ name: 'a', version: '1', blocks: ['b'] }));
+    zip.file('b/block.json', JSON.stringify({ name: 'b', label: 'B', category: 'content', container: false, schema: [] }));
+    zip.file('b/template.html', new Uint8Array(20 * 1024 * 1024));
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    expect(buf.byteLength).toBeLessThan(1024 * 1024);
+    await expect(unpackBlockPackage(buf)).rejects.toMatchObject({ code: 'too_large', message: expect.stringMatching(/b\/template\.html" exceeds 2097152 bytes/) });
+  });
+
+  it('applies the per-file cap to manifest.json', async () => {
+    const zip = new JSZip();
+    zip.file('manifest.json', `{"name":"a","version":"1","blocks":[]${' '.repeat(3 * 1024 * 1024)}}`);
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    await expect(unpackBlockPackage(buf)).rejects.toMatchObject({ code: 'too_large' });
   });
 
   it('rejects bad block.json category', async () => {

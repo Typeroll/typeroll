@@ -117,10 +117,9 @@ resolve affected transitive dependencies. Do not bypass the audit or treat the
 earlier local gate as current security qualification. A dependency remedy and
 passing CI are required before merge and release.
 
-The owner subsequently approved an exception for the unchanged production risk.
-The comparison, exact lock binding and December 1 expiry are recorded in
-[security advisory exceptions](security-advisory-exceptions.md). Qualification
-must still pass with that explicit exception before any release.
+The owner subsequently approved a temporary exception for the unchanged
+production risk. On 2026-11-30 `npm audit` reported no advisory for the locked
+dependencies, and the exception was removed from `scripts/audit-dependencies.mjs`.
 
 ## Follow-up candidate: atomic Save and validated preview collections
 

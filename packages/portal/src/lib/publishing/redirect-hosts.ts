@@ -128,7 +128,7 @@ const certificateReady = (state: RedirectPreparation['edge_certificate']) => sta
  * Prepare one host that answers 301 to the website host. The rule is created only while the
  * host has no proxied traffic, when it cannot change what visitors see; the record waits for approval.
  */
-export async function prepareRedirectHost(dns: Provider | null, input: { host: string; target: string; dnsMode: 'automatic' | 'external'; dnsAccountId?: string; configureTraffic?: boolean; orgId?: string; dnsGroupId?: string }): Promise<RedirectPreparation> {
+export async function prepareRedirectHost(dns: Provider | null, input: { host: string; target: string; dnsMode: 'automatic' | 'external'; dnsAccountId?: string; configureTraffic?: boolean; orgId?: string; siteId?: string; dnsGroupId?: string }): Promise<RedirectPreparation> {
   const traffic: DnsRequirement = { phase: 'traffic', type: 'A', name: input.host, content: REDIRECT_PLACEHOLDER_ADDRESS, proxied: true, status: 'required' };
   const result: RedirectPreparation = { hostname: input.host, target_host: input.target, provider_status: 'redirect', certificate_ready: false,
     requirements: [traffic], dns_fingerprint: null, action: 'configure_dns', validation_blocker: null, edge_certificate: 'unknown',
@@ -153,7 +153,7 @@ export async function prepareRedirectHost(dns: Provider | null, input: { host: s
   result.edge_certificate = await edgeCertificate(dns, zone);
   result.certificate_ready = certificateReady(result.edge_certificate);
   const records = (await dns(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(input.host)}&per_page=100`)).filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.dnsAccountId, records);
+  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.dnsAccountId, records, { siteId: input.siteId });
   result.has_existing_traffic = records.length > 0;
   result.previous_records = records.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl }));
   result.dns_fingerprint = trafficFingerprint(records);
@@ -182,7 +182,7 @@ export async function prepareRedirectHost(dns: Provider | null, input: { host: s
 }
 
 /** Prepare every redirect host of a publication with the DNS access that can see its zone. */
-export async function prepareRedirectHosts(orgId: string, groupId: string, input: { hosts: string[]; target: string; dnsMode: 'automatic' | 'external'; configureTraffic?: boolean }): Promise<RedirectPreparation[]> {
+export async function prepareRedirectHosts(orgId: string, groupId: string, input: { hosts: string[]; target: string; dnsMode: 'automatic' | 'external'; configureTraffic?: boolean; siteId?: string }): Promise<RedirectPreparation[]> {
   const result: RedirectPreparation[] = [];
   for (const host of input.hosts) {
     if (input.dnsMode === 'external') { result.push(await prepareRedirectHost(null, { host, target: input.target, dnsMode: 'external' })); continue; }
@@ -194,7 +194,7 @@ export async function prepareRedirectHosts(orgId: string, groupId: string, input
       result.push({ ...preparation, action: 'configure_dns', blocker: { code: error.details?.zone ? 'zone_not_active' : 'redirect_zone_required', message: error.message } });
       continue;
     }
-    result.push(await prepareRedirectHost(dns.provider, { host, target: input.target, dnsMode: 'automatic', dnsAccountId: dns.accountId, configureTraffic: input.configureTraffic, orgId, dnsGroupId: dns.groupId }));
+    result.push(await prepareRedirectHost(dns.provider, { host, target: input.target, dnsMode: 'automatic', dnsAccountId: dns.accountId, configureTraffic: input.configureTraffic, orgId, siteId: input.siteId, dnsGroupId: dns.groupId }));
   }
   return result;
 }

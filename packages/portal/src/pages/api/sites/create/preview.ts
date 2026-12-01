@@ -14,12 +14,13 @@ import type { APIRoute } from 'astro';
 import { json, requireFullSession } from '../../../../lib/access';
 import { loadNewSiteSource, newSiteSourcePreview, parseNewSiteFrom, parseNewSiteImportOptions, previewSiteSource, type NewSiteFrom } from '../../../../lib/packages/new-site-source';
 import { sessionNewSiteFrom } from '../../../../lib/packages/new-site-requests';
-import { packageFailureBody, packageUpload } from '../../../../lib/packages/package-requests';
+import { discardPackages, packageFailureBody, packageUpload, type ReceivedPackage } from '../../../../lib/packages/package-requests';
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   const guard = await requireFullSession(cookies);
   if (!guard.ok) return guard.response;
   const session = guard.value;
+  let received: ReceivedPackage | null = null;
   try {
     let from: NewSiteFrom;
     let rawOptions: unknown;
@@ -29,8 +30,9 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       from = await parseNewSiteFrom(body.from, { allowPackage: false });
       rawOptions = body.options;
     } else {
-      const upload = await packageUpload(request, 'package');
-      from = { kind: 'package', bytes: upload.bytes };
+      const upload = await packageUpload(request, session.orgId, 'package');
+      received = upload;
+      from = { kind: 'package', bytes: upload.source };
       rawOptions = upload.options;
     }
     const options = parseNewSiteImportOptions(rawOptions);
@@ -41,5 +43,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     const refused = packageFailureBody(error);
     if (!refused) throw error;
     return json(refused.body, refused.status);
+  } finally {
+    await discardPackages(received);
   }
 };

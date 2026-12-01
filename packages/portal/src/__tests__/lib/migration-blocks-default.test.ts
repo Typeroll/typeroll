@@ -143,3 +143,36 @@ it('requires updated helper support and never silently falls back after helper a
   vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 403 })));
   await expect(discover.run(ctx)).rejects.toThrow('403');
 });
+
+it('fails discovery with a clear error when a configured helper key cannot be sent over HTTPS', async () => {
+  const ctx = { orgId: 'org', siteId: 'site', workflowId: 'import', store: getStore(),
+    config: { wp_url: 'http://wp.example', helper_api_key: 'test-only-key' }, state: {}, log: () => {}, setProgress: () => {} };
+  const discover = migrationWorkflow.steps.find(step => step.name === 'discover')!;
+  const fetchMock = vi.fn(async (_input: string | URL) => { throw new TypeError('fetch failed'); });
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(discover.run(ctx)).rejects.toThrow(/could not be reached over HTTPS.*start again without the helper key/);
+  expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).protocol)).not.toContain('http:');
+});
+
+it('imports plain WordPress redirects and skips rules a static redirect cannot represent', async () => {
+  const store = getStore();
+  const rule = (from: string, extra: Record<string, unknown> = {}) => ({ from, to: '/target', status_code: 301, source: 'redirection', regex: false, action_type: 'url', match_type: 'url', ...extra });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ redirects: [
+    rule('/plain'),
+    rule('/temporary', { status_code: 307 }),
+    rule('/blog/(.*)', { regex: true }),
+    rule('/gone', { action_type: 'error', status_code: 410, to: '' }),
+    rule('/account', { match_type: 'login', to: 'a:1:{}' }),
+    { from: '/legacy', to: '/target', status_code: 404, source: 'safe-redirect-mgr' },
+  ], sources: { redirection: 5, 'safe-redirect-mgr': 1 }, total: 6 })));
+  const logs: string[] = [];
+  const result = await migrationWorkflow.steps.find(step => step.name === 'generate_redirects')!.run({
+    orgId: 'org', siteId: 'site', workflowId: 'import', store, config: {},
+    state: { wp_url: 'https://wp.example', helper_api_key: 'test-only-key', slug_map: {} },
+    log: (line: string) => logs.push(line), setProgress: () => {},
+  });
+  expect(result).toMatchObject({ results: { redirects_from_wp: 2 } });
+  const rules = await store.listDocs<{ from_path: string; status_code: number }>(paths.redirects('org', 'site', 'main'));
+  expect(rules.map(r => [r.from_path, r.status_code]).sort()).toEqual([['/plain', 301], ['/temporary', 302]]);
+  expect(logs.join('\n')).toMatch(/Skipped 4 WP redirect rule\(s\).*regex=1, action=1, match=1, status=1/);
+});

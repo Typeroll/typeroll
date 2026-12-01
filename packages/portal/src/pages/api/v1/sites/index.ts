@@ -15,7 +15,9 @@ import { parseNewSiteOptions, SiteIdTakenError, unknownFieldsError } from '../..
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions } from '../../../../lib/packages/new-site-source';
 import { apiNewSiteFrom } from '../../../../lib/packages/new-site-requests';
 import { packageApiFailure } from '../../../../lib/packages/package-api';
-import { MAX_INLINE_PACKAGE_BYTES } from '../../../../lib/packages/package-requests';
+import { inlinePackageTooLarge, MAX_INLINE_PACKAGE_BODY_BYTES, readBoundedRequest } from '../../../../lib/packages/package-requests';
+import type { NewSiteFrom } from '../../../../lib/packages/new-site-source';
+import { PackageError } from '../../../../lib/packages/package-zip';
 import { apiUpdatedBy } from '../../../../lib/snippet-write';
 
 /** Every field POST /api/v1/sites accepts; any other is refused with 400. */
@@ -26,7 +28,7 @@ export const GET: APIRoute = async ({ request }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   const allowed = ctx.personalUserId
-    ? (await personalSites(ctx.personalUserId)).filter(entry => !ctx.personalAllowedOrgIds || ctx.personalAllowedOrgIds.includes(entry.ownerOrgId))
+    ? (await personalSites(ctx.personalUserId, ctx.personalAllowedOrgIds)).filter(entry => !ctx.personalAllowedOrgIds || ctx.personalAllowedOrgIds.includes(entry.ownerOrgId))
     : await listAllowedSites(ctx.tokenOrgId, ctx.tokenSiteId);
   return apiResponse(ctx, {
     // A site id is unique within an organization and not across them, and
@@ -73,14 +75,11 @@ export const POST: APIRoute = async ({ request }) => {
     return apiError('Creating sites requires an org-scoped API key. This key is bound to a single site.', 403);
   }
 
-  const length = Number(request.headers.get('content-length') ?? '');
-  if (Number.isFinite(length) && length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 1024 * 1024) {
-    return apiError(`A package sent as data_base64 may be at most ${MAX_INLINE_PACKAGE_BYTES / 1024 / 1024} MB; send a larger one as source_url`, 413, undefined, { code: 'package_too_large' });
-  }
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
+    body = await readBoundedRequest(request, MAX_INLINE_PACKAGE_BODY_BYTES, inlinePackageTooLarge, response => response.json()) as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof PackageError) return apiError(error.message, error.status, undefined, { code: error.code });
     return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
@@ -95,11 +94,16 @@ export const POST: APIRoute = async ({ request }) => {
   let site: Awaited<ReturnType<typeof createSite>>['site'];
   let startedFrom: Awaited<ReturnType<typeof createSite>>['started_from'];
   let fromAudit: Record<string, unknown> | undefined;
+  let parsedFrom: NewSiteFrom | undefined;
   try {
     let start: Parameters<typeof createSite>[0]['from'];
     if (body.from !== undefined && body.from !== null) {
       const importOptions = parseNewSiteImportOptions(body.options);
-      const from = await apiNewSiteFrom(ctx.tokenOrgId, await parseNewSiteFrom(body.from, { allowPackage: true }));
+      // A source_url package is written to private storage as it downloads (package-requests.ts).
+      parsedFrom = await parseNewSiteFrom(body.from, { allowPackage: true, staging: ctx.tokenOrgId });
+      // Only the decoded package is needed from here on; drop the base64 text before the package is read.
+      delete body.from;
+      const from = await apiNewSiteFrom(ctx.tokenOrgId, parsedFrom);
       fromAudit = from.kind === 'site' ? { site_id: from.site_id, ...(from.version ? { version: from.version } : {}) } : from.kind === 'collection_entry' ? { collection_entry: from.entry_id } : { package: true };
       start = { source: await loadNewSiteSource(ctx.tokenOrgId, from, importOptions), options: importOptions };
       fromAudit.options = importOptions;
@@ -112,6 +116,8 @@ export const POST: APIRoute = async ({ request }) => {
   } catch (error) {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });
     return packageApiFailure(error, ctx);
+  } finally {
+    if (parsedFrom?.kind === 'package') await parsedFrom.discard?.().catch(() => undefined);
   }
   return apiResponse(
     ctx,

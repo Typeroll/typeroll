@@ -9,6 +9,7 @@
 import type { Block, EmailActionConfig, EmailConnector, Form } from '@typeroll/shared';
 import { collectStepFields, escapeHtml } from '@typeroll/shared';
 import type { EmailMessage } from './types';
+import { appendsAllValues } from './submitted-recipient';
 
 const RAW_TOKEN = /\{\{\{\s*([\w.-]+)\s*\}\}\}/g;
 const ESC_TOKEN = /\{\{\s*([\w.-]+)\s*\}\}/g;
@@ -184,7 +185,8 @@ export interface BuildResult {
  * Build an EmailMessage from an email action + submission data. Returns
  * `{ error }` (caller logs + skips) when the recipient can't be resolved.
  * `fields` (from emailFieldsFromForm) labels the include_all listing; without
- * it the listing shows raw field names.
+ * it the listing shows raw field names. The listing is never appended when a
+ * recipient comes from a submitted field (see submitted-recipient.ts).
  */
 export function buildEmailMessage(
   action: EmailActionConfig,
@@ -198,21 +200,22 @@ export function buildEmailMessage(
   const format = action.format === 'text' ? 'text' : 'html';
   const subject = renderSubject(action.subject ?? '', data);
   let body = renderTemplate(action.body ?? '', data, format === 'html');
-  if (action.include_all) {
+  if (appendsAllValues(action)) {
     const all = renderAllValues(data, format, fields);
     body = format === 'html' ? `${body}\n<hr>\n${all}` : `${body}\n\n${all}`;
   }
 
   const cc = action.cc ? resolveRecipients(action.cc, data) ?? undefined : undefined;
   const bcc = action.bcc ? resolveRecipients(action.bcc, data) ?? undefined : undefined;
-  const replyTo = action.reply_to ? renderTemplate(action.reply_to, data, false).trim() : undefined;
+  // Validated like recipients: a submitted value that is not an address is dropped.
+  const replyTo = action.reply_to ? resolveRecipients(action.reply_to, data) ?? undefined : undefined;
 
   const message: EmailMessage = {
     from: connector.from,
     to,
     cc,
     bcc,
-    replyTo: replyTo || undefined,
+    replyTo,
     subject,
     ...(format === 'html' ? { html: body } : { text: body }),
   };

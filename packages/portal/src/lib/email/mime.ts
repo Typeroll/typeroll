@@ -64,7 +64,7 @@ export function formatAddress(raw: string): string {
   return /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~ -]+$/.test(name) ? `${name} <${address}>` : `"${name.replace(/["\\]/g, '\\$&')}" <${address}>`;
 }
 
-/** Comma-separated address list, as stored for cc and bcc. */
+/** Comma-separated address list, as stored for to, cc, bcc and reply-to. */
 export function addressList(value: string | undefined): string[] {
   return (value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
 }
@@ -82,7 +82,7 @@ export function composeMessage(msg: EmailMessage, options: ComposeOptions): stri
     ['To', addressList(msg.to).map(formatAddress).join(', ')],
   ];
   if (msg.cc) headers.push(['Cc', addressList(msg.cc).map(formatAddress).join(', ')]);
-  if (msg.replyTo) headers.push(['Reply-To', formatAddress(msg.replyTo)]);
+  if (msg.replyTo) headers.push(['Reply-To', addressList(msg.replyTo).map(formatAddress).join(', ')]);
   headers.push(
     ['Subject', encodeHeaderValue(msg.subject)],
     ['Date', (options.date ?? new Date()).toUTCString().replace('GMT', '+0000')],

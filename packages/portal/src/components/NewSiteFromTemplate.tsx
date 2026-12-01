@@ -7,7 +7,7 @@
 // new-site-template-model.ts.
 
 import { useEffect, useId, useRef, useState } from 'react';
-import type { PackageDesignMode } from '@typeroll/shared';
+import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
   NEW_SITE_DESIGN_MODES, START_KINDS, choiceReady, createBlockers, createRequest, createdNotes, packageApiError, previewRequest,
   startContents, startOptions, startPublisher, startSignature,
@@ -173,7 +173,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
             <dt>{preview.package ? 'Package' : 'Site'}</dt>
             <dd>{preview.package ? <>{preview.package.name} <span className="muted">{preview.package.version}</span></> : preview.source.name}</dd>
             {preview.package && <><dt>Publisher</dt><dd>{startPublisher(preview)}</dd></>}
-            {preview.package && <><dt>Licence</dt><dd>{preview.package.licence ? (preview.package.licence.url ? <a href={preview.package.licence.url} target="_blank" rel="noopener noreferrer nofollow">{preview.package.licence.name}</a> : preview.package.licence.name) : <span className="muted">Not stated: ask the publisher what you may do with it.</span>}</dd></>}
+            {preview.package && <><dt>Licence</dt><dd>{preview.package.licence ? (packageLinkUrl(preview.package.licence.url) ? <a href={preview.package.licence.url} target="_blank" rel="noopener noreferrer nofollow">{preview.package.licence.name}</a> : preview.package.licence.name) : <span className="muted">Not stated: ask the publisher what you may do with it.</span>}</dd></>}
             {preview.language && <><dt>Language</dt><dd>{preview.language}</dd></>}
             <dt>Contains</dt>
             <dd>{startContents(preview)}{preview.counts.demo_media > 0 && <span className="muted"> · {preview.counts.demo_media} demo image{preview.counts.demo_media === 1 ? '' : 's'} to replace</span>}</dd>

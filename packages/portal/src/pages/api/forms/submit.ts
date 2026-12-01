@@ -53,7 +53,7 @@ import {
   signFormState,
   verifyFormState,
 } from '../../../lib/forms-signing';
-import { rateLimit, clientIp } from '../../../lib/rate-limit';
+import { rateLimit, clientAddress, rateLimitAddress } from '../../../lib/rate-limit';
 import {
   collectStepFields,
   getStep,
@@ -113,7 +113,10 @@ export const POST: APIRoute = async (context) => {
   const { request } = context;
   let socketAddress: string | undefined;
   try { socketAddress = context.clientAddress; } catch { /* adapter without a socket address */ }
-  const ip = clientIp(request.headers, socketAddress);
+  // The actual address goes to Turnstile and conversion records; rate-limit
+  // keys group IPv6 by /64.
+  const address = clientAddress(request.headers, socketAddress);
+  const ip = rateLimitAddress(address);
   // Until the token names the site, the visitor's own language stands in.
   let lang = requestLanguage(request.headers.get('accept-language'));
 
@@ -292,14 +295,14 @@ export const POST: APIRoute = async (context) => {
         return respond(wantsHtml, { error: message }, 403, backUrl, lang);
       };
       if (turnstileAnswer) {
-        const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, ip);
+        const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, address);
         if (check.result === 'invalid') return refuse('spam_check_failed');
         if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
         else if (!turnstile.enforced) await enforceTurnstileForForm(orgId, siteId, formId, turnstile.siteKey);
       } else if (turnstile.enforced) return refuse('spam_check_required');
     }
   }
-  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: ip ?? null, userAgent: request.headers.get('user-agent') });
+  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent') });
 };
 
 /** True for forms that post to an installed app or Extension instead of the submissions collector. */

@@ -221,6 +221,13 @@ export function apiKeySummary(k: SiteApiKey) {
   };
 }
 
+/** apiKeySummary for a caller that reaches the site through a share: without
+ * the owner organization's personal data (creator email, last client IP). */
+export function apiKeyShareSummary(k: SiteApiKey) {
+  const { created_by: _createdBy, last_used_ip: _lastUsedIp, ...rest } = apiKeySummary(k);
+  return rest;
+}
+
 /** Validate the human label for a new key. Same rule for UI and API. */
 export function parseApiKeyName(body: unknown): { name: string } | { error: string } {
   const raw = (body as { name?: unknown } | null)?.name;
@@ -270,6 +277,11 @@ export async function revokeApiKey(
     await store.setDoc(paths.apiKeyLookupEntry(prefix), { ...lookup, revoked_at: revokedAt });
   }
   await store.setDoc(metaPath(orgId, siteId, prefix), { ...existing, revoked_at: revokedAt });
+  // Preview links carry no key identity: end those of the key's site, or of
+  // every site an organization key reaches, so links the key minted stop too.
+  const { rotateOrganizationPreviewEpochs, rotateSitePreviewEpoch } = await import('./preview-signing');
+  if (siteId) await rotateSitePreviewEpoch(orgId, siteId);
+  else await rotateOrganizationPreviewEpochs(orgId);
   return true;
 }
 

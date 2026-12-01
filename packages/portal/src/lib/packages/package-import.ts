@@ -12,7 +12,9 @@
 // scales, content widths and font roles.
 //
 // The import is planned and validated completely before anything is written
-// (inspectSitePackage shows that plan). The writes then run in a fixed order:
+// (inspectSitePackage shows that plan). The package's files are read one at
+// a time, when they are written (package-zip.ts), so an import holds the
+// manifest and one media or font file at most. The writes then run in a fixed order:
 // media, fonts, block types, design and styles, global blocks, block
 // templates, page templates, menus, site fields, pages. A write that fails
 // part-way stops the import and reports what was written
@@ -48,7 +50,7 @@ import { validatePageFields } from '../page-fields';
 import { addSiteFont, fontSettingsWarnings, FontLibraryError, inspectFontBytes, listSiteFonts } from '../fonts/font-library';
 import { appInstallations, isRecord, packageBlockTypeOf, rewriteBlockTypeDefinition, rewriteStyleParts } from './package-common';
 import { defaultPackageMediaIO, findMediaBySha, mediaAcceptable, type PackageMediaIO } from './package-media';
-import { PackageError, readSitePackageZip, type PackageFiles } from './package-zip';
+import { PackageError, readSitePackageZip, type PackageFileSource, type PackageFiles, type PackageInput } from './package-zip';
 
 // ── Options ───────────────────────────────────────────────────────────────
 
@@ -125,7 +127,8 @@ export interface PlannedPage { action: Action; from: string; to: string; slug: s
 
 export interface PreparedImport {
   pkg: SitePackage;
-  files: Map<string, Uint8Array>;
+  /** The package's files, read one at a time when the import writes them. */
+  files: PackageFileSource;
   options: PackageImportRequest;
   plan: PackageImportPlan;
   signature: { status: PackageSignatureStatus; publisher?: string };
@@ -454,8 +457,11 @@ export async function preparePackageImport(ctx: ImportTargetCtx, read: PackageFi
 
   // Fonts: the files are checked now; adding them needs the importer's licence confirmation.
   for (const font of plan.fonts) {
-    try { inspectFontBytes(files.get(font.path)!); }
-    catch (error) { errors.push(`font ${font.family}: ${error instanceof Error ? error.message : 'unreadable'}`); }
+    try { inspectFontBytes(await files.read(font.path)); }
+    catch (error) {
+      if (error instanceof PackageError && error.code === 'package_integrity_failed') throw error;
+      errors.push(`font ${font.family}: ${error instanceof Error ? error.message : 'unreadable'}`);
+    }
   }
   if (patch?.fonts) {
     const known = [...fontLibrary, ...plan.fonts.map(font => ({ family: font.family }))];
@@ -560,7 +566,7 @@ export function packageSummary(pkg: SitePackage) {
 }
 
 /** What importing the package would do to the site, without changing anything. */
-export async function inspectSitePackage(orgId: string, siteId: string, versionId: string, bytes: Uint8Array, options: PackageImportRequest = { design: 'content' }, deps: { trusted?: TrustedPackageKey[] } = {}) {
+export async function inspectSitePackage(orgId: string, siteId: string, versionId: string, bytes: PackageInput, options: PackageImportRequest = { design: 'content' }, deps: { trusted?: TrustedPackageKey[] } = {}) {
   const prepared = await preparePackageImport({ orgId, siteId, versionId }, await readSitePackageZip(bytes), options, deps);
   return {
     package: packageSummary(prepared.pkg),
@@ -669,7 +675,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
       const existing = findMediaBySha(library, entry.sha256);
       if (existing) { tokens.set(packageMediaUrl(planned.id), existing.cdn_url); report.reused.media.push(existing.id); continue; }
       const stored = await io.store(orgId, siteId, {
-        bytes: files.get(entry.path)!, sha256: entry.sha256, filename: entry.filename, contentType: entry.content_type,
+        bytes: await files.read(entry.path), sha256: entry.sha256, filename: entry.filename, contentType: entry.content_type,
         altText: entry.alt_text, title: entry.title, width: entry.width, height: entry.height, demo: entry.demo === true,
         source: { package_id: pkg.id, package_version: pkg.version, media_id: entry.id }, actor: ctx.actor,
       });
@@ -684,7 +690,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
       const note = `From the package ${pkg.name} ${pkg.version}${font.licence_note ? `: ${font.licence_note}` : ''}`.slice(0, 500);
       try {
         const added = await addSiteFont(orgId, siteId, {
-          bytes: files.get(font.path)!, filename: `${font.family.replace(/[^A-Za-z0-9]+/g, '-')}.woff2`, family: font.family, weight: font.weight,
+          bytes: await files.read(font.path), filename: `${font.family.replace(/[^A-Za-z0-9]+/g, '-')}.woff2`, family: font.family, weight: font.weight,
           style: font.style, category: font.category, licence_confirmed: true, licence_note: note, by: ctx.actor,
         });
         report.created.fonts.push(added.id);
@@ -821,7 +827,7 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
 }
 
 /** Import a `.typeroll` file into a site version. */
-export async function importSitePackage(ctx: ImportCtx, bytes: Uint8Array, options: PackageImportRequest, deps: { media?: PackageMediaIO; trusted?: TrustedPackageKey[] } = {}): Promise<PackageImportReport> {
+export async function importSitePackage(ctx: ImportCtx, bytes: PackageInput, options: PackageImportRequest, deps: { media?: PackageMediaIO; trusted?: TrustedPackageKey[] } = {}): Promise<PackageImportReport> {
   if (ctx.permission === 'read') throw new PackageError('Importing a package requires write permission on the site', 403, 'package_permission');
   const prepared = await preparePackageImport(ctx, await readSitePackageZip(bytes), options, { trusted: deps.trusted });
   return importSitePackageIntoVersion(ctx, prepared, { media: deps.media });

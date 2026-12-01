@@ -11,6 +11,8 @@ interface Props {
   githubSignIn?: boolean;
   /** Message for a failed GitHub sign-in (`/login?error=…`). */
   initialError?: string | null;
+  /** Prefilled address when a signed-in person signs in again. */
+  initialEmail?: string;
 }
 
 interface AuthResult { user?: { emailVerified?: boolean }; url?: string; redirect?: boolean }
@@ -41,11 +43,11 @@ function verifyEmailPath(next: string | null, sent: boolean): string {
   return `/verify-email${query ? `?${query}` : ''}`;
 }
 
-export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, initialError = null }: Props) {
+export default function LoginForm({ next = null, initialMode = 'signin', githubSignIn = false, initialError = null, initialEmail = '' }: Props) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
@@ -92,10 +94,13 @@ export default function LoginForm({ next = null, initialMode = 'signin', githubS
       }
       if (mode === 'signup') {
         if (!name.trim()) { setError('Enter your name.'); return; }
-        // The server sends the confirmation link; the account is signed in
-        // but only reaches "Check your email" until the address is confirmed.
+        // The answer is the same whether or not the address already has an
+        // account, and starts no session: a new account gets a confirmation
+        // link that signs it in, an existing one a note to sign in or reset.
         await authPost('/sign-up/email', { name: name.trim(), email: address, password, callbackURL: verifyEmailPath(next, false) });
-        window.location.href = verifyEmailPath(next, true);
+        setMode('signin');
+        setPassword('');
+        setNotice(`Check your email. We sent a message to ${address}: open the link in it to confirm your address and continue. If you already have an account, sign in or reset your password.`);
         return;
       }
       const result = await authPost('/sign-in/email', { email: address, password, rememberMe: true });

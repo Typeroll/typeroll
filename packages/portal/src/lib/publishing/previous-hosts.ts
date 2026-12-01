@@ -154,7 +154,7 @@ export async function preparePreviousHosts(org: string, group: string, hosts: st
       if (!zone || zone.status !== 'active') { fallback('Connect DNS access to the previous address to enable its automatic redirect.'); continue; }
       zoneName = zone.name;
       const records = (await access.provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`)).filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-      await assertTrafficNotOwnedByOtherOrganization(org, access.accountId, records);
+      await assertTrafficNotOwnedByOtherOrganization(org, access.accountId, records, { project });
       if (!records.length || records.some((record: any) => !record.proxied || record.type !== 'CNAME' || String(record.content).toLowerCase().replace(/\.$/, '') !== `${project}.pages.dev`)) { fallback('The previous address must keep its existing proxied Pages DNS record for the redirect.'); continue; }
       // Separate ownership from optional www aliases; these rules belong to retirement and rollback.
       const current = await readPreviousRedirect(access.provider, zone.id, host, target);

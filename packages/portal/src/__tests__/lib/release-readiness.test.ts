@@ -85,6 +85,16 @@ describe('readiness report', () => {
     expect(JSON.stringify(report)).not.toContain('short');
   });
 
+  it('applies production requirements to a deployed Worker without NODE_ENV', async () => {
+    const report = await readinessReport({ TYPEROLL_RUNTIME: 'workers', STORE_JURISDICTION: 'eu', TYPEROLL_SCHEDULER: 'durable_object' }, async () => undefined, 'durable_object');
+    expect(report.ready).toBe(false);
+    for (const name of ['identity', 'account_email', 'portal_public_url', 'forms_signing']) {
+      expect(report.checks.find((check) => check.name === name), name).toMatchObject({ state: 'fail', required: true });
+    }
+    const local = await readinessReport({ TYPEROLL_RUNTIME: 'workers', STORE_JURISDICTION: 'none', TYPEROLL_SCHEDULER: 'durable_object', PORTAL_PUBLIC_URL: 'http://127.0.0.1:4322' }, async () => undefined, 'durable_object');
+    expect(local.ready).toBe(true);
+  });
+
   it('reports missing production requirements without exposing their values', async () => {
     const report = await readinessReport({ NODE_ENV: 'production' }, async () => undefined, 'fixtures');
 

@@ -32,11 +32,11 @@ import { getStore } from '../datastore';
 import { vstore } from '../version-store';
 import { listBlockTemplates } from '../block-templates-store';
 import { blockTemplateDesignFindings, type TemplateDesignFinding } from '../design-token-audit';
-import { exportSitePackage } from '../packages/package-export';
+import { prepareSitePackageExport, type PackageExportSelection } from '../packages/package-export';
 import { importSitePackageIntoVersion, localizePackage, preparePackageImport, trustedPackageKeys, type PackageImportReport, type PreparedImport, type TemplateLanguage } from '../packages/package-import';
 import { placePackageBlocks } from '../packages/package-place';
-import { packageIntegrity, readSitePackageZip, type PackageFiles } from '../packages/package-zip';
-import type { PackageMediaIO } from '../packages/package-media';
+import { PackageError, packageIntegrityOf, readSitePackageZip, type PackageFileSource, type PackageFiles, type PackageInput } from '../packages/package-zip';
+import { mediaAcceptable, type PackageMediaIO } from '../packages/package-media';
 import { packageFailureBody } from '../packages/package-requests';
 import { CollectionFileError, collectGarbage, defaultCollectionFileIO, type CollectionFileIO } from './collection-files';
 
@@ -146,8 +146,21 @@ async function assertRoom(orgId: string, adding: number): Promise<void> {
   }
 }
 
-/** Store an entry's files and the entry document. */
-async function storeEntry(orgId: string, entry: CollectionEntry, files: ReadonlyMap<string, Uint8Array>, deps: CollectionDeps): Promise<CollectionEntry> {
+/** The files of `files` the paths name, read from it one at a time. */
+function subsetFiles(files: PackageFileSource, paths: Iterable<string>): PackageFileSource {
+  const kept = new Set([...paths].filter(path => files.has(path)));
+  return {
+    paths: () => [...kept],
+    has: path => kept.has(path),
+    read: path => {
+      if (!kept.has(path)) throw new PackageError(`The package has no file ${path}`, 422, 'package_integrity_failed');
+      return files.read(path);
+    },
+  };
+}
+
+/** Store an entry's files, one at a time, and the entry document. */
+async function storeEntry(orgId: string, entry: CollectionEntry, files: PackageFileSource, deps: CollectionDeps): Promise<CollectionEntry> {
   const size = Buffer.byteLength(JSON.stringify(entry.package));
   if (size > MAX_COLLECTION_ENTRY_MANIFEST_BYTES) {
     throw new CollectionError(`The entry "${entry.name}" is too large for the collection (${Math.round(size / 1024)} KB of content; at most ${MAX_COLLECTION_ENTRY_MANIFEST_BYTES / 1000} KB)`, 413, 'collection_entry_too_large');
@@ -157,8 +170,8 @@ async function storeEntry(orgId: string, entry: CollectionEntry, files: Readonly
     ...(entry.package.fonts ?? []).map(font => [font.path, 'font/woff2'] as const),
   ]);
   for (const [path, sha] of Object.entries(entry.package.integrity.files)) {
-    const bytes = files.get(path);
-    if (!bytes) throw new CollectionError(`The entry's file ${path} is missing`, 422, 'collection_entry_invalid');
+    if (!files.has(path)) throw new CollectionError(`The entry's file ${path} is missing`, 422, 'collection_entry_invalid');
+    const bytes = await files.read(path);
     const stored = await fileIO(deps).put(orgId, bytes, contentTypes.get(path) ?? 'application/octet-stream');
     if (stored !== sha) throw new CollectionError(`The entry's file ${path} does not match its sha256`, 422, 'collection_entry_invalid');
   }
@@ -187,7 +200,7 @@ export async function saveToCollection(ctx: { orgId: string; siteId: string; ver
   const { orgId, siteId, versionId } = ctx;
   let entryKind: CollectionEntryKind = kind;
   let defaults: { name: string; description?: string; category?: string; preview?: boolean };
-  let selection: Parameters<typeof exportSitePackage>[1];
+  let selection: PackageExportSelection;
   const missing = () => new CollectionError(`The site has no ${kind.replace(/_/g, ' ')} "${id}"`, 404, 'collection_source_not_found');
   if (kind === 'section' || kind === 'block_template') {
     const template = (await listBlockTemplates({ orgId, siteId })).find(candidate => candidate.id === id);
@@ -215,7 +228,8 @@ export async function saveToCollection(ctx: { orgId: string; siteId: string; ver
   await assertRoom(orgId, 1);
   const name = (typeof input.name === 'string' && input.name.trim() ? input.name.trim() : defaults.name).slice(0, 120);
   const entryId = newEntryId(name);
-  const exported = await exportSitePackage(ctx, selection, { id: entryId.slice(0, 64), name, version: '1' }, { media: deps.media });
+  // The package is checked like an export, but no zip is written: its files go straight to the collection.
+  const exported = await prepareSitePackageExport(ctx, selection, { id: entryId.slice(0, 64), name, version: '1' }, { media: deps.media });
   const pkg = exported.manifest;
   const description = typeof input.description === 'string' ? input.description : defaults.description?.slice(0, 500);
   const category = typeof input.category === 'string' ? input.category : defaults.category?.slice(0, 60);
@@ -249,7 +263,7 @@ function typeDependencies(type: PackageBlockType): string[] {
 }
 
 /** A single-entry package: the chosen content and what it depends on, with only its files. */
-function singleEntryPackage(pkg: SitePackage, files: ReadonlyMap<string, Uint8Array>, pick: Partial<SitePackage['contents']>, name: string): { pkg: SitePackage; files: Map<string, Uint8Array> } {
+function singleEntryPackage(pkg: SitePackage, files: PackageFileSource, pick: Partial<SitePackage['contents']>, name: string): { pkg: SitePackage; files: PackageFileSource } {
   const c = pkg.contents;
   const globals = new Map((c.global_blocks ?? []).map(global => [global.id, global]));
   const chosenGlobals = new Map<string, PackageGlobalBlock>((pick.global_blocks ?? []).map(global => [global.id, global]));
@@ -286,22 +300,22 @@ function singleEntryPackage(pkg: SitePackage, files: ReadonlyMap<string, Uint8Ar
   };
   const usedMedia = new Set([...packageMediaRefs(contents), ...(pick.block_templates ?? []).flatMap(t => t.preview ? [t.preview] : [])]);
   const media = pkg.media.filter(entry => usedMedia.has(entry.id));
-  const entryFiles = new Map(media.flatMap(entry => files.has(entry.path) ? [[entry.path, files.get(entry.path)!] as const] : []));
+  const entryFiles = subsetFiles(files, media.map(entry => entry.path));
   const { signature: _signature, fonts: _fonts, ...rest } = pkg;
   void _signature; void _fonts;
   return {
-    pkg: { ...rest, kind: 'collection', name, contents: clone(contents), media, integrity: packageIntegrity(entryFiles) },
+    pkg: { ...rest, kind: 'collection', name, contents: clone(contents), media, integrity: packageIntegrityOf(entryFiles.paths().map(path => ({ path, sha256: pkg.integrity.files[path]! }))) },
     files: entryFiles,
   };
 }
 
-interface SplitEntry { kind: CollectionEntryKind; name: string; description?: string; category?: string; preview?: string; pkg: SitePackage; files: Map<string, Uint8Array> }
+interface SplitEntry { kind: CollectionEntryKind; name: string; description?: string; category?: string; preview?: string; pkg: SitePackage; files: PackageFileSource }
 
 /** One entry per template, free global block and block type of a collection package; a site package stays whole. */
-export function splitPackage(pkg: SitePackage, files: ReadonlyMap<string, Uint8Array>): { entries: SplitEntry[]; warnings: string[] } {
+export function splitPackage(pkg: SitePackage, files: PackageFileSource): { entries: SplitEntry[]; warnings: string[] } {
   const warnings: string[] = [];
   if (pkg.kind === 'site') {
-    const kept = new Map(Object.keys(pkg.integrity.files).flatMap(path => files.has(path) ? [[path, files.get(path)!] as const] : []));
+    const kept = subsetFiles(files, Object.keys(pkg.integrity.files));
     return { entries: [{ kind: 'package', name: pkg.name.slice(0, 120), ...(pkg.description ? { description: pkg.description.slice(0, 500) } : {}), category: 'Sites', pkg, files: kept }], warnings };
   }
   const c = pkg.contents;
@@ -329,7 +343,7 @@ export function splitPackage(pkg: SitePackage, files: ReadonlyMap<string, Uint8A
  * package becomes one entry per template, free global block and block type;
  * a site package is kept whole as one entry of kind `package`.
  */
-export async function addPackageToCollection(orgId: string, bytes: Uint8Array, actor: CollectionActor, deps: CollectionDeps & { trusted?: Parameters<typeof verifySitePackage>[1] } = {}): Promise<{ entries: CollectionEntry[]; warnings: string[] }> {
+export async function addPackageToCollection(orgId: string, bytes: PackageInput, actor: CollectionActor, deps: CollectionDeps & { trusted?: Parameters<typeof verifySitePackage>[1] } = {}): Promise<{ entries: CollectionEntry[]; warnings: string[] }> {
   const read: PackageFiles = await readSitePackageZip(bytes);
   const pkg = read.manifest;
   const signature = await verifySitePackage(pkg, deps.trusted ?? trustedPackageKeys());
@@ -338,6 +352,11 @@ export async function addPackageToCollection(orgId: string, bytes: Uint8Array, a
   else if (signature.status === 'unknown_key') warnings.push(`The package is signed with a key this portal does not know (${pkg.signature?.key_id}); its publisher is not verified.`);
   const split = splitPackage(pkg, read.files);
   warnings.push(...split.warnings);
+  // The same media types and sizes as a package imported into a site.
+  for (const media of split.entries.flatMap(item => item.pkg.media)) {
+    const problem = mediaAcceptable(media.content_type, media.bytes);
+    if (problem) throw new CollectionError(`media ${media.filename}: ${problem}`, 422, 'collection_entry_invalid');
+  }
   await assertRoom(orgId, split.entries.length);
   const stamp = nowOf(deps).toISOString();
   const source: CollectionEntrySource = {
@@ -452,10 +471,26 @@ export function parseInsertTarget(body: unknown): InsertTarget {
   };
 }
 
-async function entryFiles(orgId: string, entry: CollectionEntry, deps: CollectionDeps): Promise<Map<string, Uint8Array>> {
-  const files = new Map<string, Uint8Array>();
-  for (const [path, sha] of Object.entries(entry.package.integrity.files)) files.set(path, await fileIO(deps).get(orgId, sha));
-  return files;
+/**
+ * An entry's files, read from the collection's storage one at a time (each
+ * checked against its sha256 there). That every file is stored is checked
+ * now, so a missing file stops an insert before anything is written.
+ */
+async function entryFiles(orgId: string, entry: CollectionEntry, deps: CollectionDeps): Promise<PackageFileSource> {
+  const listed = { ...entry.package.integrity.files };
+  if (Object.keys(listed).length) {
+    const stored = new Set((await fileIO(deps).list(orgId)).map(file => file.sha256));
+    const missing = Object.values(listed).find(sha => !stored.has(sha));
+    if (missing) throw new CollectionFileError(`A file of this collection entry (${missing.slice(0, 12)}…) is missing`, 409);
+  }
+  return {
+    paths: () => Object.keys(listed),
+    has: path => Object.hasOwn(listed, path),
+    async read(path) {
+      if (!Object.hasOwn(listed, path)) throw new PackageError(`The collection entry has no file ${path}`, 422, 'package_integrity_failed');
+      return fileIO(deps).get(orgId, listed[path]!);
+    },
+  };
 }
 
 /** An entry's package and its files, as an import reads them (a new site starts from a `package` entry). */

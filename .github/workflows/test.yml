@@ -13,6 +13,11 @@ jobs:
   plan:
     name: Select source checks
     runs-on: ubuntu-latest
+    # Main reads the pull request a recorded qualification names.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       lane: ${{ steps.plan.outputs.lane }}
     steps:
@@ -26,7 +31,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/source-check-plan.mjs
-      # Main skips the gate for this exact tree only when the run below succeeds.
+      # Main skips the gate for this exact tree only when the run below succeeds,
+      # the record names this pull request's exact base and head, and this
+      # workflow and its decision scripts are byte-identical on main.
       # Recording is an optimization: its failure never fails a pull request.
       - name: Record the tree this run qualifies
         id: record

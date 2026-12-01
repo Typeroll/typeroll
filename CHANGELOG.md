@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.67
+
+- Bound estimated native regex work before execution, including unanchored repetition and expanded alternative paths; preserve captures and global replacement behavior within the budget.
+
+- Read and write packages as streams, so a package larger than the memory of one request can be imported, exported, added to the collection and used to start a site. An uploaded package and a `source_url` download are written to private storage (the Organization's R2, the platform's private bucket, or the datastore on a portal without R2) as they arrive, read back by range with the manifest first and one media or font file at a time, and removed when the request ends; an export is written there as it is generated and served from there. The limits are 200 MB per package file, 400 MB unpacked, 8 MB for the manifest, 25 MB per media file (the Media library's limit) and 16 MB for `data_base64`; earlier versions accepted a 20 MB manifest and 50 MB media files in a package. A body over a limit is refused with `package_too_large` by its `Content-Length` or as soon as it passes the limit, an entry that inflates beyond its declared size is refused while it is read, and ZIP64 archives are refused. Export refuses a package that import would refuse.
+- `.tcblocks` block type packages may be at most 8 MB and unpack to at most 24 MB (previously 50 MB and 200 MB); a larger request body is refused with HTTP 413 before it is buffered.
+- Limit package and collection media to the image, PDF and video types the Media library accepts, serve collection files under a sandbox policy, and require http(s) author and licence links. Exports leave out media of other types with a warning.
+- Validate site colors and base font size on every write path and when rendering the theme.
+- Require a sign-in within the last 10 minutes to create personal API tokens or approve MCP connections. A password reset or a password change that signs out other sessions also ends personal tokens and MCP connections.
+- Accept cookie-authenticated writes only from the exact `PORTAL_PUBLIC_URL` origin, and mark cookies secure from its scheme.
+- Bound regex search and bulk replace. `PATCH /api/v1/sites/{id}` no longer sets `domain`; use the domain endpoint.
+- Apply personal token organization limits to shared sites and MCP site selection, keep owner-only actions with owner keys, and show share recipients only what they need of owner hosting groups and API keys.
+- End preview links when a share is revoked or lowered, or when a site or organization API key is revoked, and keep preview media URLs within the documented grace period. Removing a member or lowering their role keeps the preview links, API keys and invitations they created.
+- Cap form mail to visitor-entered addresses per site and day, group IPv6 rate limits by /64, and validate reply-to addresses.
+- Sign `Content-Type` and `Content-Length` on media upload URLs; `create_upload_url` requires `size` for platform storage.
+- Send the WordPress helper key only over HTTPS, clear it when a migration ends, and refuse a host that another site of the Organization uses.
+- Extension delegated tokens carry `token_use: delegated_user`; `build_derivation` proofs carry the request body digest.
+- Extension installation credentials cannot add or change executable code: a block type's `script` (create, update, validate, preview, package import) or a block field a type declares as code, such as `js` on `core/embed`, in any page, partial, template, block template, content type or composition. They may clear such code or send back the stored value; the refusal is HTTP 403 `installation_code_refused` with the JSON paths.
+- Sign-up no longer reveals whether an address has an account: it starts no session and answers the same for an existing address, whose owner receives a notice to sign in or reset the password instead. A new account signs in through its confirmation link.
+- GitHub sign-in with a GitHub-verified address takes over a password account with the same address that never confirmed it, removing that password and ending its sessions and personal tokens.
+- Portal pages send a Content Security Policy whose `script-src` allows only the portal's own and hashed scripts (and verified Extension native admin modules), and every portal response sends `X-Content-Type-Options: nosniff`.
+- Make the check that a host is unused by other sites of the Organization atomic: when two sites save the same host at the same time, one succeeds and the other receives `domain_host_in_use`. A domain typed when creating a site is dropped with a warning, never failing the new site, when another site uses it.
+- Custom domain status (`GET`/`POST /api/v1/sites/{id}/domain`, `domain/poll`, `read_domain`, `add_domain`, `poll_domain` and the domain panel) lists `requirements`, the DNS records to add with whether each was found, including ownership records, and `notes`, also for the alias. A hostname waiting for DNS records is pending, not failed.
+- Form emails to an address from a submitted field (`to`, `cc` or `bcc` with a `{{field}}`, such as a confirmation to `{{email}}`) no longer append all submitted values; `include_all` is ignored for them and `{{field}}` placeholders in the subject and body still apply. Notifications to fixed addresses are unchanged. The Forms editor shows this on the action.
+- Cloudflare Pages projects that build without a shared build engine install with `npm ci --ignore-scripts && npm run build`. Projects created earlier switch to it at their next publication, and the media grant is removed from the project's environment once its build has finished.
+
 ## 0.3.66
 
 - Start bounded build-forecast metadata reads alongside source loading, before projecting and fingerprinting large sites. Stop further metadata requests after a timeout and preserve known full-build invalidations.

@@ -161,6 +161,15 @@ export interface SiteVersion {
 }
 export type HostingAdapterName = 'cloudflare' | 'netlify' | 'vercel' | 'firebase' | 'custom';
 
+/** A DNS record to add for a custom hostname: `validation` proves ownership, `traffic` routes visitors. */
+export interface SiteDomainDnsRecord {
+  phase: 'validation' | 'traffic';
+  type: 'TXT' | 'CNAME' | 'A';
+  name: string;
+  content: string;
+  status: 'required' | 'configured';
+}
+
 export interface Site {
   id: string;
   name: string;
@@ -179,6 +188,10 @@ export interface Site {
   git_repository?: string;
   /** First publication serializes assignment; moving hosting then requires migration. */
   hosting_assignment_locked?: boolean;
+  /** Preview links minted under another value are refused. Replaced when a
+   *  share of the site is revoked or lowered, or an API key that reaches it
+   *  is revoked, so those links end with the access. */
+  preview_epoch?: string;
   /**
    * Anonymous, random short id (10 chars, [0-9a-z]) used as the PUBLIC media
    * R2-key prefix: `media/{media_id}/{filename}`. Deliberately NOT the org or
@@ -265,6 +278,15 @@ export interface Site {
   /** Per-alias failure reason (e.g. DNS not pointed at us yet for that
    *  variant). Shown next to the alias badge in the UI. */
   domain_alias_failure_reason?: string;
+  /** DNS records the hosting service asks the customer to add for `domain`
+   *  (for example an ownership TXT record and the traffic record), with
+   *  whether each is still required. Empty when none are reported. */
+  domain_requirements?: SiteDomainDnsRecord[];
+  /** Explanations from the hosting service for `domain`; safe to display. */
+  domain_notes?: string[];
+  /** The same as `domain_requirements` and `domain_notes`, for `domain_alias`. */
+  domain_alias_requirements?: SiteDomainDnsRecord[];
+  domain_alias_notes?: string[];
   /**
    * Which variant is canonical when an apex/www pair is registered.
    * `apex` (default) means `example.com` is canonical and `www.*`

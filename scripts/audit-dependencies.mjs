@@ -5,14 +5,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Owner-approved continuation of the unchanged production dependency graph.
-// This accepts existing risk; it does not claim the vulnerable code is unreachable.
-export const APPROVED_ADVISORIES = new Map([[
-  'https://github.com/advisories/GHSA-fc5q-39xc-vjpf',
-  { expires: '2026-12-01', package: 'picomatch', allowHighSeverity: true,
-    lockFingerprint: 'd81815b3c75465cc8bcc2f252ef2f180752d515d169332e5971e09f72466fa0e',
-    rationale: 'Approved 2026-11-17: unchanged production dependencies and no new glob input paths; review or upgrade by December 1. See docs/security-advisory-exceptions.md.' },
-]]);
+// Temporary, owner-approved advisory exceptions, keyed by advisory URL:
+//   [url, { expires: 'YYYY-MM-DD', rationale, package?, allowHighSeverity?, lockFingerprint? }]
+// High severity additionally needs `package`, `allowHighSeverity` and the exact
+// `lockFingerprint`. Add an entry only when no fixed version can be used.
+export const APPROVED_ADVISORIES = new Map();
 
 /** Ignore only local release versions, never dependency versions or integrity. */
 export function dependencyFingerprint(lock) {
@@ -42,11 +39,38 @@ function approvalFor(advisory, now, approvals, severity, fingerprint) {
   return { approved: true, approval };
 }
 
+const SEVERITIES = ['info', 'low', 'moderate', 'high', 'critical'];
+const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Reasons the report itself cannot be trusted to list every advisory. */
+export function reportFailures(audit) {
+  if (!isObject(audit)) return ['npm audit returned no report object'];
+  const failures = [];
+  if (audit.auditReportVersion !== 2) failures.push(`unsupported npm audit report version ${audit.auditReportVersion ?? 'missing'}`);
+  if (!isObject(audit.vulnerabilities)) failures.push('npm audit report has no vulnerabilities object');
+  const totals = audit.metadata?.vulnerabilities;
+  if (!isObject(totals)) failures.push('npm audit report has no vulnerability totals');
+  if (failures.length) return failures;
+  const counts = [...SEVERITIES, 'total'].map(key => totals[key] ?? 0);
+  if (!counts.every(count => Number.isInteger(count) && count >= 0)) return ['npm audit report has invalid vulnerability totals'];
+  // Totals that the listed entries do not explain mean the report is incomplete.
+  const entries = Object.values(audit.vulnerabilities);
+  const reported = Math.max(totals.total ?? 0, SEVERITIES.reduce((sum, severity) => sum + (totals[severity] ?? 0), 0));
+  if (reported > entries.length) failures.push(`npm audit reports ${reported} vulnerable packages but lists ${entries.length}`);
+  for (const severity of SEVERITIES) {
+    const listed = entries.filter(entry => entry?.severity === severity).length;
+    if ((totals[severity] ?? 0) > listed) failures.push(`npm audit reports ${totals[severity]} ${severity} vulnerabilities but lists ${listed}`);
+  }
+  return failures;
+}
+
 export function evaluateAudit(audit, options = {}) {
   const now = options.now ?? new Date();
   const approvals = options.approvals ?? APPROVED_ADVISORIES;
   const fingerprint = dependencyFingerprint(options.lock ?? JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')));
-  const vulnerabilities = audit?.vulnerabilities ?? {};
+  const invalid = reportFailures(audit);
+  if (invalid.length) return { ok: false, failures: invalid, approvedPackages: [], metadata: audit?.metadata?.vulnerabilities ?? {} };
+  const vulnerabilities = audit.vulnerabilities;
   function evaluatePackage(name) {
     // npm audit can contain peer-dependency cycles (vitest/coverage). Inspect
     // every reachable concrete advisory once per root; a cycle is not itself
@@ -89,7 +113,7 @@ export function evaluateAudit(audit, options = {}) {
   };
 }
 
-// Workspaces whose dependencies ship in the Core image, the MCP package or
+// Workspaces whose dependencies ship in the Core Worker bundle, the MCP package or
 // published sites. The documentation site is a build-time tool: its own
 // dependencies are audited and reported, but do not block a release.
 export const SHIPPED_WORKSPACES = ['@typeroll/portal', '@typeroll/shared', '@typeroll/mcp-server', '@typeroll/site-template'];
@@ -137,7 +161,7 @@ function run() {
 
   const count = evaluation.approvedPackages.length;
   if (count > 0) {
-    console.log(`Dependency security audit passed with ${count} package entries covered by one temporary advisory approval.`);
+    console.log(`Dependency security audit passed with ${count} package entries covered by temporary advisory approvals.`);
   } else {
     console.log('Dependency security audit passed with no known advisories.');
   }

@@ -43,12 +43,15 @@ visitor's address as Cloudflare reports it to the portal Worker; a
 client-supplied `X-Forwarded-For` value is not stored.
 
 Site keys are created only by the Organization that owns the Site. An
-administrator of an Organization the Site is shared with can list and revoke
-its keys through the API and MCP but not create one: a site key is stored
-with the Site, not with the share, and would otherwise outlive it. Use an organization key to reach shared
-Sites. Site keys a recipient created before this rule are revoked when its
-share is revoked or lowered below admin, and cannot archive, restore or purge
-the Site.
+administrator of an Organization the Site is shared with can list its keys
+through the API and MCP but not create one: a site key is stored with the
+Site, not with the share, and would otherwise outlive it. The recipient's list
+omits `created_by` and `last_used_ip`, which belong to the owning Organization.
+A recipient can revoke only keys created outside the owning Organization;
+revoking one of the owner's keys returns `403`. Use an organization key to
+reach shared Sites. Site keys a recipient created before this rule are revoked
+when its share is revoked or lowered below admin, and cannot archive, restore
+or purge the Site, or share it.
 
 A site key can revoke keys for its own Site only. Revoking a key stops it
 authenticating immediately, including the key making the call. Revoked keys
@@ -314,6 +317,9 @@ See [Connect your accounts](../../guides/customer-publishing/).
   The hosting token needs no R2 access. Credentials are encrypted and never
   returned. A Cloudflare account another Organization already uses cannot be
   joined with an API key (`claimed_by_other_organization`).
+- `read_site_hosting_group` lists the owning Organization's groups only to
+  that Organization. A caller that reaches the Site through a share sees only
+  the Site's selected group.
 - `set_site_hosting_group` takes `hosting_group_id` and the
   `previous_group_id` from `read_site_hosting_group`. A published Site, or one
   with an active build, needs a hosting migration instead and is rejected.

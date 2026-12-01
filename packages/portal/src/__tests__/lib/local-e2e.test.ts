@@ -1,7 +1,7 @@
-// The Worker bundle fixes NODE_ENV to production, also on a local Worker.
-// Local relaxations therefore key off the portal's loopback origin.
+// A deployed Worker has no NODE_ENV at runtime. Cookie security follows the
+// portal's public origin; local relaxations key off a loopback origin.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isLoopbackUrl, portalCookiesSecure } from '../../lib/local-e2e';
+import { isLoopbackUrl, isProductionRuntime, portalCookiesSecure } from '../../lib/local-e2e';
 import { selectOrganization } from '../../lib/organization-session';
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -12,19 +12,26 @@ describe('loopback portal', () => {
     for (const url of ['https://app.typeroll.com', 'http://127.0.0.1.example.test', 'http://localhost.example.test', 'file:///tmp', 'not a url', '', undefined]) expect(isLoopbackUrl(url), String(url)).toBe(false);
   });
 
-  it('keeps portal cookies Secure in production except on a plain-http loopback portal', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://app.typeroll.com');
-    expect(portalCookiesSecure()).toBe(true);
-    vi.stubEnv('PORTAL_PUBLIC_URL', '');
-    expect(portalCookiesSecure()).toBe(true);
-    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://localhost:8443');
-    expect(portalCookiesSecure()).toBe(true);
-    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://127.0.0.1:4322');
-    expect(portalCookiesSecure()).toBe(false);
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://app.typeroll.com');
-    expect(portalCookiesSecure()).toBe(false);
+  it('marks portal cookies Secure whenever the portal origin is https', () => {
+    for (const env of [{ PORTAL_PUBLIC_URL: 'https://app.typeroll.com' }, { PORTAL_PUBLIC_URL: 'https://localhost:8443' },
+      { PORTAL_PUBLIC_URL: 'https://app.typeroll.com', NODE_ENV: 'development' }, { PORTAL_PUBLIC_URL: 'not a url' }]) {
+      expect(portalCookiesSecure(env), JSON.stringify(env)).toBe(true);
+    }
+    expect(portalCookiesSecure({ PORTAL_PUBLIC_URL: 'http://127.0.0.1:4322', TYPEROLL_RUNTIME: 'workers' })).toBe(false);
+  });
+
+  it('keeps cookies Secure without a portal origin unless the run is local', () => {
+    expect(portalCookiesSecure({ TYPEROLL_RUNTIME: 'workers' })).toBe(true);
+    expect(portalCookiesSecure({ NODE_ENV: 'production' })).toBe(true);
+    expect(portalCookiesSecure({ NODE_ENV: 'development' })).toBe(false);
+  });
+
+  it('treats a Worker without NODE_ENV as production unless its portal is loopback', () => {
+    expect(isProductionRuntime({ TYPEROLL_RUNTIME: 'workers', PORTAL_PUBLIC_URL: 'https://app.example.test' })).toBe(true);
+    expect(isProductionRuntime({ TYPEROLL_RUNTIME: 'workers' })).toBe(true);
+    expect(isProductionRuntime({ TYPEROLL_RUNTIME: 'workers', PORTAL_PUBLIC_URL: 'http://127.0.0.1:4322' })).toBe(false);
+    expect(isProductionRuntime({ NODE_ENV: 'production', PORTAL_PUBLIC_URL: 'http://localhost:8799' })).toBe(true);
+    expect(isProductionRuntime({ NODE_ENV: 'test' })).toBe(false);
   });
 
   it('sets the organization selection cookie so a local Worker\'s clients keep it', () => {

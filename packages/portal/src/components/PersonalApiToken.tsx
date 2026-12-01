@@ -1,7 +1,9 @@
 // Create a personal API token for scripts. The token is shown once. Optional
-// limits narrow it to some organizations, to reads, or to a period.
+// limits narrow it to some organizations, to reads, or to a period. Creating
+// one needs a recent sign-in; otherwise the form links to signing in again.
 
 import { useState } from 'react';
+import { REAUTHENTICATION_REQUIRED, reauthenticationPath } from '../lib/recent-sign-in';
 
 interface Props { organizations: Array<{ id: string; name: string }> }
 
@@ -14,18 +16,24 @@ export default function PersonalApiToken({ organizations }: Props) {
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reauthenticate, setReauthenticate] = useState(false);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setReauthenticate(false);
     try {
       const res = await fetch('/api/account/api-tokens', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, read_only: readOnly, expires_in_days: expiry ? Number(expiry) : null, ...(limitOrgs ? { organization_ids: orgIds } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) { setError(data.error ?? `Could not create the token (${res.status})`); return; }
+      if (!res.ok) {
+        setError(data.error ?? `Could not create the token (${res.status})`);
+        setReauthenticate(data.code === REAUTHENTICATION_REQUIRED);
+        return;
+      }
       setToken(data.token);
       setName('');
     } catch (err) {
@@ -79,7 +87,10 @@ export default function PersonalApiToken({ organizations }: Props) {
         </select>
       </label>
       {error && (
-        <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>{error}</p>
+        <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>
+          {error}
+          {reauthenticate && <> <a href={reauthenticationPath(window.location.pathname)}>Sign in again</a></>}
+        </p>
       )}
       {token && (
         <div className="stack" role="status">

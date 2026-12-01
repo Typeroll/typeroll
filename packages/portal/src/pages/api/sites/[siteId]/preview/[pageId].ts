@@ -12,7 +12,7 @@ export const GET: APIRoute = async ({ cookies, params, locals, request }) => {
   const { site, versionId, owner_org_id } = guard.value;
   const { pageId } = params;
   if (!pageId) return new Response('Missing pageId', { status: 400 });
-  const isolated = redirectToIsolatedPreview(request, { org_id: owner_org_id, site_id: site.id, version_id: versionId }, { slug: '', canvas: true, pageId });
+  const isolated = redirectToIsolatedPreview(request, { org_id: owner_org_id, site_id: site.id, version_id: versionId }, { slug: '', canvas: true, pageId, previewEpoch: site.preview_epoch });
   if (isolated) return isolated;
 
   // Renders SAVED content only — working copies are overlaid solely by the

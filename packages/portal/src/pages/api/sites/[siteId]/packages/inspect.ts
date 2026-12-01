@@ -10,18 +10,22 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json } from '../../../../../lib/access';
 import { inspectSitePackage, parseImportOptions } from '../../../../../lib/packages/package-import';
-import { packageFailureBody, packageUpload } from '../../../../../lib/packages/package-requests';
+import { discardPackages, packageFailureBody, packageUpload, type ReceivedPackage } from '../../../../../lib/packages/package-requests';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
   const { site, owner_org_id, versionId } = guard.value;
+  let received: ReceivedPackage | null = null;
   try {
-    const upload = await packageUpload(request);
-    return json(await inspectSitePackage(owner_org_id, site.id, versionId, upload.bytes, parseImportOptions(upload.options)));
+    const upload = await packageUpload(request, owner_org_id);
+    received = upload;
+    return json(await inspectSitePackage(owner_org_id, site.id, versionId, upload.source, parseImportOptions(upload.options)));
   } catch (error) {
     const refused = packageFailureBody(error);
     if (!refused) throw error;
     return json(refused.body, refused.status);
+  } finally {
+    await discardPackages(received);
   }
 };

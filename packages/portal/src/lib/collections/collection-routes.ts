@@ -2,7 +2,8 @@
 
 import { readCollectionEntry, collectionFailureBody } from './collections';
 import { vstore } from '../version-store';
-import type { CollectionEntry } from '@typeroll/shared';
+import { UPLOADABLE_MEDIA_TYPE, type CollectionEntry } from '@typeroll/shared';
+import { mediaTypeEssence } from '../media/file-types';
 
 /** The site's render version, which the built-in header and footer follow. */
 export async function siteRenderVersion(orgId: string, siteId: string, versionId: string): Promise<number | undefined> {
@@ -24,14 +25,23 @@ export function collectionRefusal(error: unknown): { status: number; body: { err
   return refused;
 }
 
-/** A preview file answer: private, revalidated by its content address. */
+/** Image types a browser only decodes as pixels; every other type is downloaded. */
+const RASTER_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/apng', 'image/bmp', 'image/x-icon', 'image/vnd.microsoft.icon']);
+
+/**
+ * A preview file answer: private, revalidated by its content address. Raster
+ * images are shown inline; any other type, including a type recorded before
+ * package media was limited, is sent as a download. Every answer is sandboxed.
+ */
 export function mediaResponse(file: { bytes: Uint8Array; contentType: string; filename: string }): Response {
+  const type = mediaTypeEssence(file.contentType);
+  const inline = RASTER_IMAGE_TYPES.has(type);
   return new Response(file.bytes as unknown as BodyInit, { headers: {
-    'Content-Type': file.contentType,
+    'Content-Type': inline || UPLOADABLE_MEDIA_TYPE.test(type) ? type : 'application/octet-stream',
     'Cache-Control': 'private, max-age=3600',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Disposition': `inline; filename="${file.filename.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
-    ...(file.contentType === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${file.filename.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
   } });
 }
 

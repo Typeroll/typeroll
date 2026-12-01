@@ -43,7 +43,7 @@ import { setSubmissionRetention, siteSubmissionRetentionDays, submissionRetentio
 import { normalizeStagingUrl, normalizeTwitterHandle, parseOrganizationInput } from '../../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../../lib/fonts/font-library';
 import { handoverWriteErrors, normalizedHandover } from '../../../../../lib/site-handover-write';
-import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
+import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
 
 const TOP_LEVEL = new Set([
   'typography', 'design_scales', 'agent_instructions', 'responsive_breakpoints', 'site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'trailing_slash', 'iframe_allowed_hosts', 'default_seo_suffix',
@@ -246,7 +246,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (body.fonts !== undefined) {
     if (!body.fonts || typeof body.fonts !== 'object' || Array.isArray(body.fonts)) return apiError('fonts must be an object', 400);
     const fonts = body.fonts as Record<string, unknown>;
-    if (fonts.size_base !== undefined && (typeof fonts.size_base !== 'number' || !Number.isFinite(fonts.size_base) || fonts.size_base < 12 || fonts.size_base > 24)) return apiError('fonts.size_base must be a number from 12 to 24', 400);
+    if (fonts.size_base !== undefined) { const error = fontSizeBaseError(fonts.size_base); if (error) return apiError(error, 400); }
     // null clears the choice back to the render version's default.
     if (fonts.smoothing !== undefined && fonts.smoothing !== null && !isFontSmoothing(fonts.smoothing)) {
       return apiError(`fonts.smoothing must be one of: ${FONT_SMOOTHING_VALUES.join(', ')} (or null to use the default)`, 400);
@@ -270,6 +270,9 @@ export const PATCH: APIRoute = async ({ request, params }) => {
         if (value !== null && !isOnColorValue(value)) return apiError('colors.surface_hover must be a hex colour, or null for the derived shade', 400);
       } else if (value === null) {
         return apiError(`colors.${key} cannot be cleared; only on_primary, on_secondary and on_accent are optional`, 400);
+      } else if ((THEME_COLOR_KEYS as readonly string[]).includes(key)) {
+        const error = themeColorError(key, value);
+        if (error) return apiError(error, 400);
       }
     }
   }

@@ -1,7 +1,7 @@
 // The portal's Better Auth instance end to end over the SQL document store:
 // sign-up, confirmation, sign-in, sign-out, reset, rate limit, disabled users
 // and the store adapter's atomic guarantees.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReadWriteStore } from '../../lib/datastore';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { createPortalAuth, type PortalAuth } from '../../lib/identity/portal-auth';
@@ -35,13 +35,41 @@ describe('portal sign-in', () => {
     const browser = new Browser(auth.handler);
     const signUp = await browser.post('/api/auth/sign-up/email', { email: 'Ada@Example.test', password: 'correct horse battery', name: 'Ada' });
     expect(signUp.status).toBe(200);
-    expect((await session(browser))?.user).toMatchObject({ email: 'ada@example.test', emailVerified: false });
+    // No session until the address is confirmed: the answer must not differ
+    // from the one for an address that already has an account.
+    expect(await session(browser)).toBeNull();
     expect(mail).toHaveLength(1);
     expect(mail[0]!.to).toBe('ada@example.test');
 
     const confirm = await browser.request(linkFrom(mail[0]!));
     expect([200, 302]).toContain(confirm.status);
-    expect((await session(browser))?.user.emailVerified).toBe(true);
+    expect((await session(browser))?.user).toMatchObject({ email: 'ada@example.test', emailVerified: true });
+  });
+
+  it('answers a sign-up for an existing address like a new one and mails the owner instead', async () => {
+    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'taken@example.test', password: 'correct horse battery', name: 'Owner' });
+    mail = [];
+    const existing = await new Browser(auth.handler, '198.51.100.20').post('/api/auth/sign-up/email', { email: 'Taken@Example.test', password: 'another horse battery', name: 'Someone' });
+    const fresh = await new Browser(auth.handler, '198.51.100.21').post('/api/auth/sign-up/email', { email: 'fresh@example.test', password: 'another horse battery', name: 'Someone' });
+    expect(existing.status).toBe(200);
+    expect(fresh.status).toBe(200);
+    const shape = (body: { token: unknown; user: Record<string, unknown> }) => ({
+      token: body.token,
+      user: Object.fromEntries(Object.entries(body.user).map(([key, value]) => [key, key === 'id' || key.endsWith('At') ? typeof value : value])),
+    });
+    const [existingBody, freshBody] = await Promise.all([existing.json(), fresh.json()]);
+    expect(shape(existingBody)).toEqual({ ...shape(freshBody), user: { ...shape(freshBody).user, email: 'taken@example.test' } });
+    expect(existing.headers.getSetCookie()).toEqual([]);
+    expect(fresh.headers.getSetCookie()).toEqual([]);
+
+    expect(mail.map(message => [message.to, message.subject])).toEqual([
+      ['taken@example.test', 'Someone tried to create a Typeroll account with your email address'],
+      ['fresh@example.test', 'Confirm your email address for Typeroll'],
+    ]);
+    expect(mail[0]!.text).toContain(`${ORIGIN}/login`);
+    // The owner's password is unchanged and the attempt's is not accepted.
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'taken@example.test', password: 'correct horse battery' })).status).toBe(200);
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'taken@example.test', password: 'another horse battery' })).status).toBe(401);
   });
 
   it('refuses passwords shorter than 12 characters', async () => {
@@ -113,8 +141,74 @@ describe('portal sign-in', () => {
   it('keeps a disabled person signed out', async () => {
     const browser = new Browser(auth.handler);
     await browser.post('/api/auth/sign-up/email', { email: 'g@example.test', password: 'correct horse battery', name: 'G' });
+    await browser.post('/api/auth/sign-in/email', { email: 'g@example.test', password: 'correct horse battery' });
     const user = (await session(browser))!.user;
     await store.updateDoc(`auth_user/${user.id}`, { disabled: true });
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'g@example.test', password: 'correct horse battery' })).status).not.toBe(200);
+  });
+});
+
+describe('GitHub sign-in and an unconfirmed password account', () => {
+  const GITHUB = { clientId: 'synthetic-client', clientSecret: 'synthetic-secret' };
+
+  function stubGitHub(email: string, verified: boolean) {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (url.startsWith('https://github.com/login/oauth/access_token')) return json({ access_token: 'synthetic-token', token_type: 'bearer', scope: 'read:user,user:email' });
+      if (url === 'https://api.github.com/user') return json({ id: 4242, login: 'owner', name: 'Address Owner', email, avatar_url: 'https://avatars.example.test/4242' });
+      if (url === 'https://api.github.com/user/emails') return json([{ email, primary: true, verified }]);
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+  }
+
+  async function githubSignIn(browser: Browser): Promise<Response> {
+    const started = await browser.post('/api/auth/sign-in/social', { provider: 'github', callbackURL: '/app', errorCallbackURL: '/login' });
+    const state = new URL((await started.json() as { url: string }).url).searchParams.get('state')!;
+    return browser.request(`/api/auth/callback/github?code=synthetic-code&state=${encodeURIComponent(state)}`);
+  }
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('lets the verified owner of the address take over an account nobody confirmed', async () => {
+    auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
+    // Someone else signs up with the owner's address and signs in.
+    const squatter = new Browser(auth.handler, '198.51.100.30');
+    await squatter.post('/api/auth/sign-up/email', { email: 'owner@example.test', password: 'squatter horse battery', name: 'Squatter' });
+    await squatter.post('/api/auth/sign-in/email', { email: 'owner@example.test', password: 'squatter horse battery' });
+    expect(await session(squatter)).not.toBeNull();
+
+    stubGitHub('owner@example.test', true);
+    const owner = new Browser(auth.handler);
+    const callback = await githubSignIn(owner);
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get('location')).toBe('/app');
+    expect((await session(owner))?.user).toMatchObject({ email: 'owner@example.test', emailVerified: true });
+
+    // The password chosen without confirming the address no longer works,
+    // and the squatter's session has ended.
+    expect(await session(squatter)).toBeNull();
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'owner@example.test', password: 'squatter horse battery' })).status).toBe(401);
+    expect((await store.listDocs<{ providerId: string }>('auth_account')).map(account => account.providerId)).toEqual(['github']);
+  });
+
+  it('keeps the password of a confirmed account when GitHub is linked', async () => {
+    auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
+    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'kept@example.test', password: 'correct horse battery', name: 'Kept' });
+    await new Browser(auth.handler).request(linkFrom(mail[0]!));
+    stubGitHub('kept@example.test', true);
+    expect((await githubSignIn(new Browser(auth.handler))).headers.get('location')).toBe('/app');
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'kept@example.test', password: 'correct horse battery' })).status).toBe(200);
+  });
+
+  it('does not take over an account when GitHub has not verified the address', async () => {
+    auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
+    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'unverified@example.test', password: 'correct horse battery', name: 'U' });
+    stubGitHub('unverified@example.test', false);
+    const owner = new Browser(auth.handler);
+    const callback = await githubSignIn(owner);
+    expect(callback.headers.get('location')).toContain('error=account_not_linked');
+    expect(await session(owner)).toBeNull();
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'unverified@example.test', password: 'correct horse battery' })).status).toBe(200);
   });
 });

@@ -123,6 +123,8 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   await store.deleteDoc(memberPath(orgId, memberId));
   // The index only discovers organizations; membership was the member document.
   await store.deleteDoc(organizationIndex(memberId, orgId)).catch(() => {});
+  // Preview links, API keys and invites the member created for others stay
+  // valid: they belong to the organization, not to the person who made them.
   return { removed: true, id: memberId };
 }
 

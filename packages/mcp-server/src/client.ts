@@ -30,6 +30,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Refuse `.` and `..` path segments, including percent-encoded ones: URL
+ * parsing resolves them, so an ID made of dots would address another route.
+ */
+function assertNoDotSegments(path: string): void {
+  const pathname = path.split(/[?#]/, 1)[0] ?? '';
+  for (const segment of pathname.split(/[\\/]/)) {
+    if (/^(?:\.|%2e){1,2}$/i.test(segment)) throw new Error('Invalid ID: "." and ".." are not allowed in a path.');
+  }
+}
+
 export class TyperollClient {
   private readonly defaultVersion?: string;
   private readonly baseUrl: string;
@@ -55,6 +66,7 @@ export class TyperollClient {
   private url(siteId: string, path: string, query?: Record<string, string | number | undefined>): string {
     if (this.config.selectedSiteId && siteId !== this.config.selectedSiteId) throw new Error('Select the other site before accessing it.');
     const cleanPath = path.replace(/^\/+/, '');
+    assertNoDotSegments(`${encodeURIComponent(siteId)}/${cleanPath}`);
     const url = new URL(`${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/${cleanPath}`);
     const versionKey = /^blocks\/export\/?$/.test(cleanPath) ? 'version_branch' : 'version';
     if (this.defaultVersion) url.searchParams.set(versionKey, this.defaultVersion);
@@ -72,6 +84,7 @@ export class TyperollClient {
   /** Top-level URL (no siteId prefix) — /v1/sites, /v1/organization/*, /v1/publishing/*. */
   private rootUrl(path: string, query?: Record<string, string | number | undefined>): string {
     const cleanPath = path.replace(/^\/+/, '');
+    assertNoDotSegments(cleanPath);
     const url = new URL(`${this.baseUrl}/api/v1/${cleanPath}`);
     if (query) {
       for (const [k, v] of Object.entries(query)) {
@@ -147,7 +160,9 @@ export class TyperollClient {
     body?: unknown,
     query?: Record<string, string | number | undefined>,
   ): Promise<T> {
-    const url = new URL(`${this.baseUrl}/api/developer/${path.replace(/^\/+/, '')}`);
+    const cleanPath = path.replace(/^\/+/, '');
+    assertNoDotSegments(cleanPath);
+    const url = new URL(`${this.baseUrl}/api/developer/${cleanPath}`);
     for (const [k, v] of Object.entries(query ?? {})) {
       if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     }

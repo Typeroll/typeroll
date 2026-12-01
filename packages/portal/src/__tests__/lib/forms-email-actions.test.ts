@@ -190,3 +190,57 @@ it('separates submitted recipient addresses from configured ones', async () => {
   expect(visitorChosenRecipients({ to: 'owner@site.com', bcc: '{{{email}}}' }, { to: 'owner@site.com', bcc: 'a@x.com' })).toEqual(['a@x.com']);
   expect(visitorChosenRecipients({ to: 'owner@site.com' }, { to: 'owner@site.com' })).toEqual([]);
 });
+it('counts mail to submitted addresses against the site daily quota and skips it at the limit', async () => {
+  const { createHash } = await import('node:crypto');
+  const { VISITOR_RECIPIENT_DAILY_LIMIT } = await import('../../lib/forms/actions');
+  await setup(); await seedFormWithEmailAction(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  const quotaPath = `${paths.site(ORG, SITE)}/mail_quotas/${new Date().toISOString().slice(0, 10)}`;
+  const sender = createHash('sha256').update('core:forms:submitted-recipients').digest('hex');
+
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'first@example.com' }))).status).toBe(200);
+  // Only the autoresponder counts; the configured owner address does not.
+  expect(await getStore().getDoc(quotaPath)).toMatchObject({ total: 1, installations: { [sender]: 1 } });
+
+  await getStore().setDoc(quotaPath, { total: 1, installations: { [sender]: VISITOR_RECIPIENT_DAILY_LIMIT } });
+  sendMock.mockClear();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'second@example.com' }))).status).toBe(200);
+  expect(sendMock.mock.calls.map((c) => (c[1] as { to: string }).to)).toEqual(['admin@site.com']);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('daily limit'));
+  warn.mockRestore();
+  expect(await getStore().listDocs(paths.submissions(ORG, SITE))).toHaveLength(2);
+});
+it('stops mail to submitted addresses when the site reached its daily transactional quota', async () => {
+  const { DAILY_TRANSACTIONAL_SITE_LIMIT } = await import('../../lib/email/delivery');
+  await setup(); await seedFormWithEmailAction(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  await getStore().setDoc(`${paths.site(ORG, SITE)}/mail_quotas/${new Date().toISOString().slice(0, 10)}`, { total: DAILY_TRANSACTIONAL_SITE_LIMIT, installations: {} });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'third@example.com' }))).status).toBe(200);
+  expect(sendMock.mock.calls.map((c) => (c[1] as { to: string }).to)).toEqual(['admin@site.com']);
+  vi.mocked(console.warn).mockRestore();
+});
+it('sends a confirmation to a submitted address without the other submitted values, even with include_all', async () => {
+  await setup(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  const { getStore } = await import('../../lib/datastore');
+  await getStore().setDoc(`${paths.forms(ORG, SITE)}/kontakt`, {
+    name: 'Kontakt',
+    steps: [{ id: 'main', blocks: [
+      { id: 'f-email', type: 'form/email', data: { name: 'email', label: 'E-post', required: true } },
+      { id: 'f-message', type: 'form/textarea', data: { name: 'message', label: 'Meddelande' } },
+    ] }],
+    actions: [
+      { type: 'email', config: { to: 'admin@site.com', subject: 'New', body: '<p>got one</p>', include_all: true } },
+      { type: 'email', config: { to: '{{email}}', subject: 'Thanks', body: '<p>Hi {{email}}</p>', include_all: true } },
+    ],
+    created_at: new Date().toISOString(),
+  });
+  expect((await callSubmit(submitReq(await signedToken(), { email: 'someone@example.com', message: 'Unsolicited text' }))).status).toBe(200);
+  const byRecipient = new Map(sendMock.mock.calls.map((c) => [(c[1] as { to: string }).to, c[1] as { html: string }]));
+  expect(byRecipient.get('someone@example.com')!.html).toBe('<p>Hi someone@example.com</p>');
+  expect(byRecipient.get('admin@site.com')!.html).toContain('Unsolicited text');
+});

@@ -19,10 +19,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { classifyHostname, pickCanonical } from '../lib/domain-pair';
 
+/** A DNS record to add, as the domain status reports it. */
+interface DnsRecord {
+  phase: 'validation' | 'traffic';
+  type: string;
+  name: string;
+  content: string;
+  status: 'required' | 'configured';
+}
+
 interface AliasState {
   hostname: string;
   status: 'pending' | 'verified' | 'live' | 'failed';
   failure_reason: string | null;
+  /** Older servers omit these. */
+  requirements?: DnsRecord[];
+  notes?: string[];
 }
 
 interface DomainState {
@@ -31,6 +43,8 @@ interface DomainState {
   dns_target: string;
   verified_at: string | null;
   failure_reason: string | null;
+  requirements?: DnsRecord[];
+  notes?: string[];
   alias?: AliasState | null;
   canonical_kind?: 'apex' | 'www';
 }
@@ -281,10 +295,12 @@ export default function DomainManager({ siteId, fallbackUrl }: Props) {
           {state.alias.failure_reason && (
             <span style={{ color: 'var(--color-danger)' }}> {state.alias.failure_reason}</span>
           )}
-          {state.alias.status === 'pending' && (
+          {state.alias.status === 'pending' && (state.alias.requirements?.length ? (
+            <span className="muted"> Add the DNS records listed below for this hostname too.</span>
+          ) : (
             <span className="muted"> Point a CNAME at <code>{state.dns_target}</code> for this
             hostname too — until it resolves, visitors who type it get a 522.</span>
-          )}
+          ))}
         </p>
       )}
 
@@ -397,6 +413,8 @@ function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallb
   // for alias. Both must resolve at the same CNAME/A target before CF
   // verifies either of them.
   const hostnames = state.alias ? [state.hostname, state.alias.hostname] : [state.hostname];
+  const records = [...state.requirements ?? [], ...state.alias?.requirements ?? []];
+  if (records.length) return <RecordInstructions state={state} records={records} fallbackUrl={fallbackUrl} />;
   return (
     <div className="stack" style={{ gap: '0.5rem' }}>
       <p className="text-sm">
@@ -443,6 +461,46 @@ function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallb
           Your published site already uses <code>{state.hostname}</code> as its canonical
           address — it just isn't reachable there until DNS resolves. While you wait you
           can preview at{' '}
+          <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a>{' '}
+          (kept out of search engines).
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The DNS records the domain status lists, such as an ownership TXT record and the traffic record. */
+function RecordInstructions({ state, records, fallbackUrl }: { state: DomainState; records: DnsRecord[]; fallbackUrl?: string }) {
+  const required = records.filter(record => record.status === 'required');
+  const notes = [...new Set([...state.notes ?? [], ...state.alias?.notes ?? []])];
+  return (
+    <div className="stack" style={{ gap: '0.5rem' }}>
+      <p className="text-sm">
+        <strong>Last step — add {required.length === 1 ? 'this DNS record' : 'these DNS records'}.</strong>{' '}
+        Add {required.length === 1 ? 'it' : 'them'} at your DNS provider, then click <strong>Check DNS status</strong>.
+        {required.length === 0 && ' All records are in place; the hostname is waiting for its certificate.'}
+      </p>
+      <table className="text-sm">
+        <thead><tr><th align="left">Type</th><th align="left">Name</th><th align="left">Value</th><th align="left">Status</th></tr></thead>
+        <tbody>
+          {records.map(record => (
+            <tr key={`${record.type} ${record.name} ${record.content}`}>
+              <td><code>{record.type}</code></td>
+              <td><code>{record.name}</code></td>
+              <td><code style={{ wordBreak: 'break-all' }}>{record.content}</code></td>
+              <td>{record.status === 'configured' ? '✓ Found' : record.phase === 'validation' ? 'Add (proves ownership)' : 'Add'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {notes.length > 0 && (
+        <ul className="muted text-sm" style={{ margin: 0, paddingLeft: '1.25rem' }}>
+          {notes.map(note => <li key={note}>{note}</li>)}
+        </ul>
+      )}
+      {fallbackUrl && (
+        <p className="muted text-sm">
+          While you wait you can preview at{' '}
           <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a>{' '}
           (kept out of search engines).
         </p>

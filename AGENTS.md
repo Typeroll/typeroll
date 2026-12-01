@@ -5,7 +5,9 @@
   independent browser tests and pinned external dependency probes for the exact
   source. A byte-identical Git tree that a successful same-repository
   `pull_request` run of `.github/workflows/test.yml` fully qualified, with the
-  same release tags, counts as the exact source: main then still probes the
+  same release tags, counts as the exact source only when the recorded test
+  merge has exactly the pull request's base and head as parents and `test.yml`
+  and its decision scripts are byte-identical on main, base and head: main then still probes the
   dependencies and seals docs for its own SHA. A missing, failed, incomplete,
   fork, documentation-only or mismatched proof, or any API error, runs the
   complete gate (`docs/releasing.md`). The documentation-only lane may reuse a qualified

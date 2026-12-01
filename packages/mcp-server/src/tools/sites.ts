@@ -56,7 +56,7 @@ export const siteTools: ToolDef[] = [
       from_site_id: z.string().optional().describe('Start as a copy of this site of your organization. REST body: `from: { site_id }`.'),
       from_site_version: z.string().optional().describe('With from_site_id: copy this version (branch) of the site instead of main. REST body: `from.version`.'),
       from_collection_entry: z.string().optional().describe('Start from this `package` entry of the organization collection. REST body: `from: { collection_entry }`.'),
-      from_package_base64: z.string().optional().describe('Start from a whole-site .typeroll package, base64-encoded (at most 32 MB). REST body: `from: { package: { data_base64 } }`.'),
+      from_package_base64: z.string().optional().describe('Start from a whole-site .typeroll package, base64-encoded (at most 16 MB). REST body: `from: { package: { data_base64 } }`.'),
       from_package_url: z.string().optional().describe('Start from a whole-site .typeroll package downloaded from this https:// address (up to 200 MB). REST body: `from: { package: { source_url } }`.'),
       design: z.enum(['full', 'styles', 'content']).optional().describe('With a template: how much of its look to take (default "full"). REST body: `options.design`.'),
       fonts: z.boolean().optional().describe('With a template and design "full": take its font roles and font files (default true). REST body: `options.fonts`.'),
@@ -120,11 +120,10 @@ export const siteTools: ToolDef[] = [
   {
     name: 'update_site',
     description:
-      'Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-case, 3-48 chars, unique across the org), domain (the customer\'s real hostname; pass "" to clear), language, and ai_scripts_enabled (the portal\'s "Allow AI to write block scripts" toggle; requires admin permission, as in the portal). For colors / fonts / contact info / tagline / staging_url use update_site_settings instead.',
+      'Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-case, 3-48 chars, unique across the org), language, and ai_scripts_enabled (the portal\'s "Allow AI to write block scripts" toggle; requires admin permission, as in the portal). The domain is not set here: use add_domain and remove_domain. For colors / fonts / contact info / tagline / staging_url use update_site_settings instead.',
     inputSchema: {
       name: z.string().min(1).optional(),
       slug: z.string().optional().describe('Kebab-case identifier, 3-48 chars [a-z0-9-]. Empty string clears.'),
-      domain: z.string().optional().describe('Bare hostname e.g. "example.com". Empty string clears.'),
       language: z.string().optional().describe('Default content language as a BCP-47 tag (e.g. "en", "sv", "en-GB"). Drives <html lang> and the default for alt-text generation. Empty string clears.'),
       ai_scripts_enabled: z.boolean().optional().describe('"Allow AI to write block scripts": lets the in-portal chat assistant author block JavaScript for this site. API keys and MCP are not gated by it — they can always write block `script` and core/embed `js`. Requires admin permission.'),
     },

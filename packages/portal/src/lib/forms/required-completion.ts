@@ -4,9 +4,18 @@ import { runFormActions, RequiredFormActionError } from "./actions";
 
 export interface RequiredCompletion {
   state: "pending" | "running" | "failed" | "notifying" | "done";
+  /** When the current `running` claim was taken (ISO). */
+  started_at?: string;
   form: Pick<Form, "id" | "actions" | "steps">;
   results?: Array<{ type: string; result: Record<string, unknown> }>;
 }
+/**
+ * A `running` claim older than this is taken over by the next retry: the
+ * process that held it has ended (a provider call times out after 15 s).
+ * Apps treat submission_id + operation as an idempotency key, so the retry
+ * cannot apply a second effect. `notifying` is never reclaimed.
+ */
+export const REQUIRED_COMPLETION_LEASE_MS = 5 * 60 * 1000;
 export const hasRequiredActions = (form: Pick<Form, "actions">) =>
   (form.actions ?? []).some((a) => a.type.startsWith("extension:"));
 /** Store this snapshot atomically with final submission data. Retries cannot change its effect. */
@@ -50,13 +59,21 @@ export async function completeRequiredActions(
     !saved.required_completion
   )
     throw new RequiredFormActionError("This submission cannot be resumed");
-  const job = saved.required_completion;
+  const { started_at: _previous, ...job } = saved.required_completion;
+  void _previous;
   if (job.state === "done" || job.state === "notifying")
     return job.results ?? [];
+  const now = Date.now();
+  const claimable = (current: RequiredCompletion | undefined) =>
+    !!current &&
+    (["pending", "failed"].includes(current.state) ||
+      (current.state === "running" &&
+        !(Date.parse(current.started_at ?? "") > now - REQUIRED_COMPLETION_LEASE_MS)));
   const claimed = await store.compareAndUpdateDoc<Saved>(
     path,
-    (s) => ["pending", "failed"].includes(s.required_completion?.state),
-    { required_completion: { ...job, state: "running" } },
+    (s) => claimable(s.required_completion) &&
+      s.required_completion.started_at === saved.required_completion.started_at,
+    { required_completion: { ...job, state: "running", started_at: new Date(now).toISOString() } },
   );
   if (!claimed)
     throw new RequiredFormActionError(
@@ -94,7 +111,7 @@ export async function completeRequiredActions(
         : "The connected app could not complete your submission. Try again; your answers are saved.",
     );
   }
-  // This claim is never reclaimed on a timer. Unknown email delivery must not become duplicate mail.
+  // `notifying` is never reclaimed on a timer. Unknown email delivery must not become duplicate mail.
   await store.updateDoc(path, {
     required_completion: { ...job, state: "notifying", results },
   });

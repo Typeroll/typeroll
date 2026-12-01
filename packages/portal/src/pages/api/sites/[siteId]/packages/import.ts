@@ -11,7 +11,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { importSitePackage, parseImportOptions } from '../../../../../lib/packages/package-import';
-import { packageFailureBody, packageUpload } from '../../../../../lib/packages/package-requests';
+import { discardPackages, packageFailureBody, packageUpload, type ReceivedPackage } from '../../../../../lib/packages/package-requests';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -19,15 +19,20 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const permission = requirePermission(guard.value, 'write');
   if (!permission.ok) return permission.response;
   const { session, site, owner_org_id, versionId } = guard.value;
+  let received: ReceivedPackage | null = null;
   try {
-    const upload = await packageUpload(request);
+    // Written to private storage as it arrives, then read from there (package-requests.ts).
+    const upload = await packageUpload(request, owner_org_id);
+    received = upload;
     const report = await importSitePackage({
       orgId: owner_org_id, siteId: site.id, versionId, permission: guard.value.permission, design: guard.value.design, actor: session.email || session.userId,
-    }, upload.bytes, parseImportOptions(upload.options));
+    }, upload.source, parseImportOptions(upload.options));
     return json({ report });
   } catch (error) {
     const refused = packageFailureBody(error);
     if (!refused) throw error;
     return json(refused.body, refused.status);
+  } finally {
+    await discardPackages(received);
   }
 };

@@ -20,10 +20,16 @@ export class DeliveryError extends Error {
   constructor(message: string, readonly status: number, readonly retry_after?: number) { super(message); }
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const base = (scope: MailScope) => paths.site(scope.orgId, scope.siteId);
+const base = (scope: Pick<MailScope, 'orgId' | 'siteId'>) => paths.site(scope.orgId, scope.siteId);
 const receiptPath = (scope: MailScope, id: string) => `${base(scope)}/mail_deliveries/${id}`;
 const suppressionPath = (scope: MailScope, digest: string) => `${base(scope)}/mail_suppressions/${digest}`;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+/** Transactional mail one site may send per UTC day, across all senders. */
+export const DAILY_TRANSACTIONAL_SITE_LIMIT = 500;
+/** Transactional mail one sender (an app installation, or Forms to submitted addresses) may send per site per UTC day. */
+export const DAILY_TRANSACTIONAL_SENDER_LIMIT = 100;
+const dailyQuotaPath = (scope: Pick<MailScope, 'orgId' | 'siteId'>, bulk: boolean, day: string) =>
+  `${base(scope)}/${bulk ? 'mail_bulk_quotas' : 'mail_quotas'}/${day}`;
 
 export function publicReceipt(receipt: DeliveryReceipt) {
   return { message_id: receipt.id, status: receipt.status,
@@ -79,12 +85,12 @@ export async function sendApplicationEmail(scope: MailScope,
     const suppression = await store.getDoc(suppressionPath(scope, recipient));
     if (suppression) throw new DeliveryError('This destination is suppressed after a bounce or complaint', 409);
     if (groupOptout && await store.getDoc(groupOptout)) throw new DeliveryError('This destination opted out of this email category', 409);
-    const quotaPath = `${base(scope)}/${bulk ? 'mail_bulk_quotas' : 'mail_quotas'}/${now.slice(0, 10)}`;
+    const quotaPath = dailyQuotaPath(scope, bulk, now.slice(0, 10));
     const quota = await store.getDoc<{ total: number; installations: Record<string, number> }>(quotaPath);
     const installationKey = hash(scope.installationId);
     const total = quota?.total ?? 0;
     const count = quota?.installations?.[installationKey] ?? 0;
-    if (bulk ? total >= configuration.policy.daily_limit : total >= 500 || count >= 100) throw new DeliveryError(bulk ? 'Daily campaign mail limit reached' : 'Daily transactional mail limit reached', 429);
+    if (bulk ? total >= configuration.policy.daily_limit : total >= DAILY_TRANSACTIONAL_SITE_LIMIT || count >= DAILY_TRANSACTIONAL_SENDER_LIMIT) throw new DeliveryError(bulk ? 'Daily campaign mail limit reached' : 'Daily transactional mail limit reached', 429);
     const pacingPath = `${base(scope)}/mail_bulk_pacing/default`;
     const pacing = bulk ? await store.getDoc<{ next_at: number }>(pacingPath) : null;
     if (pacing && pacing.next_at > Date.now()) throw new DeliveryError('Campaign email interval has not elapsed', 429, Math.ceil((pacing.next_at - Date.now()) / 1000));
@@ -122,6 +128,26 @@ export async function sendApplicationEmail(scope: MailScope,
     return (await readDelivery(scope, id))!;
   }
   throw new DeliveryError('Mail dispatch did not complete', 502);
+}
+
+/**
+ * Count one message from `sender` against the site's daily transactional
+ * quota, the record sendApplicationEmail uses. False when the site or the
+ * sender has reached its limit. For mail sent outside sendApplicationEmail.
+ */
+export async function reserveDailyTransactionalMail(scope: Pick<MailScope, 'orgId' | 'siteId'>, sender: string,
+  senderLimit = DAILY_TRANSACTIONAL_SENDER_LIMIT, now = new Date()): Promise<boolean> {
+  const store = getStore();
+  const path = dailyQuotaPath(scope, false, now.toISOString().slice(0, 10));
+  const key = hash(sender);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const quota = await store.getDoc<{ total: number; installations: Record<string, number> }>(path);
+    const total = quota?.total ?? 0;
+    const count = quota?.installations?.[key] ?? 0;
+    if (total >= DAILY_TRANSACTIONAL_SITE_LIMIT || count >= senderLimit) return false;
+    if (await store.compareAndReplaceDoc(path, quota, { total: total + 1, installations: { ...quota?.installations, [key]: count + 1 } })) return true;
+  }
+  throw new DeliveryError('Mail quota is busy', 409);
 }
 
 /** Called only after the provider's event envelope has been authenticated. */

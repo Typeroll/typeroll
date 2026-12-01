@@ -118,7 +118,7 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
   const zone = await findPublishingZone(dns, input.dnsAccountId ?? input.accountId, hostname);
   const records = await dns(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`);
   const addressRecords = records.filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.accountId, addressRecords);
+  if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.accountId, addressRecords, { project: input.project });
   result.has_existing_traffic = addressRecords.length > 0;
   result.zone_id = zone.id;
   result.previous_records = addressRecords.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl }));

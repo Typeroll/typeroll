@@ -156,7 +156,7 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'read_site_hosting_group',
-    description: 'Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default.',
+    description: 'Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default. A caller that reaches the site through a share sees only the selected group.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'publishing/hosting-group'))),
   },
@@ -259,11 +259,17 @@ export const domainTools: ToolDef[] = [
     name: 'read_domain',
     description:
       "Read the current state of the site's custom domain. Returns " +
-      '`{ hostname, status, dns_target, verified_at, failure_reason }` ' +
+      '`{ hostname, status, dns_target, verified_at, failure_reason, requirements, notes, alias }` ' +
       "or `null` when no domain is attached. Status is one of 'pending' " +
       "(DNS not yet verified), 'verified' (DNS + cert OK, awaiting customer " +
       "activation), 'live' (production URL is now the custom domain), " +
-      "'failed' (Cloudflare returned an error — see failure_reason).",
+      "'failed' (Cloudflare returned an error — see failure_reason). " +
+      "`requirements` lists the DNS records to add, each `{ phase, type, name, content, status }`: " +
+      "phase 'validation' proves ownership (for example a TXT record), 'traffic' routes visitors; " +
+      "status 'required' still has to be added, 'configured' was found. A pending domain with required " +
+      "records is waiting for them, not failing: show the user exactly these records and the `notes`. " +
+      "`alias` carries the same fields for the other hostname of an apex/www pair. " +
+      "Older servers omit requirements and notes; then point a CNAME at dns_target.",
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.get(siteId, 'domain');
@@ -276,7 +282,8 @@ export const domainTools: ToolDef[] = [
       "Attach a custom domain to this site. The site MUST NOT already have " +
       "a domain set — remove the existing one first. Declaring the domain " +
       "makes it canonical immediately and queues a production deploy by " +
-      "default; point DNS only after that deploy. Returns the CNAME target. " +
+      "default; point DNS only after that deploy. Returns the domain state as " +
+      "read_domain does: add the DNS records in `requirements` (or a CNAME to dns_target when none are listed). " +
       "Use `poll_domain` to observe DNS/SSL verification. There is no separate " +
       "activation step in the current domain-first workflow.",
     inputSchema: {
@@ -303,7 +310,8 @@ export const domainTools: ToolDef[] = [
       "Ask Cloudflare for the current state of the attached domain and " +
       "update the site doc accordingly. Idempotent — call after DNS " +
       "changes propagate. Returns the new state; status may have advanced " +
-      "from 'pending' to 'verified' or 'failed'.",
+      "from 'pending' to 'verified' or 'failed'. While pending, `requirements` " +
+      "shows which DNS records are still required and which were found.",
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.post(siteId, 'domain/poll');

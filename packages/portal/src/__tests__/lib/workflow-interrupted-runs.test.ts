@@ -7,14 +7,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { paths } from '@typeroll/shared';
 import type { ReadWriteStore } from '../../lib/datastore';
-import type { WorkflowDef, WorkflowRecord } from '../../lib/workflows/types';
+import { reviewGate, type WorkflowDef, type WorkflowRecord } from '../../lib/workflows/types';
 
 const fake = vi.hoisted(() => ({ store: null as unknown }));
 vi.mock('../../lib/datastore', () => ({ getStore: () => fake.store }));
 
 import { WorkflowEngine } from '../../lib/workflows/engine';
 import {
-  cancelRun, isInterrupted, settleInterruptedRun,
+  cancelRun, clearedRunSecrets, isInterrupted, settleInterruptedRun,
   WORKFLOW_HEARTBEAT_INTERVAL_MS, WORKFLOW_INTERRUPTED, WORKFLOW_STALE_AFTER_MS,
 } from '../../lib/workflows/run-lifecycle';
 import { cancelSiteWorkflow, listSiteWorkflows, readSiteWorkflow, WorkflowRequestError } from '../../lib/workflows/service';
@@ -313,5 +313,70 @@ describe('cancelling a run', () => {
     await expect(stale).rejects.toMatchObject({ status: 409 });
     expect(store.docs.get(wfPath('wf_stale'))?.failure_code).toBe(WORKFLOW_INTERRUPTED);
     await expect(cancel('wf_missing', 'admin')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('credentials in config and state', () => {
+  const KEY = 'test-only-key';
+  const keyed = { helper_api_key: KEY, wp_url: 'https://wp.example' };
+  const engineWith = (store: FakeStore) => new WorkflowEngine(store as unknown as ReadWriteStore, { now: () => NOW, queue: 'inline' });
+  const stored = (store: FakeStore, id: string) => store.docs.get(wfPath(id))!;
+  const expectCleared = (doc: Doc) => {
+    expect(doc.config).toMatchObject({ helper_api_key: null, wp_url: 'https://wp.example' });
+    if (doc.state && 'helper_api_key' in doc.state) expect(doc.state.helper_api_key).toBeNull();
+    expect(JSON.stringify(doc)).not.toContain(KEY);
+  };
+
+  it('keeps the key while paused for review and clears it when the run completes', async () => {
+    const store = new FakeStore();
+    const def: WorkflowDef = {
+      type: 'url_parity', label: 'Keyed', description: '',
+      steps: [
+        { name: 'discover', label: 'Discover', async run(ctx) { return { state: { helper_api_key: ctx.config.helper_api_key } }; } },
+        { name: 'review', label: 'Review', async run() { return reviewGate('Check'); } },
+        { name: 'finish', label: 'Finish', async run(ctx) { expect(ctx.state.helper_api_key).toBe(KEY); return { results: { ok: true } }; } },
+      ],
+    };
+    const engine = engineWith(store);
+    const id = await engine.create({ orgId: ORG, siteId: SITE, def, config: keyed, triggeredBy: 'manual', createdBy: 'person' });
+    expect((await engine.start(ORG, id, def)).status).toBe('paused_for_review');
+    expect(stored(store, id).config.helper_api_key).toBe(KEY);
+    expect(stored(store, id).state.helper_api_key).toBe(KEY);
+
+    expect((await engine.resume(ORG, id, def)).status).toBe('completed');
+    expectCleared(stored(store, id));
+    expect(stored(store, id).results).toEqual({ ok: true });
+  });
+
+  it('clears the key when a step fails', async () => {
+    const store = new FakeStore();
+    const def: WorkflowDef = {
+      type: 'url_parity', label: 'Keyed', description: '',
+      steps: [
+        { name: 'discover', label: 'Discover', async run(ctx) { return { state: { helper_api_key: ctx.config.helper_api_key } }; } },
+        { name: 'extract', label: 'Extract', async run() { throw new Error('source unavailable'); } },
+      ],
+    };
+    const engine = engineWith(store);
+    const id = await engine.create({ orgId: ORG, siteId: SITE, def, config: keyed, triggeredBy: 'manual', createdBy: 'person' });
+    expect((await engine.start(ORG, id, def)).status).toBe('failed');
+    expectCleared(stored(store, id));
+  });
+
+  it('clears the key when a run is cancelled or closed as interrupted', async () => {
+    const store = new FakeStore();
+    const cancelled = seed(store, run({ id: 'wf_cancel', status: 'paused_for_review', config: keyed, state: { helper_api_key: KEY } }));
+    const result = await cancelRun(store as unknown as ReadWriteStore, wfPath(cancelled.id), 'person', NOW);
+    expect(result).toMatchObject({ status: 'cancelled', config: { helper_api_key: null }, state: { helper_api_key: null } });
+    expectCleared(stored(store, cancelled.id));
+
+    const stale = seed(store, run({ id: 'wf_stale', config: keyed, state: { helper_api_key: KEY }, heartbeat_at: ago(WORKFLOW_STALE_AFTER_MS + MINUTE) }));
+    expect((await settleInterruptedRun(store as unknown as ReadWriteStore, wfPath(stale.id), stale, NOW)).status).toBe('failed');
+    expectCleared(stored(store, stale.id));
+  });
+
+  it('leaves runs without credentials unchanged', () => {
+    expect(clearedRunSecrets({ config: { wp_url: 'https://wp.example' }, state: {} })).toEqual({});
+    expect(clearedRunSecrets({ config: { helper_api_key: null } })).toEqual({});
   });
 });

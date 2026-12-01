@@ -26,6 +26,8 @@ import {
   saveToCollection, updateCollectionEntry, parseInsertTarget,
 } from '../../lib/collections/collections';
 import { collectionFilePaths } from '../../lib/collections/collection-files';
+import { mediaResponse } from '../../lib/collections/collection-routes';
+import { packageIntegrity, writeSitePackageZip } from '../../lib/packages/package-zip';
 import { extensionScopeForApiRequest } from '../../lib/api-auth';
 
 const ORG = 'agency', SRC = 'studio', DST = 'bakery';
@@ -168,6 +170,41 @@ describe('organization collection', () => {
     const whole = await addPackageToCollection(ORG, site.zip, actor);
     expect(whole.entries.map(entry => entry.kind)).toEqual(['package']);
     expect(whole.entries[0]!.package.kind).toBe('site');
+  });
+
+  it('accepts package media of the types and sizes the Media library accepts', async () => {
+    const add = async (content_type: string, bytes: Uint8Array, ext: string) => {
+      const path = `media/${sha(bytes)}.${ext}`;
+      const files = new Map([[path, bytes]]);
+      const zip = await writeSitePackageZip({
+        format: 'typeroll-package', format_version: 1, kind: 'collection', id: 'media-pack', name: 'Media pack', version: '1.0.0', created_at: '2026-11-07T10:00:00Z',
+        contents: { block_templates: [{ id: 'pic', name: 'Picture', blocks: [{ id: 'i', type: 'core/image', data: { src: 'typeroll-media:file' } }] }] },
+        media: [{ id: 'file', path, sha256: sha(bytes), bytes: bytes.byteLength, content_type, filename: `file.${ext}` }],
+        integrity: packageIntegrity(files),
+      }, files);
+      return addPackageToCollection(ORG, zip, actor);
+    };
+    await expect(add('image/png', photo, 'png')).resolves.toMatchObject({ entries: [expect.objectContaining({ kind: 'block_template' })] });
+    // One package file may hold at most the Media library's 25 MB, so the package itself refuses a larger one.
+    await expect(add('image/svg+xml', new Uint8Array(26 * 1024 * 1024), 'svg')).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: expect.stringMatching(/larger than the 25 MB allowed for one file/) });
+    await expect(add('text/html', photo, 'htm')).rejects.toMatchObject({ status: 422, code: 'package_invalid' });
+  });
+
+  it('shows raster previews inline and sends every other type as a sandboxed download', () => {
+    const file = (contentType: string) => mediaResponse({ bytes: photo, contentType, filename: 'a b.png' });
+    for (const type of ['image/png', 'IMAGE/JPEG', 'image/webp; charset=binary']) {
+      const headers = file(type).headers;
+      expect(headers.get('content-type')).toBe(type.split(';')[0]!.toLowerCase());
+      expect(headers.get('content-disposition')).toBe('inline; filename="a_b.png"');
+      expect(headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+      expect(headers.get('x-content-type-options')).toBe('nosniff');
+    }
+    for (const [type, sent] of [['image/svg+xml', 'image/svg+xml'], ['Image/SVG+XML', 'image/svg+xml'], ['application/pdf', 'application/pdf'], ['text/html', 'application/octet-stream'], ['application/xhtml+xml', 'application/octet-stream'], ['', 'application/octet-stream']]) {
+      const headers = file(type!).headers;
+      expect(headers.get('content-type'), type).toBe(sent);
+      expect(headers.get('content-disposition'), type).toBe('attachment; filename="a_b.png"');
+      expect(headers.get('content-security-policy'), type).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
   });
 
   it('lists the built-ins read-only and refuses to change or remove them', async () => {

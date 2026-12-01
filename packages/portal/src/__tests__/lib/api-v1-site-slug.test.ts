@@ -156,20 +156,36 @@ describe('publicUrlsFor — production follows the declared domain (domain-first
 describe('PATCH /v1/sites/{id}', () => {
   beforeEach(async () => { await resetDatastore(); });
 
-  it('updates name + slug + domain', async () => {
+  it('updates name + slug', async () => {
     const { token } = await setup();
     const res = await callRoute(
       import('../../pages/api/v1/sites/[siteId]/index'),
       'PATCH',
       `http://localhost/api/v1/sites/${SITE}`,
       { siteId: SITE },
-      { headers: bearer(token), body: { name: 'Acme', slug: 'acme', domain: 'www.acme.io' } },
+      { headers: bearer(token), body: { name: 'Acme', slug: 'acme' } },
     );
     expect(res.status).toBe(200);
-    const body = await res.json() as { name: string; slug: string; domain: string };
+    const body = await res.json() as { name: string; slug: string };
     expect(body.name).toBe('Acme');
     expect(body.slug).toBe('acme');
-    expect(body.domain).toBe('www.acme.io');
+  });
+
+  it('refuses domain, which only the domain endpoint changes', async () => {
+    const { token } = await setup();
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/index'),
+      'PATCH',
+      `http://localhost/api/v1/sites/${SITE}`,
+      { siteId: SITE },
+      { headers: bearer(token), body: { name: 'Acme', domain: 'www.acme.io' } },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'domain_not_writable' });
+    const { getStore } = await import('../../lib/datastore');
+    const site = await getStore().getDoc<Site>(paths.site(ORG, SITE));
+    expect(site?.name).toBe('My Site');
+    expect(site?.domain).toBeUndefined();
   });
 
   it('rejects malformed slugs', async () => {
@@ -214,25 +230,25 @@ describe('PATCH /v1/sites/{id}', () => {
     expect(res.status).toBe(409);
   });
 
-  it('empty string clears slug + domain', async () => {
+  it('empty string clears slug', async () => {
     const { token } = await setup({ slug: 'acme', domain: 'acme.io' } as Partial<Site>);
     const res = await callRoute(
       import('../../pages/api/v1/sites/[siteId]/index'),
       'PATCH',
       `http://localhost/api/v1/sites/${SITE}`,
       { siteId: SITE },
-      { headers: bearer(token), body: { slug: '', domain: '' } },
+      { headers: bearer(token), body: { slug: '' } },
     );
     expect(res.status).toBe(200);
     const body = await res.json() as { slug?: string; domain?: string };
     expect(body.slug).toBeUndefined();
-    expect(body.domain).toBeUndefined();
+    expect(body.domain).toBe('acme.io');
   });
 });
 
-// slug re-points the platform fallback hostname and domain becomes every
-// build's canonical URL: both need site admin, as in the portal settings.
-describe('PATCH /v1/sites/{id} — slug and domain need admin', () => {
+// slug re-points the platform fallback hostname and needs site admin, as in
+// the portal settings. domain is refused for every caller.
+describe('PATCH /v1/sites/{id} — slug needs admin, domain is refused', () => {
   const OWNER_ORG = 'ownerorg';
   const SHARED = 'shared-site';
 
@@ -254,7 +270,10 @@ describe('PATCH /v1/sites/{id} — slug and domain need admin', () => {
 
   beforeEach(async () => { await resetDatastore(); });
 
-  it.each([{ slug: 'victim-label' }, { domain: 'www.victim.example' }])('refuses %o from a write-level caller', async (body) => {
+  it.each([
+    { body: { slug: 'victim-label' }, status: 403 },
+    { body: { domain: 'www.victim.example' }, status: 400 },
+  ])('refuses $body from a write-level caller', async ({ body, status }) => {
     const token = await writeShareKey();
     const res = await callRoute(
       import('../../pages/api/v1/sites/[siteId]/index'),
@@ -263,7 +282,7 @@ describe('PATCH /v1/sites/{id} — slug and domain need admin', () => {
       { siteId: SHARED },
       { headers: bearer(token), body },
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(status);
     const { getStore } = await import('../../lib/datastore');
     const site = await getStore().getDoc<Site>(paths.site(OWNER_ORG, SHARED));
     expect(site?.slug).toBe('shared');

@@ -18,7 +18,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError(ADMIN_REQUIRED, 403, ctx);
-  if (!isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
+  if (!await isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
   if (!params.shareId || !SHARE_ID.test(params.shareId)) return apiError('Share not found', 404, ctx);
 
   let body: unknown;
@@ -35,7 +35,7 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError(ADMIN_REQUIRED, 403, ctx);
-  if (!isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
+  if (!await isApiSiteOwner(ctx)) return apiError(OWNER_REQUIRED, 403, ctx);
   if (!params.shareId || !SHARE_ID.test(params.shareId)) return apiError('Share not found', 404, ctx);
   const result = await revokeShare(ctx.orgId, ctx.siteId, params.shareId);
   if (!result) return apiError('Share not found', 404, ctx);

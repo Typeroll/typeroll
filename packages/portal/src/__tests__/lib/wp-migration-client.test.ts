@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { WPClient } from '../../lib/wp/client';
-import { WPHelperClient } from '../../lib/wp/helper-client';
+import { HelperTransportError, helperBaseUrl, unsupportedRedirectReason, WPHelperClient } from '../../lib/wp/helper-client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -44,7 +44,7 @@ it('never follows a source redirect to a private or metadata address', async () 
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it('keeps the helper key on same-site upgrades and drops it on cross-site redirects', async () => {
+it('sends the helper key only over HTTPS and drops it on cross-site redirects', async () => {
   const fetchMock = vi.fn(async (input: string | URL, _init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.protocol === 'http:') return new Response(null, { status: 301, headers: { location: url.href.replace('http:', 'https:') } });
@@ -53,6 +53,43 @@ it('keeps the helper key on same-site upgrades and drops it on cross-site redire
   });
   vi.stubGlobal('fetch', fetchMock);
   await new WPHelperClient('http://source.example', 'test-only-key').info().catch(() => null);
-  const keys = fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-typeroll-key'));
-  expect(keys).toEqual(['test-only-key', 'test-only-key', null]);
+  const requests = fetchMock.mock.calls.map(([input, init]) => ({ protocol: new URL(String(input)).protocol, key: new Headers(init?.headers).get('x-typeroll-key') }));
+  // An http:// site URL is upgraded before the first request; no request is plain http.
+  expect(requests).toEqual([{ protocol: 'https:', key: 'test-only-key' }, { protocol: 'https:', key: null }]);
+});
+
+it('upgrades an http site URL for helper calls only', () => {
+  expect(helperBaseUrl('http://source.example/')).toBe('https://source.example/wp-json/typeroll/v1');
+  expect(helperBaseUrl('HTTP://source.example/blog')).toBe('https://source.example/blog/wp-json/typeroll/v1');
+  expect(helperBaseUrl('https://source.example')).toBe('https://source.example/wp-json/typeroll/v1');
+});
+
+it('refuses an HTTPS to HTTP redirect instead of following it with the key', async () => {
+  const fetchMock = vi.fn(async (input: string | URL, _init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.protocol === 'https:') return new Response(null, { status: 301, headers: { location: url.href.replace('https:', 'http:') } });
+    return Response.json({ plugin_version: '1.0.0' });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const read = new WPHelperClient('https://source.example', 'test-only-key').info();
+  await expect(read).rejects.toBeInstanceOf(HelperTransportError);
+  await expect(new WPHelperClient('https://source.example', 'test-only-key').info()).rejects.toThrow(/non-HTTPS address.*only over HTTPS/);
+  expect(fetchMock.mock.calls.every(([input]) => new URL(String(input)).protocol === 'https:')).toBe(true);
+});
+
+it('reports a site without HTTPS as a helper transport error', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+  await expect(new WPHelperClient('http://source.example', 'test-only-key').info())
+    .rejects.toThrow('Typeroll Helper not used: https://source.example could not be reached over HTTPS (fetch failed). The helper key is sent only over HTTPS.');
+});
+
+it('classifies redirect rules a static path redirect cannot represent', () => {
+  const rule = { from: '/old', to: '/new', status_code: 301, source: 'redirection' };
+  expect(unsupportedRedirectReason(rule)).toBeNull();
+  expect(unsupportedRedirectReason({ ...rule, action_type: 'url', match_type: 'url', regex: false })).toBeNull();
+  expect(unsupportedRedirectReason({ ...rule, regex: true })).toBe('regex');
+  expect(unsupportedRedirectReason({ ...rule, action_type: 'error', status_code: 410 })).toBe('action');
+  expect(unsupportedRedirectReason({ ...rule, match_type: 'login' })).toBe('match');
+  expect(unsupportedRedirectReason({ ...rule, status_code: 404 })).toBe('status');
+  expect(unsupportedRedirectReason({ ...rule, status_code: 308 })).toBeNull();
 });

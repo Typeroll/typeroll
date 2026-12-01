@@ -12,6 +12,8 @@ import { paths } from '@typeroll/shared';
 import type { Organization, Site, SiteShare, SharePermission } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { revokeSiteKeysMintedByOrg } from './api-keys';
+import { isIdSegment } from './id-segment';
+import { rotateSitePreviewEpoch } from './preview-signing';
 
 export const SHARE_PERMISSIONS: SharePermission[] = ['read', 'write', 'admin'];
 
@@ -126,6 +128,8 @@ export async function revokeShare(
   if (canonical.permission === 'admin') {
     await revokeSiteKeysMintedByOrg(ownerOrgId, siteId, canonical.shared_with_org_id);
   }
+  // Preview links its recipient minted end too.
+  await rotateSitePreviewEpoch(ownerOrgId, siteId);
   return { ...canonical, revoked_at: now };
 }
 
@@ -156,6 +160,9 @@ export async function updateShare(
   // keys its recipient minted while it held admin.
   if (canonical.permission === 'admin' && patch.permission !== undefined && patch.permission !== 'admin') {
     await revokeSiteKeysMintedByOrg(ownerOrgId, siteId, canonical.shared_with_org_id);
+  }
+  if (patch.permission !== undefined && SHARE_PERMISSIONS.indexOf(patch.permission) < SHARE_PERMISSIONS.indexOf(canonical.permission)) {
+    await rotateSitePreviewEpoch(ownerOrgId, siteId);
   }
   return {
     ...canonical,
@@ -192,17 +199,22 @@ export async function resolveTargetOrg(
 ): Promise<{ orgId: string; org: Organization } | { error: string }> {
   const store = getStore();
   if (input.org_id) {
+    // The id becomes a document path segment: `a/sites/b` would read a site
+    // document as an organization.
+    if (!isIdSegment(input.org_id)) return { error: 'Target organization not found' };
     const org = await store.getDoc<Organization>(paths.org(input.org_id));
     if (!org) return { error: 'Target organization not found' };
     return { orgId: input.org_id, org };
   }
   if (input.org_slug) {
-    // Listing all orgs is cheap on the fixtures backend and on Firestore at
-    // the scales we care about (org count is in the thousands max). When
-    // this grows, replace with a denormalized slug → id index.
-    const orgs = await store.listDocs<Organization>('organizations');
-    const match = orgs.find((o) => o.slug === input.org_slug);
-    if (!match) return { error: 'Target organization not found' };
+    if (input.org_slug.length > 128) return { error: 'Target organization not found' };
+    // There is no slug → id index. The equality filter lets a store narrow
+    // the scan; at worst every organization is read once per share request.
+    const [match] = await store.listDocs<Organization>('organizations', {
+      filters: [{ field: 'slug', op: '==', value: input.org_slug }],
+      limit: 1,
+    });
+    if (!match || match.slug !== input.org_slug || !isIdSegment(match.id)) return { error: 'Target organization not found' };
     return { orgId: match.id, org: match };
   }
   return { error: 'org_id or org_slug required' };

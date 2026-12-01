@@ -1323,9 +1323,10 @@ async function installSyntheticDerivation() {
   } });
   mocks.derive.mockImplementation(async (_url, request) => {
     const { derivationInputDigest } = await import('../../lib/publishing/build-derivation');
-    return { status: 200, data: { input_digest: derivationInputDigest(request.body),
-      sources: [{ id: 'example.records', records: [{ id: 'home', text: request.body.content.pages[0].title }] }],
-      receipts: [{ kind: 'records', id: 'all', count: request.body.content.pages.length }] } };
+    const body = JSON.parse(request.bodyJson);
+    return { status: 200, data: { input_digest: derivationInputDigest(body),
+      sources: [{ id: 'example.records', records: [{ id: 'home', text: body.content.pages[0].title }] }],
+      receipts: [{ kind: 'records', id: 'all', count: body.content.pages.length }] } };
   });
 }
 it.each(['cloudflare', 'github'] as const)('freezes derived output once before dispatch to %s and preserves live output on provider failure', async provider => {
@@ -1869,4 +1870,108 @@ it('requires a shared engine before publishing redirect overflow through a legac
   const job = await store.getDoc<any>(jobPath);
   expect(job).toMatchObject({ status: 'failed', failure: { code: 'bulk_redirect_build_engine_required' } });
   expect(mocks.push).not.toHaveBeenCalled();
+});
+
+describe('Pages build command and media grant', () => {
+  beforeEach(() => { mediaDomains.mockResolvedValue(mediaReady()); mediaVerify.mockResolvedValue(mediaReady()); });
+  const patches = () => mocks.cloudflare.mock.calls.filter(([, options]) => options?.method === 'PATCH').map(([route, options]) => ({ route, body: options.body }));
+
+  it('switches a project created by an earlier release to the install-script-free command before pushing', async () => {
+    mocks.push.mockImplementation(async () => {
+      // The build starts with the push: the command must already be replaced.
+      expect(patches().some(({ body }) => body.build_config)).toBe(true);
+      return { commit: 'b'.repeat(40), changed: true };
+    });
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(patches().filter(({ body }) => body.build_config)).toEqual([{ route: `/accounts/${'a'.repeat(32)}/pages/projects/${project}`,
+      body: { build_config: { build_command: 'npm ci --ignore-scripts && npm run build', destination_dir: 'dist', root_dir: '/' } } }]);
+  });
+
+  it('leaves a project already on the current command unchanged and still accepts both commands while verifying', async () => {
+    const current = { source: { type: 'github', config: { owner: 'Synthetic', repo_name: project, repo_id: '789' } }, production_branch: 'main', build_config: { build_command: 'npm ci --ignore-scripts && npm run build' } };
+    const fallback = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => route.endsWith(`/pages/projects/${project}`) ? current : fallback(route, options));
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(patches().filter(({ body }) => body.build_config)).toEqual([]);
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('refuses a project whose build command Typeroll did not configure', async () => {
+    const fallback = mocks.cloudflare.getMockImplementation()!;
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => route.endsWith(`/pages/projects/${project}`)
+      ? { source: { type: 'github', config: { owner: 'Synthetic', repo_name: project, repo_id: '789' } }, production_branch: 'main', build_config: { build_command: 'npm install && npm run build' } }
+      : fallback(route, options));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    complete();
+    await executeCustomerPublication(args);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', error: expect.stringContaining('static build configuration') });
+  });
+
+  async function withMedia() {
+    const store = getStore();
+    await store.updateDoc(connectionPath('org', 'cloudflare'), { media_ready: true, encrypted_credentials: 'synthetic-reference', cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' } });
+    await store.updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<img src="https://media.example.com/photo.png">' });
+    await store.setDoc(`${paths.media('org', 'site')}/photo`, { id: 'photo', filename: 'photo.png', mime_type: 'image/png', cdn_url: 'https://media.example.com/photo.png', sha256: 'c'.repeat(64), size_bytes: 12,
+      storage: { provider: 'organization_r2', state: 'ready', account_id: 'a'.repeat(32), bucket: 'originals', key: 'photo.png' } });
+    const domains = await getSiteDomains('org', 'site');
+    await saveSiteDomains('org', 'site', { revision: domains.revision, website_host: 'www.example.com', media_host: 'media.example.com', media_path_prefix: '', dns_mode: 'automatic' });
+    await store.updateDoc(siteDomainConfigPath('org', 'site'), { active: { website_host: 'www.example.com', media_host: 'media.example.com', media_path_prefix: '' } });
+  }
+  const grantPatches = () => patches().filter(({ body }) => body.deployment_configs?.production?.env_vars && 'TYPEROLL_BUILD_MEDIA_ACCESS' in body.deployment_configs.production.env_vars)
+    .map(({ body }) => body.deployment_configs.production.env_vars.TYPEROLL_BUILD_MEDIA_ACCESS);
+  const slot = () => getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_build_slots/production`);
+
+  it('removes the media grant from the Pages environment once the build has finished, before releasing the build slot', async () => {
+    await withMedia();
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(grantPatches()).toEqual([{ type: 'secret_text', value: expect.stringContaining('grants.invalid') }]);
+    expect(await slot()).toMatchObject({ job_id: 'job' });
+    // Still building: the grant stays.
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(grantPatches()).toHaveLength(1);
+    const fallback = mocks.cloudflare.getMockImplementation()!;
+    let slotWhenCleared: unknown;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => {
+      if (options?.method === 'PATCH' && options.body.deployment_configs?.production?.env_vars?.TYPEROLL_BUILD_MEDIA_ACCESS === null) slotWhenCleared = await slot();
+      return fallback(route, options);
+    });
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    expect(grantPatches()).toEqual([expect.objectContaining({ type: 'secret_text' }), null]);
+    expect(slotWhenCleared).toMatchObject({ job_id: 'job' });
+    expect(await slot()).toMatchObject({ job_id: null });
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded' });
+  });
+
+  it('does not remove a grant held by another job and finishes when the removal fails', async () => {
+    await withMedia();
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    const fallback = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => {
+      if (options?.method === 'PATCH' && options.body.deployment_configs?.production?.env_vars?.TYPEROLL_BUILD_MEDIA_ACCESS === null) throw new ProviderError('Cloudflare', 500, [8000000]);
+      return fallback(route, options);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded' });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('pages_build_media_access_not_cleared'));
+    expect(await slot()).toMatchObject({ job_id: null });
+
+    // A job that never held the slot leaves the current holder's grant alone.
+    await getStore().setDoc(`${paths.site('org', 'site')}/publishing_build_slots/production`, { job_id: 'other' });
+    await getStore().setDoc(paths.deploy('org', 'site', 'second'), { version_id: 'main', status: 'queued', environment: 'production', started_at: new Date().toISOString() });
+    await getStore().updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<p>No images</p>' });
+    mocks.cloudflare.mockClear(); mocks.deployment = null; mocks.probe.mockResolvedValue(false);
+    const second = { ...args, jobId: 'second' };
+    expect(await executeCustomerPublication(second)).toBe('waiting');
+    complete(); mocks.probe.mockResolvedValue(true);
+    expect(await executeCustomerPublication(second)).toBe('ran');
+    expect(await getStore().getDoc<any>(paths.deploy('org', 'site', 'second'))).toMatchObject({ status: 'succeeded' });
+    expect(grantPatches()).toEqual([]);
+    expect(await slot()).toMatchObject({ job_id: 'other' });
+  });
 });

@@ -147,6 +147,18 @@ When an item's REST body is nearly empty, the importer renders its page only if
 the item's link belongs to the source site (same host, ignoring `www.`). Other
 links are logged and not fetched.
 
+With a helper key, the workflow sends the key only over HTTPS. An `http://`
+WordPress URL is upgraded to `https://` for helper requests, and a redirect to
+plain HTTP is refused. If the helper cannot be reached over HTTPS, the plugin
+is missing or the key is wrong, the run stops instead of importing less through
+the standard REST API; start again without the key to use standard REST only.
+The key is removed from the run when it completes, fails or is cancelled.
+
+Existing redirects from WordPress redirect plugins are imported only when they
+map one path to one address. Pattern (regex) rules, conditional rules (for
+example by login state or referrer) and 404/410 rules are skipped and counted
+in the run log; recreate any that are still needed.
+
 Password-protected posts and pages are not imported. WordPress omits their
 content, so importing them would publish an empty page or the password form.
 The workflow logs each one and lists it under `protected_skipped` in the import

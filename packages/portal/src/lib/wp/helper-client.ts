@@ -7,16 +7,35 @@ import type { WPTaxonomy, WPTerm } from './client';
 // better: custom post types regardless of show_in_rest, ACF fields, full
 // featured-image metadata, builder-specific JSON, menu hierarchy.
 //
-// The migration workflow probes /info on startup; when it succeeds, it
-// switches the content-extraction paths to use this client. When the plugin
-// is absent or the key is wrong, the migrator falls back to the standard
+// The migration workflow reads /info on startup when a key is configured and
+// then uses this client for the content-extraction paths. A configured key
+// that does not work (plugin absent, wrong key, no HTTPS) fails the run rather
+// than importing less; only a run started without a key uses the standard
 // WPClient against /wp-json/wp/v2/.
+//
+// The key is sent only over HTTPS: an http:// site URL is upgraded to https://
+// for helper calls, and a redirect to plain http is refused instead of
+// followed. Cross-site redirects drop the key (safe-fetch).
 
-import { migrationSourcePolicy, safeFetch } from '../net/safe-fetch';
+import { migrationSourcePolicy, OutboundRequestError, safeFetch, type OutboundPolicy } from '../net/safe-fetch';
 import { politeFetch, RequestPacer, type PoliteOptions } from '../net/polite-fetch';
 import { WP_MAX_COLLECTION_BYTES, WP_MAX_PAGES } from './client';
 
-const HELPER_POLICY = migrationSourcePolicy({ label: 'Helper URL', timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024 });
+const HELPER_POLICY = migrationSourcePolicy({ label: 'Helper URL', allowHttp: false, timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024 });
+
+/** Raised when the helper cannot be used without sending its key over plain HTTP. */
+export class HelperTransportError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'HelperTransportError';
+  }
+}
+
+/** The helper's REST base for a WordPress site URL, always on https. */
+export function helperBaseUrl(siteUrl: string): string {
+  const trimmed = siteUrl.trim().replace(/\/+$/, '');
+  return trimmed.replace(/^http:\/\//i, 'https://') + '/wp-json/typeroll/v1';
+}
 
 export interface HelperInfo {
   name: string;
@@ -109,6 +128,26 @@ export interface HelperRedirect {
   status_code: number;
   /** Which plugin the redirect came from. */
   source: string;
+  /** `from` is a pattern (helper 0.4.2 and later). */
+  regex?: boolean;
+  /** Redirection plugin action: url, error, random, pass or nothing (helper 0.4.2 and later). */
+  action_type?: string;
+  /** Redirection plugin match type: url, login, referrer, ... (helper 0.4.2 and later). */
+  match_type?: string;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Why a source rule cannot become a static path redirect, or null when it can:
+ * patterns, conditional matches and non-redirect actions (404/410) are skipped.
+ */
+export function unsupportedRedirectReason(rule: HelperRedirect): 'regex' | 'action' | 'match' | 'status' | null {
+  if (rule.regex) return 'regex';
+  if (rule.action_type !== undefined && rule.action_type !== 'url') return 'action';
+  if (rule.match_type !== undefined && rule.match_type !== 'url') return 'match';
+  if (!REDIRECT_STATUSES.has(Number(rule.status_code))) return 'status';
+  return null;
 }
 
 export interface HelperRedirectsResult {
@@ -173,7 +212,7 @@ export class WPHelperClient {
     /** Backoff on 429/503 and the gap between pages (lib/net/polite-fetch). */
     private readonly polite: PoliteOptions = {},
   ) {
-    this.base = siteUrl.replace(/\/$/, '') + '/wp-json/typeroll/v1';
+    this.base = helperBaseUrl(siteUrl);
   }
 
   /** Probe the plugin. Returns null on any failure. */
@@ -240,10 +279,25 @@ export class WPHelperClient {
 
   // ─── Internals ─────────────────────────────────────────────────────────
 
+  /** One keyed request. Transport failures name the HTTPS requirement. */
+  private async request(url: string, policy: OutboundPolicy): Promise<Response> {
+    try {
+      return await politeFetch(() => safeFetch(url, {
+        headers: { 'X-Typeroll-Key': this.apiKey, Accept: 'application/json' },
+      }, policy), this.polite);
+    } catch (error) {
+      const origin = new URL(this.base).origin;
+      if (error instanceof OutboundRequestError && error.code === 'invalid_url' && /redirect/i.test(error.message)) {
+        throw new HelperTransportError(`Typeroll Helper not used: ${origin} redirected to a non-HTTPS address. The helper key is sent only over HTTPS.`, { cause: error });
+      }
+      if (error instanceof OutboundRequestError) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new HelperTransportError(`Typeroll Helper not used: ${origin} could not be reached over HTTPS (${reason}). The helper key is sent only over HTTPS.`, { cause: error });
+    }
+  }
+
   private async get<T>(path: string): Promise<T> {
-    const res = await politeFetch(() => safeFetch(`${this.base}${path}`, {
-      headers: { 'X-Typeroll-Key': this.apiKey, Accept: 'application/json' },
-    }, { ...HELPER_POLICY, timeoutMs: 30_000 }), this.polite);
+    const res = await this.request(`${this.base}${path}`, { ...HELPER_POLICY, timeoutMs: 30_000 });
     if (!res.ok) {
       throw new Error(`Helper ${path} → ${res.status} ${res.statusText}`);
     }
@@ -257,9 +311,7 @@ export class WPHelperClient {
     const pacer = RequestPacer.for(this.polite);
     while (true) {
       await pacer.wait();
-      const res = await politeFetch(() => safeFetch(`${this.base}${path}?page=${page}&per_page=100`, {
-        headers: { 'X-Typeroll-Key': this.apiKey, Accept: 'application/json' },
-      }, HELPER_POLICY), this.polite);
+      const res = await this.request(`${this.base}${path}?page=${page}&per_page=100`, HELPER_POLICY);
       if (!res.ok) {
         throw new Error(`Helper ${path} page ${page} → ${res.status}`);
       }

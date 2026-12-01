@@ -13,6 +13,8 @@ import { readPublicationContent } from './content.mjs';
 import { resolvePublicationReferences } from './references.mjs';
 import { createRenderPlan, inspectRenderCache, encodeRenderCache, cacheInvalidations, MAX_RENDER_CACHE_BYTES, MAX_RENDER_CACHE_DECODED_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 
+console.log('TYPEROLL_BUILD_RUNTIME ' + JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version }));
+
 const buildYear = new Date().getUTCFullYear();
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'publication-manifest.json'), 'utf8'));

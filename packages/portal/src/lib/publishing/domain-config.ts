@@ -221,11 +221,219 @@ export function domainPublicationRevision(config: DomainConfiguration): string {
   return config.publication_revision ?? config.revision;
 }
 
+/**
+ * Hostnames a site's domain settings hold: saved, live, published, retained media aliases and previous website
+ * hosts. Media hosts keep their path prefix: older sites share one media host under separate prefixes.
+ */
+export function siteDomainHosts(config: DomainConfiguration): { exclusive: Set<string>; media: Array<{ host: string; prefix: string }> } {
+  const exclusive = new Set<string>();
+  const media: Array<{ host: string; prefix: string }> = [];
+  const add = (value?: PublicationHosts | null) => {
+    if (!value) return;
+    for (const host of [value.website_host, ...value.redirect_hosts ?? []]) if (host) exclusive.add(host);
+    if (value.media_host) media.push({ host: value.media_host, prefix: value.media_path_prefix ?? '' });
+  };
+  add(config.desired); add(config.active); add(config.published?.hosts);
+  for (const alias of config.media_aliases ?? []) add(alias);
+  for (const previous of config.previous_hosts ?? []) if (previous.host) exclusive.add(previous.host);
+  return { exclusive, media };
+}
+
+function overlappingPaths(a: string, b: string): boolean {
+  const dir = (path: string) => path.replace(/\/+$/, '') + '/';
+  return !a || !b || dir(a).startsWith(dir(b)) || dir(b).startsWith(dir(a));
+}
+
+type HostField = 'website_host' | 'media_host' | 'redirect_hosts';
+
+/**
+ * Hosts a save adds: those the site's current settings do not already hold. Hosts the site already holds may move
+ * between its fields; a media host it holds under another path prefix counts as added.
+ */
+function hostsAddedBy(previous: DomainConfiguration, desired: PublicationHosts): Array<[HostField, string]> {
+  const own = siteDomainHosts(previous);
+  const prefix = desired.media_path_prefix;
+  const held = (field: HostField, host: string) => own.exclusive.has(host) ||
+    own.media.some(entry => entry.host === host && (field !== 'media_host' || entry.prefix === prefix));
+  return ([['website_host', desired.website_host], ['media_host', desired.media_host], ...(desired.redirect_hosts ?? []).map(host => ['redirect_hosts', host])] as Array<[HostField, string | null]>)
+    .filter((entry): entry is [HostField, string] => Boolean(entry[1]) && !held(entry[0], entry[1]!));
+}
+
+function hostInUse(host: string, field: HostField) {
+  return new ConnectionError(`${host} is already used by another site in this Organization. Remove it from that site's domain settings first, or choose another hostname.`, 409, 'domain_host_in_use', { host, field });
+}
+
+/** Whether settings that hold `theirs` conflict with adding `host` as `field` (media hosts may share separate prefixes). */
+function conflictsWithHeld(theirs: ReturnType<typeof siteDomainHosts>, field: HostField, host: string, prefix: string): boolean {
+  return theirs.exclusive.has(host) || theirs.media.some(entry => entry.host === host && (field !== 'media_host' || overlappingPaths(prefix, entry.prefix)));
+}
+
+const holdsHost = (held: ReturnType<typeof siteDomainHosts>, host: string) => held.exclusive.has(host) || held.media.some(entry => entry.host === host);
+
+/**
+ * One document per hostname and Organization records which sites claim it. Claims are written with
+ * compare-and-replace, so two saves that add the same host at the same time cannot both succeed.
+ *
+ * A claim is authoritative while its save is in flight (unconfirmed and younger than HOST_CLAIM_PENDING_MS). After
+ * that it counts only while the claiming site's settings still hold the host, so a site that stops using a host, or
+ * is deleted, releases it without a separate cleanup step. Hosts saved before claims existed have no claim document;
+ * the scan of the other sites' settings still refuses them.
+ */
+export interface DomainHostClaim {
+  host: string;
+  holders: Array<{
+    site_id: string;
+    claim_id: string;
+    /** The host is used as a website or redirect host, not only as a media host. */
+    exclusive: boolean;
+    /** The media path prefix when the host is used as a media host. */
+    media_path_prefix: string | null;
+    claimed_at: number;
+    /** Set once the site's settings holding the host were saved. */
+    confirmed?: boolean;
+  }>;
+}
+
+export const HOST_CLAIM_PENDING_MS = 5 * 60_000;
+const HOST_CLAIM_ATTEMPTS = 8;
+
+export function domainHostClaimPath(orgId: string, host: string): string {
+  identity(orgId); identity(host);
+  return `${paths.org(orgId)}/domain_host_claims/${host}`;
+}
+
+type ClaimHolder = DomainHostClaim['holders'][number];
+
+/** Claim every added host for this site, or claim none and throw domain_host_in_use. Returns the claims written. */
+async function claimDomainHosts(orgId: string, siteId: string, added: Array<[HostField, string]>, prefix: string): Promise<Array<{ host: string; claim_id: string }>> {
+  const byHost = new Map<string, HostField[]>();
+  for (const [field, host] of added) byHost.set(host, [...byHost.get(host) ?? [], field]);
+  const claimed: Array<{ host: string; claim_id: string }> = [];
+  try {
+    for (const [host, fields] of byHost) claimed.push({ host, claim_id: await claimDomainHost(orgId, siteId, host, fields, prefix) });
+  } catch (error) {
+    await releaseDomainHostClaims(orgId, siteId, claimed);
+    throw error;
+  }
+  return claimed;
+}
+
+async function claimDomainHost(orgId: string, siteId: string, host: string, fields: HostField[], prefix: string): Promise<string> {
+  const store = getStore();
+  const path = domainHostClaimPath(orgId, host);
+  const claim_id = randomUUID();
+  for (let attempt = 0; attempt < HOST_CLAIM_ATTEMPTS; attempt++) {
+    const current = await store.getDoc<DomainHostClaim>(path);
+    const now = Date.now();
+    const holders: ClaimHolder[] = [];
+    for (const holder of current?.holders ?? []) {
+      if (holder.site_id === siteId) continue;
+      if (!holder.confirmed && now - holder.claimed_at < HOST_CLAIM_PENDING_MS) {
+        const field = fields.find(item => item !== 'media_host' || holder.exclusive || overlappingPaths(prefix, holder.media_path_prefix ?? ''));
+        if (field) throw hostInUse(host, field);
+        holders.push(holder);
+        continue;
+      }
+      const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, holder.site_id));
+      const theirs = other ? siteDomainHosts(other) : null;
+      if (!theirs || !holdsHost(theirs, host)) continue; // Released: the site no longer holds the host.
+      const field = fields.find(item => conflictsWithHeld(theirs, item, host, prefix));
+      if (field) throw hostInUse(host, field);
+      holders.push(holder);
+    }
+    holders.push({ site_id: siteId, claim_id, exclusive: fields.some(field => field !== 'media_host'),
+      media_path_prefix: fields.includes('media_host') ? prefix : null, claimed_at: now });
+    if (await store.compareAndReplaceDoc(path, current, { host, holders })) return claim_id;
+  }
+  throw new ConnectionError('Domain settings are being changed at the same time. Retry saving.', 409, 'domain_revision_conflict');
+}
+
+/** Rewrite this site's entry in a claim document; `change` returns null to remove it, undefined to leave the document. */
+async function updateOwnClaim(orgId: string, siteId: string, host: string, change: (holder: ClaimHolder) => ClaimHolder | null | undefined) {
+  const store = getStore();
+  const path = domainHostClaimPath(orgId, host);
+  for (let attempt = 0; attempt < HOST_CLAIM_ATTEMPTS; attempt++) {
+    const current = await store.getDoc<DomainHostClaim>(path);
+    const own = current?.holders?.find(holder => holder.site_id === siteId);
+    if (!current || !own) return;
+    const next = change(own);
+    if (next === undefined) return;
+    const holders = current.holders.flatMap(holder => holder !== own ? [holder] : next ? [next] : []);
+    if (await store.compareAndReplaceDoc(path, current, { host, holders })) return;
+  }
+}
+
+/** Remove exactly the claims this save wrote; a later claim of the same site is left alone. */
+async function releaseDomainHostClaims(orgId: string, siteId: string, claims: Array<{ host: string; claim_id: string }>) {
+  for (const { host, claim_id } of claims) {
+    try { await updateOwnClaim(orgId, siteId, host, holder => holder.claim_id === claim_id ? null : undefined); }
+    catch (error) { console.warn(`[domains] could not release the claim of ${host} for ${siteId}: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+}
+
+/** Mark the claims of a completed save, and release confirmed claims of hosts the site's settings no longer hold. */
+async function settleDomainHostClaims(orgId: string, siteId: string, claims: Array<{ host: string; claim_id: string }>, previous: DomainConfiguration, saved: DomainConfiguration) {
+  const held = siteDomainHosts(saved);
+  const before = siteDomainHosts(previous);
+  const dropped = [...new Set([...before.exclusive, ...before.media.map(entry => entry.host)])].filter(host => !holdsHost(held, host));
+  try {
+    for (const { host, claim_id } of claims) await updateOwnClaim(orgId, siteId, host, holder => holder.claim_id === claim_id ? { ...holder, confirmed: true } : undefined);
+    // An unconfirmed claim belongs to a save of this site still in flight; it is left to that save.
+    for (const host of dropped) await updateOwnClaim(orgId, siteId, host, holder => holder.confirmed ? null : undefined);
+  } catch (error) {
+    console.warn(`[domains] could not settle host claims for ${siteId}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Hosts saved before claims existed have no claim document: refuse a host another site's saved settings hold. A media
+ * host may be shared only as a media host under separate, non-empty path prefixes.
+ */
+async function assertHostsUnusedByOtherSites(orgId: string, siteId: string, added: Array<[HostField, string]>, prefix: string) {
+  if (!added.length) return;
+  const store = getStore();
+  for (const site of await store.listDocs(paths.sites(orgId))) {
+    if (site.id === siteId) continue;
+    const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, site.id));
+    if (!other) continue;
+    const theirs = siteDomainHosts(other);
+    const conflict = added.find(([field, host]) => conflictsWithHeld(theirs, field, host, prefix));
+    if (conflict) throw hostInUse(conflict[1], conflict[0]);
+  }
+}
+
+/**
+ * Save the future hosts of a site. A hostname this site adds must not be held by another site of the Organization;
+ * the host claims make that check atomic across concurrent saves.
+ */
 export async function saveSiteDomains(orgId: string, siteId: string, input: Record<string, unknown>) {
   const previous = await getSiteDomains(orgId, siteId);
   const desired = parsePublicationHosts(input);
   if (!['automatic', 'external'].includes(String(input.dns_mode))) throw new ConnectionError('Select automatic or external DNS management.', 400);
   if (previous.revision !== input.revision) throw new ConnectionError('Domain settings changed. Reload before saving.', 409, 'domain_revision_conflict');
+  const added = hostsAddedBy(previous, desired);
+  const claims = await claimDomainHosts(orgId, siteId, added, desired.media_path_prefix);
+  let saved: DomainConfiguration;
+  try {
+    await assertHostsUnusedByOtherSites(orgId, siteId, added, desired.media_path_prefix);
+    saved = await writeSiteDomains(orgId, siteId, input, previous, desired);
+  } catch (error) {
+    await releaseDomainHostClaims(orgId, siteId, claims);
+    throw error;
+  }
+  await settleDomainHostClaims(orgId, siteId, claims, previous, saved);
+  return saved;
+}
+
+/**
+ * A domain typed when creating a site is dropped, never failing the new site, when it is invalid or another site of
+ * the Organization uses it.
+ */
+export function isDomainDroppedAtCreation(error: unknown): error is ConnectionError {
+  return error instanceof ConnectionError && (error.status === 400 || error.code === 'domain_host_in_use');
+}
+
+async function writeSiteDomains(orgId: string, siteId: string, input: Record<string, unknown>, previous: DomainConfiguration, desired: PublicationHosts): Promise<DomainConfiguration> {
   const wwwRedirect = parseWwwRedirect(input.www_redirect, previous.www_redirect !== false);
   // The opt-out is not a traffic setting: it never touches the revision, preparation or an approval in progress.
   const wwwChange = wwwRedirect !== (previous.www_redirect !== false) ? { www_redirect: wwwRedirect } : null;

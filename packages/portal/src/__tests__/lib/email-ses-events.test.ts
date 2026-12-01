@@ -14,9 +14,9 @@ beforeAll(() => {
   key = readFileSync(join(dir, 'key.pem'), 'utf8'); pem = readFileSync(join(dir, 'cert.pem'), 'utf8');
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-function envelope() {
+function envelope(timestamp = new Date()) {
   const body: Record<string, string> = { Type: 'Notification', Message: '{"eventType":"Delivery"}', MessageId: 'event-1',
-    Timestamp: new Date().toISOString(), TopicArn: topic, SignatureVersion: '2',
+    Timestamp: timestamp.toISOString(), TopicArn: topic, SignatureVersion: '2',
     SigningCertURL: 'https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-test.pem' };
   const bytes = ['Message', 'MessageId', 'Timestamp', 'TopicArn', 'Type'].map(k => `${k}\n${body[k]}\n`).join('');
   body.Signature = sign('RSA-SHA256', Buffer.from(bytes), key).toString('base64');
@@ -36,6 +36,21 @@ describe('SNS event authentication', () => {
     const load = vi.fn();
     await expect(verifySesEnvelope({ ...envelope(), SigningCertURL: url }, [topic], load)).rejects.toMatchObject({ status: 403 });
     expect(load).not.toHaveBeenCalled();
+  });
+  it('accepts a retry of a notification published within the hour and refuses an older one before certificate access', async () => {
+    const { SNS_NOTIFICATION_MAX_AGE_MS } = await import('../../lib/email/ses-events');
+    await expect(verifySesEnvelope(envelope(new Date(Date.now() - SNS_NOTIFICATION_MAX_AGE_MS + 60_000)), [topic], async () => pem)).resolves.toMatchObject({ topic });
+    const load = vi.fn(async () => pem);
+    await expect(verifySesEnvelope(envelope(new Date(Date.now() - SNS_NOTIFICATION_MAX_AGE_MS - 60_000)), [topic], load)).rejects.toMatchObject({ status: 403 });
+    expect(load).not.toHaveBeenCalled();
+  });
+  it('does not limit the age of a subscription confirmation', async () => {
+    const body: Record<string, string> = { Type: 'SubscriptionConfirmation', Message: 'confirm', MessageId: 'sub-1', SubscribeURL: 'https://example.invalid/',
+      Timestamp: new Date(Date.now() - 2 * 3_600_000).toISOString(), Token: 'token', TopicArn: topic, SignatureVersion: '2',
+      SigningCertURL: 'https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-test.pem' };
+    const bytes = ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type'].map(k => `${k}\n${body[k]}\n`).join('');
+    body.Signature = sign('RSA-SHA256', Buffer.from(bytes), key).toString('base64');
+    await expect(verifySesEnvelope(body, [topic], async () => pem)).resolves.toMatchObject({ topic });
   });
   it('rejects an unconfigured topic and subscription type before certificate access', async () => {
     const load = vi.fn();

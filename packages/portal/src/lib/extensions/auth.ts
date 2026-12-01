@@ -146,7 +146,8 @@ function requireDeveloperOrgId(value: string | undefined): string {
 }
 
 export interface DelegatedExtensionClaims {
-  token_use?: 'portal_admin';
+  /** `delegated_user` for an admin launch, `portal_admin` for a native admin page. */
+  token_use: 'delegated_user' | 'portal_admin';
   page_id?: string;
   version?: string;
   /** App contract of the installation; absent without one. */
@@ -280,6 +281,8 @@ export function signDelegatedExtensionToken(
   return { token: `${header}.${payload}.${signature}`, claims: complete };
 }
 
+const DELEGATED_TOKEN_USES = new Set<unknown>(['delegated_user', 'portal_admin']);
+
 export function verifyDelegatedExtensionToken(
   token: string,
   expectedAudience: string,
@@ -302,7 +305,8 @@ export function verifyDelegatedExtensionToken(
     dsaEncoding: 'ieee-p1363',
   }, Buffer.from(encodedSignature, 'base64url'));
   const epoch = Math.floor(now.getTime() / 1000);
-  if (!valid || claims.iss !== extensionIssuer() || claims.aud !== expectedAudience || claims.exp <= epoch || claims.iat > epoch + 30) {
+  if (!valid || claims.iss !== extensionIssuer() || claims.aud !== expectedAudience || !DELEGATED_TOKEN_USES.has(claims.token_use) ||
+    claims.exp <= epoch || claims.iat > epoch + 30) {
     throw new ExtensionAuthError('Invalid or expired token', 401);
   }
   return claims;
@@ -498,6 +502,7 @@ export async function exchangeExtensionLaunchCode(args: {
   { used_at: now.toISOString() });
   if (!grant) reject();
   const signed = signDelegatedExtensionToken({
+    token_use: 'delegated_user',
     aud: grant!.audience,
     sub: grant!.user_id,
     org_id: grant!.owner_org_id,

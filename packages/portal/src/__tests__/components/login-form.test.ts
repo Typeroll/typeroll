@@ -65,10 +65,16 @@ it('sends an unconfirmed account to "Check your email"', async () => {
   expect(location.href).toBe('/verify-email?next=%2Fapp%2Fsites');
 });
 
-it('creates an account and continues to "Check your email" with the link sent', async () => {
-  await click('Sign up'); await input('login-name', ' Test Person '); await input('login-email', 'test@example.test'); await input('login-password', 'long-password-123'); await submit();
-  expect(sent()).toEqual({ url: '/api/auth/sign-up/email', body: { name: 'Test Person', email: 'test@example.test', password: 'long-password-123', callbackURL: '/verify-email' } });
-  expect(location.href).toBe('/verify-email?sent=1');
+it('creates an account and asks to check email without revealing whether the address was taken', async () => {
+  request.mockResolvedValueOnce(reply(200, { token: null, user: { emailVerified: false } }));
+  await mount({ next: '/app/sites', initialMode: 'signup' });
+  await input('login-name', ' Test Person '); await input('login-email', 'test@example.test'); await input('login-password', 'long-password-123'); await submit();
+  expect(sent()).toEqual({ url: '/api/auth/sign-up/email', body: { name: 'Test Person', email: 'test@example.test', password: 'long-password-123', callbackURL: '/verify-email?next=%2Fapp%2Fsites' } });
+  // No session was started: the page stays on sign-in with a notice.
+  expect(location.href).toBe('');
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Check your email. We sent a message to test@example.test');
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('If you already have an account, sign in or reset your password.');
+  expect(container.querySelector('h2')?.textContent).toBe('Sign in');
 });
 
 it('maps account errors to safe copy', async () => {

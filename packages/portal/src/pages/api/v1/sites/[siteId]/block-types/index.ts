@@ -21,6 +21,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { vstore } from '../../../../../../lib/version-store';
 import { CORE_BLOCK_TYPES, type BlockOrigin, type BlockType } from '@typeroll/shared';
 import { BLOCK_TYPE_WRITE_REQUIRED, blockTypeView, createSiteBlockType } from '../../../../../../lib/block-type-write';
+import { INSTALLATION_SCRIPT_REFUSAL, installationBlockTypeScriptRefused } from '../../../../../../lib/installation-script-guard';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -54,6 +55,11 @@ export const POST: APIRoute = async ({ request, params }) => {
   // `script` through an API key is accepted under the key holder's authority
   // (same trust level as scripts_head and as a person in the portal). The
   // write is audit-logged by apiResponse. See lib/block-script-gate.ts.
+  // An Extension installation credential cannot set it, like scripts_head
+  // (lib/installation-script-guard.ts).
+  if (ctx.extensionIdentity && installationBlockTypeScriptRefused(body.script, null)) {
+    return apiError(INSTALLATION_SCRIPT_REFUSAL, 403, ctx, { code: 'installation_code_refused', details: { paths: ['/script'] } });
+  }
   const origin: BlockOrigin = new URL(request.url).searchParams.get('origin') === 'ai' ? 'ai' : 'user';
   const outcome = await createSiteBlockType(ctx, body, { origin, allowScript: true });
   if (!outcome.ok) return apiResponse(ctx, outcome.body, outcome.status, body);

@@ -10,7 +10,7 @@ import type { APIRoute } from 'astro';
 import { json, requireCollectionAccess, requirePermission, requireSiteAccess } from '../../../../../lib/access';
 import { addPackageToCollection, collectionEntrySummary } from '../../../../../lib/collections/collections';
 import { collectionPreviewBase, collectionRefusal } from '../../../../../lib/collections/collection-routes';
-import { packageUpload } from '../../../../../lib/packages/package-requests';
+import { discardPackages, packageUpload, type ReceivedPackage } from '../../../../../lib/packages/package-requests';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -20,13 +20,16 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const write = requirePermission(guard.value, 'write');
   if (!write.ok) return write.response;
   const { session, site, owner_org_id } = guard.value;
+  let received: ReceivedPackage | null = null;
   try {
-    const upload = await packageUpload(request);
-    const { entries, warnings } = await addPackageToCollection(owner_org_id, upload.bytes, { label: session.email || session.userId });
+    received = await packageUpload(request, owner_org_id);
+    const { entries, warnings } = await addPackageToCollection(owner_org_id, received.source, { label: session.email || session.userId });
     const base = collectionPreviewBase('/api/sites', site.id);
     return json({ entries: entries.map(entry => collectionEntrySummary(entry, base)), warnings }, 201);
   } catch (error) {
     const refused = collectionRefusal(error);
     return json(refused.body, refused.status);
+  } finally {
+    await discardPackages(received);
   }
 };

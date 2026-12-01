@@ -18,7 +18,7 @@ beforeEach(async () => {
   process.env.MCP_OAUTH_SIGNING_KEY = 'test-key-longer-than-thirty-two-characters';
   process.env.PORTAL_PUBLIC_URL = 'https://portal.test';
   delete process.env.AUTH_TRUST_PROXY_HOPS;
-  session.mockResolvedValue({ userId: 'owner', orgId: 'acme', email: 'owner@example.test' });
+  session.mockImplementation(async () => ({ userId: 'owner', orgId: 'acme', email: 'owner@example.test', authSource: 'account', signedInAtMs: Date.now() }));
   await getStore().setDoc('organizations/acme', { name: 'Acme', roles_enforced: true });
   await getStore().setDoc('organizations/acme/members/owner', { role: 'owner' });
   await getStore().setDoc('organizations/acme/sites/one', { name: 'One' });
@@ -122,8 +122,27 @@ describe('signed-in MCP consent', () => {
     expect((await exchange({ ...refreshBody, client_id: 'wrong' })).status).toBe(400);
     const refreshed = await (await exchange(refreshBody)).json();
     expect(refreshed.refresh_token).not.toBe(tokens.refresh_token);
+    // A retry of the token just rotated returns the same successor.
+    const retried = await exchange(refreshBody);
+    expect(retried.status).toBe(200);
+    const successor = verifyToken(refreshed.refresh_token)!.jti;
+    expect(verifyToken((await retried.json()).refresh_token)!.jti).toBe(successor);
+    expect((await exchange({ ...refreshBody, refresh_token: refreshed.refresh_token })).status).toBe(200);
+    // An older token is a replay: the connection is revoked.
     expect((await exchange(refreshBody)).status).toBe(400);
     expect(await verifyApiToken(verified.apiKey)).toBeNull();
+  });
+  it('accepts the token just rotated only within a short window and returns the same successor', async () => {
+    const { advanceRefreshChain, startRefreshChain } = await import('../../lib/mcp-tokens');
+    const token = (jti: string) => ({ apiKey: 'key', audience: 'resource', kind: 'refresh' as const, clientId: 'client', jti, exp: Math.floor(Date.now() / 1000) + 3600 });
+    const now = Date.now();
+    await startRefreshChain('prefix', 'client', 'first');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'second', now)).toBe('second');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 60_000)).toBe('second');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 60_001)).toBeNull();
+    expect(await advanceRefreshChain(token('other'), 'prefix', 'unused', now)).toBeNull();
+    expect(await advanceRefreshChain(token('second'), 'prefix', 'third', now + 1000)).toBe('third');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 1000)).toBeNull();
   });
   it('removes site access when membership is removed without destroying the personal connection', async () => {
     const form = fields(); const response = await approve(form);

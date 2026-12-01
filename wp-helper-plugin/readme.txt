@@ -4,7 +4,7 @@ Tags: migration, export, rest-api, acf
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.4.1
+Stable tag: 0.4.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -62,6 +62,11 @@ The key is a 48-character random string generated via `wp_generate_password()`. 
 Not yet. Only public post types with front-end URLs are exposed; WordPress scaffolding and non-public plugin storage are always excluded.
 
 == Changelog ==
+
+= 0.4.2 =
+* `/info` no longer returns the administrator e-mail address.
+* `/seo` reads Yoast social profiles and the default sharing image from `wpseo_social`, including `other_social_urls`.
+* `/redirects` marks pattern rules (`regex`) and, for the Redirection plugin, the rule's `action_type` and `match_type`, so the migrator can skip rules a static redirect cannot represent.
 
 = 0.4.1 =
 * `/menus` lists the theme locations each menu fills and what each item links to (`object`, `object_id`, `type`) and its description, so the migrator can import menus with their places and page links.

@@ -10,7 +10,7 @@
 // derived data, which is the point — published output must not depend on an
 // app being up.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ExtensionInstallation, ExtensionRuntimeSnapshot, ExtensionVersion } from '@typeroll/shared';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -127,17 +127,21 @@ export async function derivationProvidersFor(
             publicationContentDigest(input.content) !== input.content_digest || !input.config ||
             stableDigest(input.config) !== input.config_digest)
           throw new DerivationError('Frozen public derivation input is missing or inconsistent', installation.id);
-        const url = adminDestination(base, { page_id: 'build', path, method: 'POST', body: input });
+        // Serialized once: the proof's body_sha256 covers exactly the bytes sent.
+        const bodyJson = JSON.stringify(input);
+        const request = { page_id: 'build', path, method: 'POST' as const, bodyJson };
+        const url = adminDestination(base, request);
         const token = signInstallationAssertion({
           installation,
           scopes: [],
           correlationId: randomUUID(),
           purpose: 'build_derivation',
           version,
+          bodySha256: createHash('sha256').update(bodyJson).digest('hex'),
         });
         const { status, data } = await requestApprovedAdmin(
           url,
-          { page_id: 'build', path, method: 'POST', body: input },
+          request,
           token,
           // The issuer, not a site origin: this is a server-to-server call
           // made once per publication, not a browser request.

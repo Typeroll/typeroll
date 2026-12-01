@@ -1,6 +1,6 @@
-// New client-bound access and refresh tokens are authenticated encrypted envelopes.
-// Legacy unbound JWTs remain readable until expiry. Embedded API keys are checked
-// for live revocation on every use; authorization codes are opaque single-use grants.
+// Access and refresh tokens are client-bound, authenticated encrypted envelopes.
+// Embedded API keys are checked for live revocation on every use; authorization
+// codes are opaque single-use grants.
 
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
@@ -10,6 +10,9 @@ const ACCESS_TTL_SECONDS = 60 * 60; // 1 hour
 // A connection lasts until it is revoked: refresh tokens have no practical
 // expiry. Each one is single-use; its chain head below detects a replay.
 const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 365 * 100;
+// A client that lost the response may present the token it just rotated again
+// within this window and receives the same successor.
+const REFRESH_RETRY_WINDOW_MS = 60 * 1000;
 const CODE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 type TokenKind = 'access' | 'refresh';
@@ -18,7 +21,7 @@ interface TokenPayload {
   /** The underlying typeroll_live_... key. Embedded so the MCP route can
    *  loopback into /api/v1/* without a separate store lookup. */
   api_key: string;
-  client_id?: string;
+  client_id: string;
   /** Audience (this portal's MCP endpoint URL). RFC 8707. */
   aud: string;
   /** Distinguishes access credentials from refresh credentials. */
@@ -41,12 +44,8 @@ function getSigningKey(): Buffer {
   return Buffer.from(raw, 'utf8');
 }
 
-function base64url(buf: Buffer | string): string {
-  return Buffer.from(buf).toString('base64url');
-}
-
 function b64urlJSON(obj: unknown): string {
-  return base64url(JSON.stringify(obj));
+  return Buffer.from(JSON.stringify(obj)).toString('base64url');
 }
 
 function ttlFor(kind: TokenKind): number {
@@ -58,48 +57,40 @@ export interface IssueArgs {
   apiKey: string;
   audience: string;
   kind: TokenKind;
-  clientId?: string;
+  /** The registered OAuth client the token is bound to. */
+  clientId: string;
   expiresAt?: number;
   /** Token id; refresh rotation records it as the chain head. */
   jti?: string;
 }
 
-/** Issue a credential bound to this portal's MCP endpoint audience. */
+/** Issue a credential bound to this portal's MCP endpoint audience and one client. */
 export function issueToken(args: IssueArgs): { token: string; expiresIn: number } {
   if (args.kind !== 'access' && args.kind !== 'refresh') throw new Error('Unsupported token kind');
+  if (typeof args.clientId !== 'string' || !args.clientId) throw new Error('A token needs a client id');
   const now = Math.floor(Date.now() / 1000);
   const exp = Math.min(now + ttlFor(args.kind), args.expiresAt ?? Infinity);
-  const header = { alg: 'HS256', typ: 'JWT' };
   const payload: TokenPayload = {
     api_key: args.apiKey,
-    ...(args.clientId ? { client_id: args.clientId } : {}),
+    client_id: args.clientId,
     aud: args.audience,
     kind: args.kind,
     iat: now,
     exp,
     jti: args.jti ?? newTokenId(),
   };
-  if (args.clientId) {
-    const nonce = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', grantEncryptionKey(), nonce);
-    cipher.setAAD(Buffer.from('typeroll-mcp-token-v1'));
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
-    return { token: 'trm1_' + Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64url'), expiresIn: exp - now };
-  }
-  const head = b64urlJSON(header);
-  const body = b64urlJSON(payload);
-  const sig = crypto
-    .createHmac('sha256', getSigningKey())
-    .update(`${head}.${body}`)
-    .digest('base64url');
-  return { token: `${head}.${body}.${sig}`, expiresIn: ttlFor(args.kind) };
+  const nonce = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', grantEncryptionKey(), nonce);
+  cipher.setAAD(Buffer.from('typeroll-mcp-token-v1'));
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  return { token: 'trm1_' + Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64url'), expiresIn: exp - now };
 }
 
 export interface VerifiedToken {
   apiKey: string;
   audience: string;
   kind: TokenKind;
-  clientId?: string;
+  clientId: string;
   /** Random token identifier. */
   jti: string;
   /** Expiry in seconds since the epoch. */
@@ -112,51 +103,17 @@ export interface VerifiedToken {
  * "401 invalid token" without leaking which check failed.
  */
 export function verifyToken(token: string, expectedAudience?: string): VerifiedToken | null {
-  if (token.startsWith('trm1_')) {
-    try {
-      const sealed = Buffer.from(token.slice(5), 'base64url');
-      const decipher = crypto.createDecipheriv('aes-256-gcm', grantEncryptionKey(), sealed.subarray(0, 12));
-      decipher.setAAD(Buffer.from('typeroll-mcp-token-v1'));
-      decipher.setAuthTag(sealed.subarray(12, 28));
-      const payload = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8')) as TokenPayload;
-      if (!payload.client_id || !payload.api_key || !payload.jti || !Number.isFinite(payload.exp) || payload.exp <= Date.now() / 1000 ||
-          (expectedAudience && payload.aud !== expectedAudience) || !['access', 'refresh'].includes(payload.kind)) return null;
-      return { apiKey: payload.api_key, audience: payload.aud, kind: payload.kind, clientId: payload.client_id, jti: payload.jti, exp: payload.exp };
-    } catch { return null; }
-  }
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [head, body, sig] = parts as [string, string, string];
-  const expected = crypto
-    .createHmac('sha256', getSigningKey())
-    .update(`${head}.${body}`)
-    .digest('base64url');
-  // Timing-safe compare. Both signatures are base64url so byte length matches.
-  if (
-    sig.length !== expected.length ||
-    !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))
-  ) {
-    return null;
-  }
-  let payload: TokenPayload;
+  if (!token.startsWith('trm1_')) return null;
   try {
-    payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as TokenPayload;
-  } catch {
-    return null;
-  }
-  const now = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp !== 'number' || payload.exp <= now) return null;
-  if (payload.kind !== 'access' && payload.kind !== 'refresh') return null;
-  if (typeof payload.api_key !== 'string' || !payload.api_key) return null;
-  if (expectedAudience && payload.aud !== expectedAudience) return null;
-  if (typeof payload.jti !== 'string' || !payload.jti) return null;
-  return {
-    apiKey: payload.api_key,
-    audience: payload.aud,
-    kind: payload.kind,
-    jti: payload.jti,
-    exp: payload.exp,
-  };
+    const sealed = Buffer.from(token.slice(5), 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', grantEncryptionKey(), sealed.subarray(0, 12));
+    decipher.setAAD(Buffer.from('typeroll-mcp-token-v1'));
+    decipher.setAuthTag(sealed.subarray(12, 28));
+    const payload = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8')) as TokenPayload;
+    if (!payload.client_id || !payload.api_key || !payload.jti || !Number.isFinite(payload.exp) || payload.exp <= Date.now() / 1000 ||
+        (expectedAudience && payload.aud !== expectedAudience) || !['access', 'refresh'].includes(payload.kind)) return null;
+    return { apiKey: payload.api_key, audience: payload.aud, kind: payload.kind, clientId: payload.client_id, jti: payload.jti, exp: payload.exp };
+  } catch { return null; }
 }
 
 /**
@@ -346,11 +303,22 @@ export async function startRefreshChain(prefix: string, clientId: string, jti: s
   await getStore().setDoc(refreshHeadPath(prefix, clientId), { jti });
 }
 
-/** Accept a refresh token once and make `nextJti` the chain head. False means a replay. */
-export async function advanceRefreshChain(token: VerifiedToken & { clientId: string }, prefix: string, nextJti: string): Promise<boolean> {
+interface RefreshHead { jti: string; previous?: string; rotated_at?: number }
+
+/**
+ * Accept a refresh token once and return the id of its successor, which
+ * becomes the chain head. The token just rotated is accepted again within
+ * REFRESH_RETRY_WINDOW_MS and returns the same successor. Null means a replay.
+ */
+export async function advanceRefreshChain(token: VerifiedToken, prefix: string, nextJti: string, now = Date.now()): Promise<string | null> {
   const store = getStore(), path = refreshHeadPath(prefix, token.clientId);
-  if (await store.compareAndUpdateDoc<{ jti: string }>(path, current => current.jti === token.jti, { jti: nextJti })) return true;
+  const rotated: RefreshHead = { jti: nextJti, previous: token.jti, rotated_at: now };
+  if (await store.compareAndUpdateDoc<RefreshHead>(path, current => current.jti === token.jti, { ...rotated })) return nextJti;
+  const head = await store.getDoc<RefreshHead>(path);
+  if (head) {
+    const retry = head.previous === token.jti && typeof head.rotated_at === 'number' && now - head.rotated_at >= 0 && now - head.rotated_at <= REFRESH_RETRY_WINDOW_MS;
+    return retry ? head.jti : null;
+  }
   // Tokens issued before chain heads existed are consumed once, then start a chain.
-  if (await store.getDoc(path)) return false;
-  return await consumeRefreshToken(token) && store.createDocIfMissing(path, { jti: nextJti });
+  return await consumeRefreshToken(token) && await store.createDocIfMissing(path, { ...rotated }) ? nextJti : null;
 }

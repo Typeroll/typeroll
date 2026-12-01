@@ -19,6 +19,7 @@ import {
   overlayWorkingCopy,
 } from './working-copy';
 import { applyFieldAuthority } from './field-authority';
+import { compileBoundedRegex, RegexScanBudget } from './regex-safety';
 import type { Block, ContentType, Page, Partial as PartialDoc } from '@typeroll/shared';
 
 export interface SearchHit {
@@ -34,7 +35,8 @@ export interface SearchHit {
 export interface FindOptions {
   /** Case-insensitive literal substring. Either this or `regex` must be set. */
   contains?: string;
-  /** JS regex source (without slashes), case-insensitive. */
+  /** JS regex source (without slashes), case-insensitive. Bounded by
+   *  lib/regex-safety. */
   regex?: string;
   /** Hard cap on returned matches. Defaults to 500. */
   limit?: number;
@@ -56,15 +58,12 @@ export async function findPagesMatching(
   if (!contains && !regex) {
     throw new Error('Provide either contains or regex.');
   }
-  let firstIndex: (html: string) => number;
+  let firstIndex: (html: string, where: string) => number;
   if (regex) {
-    let re: RegExp;
-    try {
-      re = new RegExp(regex, 'i');
-    } catch (e) {
-      throw new Error(`Invalid regex: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    firstIndex = (html) => {
+    const re = compileBoundedRegex(regex, 'i');
+    const budget = new RegexScanBudget();
+    firstIndex = (html, where) => {
+      budget.charge(html, where);
       const m = re.exec(html);
       return m ? m.index : -1;
     };
@@ -79,7 +78,7 @@ export async function findPagesMatching(
   for (const p of pages) {
     const type = types.find(entry => entry.id === (p.content_type ?? 'page'));
     for (const { field, text } of searchableText(p, type)) {
-      const idx = firstIndex(text);
+      const idx = firstIndex(text, `page ${p.id} ${field}`);
       if (idx < 0) continue;
       const start = Math.max(0, idx - 40);
       const end = Math.min(text.length, idx + 80);
@@ -215,8 +214,12 @@ interface ReplacedField {
   after: string;
 }
 
-function replaceUnknown(value: unknown, re: RegExp, replacement: string): ReplacedField {
+/** Called with each string before the pattern runs over it. */
+type ChargeText = (text: string) => void;
+
+function replaceUnknown(value: unknown, re: RegExp, replacement: string, charge: ChargeText): ReplacedField {
   if (typeof value === 'string') {
+    charge(value);
     re.lastIndex = 0;
     const matches = (value.match(re) ?? []).length;
     if (matches === 0) return { value, matches: 0, before: '', after: '' };
@@ -236,7 +239,7 @@ function replaceUnknown(value: unknown, re: RegExp, replacement: string): Replac
     let before = '';
     let after = '';
     const next = value.map((entry) => {
-      const result = replaceUnknown(entry, re, replacement);
+      const result = replaceUnknown(entry, re, replacement, charge);
       if (!before && result.matches > 0) ({ before, after } = result);
       matches += result.matches;
       return result.value;
@@ -249,7 +252,7 @@ function replaceUnknown(value: unknown, re: RegExp, replacement: string): Replac
     let after = '';
     const next: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      const result = replaceUnknown(entry, re, replacement);
+      const result = replaceUnknown(entry, re, replacement, charge);
       if (!before && result.matches > 0) ({ before, after } = result);
       matches += result.matches;
       next[key] = result.value;
@@ -261,13 +264,13 @@ function replaceUnknown(value: unknown, re: RegExp, replacement: string): Replac
 
 /** Replace editorial block data only. Stable ids, block types and structural
  * metadata must never be changed by a text sweep. */
-function replaceBlocks(blocks: Block[] | undefined, re: RegExp, replacement: string): ReplacedField {
+function replaceBlocks(blocks: Block[] | undefined, re: RegExp, replacement: string, charge: ChargeText): ReplacedField {
   if (!blocks?.length) return { value: blocks, matches: 0, before: '', after: '' };
   let matches = 0;
   let before = '';
   let after = '';
   const walk = (block: Block): Block => {
-    const data = replaceUnknown(block.data, re, replacement);
+    const data = replaceUnknown(block.data, re, replacement, charge);
     if (!before && data.matches > 0) ({ before, after } = data);
     matches += data.matches;
     const children = block.children?.map(walk);
@@ -296,12 +299,10 @@ export async function bulkReplaceText(
   const updatedBy = opts.updatedBy ?? 'bulk-replace';
   if (!pattern) throw new Error('pattern required');
 
-  let re: RegExp;
-  try {
-    re = regex ? new RegExp(pattern, 'gi') : new RegExp(escapeRegexLiteral(pattern), 'g');
-  } catch (e) {
-    throw new Error(`Invalid regex: ${e instanceof Error ? e.message : String(e)}`);
-  }
+  // Literal patterns run in linear time; caller-supplied regexes are
+  // structurally checked and budgeted.
+  const re = regex ? compileBoundedRegex(pattern, 'gi') : new RegExp(escapeRegexLiteral(pattern), 'g');
+  const budget = regex ? new RegexScanBudget() : undefined;
 
   const wcs = await listWorkingCopies({ orgId, siteId, versionId });
   const candidates: ReplacementCandidate[] = [];
@@ -360,15 +361,20 @@ export async function bulkReplaceText(
   let resourcesWithMatches = 0;
   const resourceCounts = { pages: 0, partials: 0 };
   const conflicts: ReplaceResult['conflicts'] = [];
+  // Every match is computed before the first write, so a pattern that runs
+  // out of its regex budget leaves no partial replacement behind.
+  const writes: Array<{ target: ReplaceDiff['target']; changes: Record<string, unknown> }> = [];
 
   for (const candidate of candidates) {
     const changes: Record<string, unknown> = {};
     let matchCount = 0;
     let firstDiff: { field: string; before: string; after: string } | undefined;
     for (const [field, value] of Object.entries(candidate.fields)) {
+      const where = `${candidate.target.kind} ${candidate.target.id} ${field}`;
+      const charge: ChargeText = budget ? (text) => budget.charge(text, where) : () => {};
       const result = field === 'blocks'
-        ? replaceBlocks(value as Block[] | undefined, re, replacement)
-        : replaceUnknown(value, re, replacement);
+        ? replaceBlocks(value as Block[] | undefined, re, replacement, charge)
+        : replaceUnknown(value, re, replacement, charge);
       if (result.matches === 0) continue;
       changes[field] = result.value;
       matchCount += result.matches;
@@ -413,23 +419,15 @@ export async function bulkReplaceText(
         matches_on_page: matchCount,
       });
     }
-    if (!dryRun) {
-      await mergeWorkingCopy(
-        { orgId, siteId, versionId },
-        candidate.target,
-        changes,
-        updatedBy,
-      );
-      updated++;
-      if (save) {
-        const commit = await commitWorkingCopy(
-          { orgId, siteId, versionId },
-          candidate.target,
-          updatedBy,
-          'api',
-        );
-        if (commit.committed) saved++;
-      }
+    if (!dryRun) writes.push({ target: candidate.target, changes });
+  }
+
+  for (const { target, changes } of writes) {
+    await mergeWorkingCopy({ orgId, siteId, versionId }, target, changes, updatedBy);
+    updated++;
+    if (save) {
+      const commit = await commitWorkingCopy({ orgId, siteId, versionId }, target, updatedBy, 'api');
+      if (commit.committed) saved++;
     }
   }
 

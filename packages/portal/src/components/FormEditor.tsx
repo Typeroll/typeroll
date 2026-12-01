@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { Plus, Trash2, Mail, ChevronUp, ChevronDown } from 'lucide-react';
+import { hasSubmittedRecipient } from '../lib/email/submitted-recipient';
 
 interface EmailActionConfig {
   to: string;
@@ -427,11 +428,18 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                 <textarea rows={5} value={String(a.config.body ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { body: e.target.value })} />
               </label>
               <div className="row" style={{ gap: '1rem', flexWrap: 'wrap' }}>
-                <label className="row text-sm" style={{ gap: '0.4rem' }}>
-                  <input type="checkbox" checked={Boolean(a.config.include_all)} disabled={!canWrite}
-                    onChange={(e) => updateAction(i, { include_all: e.target.checked })} />
-                  Append all submitted values
-                </label>
+                {hasSubmittedRecipient(a.config) ? (
+                  <label className="row text-sm muted" style={{ gap: '0.4rem' }}>
+                    <input type="checkbox" checked={false} disabled aria-describedby={`email-${i}-submitted-recipient`} />
+                    Append all submitted values
+                  </label>
+                ) : (
+                  <label className="row text-sm" style={{ gap: '0.4rem' }}>
+                    <input type="checkbox" checked={Boolean(a.config.include_all)} disabled={!canWrite}
+                      onChange={(e) => updateAction(i, { include_all: e.target.checked })} />
+                    Append all submitted values
+                  </label>
+                )}
                 <label className="row text-sm" style={{ gap: '0.4rem' }}>
                   Format
                   <select value={String(a.config.format ?? 'html')} disabled={!canWrite}
@@ -441,6 +449,11 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                   </select>
                 </label>
               </div>
+              {hasSubmittedRecipient(a.config) && (
+                <p id={`email-${i}-submitted-recipient`} className="text-sm muted">
+                  This email goes to an address from the submission, so it contains only its own subject and body. Use {'{{field}}'} in the body for values the recipient should see.
+                </p>
+              )}
               <details>
                 <summary className="text-sm muted">Advanced (cc, bcc, reply-to)</summary>
                 <div className="stack" style={{ marginTop: '0.5rem' }}>

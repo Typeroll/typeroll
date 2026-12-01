@@ -5,7 +5,7 @@
     "rootDir": "src",
     "module": "ES2022",
     "moduleResolution": "node",
-    "declaration": false,
+    "declaration": true,
     "noEmit": false,
     "lib": ["ES2022"]
   },

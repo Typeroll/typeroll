@@ -3,8 +3,8 @@
 // same organization. lib/site-create.ts creates the site and imports it.
 //
 // A package belongs to no organization: anyone may start a site from one
-// they bought. Another site is copied as a whole-site package built in
-// memory (package-export.ts, media embedded), so its media are copied into
+// they bought. Another site is copied as a whole-site package
+// (package-export.ts, media embedded and read one file at a time), so its media are copied into
 // the new site's own library through the normal private media path, styles
 // are created (never mapped to "nearest" ones) and every reference is
 // rewritten to the new site. Reading each file and writing it again is
@@ -34,15 +34,19 @@ import { collectionEntryPackage, readCollectionEntry, type CollectionDeps } from
 import { buildSitePackage } from './package-export';
 import { trustedPackageKeys } from './package-import';
 import { isRecord } from './package-common';
-import { fetchPackageSource, MAX_INLINE_PACKAGE_BYTES } from './package-requests';
+import { decodeBase64, fetchPackageSource, inlinePackageTooLarge, MAX_INLINE_PACKAGE_BYTES, type PackageStaging } from './package-requests';
 import type { PackageMediaIO } from './package-media';
-import { PackageError, readSitePackageZip, type PackageFiles } from './package-zip';
+import { memoryFiles, PackageError, readSitePackageZip, type PackageFiles, type PackageInput } from './package-zip';
 
 // ── Request ───────────────────────────────────────────────────────────────
 
 /** Where a new site starts, as a request names it. */
 export type NewSiteFrom =
-  | { kind: 'package'; bytes: Uint8Array }
+  /**
+   * A package file: bytes in memory, or a file staged in private storage.
+   * `discard` removes a staged file; the caller runs it when the request is done.
+   */
+  | { kind: 'package'; bytes: PackageInput; discard?: () => Promise<void> }
   | { kind: 'collection_entry'; entry_id: string }
   | { kind: 'site'; site_id: string; version?: string };
 
@@ -86,7 +90,7 @@ const ENTRY_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
  * { package: { data_base64 | source_url } } (the last only where `package` is
  * allowed; the portal sends a file instead).
  */
-export async function parseNewSiteFrom(input: unknown, options: { allowPackage: boolean; fetchImpl?: typeof fetch }): Promise<NewSiteFrom> {
+export async function parseNewSiteFrom(input: unknown, options: { allowPackage: boolean; fetchImpl?: typeof fetch; staging?: PackageStaging }): Promise<NewSiteFrom> {
   const shapes = options.allowPackage ? '{ site_id, version? }, { collection_entry } or { package: { data_base64 | source_url } }' : '{ site_id, version? } or { collection_entry }';
   if (!isRecord(input)) throw invalid(`from must be ${shapes}`);
   const keys = Object.keys(input);
@@ -108,7 +112,11 @@ export async function parseNewSiteFrom(input: unknown, options: { allowPackage: 
     if (!isRecord(pkg) || (pkg.data_base64 === undefined) === (pkg.source_url === undefined) || Object.keys(pkg).some(key => key !== 'data_base64' && key !== 'source_url')) {
       throw invalid('from.package must be { data_base64 } or { source_url }');
     }
-    if (pkg.source_url !== undefined) return { kind: 'package', bytes: await fetchPackageSource(pkg.source_url, options.fetchImpl) };
+    if (pkg.source_url !== undefined) {
+      if (!options.staging) throw invalid('from.package.source_url is not accepted here; send data_base64');
+      const fetched = await fetchPackageSource(pkg.source_url, options.staging, options.fetchImpl);
+      return { kind: 'package', bytes: fetched.source, discard: fetched.discard };
+    }
     return { kind: 'package', bytes: decodeBase64Package(pkg.data_base64) };
   }
   throw invalid(`from must be ${shapes}`);
@@ -117,9 +125,9 @@ export async function parseNewSiteFrom(input: unknown, options: { allowPackage: 
 function decodeBase64Package(value: unknown): Uint8Array {
   if (typeof value !== 'string' || !value) throw invalid('from.package.data_base64 must be the package file, base64-encoded');
   const raw = (value.startsWith('data:') ? value.slice(value.indexOf(',') + 1) : value).replace(/\s+/g, '');
-  if (raw.length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 4) throw new PackageError(`A package sent as data_base64 may be at most ${MAX_INLINE_PACKAGE_BYTES / 1024 / 1024} MB; send a larger one as source_url`, 413, 'package_too_large');
+  if (raw.length > Math.ceil(MAX_INLINE_PACKAGE_BYTES / 3) * 4 + 4) throw inlinePackageTooLarge();
   if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(raw)) throw invalid('from.package.data_base64 is not valid base64');
-  return new Uint8Array(Buffer.from(raw, 'base64'));
+  return decodeBase64(raw);
 }
 
 // ── Settings of a site copy ───────────────────────────────────────────────
@@ -399,7 +407,7 @@ export async function loadNewSiteSource(orgId: string, from: NewSiteFrom & { ver
     const entry = await readCollectionEntry(orgId, from.entry_id);
     if (!entry) throw new PackageError(`Collection entry not found: ${from.entry_id}`, 404, 'site_source_not_found');
     if (entry.kind !== 'package' || entry.package.kind !== 'site') throw new PackageError(`The collection entry "${entry.name}" is a ${entry.kind.replace(/_/g, ' ')}, not a whole site: create the site, then insert it from the collection.`, 400, 'package_not_a_site');
-    const read = deps.manifestOnly ? { manifest: clone(entry.package), files: new Map<string, Uint8Array>() } : await collectionEntryPackage(orgId, entry, deps.collection);
+    const read = deps.manifestOnly ? { manifest: clone(entry.package), files: memoryFiles() } : await collectionEntryPackage(orgId, entry, deps.collection);
     return packageSource('collection_entry', read, { name: entry.name, collection_entry: entry.id }, deps);
   }
   return siteSource(orgId, from.site_id, from.version_id ?? 'main', options, deps);

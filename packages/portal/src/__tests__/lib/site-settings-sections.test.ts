@@ -70,6 +70,17 @@ describe('independent Site settings sections', () => {
     expect((await post({ settings_section: 'general', site_name: 'Renamed' })).status).toBe(200);
     expect(await read()).toMatchObject({ design_scales: after!.design_scales, colors: after!.colors, fonts: after!.fonts });
   });
+  it('accepts only CSS colours for the palette', async () => {
+    const before = await read();
+    for (const bad of ['red;}body{display:none', 'url(https://example.com/a.png)']) {
+      const res = await post({ settings_section: 'design', 'colors.primary': bad });
+      expect(res.status, bad).toBe(400);
+      expect(await res.text()).toMatch(/^colors\.primary must be a CSS colour/);
+    }
+    expect(await read()).toEqual(before);
+    expect((await post({ settings_section: 'design', 'colors.primary': '#0a6655' })).status).toBe(200);
+    expect((await read())!.colors.primary).toBe('#0a6655');
+  });
   it('rejects an invalid scope before writing anything', async () => {
     const before = await read();
     expect((await post({ settings_section: 'invalid', site_name: 'Lost' })).status).toBe(400);

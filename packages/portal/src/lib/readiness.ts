@@ -3,6 +3,7 @@ import { requireCurrentDataSchema } from './data-schema';
 import { serviceRole, type ServiceRole } from './release';
 import { isIdentityConfigured } from './identity/portal-auth';
 import { schedulingMode, type SchedulingMode } from './scheduling/transport';
+import { isProductionRuntime } from './local-e2e';
 
 export type ReadinessState = 'pass' | 'fail' | 'disabled';
 
@@ -88,7 +89,7 @@ function queueCheck(env: NodeJS.ProcessEnv, role: ServiceRole): ReadinessCheck {
   try { mode = schedulingMode(env); }
   catch { return { name: 'deploy_queue', state: 'fail', required: true, detail: `unsupported TYPEROLL_SCHEDULER ${env.TYPEROLL_SCHEDULER?.trim()}` }; }
   // Timers in one process lose accepted work on restart; production needs the durable transport.
-  if (env.NODE_ENV === 'production' && mode !== 'durable_object') {
+  if (isProductionRuntime(env) && mode !== 'durable_object') {
     return { name: 'deploy_queue', state: 'fail', required: true, detail: `${mode} scheduling is for development only; set TYPEROLL_SCHEDULER=durable_object` };
   }
   return { name: 'deploy_queue', state: 'pass', required: true, detail: mode };
@@ -96,7 +97,8 @@ function queueCheck(env: NodeJS.ProcessEnv, role: ServiceRole): ReadinessCheck {
 
 function configChecks(env: NodeJS.ProcessEnv, backend: StoreBackend): { role: ServiceRole; checks: ReadinessCheck[] } {
   const role = serviceRole(env);
-  const production = env.NODE_ENV === 'production';
+  // A deployed Worker has no NODE_ENV; its runtime marker counts as production.
+  const production = isProductionRuntime(env);
   const checks: ReadinessCheck[] = [datastoreRuntimeCheck(env, backend, production)];
 
   if (role === 'portal') {

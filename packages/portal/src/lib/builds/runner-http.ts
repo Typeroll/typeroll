@@ -119,12 +119,15 @@ export async function runnerRequest(request: Request, org: string, action: strin
         const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
         const flattened = manifests.flatMap(manifest => manifest.entries.map((entry: unknown) => ({ manifest, entry })));
         if (flattened.length !== task.media_total) throw new ConnectionError('Media preparation scope changed.', 409);
-        const selected = flattened.slice(cursor, cursor + 100);
-        const scoped = { ...selected[0].manifest, entries: selected.map(value => value.entry) };
+        // A slice can span the retained manifests and the current one. The engine prepares each
+        // entry with its own manifest, so each is granted with it too.
+        const groups = new Map<unknown, unknown[]>();
+        for (const { manifest, entry } of flattened.slice(cursor, cursor + 100)) groups.set(manifest, [...(groups.get(manifest) ?? []), entry]);
+        const [scoped, ...others] = [...groups].map(([manifest, entries]) => ({ ...(manifest as object), entries }));
         // Completion is coordinator-owned. Old engines get the same read-only
         // materialization grants without needing a new capability handshake.
         const materializeOnly = metadata.kind === 'publication' && metadata.media_batched === true && task.media_cursor === task.media_total;
-        return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id, [], materializeOnly));
+        return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id, others, materializeOnly));
       });
     }
     if (action === 'direct-upload') {

@@ -8,7 +8,7 @@ import { createApiKey, revokeApiKey } from '../../lib/api-keys';
 import { POST as complete } from '../../pages/api/mcp/oauth/complete';
 import { POST as exchange } from '../../pages/api/mcp/oauth/token';
 
-vi.mock('../../lib/auth', () => ({ getSession: async () => ({ userId: 'test-user', orgId: 'test-org', email: 'test@example.test' }) }));
+vi.mock('../../lib/auth', () => ({ getSession: async () => ({ userId: 'test-user', orgId: 'test-org', email: 'test@example.test', authSource: 'account', signedInAtMs: Date.now() }) }));
 
 const audience = 'https://portal.test/api/mcp';
 const redirectUri = 'https://client.test/callback';
@@ -76,10 +76,11 @@ it('rejects the code at its expiration boundary', async () => {
 });
 
 it('rejects exchange if the API key was revoked after consent', async () => {
-  const { token } = await issue();
+  const clientId = signClientId([redirectUri]);
+  const { token } = await issueAuthorizationCode({ apiKey, audience, pkce, redirectUri, clientId });
   await revokeApiKey('test-org', null, apiKey.split('_')[2]!);
   const response = await exchange({ request: new Request('https://portal.test/api/mcp/oauth/token', {
-    method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: token, code_verifier: codeVerifier, redirect_uri: redirectUri }),
+    method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: token, code_verifier: codeVerifier, redirect_uri: redirectUri, client_id: clientId }),
   }) } as never) as Response;
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ error: 'invalid_grant' });

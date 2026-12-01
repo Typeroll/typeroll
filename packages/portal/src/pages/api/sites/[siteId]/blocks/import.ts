@@ -13,7 +13,8 @@
 
 import type { APIRoute } from 'astro';
 import { json, requireSiteAccess, requirePermission } from '../../../../../lib/access';
-import { unpackBlockPackage, BlockPackageError } from '../../../../../lib/block-packages';
+import { blockPackageBodyTooLarge, MAX_BLOCK_PACKAGE_BODY_BYTES, unpackBlockPackage, BlockPackageError } from '../../../../../lib/block-packages';
+import { readBoundedRequest } from '../../../../../lib/packages/package-requests';
 import { importBlockTypePackage, parseConflictMode } from '../../../../../lib/block-type-write';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
@@ -26,28 +27,35 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   let buf: Buffer;
   let conflictInput: unknown = new URL(request.url).searchParams.get('on_conflict') ?? undefined;
   const ct = request.headers.get('content-type') ?? '';
+  // Every body is refused once it passes what a package may need, before it is buffered.
+  const bounded = <T>(read: (body: Response) => Promise<T>) => readBoundedRequest(request, MAX_BLOCK_PACKAGE_BODY_BYTES, blockPackageBodyTooLarge, read);
 
-  if (ct.startsWith('multipart/form-data')) {
-    const form = await request.formData();
-    const file = form.get('package');
-    if (!(file instanceof File)) {
-      return json({ error: 'Multipart field "package" must contain the .tcblocks file.' }, 400);
+  try {
+    if (ct.startsWith('multipart/form-data')) {
+      const form = await bounded(body => body.formData());
+      const file = form.get('package');
+      if (!(file instanceof File)) {
+        return json({ error: 'Multipart field "package" must contain the .tcblocks file.' }, 400);
+      }
+      buf = Buffer.from(await file.arrayBuffer());
+      conflictInput = form.get('on_conflict') ?? conflictInput;
+    } else if (ct.startsWith('application/json')) {
+      // MCP and the public API push base64 because spawning a multipart request
+      // from those clients is cumbersome.
+      const body = await bounded(response => response.json()).catch(error => { if (error instanceof BlockPackageError) throw error; return null; }) as { zip_base64?: string; on_conflict?: unknown } | null;
+      if (!body?.zip_base64) {
+        return json({ error: 'JSON body must include zip_base64.' }, 400);
+      }
+      buf = Buffer.from(body.zip_base64, 'base64');
+      conflictInput = body.on_conflict ?? conflictInput;
+    } else if (ct.startsWith('application/zip') || ct.startsWith('application/octet-stream')) {
+      buf = Buffer.from(await bounded(body => body.arrayBuffer()));
+    } else {
+      return json({ error: `Unsupported content-type "${ct}".` }, 415);
     }
-    buf = Buffer.from(await file.arrayBuffer());
-    conflictInput = form.get('on_conflict') ?? conflictInput;
-  } else if (ct.startsWith('application/json')) {
-    // MCP and the public API push base64 because spawning a multipart request
-    // from those clients is cumbersome.
-    const body = await request.json().catch(() => null) as { zip_base64?: string; on_conflict?: unknown } | null;
-    if (!body?.zip_base64) {
-      return json({ error: 'JSON body must include zip_base64.' }, 400);
-    }
-    buf = Buffer.from(body.zip_base64, 'base64');
-    conflictInput = body.on_conflict ?? conflictInput;
-  } else if (ct.startsWith('application/zip') || ct.startsWith('application/octet-stream')) {
-    buf = Buffer.from(await request.arrayBuffer());
-  } else {
-    return json({ error: `Unsupported content-type "${ct}".` }, 415);
+  } catch (e) {
+    if (e instanceof BlockPackageError) return json({ error: e.message, code: e.code }, 413);
+    throw e;
   }
   const onConflict = parseConflictMode(conflictInput);
   if (!onConflict) return json({ error: 'on_conflict must be skip, rename or replace.' }, 400);

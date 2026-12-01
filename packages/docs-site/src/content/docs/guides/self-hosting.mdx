@@ -404,6 +404,11 @@ The profile sets these variables on both Workers from `self-host.cloudflare.json
 `SITES_BASE_DOMAIN`; on Forms `SERVICE_ROLE=forms`. The portal's `MIGRATION`
 R2 binding points at the backups bucket.
 
+`PORTAL_PUBLIC_URL` is the only origin the portal accepts browser writes and
+sign-in requests from, compared by scheme, host and port, so open the portal at
+exactly that address. Session cookies are `Secure` when it uses HTTPS. A
+deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
+
 | Secret                                                                                                                      | Worker        | Required |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- |
 | `AUTH_SECRET` (at least 32 characters)                                                                                      | portal, Forms | yes      |

@@ -1,13 +1,14 @@
 // POST /api/v1/sites/{siteId}/packages/inspect   — what importing a package would do
 //      JSON: { data_base64 | source_url, options? } → { package, signature, plan, warnings, errors, needs }
 //
-// data_base64 holds at most 32 MB; source_url (https, public address) up to
-// the package limit of 200 MB. Writes nothing, so read permission is enough.
+// data_base64 holds at most 16 MB; source_url (https, public address) up to
+// the package limit of 200 MB, written to private storage while it is read.
+// Writes nothing to the site, so read permission is enough.
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { inspectSitePackage, parseImportOptions } from '../../../../../../lib/packages/package-import';
-import { packageFromJson } from '../../../../../../lib/packages/package-requests';
+import { discardPackages, packageFromJson, type ReceivedPackage } from '../../../../../../lib/packages/package-requests';
 import { packageApiFailure } from '../../../../../../lib/packages/package-api';
 
 export const POST: APIRoute = async ({ request, params }) => {
@@ -15,8 +16,10 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (ctx.extensionIdentity) return apiError('Extension credentials cannot import packages', 403, ctx);
+  let received: ReceivedPackage | null = null;
   try {
-    const { bytes, options } = await packageFromJson(request);
-    return apiResponse(ctx, await inspectSitePackage(ctx.orgId, ctx.siteId, ctx.versionId, bytes, parseImportOptions(options)));
-  } catch (error) { return packageApiFailure(error, ctx); }
+    const { options, ...upload } = await packageFromJson(request, ctx.orgId);
+    received = upload;
+    return apiResponse(ctx, await inspectSitePackage(ctx.orgId, ctx.siteId, ctx.versionId, upload.source, parseImportOptions(options)));
+  } catch (error) { return packageApiFailure(error, ctx); } finally { await discardPackages(received); }
 };

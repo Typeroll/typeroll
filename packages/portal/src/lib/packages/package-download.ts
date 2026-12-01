@@ -2,9 +2,12 @@
 //
 // An agent cannot receive a large zip in a JSON answer, so the v1 export
 // stores the package for one hour and answers with a signed download URL.
-// The bytes go where the Fonts library keeps its files (font-storage.ts): the
-// organization's private R2 storage, the platform's private bucket, or, on a
-// portal without either, the datastore in chunks beneath the download record.
+// The portal's own export stores it the same way and answers with the stored
+// file, removing it once it is read. The zip is written as it is generated,
+// in chunks (package-storage.ts), where the Fonts library keeps its files
+// (font-storage.ts): the organization's private R2 storage, the platform's
+// private bucket, or, on a portal without either, the datastore beneath the
+// download record. It is read back as a stream; no step holds it whole.
 //
 // The URL carries an HMAC token (the preview-signing pattern, with its own
 // purpose prefix so a preview token can never open a download and the other
@@ -13,25 +16,33 @@
 // nothing runs in the background.
 
 import crypto, { randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '../net/s3';
+import { DeleteObjectCommand, GetObjectCommand } from '../net/s3';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { storageClient } from '../publishing/media-storage';
 import { fontStorageDestination, type FontStorage } from '../fonts/font-storage';
-import { PackageError } from './package-zip';
+import { PackageError, type ByteSink } from './package-zip';
+import { chunkedFileStream, deleteChunkedFile, writeChunkedFile, type ChunkedFile } from './package-storage';
 
 export const PACKAGE_DOWNLOAD_TTL_SECONDS = 60 * 60;
 const PURPOSE = 'typeroll-package-download.v1';
-const CHUNK_BYTES = 768 * 1024;
+/** Datastore chunk size of downloads stored before package-storage.ts. */
+const LEGACY_CHUNK_BYTES = 768 * 1024;
 const TIMEOUT_MS = 60_000;
 
 interface DownloadRecord {
   filename: string;
   bytes: number;
   sha256: string;
+  /** The object (before chunks), or the prefix of its chunk objects. */
   key: string;
   storage: FontStorage;
+  /** Chunks of `chunk_bytes` (package-storage.ts); absent on downloads stored as one object. */
+  chunks?: number;
+  chunk_bytes?: number;
+  /** false while the export is being written. */
+  complete?: boolean;
   created_at: string;
   expires_at: string;
 }
@@ -69,39 +80,26 @@ export function verifyPackageDownload(token: string | undefined | null): { org_i
   } catch { return null; }
 }
 
-async function putObject(orgId: string, siteId: string, id: string, storage: FontStorage, key: string, bytes: Uint8Array): Promise<void> {
-  if (storage.provider === 'datastore') {
-    const store = getStore();
-    const count = Math.max(1, Math.ceil(bytes.byteLength / CHUNK_BYTES));
-    for (let index = 0; index < count; index++) {
-      await store.setDoc(`${downloadPath(orgId, siteId, id)}/bytes/${String(index).padStart(4, '0')}`, {
-        index, count, data: Buffer.from(bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES)).toString('base64'),
-      });
-    }
-    return;
+/** A download stored before downloads were written in chunks: one object, or datastore chunks of 768 KB. */
+function legacyFile(orgId: string, siteId: string, id: string, record: DownloadRecord): ChunkedFile | null {
+  if (record.chunks !== undefined) return null;
+  if (record.storage.provider === 'datastore') {
+    return { storage: record.storage, key: record.key, record: downloadPath(orgId, siteId, id), chunk_bytes: LEGACY_CHUNK_BYTES, chunks: Math.max(1, Math.ceil(record.bytes / LEGACY_CHUNK_BYTES)), bytes: record.bytes, sha256: record.sha256 };
   }
-  const r2 = await storageClient(orgId, storage);
-  try {
-    await r2.send(new PutObjectCommand({ Bucket: storage.bucket, Key: key, Body: bytes, ContentType: 'application/vnd.typeroll.package+zip', CacheControl: 'private, no-store' }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) });
-  } finally { r2.destroy(); }
+  return null;
 }
 
-async function getObject(orgId: string, siteId: string, id: string, record: DownloadRecord): Promise<Uint8Array> {
-  if (record.storage.provider === 'datastore') {
-    const chunks = (await getStore().listDocs<{ index: number; count: number; data: string }>(`${downloadPath(orgId, siteId, id)}/bytes`)).sort((a, b) => a.index - b.index);
-    if (!chunks.length || chunks.length !== chunks[0]!.count) throw new Error('The stored package is incomplete');
-    return new Uint8Array(Buffer.concat(chunks.map(chunk => Buffer.from(chunk.data, 'base64'))));
-  }
-  const storage = record.storage;
-  const r2 = await storageClient(orgId, storage);
-  try {
-    const object = await r2.send(new GetObjectCommand({ Bucket: storage.bucket, Key: record.key }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!object.Body) throw new Error('The stored package is missing');
-    return await object.Body.transformToByteArray();
-  } finally { r2.destroy(); }
+/** The stored file of a download record. */
+function storedFile(orgId: string, siteId: string, id: string, record: DownloadRecord): ChunkedFile | null {
+  if (record.chunks === undefined) return legacyFile(orgId, siteId, id, record);
+  return { storage: record.storage, key: record.key, record: downloadPath(orgId, siteId, id), chunk_bytes: record.chunk_bytes ?? 0, chunks: record.chunks, bytes: record.bytes, sha256: record.sha256 };
 }
 
 async function removeDownload(orgId: string, siteId: string, id: string, record: DownloadRecord): Promise<void> {
+  const file = storedFile(orgId, siteId, id, record);
+  // An export that never finished may have written one chunk more than its record counts.
+  if (file) { await deleteChunkedFile(orgId, { ...file, chunks: file.chunks + (record.complete === false ? 1 : 0) }); return; }
+  // A single object (downloads stored before chunks).
   if (record.storage.provider !== 'datastore') {
     const storage = record.storage;
     const r2 = await storageClient(orgId, storage).catch(() => null);
@@ -118,32 +116,80 @@ async function sweepExpired(orgId: string, siteId: string): Promise<void> {
   }
 }
 
-/** Store a package for an hour; returns a signed URL path and when it expires. */
-export async function storePackageDownload(orgId: string, siteId: string, input: { zip: Uint8Array; filename: string; sha256: string }): Promise<{ token: string; expires_at: string }> {
-  secret();
+/**
+ * Write an export to private storage for an hour, as it is generated, and
+ * return a signed URL path. `write` emits the zip to the sink it is given
+ * (package-export.ts); a refusal while writing removes what was written.
+ */
+export async function storePackageDownload(orgId: string, siteId: string, input: { filename: string; write: (sink: ByteSink) => Promise<number> }, options: { sign?: boolean } = {}): Promise<{ id: string; token: string; expires_at: string; bytes: number; sha256: string }> {
+  const sign = options.sign !== false;
+  if (sign) secret();
   await sweepExpired(orgId, siteId);
   const id = randomUUID();
   const storage = await fontStorageDestination(orgId);
   const prefix = await siteMediaPrefix(orgId, siteId);
-  const key = `private/${prefix}/packages/${id}.typeroll`;
-  await putObject(orgId, siteId, id, storage, key, input.zip);
+  const key = `private/${prefix}/packages/${id}`;
+  const path = downloadPath(orgId, siteId, id);
   const exp = Math.floor(Date.now() / 1000) + PACKAGE_DOWNLOAD_TTL_SECONDS;
-  const record: DownloadRecord = {
-    filename: input.filename, bytes: input.zip.byteLength, sha256: input.sha256, key, storage,
-    created_at: new Date().toISOString(), expires_at: new Date(exp * 1000).toISOString(),
-  };
-  await getStore().setDoc(downloadPath(orgId, siteId, id), record as unknown as Record<string, unknown>);
-  return { token: signPackageDownload({ org_id: orgId, site_id: siteId, id, exp }), expires_at: record.expires_at };
+  const base = { filename: input.filename, key, storage, created_at: new Date().toISOString(), expires_at: new Date(exp * 1000).toISOString() };
+  // Written first, so a request that ends while writing leaves a record the next export of the site removes.
+  await getStore().setDoc(path, { ...base, bytes: 0, sha256: '', chunks: 0, complete: false } as unknown as Record<string, unknown>);
+  const writer = writeChunkedFile(orgId, { storage, key, record: path }, {
+    maxBytes: Number.MAX_SAFE_INTEGER, tooLarge: () => new Error('unreachable'), contentType: 'application/vnd.typeroll.package+zip',
+    onChunk: storage.provider === 'datastore' ? undefined : chunks => getStore().updateDoc(path, { chunks }),
+  });
+  let file: ChunkedFile;
+  try {
+    await input.write(writer);
+    file = await writer.close();
+  } catch (error) {
+    await writer.abort();
+    throw error;
+  }
+  const record: DownloadRecord = { ...base, bytes: file.bytes, sha256: file.sha256, chunks: file.chunks, chunk_bytes: file.chunk_bytes, complete: true };
+  await getStore().setDoc(path, record as unknown as Record<string, unknown>);
+  return { id, token: sign ? signPackageDownload({ org_id: orgId, site_id: siteId, id, exp }) : '', expires_at: record.expires_at, bytes: file.bytes, sha256: file.sha256 };
 }
 
-/** The stored package a token opens for this site, or null. */
-export async function readPackageDownload(token: string | undefined, siteId: string | undefined): Promise<{ bytes: Uint8Array; filename: string; sha256: string } | null> {
+/**
+ * The stored package a token opens for this site, as a stream, or null.
+ * `removeAfter`: remove the download once the last byte is read (an export
+ * answered directly instead of by URL).
+ */
+export async function openPackageDownload(token: string | undefined, siteId: string | undefined): Promise<PackageDownloadStream | null> {
   const ticket = verifyPackageDownload(token);
   if (!ticket || ticket.site_id !== siteId) return null;
-  const record = await getStore().getDoc<DownloadRecord>(downloadPath(ticket.org_id, ticket.site_id, ticket.id));
-  if (!record || Date.parse(record.expires_at) < Date.now()) return null;
-  const bytes = await getObject(ticket.org_id, ticket.site_id, ticket.id, record);
-  return { bytes, filename: record.filename, sha256: record.sha256 };
+  return openStoredPackageDownload(ticket.org_id, ticket.site_id, ticket.id);
+}
+
+export interface PackageDownloadStream { body: ReadableStream<Uint8Array>; bytes: number; filename: string; sha256: string }
+
+/**
+ * A stored download as a stream, or null when it is unknown, unfinished or
+ * expired. `removeAfter`: remove it once the last byte is read (the portal's
+ * export, answered directly instead of by URL).
+ */
+export async function openStoredPackageDownload(orgId: string, siteId: string, id: string, options: { removeAfter?: boolean } = {}): Promise<PackageDownloadStream | null> {
+  const record = await getStore().getDoc<DownloadRecord>(downloadPath(orgId, siteId, id));
+  if (!record || Date.parse(record.expires_at) < Date.now() || record.complete === false) return null;
+  const remove = options.removeAfter ? () => removeDownload(orgId, siteId, id, record) : undefined;
+  const file = storedFile(orgId, siteId, id, record);
+  if (file) return { body: chunkedFileStream(orgId, file, remove), bytes: record.bytes, filename: record.filename, sha256: record.sha256 };
+  // A single object (downloads stored before chunks), streamed as it is.
+  const storage = record.storage as Exclude<FontStorage, { provider: 'datastore' }>;
+  const r2 = await storageClient(orgId, storage);
+  try {
+    const object = await r2.send(new GetObjectCommand({ Bucket: storage.bucket, Key: record.key }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!object.Body) throw new Error('The stored package is missing');
+    return { body: object.Body, bytes: record.bytes, filename: record.filename, sha256: record.sha256 };
+  } finally { r2.destroy(); }
+}
+
+/** The stored package a token opens for this site, in memory, or null (tests and small packages). */
+export async function readPackageDownload(token: string | undefined, siteId: string | undefined): Promise<{ bytes: Uint8Array; filename: string; sha256: string } | null> {
+  const download = await openPackageDownload(token, siteId);
+  if (!download) return null;
+  return { bytes: new Uint8Array(await new Response(download.body).arrayBuffer()), filename: download.filename, sha256: download.sha256 };
 }
 
 export function packageDownloadUrl(request: Request, siteId: string, token: string): string {

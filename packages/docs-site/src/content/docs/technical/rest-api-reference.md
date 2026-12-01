@@ -639,7 +639,7 @@ Read the selected site's owning organization service access, trial and read/expo
 
 Permission: `read`
 
-List this Site's site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys.
+List this Site's site-scoped API keys: id (prefix), name, created_at/created_by, last_used_at/last_used_ip and revoked_at. Never returns secrets or hashes. Requires admin on the Site, as in Site settings → API keys. A caller that reaches the Site through a share gets the list without created_by and last_used_ip.
 
 ### `revoke_api_key`
 
@@ -647,7 +647,7 @@ List this Site's site-scoped API keys: id (prefix), name, created_at/created_by,
 
 Permission: `admin`
 
-Revoke one of this Site's API keys (admin permission on the Site). It stops authenticating immediately and stays listed as revoked for audit. Revoking the key this connection uses ends the connection. Organization keys are revoked with revoke_organization_api_key.
+Revoke one of this Site's API keys (admin permission on the Site). It stops authenticating immediately and stays listed as revoked for audit. Revoking the key this connection uses ends the connection. A caller that reaches the Site through a share cannot revoke keys the owning organization created (403). Organization keys are revoked with revoke_organization_api_key.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -958,7 +958,7 @@ Replace a literal substring or regex across Page bodies, custom Page fields, and
 | --- | --- | --- | --- | --- |
 | `pattern` | body | string | yes | Literal substring (default) or JS regex source if regex=true. |
 | `replacement` | body | string | yes |  |
-| `regex` | body | boolean | no | Treat pattern as a regex source. Always case-insensitive + global. |
+| `regex` | body | boolean | no | Treat pattern as a regex source. Always case-insensitive + global. Same limits as search_pages regex: at most 200 characters, no backreferences, nested quantifiers or overlapping repeated parts, text values up to 50,000 characters and a matching-work budget checked before native evaluation. A refused pattern writes nothing. |
 | `scope` | body | "pages" \| "partials" \| "all" | no | Resource family to scan. Defaults to pages. |
 | `page_ids` | body | string[] | no | Restrict to these page ids. Omit to apply to every matching page. |
 | `content_type` | body | string | no | Restrict replacement to Pages of this content type. |
@@ -1065,7 +1065,7 @@ Add a Typeroll package (.typeroll) to the organization collection without changi
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
 | `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB). |
 
 ### `insert_from_collection`
@@ -1392,13 +1392,12 @@ Read this site's metadata (id, name, slug, domain, language, ai_scripts_enabled,
 
 Permission: `write`
 
-Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-case, 3-48 chars, unique across the org), domain (the customer's real hostname; pass "" to clear), language, and ai_scripts_enabled (the portal's "Allow AI to write block scripts" toggle; requires admin permission, as in the portal). For colors / fonts / contact info / tagline / staging_url use update_site_settings instead.
+Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-case, 3-48 chars, unique across the org), language, and ai_scripts_enabled (the portal's "Allow AI to write block scripts" toggle; requires admin permission, as in the portal). The domain is not set here: use add_domain and remove_domain. For colors / fonts / contact info / tagline / staging_url use update_site_settings instead.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `name` | body | string | no |  |
 | `slug` | body | string | no | Kebab-case identifier, 3-48 chars [a-z0-9-]. Empty string clears. |
-| `domain` | body | string | no | Bare hostname e.g. "example.com". Empty string clears. |
 | `language` | body | string | no | Default content language as a BCP-47 tag (e.g. "en", "sv", "en-GB"). Drives &lt;html lang&gt; and the default for alt-text generation. Empty string clears. |
 | `ai_scripts_enabled` | body | boolean | no | "Allow AI to write block scripts": lets the in-portal chat assistant author block JavaScript for this site. API keys and MCP are not gated by it — they can always write block `script` and core/embed `js`. Requires admin permission. |
 
@@ -1410,7 +1409,7 @@ Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-
 
 Permission: `read`
 
-Read the current state of the site's custom domain. Returns `{ hostname, status, dns_target, verified_at, failure_reason }` or `null` when no domain is attached. Status is one of 'pending' (DNS not yet verified), 'verified' (DNS + cert OK, awaiting customer activation), 'live' (production URL is now the custom domain), 'failed' (Cloudflare returned an error — see failure_reason).
+Read the current state of the site's custom domain. Returns `{ hostname, status, dns_target, verified_at, failure_reason, requirements, notes, alias }` or `null` when no domain is attached. Status is one of 'pending' (DNS not yet verified), 'verified' (DNS + cert OK, awaiting customer activation), 'live' (production URL is now the custom domain), 'failed' (Cloudflare returned an error — see failure_reason). `requirements` lists the DNS records to add, each `{ phase, type, name, content, status }`: phase 'validation' proves ownership (for example a TXT record), 'traffic' routes visitors; status 'required' still has to be added, 'configured' was found. A pending domain with required records is waiting for them, not failing: show the user exactly these records and the `notes`. `alias` carries the same fields for the other hostname of an apex/www pair. Older servers omit requirements and notes; then point a CNAME at dns_target.
 
 ### `add_domain`
 
@@ -1418,7 +1417,7 @@ Read the current state of the site's custom domain. Returns `{ hostname, status,
 
 Permission: `write`
 
-Attach a custom domain to this site. The site MUST NOT already have a domain set — remove the existing one first. Declaring the domain makes it canonical immediately and queues a production deploy by default; point DNS only after that deploy. Returns the CNAME target. Use `poll_domain` to observe DNS/SSL verification. There is no separate activation step in the current domain-first workflow.
+Attach a custom domain to this site. The site MUST NOT already have a domain set — remove the existing one first. Declaring the domain makes it canonical immediately and queues a production deploy by default; point DNS only after that deploy. Returns the domain state as read_domain does: add the DNS records in `requirements` (or a CNAME to dns_target when none are listed). Use `poll_domain` to observe DNS/SSL verification. There is no separate activation step in the current domain-first workflow.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1432,7 +1431,7 @@ Attach a custom domain to this site. The site MUST NOT already have a domain set
 
 Permission: `write`
 
-Ask Cloudflare for the current state of the attached domain and update the site doc accordingly. Idempotent — call after DNS changes propagate. Returns the new state; status may have advanced from 'pending' to 'verified' or 'failed'.
+Ask Cloudflare for the current state of the attached domain and update the site doc accordingly. Idempotent — call after DNS changes propagate. Returns the new state; status may have advanced from 'pending' to 'verified' or 'failed'. While pending, `requirements` shows which DNS records are still required and which were found.
 
 ### `activate_domain`
 
@@ -2100,7 +2099,7 @@ Mint a temporary signed PUT URL for direct-to-R2 upload; use the returned expiry
 | --- | --- | --- | --- | --- |
 | `filename` | body | string | yes | Should end in an extension of content_type (e.g. logo.png with image/png). When the extension is missing or belongs to another type, the type's extension is appended (logo → logo.png, photo.html → photo.html.png); the response returns the stored filename. Unsupported types answer 415. |
 | `content_type` | body | string | yes | e.g. "image/png", "image/jpeg", "application/pdf". SVGs are sanitized at finalize; an SVG that cannot be sanitized is refused. |
-| `size` | body | integer | no |  |
+| `size` | body | integer | yes | Exact file size in bytes. The signed URL binds Content-Type and this Content-Length: the PUT must send the same Content-Type header and exactly this many bytes. |
 | `alt_text` | body | string | no |  |
 
 ### `upload_media_from_url`
@@ -2685,7 +2684,7 @@ Read a Typeroll package and show what importing it into the site would do, witho
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
 | `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
 | `options` | body | object | no |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
@@ -2700,7 +2699,7 @@ Import a Typeroll package into the site: media first (into the Media library, re
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 32 MB). Send this or source_url. |
+| `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
 | `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
 | `options` | body | object | yes |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
@@ -3767,7 +3766,7 @@ Guide a site domain move. Start with check: returns hosting, zone, nameserver, c
 
 Permission: `read`
 
-Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default.
+Read the selected site Hosting Group and eligible organization groups. Omitted legacy assignments resolve to Default. A caller that reaches the site through a share sees only the selected group.
 
 ### `set_site_hosting_group`
 
@@ -3960,7 +3959,7 @@ Search saved page content by literal substring or regex: block data in block-mod
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `contains` | query | string | no | Case-insensitive literal substring. Example: "kontakta oss" |
-| `regex` | query | string | no | JS regex source without surrounding slashes, case-insensitive. Example: "\\d{3}-\\d{3}" matches phone patterns. |
+| `regex` | query | string | no | JS regex source without surrounding slashes, case-insensitive, at most 200 characters. Backreferences, nested quantifiers and repeated parts that can match the same text (such as ".*a.*") are refused; each text value may be at most 50,000 characters. A matching-work budget can refuse expensive evaluations before the native regex engine runs. Example: "\\d{3}-\\d{3}" matches phone patterns. |
 | `limit` | query | integer | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -4524,7 +4523,7 @@ Create + bootstrap a NEW site in your org. Blank (default): seeds default settin
 | `from_site_id` | body | string | no | Start as a copy of this site of your organization. REST body: `from: { site_id }`. |
 | `from_site_version` | body | string | no | With from_site_id: copy this version (branch) of the site instead of main. REST body: `from.version`. |
 | `from_collection_entry` | body | string | no | Start from this `package` entry of the organization collection. REST body: `from: { collection_entry }`. |
-| `from_package_base64` | body | string | no | Start from a whole-site .typeroll package, base64-encoded (at most 32 MB). REST body: `from: { package: { data_base64 } }`. |
+| `from_package_base64` | body | string | no | Start from a whole-site .typeroll package, base64-encoded (at most 16 MB). REST body: `from: { package: { data_base64 } }`. |
 | `from_package_url` | body | string | no | Start from a whole-site .typeroll package downloaded from this https:// address (up to 200 MB). REST body: `from: { package: { source_url } }`. |
 | `design` | body | "full" \| "styles" \| "content" | no | With a template: how much of its look to take (default "full"). REST body: `options.design`. |
 | `fonts` | body | boolean | no | With a template and design "full": take its font roles and font files (default true). REST body: `options.fonts`. |

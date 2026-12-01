@@ -18,7 +18,8 @@ export async function customerBuildMediaAccess(orgId: string, siteId: string, ma
     credentials: { accessKeyId: credentials.access_key_id, secretAccessKey: credentials.secret_access_key }, forcePathStyle: true });
   try {
     for (const previous of retained) if (previous.account_id !== accountId || previous.original_bucket !== manifest.original_bucket || previous.public_bucket !== manifest.public_bucket || previous.site_prefix !== prefix) throw new ConnectionError('Retained media belongs to another storage target.', 409);
-    return await createBuildMediaGrants(client, { ...manifest, entries: [...manifest.entries, ...retained.flatMap(previous => previous.entries)] }, publicationId, 21600, materializeOnly);
+    // Each retained entry keeps its own manifest, as the engine prepares it.
+    return await createBuildMediaGrants(client, manifest === retained[0] ? retained : [manifest, ...retained], publicationId, 21600, materializeOnly);
   }
   finally { client.destroy(); }
 }
