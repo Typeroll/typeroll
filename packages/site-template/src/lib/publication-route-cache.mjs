@@ -34,7 +34,10 @@ export async function selectChangedRoutes(routes, resolvers, trailingSlash) {
     const previous = input.cache?.routes?.[pathname];
     const fingerprint = routeFingerprint(input.plan, pathname, route.props);
     if (validCacheEntry(previous, fingerprint) && dependenciesMatch(previous.dependencies, resolvers, queries)) {
-      await writeRouteReceipt({ ...previous, pathname, reused: true, reason: 'unchanged' });
+      await writeRouteReceipt(/^[a-f0-9]{64}$/.test(input.cache_snapshot_sha256 ?? '')
+        ? { pathname, reused: true, reason: 'unchanged', cache_reference: { snapshot_sha256: input.cache_snapshot_sha256,
+          html_sha256: previous.sha256, fingerprint, dependency_hash: previous.dependencyHash } }
+        : { ...previous, pathname, reused: true, reason: 'unchanged' });
     } else if (canRebaseCache(input.cache, input.plan) && previous?.domain_fingerprint === domainRouteFingerprint(input.plan, pathname, route.props) && validCacheEntry(previous, previous.fingerprint)) {
       try {
         const html = replaceRenderOrigins(previous.html, input.cache.origins, input.plan.origins);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
-import { encodeRenderCache, inspectRenderCache, readRenderCache, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
+import { encodeRenderCache, inspectRenderCache, readRenderCache, hydrateRouteReceipt, digest, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 import { renderCacheReport } from '../packages/portal/src/lib/builds/render-cache-report.mjs';
 import { renderReport } from '../packages/portal/src/lib/builds/contract.mjs';
 const cache = routes => ({ format: RENDER_CACHE_FORMAT, routes });
@@ -34,4 +34,27 @@ test('reports only bounded cache diagnostics and never provider URLs or content'
     invalidations: ['renderer_changed', 'https://private.invalid/t?secret'], error: 'private content', url: 'secret', stored_bytes: -1 });
   assert.deepEqual(diagnostic, { read: 'hit', save: 'partial', retained_routes: 200, omitted_routes: 3, invalidations: ['renderer_changed'] });
   assert.deepEqual(renderReport({ format: 1, mode: 'full', rendered: 1, reused: 0, total: 1, removed: 0, reason: 'no_valid_cache', cache: diagnostic }).cache, diagnostic);
+});
+
+test('compact unchanged receipts restore only the exact cached route and snapshot', () => {
+  const html = '<h1>Verified cached bytes</h1>', dependencies = [{ kind: 'page', id: 'one', sha256: 'a'.repeat(64) }];
+  const entry = { html, sha256: digest(html), dependencies, dependencyHash: digest(dependencies), fingerprint: 'b'.repeat(64) };
+  const snapshot = 'c'.repeat(64), source = cache({ '/one/': entry });
+  const receipt = { pathname: '/one/', reused: true, reason: 'unchanged', cache_reference: {
+    snapshot_sha256: snapshot, html_sha256: entry.sha256, fingerprint: entry.fingerprint, dependency_hash: entry.dependencyHash,
+  } };
+  assert.deepEqual(hydrateRouteReceipt(receipt, source, snapshot), { ...entry, pathname: '/one/', reused: true, reason: 'unchanged' });
+  assert.equal(hydrateRouteReceipt({ ...receipt, html: 'source-supplied replacement', dependencies: [] }, source, snapshot).html, html);
+  for (const [invalid, cacheInput, snapshotInput] of [
+    [receipt, null, snapshot], [receipt, source, null], [receipt, source, 'd'.repeat(64)],
+    [{ ...receipt, pathname: '/two/' }, source, snapshot], [{ ...receipt, reused: false }, source, snapshot],
+    [{ ...receipt, reason: 'origins_rebased' }, source, snapshot],
+    [{ ...receipt, cache_reference: { ...receipt.cache_reference, html_sha256: 'd'.repeat(64) } }, source, snapshot],
+    [{ ...receipt, cache_reference: { ...receipt.cache_reference, fingerprint: 'd'.repeat(64) } }, source, snapshot],
+    [{ ...receipt, cache_reference: { ...receipt.cache_reference, dependency_hash: 'd'.repeat(64) } }, source, snapshot],
+    [receipt, cache({ '/one/': { ...entry, html: 'corrupted cached bytes' } }), snapshot],
+    [receipt, cache({ '/one/': { ...entry, dependencies: [] } }), snapshot],
+  ]) assert.throws(() => hydrateRouteReceipt(invalid, cacheInput, snapshotInput), /verified snapshot/);
+  const fresh = { pathname: '/one/', reused: false, html: 'new render' };
+  assert.equal(hydrateRouteReceipt(fresh, source, snapshot), fresh, 'fresh and legacy full receipts retain their existing path');
 });

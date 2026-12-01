@@ -11,9 +11,11 @@ import { writeSiteIcons, readFrozenIcon } from './site-icons.mjs';
 import { writeShareImages, readFrozenShareImage } from './share-images.mjs';
 import { readPublicationContent } from './content.mjs';
 import { resolvePublicationReferences } from './references.mjs';
-import { createRenderPlan, inspectRenderCache, encodeRenderCache, cacheInvalidations, MAX_RENDER_CACHE_BYTES, MAX_RENDER_CACHE_DECODED_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
+import { createRenderPlan, inspectRenderCache, encodeRenderCache, cacheInvalidations, hydrateRouteReceipt, MAX_RENDER_CACHE_BYTES, MAX_RENDER_CACHE_DECODED_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 
 console.log('TYPEROLL_BUILD_RUNTIME ' + JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version }));
+const timing = {}, buildStarted = Date.now(); let phaseStarted = buildStarted;
+const markPhase = label => { const now = Date.now(); timing[label] = now - phaseStarted; phaseStarted = now; };
 
 const buildYear = new Date().getUTCFullYear();
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -30,6 +32,7 @@ const frozenPublication = await readPublicationContent(JSON.parse(await fs.readF
 const configurationHash = createHash('sha256').update(JSON.stringify({ settings: frozenPublication.settings, contentTypes: frozenPublication.contentTypes })).digest('hex');
 const publication = resolvePublicationReferences(frozenPublication);
 if (publication.format !== 'typeroll-static-publication' || publication.format_version !== 2) throw new Error('Unsupported publication format');
+markPhase('source_verify');
 let sameHostMedia;
 if (process.env.TYPEROLL_BUILD_MEDIA_PREPARED) {
   const preparedPath = path.resolve(process.env.TYPEROLL_BUILD_MEDIA_PREPARED);
@@ -40,12 +43,13 @@ if (process.env.TYPEROLL_BUILD_MEDIA_PREPARED) {
   publication.media = prepared.media;
   sameHostMedia = prepared.files;
 } else sameHostMedia = await prepareMedia(publication, root);
+markPhase('media_inputs');
 const versionId = publication.version_id ?? 'main';
 if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(versionId)) throw new Error('Invalid frozen publication version');
 const work = path.join(root, '.publication-work');
 await fs.rm(work, { recursive: true, force: true });
 const cacheFile = path.join(root, '.publication-cache.json');
-let previousCache = null;
+let previousCache = null, cacheSnapshotSha256 = null;
 const cacheReport = { read: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced' : 'missing' };
 if (process.env.TYPEROLL_FULL_BUILD !== '1') {
   try {
@@ -53,8 +57,10 @@ if (process.env.TYPEROLL_FULL_BUILD !== '1') {
     if (!stat.isFile() || stat.isSymbolicLink()) cacheReport.read = 'invalid';
     else if (stat.size > MAX_RENDER_CACHE_BYTES) cacheReport.read = 'too_large';
     else {
-      const result = inspectRenderCache(await fs.readFile(cacheFile));
+      const cacheBytes = await fs.readFile(cacheFile);
+      const result = inspectRenderCache(cacheBytes);
       previousCache = result.cache; cacheReport.read = result.read;
+      if (previousCache) cacheSnapshotSha256 = createHash('sha256').update(cacheBytes).digest('hex');
       cacheReport.read_bytes = stat.size;
     }
   } catch (error) { cacheReport.read = error.code === 'ENOENT' ? 'missing' : 'read_failed'; }
@@ -65,8 +71,9 @@ const renderPlan = createRenderPlan(publication, manifest, process.version, buil
 cacheReport.inputs = renderPlan.inputs;
 cacheReport.invalidations = cacheInvalidations(previousCache, renderPlan);
 await fs.writeFile(path.join(cacheWork, 'input.json'), JSON.stringify({
-  plan: renderPlan, cache: previousCache,
+  plan: renderPlan, cache: previousCache, cache_snapshot_sha256: cacheSnapshotSha256,
 }));
+markPhase('cache_read');
 const fixtures = path.join(work, 'fixtures');
 const base = 'organizations/default/sites/default';
 async function writeDoc(relative, doc) {
@@ -103,6 +110,7 @@ for (const [kind, records] of Object.entries({ pages: publication.pages, partial
     await writeDoc(`${base}/${kind === 'media' ? '' : `versions/${versionId}/`}${kind}/${doc.id}`, doc);
   }
 }
+markPhase('fixtures');
 const env = {
   PATH: process.env.PATH,
   ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
@@ -124,14 +132,18 @@ const result = spawnSync(process.execPath, [astroCli, 'build', '--outDir', dist]
   cwd: path.join(root, 'packages/site-template'), env, stdio: 'inherit', timeout: 10 * 60 * 1000,
 });
 if (result.error || result.status !== 0) throw new Error('Static renderer build failed');
+markPhase('astro');
 // Capture raw HTML before bundling/search/extension postprocessing. Every run
 // rebuilds the complete route inventory and global output from this complete tree.
 let cacheRoutes = Object.create(null);
 const currentRoutes = new Set();
-let rendered = 0, reused = 0, cacheBytes = 0, omittedRoutes = 0;
+let rendered = 0, reused = 0, cacheBytes = 0, omittedRoutes = 0, receiptBytes = 0, referenceRoutes = 0, reusedHtmlBytes = 0;
 for (const name of await fs.readdir(cacheWork)) {
   if (name === 'input.json') continue;
-  const { pathname, reused: hit, reason, ...entry } = JSON.parse(await fs.readFile(path.join(cacheWork, name), 'utf8'));
+  const bytes = await fs.readFile(path.join(cacheWork, name), 'utf8'); receiptBytes += Buffer.byteLength(bytes);
+  const receipt = JSON.parse(bytes);
+  if (receipt.cache_reference) referenceRoutes++;
+  const { pathname, reused: hit, reason, ...entry } = hydrateRouteReceipt(receipt, previousCache, cacheSnapshotSha256);
   currentRoutes.add(pathname);
   if (hit) {
     // Only the freshly discovered inventory emits reuse receipts. Never copy
@@ -142,12 +154,14 @@ for (const name of await fs.readdir(cacheWork)) {
     if (!destination.startsWith(dist + path.sep)) throw new Error('Cached route escaped output');
     await fs.mkdir(path.dirname(destination), { recursive: true });
     await fs.writeFile(destination, entry.html);
+    reusedHtmlBytes += Buffer.byteLength(entry.html);
   }
   const entryBytes = Buffer.byteLength(JSON.stringify(entry)) + Buffer.byteLength(JSON.stringify(pathname)) + 2;
   if (typeof entry.html === 'string' && Buffer.byteLength(entry.html) <= 4 * 1024 * 1024 && cacheBytes + entryBytes <= MAX_RENDER_CACHE_DECODED_BYTES - 65536) { cacheRoutes[pathname] = entry; cacheBytes += entryBytes; }
   else omittedRoutes++;
   if (hit) reused++; else rendered++;
 }
+markPhase('cache_restore');
 const report = { format: 1, mode: reused ? 'partial' : 'full', rendered, reused, total: rendered + reused,
   removed: Object.keys(previousCache?.routes ?? {}).filter(name => !currentRoutes.has(name)).length,
   reason: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced_full' : !previousCache ? 'no_valid_cache' : reused ? 'unchanged_routes_reused' : 'dependencies_changed', cache: cacheReport };
@@ -159,6 +173,7 @@ if (Object.keys(publication.derived ?? {}).length) {
   await fs.mkdir(path.dirname(destination), { recursive: true });
   await fs.writeFile(destination, derivedBytes);
 }
+markPhase('postprocess');
 for (const file of new Map(sameHostMedia.map(file => [file.path, file])).values()) {
   const destination = path.resolve(dist, file.path.slice(1));
   if (!destination.startsWith(dist + path.sep)) throw new Error('Invalid public media path');
@@ -170,7 +185,9 @@ for (const file of new Map(sameHostMedia.map(file => [file.path, file])).values(
   await fs.mkdir(path.dirname(destination), { recursive: true });
   await fs.copyFile(file.source, destination);
 }
+markPhase('media_output');
 await writeSiteIcons(dist, publication.settings, url => readFrozenIcon(publication, sameHostMedia, url));
+markPhase('site_icons');
 // Networks do not show SVG share images: give those pages a PNG copy.
 // Large raster share images get a ~1200 px JPEG copy from a verified, locally prepared WebP variant.
 await writeShareImages(dist, publication, url => readFrozenShareImage(publication, sameHostMedia, url), async source => {
@@ -178,7 +195,11 @@ await writeShareImages(dist, publication, url => readFrozenShareImage(publicatio
   try { pathname = new URL(source.url).pathname; } catch { return null; }
   const file = sameHostMedia.find(candidate => candidate.path === pathname && candidate.source && !candidate.reused);
   return file ? fs.readFile(file.source) : null;
+}, async copy => {
+  const file = sameHostMedia.find(candidate => candidate.share_copy_sha256 === copy.sha256 && candidate.source && !candidate.reused);
+  return file ? fs.readFile(file.source) : null;
 });
+markPhase('share_images');
 const validation = await validatePublicationDirectory(dist, {
   publication, configurationHash, routes: JSON.parse(await fs.readFile(path.join(work, 'routes.json'), 'utf8')),
   sourceHash: createHash('sha256').update(JSON.stringify(manifest.files)).digest('hex'),
@@ -187,6 +208,7 @@ const validation = await validatePublicationDirectory(dist, {
 await fs.writeFile(path.join(work, 'seo-report.json'), JSON.stringify(validation));
 console.log('TYPEROLL_SEO_RESULT ' + JSON.stringify({ passed: validation.passed, errors: validation.error_count, warnings: validation.warning_count }));
 if (!validation.passed) { console.error(JSON.stringify(validation.errors.slice(0, 10))); throw new Error('publication_validation_failed'); }
+markPhase('validation');
 // Commit cache only after the complete output succeeds; it never enters dist or Git.
 try {
   const encoded = encodeRenderCache({ format: RENDER_CACHE_FORMAT, origins: renderPlan.origins, domainKey: renderPlan.domainKey, inputs: renderPlan.inputs, routes: cacheRoutes });
@@ -200,6 +222,9 @@ try {
   cacheReport.save = 'write_failed';
   await fs.rm(cacheFile, { force: true }).catch(() => {});
 }
+markPhase('cache_save');
 await fs.writeFile(path.join(work, 'render-report.json'), JSON.stringify(report));
+console.log('TYPEROLL_RENDER_TIMING ' + JSON.stringify({ total_ms: Date.now() - buildStarted, phases: timing,
+  cache: { receipt_bytes: receiptBytes, reference_routes: referenceRoutes, reused_html_bytes: reusedHtmlBytes } }));
 console.log('TYPEROLL_RENDER_RESULT ' + JSON.stringify(report));
 console.log(`Published ${publication.pages.length} content pages to dist/`);

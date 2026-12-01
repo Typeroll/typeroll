@@ -103,6 +103,16 @@ test('frozen customer publication validates real Astro HTML, resolved routes, ro
     const render = JSON.parse(await fs.readFile(path.join(destination, '.publication-work/render-report.json'), 'utf8'));
     assert.equal(render.reused, input.pages.length);
     assert.equal(second.report.artifact_tree_sha256, first.report.artifact_tree_sha256);
+    const receipts = await fs.readdir(path.join(destination, '.publication-work/render-cache'));
+    for (const name of receipts.filter(name => name !== 'input.json')) {
+      const receipt = JSON.parse(await fs.readFile(path.join(destination, '.publication-work/render-cache', name), 'utf8'));
+      assert.equal(receipt.reused, true);
+      assert.ok(receipt.cache_reference?.snapshot_sha256);
+      assert.equal(Object.hasOwn(receipt, 'html'), false, 'unchanged HTML is restored from the verified parent cache, not transported twice');
+    }
+    const timing = JSON.parse(second.result.stdout.match(/TYPEROLL_RENDER_TIMING (.*)/)[1]);
+    assert.equal(timing.cache.reference_routes, input.pages.length);
+    assert.ok(timing.cache.reused_html_bytes > timing.cache.receipt_bytes);
     // Site-wide rhythm changes invalidate previously rendered pages as well.
     const settingsPath = path.join(destination, 'publication.json');
     const frozenSettings = JSON.parse(await fs.readFile(settingsPath, 'utf8'));

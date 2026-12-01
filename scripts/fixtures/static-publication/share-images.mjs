@@ -174,7 +174,7 @@ const staticRedirects = text => text.split(/\r?\n/).map(line => line.trim()).fil
  * to a PNG copy, and every large raster one to a JPEG copy. A copy that cannot be made leaves the page as it was: the
  * share image is never a reason to fail a publication.
  */
-export async function writeShareImages(dist, publication, readImage, readVariant = async () => null) {
+export async function writeShareImages(dist, publication, readImage, readVariant = async () => null, readCopy = async () => null) {
   const background = backgroundColor(publication.settings);
   const redirectsFile = path.join(dist, '_redirects');
   const existingRedirects = await fs.readFile(redirectsFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
@@ -192,9 +192,20 @@ export async function writeShareImages(dist, publication, readImage, readVariant
     return { url: copy.url, width: copy.width, height: copy.height };
   }
   const rendered = new Map();
+  async function localStoredCopy(url, kind, extension) {
+    const copy = storedShareCopy(publication, url, kind);
+    if (!copy) return null;
+    const bytes = await readCopy(copy);
+    if (!bytes || bytes.length !== copy.size_bytes || createHash('sha256').update(bytes).digest('hex') !== copy.sha256) return null;
+    const relative = `/_assets/share/share-${copy.sha256.slice(0, 20)}.${extension}`;
+    await fs.mkdir(path.join(dist, '_assets/share'), { recursive: true });
+    await fs.writeFile(path.join(dist, relative), bytes);
+    return { url: new URL(relative, publication.site_url).href, width: copy.width, height: copy.height };
+  }
   async function shareUrl(url) {
     if (rendered.has(url)) return rendered.get(url);
     let result = stored(url, 'card', 'png')?.url ?? null;
+    if (!result && rendered.size < MAX_SHARE_IMAGES) result = (await localStoredCopy(url, 'card', 'png'))?.url ?? null;
     if (!result) try {
       if (rendered.size < MAX_SHARE_IMAGES) {
         const bytes = await readImage(url);
@@ -217,6 +228,7 @@ export async function writeShareImages(dist, publication, readImage, readVariant
   async function derivative(url) {
     if (derived.has(url)) return derived.get(url);
     let result = stored(url, 'photo', 'jpg');
+    if (!result && derived.size < MAX_DERIVATIVES) result = await localStoredCopy(url, 'photo', 'jpg');
     const source = result ? null : shareDerivativeSource(publication, url);
     if (!result) try {
       if (source && derived.size < MAX_DERIVATIVES) {

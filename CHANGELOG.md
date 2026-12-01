@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.70
+
+- Reuse byte-verified remote share copies for offline fallbacks, avoiding redundant original/variant downloads while preserving icon inputs and missing/corrupt-copy checks.
+- Restore unchanged routes from compact, snapshot-bound cache receipts instead of transferring duplicate HTML through the renderer. Preserve exact output bytes and complete publication validation.
+- Report bounded media-role I/O and render-phase timings without media addresses or Page content.
+
 ## 0.3.69
 
 - Invalidate prepared media metadata when a PNG/JPEG/WebP is newly selected as a share image, so repeat builds retain the verified local input needed for its share derivative.

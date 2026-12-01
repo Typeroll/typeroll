@@ -177,18 +177,24 @@ export async function prepareMedia(publication, root, options = {}) {
       }
     });
   }
-  async function read(bucket, key, original = false) {
-    if (grants) {
-      const response = await request(original ? grants.originals[key] : grants.objects[key]?.get);
-      if (response.status === 404) { await response.body?.cancel(); return null; }
-      return responseBytes(response);
-    }
-    return sdkOperation('read_object', key, async () => {
-      try {
-        const result = await (original ? source : target).send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-        return await boundedBytes(result.Body);
-      } catch (error) { if (error?.$metadata?.httpStatusCode === 404) return null; throw error; }
-    });
+  async function read(bucket, key, original = false, role = original ? 'original' : key.endsWith('.receipt.json') ? 'variant_receipt' : 'variant') {
+    const started = Date.now(), counter = options.diagnostics && (options.diagnostics.roles[role] ??= { reads: 0, bytes: 0, ms: 0 });
+    if (counter) counter.reads++;
+    try {
+      let bytes;
+      if (grants) {
+        const response = await request(original ? grants.originals[key] : grants.objects[key]?.get);
+        if (response.status === 404) { await response.body?.cancel(); return null; }
+        bytes = await responseBytes(response);
+      } else bytes = await sdkOperation('read_object', key, async () => {
+        try {
+          const result = await (original ? source : target).send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+          return await boundedBytes(result.Body);
+        } catch (error) { if (error?.$metadata?.httpStatusCode === 404) return null; throw error; }
+      });
+      if (counter) counter.bytes += bytes?.length ?? 0;
+      return bytes;
+    } finally { if (counter) counter.ms += Date.now() - started; }
   }
   async function write(key, bytes, contentType) {
     if (grants) {
@@ -227,15 +233,15 @@ export async function prepareMedia(publication, root, options = {}) {
     const valid = receipt => receipt?.format === 1 && receipt.kind === target.kind && receipt.source_sha256 === entry.sha256 && receipt.mime_type === target.mime_type &&
       /^[a-f0-9]{64}$/.test(receipt.sha256) && [receipt.size_bytes, receipt.width, receipt.height].every(value => Number.isSafeInteger(value) && value > 0);
     let receipt, copy;
-    const receiptBytes = await read(manifest.public_bucket, target.receipt_key);
+    const receiptBytes = await read(manifest.public_bucket, target.receipt_key, false, 'share_receipt');
     if (receiptBytes) {
       try { receipt = JSON.parse(receiptBytes.toString()); } catch { receipt = null; }
       if (!valid(receipt)) throw new Error('Invalid share copy receipt');
-      copy = await read(manifest.public_bucket, target.key);
+      copy = await read(manifest.public_bucket, target.key, false, 'share_copy');
       if (!copy || hash(copy) !== receipt.sha256 || copy.length !== receipt.size_bytes) throw new Error('Prepared media failed byte verification');
     } else {
       if (options.materializeOnly) return;
-      copy = await read(manifest.public_bucket, target.key);
+      copy = await read(manifest.public_bucket, target.key, false, 'share_copy');
       if (!copy) {
         const source = await readSource(target.kind);
         if (!source) return;
@@ -259,7 +265,19 @@ export async function prepareMedia(publication, root, options = {}) {
       if (alias.key === entry.public_key) continue;
       if (hash(await putOnce(alias.key + target.suffix, copy, target.mime_type)) !== receipt.sha256) throw new Error('A public media path already contains different bytes. Choose a new path to preserve published versions.');
     }
-    if (!options.prepareOnly) media.share_copy = { kind: target.kind, url: target.url, mime_type: target.mime_type, width: receipt.width, height: receipt.height, sha256: receipt.sha256, size_bytes: receipt.size_bytes };
+    if (!options.prepareOnly) {
+      media.share_copy = { kind: target.kind, url: target.url, mime_type: target.mime_type, width: receipt.width, height: receipt.height, sha256: receipt.sha256, size_bytes: receipt.size_bytes };
+      // The offline renderer normally links to this verified remote copy. Keep
+      // these same bytes for its website fallback instead of downloading and
+      // rendering the source again when the redirect budget is exhausted.
+      const localPath = entry.public_path + target.suffix;
+      const destination = path.resolve(root, '.publication-media', localPath.slice(1));
+      if (!destination.startsWith(path.resolve(root, '.publication-media') + path.sep)) throw new Error('Invalid share copy output path');
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      await fs.writeFile(destination, copy);
+      sameHostFiles.push({ source: destination, path: localPath, local_only: true, share_copy_sha256: receipt.sha256 });
+    }
+    return true;
   }
   /** Verified bytes a share copy is made from: the original for a card, the chosen WebP variant for a photo. */
   const shareSource = (entry, media, original) => async kind => {
@@ -280,7 +298,7 @@ export async function prepareMedia(publication, root, options = {}) {
       if (!entry.source_key.startsWith(`private/${manifest.site_prefix}/originals/`) || !entry.public_key.startsWith(`${manifest.site_prefix}/`)) throw new Error('Media entry escaped its site namespace');
       const completionKey = mediaReceiptKey(manifest, entry);
       const canComplete = !options.cacheOnly && (!grants || Boolean(grants.objects[completionKey]));
-      const completionBytes = canComplete ? await read(manifest.public_bucket, completionKey) : null;
+      const completionBytes = canComplete ? await read(manifest.public_bucket, completionKey, false, 'completion_receipt') : null;
       const media = publication.media.find(item => item.id === entry.id);
       if (completionBytes) {
         const completed = JSON.parse(completionBytes.toString());
@@ -295,10 +313,13 @@ export async function prepareMedia(publication, root, options = {}) {
         media.width = completed.width; media.height = completed.height;
         media.variants = completed.variants.map(variant => ({ width: variant.width, format: variant.format, size_bytes: variant.size_bytes, sha256: variant.sha256,
           cdn_url: entry.cdn_url + mediaVariantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format) }));
-        // A large raster share image is copied from one prepared WebP variant at
-        // build time (share-images.mjs). Read that variant locally only for it.
+        const sharedCopy = await prepareShareCopy(entry, media, shareSource(entry, media));
+        // Without a verified remote share copy, the offline renderer still
+        // needs the prepared WebP variant for its local JPEG fallback.
         const websiteServed = manifest.delivery === 'static' || manifest.media_host === manifest.website_host;
-        if (!options.prepareOnly && !websiteServed && needsShareDerivative(publication, entry, completed.width)) {
+        if (!options.prepareOnly && !websiteServed && sharedCopy && options.diagnostics &&
+            (needsShareDerivative(publication, entry, completed.width) || (!isSiteIconEntry(publication, entry) && isShareImageEntry(publication, entry)))) options.diagnostics.share_sources_avoided++;
+        if (!options.prepareOnly && !websiteServed && !sharedCopy && needsShareDerivative(publication, entry, completed.width)) {
           const width = shareVariantWidth(completed.variants.filter(variant => variant.format === 'webp').map(variant => variant.width));
           const variant = completed.variants.find(candidate => candidate.format === 'webp' && candidate.width === width);
           if (variant) {
@@ -316,7 +337,7 @@ export async function prepareMedia(publication, root, options = {}) {
         // A durable completion receipt replaces library-wide revalidation. Only
         // artifacts included in this static output need downloading and hashing.
         // A share image on a separate media host is read locally for its PNG copy, never published on the website host.
-        const shareOnly = !(manifest.delivery === 'static' || manifest.media_host === manifest.website_host || isSiteIconEntry(publication, entry)) && isShareImageEntry(publication, entry);
+        const shareOnly = !sharedCopy && !(manifest.delivery === 'static' || manifest.media_host === manifest.website_host || isSiteIconEntry(publication, entry)) && isShareImageEntry(publication, entry);
         if (!options.prepareOnly && (manifest.delivery === 'static' || manifest.media_host === manifest.website_host || isSiteIconEntry(publication, entry) || shareOnly)) {
           const artifacts = [{ key: entry.source_key, original: true, sha256: entry.sha256, size_bytes: entry.size_bytes, path: entry.public_path },
             ...completed.variants.map(variant => { const suffix = mediaVariantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format); return { ...variant, key: entry.public_key + suffix, path: entry.public_path + suffix }; })];
@@ -340,7 +361,6 @@ export async function prepareMedia(publication, root, options = {}) {
             sameHostFiles.push({ source: destination, path: artifact.path, ...(localOnly ? { local_only: true } : {}) });
           }
         }
-        await prepareShareCopy(entry, media, shareSource(entry, media));
         return;
       }
       const completedVariants = [];
@@ -504,7 +524,7 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
   const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
   const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
   if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > entries.length || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('Invalid media preparation cursor');
-  const started = clock(), files = [], media = [], prepared = {}; let next = cursor, metadataReused = 0;
+  const started = clock(), files = [], media = [], prepared = {}, diagnostics = { roles: {}, share_sources_avoided: 0 }; let next = cursor, metadataReused = 0;
   const metadataEnabled = captureMetadata || Object.keys(preparedEntries).length > 0;
   while (next < entries.length && next - cursor < maxEntries && (next === cursor || clock() - started < budgetMs)) {
     // Prime the shared grant once, then overlap independent files. Only a fully
@@ -529,7 +549,7 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
         return;
       }
       const current = { ...publication, retained_media_manifests: [], media_manifest: { ...manifest, entries: [entry] }, media: [{ ...entry }] };
-      const output = await mediaContext.run(entry, () => prepareMedia(current, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles }));
+      const output = await mediaContext.run(entry, () => prepareMedia(current, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles, diagnostics }));
       if (materialize) {
         files.push(...output); if (manifest === publication.media_manifest) media.push(...current.media);
         // Older engines do not consume this index; keep their I/O unchanged.
@@ -551,5 +571,6 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
     }
     next += group.length;
   }
+  if (materialize) console.log('TYPEROLL_MEDIA_IO ' + JSON.stringify({ ...diagnostics, duration_ms: Math.max(0, clock() - started), metadata_reused: metadataReused }));
   return { cursor: next, total: entries.length, ...(materialize ? { files, media, prepared_entries: prepared, metadata_reused: metadataReused } : {}) };
 }
