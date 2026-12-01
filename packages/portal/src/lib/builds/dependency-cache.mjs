@@ -7,6 +7,12 @@ import { createHash } from 'node:crypto';
 export const MAX_DEPENDENCY_CACHE_BYTES = 128 * 1024 * 1024;
 export const DEPENDENCY_CACHE_MAGIC = Buffer.from('TYPEROLL-DEPENDENCIES-2\n');
 const MAX_DECODED_BYTES = 512 * 1024 * 1024, MAX_HEADER_BYTES = 8 * 1024 * 1024;
+async function runtimeIdentity() {
+  // Native dependencies are portable only within the same runtime/base OS.
+  // Read public OS metadata; never generate a diagnostic report containing env.
+  const os = await fs.readFile('/etc/os-release', 'utf8').catch(() => 'unavailable');
+  return { platform: process.platform, arch: process.arch, node: process.versions.node, abi: process.versions.modules, os };
+}
 const validPath = name => typeof name === 'string' && name.startsWith('node_modules/') && name.length < 1024 &&
   !/[\\\x00-\x1f\x7f]/.test(name) && name.split('/').every(part => part && part !== '.' && part !== '..');
 const validWorkspaces = values => Array.isArray(values) && values.every(value => typeof value === 'string' &&
@@ -53,7 +59,7 @@ export async function packDependencies(root, scope, workspaces = []) {
     }
   }
   await walk(path.join(root, 'node_modules'), 'node_modules'); validate(entries, workspaces);
-  const header = Buffer.from(JSON.stringify({ format: 2, scope, workspaces, entries }));
+  const header = Buffer.from(JSON.stringify({ format: 2, scope, workspaces, runtime: await runtimeIdentity(), entries }));
   if (header.length > MAX_HEADER_BYTES) throw Error('dependency_cache_limit');
   const length = Buffer.alloc(4); length.writeUInt32BE(header.length);
   async function* payload() {
@@ -113,7 +119,7 @@ export async function restoreDependencies(root, bytes, scope, expectedHash, work
     const length = (await reader.take(4)).readUInt32BE(0);
     if (!length || length > MAX_HEADER_BYTES) throw Error('dependency_cache_limit');
     const value = JSON.parse((await reader.take(length)).toString('utf8'));
-    if (value.format !== 2 || value.scope !== scope || JSON.stringify(value.workspaces) !== JSON.stringify(workspaces)) throw Error('dependency_cache_scope');
+    if (value.format !== 2 || value.scope !== scope || JSON.stringify(value.workspaces) !== JSON.stringify(workspaces) || JSON.stringify(value.runtime) !== JSON.stringify(await runtimeIdentity())) throw Error('dependency_cache_scope');
     validate(value.entries, workspaces);
     await fs.mkdir(directory); created = true;
     for (const entry of value.entries) if (entry.kind === 'directory') await fs.mkdir(path.join(root, entry.path), { recursive: true });

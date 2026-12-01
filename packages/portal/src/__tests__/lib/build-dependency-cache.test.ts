@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { dependencyCacheKey, dependencyWorkspaces } from '../../lib/builds/dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, DEPENDENCY_CACHE_MAGIC } from '../../lib/builds/dependency-cache.mjs';
 const roots: string[] = [];
@@ -35,7 +35,10 @@ it.each([
   [{ path: 'node_modules/link', kind: 'link', target: '../../outside' }],
   [{ path: 'node_modules/a', kind: 'link', target: 'b' }, { path: 'node_modules/a/write', kind: 'file', size: 0, mode: 420 }, { path: 'node_modules/b', kind: 'file', size: 0, mode: 420 }],
 ].map(entries => [entries]))('rejects unsafe archives before creating any files', async entries => {
-  const to = await root(), header = Buffer.from(JSON.stringify({ format: 2, scope: 'scope', workspaces: [], entries })), length = Buffer.alloc(4); length.writeUInt32BE(header.length);
+  const from = await root(), to = await root(); await fs.mkdir(path.join(from, 'node_modules'));
+  const baseline = gunzipSync(await packDependencies(from, 'scope')), headerLength = baseline.readUInt32BE(DEPENDENCY_CACHE_MAGIC.length);
+  const runtime = JSON.parse(baseline.subarray(DEPENDENCY_CACHE_MAGIC.length + 4, DEPENDENCY_CACHE_MAGIC.length + 4 + headerLength).toString()).runtime;
+  const header = Buffer.from(JSON.stringify({ format: 2, scope: 'scope', workspaces: [], runtime, entries })), length = Buffer.alloc(4); length.writeUInt32BE(header.length);
   const bytes = gzipSync(Buffer.concat([DEPENDENCY_CACHE_MAGIC, length, header]));
   await expect(restoreDependencies(to, bytes, 'scope', sha(bytes))).rejects.toThrow('dependency_cache');
   expect(await fs.readdir(to)).toEqual([]);
@@ -70,4 +73,15 @@ it('streams a native dependency larger than the Pages per-file limit and refuses
   const damaged = bytes.subarray(0, bytes.length - 8), failed = await root();
   await expect(restoreDependencies(failed, damaged, 'scope', sha(damaged))).rejects.toThrow();
   expect(await fs.readdir(failed)).toEqual([]);
+});
+
+it('refuses native dependencies captured on another base operating system', async () => {
+  const from = await root(), to = await root(); await fs.mkdir(path.join(from, 'node_modules'));
+  const original = gunzipSync(await packDependencies(from, 'scope')), start = DEPENDENCY_CACHE_MAGIC.length + 4;
+  const header = JSON.parse(original.subarray(start, start + original.readUInt32BE(DEPENDENCY_CACHE_MAGIC.length)).toString());
+  header.runtime.os = 'A different base operating system';
+  const changed = Buffer.from(JSON.stringify(header)), length = Buffer.alloc(4); length.writeUInt32BE(changed.length);
+  const bytes = gzipSync(Buffer.concat([DEPENDENCY_CACHE_MAGIC, length, changed]));
+  await expect(restoreDependencies(to, bytes, 'scope', sha(bytes))).rejects.toThrow('scope');
+  expect(await fs.readdir(to)).toEqual([]);
 });
