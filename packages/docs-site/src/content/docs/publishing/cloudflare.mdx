@@ -120,7 +120,11 @@ The engines can also restore a verified dependency archive for the same package
 manifest, dependency lock, npm settings and Linux/Node runtime. The archive is
 captured immediately after `npm ci --ignore-scripts`, before site scripts run.
 Changed inputs, missing archives or integrity failures use a fresh locked
-installation. Local and workspace dependency layouts are not cached.
+installation. Workspace links are allowed only into the publication’s frozen
+source, whose contents are included in the cache identity. Other local dependency
+layouts, workspace executable links and nested workspace installations are not
+cached. Large native dependencies use a streamed archive rather than the
+per-file limits for public website assets.
 
 A running engine can verify its own finished publication without starting a
 second provider build. This reservation is short-lived and scoped to the exact

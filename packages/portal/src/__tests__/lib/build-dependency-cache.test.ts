@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { dependencyCacheKey } from '../../lib/builds/dependency-cache-key.mjs';
-import { packDependencies, restoreDependencies } from '../../lib/builds/dependency-cache.mjs';
+import { dependencyCacheKey, dependencyWorkspaces } from '../../lib/builds/dependency-cache-key.mjs';
+import { packDependencies, restoreDependencies, DEPENDENCY_CACHE_MAGIC } from '../../lib/builds/dependency-cache.mjs';
 const roots: string[] = [];
 const root = async () => { const p = await fs.mkdtemp(path.join(os.tmpdir(), 'dependency-cache-')); roots.push(p); return p; };
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -31,11 +31,43 @@ it('restores executable files and contained bin links with byte integrity', asyn
   await expect(restoreDependencies(await root(), bytes, 'scope', '0'.repeat(64))).rejects.toThrow('integrity');
 });
 it.each([
-  [{ path: 'node_modules/../escaped', kind: 'file', bytes: '', mode: 420 }],
+  [{ path: 'node_modules/../escaped', kind: 'file', size: 0, mode: 420 }],
   [{ path: 'node_modules/link', kind: 'link', target: '../../outside' }],
-  [{ path: 'node_modules/a', kind: 'link', target: 'b' }, { path: 'node_modules/a/write', kind: 'file', bytes: '', mode: 420 }, { path: 'node_modules/b', kind: 'file', bytes: '', mode: 420 }],
+  [{ path: 'node_modules/a', kind: 'link', target: 'b' }, { path: 'node_modules/a/write', kind: 'file', size: 0, mode: 420 }, { path: 'node_modules/b', kind: 'file', size: 0, mode: 420 }],
 ].map(entries => [entries]))('rejects unsafe archives before creating any files', async entries => {
-  const to = await root(), bytes = gzipSync(JSON.stringify({ format: 1, scope: 'scope', entries }));
+  const to = await root(), header = Buffer.from(JSON.stringify({ format: 2, scope: 'scope', workspaces: [], entries })), length = Buffer.alloc(4); length.writeUInt32BE(header.length);
+  const bytes = gzipSync(Buffer.concat([DEPENDENCY_CACHE_MAGIC, length, header]));
   await expect(restoreDependencies(to, bytes, 'scope', sha(bytes))).rejects.toThrow('dependency_cache');
   expect(await fs.readdir(to)).toEqual([]);
+});
+
+it('binds a workspace installation to frozen source while allowing contained workspace links', async () => {
+  const files = source(), lock = JSON.parse(files['package-lock.json']);
+  lock.packages['node_modules/@example/shared'] = { resolved: 'packages/shared', link: true };
+  lock.packages['packages/shared'] = { name: '@example/shared', version: '1.0.0' };
+  const frozen = { ...files, 'package-lock.json': JSON.stringify(lock), 'packages/shared/package.json': '{"name":"@example/shared"}', 'packages/shared/index.js': 'export const value = 1;' };
+  const scope = dependencyCacheKey(frozen, '22.23.5'), workspaces = dependencyWorkspaces(frozen);
+  expect(scope).toMatch(/^[a-f0-9]{64}$/); expect(workspaces).toEqual(['packages/shared']);
+  if (!scope || !workspaces) throw Error('Expected a frozen-workspace cache');
+  expect(dependencyCacheKey({ ...frozen, 'packages/shared/index.js': 'changed' }, '22.23.5')).not.toBe(scope);
+  expect(dependencyCacheKey({ ...frozen, 'content/page.json': 'changed' }, '22.23.5')).toBe(scope);
+  const from = await root(), to = await root();
+  for (const dir of [from, to]) { await fs.mkdir(path.join(dir, 'packages/shared'), { recursive: true }); await fs.writeFile(path.join(dir, 'packages/shared/index.js'), 'frozen source'); }
+  await fs.mkdir(path.join(from, 'node_modules/@example'), { recursive: true });
+  await fs.symlink('../../packages/shared', path.join(from, 'node_modules/@example/shared'));
+  const bytes = await packDependencies(from, scope, workspaces);
+  await restoreDependencies(to, bytes, scope, sha(bytes), workspaces);
+  expect(await fs.readFile(path.join(to, 'node_modules/@example/shared/index.js'), 'utf8')).toBe('frozen source');
+  await expect(restoreDependencies(await root(), bytes, scope, sha(bytes), [])).rejects.toThrow('scope');
+});
+
+it('streams a native dependency larger than the Pages per-file limit and refuses truncation', async () => {
+  const from = await root(), to = await root(); await fs.mkdir(path.join(from, 'node_modules/native'), { recursive: true });
+  const handle = await fs.open(path.join(from, 'node_modules/native/large.node'), 'w');
+  await handle.truncate(30 * 1024 * 1024); await handle.close();
+  const bytes = await packDependencies(from, 'scope'); await restoreDependencies(to, bytes, 'scope', sha(bytes));
+  expect((await fs.stat(path.join(to, 'node_modules/native/large.node'))).size).toBe(30 * 1024 * 1024);
+  const damaged = bytes.subarray(0, bytes.length - 8), failed = await root();
+  await expect(restoreDependencies(failed, damaged, 'scope', sha(damaged))).rejects.toThrow();
+  expect(await fs.readdir(failed)).toEqual([]);
 });

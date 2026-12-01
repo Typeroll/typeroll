@@ -1,4 +1,4 @@
-import { dependencyCacheKey } from './dependency-cache-key.mjs';
+import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
 import fs from 'node:fs/promises';
@@ -487,7 +487,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       await run(['qualification.mjs']);
     } else {
       setStage('dependencies');
-      const dependencyScope = dependencyCacheKey(files, BUILD_RUNTIME);
+      const dependencyScope = dependencyCacheKey(files, BUILD_RUNTIME), workspaces = dependencyWorkspaces(files) ?? [];
       dependencyReport.cache = dependencyScope ? 'miss' : 'ineligible';
       let restoredDependencies = false;
       if (dependencyScope && job.dependency_cache?.scope === dependencyScope) {
@@ -495,7 +495,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           const response = await fetchImpl(storageUrl(job.dependency_cache.url), { redirect: 'error', signal: AbortSignal.timeout(30000) });
           if (!response.ok) throw Error('dependency_cache_unavailable');
           const cached = await responseBytes(response, MAX_DEPENDENCY_CACHE_BYTES);
-          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256);
+          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256, workspaces);
           restoredDependencies = true; dependencyReport.cache = 'hit'; dependencyReport.bytes = cached.length;
           console.log('TYPEROLL_DEPENDENCIES restored verified locked dependencies');
         } catch { console.log('TYPEROLL_DEPENDENCIES cache unavailable; installing the locked dependencies'); }
@@ -506,7 +506,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           try {
             // Capture before running any source script. Later build mutations
             // never enter a shared dependency cache.
-            const cached = await packDependencies(work, dependencyScope);
+            const cached = await packDependencies(work, dependencyScope, workspaces);
             const grant = await request('dependency-cache-upload', job.token, attempt);
             await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/octet-stream', body: cached, timeout: 60000 });
             dependencyHash = sha256(cached);
