@@ -245,3 +245,7 @@ in it is refused with a list of where it is used, unless you send
 Export block types to a `.tcblocks` file and import it on any site, in any
 Organization or Typeroll installation. On import, a block type whose name
 already exists is skipped, renamed or replaced, as you choose.
+
+A `.tcblocks` file is read in one request: it may be at most 8 MB, unpack to
+at most 24 MB, and hold at most 2 MB per file and 200 block types. A larger
+file or request body is refused with HTTP 413 before it is read.

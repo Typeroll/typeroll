@@ -18,17 +18,26 @@
 // Limits: the zip size and entry count are checked before any content is
 // read. Each file is decompressed as a stream that stops as soon as it passes
 // the per-file cap or the package total, so an oversized entry is refused
-// without being expanded in full. Entry names are validated to reject
+// without being expanded in full.
+//
+// A .tcblocks package is read in memory, unlike a .typeroll package
+// (packages/package-zip.ts): its files are the block type definitions
+// themselves, which are all validated together and written as datastore
+// documents, so streaming them would not lower what the import holds. The
+// limits keep the request body, the zip and its text within the memory of
+// one request (a Worker isolate has about 128 MB): a body of at most about
+// 11 MB (the zip as base64), an 8 MB zip and 24 MB of text. Real packages
+// are a few hundred KB. Entry names are validated to reject
 // absolute paths, `..` segments, backslashes and control characters, and
 // block directories must be slugs. No filesystem writes happen during
 // import — block types are written through the datastore.
 
 import JSZip from 'jszip';
 import type { BlockType, FieldDefinition } from '@typeroll/shared';
-import { inflateZipEntry } from './packages/package-zip';
 
-const MAX_ZIP_SIZE = 50 * 1024 * 1024;   // 50 MB input zip
-const MAX_TOTAL_UNCOMPRESSED = 200 * 1024 * 1024; // 200 MB after decompress
+export const MAX_BLOCK_PACKAGE_ZIP_BYTES = 8 * 1024 * 1024;
+const MAX_ZIP_SIZE = MAX_BLOCK_PACKAGE_ZIP_BYTES;
+const MAX_TOTAL_UNCOMPRESSED = 24 * 1024 * 1024; // after decompression
 const MAX_ENTRIES = 5_000;
 const MAX_BLOCKS_PER_PACKAGE = 200;
 const MAX_FILE_SIZE = 2 * 1024 * 1024;   // 2 MB per file, manifest.json and block.json included
@@ -59,6 +68,43 @@ export class BlockPackageError extends Error {
     super(message);
     this.name = 'BlockPackageError';
   }
+}
+
+/** The most a request carrying a .tcblocks package may send: the zip as base64 in JSON, with room for the other fields. */
+export const MAX_BLOCK_PACKAGE_BODY_BYTES = Math.ceil(MAX_ZIP_SIZE / 3) * 4 + 64 * 1024;
+
+export const blockPackageBodyTooLarge = () => new BlockPackageError(`The request is larger than a package of at most ${MAX_ZIP_SIZE / 1024 / 1024} MB allows.`, 'too_large');
+
+/**
+ * Decompress one zip entry as a stream. `take` sees each chunk's size and
+ * returns an error to stop reading at once; stream errors reject as they are.
+ */
+function inflateZipEntry(entry: JSZip.JSZipObject, take: (chunkBytes: number) => Error | undefined): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let done = false;
+    const stream = (entry as unknown as { internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array> }).internalStream('uint8array');
+    const fail = (error: Error) => { if (!done) { done = true; stream.pause(); reject(error); } };
+    stream
+      .on('data', (chunk: Uint8Array) => {
+        if (done) return;
+        const refused = take(chunk.byteLength);
+        if (refused) { fail(refused); return; }
+        chunks.push(chunk);
+        total += chunk.byteLength;
+      })
+      .on('error', (error: Error) => fail(error))
+      .on('end', () => {
+        if (done) return;
+        done = true;
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+        resolve(out);
+      });
+    stream.resume();
+  });
 }
 
 // ─── Pack ────────────────────────────────────────────────────────────────

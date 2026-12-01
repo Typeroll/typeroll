@@ -134,7 +134,7 @@ describe('package export', () => {
     const [template] = manifest.contents.block_templates!;
     const [media] = manifest.media;
     expect(media).toMatchObject({ sha256: sha(photo), content_type: 'image/png', filename: 'photo.png', alt_text: 'A loaf', demo: true });
-    expect(Buffer.from(files.get(media.path)!).equals(Buffer.from(photo))).toBe(true);
+    expect(Buffer.from(await files.read(media.path)).equals(Buffer.from(photo))).toBe(true);
     expect(template).toMatchObject({ kind: 'section', category: 'Heroes', preview: media.id });
     expect(JSON.stringify(template.blocks)).toContain(`typeroll-media:${media.id}`);
     // Styles the content uses only; the block type and global block it places.
@@ -432,6 +432,10 @@ describe('package routes', () => {
     expect(exported.status).toBe(200);
     expect(exported.headers.get('content-disposition')).toBe('attachment; filename="acme-2.0.typeroll"');
     const zip = new Uint8Array(await exported.arrayBuffer());
+    expect(exported.headers.get('typeroll-package-sha256')).toBe(sha(zip));
+    // Written to private storage as it was generated, answered from there, and removed once read.
+    expect([...objects.keys()].filter(key => key.includes('/packages/'))).toEqual([]);
+    expect(await getStore().listDocs(`${paths.site(SRC_ORG, SRC)}/package_downloads`)).toEqual([]);
     const exportable = await (await call('exportable', SRC, { method: 'GET' })).json() as Record<string, unknown[]>;
     expect(exportable.block_templates).toEqual([{ id: 'hero', name: 'Hero', kind: 'section', category: 'Heroes' }]);
     expect(exportable.font_families).toEqual(expect.arrayContaining([{ family: 'Test Sans', source: 'catalog' }]));
@@ -441,6 +445,9 @@ describe('package routes', () => {
     const imported = await call('import', DST, { method: 'POST', body: form });
     expect(imported.status).toBe(200);
     expect(await imported.json()).toMatchObject({ report: { created: { block_templates: ['hero'] } } });
+    // The upload was staged in private storage for the request and removed after it.
+    expect([...objects.keys()].filter(key => key.includes('/packages/uploads/'))).toEqual([]);
+    expect(await getStore().listDocs(`organizations/${DST_ORG}/package_uploads`)).toEqual([]);
     const full = new FormData();
     full.set('file', new File([zip], 'acme-2.0.typeroll'));
     full.set('options', JSON.stringify({ design: 'full' }));

@@ -43,20 +43,20 @@ export const SITE_PACKAGE_MEDIA_TYPE = 'application/vnd.typeroll.package+zip';
 export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/;
 
 /**
- * A package is read and imported in one request, in memory: the zip bytes, every unpacked file and the parsed
- * manifest are held together until the import completes. A Cloudflare Worker isolate has 128 MB, shared with the
- * runtime and the rest of the request, so the byte limits keep that peak well below it:
- *   zip (24) + unpacked files, manifest included (32) + parsed manifest (about 4 × 8) ≈ 88 MB at most,
- * and about 60 MB for a typical package, whose media are stored uncompressed and whose manifest is a few MB.
- * A multipart upload briefly holds the zip twice (48 MB) before it is read.
+ * A package file is never held whole: an upload or download is written to private storage as it arrives, an export
+ * as it is generated, and reading holds the manifest and one media or font file at a time (portal
+ * lib/packages/package-zip.ts). The manifest is parsed whole, so it bounds the memory an import needs: a Cloudflare
+ * Worker isolate has 128 MB, and an 8 MB manifest (about 32 MB parsed, plus the import's working copies) leaves room
+ * for one media file of at most the Media library's 25 MB and the read buffers.
  */
 export const PACKAGE_LIMITS = {
-  zip_bytes: 24 * 1024 * 1024,
-  uncompressed_bytes: 32 * 1024 * 1024,
+  zip_bytes: 200 * 1024 * 1024,
+  uncompressed_bytes: 400 * 1024 * 1024,
   manifest_bytes: 8 * 1024 * 1024,
   entries: 5000,
   media: 2000,
-  media_bytes: 24 * 1024 * 1024,
+  /** The Media library's own limit (portal media-storage.ts): a larger file could not be imported. */
+  media_bytes: 25 * 1024 * 1024,
   fonts: 60,
   block_templates: 500,
   page_templates: 100,

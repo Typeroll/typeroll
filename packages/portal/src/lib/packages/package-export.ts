@@ -39,7 +39,7 @@ import { privateMediaReferences } from '../publishing/media-manifest';
 import { appInstallations, isAppBlockType, isRecord, packageBlockTypeOf, rewriteStyleParts } from './package-common';
 import { defaultPackageMediaIO, type PackageMediaIO } from './package-media';
 import { mediaAddresses } from './demo-media';
-import { PackageError, packageIntegrity, sha256Hex, writeSitePackageZip } from './package-zip';
+import { PackageError, packageIntegrityOf, sha256Hex, streamSitePackageZip, type ByteSink, type PackageFileSource } from './package-zip';
 
 export interface PackageExportSelection {
   kind: 'collection' | 'site' | 'clipboard';
@@ -72,16 +72,27 @@ export interface PackageExportMeta {
 
 export interface PackageExportResult {
   manifest: SitePackage;
-  files: Map<string, Uint8Array>;
+  files: PackageFileSource;
   zip: Uint8Array;
   filename: string;
   sha256: string;
   warnings: string[];
 }
 
+/** A checked export, ready to be written: `write` emits the zip to a sink one file at a time. */
+export interface PreparedPackageExport {
+  manifest: SitePackage;
+  files: PackageFileSource;
+  filename: string;
+  warnings: string[];
+  /** Write the zip; refuses (package_too_large) as soon as it passes the package file limit. Returns the bytes written. */
+  write(sink: ByteSink): Promise<number>;
+}
+
 export interface BuiltPackage {
   manifest: SitePackage;
-  files: Map<string, Uint8Array>;
+  /** The package's files, read from the site one at a time when they are used. */
+  files: PackageFileSource;
   warnings: string[];
   /** With `media: 'reference'`: the library files the content uses, by the addresses it uses. */
   media: ClipboardMediaRef[];
@@ -317,17 +328,60 @@ function pageLinkRefs(blocks: readonly Block[]): string[] {
  * names something the site does not have, a media file cannot be read, or the
  * result would break the package limits.
  */
-export async function exportSitePackage(ctx: ExportCtx, selection: PackageExportSelection, meta: PackageExportMeta, options: { media?: PackageMediaIO; now?: Date } = {}): Promise<PackageExportResult> {
+export async function prepareSitePackageExport(ctx: ExportCtx, selection: PackageExportSelection, meta: PackageExportMeta, options: { media?: PackageMediaIO; now?: Date } = {}): Promise<PreparedPackageExport> {
   const { manifest, files, warnings } = await buildSitePackage(ctx, selection, meta, options);
   // Import counts the manifest within the unpacked total, so an export it would refuse is refused here.
   const manifestBytes = Buffer.byteLength(JSON.stringify(manifest, null, 2));
   if (manifestBytes > PACKAGE_LIMITS.manifest_bytes) throw new PackageError(`The package manifest would be ${Math.round(manifestBytes / 1024 / 1024)} MB; at most ${PACKAGE_LIMITS.manifest_bytes / 1024 / 1024} MB are allowed. Export fewer pages or templates at a time.`, 413, 'package_too_large');
-  const total = [...files.values()].reduce((sum, file) => sum + file.byteLength, manifestBytes);
+  const total = manifest.media.reduce((sum, media) => sum + media.bytes, 0) + (manifest.fonts ?? []).reduce((sum, font) => sum + font.bytes, 0) + manifestBytes;
   if (total > PACKAGE_LIMITS.uncompressed_bytes) throw new PackageError(`The package would hold ${Math.round(total / 1024 / 1024)} MB of files; at most ${PACKAGE_LIMITS.uncompressed_bytes / 1024 / 1024} MB are allowed`, 413, 'package_too_large');
-  const zip = await writeSitePackageZip(manifest, files);
-  if (zip.byteLength > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package would be ${Math.round(zip.byteLength / 1024 / 1024)} MB; at most ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB are allowed`, 413, 'package_too_large');
-  return { manifest, files, zip, filename: `${meta.id}-${meta.version}.typeroll`, sha256: sha256Hex(zip), warnings };
+  return {
+    manifest, files, warnings, filename: `${meta.id}-${meta.version}.typeroll`,
+    write(sink) {
+      let written = 0;
+      return streamSitePackageZip(manifest, files, {
+        async write(chunk) {
+          written += chunk.byteLength;
+          if (written > PACKAGE_LIMITS.zip_bytes) throw new PackageError(`The package would be more than ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB; at most ${PACKAGE_LIMITS.zip_bytes / 1024 / 1024} MB are allowed`, 413, 'package_too_large');
+          await sink.write(chunk);
+        },
+      });
+    },
+  };
 }
+
+/** Export a package in memory: for small packages and tests. Routes write it to private storage instead (package-download.ts). */
+export async function exportSitePackage(ctx: ExportCtx, selection: PackageExportSelection, meta: PackageExportMeta, options: { media?: PackageMediaIO; now?: Date } = {}): Promise<PackageExportResult> {
+  const prepared = await prepareSitePackageExport(ctx, selection, meta, options);
+  const chunks: Uint8Array[] = [];
+  const total = await prepared.write({ async write(chunk) { chunks.push(chunk.slice()); } });
+  const zip = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { zip.set(chunk, offset); offset += chunk.byteLength; }
+  return { manifest: prepared.manifest, files: prepared.files, zip, filename: prepared.filename, sha256: sha256Hex(zip), warnings: prepared.warnings };
+}
+
+
+/** A file of a package being built: its sha256 and size are known; the bytes are read when the package is written. */
+interface LazyFile { sha256: string; bytes: number; load: () => Promise<Uint8Array> }
+
+/** The files of a built package, read from the site one at a time. */
+class LazyFiles implements PackageFileSource {
+  readonly entries = new Map<string, LazyFile>();
+  paths() { return [...this.entries.keys()]; }
+  has(path: string) { return this.entries.has(path); }
+  async read(path: string): Promise<Uint8Array> {
+    const entry = this.entries.get(path);
+    if (!entry) throw new PackageError(`The package has no file ${path}`, 500, 'package_integrity_failed');
+    const bytes = await entry.load();
+    if (bytes.byteLength !== entry.bytes || sha256Hex(bytes) !== entry.sha256) {
+      throw new PackageError(`The file ${path} changed while the package was built; export again`, 409, 'package_media_unavailable');
+    }
+    return bytes;
+  }
+}
+
+const SHA256 = /^[a-f0-9]{64}$/;
 
 /** The package's manifest and files, without the zip: what exportSitePackage writes, and copied blocks. */
 export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportSelection, meta: PackageExportMeta, options: PackageBuildOptions = {}): Promise<BuiltPackage> {
@@ -478,20 +532,25 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
   // Design and fonts.
   const design = includeDesign ? packageDesign(siteSettings) : undefined;
   const fonts: PackageFont[] = [];
-  const files = new Map<string, Uint8Array>();
+  const files = new LazyFiles();
   if (selection.fonts) {
     const known = new Map(fontLibrary.map(font => [font.family.toLowerCase(), font.family]));
     const missing = selection.fonts.families.filter(family => !known.has(family.toLowerCase()));
     if (missing.length) throw invalid(`Only uploaded fonts travel as files; the Fonts library has no ${missing.map(family => `"${family}"`).join(', ')}. Catalog families need no files: the package's design names them.`);
     const families = new Set(selection.fonts.families.map(family => family.toLowerCase()));
     for (const font of fontLibrary.filter(entry => families.has(entry.family.toLowerCase()))) {
-      const bytes = await readSiteFontBytes(orgId, siteId, font);
-      const sha = sha256Hex(bytes);
+      // The library records each file's sha256 and size; the bytes are read when the package is written.
+      let sha = font.file.sha256, size = font.file.bytes;
+      if (!SHA256.test(sha ?? '') || !Number.isSafeInteger(size) || size <= 0) {
+        const bytes = await readSiteFontBytes(orgId, siteId, font);
+        sha = sha256Hex(bytes);
+        size = bytes.byteLength;
+      }
       const path = `fonts/${sha}.woff2`;
       if (files.has(path)) continue;
-      files.set(path, bytes);
+      files.entries.set(path, { sha256: sha, bytes: size, load: () => readSiteFontBytes(orgId, siteId, font) });
       fonts.push({
-        family: font.family, weight: font.weight, style: font.style, path, sha256: sha, bytes: bytes.byteLength,
+        family: font.family, weight: font.weight, style: font.style, path, sha256: sha, bytes: size,
         ...(font.category ? { category: font.category } : {}), redistributable: true,
         ...(font.licence?.note ? { licence_note: font.licence.note.slice(0, 500) } : {}),
       });
@@ -550,18 +609,24 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
     }
     let id = byMediaId.get(media.id);
     if (!id) {
-      const bytes = await io.read(orgId, siteId, media);
-      if (bytes.byteLength > PACKAGE_LIMITS.media_bytes) throw new PackageError(`The media file ${media.filename} is larger than a package allows (${PACKAGE_LIMITS.media_bytes / 1024 / 1024} MB)`, 413, 'package_too_large');
-      const sha = sha256Hex(bytes);
+      // A finished upload records its sha256 and size; other files are read once now to learn them.
+      // Either way the bytes are read (again) only when the package is written, one file at a time.
+      let sha = media.sha256 ?? '', size = media.size_bytes ?? 0;
+      if (media.storage?.state !== 'ready' || !SHA256.test(sha) || !Number.isSafeInteger(size) || size <= 0) {
+        const bytes = await io.read(orgId, siteId, media);
+        sha = sha256Hex(bytes);
+        size = bytes.byteLength;
+      }
+      if (size > PACKAGE_LIMITS.media_bytes) throw new PackageError(`The media file ${media.filename} is larger than a package allows (${PACKAGE_LIMITS.media_bytes / 1024 / 1024} MB)`, 413, 'package_too_large');
       id = `m-${sha.slice(0, 20)}`;
       byMediaId.set(media.id, id);
       const existing = packageMedia.get(id);
       if (existing) { if (demo.has(media.id)) existing.demo = true; }
       else {
         const path = `media/${sha}.${mediaFileExtension(media)}`;
-        files.set(path, bytes);
+        files.entries.set(path, { sha256: sha, bytes: size, load: () => io.read(orgId, siteId, media) });
         packageMedia.set(id, {
-          id, path, sha256: sha, bytes: bytes.byteLength, content_type: media.mime_type || 'application/octet-stream',
+          id, path, sha256: sha, bytes: size, content_type: media.mime_type || 'application/octet-stream',
           filename: (media.filename || `${id}.${mediaFileExtension(media)}`).slice(0, 200),
           ...(media.alt_text ? { alt_text: media.alt_text } : {}),
           ...(media.title ? { title: media.title } : {}),
@@ -607,7 +672,7 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
     contents: packaged,
     media: [...packageMedia.values()],
     ...(fonts.length ? { fonts } : {}),
-    integrity: packageIntegrity(files),
+    integrity: packageIntegrityOf([...files.entries].map(([path, file]) => ({ path, sha256: file.sha256 }))),
   };
   const errors = sitePackageErrors(manifest);
   if (errors.length) throw new PackageError(`The site's content cannot be packaged: ${errors[0]}${errors.length > 1 ? ` (and ${errors.length - 1} more)` : ''}`, 422, 'package_invalid', { errors: errors.slice(0, 50) });

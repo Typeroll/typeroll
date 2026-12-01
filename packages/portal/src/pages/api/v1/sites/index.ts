@@ -16,6 +16,7 @@ import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions } from '
 import { apiNewSiteFrom } from '../../../../lib/packages/new-site-requests';
 import { packageApiFailure } from '../../../../lib/packages/package-api';
 import { inlinePackageTooLarge, MAX_INLINE_PACKAGE_BODY_BYTES, readBoundedRequest } from '../../../../lib/packages/package-requests';
+import type { NewSiteFrom } from '../../../../lib/packages/new-site-source';
 import { PackageError } from '../../../../lib/packages/package-zip';
 import { apiUpdatedBy } from '../../../../lib/snippet-write';
 
@@ -93,11 +94,13 @@ export const POST: APIRoute = async ({ request }) => {
   let site: Awaited<ReturnType<typeof createSite>>['site'];
   let startedFrom: Awaited<ReturnType<typeof createSite>>['started_from'];
   let fromAudit: Record<string, unknown> | undefined;
+  let parsedFrom: NewSiteFrom | undefined;
   try {
     let start: Parameters<typeof createSite>[0]['from'];
     if (body.from !== undefined && body.from !== null) {
       const importOptions = parseNewSiteImportOptions(body.options);
-      const parsedFrom = await parseNewSiteFrom(body.from, { allowPackage: true });
+      // A source_url package is written to private storage as it downloads (package-requests.ts).
+      parsedFrom = await parseNewSiteFrom(body.from, { allowPackage: true, staging: ctx.tokenOrgId });
       // Only the decoded package is needed from here on; drop the base64 text before the package is read.
       delete body.from;
       const from = await apiNewSiteFrom(ctx.tokenOrgId, parsedFrom);
@@ -113,6 +116,8 @@ export const POST: APIRoute = async ({ request }) => {
   } catch (error) {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });
     return packageApiFailure(error, ctx);
+  } finally {
+    if (parsedFrom?.kind === 'package') await parsedFrom.discard?.().catch(() => undefined);
   }
   return apiResponse(
     ctx,

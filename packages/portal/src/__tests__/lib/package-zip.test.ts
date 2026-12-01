@@ -2,14 +2,14 @@
 // package that is damaged, changed, oversized, a zip bomb or carries files
 // outside the whitelist is refused before anything is used. Offline.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { PACKAGE_LIMITS, type SitePackage } from '@typeroll/shared';
-import { packageFileTooLarge, packageIntegrity, readSitePackageZip, writeSitePackageZip, zipDeclaredEntryCount } from '../../lib/packages/package-zip';
+import { MAX_SITE_MEDIA_BYTES } from '../../lib/packages/package-media';
+import { memorySource, packageFileTooLarge, packageIntegrity, readSitePackageZip, writeSitePackageZip, zipDeclaredEntryCount, type ByteSource } from '../../lib/packages/package-zip';
 
-afterEach(() => { vi.restoreAllMocks(); });
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
@@ -24,6 +24,21 @@ function manifest(files: Map<string, Uint8Array>, overrides: Partial<SitePackage
   };
 }
 
+/** A source of `size` bytes that refuses to be read: for checks that must not read at all. */
+const unreadable = (size: number): ByteSource => ({ size, read: async () => { throw new Error('read'); } });
+
+/** Set the uncompressed size the central directory declares for `name`. */
+function declareSize(zip: Uint8Array, name: string, size: number): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  for (let offset = 0; offset + 46 <= out.byteLength; offset++) {
+    if (view.getUint32(offset, true) !== 0x02014b50) continue;
+    const nameLength = view.getUint16(offset + 28, true);
+    if (new TextDecoder().decode(out.subarray(offset + 46, offset + 46 + nameLength)) === name) view.setUint32(offset + 24, size, true);
+  }
+  return out;
+}
+
 async function rawZip(entries: Record<string, Uint8Array | string>): Promise<Uint8Array> {
   const zip = new JSZip();
   for (const [name, content] of Object.entries(entries)) zip.file(name, content);
@@ -36,8 +51,8 @@ describe('package zip', () => {
     const written = await writeSitePackageZip(manifest(files), files);
     const read = await readSitePackageZip(written);
     expect(read.manifest.id).toBe('acme');
-    expect([...read.files.keys()]).toEqual([imagePath]);
-    expect(Buffer.from(read.files.get(imagePath)!).equals(Buffer.from(image))).toBe(true);
+    expect(read.files.paths()).toEqual([imagePath]);
+    expect(Buffer.from(await read.files.read(imagePath)).equals(Buffer.from(image))).toBe(true);
     // No entry carries the time of writing, so writing again gives the same bytes.
     const entries = Object.values((await JSZip.loadAsync(written)).files);
     expect(entries.filter(entry => entry.dir)).toEqual([]);
@@ -80,35 +95,34 @@ describe('package zip', () => {
   });
 
   it('refuses an oversized file and too many entries before reading', async () => {
-    await expect(readSitePackageZip(new Uint8Array(PACKAGE_LIMITS.zip_bytes + 1))).rejects.toMatchObject({ code: 'package_too_large' });
+    await expect(readSitePackageZip(unreadable(PACKAGE_LIMITS.zip_bytes + 1))).rejects.toMatchObject({ code: 'package_too_large' });
     const many: Record<string, string> = { 'typeroll.json': '{}' };
     for (let index = 0; index <= PACKAGE_LIMITS.entries; index++) many[`media/${index.toString(16).padStart(64, '0')}.png`] = '';
     await expect(readSitePackageZip(await rawZip(many))).rejects.toMatchObject({ code: 'package_too_large' });
   });
 
-  it('keeps the bytes a package holds in memory within a Worker isolate', () => {
-    // Reading holds the zip, every unpacked file and the parsed manifest (about four times its JSON) at once.
-    const peak = PACKAGE_LIMITS.zip_bytes + PACKAGE_LIMITS.uncompressed_bytes + 4 * PACKAGE_LIMITS.manifest_bytes;
-    expect(peak).toBeLessThanOrEqual(96 * 1024 * 1024);
+  it('allows one media file of the Media library limit and no more', () => {
+    expect(PACKAGE_LIMITS.media_bytes).toBe(MAX_SITE_MEDIA_BYTES);
     expect(PACKAGE_LIMITS.media_bytes).toBeLessThanOrEqual(PACKAGE_LIMITS.zip_bytes);
     expect(PACKAGE_LIMITS.manifest_bytes).toBeLessThan(PACKAGE_LIMITS.uncompressed_bytes);
+    // Reading holds the parsed manifest (about four times its JSON) and one file at a time, within a Worker isolate.
+    expect(4 * PACKAGE_LIMITS.manifest_bytes + PACKAGE_LIMITS.media_bytes).toBeLessThanOrEqual(64 * 1024 * 1024);
   });
 
-  it('names the limit when it refuses a package that was valid under earlier, larger limits', async () => {
-    expect(packageFileTooLarge(150 * 1024 * 1024).message).toBe('The package (150 MB) is larger than the 24 MB a package file may have');
-    await expect(readSitePackageZip(new Uint8Array(PACKAGE_LIMITS.zip_bytes + 1))).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: expect.stringContaining('24 MB') });
-    // A 40 MB media file was within the earlier 50 MB cap.
-    const large = new Uint8Array(40 * 1024 * 1024);
-    const path = `media/${sha(large)}.png`;
-    const files = new Map([[path, large]]);
-    const zip = await rawZip({ 'typeroll.json': JSON.stringify(manifest(files, { media: [] })), [path]: large });
-    await expect(readSitePackageZip(zip)).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: `${path} is larger than the 24 MB allowed for one file in a package` });
-    const many = new Map(Array.from({ length: 2 }, (_, index) => {
-      const bytes = new Uint8Array(20 * 1024 * 1024).fill(index + 1);
-      return [`media/${sha(bytes)}.png`, bytes] as const;
-    }));
-    const unpacked = await rawZip({ 'typeroll.json': JSON.stringify(manifest(many, { media: [] })), ...Object.fromEntries(many) });
-    await expect(readSitePackageZip(unpacked)).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: 'The package unpacks to more than the 32 MB allowed' });
+  it('names the limit when it refuses a package', async () => {
+    expect(packageFileTooLarge(250 * 1024 * 1024).message).toBe('The package (250 MB) is larger than the 200 MB a package file may have');
+    await expect(readSitePackageZip(unreadable(PACKAGE_LIMITS.zip_bytes + 1))).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: expect.stringContaining('200 MB') });
+    // A file that declares more than one file may have is refused before it is read.
+    const path = `media/${sha(image)}.png`;
+    const files = new Map([[path, image]]);
+    const small = await rawZip({ 'typeroll.json': JSON.stringify(manifest(files, { media: [] })), [path]: image });
+    await expect(readSitePackageZip(declareSize(small, path, 30 * 1024 * 1024))).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: `${path} is larger than the 25 MB allowed for one file in a package` });
+    // Declared sizes within each file's cap, but more than the package may unpack to in total.
+    const many: Record<string, Uint8Array> = {};
+    for (let index = 0; index < 17; index++) many[`media/${index.toString(16).padStart(64, '0')}.png`] = new Uint8Array([index]);
+    let unpacked = await rawZip({ 'typeroll.json': '{}', ...many });
+    for (const name of Object.keys(many)) unpacked = declareSize(unpacked, name, 24 * 1024 * 1024);
+    await expect(readSitePackageZip(unpacked)).rejects.toMatchObject({ status: 413, code: 'package_too_large', message: 'The package unpacks to more than the 400 MB allowed' });
   });
 
   it('refuses an entry whose data does not have the size its directory declares', async () => {
@@ -131,17 +145,19 @@ describe('package zip', () => {
     }
   });
 
-  it('checks the declared entry count before opening the zip', async () => {
+  it('checks the declared entry count before reading the directory', async () => {
     const files = new Map([[imagePath, image]]);
     const written = await writeSitePackageZip(manifest(files), files);
-    expect(zipDeclaredEntryCount(written)).toBe(2);
-    expect(zipDeclaredEntryCount(new TextEncoder().encode('not a zip at all, just some text'))).toBeUndefined();
-    const open = vi.spyOn(JSZip, 'loadAsync');
+    expect(await zipDeclaredEntryCount(memorySource(written))).toBe(2);
+    expect(await zipDeclaredEntryCount(memorySource(new TextEncoder().encode('not a zip at all, just some text')))).toBeUndefined();
+    const reads: Array<[number, number]> = [];
+    const counted = (bytes: Uint8Array): ByteSource => ({ size: bytes.byteLength, read: async (offset, length) => { reads.push([offset, length]); return bytes.subarray(offset, offset + length); } });
     const many: Record<string, string> = { 'typeroll.json': '{}' };
     for (let index = 0; index <= PACKAGE_LIMITS.entries; index++) many[`media/${index.toString(16).padStart(64, '0')}.png`] = '';
     const zip = await rawZip(many);
-    open.mockClear();
-    await expect(readSitePackageZip(zip)).rejects.toMatchObject({ status: 413, code: 'package_too_large' });
+    await expect(readSitePackageZip(counted(zip))).rejects.toMatchObject({ status: 413, code: 'package_too_large' });
+    // Only the end of the file, where the end record is, was read.
+    expect(reads).toEqual([[zip.byteLength - Math.min(zip.byteLength, 22 + 0xffff), Math.min(zip.byteLength, 22 + 0xffff)]]);
     // A ZIP64 placeholder count is more entries than a package may have.
     const placeholder = written.slice();
     const view = new DataView(placeholder.buffer);
@@ -150,9 +166,22 @@ describe('package zip', () => {
     view.setUint16(record + 8, 0xffff, true);
     view.setUint16(record + 10, 0xffff, true);
     await expect(readSitePackageZip(placeholder)).rejects.toMatchObject({ status: 413, code: 'package_too_large' });
-    expect(open).not.toHaveBeenCalled();
+    // A ZIP64 locator before the end record is refused, not misread.
+    const locator = new Uint8Array(written.byteLength + 20);
+    locator.set(written.subarray(0, record), 0);
+    new DataView(locator.buffer).setUint32(record, 0x07064b50, true);
+    locator.set(written.subarray(record), record + 20);
+    await expect(readSitePackageZip(locator)).rejects.toMatchObject({ status: 400, code: 'package_invalid', message: expect.stringContaining('ZIP64') });
     await readSitePackageZip(written);
-    expect(open).toHaveBeenCalledWith(written, { checkCRC32: false });
+  });
+
+  it('ends a read whose storage fails while an entry inflates', async () => {
+    const files = new Map([[imagePath, image]]);
+    const written = await writeSitePackageZip(manifest(files), files);
+    let reads = 0;
+    // Reads: the end record, the directory, the manifest's local header and name, then its compressed data.
+    const failing: ByteSource = { size: written.byteLength, read: async (offset, length) => { if (++reads === 5) throw new Error('storage failed'); return written.subarray(offset, offset + length); } };
+    await expect(readSitePackageZip(failing)).rejects.toMatchObject({ status: 400, code: 'package_invalid', message: 'typeroll.json could not be read: storage failed' });
   });
 
   it('verifies files by their sha256, not by the zip checksum', async () => {
@@ -169,6 +198,6 @@ describe('package zip', () => {
     }
     expect(replaced).toBe(2);
     const read = await readSitePackageZip(written);
-    expect(Buffer.from(read.files.get(imagePath)!).equals(Buffer.from(image))).toBe(true);
+    expect(Buffer.from(await read.files.read(imagePath)).equals(Buffer.from(image))).toBe(true);
   });
 });

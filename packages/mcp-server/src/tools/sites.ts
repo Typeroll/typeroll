@@ -57,7 +57,7 @@ export const siteTools: ToolDef[] = [
       from_site_version: z.string().optional().describe('With from_site_id: copy this version (branch) of the site instead of main. REST body: `from.version`.'),
       from_collection_entry: z.string().optional().describe('Start from this `package` entry of the organization collection. REST body: `from: { collection_entry }`.'),
       from_package_base64: z.string().optional().describe('Start from a whole-site .typeroll package, base64-encoded (at most 16 MB). REST body: `from: { package: { data_base64 } }`.'),
-      from_package_url: z.string().optional().describe('Start from a whole-site .typeroll package downloaded from this https:// address (up to 24 MB). REST body: `from: { package: { source_url } }`.'),
+      from_package_url: z.string().optional().describe('Start from a whole-site .typeroll package downloaded from this https:// address (up to 200 MB). REST body: `from: { package: { source_url } }`.'),
       design: z.enum(['full', 'styles', 'content']).optional().describe('With a template: how much of its look to take (default "full"). REST body: `options.design`.'),
       fonts: z.boolean().optional().describe('With a template and design "full": take its font roles and font files (default true). REST body: `options.fonts`.'),
       font_licence_confirmed: z.boolean().optional().describe('true: the user confirmed the licence of the template\'s font files allows use on the new site. REST body: `options.font_licence_confirmed`.'),

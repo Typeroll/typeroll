@@ -19,9 +19,12 @@ import { createSite } from '../../../lib/site-create';
 import { parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions, type NewSiteFrom } from '../../../lib/packages/new-site-source';
 import { sessionNewSiteFrom } from '../../../lib/packages/new-site-requests';
-import { packageFailureBody, packageFormData } from '../../../lib/packages/package-requests';
-import { packageFileTooLarge } from '../../../lib/packages/package-zip';
-import { PACKAGE_LIMITS } from '@typeroll/shared';
+import { discardPackages, packageFailureBody, packageMultipart, readBoundedRequest, type ReceivedPackage } from '../../../lib/packages/package-requests';
+import { multipartBoundary } from '../../../lib/packages/multipart-stream';
+import { PackageError } from '../../../lib/packages/package-zip';
+
+/** A plain form post (no package file) holds at most this much. */
+const MAX_FORM_BYTES = 1024 * 1024;
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const guard = await requireFullSession(cookies);
@@ -31,6 +34,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const isJson = type.includes('application/json');
   const acceptsJson = (request.headers.get('accept') ?? '').includes('application/json');
 
+  let received: ReceivedPackage | null = null;
   try {
     let fields: Record<string, unknown>;
     let from: NewSiteFrom | undefined;
@@ -40,13 +44,18 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       fields = body as Record<string, unknown>;
       if (fields.from !== undefined && fields.from !== null) from = await parseNewSiteFrom(fields.from, { allowPackage: false });
     } else {
-      const form = await packageFormData(request);
-      fields = {};
-      for (const [key, value] of form.entries()) if (typeof value === 'string') fields[key] = value;
-      const file = form.get('package');
-      if (file && typeof file !== 'string') {
-        if (file.size > PACKAGE_LIMITS.zip_bytes) throw packageFileTooLarge(file.size);
-        from = { kind: 'package', bytes: new Uint8Array(await file.arrayBuffer()) };
+      if (multipartBoundary(type)) {
+        // The package file is written to private storage as it arrives (package-requests.ts).
+        const form = await packageMultipart(request, session.orgId, 'package');
+        fields = form.fields;
+        received = form.package;
+      } else {
+        const form = await readBoundedRequest(request, MAX_FORM_BYTES, () => new PackageError(`The form may be at most ${MAX_FORM_BYTES / 1024 / 1024} MB`, 413, 'package_too_large'), body => body.formData());
+        fields = {};
+        for (const [key, value] of form.entries()) if (typeof value === 'string') fields[key] = value;
+      }
+      if (received) {
+        from = { kind: 'package', bytes: received.source };
       } else if (typeof fields.from === 'string' && fields.from) {
         let parsed: unknown;
         try { parsed = JSON.parse(fields.from); } catch { return json({ error: 'from must be JSON', code: 'site_source_invalid' }, 400); }
@@ -82,5 +91,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     const refused = packageFailureBody(error);
     if (!refused) throw error;
     return json(refused.body, refused.status);
+  } finally {
+    await discardPackages(received);
   }
 };

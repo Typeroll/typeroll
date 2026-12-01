@@ -8,7 +8,7 @@
 import type { APIRoute } from 'astro';
 import { apiCanDesign, apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { importSitePackage, parseImportOptions } from '../../../../../../lib/packages/package-import';
-import { packageFromJson } from '../../../../../../lib/packages/package-requests';
+import { discardPackages, packageFromJson, type ReceivedPackage } from '../../../../../../lib/packages/package-requests';
 import { apiUpdatedBy } from '../../../../../../lib/snippet-write';
 import { packageApiFailure } from '../../../../../../lib/packages/package-api';
 
@@ -18,10 +18,13 @@ export const POST: APIRoute = async ({ request, params }) => {
   const ctx = guard.value;
   if (ctx.extensionIdentity) return apiError('Extension credentials cannot import packages', 403, ctx);
   if (ctx.permission === 'read') return apiError('Insufficient permission (write required)', 403, ctx);
+  let received: ReceivedPackage | null = null;
   try {
-    const { bytes, options } = await packageFromJson(request);
+    // source_url is written to private storage as it downloads (package-requests.ts).
+    const { options, ...upload } = await packageFromJson(request, ctx.orgId);
+    received = upload;
     const parsed = parseImportOptions(options);
-    const report = await importSitePackage({ orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, permission: ctx.permission, design: apiCanDesign(ctx), actor: apiUpdatedBy(ctx.keyPrefix) }, bytes, parsed);
+    const report = await importSitePackage({ orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, permission: ctx.permission, design: apiCanDesign(ctx), actor: apiUpdatedBy(ctx.keyPrefix) }, upload.source, parsed);
     return apiResponse(ctx, { report }, 200, { options: parsed });
-  } catch (error) { return packageApiFailure(error, ctx); }
+  } catch (error) { return packageApiFailure(error, ctx); } finally { await discardPackages(received); }
 };

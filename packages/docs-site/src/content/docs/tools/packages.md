@@ -51,32 +51,46 @@ The manifest lists the sha256 of every file. Import refuses a package whose
 files do not match, that is missing a file or carries one more, that holds
 anything outside these paths, or that breaks a limit:
 
-| Limit                         | Value |
-| ----------------------------- | ----- |
-| Package file                  | 24 MB |
-| Unpacked files in total       | 32 MB |
-| Manifest                      | 8 MB  |
-| Entries                       | 5,000 |
-| Media files                   | 2,000 |
-| One media file in a package   | 24 MB |
-| One file in the Media library | 25 MB |
-| Font files                    | 60    |
-| Block templates               | 500   |
-| Page templates                | 100   |
-| Global blocks                 | 200   |
-| Block types                   | 200   |
-| Styles                        | 300   |
-| Menus                         | 50    |
-| Pages                         | 2,000 |
+| Limit                                    | Value  |
+| ---------------------------------------- | ------ |
+| Package file                             | 200 MB |
+| Unpacked files in total                  | 400 MB |
+| Manifest                                 | 8 MB   |
+| `data_base64` (the package inside JSON)  | 16 MB  |
+| Entries                                  | 5,000  |
+| Media files                              | 2,000  |
+| One media file (the Media library limit) | 25 MB  |
+| Font files                               | 60     |
+| Block templates                          | 500    |
+| Page templates                           | 100    |
+| Global blocks                            | 200    |
+| Block types                              | 200    |
+| Styles                                   | 300    |
+| Menus                                    | 50     |
+| Pages                                    | 2,000  |
 
-A package is read and imported in one request, in memory, so the size limits
-keep it well within the memory of a single request. Since Core 0.3.66 they are
-lower than before (200 MB package file, 400 MB unpacked, 20 MB manifest, 50 MB
-per media file). A larger package, including one exported under the earlier
-limits, is refused with `package_too_large` and a message that names the limit;
-nothing is imported. Export the content in smaller parts, for example a few
-templates or pages at a time, and import each part. Export refuses a package
-that import would refuse, including a manifest over 8 MB.
+A package is never held in memory whole. An uploaded file and a `source_url`
+download are written to private storage as they arrive, and then read from
+there one file at a time: the manifest first, then each media and font file,
+which is checked against its sha256 before it is used. An export is written to
+private storage as it is generated and downloaded from there. The private
+storage is the one the Fonts library uses: the Organization's R2 bucket, the
+platform's private bucket, or, on a self-hosted portal without R2, the
+datastore. An uploaded package is removed when its request ends, an export from
+the portal once it is downloaded, and an export through the API or MCP after
+an hour.
+
+The manifest is read whole, so it has its own limit, and one media file may be
+as large as the Media library accepts. `data_base64` arrives inside a JSON body
+and is decoded in memory, so it is limited to 16 MB: send a larger package as
+`source_url`, or upload it in the portal. A package that breaks a limit is
+refused with `package_too_large` and a message that names the limit, before
+anything is imported; an upload or download is refused as soon as it passes
+200 MB, without reading the rest. Earlier versions accepted a manifest of up to
+20 MB and media files of up to 50 MB in a package; such a package is refused.
+Export refuses a package that import would refuse, including a manifest over
+8 MB: export the content in smaller parts, for example a few templates or pages
+at a time.
 
 ## What travels
 
@@ -369,7 +383,7 @@ block templates, each with its `template_id` (see
 
 Read a package and show what importing it would do, without changing
 anything. Send `data_base64` (at most 16 MB) or `source_url` (an `https://`
-address, up to 24 MB) and `options`. The answer is
+address, up to 200 MB) and `options`. The answer is
 `{ package, signature, plan, warnings, errors, needs }`: the plan lists each
 style, block type, template, global block, menu, page and media file with its
 action (`create`, `reuse`, `rename`, `replace`, `skip`), and the id maps.

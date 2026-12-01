@@ -16,6 +16,7 @@ import { vstore } from '../../lib/version-store';
 import { listBlockTemplates } from '../../lib/block-templates-store';
 import { importSitePackageIntoVersion, preparePackageImport, serializablePlan } from '../../lib/packages/package-import';
 import { insertFromCollection } from '../../lib/collections/collections';
+import { memoryFiles } from '../../lib/packages/package-zip';
 import { readDesignTokenAudit } from '../../lib/design-token-audit';
 import { buildSiteReadiness, type ReadinessInput } from '../../lib/site-readiness';
 import { publicationPlaceholderWarnings } from '../../lib/placeholder-content';
@@ -106,7 +107,7 @@ describe('sample text in the site\'s language', () => {
   it('imports one language per template, the site\'s, and says which', async () => {
     await seed();
     const ctx = { orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID };
-    const prepared = await preparePackageImport(ctx, { manifest: pkg(), files: new Map() }, { design: 'content' });
+    const prepared = await preparePackageImport(ctx, { manifest: pkg(), files: memoryFiles() }, { design: 'content' });
     expect(serializablePlan(prepared).template_languages).toEqual([
       { section: 'block_templates', id: 'welcome', language: 'sv', available: ['sv'] },
       { section: 'page_templates', id: 'landing', language: 'sv-SE', available: ['sv-SE'] },
@@ -124,7 +125,7 @@ describe('sample text in the site\'s language', () => {
 
   it('keeps the template\'s own text for a site in another language', async () => {
     await seed({ language: 'de' });
-    const prepared = await preparePackageImport({ orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID }, { manifest: pkg(), files: new Map() }, { design: 'content' });
+    const prepared = await preparePackageImport({ orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID }, { manifest: pkg(), files: memoryFiles() }, { design: 'content' });
     expect(prepared.templateLanguages.map(entry => entry.language)).toEqual([null, null]);
     expect(JSON.stringify(prepared.pkg.contents.block_templates)).toContain('Hello');
   });

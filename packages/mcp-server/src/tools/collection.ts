@@ -48,7 +48,7 @@ export const collectionTools: ToolDef[] = [
       'Add a Typeroll package (.typeroll) to the organization collection without changing the site. A collection package becomes one entry per block template, page template, free global block and block type, each with what it depends on; a site package is kept whole as one entry of kind "package". Its menus, design, settings pages and font files are not entries. The source package, publisher and verified signature are recorded. Returns 201 { entries, warnings }.',
     inputSchema: {
       data_base64: z.string().optional().describe('The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url.'),
-      source_url: z.string().optional().describe('An https:// address to download the package from (up to 24 MB).'),
+      source_url: z.string().optional().describe('An https:// address to download the package from (up to 200 MB).'),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, 'collection/import', Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined))))),
   },

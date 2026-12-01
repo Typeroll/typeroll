@@ -1066,7 +1066,7 @@ Add a Typeroll package (.typeroll) to the organization collection without changi
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB). |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB). |
 
 ### `insert_from_collection`
 
@@ -2685,7 +2685,7 @@ Read a Typeroll package and show what importing it into the site would do, witho
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB), instead of data_base64. |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
 | `options` | body | object | no |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -2700,7 +2700,7 @@ Import a Typeroll package into the site: media first (into the Media library, re
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `data_base64` | body | string | no | The .typeroll file, base64-encoded (at most 16 MB). Send this or source_url. |
-| `source_url` | body | string | no | An https:// address to download the package from (up to 24 MB), instead of data_base64. |
+| `source_url` | body | string | no | An https:// address to download the package from (up to 200 MB), instead of data_base64. |
 | `options` | body | object | yes |  |
 | `version` | body | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -4524,7 +4524,7 @@ Create + bootstrap a NEW site in your org. Blank (default): seeds default settin
 | `from_site_version` | body | string | no | With from_site_id: copy this version (branch) of the site instead of main. REST body: `from.version`. |
 | `from_collection_entry` | body | string | no | Start from this `package` entry of the organization collection. REST body: `from: { collection_entry }`. |
 | `from_package_base64` | body | string | no | Start from a whole-site .typeroll package, base64-encoded (at most 16 MB). REST body: `from: { package: { data_base64 } }`. |
-| `from_package_url` | body | string | no | Start from a whole-site .typeroll package downloaded from this https:// address (up to 24 MB). REST body: `from: { package: { source_url } }`. |
+| `from_package_url` | body | string | no | Start from a whole-site .typeroll package downloaded from this https:// address (up to 200 MB). REST body: `from: { package: { source_url } }`. |
 | `design` | body | "full" \| "styles" \| "content" | no | With a template: how much of its look to take (default "full"). REST body: `options.design`. |
 | `fonts` | body | boolean | no | With a template and design "full": take its font roles and font files (default true). REST body: `options.fonts`. |
 | `font_licence_confirmed` | body | boolean | no | true: the user confirmed the licence of the template's font files allows use on the new site. REST body: `options.font_licence_confirmed`. |

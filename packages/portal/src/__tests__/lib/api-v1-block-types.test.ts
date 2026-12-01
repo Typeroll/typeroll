@@ -401,6 +401,10 @@ describe('v1 block types: export and import', () => {
     expect((await s.getDoc<BlockType>(paths.blockType(ORG, SITE, 'card', MAIN_VERSION_ID)))!.label).toBe('Card');
 
     expect((await call('import', 'POST', { body: { zip_base64: zip, on_conflict: 'merge' } })).status).toBe(400);
+    // A body larger than an 8 MB package needs is refused before it is buffered.
+    const { MAX_BLOCK_PACKAGE_BODY_BYTES } = await import('../../lib/block-packages');
+    const oversized = await call('import', 'POST', { body: { zip_base64: 'A'.repeat(MAX_BLOCK_PACKAGE_BODY_BYTES) } });
+    expect(oversized.status).toBe(413);
   });
 
   it('validates each imported definition and reports failures without writing them', async () => {

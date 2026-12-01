@@ -41,7 +41,7 @@ import { defaultPackageMediaIO, findMediaBySha, mediaAddresses, type PackageMedi
 import { parsePagePosition, placePackageBlocks, type PagePosition, type PlaceCtx } from './package-place';
 import type { PackageImportReport, PreparedImport } from './package-import';
 import { isRecord } from './package-common';
-import { PackageError, packageIntegrity, sha256Hex } from './package-zip';
+import { memoryFiles, PackageError, packageIntegrity, sha256Hex, type PackageFiles } from './package-zip';
 
 /** This portal's origin, as copied clipboards name it. */
 export function portalOrigin(request: Request, env: NodeJS.ProcessEnv = process.env): string {
@@ -315,17 +315,17 @@ export async function pasteBlocks(ctx: PasteCtx, request: PasteRequest, deps: { 
   const { clipboard } = request;
   const samePortal = !clipboard.source.portal || clipboard.source.portal === ctx.portal;
   const sameSite = samePortal && clipboard.source.site_id === ctx.siteId && (!clipboard.source.site_key || clipboard.source.site_key === siteKey(ctx.orgId, ctx.siteId));
-  let read: { manifest: SitePackage; files: Map<string, Uint8Array> };
+  let read: PackageFiles;
   let warnings: string[] = [];
   let counts: PasteResult['media'] = { copied: 0, reused: 0, left_out: 0, kept_external: 0 };
   if (sameSite) {
     // The site's own styles, block types, global blocks and media: nothing to import.
     const { global_blocks: _globals, styles: _styles, block_types: _types, ...rest } = clipboard.package.contents;
     void _globals; void _styles; void _types;
-    read = { manifest: { ...clone(clipboard.package), contents: clone(rest) }, files: new Map() };
+    read = { manifest: { ...clone(clipboard.package), contents: clone(rest) }, files: memoryFiles() };
   } else {
     const resolved = await otherSitePackage(ctx, clipboard, deps.sourceAccess, io);
-    read = { manifest: resolved.pkg, files: resolved.files };
+    read = { manifest: resolved.pkg, files: memoryFiles(resolved.files) };
     warnings = resolved.warnings;
     counts = resolved.counts;
   }

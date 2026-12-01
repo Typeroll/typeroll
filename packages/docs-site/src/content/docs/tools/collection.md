@@ -141,7 +141,10 @@ kept whole as one `package` entry. The package's menus, design, settings pages
 and font files are not entries; import the package into a site to use them.
 The answer is `{ entries, warnings }`. Each entry records the package, its
 publisher and whether its signature was verified. Media files follow the same
-types and size limit as a package imported into a site.
+types and size limit as a package imported into a site. The package is read as
+for an import (see [the package file](../packages/#the-file)): its files are
+stored in the collection one at a time, so a package of up to 200 MB can be
+added.
 
 ## Start a new site from a collection package
 
