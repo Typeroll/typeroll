@@ -18,7 +18,8 @@ function input(overrides: Partial<ReadinessInput> = {}, settings: Partial<SiteSe
     settings: { ...defaultSiteSettings, site_name: 'Acme', logo: '/logo.png', favicon: '/favicon.png', default_og_image: 'https://cdn.example/share.png',
       organization: { name: 'Acme', same_as: ['https://github.com/acme'] }, scripts_head: '<meta name="google-site-verification" content="x">', ...settings },
     pages, partials: overrides.partials ?? [nav(['/about/', '/contact/', '/privacy/'])], templates: [], contentTypes: [], blockTypes: [], menus: overrides.menus, siteFields: overrides.siteFields, snippets: overrides.snippets, liveFiles: overrides.liveFiles,
-    media: overrides.media ?? [], apps: 'apps' in overrides ? overrides.apps! : { apps: { analytics: { enabled: true, config: {} } } } as never,
+    media: overrides.media ?? [], apps: 'apps' in overrides ? overrides.apps! : { apps: { analytics: { enabled: true, config: { beacon_token: 'token', site_tag: 'tag' } } } } as never,
+    analyticsSite: 'analyticsSite' in overrides ? overrides.analyticsSite : { status: 'ok', message: 'Cloudflare has the Web Analytics site tag enabled.', next_step: 'None needed.' },
     links: overrides.links ?? { links: ['/about/', '/contact/', '/privacy/'].map(path => ({ from: 'partial:header', path })) },
     zone: overrides.zone ?? { status: 'no_host' },
   };
@@ -161,6 +162,45 @@ describe('site launch readiness', () => {
     const item = byId(buildSiteReadiness(input({ zone: { status: 'no_permission', host: 'example.com' } }))).ai_crawler_zone_conflict;
     expect(item.status).toBe('suggestion');
     expect(item.fix).toContain('Security > Settings > Bot traffic');
+  });
+});
+
+describe('Analytics setup readiness', () => {
+  const rule = (id: string) => ({ id, name: 'link_click', destination: 'outbound', parameters: [] });
+  const analytics = (state: Record<string, unknown>) => ({ apps: { analytics: state } }) as never;
+  const enabled = analytics({ enabled: true, config: { beacon_token: 'token', site_tag: 'tag' } });
+
+  it('reports a Web Analytics site Cloudflare has turned off, removed or labelled with another host as a coded warning', () => {
+    for (const code of ['analytics_site_disabled', 'analytics_site_not_found', 'analytics_site_host_mismatch']) {
+      const item = byId(buildSiteReadiness(input({ apps: enabled, analyticsSite: { status: 'problem', code, message: `Problem ${code}.`, next_step: `Fix ${code}.` } }))).analytics_setup;
+      expect(item).toMatchObject({ status: 'warning', code, message: `Problem ${code}.`, fix: `Fix ${code}.` });
+      expect(item.guide).toMatch(/#analytics-setup$/);
+    }
+  });
+
+  it('turns a provider or permission failure into a suggestion, and a missing check into a suggestion too', () => {
+    const unknown = byId(buildSiteReadiness(input({ apps: enabled, analyticsSite: { status: 'unknown', code: 'analytics_cloudflare_access_required', message: 'Typeroll could not check it.', next_step: 'Approve the update.' } }))).analytics_setup;
+    expect(unknown).toMatchObject({ status: 'suggestion', code: 'analytics_cloudflare_access_required', fix: 'Approve the update.' });
+    expect(byId(buildSiteReadiness(input({ apps: enabled, analyticsSite: undefined }))).analytics_setup.status).toBe('suggestion');
+  });
+
+  it('prefers a live ok over a saved disabled setup, but keeps other saved actions', () => {
+    const saved = (code: string) => analytics({ enabled: true, config: { beacon_token: 'token', site_tag: 'tag' },
+      setup: { status: 'action_required', code, message: `Saved ${code}.`, next_step: 'Enable Analytics again.', checked_at: '2026-11-01T00:00:00.000Z' } });
+    expect(byId(buildSiteReadiness(input({ apps: saved('analytics_site_disabled') }))).analytics_setup.status).toBe('ok');
+    expect(byId(buildSiteReadiness(input({ apps: saved('analytics_cloudflare_access_required') }))).analytics_setup)
+      .toMatchObject({ status: 'warning', code: 'analytics_cloudflare_access_required', message: 'Saved analytics_cloudflare_access_required.' });
+    expect(byId(buildSiteReadiness(input({ apps: analytics({ enabled: true, config: {} }), analyticsSite: null }))).analytics_setup)
+      .toMatchObject({ status: 'warning', code: 'analytics_not_provisioned' });
+  });
+
+  it('warns when Analytics is disabled while event rules expect it to record installed apps’ events', () => {
+    const off = byId(buildSiteReadiness(input({ apps: analytics({ enabled: false, config: { event_rules: [rule('a'), rule('b')] } }), analyticsSite: null }))).analytics_setup;
+    expect(off).toMatchObject({ status: 'warning', code: 'analytics_events_not_recorded' });
+    expect(off.message).toBe('Analytics is disabled, so events from installed apps that match its 2 event rules (for example link click events) are not recorded.');
+    expect(off.fix).toContain('Enable Analytics');
+    expect(byId(buildSiteReadiness(input({ apps: analytics({ enabled: false, config: { event_rules: [] } }), analyticsSite: null }))).analytics_setup.status).toBe('ok');
+    expect(byId(buildSiteReadiness(input({ apps: null, analyticsSite: null }))).analytics_setup.status).toBe('ok');
   });
 });
 

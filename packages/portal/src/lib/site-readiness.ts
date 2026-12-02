@@ -17,9 +17,11 @@ import { placeholderEditorHref, placeholderFindings, placeholderLine } from './p
 import { missingRequiredSiteFields } from './site-fields-write';
 import { vstore } from './version-store';
 import { compareZoneAiPolicy, type ZoneAiPolicyRead } from './publishing/zone-ai-policy';
+import { analyticsSetupView } from './apps/analytics-setup';
+import type { AnalyticsSiteCheck } from './apps/analytics-site-check';
 
 export const READINESS_ITEM_IDS = [
-  'share_image', 'home_description', 'organization', 'same_as', 'favicon', 'analytics_consent', 'search_console',
+  'share_image', 'home_description', 'organization', 'same_as', 'favicon', 'analytics_consent', 'analytics_setup', 'search_console',
   'privacy_page', 'contact_page', 'not_found_page',
   'indexable_pages', 'orphan_pages', 'menus', 'site_fields', 'live_snippets', 'demo_media', 'placeholders', 'time_zone', 'duplicate_titles', 'duplicate_descriptions', 'heading_h1', 'long_descriptions',
   'duplicate_fonts', 'custom_css_overrides',
@@ -38,6 +40,8 @@ export interface ReadinessItem {
   details?: string[];
   /** Where to fix each detail in the portal, when it has a place (same order as details). */
   links?: Array<{ label: string; href: string }>;
+  /** Stable machine-readable cause, when the item reports one (for example analytics_site_disabled). */
+  code?: string;
 }
 
 export interface SiteReadinessReport {
@@ -75,6 +79,8 @@ export interface ReadinessInput {
   apps: SiteApps | null;
   links: Pick<InternalLinkReport, 'links'>;
   zone: ZoneAiPolicyRead;
+  /** The live check of the enabled Analytics app's Web Analytics site; null when there was nothing to check, absent when not run. */
+  analyticsSite?: AnalyticsSiteCheck | null;
   now?: Date;
 }
 
@@ -225,6 +231,10 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
   } else {
     items.push(item('analytics_consent', 'suggestion', 'No analytics is set up, so visits and AI referrals are not measured.', 'Enable the Analytics app (cookieless) or add your tags in the Integrations app with the cookie banner on.'));
   }
+
+  // analytics_setup: Analytics records what installed apps send only while it is enabled, and Cloudflare measures
+  // visits only while its Web Analytics site is enabled for the site's host.
+  items.push(analyticsSetupItem(input.apps?.apps?.analytics, input.analyticsSite, input.now ?? new Date()));
 
   // search_console
   items.push(/google-site-verification/i.test(settings.scripts_head ?? '')
@@ -423,6 +433,27 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
   };
 }
 
+/** Web Analytics site codes the live check re-reads; a live "ok" supersedes a saved setup with one of these. */
+const LIVE_ANALYTICS_CODES = new Set(['analytics_site_disabled', 'analytics_site_host_mismatch', 'analytics_site_not_found']);
+
+function analyticsSetupItem(state: NonNullable<SiteApps['apps']>['analytics'], live: AnalyticsSiteCheck | null | undefined, now: Date): ReadinessItem {
+  const coded = (entry: ReadinessItem, code?: string): ReadinessItem => code ? { ...entry, code } : entry;
+  const setup = analyticsSetupView(state, now);
+  if (!state?.enabled) {
+    return setup?.status === 'warning' && setup.message
+      ? coded(item('analytics_setup', 'warning', setup.message, setup.next_step ?? 'Enable Analytics.'), setup.code)
+      : item('analytics_setup', 'ok', 'Analytics is off, and no event rules expect it to record events.', 'None needed.');
+  }
+  if (live?.status === 'problem') return coded(item('analytics_setup', 'warning', live.message, live.next_step), live.code);
+  if (setup?.status === 'action_required' && !(live?.status === 'ok' && LIVE_ANALYTICS_CODES.has(setup.code ?? ''))) {
+    return coded(item('analytics_setup', 'warning', setup.message ?? 'Analytics is enabled, but its setup needs an action.', setup.next_step ?? 'Enable Analytics again.'), setup.code);
+  }
+  if (live?.status === 'unknown') return coded(item('analytics_setup', 'suggestion', live.message, live.next_step), live.code);
+  if (live?.status === 'ok') return item('analytics_setup', 'ok', live.message, 'None needed.');
+  return item('analytics_setup', 'suggestion', 'Analytics is enabled, but its Cloudflare Web Analytics site was not checked.',
+    'Run the report again, or confirm in the Cloudflare dashboard (Analytics & Logs → Web Analytics) that the site is enabled.');
+}
+
 /** Load saved content for a site and version and build the report. */
 export async function readSiteReadiness(args: {
   store: ReadWriteStore;
@@ -431,9 +462,11 @@ export async function readSiteReadiness(args: {
   versionId: string;
   site: Site & { id: string };
   readZone: () => Promise<ZoneAiPolicyRead>;
+  /** Live check of the Analytics app's Web Analytics site; bounded and best effort. */
+  readAnalyticsSite?: () => Promise<AnalyticsSiteCheck | null>;
 }): Promise<SiteReadinessReport> {
   const { store, orgId, siteId, versionId } = args;
-  const [settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, media, apps, links, zone] = await Promise.all([
+  const [settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, media, apps, links, zone, analyticsSite] = await Promise.all([
     vstore.settings(orgId, siteId, versionId),
     vstore.pages(orgId, siteId, versionId),
     vstore.partials(orgId, siteId, versionId),
@@ -446,10 +479,14 @@ export async function readSiteReadiness(args: {
     store.getDoc<SiteApps>(paths.apps(orgId, siteId)),
     checkInternalLinks({ store, orgId, siteId, versionId, site: args.site, includeLinks: true, fragments: false }),
     args.readZone().catch(() => ({ status: 'unavailable', host: args.site.domain ?? '' }) as ZoneAiPolicyRead),
+    args.readAnalyticsSite
+      ? args.readAnalyticsSite().catch((): AnalyticsSiteCheck => ({ status: 'unknown', code: 'analytics_provider_error',
+        message: 'The Web Analytics site check failed unexpectedly.', next_step: 'Run the report again.' }))
+      : Promise.resolve(undefined),
   ]);
   if (!settings) throw new Error('Site settings not found');
   const snippets = await store.listDocs<Snippet>(paths.snippets(orgId, siteId));
   const liveFiles = snippets.length || liveSiteFieldNames(siteFields.groups).length
     ? await (await import('./snippet-write')).snippetLiveInfo({ orgId, siteId }) : undefined;
-  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone });
+  return buildSiteReadiness({ siteId, settings, pages, partials, templates, contentTypes, blockTypes, menus, siteFields, snippets, liveFiles, media, apps: apps ?? null, links, zone, analyticsSite });
 }

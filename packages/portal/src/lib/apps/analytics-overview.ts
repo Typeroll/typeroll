@@ -25,7 +25,10 @@ export interface AnalyticsSiteRow {
   hosting_group_id: string | null;
   hosting_group_name: string | null;
   enabled: boolean;
-  /** Ready, or the cause and next step. Null while Analytics has never been enabled. */
+  /**
+   * Ready, or the cause and next step. For a Site with Analytics off: a warning when installed apps' events that
+   * match its event rules are not recorded, otherwise null.
+   */
   setup: ReturnType<typeof maskAppState>['setup'] | null;
   /** Whether a beacon token is saved; the token itself is published in the Site's HTML but not listed here. */
   beacon_configured: boolean;
@@ -54,7 +57,7 @@ export async function readAnalyticsOverview(orgId: string): Promise<AnalyticsOve
     return {
       site_id: site.id, name: site.name ?? site.id, publishing_mode: sitePublishingMode(site),
       hosting_group_id: groupId, hosting_group_name: groupId ? groupNames.get(groupId) ?? groupId : null,
-      enabled: masked.enabled, setup: state?.enabled ? masked.setup ?? null : null,
+      enabled: masked.enabled, setup: state?.enabled || masked.setup?.status === 'warning' ? masked.setup ?? null : null,
       beacon_configured: typeof state?.config?.beacon_token === 'string' && state.config.beacon_token.length > 0,
     };
   }));

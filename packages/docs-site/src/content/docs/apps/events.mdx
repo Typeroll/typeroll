@@ -40,6 +40,23 @@ rule match. Unknown event names are rejected; undeclared parameters are
 discarded. Per-IP and per-site limits apply. The published token is not a
 secret visitor credential or proof of a human interaction.
 
+## When Analytics is disabled
+
+Events are recorded only while Analytics is enabled: published pages receive the
+event endpoint only then. Saved `event_rules` stay in place when you disable
+Analytics, but nothing that matches them is recorded, including link click
+events that installed apps send. `read_app` and `update_app` then return
+`setup` with `status: "warning"` and code `analytics_events_not_recorded`, and
+the [launch readiness report](../../guides/launch-checklist/#analytics-setup)
+lists the same warning. Neither blocks anything. Enable Analytics and publish
+the site to record the events again, or remove the rules if they are no longer
+needed.
+
+An app that relies on Analytics checks that it is enabled and that its
+`setup.status` is `ready`, which also covers Cloudflare's side: a Web Analytics
+site that Cloudflare has turned off reports `analytics_site_disabled`. See
+[Analytics](../analytics/#the-beacon-in-the-html-not-zone-injection).
+
 ## Privacy and reporting
 
 Core stores only the declared name, rule ID, destination label, page path,

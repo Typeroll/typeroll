@@ -95,6 +95,11 @@ export default function DeployHistory({ siteId }: Props) {
               </div>
             )}
             {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
+            {j.transport_compression && (['enabled', 'unavailable'].includes(j.transport_compression.state) || j.transport_compression.action === 'approve_update') && (
+              <div className="muted text-sm" style={{ marginTop: 2 }} data-transport-compression={j.transport_compression.state}>
+                {j.transport_compression.state === 'enabled' ? `Compressed HTML on ${j.transport_compression.hosts?.join(', ')}` : `HTML sent uncompressed: ${j.transport_compression.message}`}
+              </div>
+            )}
             {j.warnings?.map((warning) => (
               <div key={warning} className="text-sm" style={{ color: '#b7791f', marginTop: 2 }}>
                 Warning: {warning}

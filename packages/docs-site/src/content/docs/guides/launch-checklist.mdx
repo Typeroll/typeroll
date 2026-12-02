@@ -135,6 +135,31 @@ General → Favicon URL**. Add the 180 × 180 Apple touch icon and the
 load tags through [Integrations](../../apps/integrations/) with the cookie
 banner on, so they wait for consent.
 
+## Analytics setup
+
+When Analytics is enabled, the report reads its Cloudflare Web Analytics site
+once, read-only, through the hosting account's existing connection. Published
+pages carry Typeroll's own beacon; Cloudflare's zone-level automatic injection
+is not used, so the site itself must be enabled in Cloudflare. The item has a
+`code`:
+
+- **Warning** `analytics_site_disabled` when Cloudflare has the site turned off
+  and ignores the beacon, `analytics_site_not_found` when the saved site no
+  longer exists in the hosting account, and `analytics_site_host_mismatch` when
+  it is labelled with another host than the site's address.
+- **Warning** with the module's own setup code, such as
+  `analytics_not_provisioned`, when Analytics is enabled but not set up.
+- **Warning** `analytics_events_not_recorded` when Analytics is disabled but
+  still has event rules: events that installed apps send for them, such as link
+  click events, are not recorded.
+- **Suggestion** when the check was not possible, for example without a
+  Cloudflare connection, without permission to read Web Analytics sites, or
+  when Cloudflare did not answer in time.
+
+**Fix:** follow the item's fix. A disabled site is enabled in the Cloudflare
+dashboard under **Analytics & Logs → Web Analytics**, then Analytics is enabled
+again. See [Analytics](../../apps/analytics/#the-beacon-in-the-html-not-zone-injection).
+
 ## Search Console
 
 Typeroll cannot see whether a site is verified in Google Search Console when

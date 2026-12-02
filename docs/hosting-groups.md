@@ -183,7 +183,8 @@ each other's sites.
 OAuth consent asks for `account-settings.write` (create the site) and
 `account-analytics.read` (reports) with every Connect Cloudflare when the
 deployment lists them in `TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES` (together
-with `dynamic-redirect.read` / `dynamic-redirect.write` for redirect rules).
+with `dynamic-redirect.read` / `dynamic-redirect.write` for redirect rules and
+`config-settings.read` / `config-settings.write` for compressed HTML).
 Otherwise they are requested only when a person selects **Approve Analytics
 access**. Later reconnects keep them; publishing never depends on them. An
 existing connection gets newly enabled scopes through **Approve update**

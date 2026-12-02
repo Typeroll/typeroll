@@ -17,6 +17,25 @@ transport compression of uncompressed origin responses carrying `no-transform`.
 Do not remove the directive solely because a domain is configured or a
 performance audit recommends compression; exact decoded body verification
 and a proven replacement for the body-rewrite protection are still required.
+
+The one proven replacement is Typeroll's own Configuration Rule
+(`http_config_settings` phase, `set_config` with exactly
+`response_body_buffering: "none"`, `ref` `typeroll_compression_<16 hex>` from
+the Site id) for the exact live website host. Cloudflare then neither changes
+nor buffers response bodies on that host while gzip/Brotli still apply. The
+coordinator ensures the rule while freezing a `main` publication whose host is
+already the active website host, in an automatic-DNS zone of a connection that
+grants `config-settings.read`/`config-settings.write`, and reads it back. Only
+an exact read-back (one owned rule, no other enabled rule in the phase setting
+`response_body_buffering`) freezes `transport_compression: { hosts, zone_id,
+rule_ref }`, which is part of the publication identity. `_headers` then appends,
+after every other rule, `https://<host>/*` with a revalidating `Cache-Control`
+and `https://<host>/_astro/*` and `https://<host>/_assets/*` with the immutable
+policy, each detaching the earlier policy, all without `no-transform`. The
+order matters: Pages applies matching rules in file order. pages.dev, Version,
+previous, redirect and media hosts, domain preparations and every failure keep
+`no-transform`; the rule is never created by a recurring job. Decoded-body
+verification of candidate and current public files is unchanged.
 Cache, security,
 publication and optional noindex headers share one global rule: Cloudflare's
 uploader discards earlier rules when a pattern occurs more than once. Separate

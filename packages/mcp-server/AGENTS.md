@@ -1212,12 +1212,17 @@ Before enabling Analytics (`update_app`) or saving `redirect_hosts`
 (`set_publishing_domains`), read `permissions` from
 `diagnose_organization_cloudflare_connection` (or `cloudflare_permissions`
 from `read_organization_publishing_connections`). Each capability
-(`analytics_provisioning`, `analytics_reports`, `redirect_rules`) has a
+(`analytics_provisioning`, `analytics_reports`, `redirect_rules`,
+`bulk_redirects`, `transport_compression`) has a
 `status`: `available`, `approval_required` (relay `permission_update.next_step`:
 an owner or admin selects **Approve update** at `connect_url` once per
 Cloudflare account), `not_offered` (this installation does not request the
 scope; use the fallback in `next_step`), `unknown` (API token, checked on use)
 or `connection_required`, with the exact `missing_scopes`.
+`transport_compression` needs no per-Site switch: once granted, the next
+publication of a Site whose live website host is in a zone of that account
+keeps Typeroll's Configuration Rule for the host and sends its HTML
+compressed. `get_deploy_status` reports the result in `job.transport_compression`.
 
 Do not add the www counterpart of the website host (`example.com` for
 `www.example.com`, and the other way round) to `redirect_hosts` just to get

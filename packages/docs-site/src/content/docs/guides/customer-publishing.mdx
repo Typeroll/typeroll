@@ -181,19 +181,24 @@ hostname through this setup action.
 **Connect Cloudflare** asks for these permissions for the Organization's
 account and for each Hosting Group's account:
 
-| Cloudflare permission                                                   | What it enables                                                                               | Requested                         |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------- |
-| Cloudflare Pages (edit), Account Settings (read), offline access        | Create and publish each Site's Pages project and keep the connection signed in                | Always                            |
-| Workers R2 Storage (edit), Workers Scripts (edit)                       | Organization media storage and its upload service                                             | Organization connection only      |
-| Zone (read), DNS (edit), Cache Purge, Zone Transform Rules (read, edit) | Configure domains and DNS records automatically; optional                                     | Always; you may decline           |
-| Account Settings (edit)                                                 | Create a Site's Cloudflare Web Analytics site when you enable Analytics for that Site         | When the installation requests it |
-| Account Analytics (read)                                                | Read Web Analytics reports for Insights                                                       | When the installation requests it |
-| Dynamic URL Redirects (read, edit)                                      | Create the Single Redirect rule for [redirect hosts](../../publishing/domains/) such as `www` | When the installation requests it |
+| Cloudflare permission                                                   | What it enables                                                                                                                | Requested                         |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| Cloudflare Pages (edit), Account Settings (read), offline access        | Create and publish each Site's Pages project and keep the connection signed in                                                 | Always                            |
+| Workers R2 Storage (edit), Workers Scripts (edit)                       | Organization media storage and its upload service                                                                              | Organization connection only      |
+| Zone (read), DNS (edit), Cache Purge, Zone Transform Rules (read, edit) | Configure domains and DNS records automatically; optional                                                                      | Always; you may decline           |
+| Account Settings (edit)                                                 | Create a Site's Cloudflare Web Analytics site when you enable Analytics for that Site                                          | When the installation requests it |
+| Account Analytics (read)                                                | Read Web Analytics reports for Insights                                                                                        | When the installation requests it |
+| Dynamic URL Redirects (read, edit)                                      | Create the Single Redirect rule for [redirect hosts](../../publishing/domains/) such as `www`                                  | When the installation requests it |
+| Config Settings (read, edit)                                            | Send HTML compressed on each Site's website host ([details](../../publishing/cloudflare/#compressed-html-on-the-website-host)) | When the installation requests it |
 
-The last three are part of onboarding when the installation's operator has
-enabled them for its Cloudflare sign-in; a self-hosted operator does this as
-described in [Self-hosting](../self-hosting/#cloudflare-sign-in-for-customer-publishing).
-Approving them turns Analytics on for no Site. You choose which Sites measure
+Permissions marked **When the installation requests it** are part of onboarding
+when the installation's operator has enabled them for its Cloudflare sign-in; a
+self-hosted operator does this as described in
+[Self-hosting](../self-hosting/#cloudflare-sign-in-for-customer-publishing).
+Config Settings is used by the next publication of each Site whose website host
+is in a zone of that account, as described in
+[Compressed HTML on the website host](../../publishing/cloudflare/#compressed-html-on-the-website-host).
+Approving the permissions turns Analytics on for no Site. You choose which Sites measure
 traffic under **Publishing → Analytics** or in a Site's **Settings → Core
 modules**; only those Sites get a Web Analytics site and a beacon after their
 next publication.

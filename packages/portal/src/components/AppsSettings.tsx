@@ -19,7 +19,7 @@ interface AppField {
   default?: unknown;
 }
 interface AppSetup {
-  status: 'ready' | 'action_required';
+  status: 'ready' | 'action_required' | 'warning';
   code?: string;
   message?: string;
   next_step?: string;
@@ -123,13 +123,14 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
       }
       if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
       const needsAction = data.state?.setup?.status === 'action_required';
+      const warned = !enabled && data.state?.setup?.status === 'warning';
       setMsg({
         id: app.id,
-        error: needsAction,
+        error: needsAction || warned,
         text: enabled
           ? needsAction ? 'Saved. Setup needs an action — see below.'
             : (app.affects_build ? 'Enabled. Redeploy the site to activate it.' : 'Enabled.')
-          : 'Disabled.',
+          : warned ? 'Disabled. See the warning below.' : 'Disabled.',
       });
     } catch (e) {
       setMsg({ id: app.id, text: (e as Error).message, error: true });
@@ -220,7 +221,15 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
               </div>
             )}
 
-            {enabled && app.state.setup && (
+            {!enabled && app.state.setup?.status === 'warning' && (
+              <div className="stack" data-app-setup="warning" data-app-setup-code={app.state.setup.code}
+                style={{ gap: 4, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
+                <p className="text-sm" style={{ margin: 0, fontWeight: 600 }}>Warning: {app.state.setup.message}</p>
+                {app.state.setup.next_step && <p className="text-sm muted" style={{ margin: 0 }}>{app.state.setup.next_step}</p>}
+              </div>
+            )}
+
+            {enabled && app.state.setup && app.state.setup.status !== 'warning' && (
               <div className="stack" data-app-setup={app.state.setup.status} data-app-setup-code={app.state.setup.code}
                 style={{ gap: 4, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
                 {app.state.setup.status === 'ready' ? (

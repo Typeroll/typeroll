@@ -5,6 +5,8 @@ const CAPABILITY_TITLES: Record<string, string> = {
   analytics_provisioning: 'Create Web Analytics sites',
   analytics_reports: 'Read Analytics reports for Insights',
   redirect_rules: 'Create redirect rules for hosts such as www',
+  bulk_redirects: 'Publish static redirect overflow',
+  transport_compression: 'Send compressed HTML',
 };
 
 /**
@@ -44,6 +46,7 @@ export default function CloudflarePermissionUpdate({ groupId, report, disabled }
       <button type="button" className="btn" disabled={disabled || busy} onClick={() => setConfirming(true)}>Approve update</button>
     </div> : <div className="cloudflare-connection__confirm-update" role="group" aria-labelledby={`${titleId}-confirm`}>
       <p id={`${titleId}-confirm`}><strong>This only gives Typeroll permission in {account}.</strong> No Site starts measuring traffic and nothing is published. Analytics stays off for every Site until you enable it for the Sites you choose, under <a href="/app/settings/publishing#analytics">Analytics</a> or in a Site’s Core modules.</p>
+      {missing.some(item => item.capability === 'transport_compression') && <p>From the next publication of each Site whose website host is in a zone of {account}, Typeroll keeps one Configuration Rule for that host so Cloudflare sends its HTML compressed without changing it. Cloudflare then no longer injects scripts or rewrites HTML on that host.</p>}
       <p>Cloudflare asks you to approve the permissions{others > 0 ? ` once for each of the ${others + 1} connections of this Organization that use ${account}; Typeroll continues with the next one automatically` : ''}. The account, Sites and media stay connected.</p>
       <div className="cloudflare-connection__actions">
         <button type="button" className="btn" disabled={disabled || busy} onClick={() => void approve()}>{busy ? 'Opening Cloudflare…' : 'Continue to Cloudflare'}</button>

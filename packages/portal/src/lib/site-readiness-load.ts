@@ -2,8 +2,9 @@
 // Cloudflare connection. Kept apart from site-readiness.ts so the report
 // itself stays testable without provider clients.
 
-import { usesCustomerPublishing, type Site } from '@typeroll/shared';
+import { paths, usesCustomerPublishing, type Site, type SiteApps } from '@typeroll/shared';
 import type { ReadWriteStore } from './datastore';
+import { checkAnalyticsSite } from './apps/analytics-site-check';
 import { readSiteReadiness, type SiteReadinessReport } from './site-readiness';
 import { getSiteDomains } from './publishing/domain-config';
 import { siteZoneSources } from './publishing/host-checks';
@@ -19,5 +20,8 @@ export async function siteReadinessReport(store: ReadWriteStore, orgId: string, 
       const host = domains ? (domains.active?.website_host ?? domains.desired.website_host) : production ? new URL(production).hostname : null;
       return readZoneAiPolicy(host, await siteZoneSources(orgId, site.id));
     },
+    readAnalyticsSite: async () => checkAnalyticsSite({
+      orgId, siteId: site.id, site, apps: await store.getDoc<SiteApps>(paths.apps(orgId, site.id)),
+    }),
   });
 }

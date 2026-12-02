@@ -6,11 +6,28 @@ import type { AppSetupStatus, AppState } from '@typeroll/shared';
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 
 /**
- * The setup status to show for a stored state. States saved before setup was recorded are described from
- * their config, so an enabled app without a token is never reported as fine.
+ * Installed apps send first-party events (for example link clicks) that Analytics records only when one of its
+ * event rules matches and Analytics is enabled: published pages get the event endpoint only then. Saved rules on
+ * a disabled app mean those events are silently lost, so say so without blocking anything.
  */
-export function analyticsSetupView(state: AppState | undefined): AppSetupStatus | null {
-  if (!state?.enabled) return null;
+function eventsNotRecorded(state: AppState | undefined, now: Date): AppSetupStatus | null {
+  const rules = Array.isArray(state?.config?.event_rules) ? state!.config.event_rules.length : 0;
+  if (!rules) return null;
+  return {
+    status: 'warning', code: 'analytics_events_not_recorded',
+    message: `Analytics is disabled, so events from installed apps that match its ${rules} event rule${rules === 1 ? '' : 's'} (for example link click events) are not recorded.`,
+    next_step: 'Enable Analytics (update_app with app_id "analytics" and enabled: true) and publish the site, so its pages send events to Analytics. Remove the event rules instead if these events are no longer needed.',
+    checked_at: now.toISOString(),
+  };
+}
+
+/**
+ * The setup status to show for a stored state. States saved before setup was recorded are described from
+ * their config, so an enabled app without a token is never reported as fine. A disabled app has no setup,
+ * except a non-blocking warning when it still holds event rules that installed apps rely on.
+ */
+export function analyticsSetupView(state: AppState | undefined, now = new Date()): AppSetupStatus | null {
+  if (!state?.enabled) return eventsNotRecorded(state, now);
   if (state.setup) return state.setup;
   const token = text(state.config?.beacon_token), tag = text(state.config?.site_tag);
   if (!token) {

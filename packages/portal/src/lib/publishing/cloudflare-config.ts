@@ -19,12 +19,17 @@ export const CLOUDFLARE_ANALYTICS_SCOPES = [CLOUDFLARE_ANALYTICS_PROVISION_SCOPE
 export const CLOUDFLARE_REDIRECT_SCOPES = ['dynamic-redirect.read', 'dynamic-redirect.write'];
 export const CLOUDFLARE_BULK_REDIRECT_SCOPES = ['account-rule-lists.read', 'account-rule-lists.write', 'mass-url-redirects.read', 'mass-url-redirects.write'];
 /**
+ * Configuration Rules (`http_config_settings` phase): Typeroll's own rule that stops Cloudflare from buffering or
+ * rewriting the HTML of a Site's website host, so the publication may drop `no-transform` there and HTML is compressed.
+ */
+export const CLOUDFLARE_TRANSPORT_SCOPES = ['config-settings.read', 'config-settings.write'];
+/**
  * Optional scopes an operator may add to Connect Cloudflare. Cloudflare refuses the whole sign-in (`invalid_scope`)
  * when a scope is not allowed for the OAuth client, so each deployment lists the ones its client allows in
  * TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES (space or comma separated). Unset: Connect Cloudflare requests exactly
  * what it did before these existed, and Analytics access is approved per Site as before.
  */
-export const CLOUDFLARE_ONBOARDING_OPTIONAL_SCOPES = [...CLOUDFLARE_ANALYTICS_SCOPES, ...CLOUDFLARE_REDIRECT_SCOPES, ...CLOUDFLARE_BULK_REDIRECT_SCOPES];
+export const CLOUDFLARE_ONBOARDING_OPTIONAL_SCOPES = [...CLOUDFLARE_ANALYTICS_SCOPES, ...CLOUDFLARE_REDIRECT_SCOPES, ...CLOUDFLARE_BULK_REDIRECT_SCOPES, ...CLOUDFLARE_TRANSPORT_SCOPES];
 export const CLOUDFLARE_OPTIONAL_SCOPES_ENV = 'TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES';
 /** The optional scopes this deployment requests with every Connect Cloudflare. Unknown values are ignored. */
 export function enabledCloudflareOptionalScopes(): string[] {

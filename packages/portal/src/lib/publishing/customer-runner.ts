@@ -75,6 +75,7 @@ import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-
 import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBatch, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { freezeShareMediaFallback } from './share-media-plan';
+import { prepareTransportCompression, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification {
   bulk_redirects?: BulkPlanReference;
@@ -125,7 +126,7 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
 }
 
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication }
-export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean };
+export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport };
 // These spans measure scheduling RPCs, never time sleeping for a remote build.
 const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
   measurePublicationStep('build_wait', () => continueAfterBuild(...args));
@@ -541,6 +542,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       else delete frozen.media_redirect_omissions;
       frozen.previous_website_hosts = args.versionId === 'main'
         ? previousWebsiteHosts(savedDomains, host, prior?.site_url ? new URL(prior.site_url).hostname : undefined) : [];
+      // Compressed HTML only on the active website host, and only with Typeroll's verified Configuration Rule in its zone.
+      // A domain preparation keeps no-transform until the host is live; the clone of the prior snapshot drops it.
+      delete frozen.transport_compression;
+      const compression = await measurePublicationStep('compression_prepare', () => prepareTransportCompression({
+        orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host, fallbackHost,
+        activeHost: activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host ?? null,
+        preparingDomain: preparingDomain || job.publication_intent === 'domain_prepare', dnsMode: domains.dns_mode,
+        dryRun: args.dryRun === true, jobPath, beforeWrite: assertLease,
+      }));
+      if (compression.frozen) frozen.transport_compression = compression.frozen;
+      await store.updateDoc(jobPath, { transport_compression: compression.report });
       const selectedProvider = await measurePublicationStep('engine_prepare', () => selectedBuildProvider(args.orgId));
       const engine = await measurePublicationStep('engine_prepare', () => readEngineConfiguration(args.orgId, selectedProvider));
       const usable = engine?.status === 'ready' || (!!engine?.previous && (engine.status === 'preparing' || engine.status === 'qualifying'));

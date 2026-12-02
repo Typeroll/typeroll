@@ -316,8 +316,8 @@ describe('Insights reads the account the beacon belongs to', () => {
   it('reports missing read access, authorization errors and outages instead of an empty period', async () => {
     await customerSite();
     await oauthConnection(BASE_SCOPES);
-    const pasted = cloudflare(call => call.url.includes('/rum/site_info/list') ? ok([site(ORG_TAG, ORG_TOKEN, 'x')], { result_info: { total_pages: 1 } }) : undefined);
-    await save({ beacon_token: ORG_TOKEN }, pasted.fetchImpl);
+    const pasted = cloudflare(call => call.url.includes('/rum/site_info/list') ? ok([site(ORG_TAG, ORG_TOKEN, 'www.shop.example')], { result_info: { total_pages: 1 } }) : undefined);
+    expect((await save({ beacon_token: ORG_TOKEN }, pasted.fetchImpl)).setup?.status).toBe('ready');
 
     const none = cloudflare(() => undefined);
     expect(await insights(none.fetchImpl)).toMatchObject({ status: 'access_required', reason: { code: 'analytics_cloudflare_access_required' } });
@@ -441,6 +441,32 @@ describe('HTTP API (read_app / update_app)', () => {
     expect(read.setup).toMatchObject({ status: 'action_required', code: 'analytics_not_provisioned' });
   });
 
+  it('read_app and update_app warn that a disabled Analytics app does not record events its event rules accept', async () => {
+    await customerSite();
+    const rules = [{ id: 'click', name: 'link_click', destination: 'outbound', parameters: [] }];
+    await (await store()).setDoc(paths.apps(ORG, SITE), { apps: { analytics: { enabled: false, config: { event_rules: rules } } } });
+    const token = await apiKey();
+    vi.stubGlobal('fetch', cloudflare(() => undefined).fetchImpl);
+
+    const read = await (await call('GET', token)).json();
+    expect(read.setup).toMatchObject({
+      status: 'warning', code: 'analytics_events_not_recorded',
+      message: 'Analytics is disabled, so events from installed apps that match its 1 event rule (for example link click events) are not recorded.',
+    });
+    expect(read.setup.next_step).toContain('Enable Analytics');
+    expect(read.state.setup).toMatchObject({ status: 'warning' });
+    const { readAnalyticsOverview } = await import('../../lib/apps/analytics-overview');
+    expect((await readAnalyticsOverview(ORG)).sites).toEqual([expect.objectContaining({ site_id: SITE, enabled: false, setup: expect.objectContaining({ code: 'analytics_events_not_recorded' }) })]);
+
+    const response = await call('PUT', token, { enabled: false });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, setup: { status: 'warning', code: 'analytics_events_not_recorded' } });
+
+    // Without event rules a disabled app has no setup to show.
+    await (await store()).setDoc(paths.apps(ORG, SITE), { apps: { analytics: { enabled: false, config: { event_rules: [] } } } });
+    expect((await (await call('GET', token)).json()).setup).toBeNull();
+  });
+
   it('answers ok with the ready setup after provisioning', async () => {
     await customerSite();
     await oauthConnection(ANALYTICS_SCOPES);
@@ -448,6 +474,98 @@ describe('HTTP API (read_app / update_app)', () => {
     const response = await call('PUT', await apiKey(), { enabled: true });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, setup: { status: 'ready' }, state: { config: { beacon_token: ORG_TOKEN, site_tag: ORG_TAG } } });
+  });
+});
+
+describe('the Web Analytics site must be enabled in Cloudflare', () => {
+  const OTHER_TAG = '3'.repeat(32);
+  const turnedOff = (tag: string, token: string, host: string) => ({ ...site(tag, token, host), ruleset: { id: 'rs', enabled: false, zone_name: host } });
+  const forbidden = () => Response.json({ success: false, errors: [{ code: 10000 }] }, { status: 403 });
+
+  it('reads one site by tag: its host, whether Cloudflare has it enabled, not found and refused', async () => {
+    const { webAnalyticsApi } = await import('../../lib/apps/web-analytics-api');
+    const cf = cloudflare(call => call.url.endsWith(`/rum/site_info/${ORG_TAG}`)
+      ? ok({ site_tag: ORG_TAG, site_token: ORG_TOKEN, rules: [], ruleset: { id: 'rs', enabled: false, zone_name: 'WWW.Shop.Example', zone_tag: 'z' } })
+      : call.url.endsWith(`/rum/site_info/${OTHER_TAG}`) ? ok({ ...site(OTHER_TAG, 't', 'www.shop.example'), ruleset: { enabled: true } })
+        : call.url.endsWith('/rum/site_info/denied') ? forbidden() : undefined);
+    const api = webAnalyticsApi('token', ORG_ACCOUNT, cf.fetchImpl);
+
+    expect(await api.readSite(ORG_TAG)).toEqual({ site_tag: ORG_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], enabled: false });
+    expect(cf.calls[0]).toMatchObject({ method: 'GET', url: `https://api.cloudflare.com/client/v4/accounts/${ORG_ACCOUNT}/rum/site_info/${ORG_TAG}` });
+    expect(await api.readSite(OTHER_TAG)).toEqual({ site_tag: OTHER_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], enabled: true });
+    expect(await api.readSite('f'.repeat(32))).toBeNull();
+    expect(await api.readSite('../list')).toBeNull();
+    await expect(api.readSite('denied')).rejects.toMatchObject({ kind: 'access', status: 403, codes: [10000] });
+  });
+
+  it('does not report a site Cloudflare has turned off as ready, keeps its token, answers 409 and is ready again once enabled', async () => {
+    await customerSite();
+    await oauthConnection(ANALYTICS_SCOPES);
+    const cf = cloudflare(call => call.method === 'POST' && call.url.endsWith(`/accounts/${ORG_ACCOUNT}/rum/site_info`)
+      ? ok(turnedOff(ORG_TAG, ORG_TOKEN, call.body.host)) : undefined);
+
+    const result = await save({}, cf.fetchImpl);
+
+    expect(result.state.config).toMatchObject({ beacon_token: ORG_TOKEN, site_tag: ORG_TAG });
+    expect(result.setup).toMatchObject({ status: 'action_required', code: 'analytics_site_disabled', account: { owner: 'organization', account_id: ORG_ACCOUNT } });
+    expect(result.setup?.message).toContain('turned off, so it ignores the beacon');
+    expect(result.setup?.next_step).toContain('Analytics & Logs → Web Analytics');
+    const { incompleteSetupError } = await import('../../lib/apps/manage');
+    expect(incompleteSetupError('analytics', result.state, result.setup)).toMatchObject({ status: 409, code: 'analytics_site_disabled' });
+
+    // Enabled again in Cloudflare: enabling Analytics again re-reads the saved site and is ready.
+    const enabled = cloudflare(call => call.url.endsWith(`/rum/site_info/${ORG_TAG}`) ? ok(site(ORG_TAG, ORG_TOKEN, 'www.shop.example')) : undefined);
+    expect((await save({}, enabled.fetchImpl)).setup).toMatchObject({ status: 'ready' });
+  });
+
+  it('flags a site labelled with another host than the one the site publishes to', async () => {
+    await customerSite();
+    await oauthConnection(BASE_SCOPES);
+    const cf = cloudflare(call => call.url.includes('/rum/site_info/list') ? ok([site(ORG_TAG, ORG_TOKEN, 'old.example')], { result_info: { total_pages: 1 } }) : undefined);
+
+    const result = await save({ beacon_token: ORG_TOKEN }, cf.fetchImpl);
+
+    expect(result.state.config).toMatchObject({ beacon_token: ORG_TOKEN, site_tag: ORG_TAG });
+    expect(result.setup).toMatchObject({ status: 'action_required', code: 'analytics_site_host_mismatch' });
+    expect(result.setup?.message).toContain('is set up for old.example, not for www.shop.example');
+    const { incompleteSetupError } = await import('../../lib/apps/manage');
+    expect(incompleteSetupError('analytics', result.state, result.setup)).toBeNull();
+  });
+
+  it('checks the saved site live for readiness, bounded, and never throws on provider failures', async () => {
+    await customerSite();
+    await tokenConnection('default', ORG_ACCOUNT);
+    const { checkAnalyticsSite } = await import('../../lib/apps/analytics-site-check');
+    const siteDoc = await (await store()).getDoc<Site>(paths.site(ORG, SITE));
+    const apps = { apps: { analytics: { enabled: true, config: { beacon_token: ORG_TOKEN, site_tag: ORG_TAG } } } } as SiteApps;
+    const check = (handler: (call: Call) => Response | undefined, extra: Partial<Parameters<typeof checkAnalyticsSite>[0]> = {}) =>
+      checkAnalyticsSite({ orgId: ORG, siteId: SITE, site: siteDoc, apps, fetchImpl: cloudflare(handler).fetchImpl, ...extra });
+    const info = (patch: Record<string, unknown> = {}) => () => ok({ ...site(ORG_TAG, ORG_TOKEN, 'www.shop.example'), ...patch });
+
+    expect(await check(info())).toMatchObject({ status: 'ok', message: expect.stringContaining('enabled') });
+    expect(await check(info({ ruleset: { enabled: false } }))).toMatchObject({ status: 'problem', code: 'analytics_site_disabled' });
+    expect(await check(info({ rules: [{ host: 'old.example' }] }))).toMatchObject({ status: 'problem', code: 'analytics_site_host_mismatch' });
+    expect(await check(() => undefined)).toMatchObject({ status: 'problem', code: 'analytics_site_not_found' });
+    expect(await check(forbidden)).toMatchObject({ status: 'unknown', code: 'analytics_cloudflare_access_required', message: expect.stringContaining('could not check') });
+    expect(await check(() => new Response('upstream', { status: 503 }))).toMatchObject({ status: 'unknown', code: 'analytics_provider_error' });
+    expect(await check(() => { throw new Error('socket closed'); })).toMatchObject({ status: 'unknown', code: 'analytics_provider_error' });
+    const hanging = vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
+    expect(await check(() => undefined, { fetchImpl: hanging, timeoutMs: 20 })).toMatchObject({ status: 'unknown', message: expect.stringContaining('in time') });
+
+    // Nothing to check live: Analytics off, or no site_tag yet.
+    expect(await check(info(), { apps: { apps: { analytics: { enabled: false, config: { site_tag: ORG_TAG } } } } as SiteApps })).toBeNull();
+    expect(await check(info(), { apps: { apps: { analytics: { enabled: true, config: { beacon_token: ORG_TOKEN } } } } as SiteApps })).toBeNull();
+  });
+
+  it('reports a Hosting Group without a usable connection as not checked', async () => {
+    await customerSite();
+    const { checkAnalyticsSite } = await import('../../lib/apps/analytics-site-check');
+    const siteDoc = await (await store()).getDoc<Site>(paths.site(ORG, SITE));
+    const cf = cloudflare(() => undefined);
+    const result = await checkAnalyticsSite({ orgId: ORG, siteId: SITE, site: siteDoc, fetchImpl: cf.fetchImpl,
+      apps: { apps: { analytics: { enabled: true, config: { beacon_token: ORG_TOKEN, site_tag: ORG_TAG } } } } as SiteApps });
+    expect(result).toMatchObject({ status: 'unknown', code: 'analytics_cloudflare_connection_required' });
+    expect(cf.calls).toHaveLength(0);
   });
 });
 

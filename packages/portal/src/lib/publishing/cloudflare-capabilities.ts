@@ -11,14 +11,16 @@
 // Organization that uses the same Cloudflare account, one after another.
 //
 // Granting a permission enables nothing by itself: Analytics stays off for
-// every Site until it is enabled for that Site.
+// every Site until it is enabled for that Site. Transport compression is the
+// one capability a publication uses on its own: the next publication of a
+// Site keeps Typeroll's Configuration Rule for its website host.
 
-import { CLOUDFLARE_ANALYTICS_PROVISION_SCOPE, CLOUDFLARE_ANALYTICS_READ_SCOPE, CLOUDFLARE_REDIRECT_SCOPES, CLOUDFLARE_BULK_REDIRECT_SCOPES, enabledCloudflareOptionalScopes } from './cloudflare-config';
+import { CLOUDFLARE_ANALYTICS_PROVISION_SCOPE, CLOUDFLARE_ANALYTICS_READ_SCOPE, CLOUDFLARE_REDIRECT_SCOPES, CLOUDFLARE_BULK_REDIRECT_SCOPES, CLOUDFLARE_TRANSPORT_SCOPES, enabledCloudflareOptionalScopes } from './cloudflare-config';
 import { getConnection, openCredentials, type Connection } from './connections';
 import { getHostingGroup, listHostingGroups } from './hosting-groups';
 import type { CloudflareStoredCredentials } from './cloudflare-oauth';
 
-export type CloudflareCapabilityId = 'analytics_provisioning' | 'analytics_reports' | 'redirect_rules' | 'bulk_redirects';
+export type CloudflareCapabilityId = 'analytics_provisioning' | 'analytics_reports' | 'redirect_rules' | 'bulk_redirects' | 'transport_compression';
 /**
  * available — the connection may do it.
  * approval_required — this deployment requests the missing scopes; one permission update adds them.
@@ -45,6 +47,10 @@ export const CLOUDFLARE_CAPABILITIES: Record<CloudflareCapabilityId, { scopes: s
   redirect_rules: {
     scopes: CLOUDFLARE_REDIRECT_SCOPES, permission: 'Dynamic URL Redirects (read and edit)', token_permission: 'Zone → Single Redirect → Edit',
     enables: 'Create the Single Redirect rule for redirect hosts such as www',
+  },
+  transport_compression: {
+    scopes: CLOUDFLARE_TRANSPORT_SCOPES, permission: 'Config Settings (read and edit)', token_permission: 'Zone → Config Rules → Edit',
+    enables: 'Send published HTML compressed on a Site’s website host, with a Configuration Rule that stops Cloudflare from changing the HTML',
   },
 };
 const CAPABILITY_IDS = Object.keys(CLOUDFLARE_CAPABILITIES) as CloudflareCapabilityId[];
@@ -111,6 +117,7 @@ export function permissionUpdateStep(groupId: string, groupName: string, missing
 function notOfferedStep(capability: CloudflareCapabilityId, missing: string[]): string {
   const operator = `This Typeroll installation does not request ${missing.join(', ')} when connecting Cloudflare; its operator must allow the scope${missing.length > 1 ? 's' : ''} on the OAuth client and list ${missing.length > 1 ? 'them' : 'it'} in TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES.`;
   if (capability === 'redirect_rules') return `${operator} Until then set_publishing_domains returns the Single Redirect rule to create in Cloudflare (redirect_rule_required) and Typeroll verifies the public 301.`;
+  if (capability === 'transport_compression') return `${operator} Until then publications keep \`no-transform\`: HTML stays byte-exact but is sent uncompressed.`;
   if (capability === 'bulk_redirects') return `${operator} Publications exceeding Pages redirect capacity need these permissions and a proxied website hostname in the hosting account.`;
   return `${operator} Until then “Approve Analytics access” on a Site’s Analytics module requests it separately${capability === 'analytics_provisioning' ? ', or you can paste the token of a Web Analytics site created in that account as beacon_token' : ''}.`;
 }
@@ -178,6 +185,19 @@ export async function cloudflarePermissionReport(orgId: string, groupId: string)
       connect_url: absolute(cloudflareCardPath(groupId)),
     },
   };
+}
+
+/**
+ * Whether a Hosting Group's connection may use one capability: `granted`, `missing` (an OAuth grant without the
+ * scopes, or no readable connection), or `unknown` for API tokens, which Cloudflare checks when they are used.
+ */
+export async function cloudflareCapabilityAccess(orgId: string, groupId: string, capability: CloudflareCapabilityId): Promise<'granted' | 'missing' | 'unknown'> {
+  const connection = await getConnection(orgId, 'cloudflare', groupId);
+  if (connection.status !== 'connected' || !connection.cloudflare) return 'missing';
+  const granted = grantedScopes(orgId, groupId, connection);
+  if (granted === null) return 'unknown';
+  if (granted === 'unreadable') return 'missing';
+  return CLOUDFLARE_CAPABILITIES[capability].scopes.every(scope => granted.includes(scope)) ? 'granted' : 'missing';
 }
 
 /** Reports for every Hosting Group of the Organization, Default first. */
