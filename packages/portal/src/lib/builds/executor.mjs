@@ -11,7 +11,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
 import { buildDiagnostic, secretValues, transientFailureCode } from './diagnostics.mjs';
-import { BUILD_RUNTIME, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
+import { prepareUploader } from './uploader-install.mjs';
+import { BUILD_RUNTIME, CLAIM_WAIT_MS, CLAIM_WAIT_INTERVAL_MS, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
 
 // The rolling package pool removes superseded packages; retain this exact verified binary.
 /**
@@ -475,13 +476,52 @@ export async function requestBuildCoordinator({ root, revision, action, token, b
   }
 }
 
-export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob) {
+/**
+ * Claim the organization's next step. A runner can be up before the step it was
+ * started for is queued: the coordinator starts it early (prewarmBuildRunner)
+ * so its start overlaps preparing the publication. While that step is being
+ * prepared the coordinator answers `pending`, and the runner asks again, for at
+ * most CLAIM_WAIT_MS in total. Coordinators that do not know `claim_wait`
+ * answer null, and the runner exits idle as before. Refused claims (HTTP 429)
+ * lease nothing and are asked again within the same bounded window.
+ */
+export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), log = message => console.log(message) } = {}) {
+  const started = now();
+  for (let polls = 0; ; polls++) {
+    let next, delay = CLAIM_WAIT_INTERVAL_MS;
+    try { next = await claim(); }
+    catch (error) {
+      if (error?.message !== 'coordinator_429') throw error;
+      next = { pending: true }; delay = 2 * CLAIM_WAIT_INTERVAL_MS;
+    }
+    if (!next?.pending) {
+      if (polls) log(`TYPEROLL_BUILD_WAIT ${next ? 'claimed' : 'nothing to claim'} after ${now() - started} ms`);
+      return next ?? null;
+    }
+    const suggested = Number(next.retry_after_ms);
+    if (next.retry_after_ms !== undefined && Number.isSafeInteger(suggested) && suggested >= 1000 && suggested <= 10_000) delay = suggested;
+    if (now() - started + delay > waitMs) { log(`TYPEROLL_BUILD_WAIT nothing to claim after ${now() - started} ms (limit ${waitMs} ms)`); return null; }
+    if (!polls) log(`TYPEROLL_BUILD_WAIT the coordinator is preparing a step; asking again for up to ${waitMs} ms`);
+    await wait(delay);
+  }
+}
+
+/**
+ * @param {{ claimWait?: boolean, uploader?: { ready(): Promise<void> } }} [options]
+ *   claimWait: ask the coordinator to hold a runner that is up before its step.
+ *   uploader: an uploader install still running (see prepareUploader); absent
+ *   means it was installed before the executor started.
+ */
+export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob, options = {}) {
   if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
   const origin = new URL(config.origin);
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password || !/^[a-zA-Z0-9_-]{1,128}$/.test(config.org_id)) throw Error('invalid_build_coordinator');
   const root = `${origin.origin}/api/builds/runner/${config.org_id}`;
   const request = (action, token, body) => requestBuildCoordinator({ root, revision: config.revision, action, token, body, fetchImpl });
-  const job = claimedJob ?? await request('claim', runnerToken, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true });
+  const claimBody = { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true };
+  const job = claimedJob ?? (options.claimWait
+    ? await claimNextBuild(() => request('claim', runnerToken, { ...claimBody, claim_wait: true }))
+    : await request('claim', runnerToken, claimBody));
   if (!job) { console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'idle' })); return; }
   // Exact credential values this attempt holds; removed from anything it reports.
   const secrets = secretValues([runnerToken, job.token, job.media_access]);
@@ -620,6 +660,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args]);
     if (job.kind === 'qualification') {
       stage = 'uploader';
+      await options.uploader?.ready();
       await command(process.execPath, [fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js', import.meta.url)), '--version'], 30000,
         { CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: path.join(temp, 'qualification.log') }, temp);
       // The source and expected artifact are generated by the coordinator, not submitted by a browser.
@@ -757,6 +798,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       // its own time limit, then deployed once. Pages stores assets by content
       // hash, so a repeated run skips everything an earlier one already sent.
       const chunks = planUploadChunks(description.files), manifest = {};
+      if (options.uploader) { const resume = stage; stage = 'uploader'; await options.uploader.ready(); stage = resume; }
       for (const [index, names] of chunks.entries()) {
         if (index) { grant = await request('direct-upload', job.token, attempt); secretValues(grant, secrets); }
         if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
@@ -844,8 +886,9 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         try { next = await request('warm-claim', job.token, attempt); }
         catch { break; } // The durable queue retains the same verification task.
         if (!next) break;
-        if (!next.pending) { await executeBuild(config, runnerToken, fetchImpl, next); break; }
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        if (!next.pending) { await executeBuild(config, runnerToken, fetchImpl, next, options); break; }
+        // Each answer renews the 15 s warm reservation; a second is well inside it.
+        await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
   } catch (error) {
@@ -897,7 +940,13 @@ export function artifactFailureCode(message) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  let uploader;
   try { if (!process.env.TYPEROLL_RUNNER_TOKEN) console.log('Typeroll setup pending. Return to Publishing and select Finish build setup.');
-    else await executeBuild(JSON.parse(await fs.readFile(new URL('./engine.json', import.meta.url), 'utf8')), process.env.TYPEROLL_RUNNER_TOKEN); }
+    else {
+      // Started before the claim so it overlaps claiming, downloading and rendering.
+      uploader = prepareUploader(fileURLToPath(new URL('./', import.meta.url)), runStep);
+      await executeBuild(JSON.parse(await fs.readFile(new URL('./engine.json', import.meta.url), 'utf8')), process.env.TYPEROLL_RUNNER_TOKEN, fetch, undefined, { claimWait: true, uploader });
+    } }
   catch (error) { console.error('TYPEROLL_BUILD_FAILED ' + (/^[a-z0-9_]{1,120}$/.test(error.message) ? error.message : 'build_failed')); process.exitCode = 1; }
+  finally { uploader?.cancel(); }
 }

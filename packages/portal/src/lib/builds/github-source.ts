@@ -16,13 +16,14 @@ import contract from './contract.mjs?raw';
 import cacheReport from './render-cache-report.mjs?raw';
 import assets from './assets.mjs?raw';
 import diagnostics from './diagnostics.mjs?raw';
+import uploaderInstall from './uploader-install.mjs?raw';
 import sandbox from './github-sandbox.mjs?raw';
 import runner from './github-runner.mjs?raw';
 import { BUILD_RUNTIME } from './contract.mjs';
 import { engineSourceDigest } from './engine-source';
 
 export function githubBuildFiles(origin: string, org: string, revision: string) {
-  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package.json': uploaderPackage, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'executor.mjs': executor.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnostics, 'contract.mjs': contract, 'render-cache-report.mjs': cacheReport, 'assets.mjs': assets, 'github-sandbox.mjs': sandbox, 'github-runner.mjs': runner,
+  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package.json': uploaderPackage, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'executor.mjs': executor.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnostics, 'uploader-install.mjs': uploaderInstall, 'contract.mjs': contract, 'render-cache-report.mjs': cacheReport, 'assets.mjs': assets, 'github-sandbox.mjs': sandbox, 'github-runner.mjs': runner,
     'engine.json': JSON.stringify({ origin, org_id: org, revision }),
     'README.md': '# Typeroll GitHub builds\n\nGenerated organization runner. Typeroll dispatches frozen site/version publications explicitly. Source commits do not trigger builds. Images and hosting credentials are never stored in Git. Edit content in Typeroll.\n',
     '.github/workflows/build.yml': `name: Typeroll static build

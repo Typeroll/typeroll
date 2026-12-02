@@ -9,10 +9,10 @@ import { buildFailureMessage } from './failure-message';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { dispatchCloudflareBuild } from './cloudflare';
 import { dispatchGithubBuild, githubBuildClient, readGithubDispatch } from './github';
-import { BUILD_PROTOCOL, BUILD_RUNTIME, encodeSource, sha256, type BuildIdentity } from './contract.mjs';
+import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, encodeSource, sha256, type BuildIdentity } from './contract.mjs';
 import { inspectArtifact } from './artifact-stream';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadline, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
-import { readEngineConfiguration, buildInputPath, type BuildInput, type EngineConfiguration } from './state';
+import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type BuildInput, type BuildRunnerPrewarm, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { freezeBuildMedia } from './media-source';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
@@ -113,6 +113,10 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   const waiting = describeBuildQueue({ id: key, task, input },
     (await readQueueEntries(org)).filter(entry => !queuedBuildExpired(entry.task, now)), now);
   if (waiting && (waiting.ahead > 0 || waiting.running_kinds.length > 0)) return;
+  // The first dispatch can use a runner started ahead of this step. It is the
+  // dispatch from then on: provider status, stopped-and-redispatch and the
+  // served-another-step rule apply to it unchanged, and it counts no attempt.
+  if (!input.dispatch_id && !input.dispatch_attempt && await adoptPrewarmedRunner(org, key, config, now)) return;
   // Shared runners take the organization's next step, which need not be the step
   // they were started for. A dispatch whose runner claimed another step was used,
   // not lost, so only a dispatch after which no step was claimed counts toward the
@@ -136,6 +140,83 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
     const id = await dispatchCloudflareBuild(client, { account_id: config.account_id, trigger_uuid: config.trigger_uuid, runner_commit: config.runner_commit });
     await store.updateDoc(inputPath, { dispatch_id: id, dispatch_uncertain: false, dispatch_lease_until: now + 120000 });
   } catch { /* Preserve uncertainty until provider history or a claimed task establishes the outcome. */ }
+}
+
+/**
+ * A runner started ahead of a step is adopted only this long after it was
+ * started. It started no earlier than that, so it still asks for work for at
+ * least the remaining margin of its CLAIM_WAIT_MS, enough to claim the step.
+ */
+export const PREWARM_ADOPT_MS = CLAIM_WAIT_MS - 15_000;
+/** An unconsumed prewarm, including one whose start is uncertain, blocks another for this long. */
+export const PREWARM_RETAIN_MS = 2 * CLAIM_WAIT_MS;
+const BUILD_UUID = /^[a-f0-9-]{36}$/;
+const supportsPrewarm = (config: EngineConfiguration | null | undefined): config is EngineConfiguration =>
+  !!config && (config.provider ?? 'cloudflare') === 'cloudflare' && config.status === 'ready' && config.claim_wait === true;
+
+/**
+ * Start the organization's Cloudflare runner before its publication is queued,
+ * so the provider's queueing, container start and clone overlap the
+ * coordinator's preparation. The runner asks for work while the coordinator
+ * says a step is coming (buildRunnerAwaitingStep) and the step's first dispatch
+ * adopts it (dispatchPendingBuild) instead of starting another.
+ *
+ * Only for a ready Cloudflare engine whose runner waits (claim_wait), and only
+ * when the organization has no queued or running step and no unconsumed
+ * prewarm. Best effort: never throws, and the publication dispatches normally
+ * when this did not start a runner. The runner authenticates as this
+ * organization and claims only its steps; it receives no source until it
+ * claims a frozen step.
+ */
+export async function prewarmBuildRunner(org: string, config?: EngineConfiguration | null): Promise<{ started: boolean; reason?: string; build_uuid?: string }> {
+  try {
+    const engine = config === undefined ? await readEngineConfiguration(org) : config;
+    if (!supportsPrewarm(engine)) return { started: false, reason: 'engine_unsupported' };
+    const store = getStore(), path = buildRunnerPrewarmPath(org);
+    const active = await store.listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'status', op: 'in', value: ['queued', 'running'] }], limit: 1 });
+    if (active.length) return { started: false, reason: 'runner_busy' };
+    const previous = await store.getDoc<BuildRunnerPrewarm>(path), now = Date.now();
+    if (previous && previous.status !== 'consumed' && Math.abs(now - previous.started_at) < PREWARM_RETAIN_MS) return { started: false, reason: 'prewarm_pending' };
+    const client = await cloudflareClient(org);
+    const intent: BuildRunnerPrewarm = { engine_revision: engine.revision, nonce: randomUUID(), started_at: now, status: 'dispatching', build_uuid: null };
+    // The intent is durable before the provider call: a lost response leaves it
+    // `dispatching`, which blocks another start until PREWARM_RETAIN_MS passes.
+    if (!(previous ? await store.compareAndReplaceDoc(path, previous, intent) : await store.createDocIfMissing(path, intent))) return { started: false, reason: 'prewarm_pending' };
+    let id: string;
+    try { id = await dispatchCloudflareBuild(client, { account_id: engine.account_id, trigger_uuid: engine.trigger_uuid, runner_commit: engine.runner_commit }); }
+    catch { return { started: false, reason: 'dispatch_uncertain' }; }
+    await store.compareAndUpdateDoc<BuildRunnerPrewarm>(path, current => current.nonce === intent.nonce && current.status === 'dispatching', { status: 'dispatched', build_uuid: id });
+    return { started: true, build_uuid: id };
+  } catch { return { started: false, reason: 'prewarm_failed' }; }
+}
+
+/** Consume the organization's fresh prewarm exactly once and make it this step's dispatch, without counting an attempt. */
+async function adoptPrewarmedRunner(org: string, key: string, config: EngineConfiguration, now: number) {
+  if (!supportsPrewarm(config)) return false;
+  const store = getStore(), path = buildRunnerPrewarmPath(org);
+  const prewarm = await store.getDoc<BuildRunnerPrewarm>(path);
+  if (!prewarm || prewarm.status !== 'dispatched' || !BUILD_UUID.test(prewarm.build_uuid ?? '') || prewarm.engine_revision !== config.revision ||
+      prewarm.started_at > now || now - prewarm.started_at >= PREWARM_ADOPT_MS) return false;
+  if (!await store.compareAndUpdateDoc<BuildRunnerPrewarm>(path, current => current.status === 'dispatched' && current.nonce === prewarm.nonce && current.build_uuid === prewarm.build_uuid,
+    { status: 'consumed', consumed_by: key, consumed_at: now })) return false;
+  // Lost to a concurrent dispatch of this step: that dispatch stands, and the
+  // consumed runner still serves the organization's queue or exits idle.
+  await store.compareAndUpdateDoc<BuildInput>(buildInputPath(org, key), current =>
+    (current.dispatch_lease_until ?? 0) <= now && !current.dispatch_id && !current.dispatch_uncertain && !current.dispatch_attempt,
+    { dispatch_id: prewarm.build_uuid!, dispatch_uncertain: false, dispatch_started_at: prewarm.started_at, dispatch_lease_until: now + 120000,
+      dispatch_attempt: 0, dispatch_prewarmed_at: prewarm.started_at, provider_status: null, provider_status_at: null });
+  return true;
+}
+
+/**
+ * Whether a runner that found nothing to claim should ask again: a prewarm of
+ * this engine revision is still within the runner's wait window and has not
+ * been adopted by a queued step (after adoption the step itself is claimable).
+ */
+export async function buildRunnerAwaitingStep(org: string, engineRevision: string, now = Date.now()) {
+  const prewarm = await getStore().getDoc<BuildRunnerPrewarm>(buildRunnerPrewarmPath(org));
+  return !!prewarm && ['dispatching', 'dispatched'].includes(prewarm.status) && prewarm.engine_revision === engineRevision &&
+    prewarm.started_at <= now && now - prewarm.started_at < CLAIM_WAIT_MS;
 }
 
 function verificationRedispatchAt(input: BuildInput) {

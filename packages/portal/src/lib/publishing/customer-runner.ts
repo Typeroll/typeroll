@@ -65,9 +65,9 @@ import { recordCustomerCompute } from './compute-cost';
 import { readEngineConfiguration, engineRunsCurrentRuntime, engineRuntime, type BuildProvider } from '../builds/state';
 import { selectedBuildProvider, readBuildSelection, engineRuntimeMessage } from '../builds/selection';
 import { BUILD_RUNTIME } from '../builds/contract.mjs';
-import { enqueueBuild, completedBuild } from '../builds/jobs';
+import { enqueueBuild, completedBuild, prewarmBuildRunner } from '../builds/jobs';
 import { redactFailureText } from './http';
-import { prepareEngineForBuild, engineUpdateRetryAllowed, type EngineUpdateRecord } from '../builds/auto-update';
+import { prepareEngineForBuild, engineUpdateRetryAllowed, engineOutdated, type EngineUpdateRecord } from '../builds/auto-update';
 import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
 import { OrganizationBuildQueue, buildTasksPath, buildDeadline, type BuildTask } from '../builds/queue';
 import { finalizeDirectUpload } from '../builds/upload';
@@ -79,7 +79,10 @@ import { freezeShareMediaFallback } from './share-media-plan';
 interface GitPublication extends CustomerVerification {
   bulk_redirects?: BulkPlanReference;
   bulk_activated?: boolean;
-  candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any; project_prepared?: boolean; website_preparation?: import('./domain-provider').DomainPreparation | null; media_preparation?: import('./domain-provider').DomainPreparation | null; public_media_prepared?: boolean; traffic_applied?: boolean;
+  candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any;
+  /** A completed deployment that passed the identity and static-only checks, before candidate verification. Valid only while its id equals deployment_id. */
+  deployment_checked?: { id: string; url: string; project_name: string; environment: string; uses_functions: false; latest_stage: any; deployment_trigger: any; aliases: string[]; short_id?: string } | null;
+  project_prepared?: boolean; website_preparation?: import('./domain-provider').DomainPreparation | null; media_preparation?: import('./domain-provider').DomainPreparation | null; public_media_prepared?: boolean; traffic_applied?: boolean;
   /** Set only after this publication's media hosts were provisioned and served its exact files. The older boolean alone is never proof. */
   public_media_receipt?: { scope: string; verified_at: string; checked: number; reused?: number; duration_ms?: number } | null;
   build_provider?: BuildProvider; build_engine_revision?: string; build_task_key?: string | null; static_checks_key?: string | null;
@@ -595,9 +598,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
       if (engine && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
       if (engine && usable) { publication.build_engine_revision = engine.revision; publication.build_provider = engine.provider ?? 'cloudflare'; }
+      // Start the organization's runner now, so its provider boot overlaps the
+      // Git publication; the enqueue step adopts it. Skipped while an automatic
+      // engine update is due, since the update would change the revision first.
+      const prewarm = engine?.status === 'ready' && (engine.provider ?? 'cloudflare') === 'cloudflare' &&
+        !(engineOutdated(engine) && (await readBuildSelection(args.orgId)).auto_update)
+        ? measurePublicationStep('runner_prewarm', () => prewarmBuildRunner(args.orgId, engine)) : undefined;
       // Domain publication replaces main immediately; DNS approval never pushes a second branch.
       await assertLease();
       await store.updateDoc(jobPath, { git_publication: publication });
+      await prewarm;
       return await checkpoint('source frozen');
     }
     // Approval belongs to the exact deployed artifact, never merely its hosts.
@@ -740,23 +750,35 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { git_publication: publication });
       return await checkpoint(publication.build_engine_revision ? 'preparing static build' : 'connecting Cloudflare build', 'source published');
     }
-    let project;
+    // The project is read only where a decision needs its current state. A Pages
+    // Git build checks its repository and build settings on every attempt until
+    // the candidate is verified. A shared engine's project was validated by
+    // prepareStaticProject in this publication and is never rebuilt from Git;
+    // its only later use is the static-only proof of a deployment that omits
+    // uses_functions, which reads it at that point (undefined = not read yet).
+    let project: any;
     if (publication.build_engine_revision && !publication.project_prepared) {
       const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
       project = await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration) });
-    } else project = publication.deployment_receipt ? { uses_functions: false, latest_deployment: publication.deployment_receipt } : await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
-    if (!project) {
-      const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
-      await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
-      await cloudflare(`/accounts/${publication.account_id}/pages/projects`, { method: 'POST', body: pagesProjectBody({ owner: publication.owner, repo: publication.repo, repository, project: publication.project }) });
-      project = await cloudflare(projectRoot);
+    } else if (publication.deployment_receipt) project = { uses_functions: false, latest_deployment: publication.deployment_receipt };
+    else if (!publication.build_engine_revision) {
+      project = await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
+      if (!project) {
+        const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
+        await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
+        await cloudflare(`/accounts/${publication.account_id}/pages/projects`, { method: 'POST', body: pagesProjectBody({ owner: publication.owner, repo: publication.repo, repository, project: publication.project }) });
+        project = await cloudflare(projectRoot);
+      }
     }
     if (!publication.build_engine_revision && !publication.candidate_verified_id && (project.source?.type !== 'github' || project.source.config?.owner !== publication.owner || project.source.config?.repo_name !== publication.repo ||
         project.production_branch !== 'main' || !isPagesBuildCommand(project.build_config?.build_command))) {
       throw new ConnectionError('Cloudflare must use the generated GitHub repository and static build configuration.', 409);
     }
     if (!publication.commit) throw new Error('Frozen publication has no Git commit');
-    let deployment = publication.deployment_receipt;
+    // A completed deployment that already passed the identity and static-only
+    // checks below is recorded with its id; those facts never change for that
+    // id, so a resumed attempt reuses them instead of fetching it again.
+    let deployment = publication.deployment_receipt ?? (publication.deployment_id && publication.deployment_checked?.id === publication.deployment_id ? publication.deployment_checked : undefined);
     // Before a shared engine's first result there is no deployment to find.
     // Finalization performs its own exact commit/branch recovery lookup.
     // Retain discovery once checks were saved: a lost finalization response
@@ -828,6 +850,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // receipt. An engine that returns the whole site predates that; the
         // coordinator never uploads site files itself.
         if (!result.direct) throw new ConnectionError('This build engine returned the whole site instead of a direct upload receipt. Update the build engine in Publishing → Builds, then retry the publication.', 409, 'build_engine_update_required');
+        // Every release saves static checks durably before it finalizes. Checks
+        // that an earlier attempt saved are therefore the record that it may
+        // have reached the POST and lost the response: only then search for that
+        // deployment again before creating one. A first attempt finalizes at once.
+        const finalizeMayHaveStarted = Boolean(publication.static_checks_key);
         const verification = await measurePublicationStep('static_verification_prepare', () => saveStaticPublicationVerification(
           args.orgId, publication!, result.files, acquired.last_publication, result.direct, engine.static_verification === true));
         publication = { ...publication, ...verification };
@@ -861,7 +888,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         }
         if (!deployment) {
           await assertLease();
-          deployment = await measurePublicationStep('deployment_finalize', () => finalizeDirectUpload(cloudflare, { account: publication!.account_id, project: publication!.project, branch: publication!.branch, commit: publication!.commit! }, result.direct!));
+          deployment = await measurePublicationStep('deployment_finalize', () => finalizeDirectUpload(cloudflare, { account: publication!.account_id, project: publication!.project, branch: publication!.branch, commit: publication!.commit! }, result.direct!, { recover: finalizeMayHaveStarted }));
         }
       }
     }
@@ -880,11 +907,18 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (publication.candidate_verified_id !== deployment.id) {
       if (deployment.uses_functions == null) deployment = await cloudflare(`${projectRoot}/deployments/${encodeURIComponent(deployment.id)}`);
       if (!matchingDeployment([deployment], { project: publication.project, commit: publication.commit!, branch: publication.branch })) throw new ConnectionError('Cloudflare returned a different deployment. Retry verification of the generated Git commit.', 409, 'deployment_identity_mismatch');
+      // Only a deployment that omits uses_functions needs the project's own static flag and identity.
+      if (deployment.uses_functions == null && project === undefined) project = await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
       try { assertSuccessfulStaticDeployment(deployment, project); }
       catch { throw new ConnectionError('Cloudflare has not confirmed that this exact deployment uses static files only. Open the Cloudflare build status before retrying.', 409, 'static_build_verification_required'); }
       if (!publication.build_engine_revision) await clearBuildMediaAccess(cloudflare, projectRoot);
       await releaseBuildAccess();
       if (candidate.protocol !== 'https:' || !candidate.hostname.endsWith(`.${publication.project}.pages.dev`) || candidate.username || candidate.password || candidate.port) throw new Error('Unexpected Cloudflare deployment origin');
+      // Saved with the next wait below, never alone: a resumed attempt reuses these checked facts for this id.
+      const checkedUnsaved = publication.deployment_checked?.id !== deployment.id;
+      if (checkedUnsaved) publication = { ...publication, deployment_checked: { id: deployment.id, url: deployment.url, project_name: deployment.project_name, environment: deployment.environment,
+        uses_functions: false, latest_stage: deployment.latest_stage, deployment_trigger: deployment.deployment_trigger, aliases: Array.isArray(deployment.aliases) ? deployment.aliases : [], short_id: deployment.short_id } };
+      const checkedUpdate = () => checkedUnsaved ? { git_publication: publication } : {};
       if (preparingDomain && args.versionId === 'main' && domains.cutover_approved_revision !== domains.revision) {
         // Pages has replaced main. Preserve those embedded origins even if a later
         // DNS/certificate check fails; the next content publication must not revert them.
@@ -896,12 +930,15 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
             media_aliases: [...savedDomains.media_aliases, ...(savedDomains.active && !savedDomains.media_aliases.some(alias => samePublicationHosts(alias, savedDomains.active!)) ? [savedDomains.active] : [])] });
         if (!recorded) throw new ConnectionError('Domain settings changed after the main publication. Refresh domain status before switching traffic.', 409, 'domain_revision_conflict');
       }
-      if (!await measurePublicationStep('candidate_marker', () => probePublication(candidate.origin, '/.well-known/typeroll/publication.json', publication!.publication_id))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+      if (!await measurePublicationStep('candidate_marker', () => probePublication(candidate.origin, '/.well-known/typeroll/publication.json', publication!.publication_id))) {
+        if (checkedUnsaved) await store.updateDoc(jobPath, { git_publication: publication });
+        return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+      }
       if (publication.verification_checks_key && !await measurePublicationStep('candidate_checks', () => verifyCustomerCandidate(args.orgId, jobPath, publication!, candidate.origin))) {
-        await store.updateDoc(jobPath, { phase: 'verifying static output on the organization build engine' }); return await waitForBuild(jobPath, args.orgId, publication.verification_task_key!);
+        await store.updateDoc(jobPath, { phase: 'verifying static output on the organization build engine', ...checkedUpdate() }); return await waitForBuild(jobPath, args.orgId, publication.verification_task_key!);
       }
       if (publication.static_checks_key && !await measurePublicationStep('candidate_checks', () => verifyStaticBatch(args.orgId, jobPath, publication!.probe_checks_key ?? publication!.static_checks_key!, candidate.origin, !!publication!.probe_checks_key))) {
-        await store.updateDoc(jobPath, { phase: 'verifying static output' }); return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+        await store.updateDoc(jobPath, { phase: 'verifying static output', ...checkedUpdate() }); return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
       }
       publication = { ...publication, candidate_verified_id: deployment.id, candidate_prepared_at: publication.candidate_prepared_at ?? new Date().toISOString(),
         deployment_receipt: { id: deployment.id, url: deployment.url, uses_functions: false, latest_stage: deployment.latest_stage, deployment_trigger: deployment.deployment_trigger,

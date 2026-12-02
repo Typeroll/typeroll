@@ -80,11 +80,39 @@ test('the trusted supervisor invokes the official project uploader with only the
 });
 
 
-test('Cloudflare installs the locked trusted uploader before claiming or qualifying work', async () => {
+test('Cloudflare installs the locked trusted uploader before qualifying or uploading work', async () => {
   const setup = await fs.readFile(new URL('../packages/portal/src/lib/builds/setup.ts', import.meta.url), 'utf8');
   const executor = await fs.readFile(new URL('../packages/portal/src/lib/builds/executor.mjs', import.meta.url), 'utf8');
-  assert.match(setup, /build_command: 'npm ci --ignore-scripts --no-audit --no-fund && npm run build'/);
-  assert.match(executor, /if \(job.kind === 'qualification'\) \{[\s\S]*?stage = 'uploader';[\s\S]*?'--version'/);
+  assert.match(setup, /export const CLOUDFLARE_BUILD_COMMAND = '\[ -f uploader-install\.mjs \] \|\| npm ci --ignore-scripts --no-audit --no-fund && npm run build';/);
+  assert.match(setup, /build_command: CLOUDFLARE_BUILD_COMMAND,/);
+  assert.match(setup, /'uploader-install\.mjs': uploaderInstallSource/);
+  assert.match(executor, /if \(job.kind === 'qualification'\) \{[\s\S]*?stage = 'uploader';\s+await options\.uploader\?\.ready\(\);[\s\S]*?'--version'/);
+  // Pages uploads await the same install before the first uploader run.
+  assert.match(executor, /if \(options\.uploader\) \{ const resume = stage; stage = 'uploader'; await options\.uploader\.ready\(\); stage = resume; \}\s+for \(const \[index, names\] of chunks\.entries\(\)\)/);
+});
+
+test('the build command installs the uploader first for any runner commit that cannot install it itself', async t => {
+  const setup = await fs.readFile(new URL('../packages/portal/src/lib/builds/setup.ts', import.meta.url), 'utf8');
+  const command = setup.match(/export const CLOUDFLARE_BUILD_COMMAND = '([^']+)';/)[1];
+  const { spawnSync } = await import('node:child_process');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'build-command-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  // A stand-in npm records its calls; `ci` fails when asked to.
+  await fs.mkdir(path.join(root, 'bin'));
+  await fs.writeFile(path.join(root, 'bin', 'npm'), '#!/bin/sh\necho "$*" >> calls.log\n[ "$1" = ci ] && [ -f fail-ci ] && exit 7\nexit 0\n', { mode: 0o755 });
+  const run = async files => {
+    const checkout = await fs.mkdtemp(path.join(root, 'checkout-'));
+    for (const name of files) await fs.writeFile(path.join(checkout, name), '');
+    const result = spawnSync('/bin/sh', ['-c', command], { cwd: checkout, env: { PATH: `${path.join(root, 'bin')}:/usr/bin:/bin` } });
+    const calls = await fs.readFile(path.join(checkout, 'calls.log'), 'utf8').catch(() => '');
+    return { status: result.status, calls: calls.trim().split('\n').filter(Boolean) };
+  };
+  // This runner source installs its uploader alongside the build.
+  assert.deepEqual(await run(['uploader-install.mjs']), { status: 0, calls: ['run build'] });
+  // An older runner commit, for example one restored after a failed update.
+  assert.deepEqual(await run([]), { status: 0, calls: ['ci --ignore-scripts --no-audit --no-fund', 'run build'] });
+  // A failed install still stops before the executor, as before.
+  assert.deepEqual(await run(['fail-ci']), { status: 7, calls: ['ci --ignore-scripts --no-audit --no-fund'] });
 });
 
 const target = { account: 'a'.repeat(32), project: 'one-site' };

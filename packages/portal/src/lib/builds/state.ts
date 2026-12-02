@@ -23,6 +23,8 @@ export const selectionPath = (org: string) => `organizations/${org}/publishing/b
  */
 export interface BuildSelection { provider: BuildProvider; revision: string; auto_update?: boolean }
 export interface EngineConfiguration { publication_validation?: number; media_preparation?: boolean; static_verification?: boolean;
+  /** Its runner keeps claiming while the coordinator prepares a step, so the coordinator may start it early (prewarmBuildRunner). Optional: older runners exit idle at once. */
+  claim_wait?: boolean;
   /** Digest of the generated engine source installed by the last setup; see engine-source.ts. */
   engine_source_sha256?: string;
   /** The Node.js version the engine runs (BUILD_RUNTIME at its last setup); absent means LEGACY_BUILD_RUNTIME. */
@@ -50,7 +52,21 @@ export interface BuildInput {
   /** False when the publication is not hosted on Pages (hosted sites): the engine returns the whole site. */
   direct_upload?: boolean; dispatch_id?: string; dispatch_uncertain?: boolean; dispatch_started_at?: number; dispatch_attempt?: number; dispatch_lease_until?: number; storage_account_id: string;
   /** The provider's status of the current dispatch, as the coordinator last read it (Cloudflare: queued, initializing, running, stopped; GitHub: queued, in_progress, completed…). */
-  provider_status?: string | null; provider_status_at?: number | null }
+  provider_status?: string | null; provider_status_at?: number | null;
+  /** Set when the dispatch is a runner the coordinator started ahead of this step (prewarmBuildRunner): when that runner was started. */
+  dispatch_prewarmed_at?: number }
+/**
+ * The organization's one runner started ahead of a publication (see
+ * prewarmBuildRunner). `dispatching` records the intent before the provider
+ * call, so a lost response is never followed by a blind second start.
+ */
+export interface BuildRunnerPrewarm {
+  engine_revision: string; nonce: string; started_at: number;
+  status: 'dispatching' | 'dispatched' | 'consumed';
+  build_uuid: string | null;
+  consumed_by?: string; consumed_at?: number;
+}
+export const buildRunnerPrewarmPath = (org: string) => `organizations/${org}/publishing_private/build_runner_prewarm`;
 export async function readEngineConfiguration(org: string, provider: BuildProvider = 'cloudflare') { return getStore().getDoc<EngineConfiguration>(engineConfigurationPath(org, provider)); }
 export async function authorizeEngine(org: string, token: string, revision: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(org)) throw new ConnectionError('Build engine authentication failed.', 401);

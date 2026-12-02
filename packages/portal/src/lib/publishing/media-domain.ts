@@ -11,6 +11,10 @@ import { shareCopyTarget } from '../../../../../scripts/fixtures/static-publicat
 
 const MAX_MEDIA_CHECK_BYTES = 25 * 1024 * 1024;
 const MAX_RECEIPT_BYTES = 8192;
+/** Streams of up to MAX_MEDIA_CHECK_BYTES in flight at once, across originals and share copies. */
+const MEDIA_STREAM_CONCURRENCY = 6;
+/** Share receipts are capped at MAX_RECEIPT_BYTES and independent: read more of them at once. */
+const SHARE_RECEIPT_CONCURRENCY = 16;
 
 export interface PublicMediaManifest {
   delivery?: string; account_id: string; public_bucket: string; media_host: string; website_host: string; dns_mode?: 'automatic' | 'external';
@@ -102,11 +106,23 @@ async function fetchDigest(url: string): Promise<{ digest?: string; status?: num
   finally { await reader?.cancel().catch(() => {}); }
 }
 
+/** At most `max` calls run at once; a finished call hands its slot to the next waiting one. */
+function concurrencyLimit(max: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active < max) active++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try { return await work(); }
+    finally { const next = waiting.shift(); if (next) next(); else active--; }
+  };
+}
+
 /** Drain the current bounded group, and report the first failure in manifest order. */
-async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>) {
+async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>, size = MEDIA_STREAM_CONCURRENCY) {
   let checked = 0;
-  for (let offset = 0; offset < values.length; offset += 6) {
-    const results = await Promise.all(values.slice(offset, offset + 6).map(check));
+  for (let offset = 0; offset < values.length; offset += size) {
+    const results = await Promise.all(values.slice(offset, offset + size).map(check));
     for (const result of results) {
       if (typeof result !== 'number') return { checked, pending: result };
       checked += result;
@@ -139,6 +155,9 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
   if (originals.pending) return { ready: false, scope, ...originals, pending: originals.pending };
   // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
   const targets = manifest.entries.map(entry => shareCopyTarget(manifest, entry)).filter(target => target !== null);
+  // Receipts are small reads with their own byte cap and timeout; a changed copy
+  // is a full stream and keeps the same in-flight bound as the originals above.
+  const stream = concurrencyLimit(MEDIA_STREAM_CONCURRENCY);
   const shares = await checkMediaBatches(targets, async target => {
     const receipt = await fetchBytes(target.receipt_url, MAX_RECEIPT_BYTES);
     if (receipt.status === 404) return 0;
@@ -149,10 +168,10 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
     // hash may reuse the prior byte check, while a changed copy is downloaded.
     const prior = expected ? previous.get(`${target.url}\0${expected}`) : null;
     if (prior) { checks.push(prior); reused++; return 0; }
-    const copy = await fetchDigest(target.url);
+    const copy = await stream(() => fetchDigest(target.url));
     if (!copy.digest || !expected || copy.digest !== expected) return pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
     checks.push({ url: target.url, sha256: copy.digest, verified_at: now }); return 1;
-  });
+  }, SHARE_RECEIPT_CONCURRENCY);
   const checked = originals.checked + shares.checked;
   return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, ...(options.context ? { reused, receipt: { format: 1, context: options.context, checks } as MediaDeliveryReceipt } : {}), duration_ms: Date.now() - started };
 }

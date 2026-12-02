@@ -23,7 +23,7 @@ async function executeCustomerPublication(args: Parameters<typeof executePublica
   throw new Error('Publication did not yield to its build provider');
 }
 
-const mocks = vi.hoisted(() => ({ github: vi.fn(), cloudflare: vi.fn(), push: vi.fn(), probe: vi.fn(), source: vi.fn(), freezeRenderer: vi.fn(async (_commit: string) => {}), enqueue: vi.fn(), built: vi.fn(), verify: vi.fn(), candidateVerification: vi.fn(), verificationPlan: vi.fn(), direct: vi.fn(), runtime: { forms: [], apps: { apps: {} }, extensions: { installations: [] }, dependencies: [] } as any, derive: vi.fn(), deployment: null as any }));
+const mocks = vi.hoisted(() => ({ github: vi.fn(), cloudflare: vi.fn(), push: vi.fn(), probe: vi.fn(), source: vi.fn(), freezeRenderer: vi.fn(async (_commit: string) => {}), enqueue: vi.fn(), built: vi.fn(), prewarm: vi.fn(async () => ({ started: false, reason: 'engine_unsupported' })), verify: vi.fn(), candidateVerification: vi.fn(), verificationPlan: vi.fn(), direct: vi.fn(), runtime: { forms: [], apps: { apps: {} }, extensions: { installations: [] }, dependencies: [] } as any, derive: vi.fn(), deployment: null as any }));
 vi.mock('../../lib/publishing/github-connection', () => ({ githubConfiguration: () => ({ appId: '12', privateKey: 'synthetic-only' }) }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => mocks.cloudflare }));
 vi.mock('../../lib/publishing/providers.mjs', async importOriginal => ({ ...await importOriginal<object>(), githubInstallationClient: async () => mocks.github, publishTree: mocks.push }));
@@ -35,7 +35,7 @@ vi.mock('../../lib/publishing/theme-font-freeze', () => ({ freezeSiteFonts: font
 vi.mock('../../lib/publishing/runtime-projection', () => ({ publicationRuntime: async () => { if (mocks.runtime instanceof Error) throw mocks.runtime; return mocks.runtime; } }));
 vi.mock('../../lib/extensions/auth', async original => ({ ...await original<object>(), signInstallationAssertion: () => 'synthetic-proof' }));
 vi.mock('../../lib/extensions/admin-request', async original => ({ ...await original<object>(), requestApprovedAdmin: mocks.derive }));
-vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completedBuild: mocks.built }));
+vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completedBuild: mocks.built, prewarmBuildRunner: mocks.prewarm }));
 // Engine updates replace provider resources; the runner tests drive their outcome through the engine state.
 const engineSetup = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/builds/setup', async original => ({ ...await original<object>(), configureBuildEngine: engineSetup }));
@@ -567,6 +567,8 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   });
   mocks.enqueue.mockImplementation(async () => { clock += 43; return { key: 'task' }; }); mocks.built.mockResolvedValue(null);
   expect(await executeCustomerPublication(args)).toBe('waiting');
+  // Only a Cloudflare engine's runner is started while Git publishes, once, from the source freeze.
+  expect(mocks.prewarm.mock.calls).toEqual(providerName === 'cloudflare' ? [['org', expect.objectContaining({ revision: 'engine-1', status: 'ready' })]] : []);
   expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ revision: 'engine-1' }), expect.objectContaining({ org_id: 'org', site_id: 'site', version_id: 'main', branch: 'main', commit: 'b'.repeat(40) }), expect.any(Object), 'publication', { requeueFailed: false });
   expect(mocks.direct).not.toHaveBeenCalled();
   const frozen = timings.find(report => report.steps.font_prepare);
@@ -599,7 +601,8 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   mocks.direct.mockImplementation(async () => { clock += 137; mocks.deployment = finished; return finished; });
   mocks.probe.mockResolvedValue(true); mocks.verify.mockResolvedValue(false);
   expect(await executeCustomerPublication(args)).toBe('waiting');
-  expect(mocks.direct).toHaveBeenCalledWith(mocks.cloudflare, expect.objectContaining({ account: 'a'.repeat(32), project, branch: 'main' }), { format: 1, controls: {} });
+  // The first finalization cannot follow an accepted one: it creates the deployment without a history search.
+  expect(mocks.direct).toHaveBeenCalledWith(mocks.cloudflare, expect.objectContaining({ account: 'a'.repeat(32), project, branch: 'main' }), { format: 1, controls: {} }, { recover: false });
   expect((await getStore().getDoc<any>(jobPath)).deploy_url).toBeUndefined();
   expect((await getStore().getDoc<any>(jobPath)).render_report).toEqual(renderReport);
   mocks.verify.mockResolvedValue(true);
@@ -675,6 +678,8 @@ describe('keeping the organization build engine current', () => {
     await getStore().setDoc(enginePath, outdated);
     expect(await executeCustomerPublication(args)).toBe('waiting');
     expect(mocks.enqueue).not.toHaveBeenCalled();
+    // The due update changes the revision first, so no runner is started for the old one.
+    expect(mocks.prewarm).not.toHaveBeenCalled();
     expect(engineSetup).toHaveBeenCalledWith('org', expect.objectContaining({ action: 'setup' }));
     expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'running', phase: 'updating the build engine', engine_update: { reason: 'update_available', state: 'started', from_revision: 'engine-1' } });
     await getStore().setDoc(enginePath, current);
@@ -1141,6 +1146,92 @@ it('recovers a finalized deployment after receipt processing without requiring a
   expect(mocks.cloudflare.mock.calls.some(([route]) => route.includes('/deployments?'))).toBe(true);
   expect(mocks.built).not.toHaveBeenCalled(); expect(mocks.direct).not.toHaveBeenCalled();
   expect(await store.getDoc(jobPath)).toMatchObject({ status: 'succeeded', git_publication: { deployment_id: 'deployment' } });
+});
+
+/** A shared engine publication whose build has finished; candidate verification waits for the engine. */
+async function engineBuildFinished(projectResponse: () => any = () => ({ name: project, production_branch: 'main' })) {
+  const store = getStore();
+  await store.setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  const root = `/accounts/${'a'.repeat(32)}/pages/projects/${project}`;
+  let prepared = false;
+  mocks.cloudflare.mockImplementation(async (route, options) => route === root ? (prepared ? projectResponse() : { name: project, production_branch: 'main' }) : provider(route, options));
+  mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  prepared = true;
+  await store.setDoc('organizations/org/build_tasks/task', { status: 'completed', completed_at: Date.now() });
+  mocks.built.mockResolvedValue({ task: {}, files: {}, direct: { format: 1, controls: {} } });
+  mocks.verificationPlan.mockResolvedValue({ verification_checks_key: 'customer-checks', probe_checks_key: 'bounded-probes', static_controls_sha256: 'controls' });
+  mocks.probe.mockResolvedValue(true); mocks.verify.mockResolvedValue(true);
+  return root;
+}
+
+it('reads neither the shared engine project nor the checked deployment again while candidate verification resumes', async () => {
+  const root = await engineBuildFinished();
+  mocks.direct.mockImplementation(async () => { complete(); return mocks.deployment; });
+  mocks.candidateVerification.mockResolvedValue(false);
+  mocks.cloudflare.mockClear();
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(mocks.direct).toHaveBeenCalledTimes(1);
+  // The project was validated when the source was published; a deployment that reports uses_functions needs nothing else.
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === root)).toHaveLength(0);
+  expect((await getStore().getDoc<any>(jobPath)).git_publication).toMatchObject({ deployment_id: 'deployment',
+    deployment_checked: { id: 'deployment', project_name: project, environment: 'production', uses_functions: false, deployment_trigger: { metadata: { commit_hash: 'b'.repeat(40), branch: 'main' } } } });
+  mocks.cloudflare.mockClear(); mocks.candidateVerification.mockResolvedValue(true);
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === root || route.startsWith(`${root}/deployments`))).toHaveLength(0);
+  expect(mocks.direct).toHaveBeenCalledTimes(1); expect(mocks.built).toHaveBeenCalledTimes(1);
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', git_publication: { candidate_verified_id: 'deployment', deployment_receipt: { id: 'deployment' } } });
+});
+
+it('fetches the deployment again when the checked record names another deployment', async () => {
+  const root = await engineBuildFinished();
+  mocks.direct.mockImplementation(async () => { complete(); return mocks.deployment; });
+  mocks.candidateVerification.mockResolvedValue(false);
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  const saved = (await getStore().getDoc<any>(jobPath)).git_publication;
+  await getStore().updateDoc(jobPath, { git_publication: { ...saved, deployment_checked: { ...saved.deployment_checked, id: 'older-deployment' } } });
+  // The provider now reports a different commit for the recorded id: the identity check must see it.
+  mocks.deployment = { ...mocks.deployment, deployment_trigger: { metadata: { commit_hash: 'c'.repeat(40), branch: 'main' } } };
+  mocks.cloudflare.mockClear(); mocks.candidateVerification.mockResolvedValue(true);
+  await executeCustomerPublication(args);
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === `${root}/deployments/deployment`)).toHaveLength(1);
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'deployment_identity_mismatch' } });
+});
+
+it('proves a deployment without uses_functions from the project it reads at that point', async () => {
+  const latest = { id: 'deployment', deployment_trigger: { metadata: { commit_hash: 'b'.repeat(40), branch: 'main' } } };
+  const root = await engineBuildFinished(() => ({ name: project, production_branch: 'main', uses_functions: false, latest_deployment: latest }));
+  mocks.direct.mockImplementation(async () => { complete(); mocks.deployment = { ...mocks.deployment, uses_functions: undefined }; return mocks.deployment; });
+  mocks.candidateVerification.mockResolvedValue(true);
+  mocks.cloudflare.mockClear();
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === root)).toHaveLength(1);
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded' });
+});
+
+it('refuses a deployment without uses_functions when its shared engine project is gone, and never recreates it from Git', async () => {
+  const root = await engineBuildFinished(() => null);
+  mocks.direct.mockImplementation(async () => { complete(); mocks.deployment = { ...mocks.deployment, uses_functions: undefined }; return mocks.deployment; });
+  mocks.candidateVerification.mockResolvedValue(true);
+  mocks.cloudflare.mockClear();
+  await executeCustomerPublication(args);
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'static_build_verification_required' } });
+  expect(mocks.cloudflare.mock.calls.filter(([route, options]) => route.endsWith('/pages/projects') && options?.method === 'POST')).toHaveLength(0);
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === root)).toHaveLength(1);
+  expect((await getStore().getDoc<any>(jobPath)).deploy_url).toBeUndefined();
+});
+
+it('searches for an accepted deployment before finalizing again once an earlier attempt saved its checks', async () => {
+  await engineBuildFinished();
+  const saved = (await getStore().getDoc<any>(jobPath)).git_publication;
+  // The earlier attempt saved its checks and may have reached the POST; Pages lists nothing yet.
+  await getStore().updateDoc(jobPath, { git_publication: { ...saved, static_checks_key: 'earlier-checks' } });
+  mocks.direct.mockImplementation(async () => { complete(); return mocks.deployment; });
+  mocks.candidateVerification.mockResolvedValue(true);
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.direct).toHaveBeenCalledTimes(1);
+  expect(mocks.direct.mock.calls[0][3]).toEqual({ recover: true });
 });
 
 it('attaches and verifies the media host before the deployment replaces the live site', async () => {

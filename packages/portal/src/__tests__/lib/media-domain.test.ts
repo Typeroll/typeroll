@@ -78,6 +78,49 @@ it('streams all public checks with at most six requests in flight', async () => 
   } finally { vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 })); }
 });
 
+it('reads up to sixteen share receipts at once while copy downloads keep the six-stream bound', async () => {
+  const copy = new Uint8Array([1, 2, 3]);
+  const entries = Array.from({ length: 20 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.svg`, share_source: true, mime_type: 'image/svg+xml' }));
+  const shared = manifest({ share_background: '#102030', entries });
+  const targets = entries.map(entry => shareCopyTarget(shared, entry)!);
+  let receipts = 0, receiptPeak = 0, copies = 0, copyPeak = 0;
+  const tick = async () => { for (let step = 0; step < 4; step++) await Promise.resolve(); };
+  vi.mocked(safeFetch).mockReset();
+  vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => {
+    const href = String(url);
+    if (href.endsWith('.receipt.json')) {
+      receipts++; receiptPeak = Math.max(receiptPeak, receipts); await tick(); receipts--;
+      return new Response(JSON.stringify({ sha256: hash(copy) }));
+    }
+    if (targets.some(target => target.url === href)) {
+      copies++; copyPeak = Math.max(copyPeak, copies); await tick(); copies--;
+      return new Response(Buffer.from(copy));
+    }
+    return new Response(bytes);
+  });
+  try {
+    expect(await verifyPublicMediaDelivery(shared)).toMatchObject({ ready: true, checked: 40 });
+    expect(receiptPeak).toBe(16); expect(copyPeak).toBe(6); expect(receipts + copies).toBe(0);
+  } finally { vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 })); }
+});
+
+it('reports the first failing share copy in manifest order without checking later receipt groups', async () => {
+  const copy = new Uint8Array([1, 2, 3]);
+  const entries = Array.from({ length: 20 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.svg`, share_source: true, mime_type: 'image/svg+xml' }));
+  const shared = manifest({ share_background: '#102030', entries });
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  entries.forEach((entry, index) => {
+    const target = shareCopyTarget(shared, entry)!;
+    serve(target.receipt_url, JSON.stringify({ sha256: hash(copy) }));
+    serve(target.url, index === 3 || index === 9 ? new Uint8Array([9]) : copy);
+  });
+  const result = await verifyPublicMediaDelivery(shared);
+  expect(result).toMatchObject({ ready: false, pending: { issue: 'wrong_bytes', url: shareCopyTarget(shared, entries[3])!.url } });
+  // Twenty originals, then one group of sixteen receipts and their copies; the last four receipts are never read.
+  const receiptReads = vi.mocked(safeFetch).mock.calls.filter(([url]) => String(url).endsWith('.receipt.json'));
+  expect(receiptReads).toHaveLength(16);
+});
+
 it('drains a failed group and reports the first mismatch without checking later groups', async () => {
   const entries = Array.from({ length: 13 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
   for (let index = 0; index < entries.length; index++) serve(entries[index].cdn_url, index === 2 || index === 4 ? 'wrong bytes' : bytes);

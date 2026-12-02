@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.78
+
+- Start an updated Cloudflare organization engine's runner while the publication is being frozen and pushed to Git, then let the enqueued step adopt that exact dispatch. The coordinator answers a waiting runner `pending` for at most 75 seconds; older engines, GitHub engines, a due automatic engine update and a busy queue keep the current dispatch path.
+- Install the locked static uploader alongside claiming, restoring and rendering in updated engines, and await it only before qualification or the Pages upload. Engines restored to an older runner commit still install it first. Poll a warm verification claim every second instead of every three seconds.
+- Remove redundant coordinator provider reads for shared engine publications: the Pages project is read only when a deployment omits its static-only flag, a resumed attempt reuses the already checked deployment for the same identity, and a first finalization creates the deployment without searching history. A resume after saved checks still recovers a lost finalization response.
+- Read media share receipts sixteen at a time while full copy downloads remain limited to six.
+
 ## 0.3.77
 
 - Publish MCP 0.45.165 with optional negotiated dependency-cache format diagnostics; older reports remain compatible.

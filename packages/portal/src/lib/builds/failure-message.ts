@@ -39,7 +39,7 @@ const STAGES: Record<string, string> = {
   verification: 'verifying the built files',
   rendering: 'rendering the static pages',
   artifact: 'uploading the built site',
-  uploader: 'checking the static uploader',
+  uploader: 'installing or checking the static uploader',
   sandbox: 'preparing the build sandbox',
   source: 'downloading the frozen site source',
   media: 'preparing images and files',

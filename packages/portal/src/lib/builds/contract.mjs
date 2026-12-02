@@ -8,6 +8,14 @@ export const LEGACY_BUILD_RUNTIME = '22.23.1';
 export const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 export const MAX_ARTIFACT_BYTES = 128 * 1024 * 1024;
 export const MAX_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
+/**
+ * How long a runner keeps asking for work while the coordinator says a step is
+ * being prepared (a runner started ahead of its publication; see
+ * prewarmBuildRunner), and how often it asks. 24 claims a minute stay below the
+ * coordinator's per-organization claim limit of 30.
+ */
+export const CLAIM_WAIT_MS = 75_000;
+export const CLAIM_WAIT_INTERVAL_MS = 2_500;
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const identity = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
