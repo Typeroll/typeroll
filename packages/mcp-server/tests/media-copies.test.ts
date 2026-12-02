@@ -19,6 +19,19 @@ function setup(status = 200, body: unknown = { ok: true }) {
 }
 const tool = (name: string) => mediaTools.find(candidate => candidate.name === name)!;
 
+describe('private prepared image reads', () => {
+  it('keeps original reads compatible and delegates an optional verified variant', async () => {
+    const { client, siteId, calls } = setup();
+    await tool('read_private_media_url').handler({ media_id: 'photo' } as never, { client, siteId });
+    await tool('read_private_media_url').handler({ media_id: 'photo', variant: 'w320.webp' } as never, { client, siteId });
+    expect(calls.map(call => call.url)).toEqual([
+      'https://example.test/api/v1/sites/mysite/media/photo/content',
+      'https://example.test/api/v1/sites/mysite/media/photo/content?variant=w320.webp',
+    ]);
+    expect(effectFor('read_private_media_url')).toBe('read');
+  });
+});
+
 describe('published media copies', () => {
   it('requires admin for library replacement and defaults to dry run, including undo', async () => {
     expect(effectFor('replace_media')).toBe('admin');

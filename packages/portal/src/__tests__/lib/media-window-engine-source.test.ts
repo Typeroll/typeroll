@@ -17,6 +17,9 @@ it.each([cloudflareBuildFiles, githubBuildFiles])('vendors the exact pure curren
   }
   expect(files['executor.mjs']).toContain("from './media-prepared.mjs'");
   expect(files['executor.mjs']).not.toContain('scripts/fixtures/static-publication/');
+  const sandboxCache = await readFile(new URL('../../lib/builds/sandbox-cache.mjs', import.meta.url), 'utf8');
+  expect(files['sandbox-cache.mjs']).toBe(sandboxCache);
+  expect(engineSourceDigest({ ...files, 'sandbox-cache.mjs': sandboxCache + '\n' })).not.toBe(engineSourceDigest(files));
   const directory = await mkdtemp(join(tmpdir(), 'media-engine-source-'));
   try {
     for (const [file, value] of Object.entries(files)) { await mkdir(dirname(join(directory, file)), { recursive: true }); await writeFile(join(directory, file), value); }

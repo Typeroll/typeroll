@@ -56,6 +56,15 @@ interface CreateBody {
 }
 
 describe('create_page slug conflicts', () => {
+  it('keeps automatic image priority out of a saved body until its page template is composed', async () => {
+    const response = await create({ title: 'Image body', content_mode: 'html', html_content: '<h1>Image body</h1><img src="https://media.example/body.jpg">' });
+    expect(response.status).toBe(201);
+    const body = await response.json() as CreateBody;
+    const { getStore } = await import('../../lib/datastore');
+    const page = await getStore().getDoc<{ html_content: string }>(paths.page(ORG, SITE, body.page.id, MAIN_VERSION_ID));
+    expect(page?.html_content).toContain('decoding="async"');
+    expect(page?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
+  });
   it('creates the requested slug unchanged, without warnings, when it is free', async () => {
     const response = await create({ title: 'Thanks', slug: 'tack' });
     expect(response.status).toBe(201);

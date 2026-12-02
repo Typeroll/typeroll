@@ -95,10 +95,29 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
   const hostname = publicationHostname(input.hostname);
   if (!/^[a-z0-9-]{1,58}$/.test(input.project) || !/^(main|version-[a-z0-9-]+)$/.test(input.branch)) throw new ConnectionError('Invalid publishing target');
   const root = `/accounts/${input.accountId}/pages/projects/${input.project}/domains`;
-  let domain = await provider(`${root}/${hostname}`, { missing: true });
+  const dns = input.dnsProvider ?? provider;
+  const readDns = async () => {
+    if (input.dnsMode === 'external') return null;
+    const zone = await findPublishingZone(dns, input.dnsAccountId ?? input.accountId, hostname);
+    const records = await dns(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`);
+    return { zone, records };
+  };
+  // Certificate state and automatic DNS discovery are independent fresh reads.
+  // Drain both before registration or traffic writes, including on failure.
+  const [domainRead, dnsRead] = await Promise.allSettled([
+    provider(`${root}/${hostname}`, { missing: true }),
+    readDns(),
+  ] as const);
+  if (domainRead.status === 'rejected') throw domainRead.reason;
+  if (dnsRead.status === 'rejected') throw dnsRead.reason;
+  let domain = domainRead.value;
+  let discovered = dnsRead.value;
   if (!domain) {
     await provider(root, { method: 'POST', body: { name: hostname } });
     domain = await provider(`${root}/${hostname}`);
+    // Registration can affect provider-managed records. Never reuse DNS state
+    // across that mutation, even when its initial read was already complete.
+    discovered = await readDns();
   }
   const traffic = trafficRequirement(hostname, input.project, input.branch, input.deployment);
   const requirements: DnsRequirement[] = [];
@@ -114,9 +133,7 @@ export async function preparePagesDomain(provider: Provider, input: { accountId:
     result.action = result.certificate_ready ? 'approve_cutover' : 'complete_validation';
     return result;
   }
-  const dns = input.dnsProvider ?? provider;
-  const zone = await findPublishingZone(dns, input.dnsAccountId ?? input.accountId, hostname);
-  const records = await dns(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`);
+  const { zone, records } = discovered!;
   const addressRecords = records.filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
   if (input.orgId) await assertTrafficNotOwnedByOtherOrganization(input.orgId, input.accountId, addressRecords, { project: input.project });
   result.has_existing_traffic = addressRecords.length > 0;

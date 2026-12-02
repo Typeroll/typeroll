@@ -54,5 +54,7 @@ describe('working copy HTML sanitization', () => {
     expect((await commitWorkingCopy(CTX, { kind: 'page', id: 'home' }, 'x')).committed).toBe(true);
     const page = await getStore().getDoc<Page>(paths.page(ORG, SITE, 'home', MAIN_VERSION_ID));
     expectInert(page?.html_content);
+    expect(page?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
+    expect(page?.html_content).toContain('decoding="async"');
   });
 });

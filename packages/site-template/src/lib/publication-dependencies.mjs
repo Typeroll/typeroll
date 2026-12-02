@@ -42,16 +42,25 @@ export function trackedBacklinks(index) {
   } });
 }
 /** Record successful AND missing URL lookups: later imports can resolve a miss. */
+function mediaDependency(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value ?? null;
+  // Generated-source provenance affects only named source candidates, whose
+  // separate media_variant receipt includes the relevant proof. Appending a
+  // published alias must not invalidate every ordinary image on the site.
+  const { generatedVariantSources, registeredVariantAliases, ...metadata } = value;
+  return metadata;
+}
 export function trackedMediaLookup(lookup) {
-  return { ...lookup, byUrl: new Proxy(lookup.byUrl, { get(target, key) {
+  const tracked = (map, kind) => new Proxy(map, { get(target, key) {
     if (key === 'get') return url => {
       const value = target.get(url);
-      active.getStore()?.push({ kind: 'media', url, hash: digest(value ?? null) });
+      active.getStore()?.push({ kind, url, hash: digest(kind === 'media' ? mediaDependency(value) : value ?? null) });
       return value;
     };
     const value = Reflect.get(target, key, target);
     return typeof value === 'function' ? value.bind(target) : value;
-  } }) };
+  } });
+  return { ...lookup, byUrl: tracked(lookup.byUrl, 'media'), ...(lookup.byVariantUrl ? { byVariantUrl: tracked(lookup.byVariantUrl, 'media_variant') } : {}) };
 }
 /**
  * What site menus read about pages (title, address, parent, order), as one
@@ -156,7 +165,8 @@ function matchDependencies(dependencies, resolvers, queries, currentHash) {
         });
       }
       if (entry.kind === 'derived') return currentHash('derived', digest(entry.config), () => resolvers.derived(entry.config)) === entry.hash;
-      if (entry.kind === 'media') return currentHash('media', entry.url, () => resolvers.media.byUrl.get(entry.url) ?? null) === entry.hash;
+      if (entry.kind === 'media') return currentHash('media', entry.url, () => mediaDependency(resolvers.media.byUrl.get(entry.url))) === entry.hash;
+      if (entry.kind === 'media_variant') return currentHash('media_variant', entry.url, () => resolvers.media.byVariantUrl?.get(entry.url) ?? null) === entry.hash;
       if (entry.kind === 'backlinks') return currentHash('backlinks', entry.id, () => resolvers.backlinks[entry.id] ?? null) === entry.hash;
       if (entry.kind === 'navigation') return currentHash('navigation', entry.id, () => resolvers.navigation(entry.id)) === entry.hash;
       if (entry.kind === 'menu_pages') return currentHash('menu_pages', null, () => resolvers.menuPages()) === entry.hash;
@@ -183,7 +193,8 @@ export function refreshDependencies(dependencies, resolvers, from, to, replace) 
       return { ...entry, members: digest(result.map(item => item.id)), reads: Object.fromEntries(Object.keys(entry.reads).map(index => [index, digest(result[index])])) };
     }
     if (entry.kind === 'derived') return { ...entry, hash: digest(resolvers.derived(entry.config)) };
-    if (entry.kind === 'media') return { ...entry, hash: digest(resolvers.media.byUrl.get(entry.url) ?? null) };
+    if (entry.kind === 'media') return { ...entry, hash: digest(mediaDependency(resolvers.media.byUrl.get(entry.url))) };
+    if (entry.kind === 'media_variant') return { ...entry, hash: digest(resolvers.media.byVariantUrl?.get(entry.url) ?? null) };
     if (entry.kind === 'backlinks') return { ...entry, hash: digest(resolvers.backlinks[entry.id] ?? null) };
     if (entry.kind === 'navigation') return { ...entry, hash: digest(resolvers.navigation(entry.id)) };
     if (entry.kind === 'menu_pages') return { ...entry, hash: digest(resolvers.menuPages()) };

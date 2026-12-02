@@ -77,6 +77,19 @@ export function bulkRedirectItems(ctx: BulkRedirectContext, rules: PagesPathRedi
   } }));
 }
 
+/** These fresh reads have no dependency; drain both before releasing the account lease or writing. */
+async function readBulkConfiguration(provider: ProviderClient, root: string) {
+  const results = await Promise.allSettled([
+    provider(`${root}/rules/lists`),
+    provider(`${root}/rulesets/phases/${PHASE}/entrypoint`, { missing: true }),
+  ]);
+  const [lists, entry] = results.map(result => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
+  return { lists, entry };
+}
+
 /** No provider mutation: fail before a costly build when consent or DNS is missing. */
 export async function preflightBulkRedirects(org: string, group: string, account: string, host: string, provider: ProviderClient): Promise<void> {
   const report = await cloudflarePermissionReport(org, group);
@@ -86,8 +99,7 @@ export async function preflightBulkRedirects(org: string, group: string, account
   const zone = await findPublishingZone(provider, account, host);
   const records = await provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`);
   if (!records.some((record: any) => record.name === host && record.proxied === true)) throw new ConnectionError('Bulk Redirects require the website DNS record to be proxied through Cloudflare in the hosting account. Prepare that address before publishing.', 409, 'bulk_redirect_hostname_required');
-  await provider(`/accounts/${account}/rules/lists`);
-  await provider(`/accounts/${account}/rulesets/phases/${PHASE}/entrypoint`, { missing: true });
+  await readBulkConfiguration(provider, `/accounts/${account}`);
 }
 
 /** Bind a receipt's overflow to the frozen rules, never to arbitrary build output. */
@@ -160,8 +172,7 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
   };
   try {
     const root = `/accounts/${ctx.account}`, name = identity(ctx), label = description(ctx);
-    let lists = await call(`${root}/rules/lists`);
-    let entry = await call(`${root}/rulesets/phases/${PHASE}/entrypoint`, { missing: true });
+    let { lists, entry } = await readBulkConfiguration(call, root);
     let rule = entry?.rules?.find((r: any) => r.ref === name);
     const listFor = (slot: Slot) => lists.find((list: any) => list.name === `${name}_${slot}`);
     for (const slot of ['a', 'b'] as const) {

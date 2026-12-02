@@ -43,6 +43,13 @@ it('does not double a thousand unchanged files when republishing or editing capt
   expect(retainDistinctMediaManifests([previous], current)).toEqual([]);
   expect(previous.entries).toHaveLength(1000);
 });
+
+it('retains the exact v2 variant namespace when current source bytes use recipe v3', () => {
+  const legacy = manifest(), current = { ...manifest(), media_recipe: 'v3' };
+  expect(retainDistinctMediaManifests([legacy], current)).toEqual([legacy]);
+  expect(retainDistinctMediaManifests([{ ...legacy, media_recipe: 'v2' }], legacy)).toEqual([]);
+  expect(retainDistinctMediaManifests([{ ...legacy, media_recipe: 'v3' }], current)).toEqual([]);
+});
 it('retains removed files and former public paths, sources, checksums and hosts', () => {
   const old = manifest([file(1), file(2)]);
   expect(retainDistinctMediaManifests([old], manifest())).toEqual([{ ...old, entries: [file(2)] }]);

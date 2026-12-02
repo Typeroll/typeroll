@@ -90,3 +90,83 @@ it('explains a pending zone instead of reporting the domain as missing', async (
     details: { zone: { name: 'moveria.se', status: 'pending', name_servers: ['ada.ns.cloudflare.com'] } },
   });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+it('reads fresh DNS while the independent certificate lookup is still pending', async () => {
+  const certificate = deferred<{ status: string }>();
+  const dnsStarted = deferred<void>();
+  const provider = vi.fn(async (route: string) => {
+    if (route.startsWith('/accounts/')) return certificate.promise;
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'www.example.com', account: { id: 'account' }, status: 'active' }];
+    dnsStarted.resolve();
+    return [{ id: 'current', type: 'CNAME', content: 'project.pages.dev', proxied: true }];
+  });
+  const pending = preparePagesDomain(provider, { accountId: 'account', project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'automatic' });
+  await dnsStarted.promise;
+  certificate.resolve({ status: 'active' });
+  expect(await pending).toMatchObject({ certificate_ready: true, action: 'verify', zone_id: 'zone' });
+  expect(provider.mock.calls.filter(([route]) => route.startsWith('/zones?'))).toHaveLength(1);
+});
+
+it('drains a pending DNS read after certificate failure without starting a mutation', async () => {
+  const records = deferred<any[]>();
+  const dnsStarted = deferred<void>();
+  const failure = new Error('certificate_read_failed');
+  const mutations: string[] = [];
+  const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+    if (options?.method) { mutations.push(route); return {}; }
+    if (route.startsWith('/accounts/')) throw failure;
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'www.example.com', account: { id: 'account' }, status: 'active' }];
+    dnsStarted.resolve();
+    return records.promise;
+  });
+  let settled = false;
+  const pending = preparePagesDomain(provider, { accountId: 'account', project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'automatic' })
+    .finally(() => { settled = true; });
+  const rejection = expect(pending).rejects.toBe(failure);
+  await dnsStarted.promise;
+  await Promise.resolve();
+  expect(settled).toBe(false);
+  expect(mutations).toEqual([]);
+  records.resolve([]);
+  await rejection;
+  expect(mutations).toEqual([]);
+});
+
+it('does not register a missing domain when the independent DNS preflight fails', async () => {
+  const failure = new Error('dns_read_failed');
+  const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+    if (options?.method) throw new Error('unexpected_mutation');
+    if (route.startsWith('/accounts/')) return null;
+    throw failure;
+  });
+  await expect(preparePagesDomain(provider, { accountId: 'account', project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'automatic' })).rejects.toBe(failure);
+  expect(provider.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+});
+
+it('refreshes DNS after domain registration instead of reusing the pre-registration snapshot', async () => {
+  let registered = false;
+  let recordsRead = 0;
+  const provider = vi.fn(async (route: string, options?: { method?: string }) => {
+    if (options?.method) {
+      expect(route).toBe('/accounts/account/pages/projects/project/domains');
+      expect(options.method).toBe('POST');
+      registered = true;
+      return {};
+    }
+    if (route.startsWith('/accounts/')) return registered ? { status: 'active' } : null;
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'www.example.com', account: { id: 'account' }, status: 'active' }];
+    recordsRead++;
+    return registered ? [{ id: 'created', type: 'CNAME', content: 'project.pages.dev', proxied: true }] : [];
+  });
+  expect(await preparePagesDomain(provider, { accountId: 'account', project: 'project', branch: 'main', hostname: 'www.example.com', dnsMode: 'automatic' }))
+    .toMatchObject({ action: 'verify', previous_records: [expect.objectContaining({ id: 'created' })] });
+  expect(recordsRead).toBe(2);
+  expect(provider.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1);
+});

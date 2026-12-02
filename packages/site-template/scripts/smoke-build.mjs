@@ -758,6 +758,7 @@ await (async function nativeCollectionCompositionScenario() {
       { name: 'private_note', label: 'Private note', type: 'text', rendered: false },
     ],
     blocks: [
+      { id: 'priority-hero', type: 'core/html', data: { html: '<img id="priority-hero" src="https://media.example.test/hero.avif" width="1200" height="800" loading="lazy">' } },
       { id: 'crumbs', type: 'template/page_breadcrumbs', data: { home_label: 'Home', aria_label: 'Breadcrumbs' } },
       { id: 'title', type: 'template/page_title', data: { level: 'h1', size: 'auto' } },
       { id: 'facts', type: 'core/field_list', data: { title: 'Guide facts', fields: ['category', 'delivery', 'cost', 'related', 'empty_policy', 'private_note'].map(field => ({ field, ...(field === 'delivery' ? { boolean_display: 'yes-no' } : {}) })) } },
@@ -801,7 +802,7 @@ await (async function nativeCollectionCompositionScenario() {
     content_type: 'guides', content_mode: 'blocks',
     blocks: [
       { id: 'prepare', type: 'core/rich_heading', data: { level: 'h1', html: 'Prepare &amp; plan', anchor_id: 'prepare' } },
-      { id: 'body', type: 'core/prose', data: { html: '<p>Body</p>' } },
+      { id: 'body', type: 'core/prose', data: { html: `<p>Body ${'Long article. '.repeat(400)}</p><img id="priority-body" src="https://media.example.test/article.avif" width="1200" height="800"><img id="priority-author" src="https://author.example.test/banner.avif" loading="eager" fetchpriority="high">` } },
       { id: 'pack', type: 'core/heading', data: { level: 'h3', text: 'Pack safely' } },
     ],
     fields: {
@@ -880,6 +881,16 @@ await (async function nativeCollectionCompositionScenario() {
     child.on('exit', (code) => {
       if (code !== 0) fail(`[native-page-composition] astro build exited with ${code}`);
       const html = readFileSync(join(tmpOut, 'guides', 'energy', 'index.html'), 'utf8');
+      const priorityImage = id => (html.match(/<img\b[^>]*>/g) ?? []).find(tag => tag.includes(`id="${id}"`)) ?? '';
+      if (!priorityImage('priority-hero').includes('loading="eager"') || !priorityImage('priority-hero').includes('fetchpriority="high"')
+          || !priorityImage('priority-body').includes('loading="lazy"') || priorityImage('priority-body').includes('fetchpriority')
+          || !priorityImage('priority-author').includes('loading="eager"') || !priorityImage('priority-author').includes('fetchpriority="high"')) {
+        fail('[native-page-composition] image priority did not follow the complete template and body order or preserve the author override');
+      }
+      const priorityHints = (html.match(/<link\b[^>]*data-tr-image-preconnect[^>]*>/g) ?? []);
+      if (priorityHints.length !== 1 || !priorityHints[0].includes('href="https://media.example.test"') || html.indexOf(priorityHints[0]) > html.indexOf('</head>')) {
+        fail('[native-page-composition] the actual leading image did not receive exactly one head preconnect');
+      }
       if ((html.match(/<h1\b/g) ?? []).length !== 1 || !/<h2\b[^>]*id="prepare"/.test(html)) fail('[native-page-composition] template title must be the only H1 and legacy body title must become H2');
       const facts = html.match(/<section[^>]*data-block="field_list"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
       if ((facts.match(/<dt>/g) ?? []).length !== 4 || !facts.includes('<dd>No</dd>') || !facts.includes('<dd>0</dd>') || !facts.includes('href="/guides/first-guide/"')) fail('[native-page-composition] typed field list did not render four facts and its reference link');

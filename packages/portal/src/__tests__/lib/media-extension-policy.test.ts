@@ -440,10 +440,10 @@ describe('client finalize helper', () => {
     expect(vi.mocked(conflict).mock.calls.every(([, init]) => init?.method === 'POST')).toBe(true);
   });
 
-  it('keeps the record on a server error but still reports it', async () => {
+  it('keeps the record after bounded server-error retries and reports recoverable verification', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'Storage unavailable.' }), { status: 503 })) as unknown as typeof fetch;
-    await expect(finalizeUpload('site', { finalizeUrl: '/api/sites/site/media/m1/finalize', mediaId: 'm1' }, fetchImpl)).rejects.toMatchObject({ removed: false, status: 503 });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(finalizeUpload('site', { finalizeUrl: '/api/sites/site/media/m1/finalize', mediaId: 'm1' }, fetchImpl, async () => {})).rejects.toMatchObject({ removed: false, status: 503, retryable: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
     const ok = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { sha256: 'x' } }), { status: 200 })) as unknown as typeof fetch;
     await expect(finalizeUpload('site', { finalizeUrl: '/f' }, ok)).resolves.toEqual({ sha256: 'x' });
   });

@@ -36,3 +36,12 @@ test('deleting media preserves preparation for every remaining exact receipt', (
   next.media_manifest.entries[0].aliases[0].key = 'new/alias';
   assert.equal(freezeMediaPreparation(next, previous, true).reused, false);
 });
+
+test('switching a current publication to v3 invalidates preparation while legacy retained receipts keep v2 identity', () => {
+  const previous = fixture(); previous.media_preparation_scope = mediaPreparationScope(previous);
+  const current = fixture(); current.media_manifest.media_recipe = 'v3';
+  assert.equal(freezeMediaPreparation(current, previous, true).reused, false);
+  const mixed = { ...current, retained_media_manifests: [previous.media_manifest] };
+  assert.notEqual(mediaPreparationScope(mixed).scope, mediaPreparationScope(current).scope);
+  assert.equal(previous.media_manifest.media_recipe, undefined);
+});

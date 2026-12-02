@@ -13,7 +13,7 @@ import { buildFormSource,
   buildSnippetSource,
   getLiveBaseUrl,
   getBuildNow,
-  getAllMedia,
+  getMediaLookup,
   getAllPages,
   getAppsPublic,
   getDerived,
@@ -30,7 +30,6 @@ import { FORMS_RUNTIME_JS, formShellCss,
   queryDerivedSource,
   buildContentPageSchema,
   buildCoreBlockRegistry,
-  buildMediaLookup,
   buildPageSchema,
   collectBlockAssets, platformLayer,
   collectClientCapabilities,
@@ -57,6 +56,7 @@ import { FORMS_RUNTIME_JS, formShellCss,
   faqPageJsonLd,
   jsonLdDeclaresType,
   leadingBackgroundImage,
+  pageImagePriority,
 } from '@typeroll/shared';
 import type { Block, RenderContext } from '@typeroll/shared';
 import { resolveBreakpointWidths, resolveRenderVersion, settingsForLanguage } from '@typeroll/shared';
@@ -272,7 +272,7 @@ if (bodyHtml && bodyHtml.includes('data-tr-form')) {
 // already did most of this — running again is idempotent. Block-mode
 // pages get optimised here for the first time.
 // The same tracked lookup also gives SEOHead the share image's size and type.
-const mediaLookup = trackedMediaLookup(buildMediaLookup(await getAllMedia()));
+const mediaLookup = trackedMediaLookup(await getMediaLookup());
 if (bodyHtml) {
   // Resolve the responsive-image `sizes` default: page-level overrides the
   // site-wide setting; a per-<img> `sizes` attr still wins over both inside
@@ -301,10 +301,11 @@ if (faqLd) extraJsonLd.push(faqLd);
 // A background image in the first section is the likely largest paint, but the
 // browser finds it only after the CSS: preload it from the head.
 const preloadImage = leadingBackgroundImage(bodyHtml);
+const imagePreconnectOrigin = pageImagePriority(bodyHtml ?? '', Astro.site?.href ?? Astro.url.href, settings.scripts_head ?? '').preconnectOrigin;
 if (bodyHtml) bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
 
 ---
-<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImage={preloadImage}>
+<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImage={preloadImage} imagePreconnectOrigin={imagePreconnectOrigin}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
 
   {bodyHtml ? (

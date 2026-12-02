@@ -85,9 +85,8 @@ it('offers the personal account alongside owned organizations and clears pending
 it('uses the personal creation endpoint and keeps all branch publication on installation authority', async () => {
   await connect(); const saved = await getConnection(session.orgId, 'github'); const root = '/repos/synthetic-person/typeroll-site';
   const fetcher = provider({
-    [`${root}/git/ref/heads/version-blue`]: { object: { sha: 'parent' } },
-    [`${root}/git/commits/parent`]: { tree: { sha: 'old-tree' } },
-    [`${root}/git/trees/old-tree?recursive=1`]: { truncated: false, tree: [] },
+    [`${root}/branches/version-blue`]: { name: 'version-blue', commit: { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } } },
+    [`${root}/git/trees/${'b'.repeat(40)}?recursive=1`]: { truncated: false, tree: [] },
     [`${root}/git/trees`]: { sha: 'new-tree' },
     [`${root}/git/commits`]: { sha: 'new-commit' },
     [`${root}/git/refs/heads/version-blue`]: { object: { sha: 'new-commit' } },
@@ -100,6 +99,9 @@ it('uses the personal creation endpoint and keeps all branch publication on inst
   const gitWrites = fetcher.mock.calls.filter(([url]) => String(url).includes('/git/'));
   expect(gitWrites.some(([url]) => String(url).endsWith('/git/refs/heads/version-blue'))).toBe(true);
   for (const [, init] of gitWrites) expect(init?.headers).toMatchObject({ Authorization: 'Bearer synthetic-installation-access' });
+  const branchReads = fetcher.mock.calls.filter(([url]) => String(url).endsWith('/branches/version-blue'));
+  expect(branchReads).toHaveLength(1);
+  expect(branchReads[0][1]?.headers).toMatchObject({ Authorization: 'Bearer synthetic-installation-access' });
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('/orgs/'))).toBe(false);
 });
 it('serializes rotating refresh tokens across simultaneous repository creations', async () => {

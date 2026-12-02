@@ -436,6 +436,7 @@ export async function commitWorkingCopy(
       // stored before drafts were sanitized must not reach the saved page raw.
       const clean = sanitizeBody(update.html_content, settings?.iframe_allowed_hosts);
       const transformed = transformBodyForSeo(clean, buildMediaLookup(media), {
+        deferImageLoading: true,
         cfImageOrigin: process.env.CF_IMAGE_ORIGIN || undefined,
         defaultSizes,
       });

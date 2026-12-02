@@ -8,11 +8,15 @@
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./blocks": "./src/blocks.ts",
+    "./image-variants": "./src/image-variant-selection.ts",
     "./iframe-policy": "./src/iframe-policy.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "htmlparser2": "12.0.0"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",

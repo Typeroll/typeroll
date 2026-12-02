@@ -999,6 +999,12 @@ export interface Media {
   preparation?: { state: 'ready' | 'unreadable'; source_sha256: string; recipe: string };
   /** Width of the prepared original (from its preparation receipt), for images stored without `width`. */
   prepared_width?: number;
+  /** Source-bound, verified preparation metadata; originals remain unchanged. */
+  prepared_image?: {
+    format: 1; recipe: 'v3'; source_sha256: string; recipe_sha256: string; mime_type: string;
+    width: number; height: number; source_width: number; source_height: number; pages: number; animated: boolean; source_format: string;
+    variants: Array<{ slot: string; width: number; format: 'webp' | 'avif'; sha256: string; size_bytes: number }>;
+  };
   public_path?: string;
   /** Immutable public name allocation; the hash stays internal to verification. */
   public_path_allocation?: { base_path: string; path: string; sha256: string };

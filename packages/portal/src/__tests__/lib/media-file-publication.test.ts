@@ -97,9 +97,9 @@ it('cannot access another site or organization',async()=> {
   expect(copy).not.toHaveBeenCalled();
 });
 it('uses the real finalized upload id rather than an optimistic local id',async()=> {
-  const read=vi.fn(async()=>Response.json({id:'real',storage:{state:'ready'}}));
+  const read=vi.fn(async()=>Response.json({id:'real',cdn_url:'/api/sites/site/media/real/content',storage:{state:'ready'}}));
   expect(await finalizedMediaRecord('site',{mediaId:'real'},read)).toMatchObject({id:'real'});
-  expect(read).toHaveBeenCalledWith('/api/sites/site/media/real');
+  expect(read).toHaveBeenCalledWith('/api/sites/site/media/real', {signal:expect.any(AbortSignal)});
   await expect(finalizedMediaRecord('site',{mediaId:'real'},async()=>Response.json({id:'real',storage:{state:'uploading'}}))).rejects.toThrow('not complete');
   await expect(finalizedMediaRecord('site',{},read)).rejects.toThrow('media id');
 });

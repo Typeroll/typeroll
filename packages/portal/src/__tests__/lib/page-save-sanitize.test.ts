@@ -24,4 +24,6 @@ it('stores sanitized HTML when a page is saved from the portal', async () => {
   const saved = await store.getDoc<{ html_content: string }>(paths.page(orgId, siteId, pageId, versionId));
   expect(saved?.html_content).toContain('<p>Hello</p>');
   expect(saved?.html_content).not.toMatch(/onerror|<script/i);
+  expect(saved?.html_content).not.toMatch(/loading="eager"|fetchpriority=/);
+  expect(saved?.html_content).toContain('decoding="async"');
 });

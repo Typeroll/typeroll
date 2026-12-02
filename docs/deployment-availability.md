@@ -10,7 +10,14 @@ header cannot make an old body or deleted page pass. Work resumes in bounded
 batches through the durable event chain. Only visibility checks without a completion signal use short backoff, bounded by the existing 45-minute verification window. Running builds are not periodically restarted. See [Publication event chain](publication-event-chain.md).
 
 Generated cache directives include `no-transform` so Cloudflare's optional
-HTML/image transformations do not change the verified output. Cache, security,
+HTML/image transformations do not change the verified output. This is separate
+from `X-Robots-Tag: noindex`: attaching a custom domain does not establish that
+the zone's body-rewriting features are disabled. Cloudflare also suppresses
+transport compression of uncompressed origin responses carrying `no-transform`.
+Do not remove the directive solely because a domain is configured or a
+performance audit recommends compression; exact decoded body verification
+and a proven replacement for the body-rewrite protection are still required.
+Cache, security,
 publication and optional noindex headers share one global rule: Cloudflare's
 uploader discards earlier rules when a pattern occurs more than once. Separate
 named-placeholder rules cover project and version `pages.dev` hosts without

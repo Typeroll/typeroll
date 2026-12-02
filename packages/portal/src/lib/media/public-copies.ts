@@ -465,7 +465,7 @@ export async function findCopies(orgId: string, _siteId: string, input: {
         ...[...subject.bases].map(base => ({ bucket: 'public' as const, prefix: base, base, accept: (key: string) => splitCopyKey(key).base === base })),
         ...[...subject.public_keys].map(key => ({ bucket: 'public' as const, prefix: key, accept: (found: string) => found === key })),
         ...[...subject.private_keys].map(key => ({ bucket: 'private' as const, prefix: key, accept: (found: string) => found === key })),
-        ...[...subject.prepared_shas].flatMap(sha => [...new Set(['v1', MEDIA_RECIPE_VERSION])].map(recipe => (
+        ...[...subject.prepared_shas].flatMap(sha => [...new Set(['v1', 'v2', MEDIA_RECIPE_VERSION])].map(recipe => (
           { bucket: 'private' as const, prefix: `private/${scope.prefix}/prepared/${recipe}/${sha}/`, accept: () => true }))),
       ];
       const fetched = await mapPublicationParts(lookups, async lookup => {

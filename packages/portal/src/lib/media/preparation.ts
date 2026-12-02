@@ -1,4 +1,4 @@
-import { MEDIA_RECIPE_VERSION } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_RECIPE_VERSION, CURRENT_RASTER_TYPES, legacyPreparedSource } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { randomUUID } from 'node:crypto';
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -17,7 +17,7 @@ import { buildFailureMessage } from '../builds/failure-message';
 
 interface Preparation { recipe?: string; full_scan?: boolean; org: string; site: string; state: 'queued' | 'running' | 'complete' | 'waiting' | 'failed'; request: string; active_request?: string; lease: string | null; lease_until: number; next_at: number; first_requested_at?: number; round_request?: string; task?: string | null; error?: string | null; entries?: Array<{ id: string; sha256: string }>; completed?: number; total?: number; unreadable?: string[]; retries?: number; error_code?: string | null; failed_task?: string | null }
 const jobPath = (org: string, site: string) => `media_preparations/${sha256(`${org}\0${site}`)}`;
-const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']);
+const imageTypes = new Set(CURRENT_RASTER_TYPES);
 /** Already prepared, or known not to decode, for these exact bytes and recipe. */
 const settled = (file: Media) => !!file.preparation && ['ready', 'unreadable'].includes(file.preparation.state) &&
   file.preparation.source_sha256 === file.sha256 && file.preparation.recipe === MEDIA_RECIPE_VERSION;
@@ -199,11 +199,12 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
       }
       const prefix = await siteMediaPrefix(item.org, item.site);
       const entries = media.map(file => ({ id: file.id, source_key: file.storage!.key, sha256: file.sha256!, size_bytes: file.size_bytes,
-        mime_type: file.mime_type, public_key: `${prefix}/prepared/${file.sha256}`, public_path: `/prepared/${file.sha256}`, aliases: [] }));
+        mime_type: file.mime_type, ...(legacyPreparedSource(file) ? { legacy_prepared_source: legacyPreparedSource(file) } : {}),
+        public_key: `${prefix}/prepared/${file.sha256}`, public_path: `/prepared/${file.sha256}`, aliases: [] }));
       const preparationRequest = randomUUID();
       const publicationId = sha256(JSON.stringify({ request: preparationRequest, entries, recipe: MEDIA_RECIPE_VERSION }));
       const publication = { core_commit: process.env.TYPEROLL_SOURCE_SHA, publication_id: publicationId, media: entries,
-        media_manifest: { cache_only: true, site_prefix: prefix, entries, account_id: connection.cloudflare.account_id,
+        media_manifest: { cache_only: true, media_recipe: MEDIA_RECIPE_VERSION, site_prefix: prefix, entries, account_id: connection.cloudflare.account_id,
           original_bucket: connection.cloudflare.bucket, public_bucket: connection.cloudflare.public_bucket } };
       const source = await publicationSourceTree(publication);
       if (!await update({ active_request: preparationRequest })) { pending = true; continue; }

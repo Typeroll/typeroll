@@ -88,3 +88,32 @@ it('grants each entry with its own manifest and refuses manifests from another s
     await expect(createBuildMediaGrants(client, [current, { ...retained, public_bucket: 'other' }], 'b'.repeat(64))).rejects.toThrow('Invalid media grant scope');
   } finally { client.destroy(); }
 });
+
+it('keeps retained v2 objects exact and grants the v3 summary only in the private preparation bucket', async () => {
+  const client = new S3Client({ region: 'auto', endpoint: 'https://example.r2.cloudflarestorage.com', forcePathStyle: true, credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' } });
+  let grant: any;
+  vi.spyOn(client, 'send').mockImplementation(async (command: any) => { grant = JSON.parse(command.input.Body.toString()); return {}; });
+  const entry = { source_key: 'private/media/site/originals/a.png', public_key: 'media/site/a.png', public_path: '/a.png', sha256: 'a'.repeat(64), mime_type: 'image/png', aliases: [] };
+  const legacy = { account_id: 'a'.repeat(32), site_prefix: 'media/site', original_bucket: 'private', public_bucket: 'public', entries: [entry] };
+  const current = { ...legacy, media_recipe: 'v3' };
+  try {
+    await createBuildMediaGrants(client, [legacy, current], 'b'.repeat(64));
+    expect(grant.objects[mediaReceiptKey(legacy, entry)]).toBeDefined();
+    expect(grant.objects[mediaReceiptKey(current, entry)]).toBeDefined();
+    for (const version of ['v2', 'v3']) expect(grant.objects[`${entry.public_key}.${version}.original.${entry.sha256.slice(0, 16)}.avif`]).toBeDefined();
+    const key = `private/media/site/prepared/v3/${entry.sha256}/metadata.png.json`;
+    expect(new URL(grant.prepared[key].get).pathname).toBe('/private/' + key);
+    expect(grant.prepared[key].headers['if-none-match']).toBe('*');
+    expect(Object.keys(grant.objects).some(key => key.includes('metadata.json'))).toBe(false);
+    await createBuildMediaGrants(client, current, 'b'.repeat(64), 21600, true);
+    expect(grant.prepared).toEqual({});
+    expect(Object.values(grant.objects).every((value: any) => !value.put)).toBe(true);
+    await createBuildMediaGrants(client, { ...current, cache_only: true }, 'b'.repeat(64));
+    expect(grant.objects).toEqual({}); expect(grant.prepared[key]).toBeDefined();
+    expect(Object.keys(grant.prepared).some(key => key.includes('/prepared/v2/')), 'new uploads never receive speculative legacy grants').toBe(false);
+    await createBuildMediaGrants(client, { ...current, entries: [{ ...entry, legacy_prepared_source: { source_sha256: entry.sha256 } }] }, 'b'.repeat(64));
+    const legacyGrants = Object.entries(grant.prepared).filter(([key]) => key.includes('/prepared/v2/'));
+    expect(legacyGrants).toHaveLength(20);
+    expect(legacyGrants.every(([, value]) => Object.keys(value as object).join() === 'get')).toBe(true);
+  } finally { client.destroy(); }
+});

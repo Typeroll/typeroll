@@ -1,13 +1,23 @@
 import { createHash } from 'node:crypto';
-import { MEDIA_RECIPE_VERSION, SHARE_RECIPE_VERSION } from './media-recipe.mjs';
+import { mediaRecipe, generatedVariantSourcesFor, SHARE_RECIPE_VERSION } from './media-recipe.mjs';
 import { mediaReceiptKey } from './media-receipt.mjs';
 import { shareFallbackPlan, validPreparedShareCopy } from './share-fallback.mjs';
 import { isSiteIconEntry, isSelectedShareImage, isShareImageEntry, needsShareDerivative } from './media-roles.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
+/** Ordinary and supervisor warm paths refresh current registration without I/O. */
+export function materializedPreparedMedia(manifest, entry, prior) {
+  const cached = prior.media[0];
+  const generated = Object.fromEntries(['width', 'height', 'source_width', 'source_height', 'variants', 'animated', 'share_copy']
+    .filter(name => Object.hasOwn(cached, name)).map(name => [name, cached[name]]));
+  generated.generated_variant_sources = generatedVariantSourcesFor(entry.registered_variant_aliases, entry.sha256,
+    mediaRecipe(manifest) === 'v2' ? cached.width : cached.source_width, cached.width);
+  return { ...entry, ...generated };
+}
+
 /** Prepared metadata belongs to the exact entry, delivery paths and local rendering role. */
 export function preparedEntryKey(publication, manifest, entry, remoteShareOnly = manifest === publication.media_manifest && Boolean(shareFallbackPlan(publication))) {
-  return hash(JSON.stringify({ format: 1, recipe: MEDIA_RECIPE_VERSION, share_recipe: SHARE_RECIPE_VERSION,
+  return hash(JSON.stringify({ format: 1, recipe: mediaRecipe(manifest), share_recipe: SHARE_RECIPE_VERSION,
     receipt: mediaReceiptKey(manifest, entry), delivery: manifest.delivery, website_host: manifest.website_host, media_host: manifest.media_host, share_background: manifest.share_background,
     cdn_url: entry.cdn_url, icon: isSiteIconEntry(publication, entry), share: isSelectedShareImage(publication, entry),
     remote_share_only: remoteShareOnly }));

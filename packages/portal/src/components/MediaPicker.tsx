@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
-import { finalizeUpload } from '../lib/media/client-upload';
-import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter, type MediaKind } from './MediaThumb';
+import { finalizedMediaRecord, finalizeUpload, MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
+import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, thumbnailSource, type MediaFilter, type MediaKind } from './MediaThumb';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -14,9 +14,9 @@ interface Props {
   value: string;
   onChange: (url: string) => void;
   siteId: string;
-  /** Id for the address input, so a field label can point at it. */
+  /** Id for the primary choose button, so a field label can point at it. */
   id?: string;
-  /** Accessible name of the address input when no label points at it. */
+  /** Accessible field name when no external label points at the choose button. */
   label?: string;
   /** `dark` for the editors' dark panels. */
   theme?: 'light' | 'dark';
@@ -28,6 +28,7 @@ interface Props {
 // preview data) to pick an image, a video or any file from the media library,
 // upload one, or type an address.
 export default function MediaPicker({ value, onChange, siteId, id, label, theme = 'light', kind = 'image' }: Props) {
+  const fallbackId = useId(), buttonId = id ?? `media-${fallbackId}`, addressId = `${buttonId}-address`, selectionId = `${buttonId}-selection`;
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -35,6 +36,13 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<'uploading' | 'verifying'>('uploading');
+  const [pendingUpload, setPendingUpload] = useState<UploadInfo | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
+  const selected = items.find(item => item.cdn_url === value);
+  const noun = kind === 'any' ? 'file' : kind;
+  const action = `${value ? 'Change' : 'Choose'} ${noun}`;
+  const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'File'} address`;
 
   useEffect(() => {
     if (!open) return;
@@ -52,7 +60,10 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
 
   async function uploadFile(file: File) {
     setUploading(true);
+    setPhase('uploading');
     setError(null);
+    setCanRetry(false);
+    setPendingUpload(null);
     try {
       const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
         method: 'POST',
@@ -65,38 +76,48 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
       if (!put.ok) throw new Error(`Upload failed (${put.status})`);
       // Finalize verifies the file (and sanitizes SVG). A refused file is
       // removed again and its reason shown instead of a broken image.
-      await finalizeUpload(siteId, data);
-      onChange(data.cdnUrl);
-      setOpen(false);
+      const info = { finalizeUrl: data.finalizeUrl, mediaId: data.mediaId };
+      setPendingUpload(info); setPhase('verifying');
+      await finishUpload(info);
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof Error ? e.message : 'Upload failed');
+      setCanRetry(e instanceof MediaFinalizeError && e.retryable);
     } finally {
       setUploading(false);
     }
   }
 
+  async function finishUpload(info: UploadInfo) {
+    await finalizeUpload(siteId, info);
+    const media = await finalizedMediaRecord(siteId, info);
+    setItems(current => [media, ...current.filter(item => item.id !== media.id)]);
+    onChange(media.cdn_url);
+    setPendingUpload(null); setCanRetry(false); setOpen(false);
+  }
+
+  async function retryVerification() {
+    if (!pendingUpload || !canRetry) return;
+    setUploading(true); setPhase('verifying'); setError(null); setCanRetry(false);
+    try { await finishUpload(pendingUpload); }
+    catch (error) {
+      setError(error instanceof Error ? error.message : 'Verification failed');
+      setCanRetry(error instanceof MediaFinalizeError && error.retryable);
+    } finally { setUploading(false); }
+  }
+
   return (
     <div className={`media-picker media-picker--${theme}`}>
       <div className="media-picker__row">
-        <input
-          id={id}
-          aria-label={id ? undefined : label ?? (kind === 'image' ? 'Image address' : kind === 'video' ? 'Video address' : 'File address')}
-          type="text"
-          inputMode="url"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="https://… or choose from the library"
-          className="media-picker__input"
-        />
-      </div>
-      <div className="media-picker__row">
-        <button type="button" className="media-picker__btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          Media library
+        <button id={buttonId} type="button" className="media-picker__btn" aria-expanded={open}
+          aria-label={id ? undefined : label ? `${label}: ${action}` : `${action}${selected ? `: ${selected.filename}` : ''}`}
+          aria-describedby={value ? selectionId : undefined} disabled={uploading} onClick={() => setOpen((o) => !o)}>
+          {action}
         </button>
         {ACCEPT[kind] && <label className="media-picker__btn">
-          {uploading ? 'Uploading…' : 'Upload'}
+          {uploading ? phase === 'verifying' ? 'Verifying upload…' : 'Uploading…' : 'Upload'}
           <input
             type="file"
+            aria-label={`Upload ${noun}`}
             accept={ACCEPT[kind]}
             className="media-picker__file"
             disabled={uploading}
@@ -107,10 +128,18 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
             }}
           />
         </label>}
-        {value && <button type="button" className="media-picker__btn" onClick={() => onChange('')}>Remove</button>}
+        {value && <button type="button" className="media-picker__btn" disabled={uploading} onClick={() => onChange('')}>Remove</button>}
       </div>
 
-      {value && <Selected value={value} items={items} kind={kind} />}
+      {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
+      {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
+      <details className="media-picker__advanced">
+        <summary>Use a URL instead</summary>
+        <label htmlFor={addressId}>{addressLabel}</label>
+        <input id={addressId} aria-label={addressLabel} type="text" inputMode="url" value={value} disabled={uploading}
+          onChange={(e) => onChange(e.target.value)} placeholder="https://…" className="media-picker__input" />
+      </details>
+      {canRetry && pendingUpload && <button type="button" className="media-picker__btn" disabled={uploading} onClick={() => void retryVerification()}>Retry verification</button>}
       {error && <p role="alert" className="media-picker__error">{error}</p>}
 
       {open && (
@@ -152,6 +181,10 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
 
       <style>{`
         .media-picker { display: grid; gap: 6px; min-width: 0; }
+        .media-picker__advanced { font-size: .8rem; }
+        .media-picker__advanced summary { cursor: pointer; }
+        .media-picker__advanced label { display: block; margin-top: .5rem; }
+        .media-picker__advanced .media-picker__input { box-sizing: border-box; margin-top: .25rem; }
         .media-picker__row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
         .media-picker__input { flex: 1; min-width: 0; width: 100%; padding: .4rem .6rem; border-radius: 6px; font-size: .85rem; }
         .media-picker--light .media-picker__input { background: #fff; color: var(--color-text); border: 1px solid var(--color-border); }
@@ -195,7 +228,7 @@ function Selected({ value, items, kind }: { value: string; items: Media[]; kind:
   const item = items.find((m) => m.cdn_url === value);
   if (item && !mediaReadiness(item).selectable) return <p className="media-picker__error" role="status">{mediaReadiness(item).message}</p>;
   const shown = item ? mediaKind(item) : kind === 'video' || /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(value) ? 'video' : kind === 'image' || /\.(png|jpe?g|gif|webp|avif|svg)(?:$|[?#])/i.test(value) ? 'image' : 'other';
-  if (shown === 'image') return <img className="media-picker__chosen" src={value} alt="" />;
+  if (shown === 'image') return <img className="media-picker__chosen" src={item ? thumbnailSource(item, 240) : value} alt="" />;
   if (shown === 'video') return <video className="media-picker__chosen" src={value} controls muted playsInline preload="metadata" />;
   return item ? <div className="media-picker__file-chosen"><MediaThumb item={item} size={48} /><span>{item.filename}</span></div> : null;
 }

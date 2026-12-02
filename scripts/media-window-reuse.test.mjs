@@ -25,6 +25,43 @@ test('326 unchanged external images produce identical ordinary output with one o
     assert.deepEqual(actual,ordinary);assert.equal(oldStarts,4);assert.equal(oldGrants,4);assert.equal(newGrants,0);assert.equal(actual.metadata_reused,326);
   }finally{globalThis.fetch=before;}
 });
+test('v3 animated and rotated metadata stays identical on ordinary and supervisor warm paths when alias proof changes',async()=>{
+  for(const animated of [true,false]){
+    const f=fixture(1),manifest=f.publication.media_manifest,entry=manifest.entries[0];manifest.media_recipe='v3';
+    const cached={...entry,width:100,height:animated?100:200,source_width:animated?100:200,source_height:100,animated,variants:[]};
+    f.preparedEntries={[preparedEntryKey(f.publication,manifest,entry)]:{media:[cached],files:[]}};
+    const base='https://old.media.test/image.jpg';
+    entry.registered_variant_aliases=[base,...['webp','avif'].map(format=>`${base}.v2.original.${entry.sha256.slice(0,16)}.${format}`)];
+    const before=globalThis.fetch;globalThis.fetch=()=>assert.fail('warm current-alias proof needs no storage');
+    try{
+      for(const aliases of [entry.registered_variant_aliases,[]]){
+        entry.registered_variant_aliases=aliases;
+        const ordinary=await prepareMediaBatch(f.publication,'/unused',0,{materialize:true,captureMetadata:true,preparedEntries:f.preparedEntries});
+        const actual=await materializeMediaBatches(1,f.windows(),async()=>assert.fail('whole-window reuse should remain available'));
+        assert.deepEqual(actual.media,ordinary.media);assert.deepEqual(actual.prepared_entries,ordinary.prepared_entries);
+        assert.equal(actual.media[0].animated,animated);assert.equal(actual.media[0].source_width,cached.source_width);
+      }
+    }finally{globalThis.fetch=before;}
+  }
+});
+test('installed v2-key supervisors reject v3 cached windows and the current frozen ordinary materializer preserves new metadata',async()=>{
+  const f=fixture(1),manifest=f.publication.media_manifest,entry=manifest.entries[0];manifest.media_recipe='v3';
+  const cached={...entry,width:100,height:100,source_width:100,source_height:100,animated:true,variants:[]};
+  const currentKey=preparedEntryKey(f.publication,manifest,entry);f.preparedEntries={[currentKey]:{media:[cached],files:[]}};
+  const plan=f.plan();assert.equal(plan.windows[0].keys[0],currentKey);
+  // Installed Core74 has the same v2 scope/receipt/key algorithm, but no
+  // manifest version selection. Its prepass catch runs ordinary frozen code.
+  const installedKey=preparedEntryKey(f.publication,{...manifest,media_recipe:'v2'},entry,false);
+  assert.notEqual(currentKey,installedKey);
+  assert.throws(()=>{if(plan.windows[0].keys[0]!==installedKey)throw Error('media_reuse_plan_identity');},/media_reuse_plan_identity/);
+  const fourFieldSnapshot={...entry,width:cached.width,height:cached.height,variants:cached.variants};
+  const before=globalThis.fetch;globalThis.fetch=()=>assert.fail('ordinary current frozen materializer reuses metadata without image encoding or reads');
+  try{
+    const ordinary=await prepareMediaBatch(f.publication,'/unused',0,{materialize:true,captureMetadata:true,preparedEntries:f.preparedEntries});
+    assert.equal(ordinary.metadata_reused,1);assert.equal(ordinary.media[0].animated,true);assert.equal(ordinary.media[0].source_width,100);
+    assert.notDeepEqual(ordinary.media[0],fourFieldSnapshot,'the old lossy snapshot must not be accepted for a v3 window');
+  }finally{globalThis.fetch=before;}
+});
 test('icons in separate windows keep local byte materialization while the other windows skip grants',async()=>{
   const f=fixture();f.publication.settings={favicon:f.publication.media[0].cdn_url,apple_touch_icon:f.publication.media[325].cdn_url};
   const windows=f.windows();assert.deepEqual([...windows.keys()],[100,200]);const calls=[];

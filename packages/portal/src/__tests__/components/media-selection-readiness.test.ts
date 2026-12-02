@@ -22,7 +22,7 @@ async function render(component: ReturnType<typeof createElement>) {
 it('disables unavailable picker entries without requesting their image URLs', async () => {
   const change = vi.fn(); vi.stubGlobal('fetch', vi.fn(async () => Response.json(items)));
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Media library')!.click());
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose image')!.click());
   const tiles = [...container.querySelectorAll<HTMLButtonElement>('.media-picker__tile')];
   expect(tiles.map(tile => tile.disabled)).toEqual([false, true, true]);
   expect(container.querySelectorAll('img')).toHaveLength(1);
@@ -46,7 +46,7 @@ it('refreshes a completed pending import when the picker is reopened', async () 
   const fetcher = vi.fn(async () => Response.json(current)); vi.stubGlobal('fetch', fetcher);
   const change = vi.fn();
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  const toggle = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Media library')!;
+  const toggle = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose image')!;
   await act(async () => toggle().click());
   expect(container.querySelector<HTMLButtonElement>('.media-picker__tile')?.disabled).toBe(true);
   await act(async () => toggle().click());

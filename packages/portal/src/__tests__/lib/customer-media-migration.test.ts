@@ -89,6 +89,32 @@ it('keeps a stable organization alias when a site gets its own media host and le
   expect(JSON.stringify(result.manifest)).not.toMatch(/synthetic-key|secret_access_key|X-Amz/);
 });
 
+it('freezes complete source-bound generated picture roles before reference rewriting and reconciles only after preparation', async () => {
+  const { buildMediaLookup, transformBodyForSeo } = await import('@typeroll/shared');
+  const base = 'https://media.example.net/media/abcdefghij/photo.png';
+  const suffix = (width: number, version: string, format: string) => `.${version}.${width === 770 ? 'original' : `w${width}`}.${sha.slice(0, 16)}.${format}`;
+  const aliases = [base, ...[320, 640, 770].flatMap(width => ['webp', 'avif'].map(format => base + suffix(width, 'v2', format)))];
+  await getStore().setDoc(`${paths.media('org', 'site')}/image`, { filename: 'photo.png', mime_type: 'image/png', cdn_url: oldUrl, sha256: sha,
+    public_path: '/photo.png', published_url: base, source_aliases: aliases, prepared_width: 770,
+    preparation: { state: 'ready', recipe: 'v2', source_sha256: sha }, storage: { provider: 'organization_r2', account_id: 'a'.repeat(32), bucket: 'customer-private', key: `private/media/abcdefghij/originals/${sha}/photo.png`, state: 'ready' } });
+  const oldList = [320, 640, 770].map(width => `${base + suffix(width, 'v2', 'avif')} ${width}w`).join(', ');
+  const tag = `<source media="(width > 10px)" type="image/avif" srcset="${oldList}" sizes="80vw">`;
+  const result = await publicationMediaManifest('org', 'site', { html_content: `<picture>${tag}<img src="${oldUrl}"></picture>` }, 'www.example.com');
+  expect(result.content.html_content).toContain(tag);
+  expect(result.manifest?.media_recipe).toBe('v3');
+  const entry = result.media[0];
+  expect(entry.generated_variant_sources).toHaveLength(2);
+  const prepared = { ...entry, width: 770, height: 835, variants: [320, 640, 770].map(width => ({ width, format: 'avif', sha256: 'c'.repeat(64),
+    size_bytes: width === 640 ? 62335 : width === 770 ? 39586 : 1000, cdn_url: entry.cdn_url + suffix(width, 'v3', 'avif') })) };
+  const html = transformBodyForSeo(result.content.html_content, buildMediaLookup([prepared as any]));
+  expect(html).toContain(`<source media="(width > 10px)" type="image/avif" srcset="${entry.cdn_url + suffix(320, 'v3', 'avif')} 320w, ${entry.cdn_url + suffix(770, 'v3', 'avif')} 770w" sizes="80vw">`);
+  // Merely recording aliases does not prove a generated width matrix.
+  await getStore().updateDoc(`${paths.media('org', 'site')}/image`, { prepared_width: undefined, preparation: undefined });
+  const unknown = await publicationMediaManifest('org', 'site', { html_content: `<picture>${tag}<img src="${oldUrl}"></picture>` }, 'www.example.com');
+  expect(unknown.media[0].generated_variant_sources).toEqual([]);
+  expect(unknown.content.html_content).toContain(tag);
+});
+
 it('preserves shared aliases across domains but refuses to resurrect a deleted library record', async () => {
   const mediaPath = `${paths.media('org', 'site')}/image`;
   await getStore().setDoc(mediaPath, { filename: 'image.png', mime_type: 'image/png', cdn_url: oldUrl,

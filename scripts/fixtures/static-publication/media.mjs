@@ -1,4 +1,4 @@
-import { preparedMediaReuse } from './media-prepared.mjs';
+import { preparedMediaReuse, materializedPreparedMedia } from './media-prepared.mjs';
 export { preparedEntryKey } from './media-prepared.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
-import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_WIDTHS, SHARE_RECIPE_VERSION, mediaVariantCandidates, mediaVariantSuffix, shareBackground, shareCopyTarget } from './media-recipe.mjs';
+import { MEDIA_VARIANT_WIDTHS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, SHARE_RECIPE_VERSION, mediaRecipe, mediaVariantCandidates, mediaVariantSuffix, rasterFrameCount, animatedRaster, validRasterDimensions, generatedVariantSourcesFor, preparedImageReceiptKey, validPreparedImageReceipt, shareBackground, shareCopyTarget } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
 import { shareFallbackPlan } from './share-fallback.mjs';
 import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
@@ -21,8 +21,6 @@ async function boundedBytes(response, limit = 25 * 1024 * 1024) {
   for await (const chunk of response) { size += chunk.length; if (size > limit) throw new Error('Media response is too large'); chunks.push(Buffer.from(chunk)); }
   return Buffer.concat(chunks);
 }
-const recipe = { version: MEDIA_RECIPE_VERSION, encoder: sharp.versions, widths: MEDIA_VARIANT_WIDTHS, include_original: true, quality: { webp: 80, avif: 60 } };
-const recipeHash = hash(JSON.stringify(recipe));
 /**
  * Whether a receipt may be reused. The recipe hash records the exact encoder
  * that produced the bytes, and new receipts keep recording it, but it does not
@@ -86,7 +84,6 @@ async function mediaOperation(step, key, operation) {
 }
 const responseBytes = response => response.mediaBytes !== undefined ? response.mediaBytes : boundedBytes(response.body);
 
-const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']);
 /**
  * Variants of one image promoted at once: all of them, since an image has at
  * most 10 (5 widths × WebP and AVIF). Entries already overlap in groups, and
@@ -121,6 +118,12 @@ export async function prepareMedia(publication, root, options = {}) {
   }
   const manifest = publication.media_manifest;
   if (!manifest?.entries?.length) return retainedFiles;
+  const version = mediaRecipe(manifest);
+  const imageTypes = new Set(version === 'v3' ? CURRENT_RASTER_TYPES : MEDIA_RASTER_TYPES);
+  const recipe = { version, encoder: sharp.versions, widths: MEDIA_VARIANT_WIDTHS, include_original: true, quality: { webp: 80, avif: 60 },
+    ...(version === 'v3' ? { auto_orient: true, preserve_animation: true } : {}) };
+  const recipeHash = hash(JSON.stringify(recipe));
+  const variantSuffix = (slot, sha256, format) => mediaVariantSuffix(slot, sha256, format, version);
   let credentials;
   try { credentials = options.access.credentials ?? JSON.parse(process.env.TYPEROLL_BUILD_MEDIA_ACCESS ?? ''); }
   catch { throw new Error('Media build access is missing or expired. Redeploy from Typeroll, or provide scoped R2 build credentials when building independently.'); }
@@ -298,7 +301,7 @@ export async function prepareMedia(publication, root, options = {}) {
     const width = shareVariantWidth(webp.map(variant => variant.width));
     const variant = webp.find(candidate => candidate.width === width);
     if (!variant) return null;
-    const bytes = await read(manifest.public_bucket, entry.public_key + mediaVariantSuffix(width === media.width ? 'original' : `w${width}`, entry.sha256, 'webp'));
+    const bytes = await read(manifest.public_bucket, entry.public_key + variantSuffix(width === media.width ? 'original' : `w${width}`, entry.sha256, 'webp'));
     return bytes && hash(bytes) === variant.sha256 ? bytes : null;
   };
   const sameHostFiles = [];
@@ -313,15 +316,23 @@ export async function prepareMedia(publication, root, options = {}) {
         const completed = JSON.parse(completionBytes.toString());
         if (completed.format !== 1 || completed.key !== completionKey || !knownRecipe(completed.recipe_sha256) ||
             !Array.isArray(completed.variants)) throw new Error('Invalid media completion receipt');
-        const expected = imageTypes.has(entry.mime_type) ? mediaVariantCandidates(completed.width).flatMap(({ width }) => ['webp', 'avif'].map(format => ({ width, format }))) : [];
+        if (version === 'v3' && imageTypes.has(entry.mime_type) && (!Number.isSafeInteger(completed.pages) || completed.pages < 1 || completed.pages > 100_000 ||
+            !validRasterDimensions(completed.width, completed.height, completed.source_width, completed.source_height) ||
+            !['jpeg', 'png', 'webp', 'gif', 'heif', 'tiff'].includes(completed.source_format) || typeof completed.animated !== 'boolean' ||
+            completed.animated && (completed.pages < 2 || !['gif', 'png', 'webp', 'heif'].includes(completed.source_format)) ||
+            !completed.animated && completed.pages > 1 && ['gif', 'png', 'webp'].includes(completed.source_format))) throw new Error('Invalid media completion receipt');
+        const expected = imageTypes.has(entry.mime_type) && !(version === 'v3' && completed.animated) ? mediaVariantCandidates(completed.width).flatMap(({ width }) => ['webp', 'avif'].map(format => ({ width, format }))) : [];
         if ((imageTypes.has(entry.mime_type) && (!Number.isSafeInteger(completed.width) || completed.width < 1 || !Number.isSafeInteger(completed.height) || completed.height < 1)) ||
             expected.length !== completed.variants.length || expected.some((variant, index) => {
               const actual = completed.variants[index];
               return actual.width !== variant.width || actual.format !== variant.format || !/^[a-f0-9]{64}$/.test(actual.sha256) || !Number.isSafeInteger(actual.size_bytes) || actual.size_bytes < 1;
             })) throw new Error('Invalid media completion receipt');
         media.width = completed.width; media.height = completed.height;
+        if (version === 'v3') { media.source_width = completed.source_width; media.source_height = completed.source_height; }
+        media.generated_variant_sources = generatedVariantSourcesFor(entry.registered_variant_aliases, entry.sha256, version === 'v3' ? completed.source_width : completed.width, completed.width);
+        if (version === 'v3' && imageTypes.has(entry.mime_type)) media.animated = completed.animated;
         media.variants = completed.variants.map(variant => ({ width: variant.width, format: variant.format, size_bytes: variant.size_bytes, sha256: variant.sha256,
-          cdn_url: entry.cdn_url + mediaVariantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format) }));
+          cdn_url: entry.cdn_url + variantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format) }));
         const sharedCopy = await prepareShareCopy(entry, media, shareSource(entry, media));
         // Without a verified remote share copy, the offline renderer still
         // needs the prepared WebP variant for its local JPEG fallback.
@@ -332,7 +343,7 @@ export async function prepareMedia(publication, root, options = {}) {
           const width = shareVariantWidth(completed.variants.filter(variant => variant.format === 'webp').map(variant => variant.width));
           const variant = completed.variants.find(candidate => candidate.format === 'webp' && candidate.width === width);
           if (variant) {
-            const suffix = mediaVariantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, 'webp');
+            const suffix = variantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, 'webp');
             const destination = path.resolve(root, '.publication-media', (entry.public_path + suffix).slice(1));
             if (!destination.startsWith(path.resolve(root, '.publication-media') + path.sep)) throw new Error('Invalid media output path');
             const bytes = await read(manifest.public_bucket, entry.public_key + suffix);
@@ -349,7 +360,7 @@ export async function prepareMedia(publication, root, options = {}) {
         const shareOnly = !sharedCopy && !(manifest.delivery === 'static' || manifest.media_host === manifest.website_host || isSiteIconEntry(publication, entry)) && isShareImageEntry(publication, entry);
         if (!options.prepareOnly && (manifest.delivery === 'static' || manifest.media_host === manifest.website_host || isSiteIconEntry(publication, entry) || shareOnly)) {
           const artifacts = [{ key: entry.source_key, original: true, sha256: entry.sha256, size_bytes: entry.size_bytes, path: entry.public_path },
-            ...completed.variants.map(variant => { const suffix = mediaVariantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format); return { ...variant, key: entry.public_key + suffix, path: entry.public_path + suffix }; })];
+            ...completed.variants.map(variant => { const suffix = variantSuffix(variant.width === completed.width ? 'original' : `w${variant.width}`, entry.sha256, variant.format); return { ...variant, key: entry.public_key + suffix, path: entry.public_path + suffix }; })];
           for (const artifact of artifacts) {
             if (manifest.delivery !== 'static' && manifest.media_host !== manifest.website_host && !artifact.original) continue;
             const reusable = options.reusableFiles?.[artifact.path.slice(1)];
@@ -411,14 +422,23 @@ export async function prepareMedia(publication, root, options = {}) {
       const prepareVariants = async () => {
         if (!imageTypes.has(entry.mime_type)) return;
         const metadata = await mediaOperation('inspect_image', entry.public_key, () => sharp(bytes).metadata());
-        media.width = metadata.width; media.height = metadata.height; media.variants = [];
+        const dimensions = version === 'v3' ? metadata.autoOrient ?? metadata : metadata;
+        media.width = dimensions.width; media.height = dimensions.height; media.variants = [];
+        media.generated_variant_sources = generatedVariantSourcesFor(entry.registered_variant_aliases, entry.sha256, metadata.width, media.width);
+        if (version === 'v3') {
+          media.pages = await mediaOperation('inspect_image', entry.public_key, () => rasterFrameCount(metadata, entry.mime_type, bytes));
+          media.animated = animatedRaster({ ...metadata, pages: media.pages }, entry.mime_type);
+          media.source_format = metadata.format;
+          media.source_width = metadata.width; media.source_height = metadata.height;
+          if (media.animated) return;
+        }
         const websiteServed = manifest.delivery === 'static' || manifest.media_host === manifest.website_host;
-        const shareWidth = !options.prepareOnly && !websiteServed && needsShareDerivative(publication, entry, metadata.width)
-          ? shareVariantWidth(mediaVariantCandidates(metadata.width).map(candidate => candidate.width)) : null;
-        const tasks = mediaVariantCandidates(metadata.width).flatMap(({ width, slot }) => ['webp', 'avif'].map(format => async () => {
+        const shareWidth = !options.prepareOnly && !websiteServed && needsShareDerivative(publication, entry, media.width)
+          ? shareVariantWidth(mediaVariantCandidates(media.width).map(candidate => candidate.width)) : null;
+        const tasks = mediaVariantCandidates(media.width).flatMap(({ width, slot }) => ['webp', 'avif'].map(format => async () => {
             // A receipt is written only after reading back the immutable variant.
             // It binds reuse to the original, exact encoder and transformation recipe.
-            const suffix = mediaVariantSuffix(slot, entry.sha256, format);
+            const suffix = variantSuffix(slot, entry.sha256, format);
             const key = entry.public_key + suffix;
             const receiptKey = key + '.receipt.json';
             const publicPath = entry.public_path + suffix;
@@ -434,7 +454,7 @@ export async function prepareMedia(publication, root, options = {}) {
               if (variant && (hash(variant) !== receipt.sha256 || variant.length !== receipt.size_bytes)) throw new Error('Prepared media failed byte verification');
               verifiedVariant = variant; if (variant) variantRecipe = receipt.recipe_sha256;
             }
-            const preparedKey = `private/${manifest.site_prefix}/prepared/${MEDIA_RECIPE_VERSION}/${entry.sha256}/${slot}.${format}`;
+            const preparedKey = `private/${manifest.site_prefix}/prepared/${version}/${entry.sha256}/${slot}.${format}`;
             const cachedGrant = grants?.prepared?.[preparedKey], cachedReceiptGrant = grants?.prepared?.[preparedKey + '.receipt.json'];
             let cachedReceipt;
             if (!options.materializeOnly && cachedReceiptGrant) {
@@ -450,11 +470,38 @@ export async function prepareMedia(publication, root, options = {}) {
                     else { await cached.body?.cancel(); if (cached.status !== 404) throw new Error('media_transfer_interrupted'); }
                   }
                   if (variant && (hash(variant) !== cachedReceipt.sha256 || variant.length !== cachedReceipt.size_bytes)) throw new Error('Prepared media failed byte verification');
-                }
+                } else throw new Error('Invalid media preparation receipt');
               } else { await response.body?.cancel(); if (response.status !== 404) throw new Error('media_transfer_interrupted'); }
             }
             if (!variant && options.materializeOnly) throw new Error('Prepared media is unavailable. Redeploy to prepare the missing variant.');
-            if (!variant) variant = await mediaOperation('encode_variant', key, () => encode(() => sharp(bytes).resize({ width, withoutEnlargement: true })[format]({ quality: recipe.quality[format] }).toBuffer()));
+            // A v2-ready source can keep its exact verified encodings when
+            // auto-orientation and animation preservation change no pixels.
+            // New uploads have no legacy grant or probe; oriented/animated
+            // sources and newly supported TIFF never enter this path.
+            if (!variant && version === 'v3' && entry.legacy_prepared_source?.source_sha256 === entry.sha256 &&
+                (!metadata.orientation || metadata.orientation === 1) && media.width === metadata.width && media.height === metadata.height &&
+                !media.animated && ['jpeg', 'png', 'webp', 'gif', 'heif'].includes(metadata.format)) {
+              const legacyKey = `private/${manifest.site_prefix}/prepared/v2/${entry.sha256}/${slot}.${format}`;
+              const legacy = grants?.prepared?.[legacyKey], legacyReceipt = grants?.prepared?.[legacyKey + '.receipt.json'];
+              if (legacy && legacyReceipt) {
+                const received = await request(legacyReceipt.get, {}, 'read_variant_receipt', 8192);
+                if (received.ok) {
+                  const prior = JSON.parse((await responseBytes(received)).toString());
+                  if (prior.source_sha256 !== entry.sha256 || prior.width !== width || prior.format !== format || !knownRecipe(prior.recipe_sha256) ||
+                      !/^[a-f0-9]{64}$/.test(prior.sha256 ?? '') || !Number.isSafeInteger(prior.size_bytes) || prior.size_bytes < 1 || prior.size_bytes > 25 * 1024 * 1024) throw new Error('Invalid legacy prepared media receipt');
+                  const object = await request(legacy.get);
+                  if (object.ok) {
+                    variant = await responseBytes(object);
+                    if (hash(variant) !== prior.sha256 || variant.length !== prior.size_bytes) throw new Error('Prepared media failed byte verification');
+                    variantRecipe = prior.recipe_sha256;
+                  } else await object.body?.cancel();
+                } else await received.body?.cancel();
+              }
+            }
+            if (!variant) variant = await mediaOperation('encode_variant', key, () => encode(() => {
+              const image = sharp(bytes);
+              return (version === 'v3' ? image.rotate() : image).resize({ width, withoutEnlargement: true })[format]({ quality: recipe.quality[format] }).toBuffer();
+            }));
             if (!options.materializeOnly && !cachedReceipt && cachedGrant && cachedReceiptGrant) {
               const saved = await request(cachedGrant.put, { method: 'PUT', headers: cachedGrant.headers, body: variant });
               await saved.body?.cancel();
@@ -466,7 +513,8 @@ export async function prepareMedia(publication, root, options = {}) {
               await savedReceipt.body?.cancel();
               if (!savedReceipt.ok && savedReceipt.status !== 412) throw new Error('media_transfer_interrupted');
             }
-            if (options.cacheOnly) return null;
+            const result = { variant: { width, format, size_bytes: variant.length, sha256: hash(variant), cdn_url: entry.cdn_url + suffix }, completed: { width, format, sha256: hash(variant), size_bytes: variant.length } };
+            if (options.cacheOnly) return result;
             await store(variant, key, `image/${format}`, publicPath, true, verifiedVariant);
             // The WebP a large share image is copied from at build time (share-images.mjs), read locally only for that.
             if (format === 'webp' && width === shareWidth && !options.cacheOnly) {
@@ -480,7 +528,7 @@ export async function prepareMedia(publication, root, options = {}) {
             const receipt = verifiedVariant && receiptBytes ? receiptBytes : Buffer.from(JSON.stringify({ source_sha256: entry.sha256, recipe_sha256: variantRecipe, width, format, sha256: hash(variant), size_bytes: variant.length }));
             if (hasReceiptAccess && !options.materializeOnly) await store(receipt, receiptKey, 'application/json', '', false, receiptBytes);
             for (const alias of options.materializeOnly ? [] : entry.aliases ?? []) if (alias.key !== entry.public_key) await store(variant, alias.key + suffix, `image/${format}`, new URL(alias.url).pathname + suffix, false);
-            return { variant: { width, format, size_bytes: variant.length, sha256: hash(variant), cdn_url: entry.cdn_url + suffix }, completed: { width, format, sha256: hash(variant), size_bytes: variant.length } };
+            return result;
         }));
         // Results keep candidate order, which the completion receipt checks.
         for (const result of await boundedAll(tasks, VARIANT_CONCURRENCY)) if (result) { media.variants.push(result.variant); completedVariants.push(result.completed); }
@@ -488,11 +536,33 @@ export async function prepareMedia(publication, root, options = {}) {
       const [original, variants] = await Promise.allSettled([promoteOriginal(), prepareVariants()]);
       if (original.status === 'rejected') throw original.reason;
       if (variants.status === 'rejected') throw variants.reason;
+      // Private metadata is published last, after every variant's bytes have
+      // been read back. Previews never need to decode images or guess costs.
+      const metadataKey = version === 'v3' && imageTypes.has(entry.mime_type) ? preparedImageReceiptKey(manifest.site_prefix, entry.sha256, version, entry.mime_type) : null;
+      const metadataGrant = metadataKey && !options.materializeOnly ? grants?.prepared?.[metadataKey] : null;
+      if (metadataGrant) {
+        const value = { format: 1, recipe: version, source_sha256: entry.sha256, recipe_sha256: recipeHash, mime_type: entry.mime_type, width: media.width, height: media.height,
+          source_width: media.source_width, source_height: media.source_height, pages: media.pages, animated: media.animated, source_format: media.source_format,
+          variants: completedVariants.map(variant => ({ ...variant, slot: variant.width === media.width ? 'original' : `w${variant.width}` })) };
+        if (!validPreparedImageReceipt(value, entry.sha256, version, entry.mime_type)) throw new Error('Invalid prepared image metadata');
+        const same = prior => validPreparedImageReceipt(prior, entry.sha256, version, entry.mime_type) && ['width', 'height', 'source_width', 'source_height', 'pages', 'animated', 'source_format', 'variants'].every(field => JSON.stringify(prior[field]) === JSON.stringify(value[field]));
+        let response = await request(metadataGrant.get, {}, 'read_image_metadata', 16384);
+        if (response.ok) {
+          if (!same(JSON.parse((await responseBytes(response)).toString()))) throw new Error('Prepared image metadata changed');
+        } else {
+          if (response.status !== 404) throw new Error('Prepared image metadata unavailable');
+          const saved = await request(metadataGrant.put, { method: 'PUT', headers: metadataGrant.headers, body: JSON.stringify(value) });
+          await saved.body?.cancel();
+          if (!saved.ok && saved.status !== 412) throw new Error('Prepared image metadata unavailable');
+          response = await request(metadataGrant.get, {}, 'read_image_metadata', 16384);
+          if (!response.ok || !same(JSON.parse((await responseBytes(response)).toString()))) throw new Error('Prepared image metadata failed verification');
+        }
+      }
       await prepareShareCopy(entry, media, shareSource(entry, media, bytes));
       // Publish last: a partial or interrupted preparation never counts as ready.
       if (canComplete && !options.materializeOnly) {
         const receipt = Buffer.from(JSON.stringify({ format: 1, key: completionKey, recipe_sha256: recipeHash,
-          width: media.width, height: media.height, variants: completedVariants }));
+          width: media.width, height: media.height, ...(version === 'v3' && imageTypes.has(entry.mime_type) ? { pages: media.pages, animated: media.animated, source_format: media.source_format, source_width: media.source_width, source_height: media.source_height } : {}), variants: completedVariants }));
         await store(receipt, completionKey, 'application/json', '', false);
       }
     };
@@ -559,11 +629,11 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
         : { key: null, prior: undefined, reusable: false };
       if (materialize && reusable) {
         files.push(...prior.files.map(file => ({ path: file.path, sha256: file.sha256, size: file.size, reused: true })));
+        const currentMedia = materializedPreparedMedia(manifest, entry, prior);
         if (manifest === publication.media_manifest) {
-          const generated = Object.fromEntries(['width', 'height', 'variants', 'share_copy'].filter(name => Object.hasOwn(prior.media[0], name)).map(name => [name, prior.media[0][name]]));
-          media.push({ ...entry, ...generated });
+          media.push(currentMedia);
         }
-        prepared[key] = prior; metadataReused++;
+        prepared[key] = { ...prior, media: [currentMedia] }; metadataReused++;
         return;
       }
       const current = { ...publication, retained_media_manifests: [], media_manifest: { ...manifest, entries: [entry] }, media: [{ ...entry }] };
