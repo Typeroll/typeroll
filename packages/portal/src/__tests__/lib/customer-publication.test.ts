@@ -5,7 +5,7 @@ import { BUILD_RUNTIME } from '../../lib/builds/contract.mjs';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
-import { connectionPath, ConnectionError } from '../../lib/publishing/connections';
+import { connectionPath, ConnectionError, sealCredentials } from '../../lib/publishing/connections';
 import { getSiteDomains, saveSiteDomains, siteDomainConfigPath } from '../../lib/publishing/domain-config';
 import { executeCustomerPublication as executePublicationPhase } from '../../lib/publishing/customer-runner';
 import { captureImpact } from '../../lib/publishing/impact';
@@ -2193,5 +2193,63 @@ describe('Pages build command and media grant', () => {
     expect(await getStore().getDoc<any>(paths.deploy('org', 'site', 'second'))).toMatchObject({ status: 'succeeded' });
     expect(grantPatches()).toEqual([]);
     expect(await slot()).toMatchObject({ job_id: 'other' });
+  });
+});
+
+describe('compressed HTML on the website host', () => {
+  const CONFIG_ENTRYPOINT = '/zones/zone/rulesets/phases/http_config_settings/entrypoint';
+  async function grantConfigSettings() {
+    vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
+    await getStore().setDoc(connectionPath('org', 'cloudflare'), { status: 'connected', revision: 'cf', auth_method: 'oauth', cloudflare: { account_id: 'a'.repeat(32), bucket: '' },
+      encrypted_credentials: sealCredentials('org', 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000,
+        scope: 'account-settings.read page.read page.write offline_access zone.read dns.read dns.write config-settings.read config-settings.write' } }) });
+  }
+  /** The zone's Configuration Rules entrypoint, created on the first write. */
+  function configurationRules() {
+    let ruleset: any = null;
+    const writes: string[] = [];
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => {
+      if (route === CONFIG_ENTRYPOINT && !options?.method) return ruleset ? structuredClone(ruleset) : null;
+      if (route === '/zones/zone/rulesets' && options?.method === 'POST') {
+        writes.push(route);
+        ruleset = { id: 'config', rules: options.body.rules.map((rule: any) => ({ ...rule, id: 'own' })) };
+        return ruleset;
+      }
+      return provider(route, options);
+    });
+    return writes;
+  }
+  const pushed = (call = 0) => JSON.parse(mocks.push.mock.calls[call][1].files['publication.json']);
+
+  it('ensures the rule and freezes the website host when the connection grants Config Settings', async () => {
+    await grantConfigSettings();
+    const writes = configurationRules();
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(writes).toEqual(['/zones/zone/rulesets']);
+    const ref = `typeroll_compression_${createHash('sha256').update('site').digest('hex').slice(0, 16)}`;
+    expect(pushed().transport_compression).toEqual({ hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref });
+    const job = await getStore().getDoc<any>(jobPath);
+    expect(job.transport_compression).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'], rule_ref: ref });
+    expect(job.coordinator).toBeDefined();
+  });
+
+  it('freezes nothing and records why when the permission is missing', async () => {
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(pushed()).not.toHaveProperty('transport_compression');
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'permission_required', code: 'permission_required' });
+    expect(mocks.cloudflare.mock.calls.some(([route]) => String(route).includes('http_config_settings'))).toBe(false);
+  });
+
+  it('keeps no-transform while a domain is prepared, even when the live publication had compression', async () => {
+    await grantConfigSettings();
+    configurationRules();
+    await prepareFromCurrentPublication();
+    const live = await getStore().getDoc<any>(`${paths.site('org', 'site')}/publishing_targets/main`);
+    expect(live.last_publication).toBeTruthy();
+    expect((await getStore().getDoc<any>(paths.deploy('org', 'site', 'baseline'))).transport_compression).toMatchObject({ state: 'enabled' });
+    await executeCustomerPublication(args);
+    expect(pushed()).not.toHaveProperty('transport_compression');
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'not_applicable', code: 'domain_not_active' });
   });
 });

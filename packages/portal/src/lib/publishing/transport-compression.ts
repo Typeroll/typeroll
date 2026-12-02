@@ -1,0 +1,241 @@
+// Compressed HTML on a Site's website host.
+//
+// Publications send `Cache-Control: ... no-transform` so that Cloudflare's
+// zone features that rewrite response bodies (Web Analytics auto-injection,
+// Email Obfuscation, Automatic HTTPS Rewrites, Rocket Loader, JS detections,
+// challenges and others) cannot change the verified bytes. Cloudflare also
+// stops transport compression for such responses, so HTML is sent
+// uncompressed.
+//
+// A Configuration Rule (zone phase `http_config_settings`) with
+// `response_body_buffering: "none"` stops every response-body change while
+// gzip/Brotli still work. Typeroll keeps one such rule per Site, identified by
+// its `ref`, for the exact website host, and only when that rule is read back
+// exactly does the publication freeze `transport_compression` and drop
+// `no-transform` for that host. Anything else keeps `no-transform`.
+//
+// Typeroll never modifies, reorders or deletes another rule. Every problem is a
+// non-blocking result: a publication never fails or waits because of it.
+
+import { createHash } from 'node:crypto';
+import { getStore } from '../datastore';
+import { isValidHostname } from '../domain-pair';
+import { ConnectionError } from './connections';
+import { ProviderError } from './providers.mjs';
+
+type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
+
+export const TRANSPORT_PHASE = 'http_config_settings';
+export const TRANSPORT_RULE_DESCRIPTION = 'Typeroll: stream static HTML of this site without body rewriting';
+export const TRANSPORT_RULE_PREFIX = 'typeroll_compression_';
+const ACTION_PARAMETERS = JSON.stringify({ response_body_buffering: 'none' });
+
+export type TransportCompressionState = 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable';
+export type TransportCompressionCode =
+  | 'rule_verified'
+  | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run'
+  | 'permission_required'
+  | 'invalid_hosts' | 'duplicate_rule' | 'conflicting_rule' | 'read_back_mismatch' | 'provider_error';
+
+/** What a publication freezes; part of its identity. Never contains a timestamp. */
+export interface FrozenTransportCompression { hosts: string[]; zone_id: string; rule_ref: string }
+
+/** Read back from Cloudflare after the rule was ensured. */
+export interface TransportCompressionProof {
+  zone_id: string; ruleset_id: string; rule_id: string; ref: string; expression: string; hosts: string[]; verified_at: string;
+}
+
+/** Recorded on the publication job for UI, API and MCP. */
+export interface TransportCompressionReport {
+  state: TransportCompressionState;
+  code: TransportCompressionCode;
+  message: string;
+  hosts?: string[];
+  zone_id?: string;
+  rule_ref?: string;
+  next_step?: string | null;
+  /** `approve_update`: one Approve update on the connection's Cloudflare card adds the permission. */
+  action?: 'approve_update' | null;
+  checked_at: string;
+}
+
+export type TransportRuleResult = { proof: TransportCompressionProof; reason: null } | { proof: null; reason: Exclude<TransportCompressionCode, 'rule_verified' | 'version_address' | 'fallback_host' | 'domain_not_active' | 'external_dns' | 'zone_unavailable' | 'dry_run'> };
+
+/** The deterministic `ref` of a Site's rule. */
+export function transportRuleRef(siteId: string): string {
+  return `${TRANSPORT_RULE_PREFIX}${createHash('sha256').update(siteId).digest('hex').slice(0, 16)}`;
+}
+
+/** Sorted, unique, lowercase plain hostnames, or null when any is not one or is a pages.dev address. */
+export function transportCompressionHosts(hosts: unknown): string[] | null {
+  if (!Array.isArray(hosts) || !hosts.length) return null;
+  const valid = hosts.every(host => typeof host === 'string' && host === host.toLowerCase() && isValidHostname(host) &&
+    host !== 'pages.dev' && !host.endsWith('.pages.dev'));
+  return valid ? [...new Set(hosts as string[])].sort() : null;
+}
+
+export function transportRuleExpression(hosts: string[]): string {
+  return `(http.host in {${hosts.map(host => `"${host}"`).join(' ')}})`;
+}
+
+function ruleBody(ref: string, expression: string) {
+  return { ref, description: TRANSPORT_RULE_DESCRIPTION, expression, action: 'set_config', action_parameters: { response_body_buffering: 'none' }, enabled: true };
+}
+
+const exact = (rule: any, ref: string, expression: string) => rule?.ref === ref && rule.expression === expression && rule.action === 'set_config' &&
+  JSON.stringify(rule.action_parameters) === ACTION_PARAMETERS && rule.enabled === true && rule.description === TRANSPORT_RULE_DESCRIPTION;
+
+/**
+ * Another enabled rule in the phase that sets response body buffering. Configuration Rules apply in order, so such a
+ * rule before or after Typeroll's could change the result for the host; Typeroll refuses instead of reasoning about it.
+ */
+const conflicting = (rules: any[], ref: string) => rules.some(rule => rule?.ref !== ref && rule?.enabled !== false &&
+  rule?.action_parameters && typeof rule.action_parameters === 'object' && Object.hasOwn(rule.action_parameters, 'response_body_buffering'));
+
+const denied = (error: unknown) => error instanceof ProviderError && (error.status === 401 || error.status === 403);
+
+/**
+ * Create or update only the Site's own Configuration Rule for `hosts`, then read it back. Returns the proof, or a
+ * reason code and no proof. Never throws and never touches another rule.
+ */
+export async function ensureTransportCompressionRule(client: Provider, input: { zoneId: string; siteId: string; hosts: string[] }): Promise<TransportRuleResult> {
+  const hosts = transportCompressionHosts(input.hosts);
+  if (!hosts || !/^[a-zA-Z0-9]{1,64}$/.test(input.zoneId)) return { proof: null, reason: 'invalid_hosts' };
+  const ref = transportRuleRef(input.siteId), expression = transportRuleExpression(hosts);
+  const entrypoint = `/zones/${input.zoneId}/rulesets/phases/${TRANSPORT_PHASE}/entrypoint`;
+  try {
+    const current = await client(entrypoint, { missing: true });
+    const rules: any[] = Array.isArray(current?.rules) ? current.rules : [];
+    const owned = rules.filter(rule => rule?.ref === ref);
+    if (owned.length > 1) return { proof: null, reason: 'duplicate_rule' };
+    if (conflicting(rules, ref)) return { proof: null, reason: 'conflicting_rule' };
+    const body = ruleBody(ref, expression);
+    if (!current) {
+      // Creating a ruleset fails if the phase entrypoint already exists, so a rule created meanwhile is never replaced.
+      await client(`/zones/${input.zoneId}/rulesets`, { method: 'POST', body: { name: 'Typeroll configuration', kind: 'zone', phase: TRANSPORT_PHASE, rules: [body] } });
+    } else if (!owned.length) {
+      await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules`, { method: 'POST', body });
+    } else if (!exact(owned[0], ref, expression)) {
+      await client(`/zones/${input.zoneId}/rulesets/${current.id}/rules/${owned[0].id}`, { method: 'PATCH', body });
+    }
+    const after = await client(entrypoint, { missing: true });
+    const confirmed: any[] = Array.isArray(after?.rules) ? after.rules : [];
+    const mine = confirmed.filter(rule => rule?.ref === ref);
+    if (mine.length > 1) return { proof: null, reason: 'duplicate_rule' };
+    if (conflicting(confirmed, ref)) return { proof: null, reason: 'conflicting_rule' };
+    if (!after?.id || mine.length !== 1 || !mine[0].id || !exact(mine[0], ref, expression)) return { proof: null, reason: 'read_back_mismatch' };
+    return { proof: { zone_id: input.zoneId, ruleset_id: String(after.id), rule_id: String(mine[0].id), ref, expression, hosts, verified_at: new Date().toISOString() }, reason: null };
+  } catch (error) {
+    return { proof: null, reason: denied(error) ? 'permission_required' : 'provider_error' };
+  }
+}
+
+/**
+ * Only writes of the Site's own rule in this zone pass, each journaled under the job before it is submitted, after
+ * the caller confirmed it still owns the publication.
+ */
+export function journaledTransportProvider(provider: Provider, input: { jobPath: string; zoneId: string; siteId: string; publicationHost: string; beforeWrite?: () => Promise<void> }): Provider {
+  const base = `/zones/${input.zoneId}/rulesets`, ref = transportRuleRef(input.siteId);
+  return async (route, options) => {
+    if (!options?.method) return provider(route, options);
+    const body = options.body as any, rule = body?.rules?.length === 1 ? body.rules[0] : body;
+    const allowed = ((options.method === 'POST' && (route === base || new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules$`).test(route))) ||
+      (options.method === 'PATCH' && new RegExp(`^${base}/[a-zA-Z0-9_-]+/rules/[a-zA-Z0-9_-]+$`).test(route))) && rule?.ref === ref;
+    if (!allowed) throw new ConnectionError('The configuration rule write is outside this publication.', 409, 'transport_rule_write_mismatch');
+    await input.beforeWrite?.();
+    const operation = { method: options.method, route, rule };
+    const key = `${input.jobPath}/transport_compression_writes/${createHash('sha256').update(JSON.stringify(operation)).digest('hex').slice(0, 16)}`;
+    const intent = { hostname: input.publicationHost, zone_id: input.zoneId, ...operation, state: 'prepared' };
+    const store = getStore();
+    await store.createDocIfMissing(key, intent);
+    const result = await provider(route, options);
+    await store.updateDoc(key, { ...intent, state: 'submitted' });
+    return result;
+  };
+}
+
+export interface TransportCompressionContext {
+  orgId: string; siteId: string; groupId: string;
+  versionId: string;
+  /** The website host this publication serves. */
+  host: string;
+  /** The Site's generated fallback address. */
+  fallbackHost: string;
+  /** The website host serving traffic now, before this publication. */
+  activeHost: string | null;
+  /** A domain preparation or a pending domain switch: the host is not live yet. */
+  preparingDomain: boolean;
+  dnsMode: 'automatic' | 'external';
+  dryRun: boolean;
+  jobPath: string;
+  beforeWrite?: () => Promise<void>;
+}
+
+const now = () => new Date().toISOString();
+
+/**
+ * Decide whether this publication may send compressed HTML on its website host, and ensure the rule when it may.
+ * `frozen` is set only with a verified rule. Never throws.
+ */
+export async function prepareTransportCompression(ctx: TransportCompressionContext): Promise<{ frozen: FrozenTransportCompression | null; report: TransportCompressionReport }> {
+  const report = (state: TransportCompressionState, code: TransportCompressionCode, message: string, extra: Partial<TransportCompressionReport> = {}) =>
+    ({ frozen: null, report: { state, code, message, checked_at: now(), ...extra } });
+  const keeps = 'HTML keeps no-transform and is sent uncompressed.';
+  if (ctx.versionId !== 'main') return report('not_applicable', 'version_address', `A Version address is not the live website host. ${keeps}`);
+  if (ctx.host === ctx.fallbackHost || !transportCompressionHosts([ctx.host])) return report('not_applicable', 'fallback_host', `${ctx.host} is not a custom website host. ${keeps}`);
+  if (ctx.preparingDomain || ctx.activeHost !== ctx.host) return report('not_applicable', 'domain_not_active', `${ctx.host} is not the active website host yet. ${keeps}`);
+  if (ctx.dnsMode === 'external') return report('not_applicable', 'external_dns', `DNS of ${ctx.host} is managed outside Typeroll. ${keeps}`);
+  if (ctx.dryRun) return report('not_applicable', 'dry_run', 'A dry run changes no Cloudflare rule.');
+  const hosts = [ctx.host];
+  try {
+    const { cloudflareCapabilityAccess, cloudflarePermissionReport } = await import('./cloudflare-capabilities');
+    const nextStep = async (groupId: string): Promise<Pick<TransportCompressionReport, 'next_step' | 'action'>> => {
+      try {
+        const capability = (await cloudflarePermissionReport(ctx.orgId, groupId)).capabilities.find(item => item.capability === 'transport_compression');
+        return { next_step: capability?.next_step ?? null, action: capability?.status === 'approval_required' ? 'approve_update' : null };
+      } catch { return { next_step: null, action: null }; }
+    };
+    // No connection that could hold the zone has the permission: decide without calling Cloudflare.
+    const groups = [...new Set(['default', ctx.groupId])];
+    const access = await Promise.all(groups.map(id => cloudflareCapabilityAccess(ctx.orgId, id, 'transport_compression')));
+    if (access.every(value => value === 'missing')) {
+      return report('permission_required', 'permission_required', `The connected Cloudflare authorization lacks Config Settings (config-settings.read, config-settings.write). ${keeps}`,
+        { hosts, rule_ref: transportRuleRef(ctx.siteId), ...await nextStep(ctx.groupId) });
+    }
+    const { hostingDns } = await import('./hosting-dns');
+    const { findZone } = await import('./domain-provider');
+    let dns: Awaited<ReturnType<typeof hostingDns>>;
+    try { dns = await hostingDns(ctx.orgId, ctx.groupId, ctx.host); }
+    catch (error) {
+      if (error instanceof ConnectionError && error.code === 'domain_zone_required') return report('not_applicable', 'zone_unavailable', `${ctx.host} is not in an active Cloudflare zone that Typeroll can manage. ${keeps}`, { hosts });
+      if (denied(error)) return report('permission_required', 'permission_required', `The connected Cloudflare authorization cannot read the zone of ${ctx.host}. ${keeps}`, { hosts });
+      throw error;
+    }
+    const zone = await findZone(dns.provider, dns.accountId, ctx.host);
+    if (!zone || zone.status !== 'active') return report('not_applicable', 'zone_unavailable', `${ctx.host} is not in an active Cloudflare zone that Typeroll can manage. ${keeps}`, { hosts });
+    const ref = transportRuleRef(ctx.siteId);
+    const permissionMessage = `The connected Cloudflare authorization for ${zone.name} lacks Config Settings (config-settings.read, config-settings.write). ${keeps}`;
+    if (await cloudflareCapabilityAccess(ctx.orgId, dns.groupId, 'transport_compression') === 'missing') {
+      return report('permission_required', 'permission_required', permissionMessage, { hosts, zone_id: zone.id, rule_ref: ref, ...await nextStep(dns.groupId) });
+    }
+    const writer = journaledTransportProvider(dns.provider, { jobPath: ctx.jobPath, zoneId: zone.id, siteId: ctx.siteId, publicationHost: ctx.host, beforeWrite: ctx.beforeWrite });
+    const result = await ensureTransportCompressionRule(writer, { zoneId: zone.id, siteId: ctx.siteId, hosts });
+    if (result.proof) {
+      return { frozen: { hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref },
+        report: { state: 'enabled', code: 'rule_verified', hosts: result.proof.hosts, zone_id: zone.id, rule_ref: ref, checked_at: result.proof.verified_at,
+          message: `Typeroll's Configuration Rule ${ref} in ${zone.name} stops Cloudflare from changing HTML on ${result.proof.hosts.join(', ')}, so it is sent compressed.` } };
+    }
+    if (result.reason === 'permission_required') return report('permission_required', 'permission_required', permissionMessage, { hosts, zone_id: zone.id, rule_ref: ref, ...await nextStep(dns.groupId) });
+    const messages: Record<string, string> = {
+      duplicate_rule: `${zone.name} has more than one Configuration Rule ${ref}. Delete the extra copy in Cloudflare → Rules → Configuration Rules.`,
+      conflicting_rule: `Another Configuration Rule in ${zone.name} sets response body buffering. Typeroll does not override it.`,
+      read_back_mismatch: `Cloudflare did not return Typeroll's Configuration Rule ${ref} exactly as written.`,
+      invalid_hosts: `${ctx.host} cannot be used in a Configuration Rule.`,
+      provider_error: `Cloudflare did not answer while Typeroll checked its Configuration Rule in ${zone.name}.`,
+    };
+    return report('unavailable', result.reason, `${messages[result.reason] ?? messages.provider_error} ${keeps}`, { hosts, zone_id: zone.id, rule_ref: ref });
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'transport_compression_unavailable', org_id: ctx.orgId, site_id: ctx.siteId, code: error instanceof ConnectionError ? error.code : 'provider_error' }));
+    return report('unavailable', 'provider_error', `Typeroll could not check its Configuration Rule for ${ctx.host}. ${keeps}`, { hosts });
+  }
+}

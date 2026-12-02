@@ -4,12 +4,12 @@ import { bundleBlockAssets } from './source/bundle-blocks';
 import { buildSearchIndexIfUsed } from './source/search-index';
 import { aiContentSignal, applyQueryRedirects, injectExtensionMarkup, isExtensionAssetPath, markdownRoutesShadowedByRedirects, pagesRedirectsFile, pagesShadowedByRedirect, pageRobots, withoutMarkdownAlternate } from '@typeroll/shared';
 import type { Redirect, TrailingSlashPolicy } from '@typeroll/shared';
-import { buildPagesHeaders, withGlobalHeaders } from './source/pages-headers';
+import { publicationPagesHeaders } from './source/pages-headers';
 import { vendorExtensionAssets } from './source/extensions/assets';
 import { vendorThemeFonts, writeFrozenThemeFonts, type FrozenThemeFonts } from './source/extensions/theme-fonts';
 import type { ExtensionRuntimeSnapshot, FrozenExtensionMarkup } from '@typeroll/shared';
 
-export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
+export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
   if (publication.extension_markup) await writeExtensionMarkup(dist, publication.extension_markup);
   await bundleBlockAssets(dist);
@@ -23,18 +23,16 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
     if (fonts.error) throw new Error(`theme_fonts_unavailable: ${fonts.error}`);
   }
   if (!/^[a-f0-9]{64}$/.test(publication.publication_id)) throw new Error('Invalid publication identity');
-  let headers = withGlobalHeaders(buildPagesHeaders(), {
-    'X-Typeroll-Publication': publication.publication_id,
-    ...((publication.settings.sitewide_noindex || publication.settings.sitewide_nofollow || publication.robots_blocked) ? { 'X-Robots-Tag': pageRobots({}, publication.settings, publication.robots_blocked) } : {}),
-    // Cloudflare (Markdown for Agents) treats an origin Content-Signal header as authoritative.
-    ...(aiContentSignal(publication.settings.ai_crawler_policy) ? { 'Content-Signal': aiContentSignal(publication.settings.ai_crawler_policy)! } : {}),
+  // Hosts with Typeroll's verified Configuration Rule (transport_compression) may drop no-transform; every other host keeps it.
+  const headers = publicationPagesHeaders({
+    global: {
+      'X-Typeroll-Publication': publication.publication_id,
+      ...((publication.settings.sitewide_noindex || publication.settings.sitewide_nofollow || publication.robots_blocked) ? { 'X-Robots-Tag': pageRobots({}, publication.settings, publication.robots_blocked) } : {}),
+      // Cloudflare (Markdown for Agents) treats an origin Content-Signal header as authoritative.
+      ...(aiContentSignal(publication.settings.ai_crawler_policy) ? { 'Content-Signal': aiContentSignal(publication.settings.ai_crawler_policy)! } : {}),
+    },
+    website_host: publication.site.domain, previous_website_hosts: publication.previous_website_hosts, transport_compression: publication.transport_compression,
   });
-  headers += '\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
-  headers += '\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
-  for (const host of publication.previous_website_hosts ?? []) {
-    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || host === publication.site.domain) throw new Error('Invalid previous website host');
-    headers += `\nhttps://${host}/*\n  X-Robots-Tag: noindex, nofollow\n`;
-  }
   await fs.writeFile(path.join(dist, '_headers'), headers);
   const routes: string[] = [], markdownRoutes: string[] = [];
   async function walk(directory: string, prefix = '') {

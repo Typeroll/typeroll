@@ -65,15 +65,15 @@ export default function OrganizationAnalytics() {
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
           {sites.map(site => {
             const result = results[site.site_id];
-            const setup = site.enabled ? site.setup : null;
+            const setup = site.enabled || site.setup?.status === 'warning' ? site.setup : null;
             return <li key={site.site_id} data-analytics-site={site.site_id} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
               <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
                 <input type="checkbox" checked={Boolean(chosen[site.site_id])} disabled={busy} style={{ width: 20, height: 20, margin: '2px 0 0', flex: 'none' }}
                   onChange={event => { const checked = event.currentTarget.checked; setChosen(current => ({ ...current, [site.site_id]: checked })); }} />
                 <span><strong>{site.name}</strong>{site.hosting_group_name ? <span className="muted"> · {site.hosting_group_name}</span> : null}
-                  <span className="muted"> · {result ? STATUS[result.status] : !site.enabled ? 'Off' : setup?.status === 'action_required' ? 'On · Action needed' : setup?.status === 'ready' ? 'On · Ready' : 'On'}</span></span>
+                  <span className="muted"> · {result ? STATUS[result.status] : !site.enabled ? (setup?.status === 'warning' ? 'Off · Events not recorded' : 'Off') : setup?.status === 'action_required' ? 'On · Action needed' : setup?.status === 'ready' ? 'On · Ready' : 'On'}</span></span>
               </label>
-              {(result?.status === 'error' || result?.status === 'action_required' ? result : setup?.status === 'action_required' ? setup : null) && (() => {
+              {(result?.status === 'error' || result?.status === 'action_required' ? result : setup?.status === 'action_required' || setup?.status === 'warning' ? setup : null) && (() => {
                 const reason = (result?.status === 'error' || result?.status === 'action_required' ? result : setup)!;
                 return <p className="text-sm" style={{ margin: '4px 0 0 30px' }}>{reason.message}{reason.next_step ? ` ${reason.next_step}` : ''}
                   {reason.settings_url && <> <a href={reason.settings_url}>Open →</a></>}</p>;

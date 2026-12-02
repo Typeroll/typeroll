@@ -12,7 +12,7 @@ import {
   accountRef, analyticsAccessNextStep, analyticsAccessSettingsUrl, analyticsHostForSite, AnalyticsSetupError, ANALYTICS_SETTINGS_URL, describeAccount, hasScope,
   resolveAnalyticsAccount, type AnalyticsAccount,
 } from './analytics-account';
-import { UNPROXIED_SITE_LIMIT, webAnalyticsApi, WebAnalyticsProviderError, type WebAnalyticsSite } from './web-analytics-api';
+import { UNPROXIED_SITE_LIMIT, webAnalyticsApi, WebAnalyticsProviderError, type WebAnalyticsSite, type WebAnalyticsSiteInfo } from './web-analytics-api';
 
 export interface AnalyticsReconciliation {
   /** Config values to merge into the saved app config. */
@@ -79,6 +79,36 @@ export function providerSetupError(error: unknown, account: AnalyticsAccount, pu
   }
   return new AnalyticsSetupError('analytics_provider_error',
     `The Web Analytics request for ${where} failed unexpectedly.`, 'Try again.', ref);
+}
+
+type ProblemAccount = Pick<AnalyticsAccount, 'owner' | 'account_id' | 'account_name' | 'hosting_group_id' | 'hosting_group_name'>;
+
+/**
+ * Why Cloudflare does not measure this site with this Web Analytics site, or null when it does: the site is turned
+ * off in Cloudflare (it then ignores the beacon), or it is labelled with another host than the one the site publishes
+ * to. A site whose host Cloudflare does not report, or a site without an address yet, is not called a mismatch.
+ */
+export function webAnalyticsSiteProblem(
+  info: Pick<WebAnalyticsSiteInfo, 'site_tag' | 'enabled' | 'hosts'>,
+  expectedHost: string | null,
+  account: ProblemAccount,
+): AnalyticsSetupError | null {
+  const where = describeAccount(account);
+  const ref = accountRef(account);
+  if (!info.enabled) {
+    return new AnalyticsSetupError('analytics_site_disabled',
+      `Cloudflare has the Web Analytics site ${info.site_tag} in ${where} turned off, so it ignores the beacon on published pages and nothing is measured.`,
+      'Enable the site in the Cloudflare dashboard (Analytics & Logs → Web Analytics), then enable Analytics again (update_app with app_id "analytics" and enabled: true).',
+      ref);
+  }
+  const expected = expectedHost?.toLowerCase() ?? '';
+  if (expected && info.hosts.length && !info.hosts.includes(expected)) {
+    return new AnalyticsSetupError('analytics_site_host_mismatch',
+      `The Web Analytics site ${info.site_tag} in ${where} is set up for ${info.hosts.join(', ')}, not for ${expected}, the address this site publishes to.`,
+      `Clear beacon_token and site_tag and enable Analytics again (update_app with config {"beacon_token": "", "site_tag": ""} and enabled: true) to create a Web Analytics site for ${expected}, then redeploy the site. To keep a site you created yourself, paste the token of a Web Analytics site for ${expected} instead.`,
+      ref);
+  }
+  return null;
 }
 
 async function claim(orgId: string, siteId: string, account: AnalyticsAccount, site: WebAnalyticsSite) {
@@ -188,6 +218,9 @@ export async function reconcileWebAnalytics(args: {
       const failure = providerSetupError(error, account, 'resolve');
       return { ...actionRequired(failure), reject: failure };
     }
+    // The token is kept, but a site Cloudflare has turned off, or one labelled with another host, is not ready.
+    const problem = webAnalyticsSiteProblem(found, await analyticsHostForSite(orgId, siteId, site), account);
+    if (problem) return actionRequired(problem, { site_tag: found.site_tag });
     return ready(account, { site_tag: found.site_tag });
   }
 
@@ -209,7 +242,10 @@ export async function reconcileWebAnalytics(args: {
   try {
     const created = await account.withToken((credential) => webAnalyticsApi(credential, account.account_id, fetchImpl).createSite(host));
     await claim(orgId, siteId, account, created);
-    return ready(account, { beacon_token: created.site_token, site_tag: created.site_tag });
+    const patch = { beacon_token: created.site_token, site_tag: created.site_tag };
+    // An existing site reused for this host can be turned off in Cloudflare; a new one reports its own host.
+    const problem = webAnalyticsSiteProblem(created, host, account);
+    return problem ? actionRequired(problem, patch) : ready(account, patch);
   } catch (error) {
     return actionRequired(providerSetupError(error, account, 'provision'));
   }

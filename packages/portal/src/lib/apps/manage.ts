@@ -108,13 +108,15 @@ export async function saveAppState(args: SaveAppStateArgs): Promise<{
 
 /**
  * The error a write surface returns when an enabled app was saved but cannot work yet: Analytics without a
- * beacon token. The saved state is included so callers can show it; calling again after the fix retries.
+ * beacon token, or with a Web Analytics site that Cloudflare has turned off (it ignores the beacon). The saved
+ * state is included so callers can show it; calling again after the fix retries.
  */
 export function incompleteSetupError(appId: string, state: AppState, setup: AppSetupStatus | null): AppManagementError | null {
   if (appId !== 'analytics' || !state.enabled || setup?.status !== 'action_required') return null;
-  if (typeof state.config.beacon_token === 'string' && state.config.beacon_token) return null;
+  const disabled = setup.code === 'analytics_site_disabled';
+  if (!disabled && typeof state.config.beacon_token === 'string' && state.config.beacon_token) return null;
   return new AppManagementError(
-    `Analytics was saved as enabled, but its Cloudflare Web Analytics site is not set up: ${setup.message}`,
+    `Analytics was saved as enabled, but its Cloudflare Web Analytics site ${disabled ? 'does not measure the site' : 'is not set up'}: ${setup.message}`,
     409, setup.code, setupErrorDetails(setup),
   );
 }

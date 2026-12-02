@@ -27,6 +27,18 @@ export interface WebAnalyticsSite {
   /** The public beacon token embedded in published pages. */
   site_token: string;
   hosts: string[];
+  /** False only when Cloudflare reports the site's ruleset as disabled: it then ignores the beacon's measurements. */
+  enabled: boolean;
+}
+
+/** One Web Analytics site as Cloudflare reports it, for checking that it measures the site. */
+export interface WebAnalyticsSiteInfo {
+  site_tag: string;
+  /** The first host Cloudflare labels the site with, or null when it reports none. */
+  host: string | null;
+  hosts: string[];
+  /** False only when Cloudflare reports the site's ruleset as disabled. */
+  enabled: boolean;
 }
 
 export interface TrafficByReferer {
@@ -36,7 +48,13 @@ export interface TrafficByReferer {
 }
 
 interface Envelope<T> { success?: boolean; result?: T; errors?: Array<{ code?: unknown }>; result_info?: { total_pages?: number } }
-interface RawSite { site_tag?: unknown; site_token?: unknown; rules?: Array<{ host?: unknown }>; ruleset?: { rules?: Array<{ host?: unknown }> } }
+interface RawSite {
+  site_tag?: unknown;
+  site_token?: unknown;
+  host?: unknown;
+  rules?: Array<{ host?: unknown }>;
+  ruleset?: { enabled?: unknown; zone_name?: unknown; rules?: Array<{ host?: unknown }> };
+}
 
 function failureKind(status: number): WebAnalyticsFailure {
   if (status === 401 || status === 403) return 'access';
@@ -44,11 +62,27 @@ function failureKind(status: number): WebAnalyticsFailure {
   return 'unavailable';
 }
 
+function hostsOf(raw: RawSite): string[] {
+  const rules = [...(Array.isArray(raw.rules) ? raw.rules : []), ...(Array.isArray(raw.ruleset?.rules) ? raw.ruleset!.rules : [])];
+  // A site added by hostname names it at the top level or as its ruleset's zone_name; rules name the hosts they match.
+  const hosts = [raw.host, ...rules.map((rule) => rule?.host), raw.ruleset?.zone_name]
+    .filter((host): host is string => typeof host === 'string' && host.length > 0)
+    .map((host) => host.toLowerCase());
+  return [...new Set(hosts)];
+}
+
+/** Cloudflare turns a site off by disabling its ruleset; anything but an explicit false counts as on. */
+const enabledOf = (raw: RawSite) => raw.ruleset?.enabled !== false;
+
 function toSite(raw: RawSite | undefined): WebAnalyticsSite | null {
   if (!raw || typeof raw.site_tag !== 'string' || typeof raw.site_token !== 'string' || !raw.site_tag || !raw.site_token) return null;
-  const hosts = [...(raw.rules ?? []), ...(raw.ruleset?.rules ?? [])]
-    .map((rule) => rule?.host).filter((host): host is string => typeof host === 'string' && host.length > 0);
-  return { site_tag: raw.site_tag, site_token: raw.site_token, hosts: [...new Set(hosts)] };
+  return { site_tag: raw.site_tag, site_token: raw.site_token, hosts: hostsOf(raw), enabled: enabledOf(raw) };
+}
+
+function toSiteInfo(raw: RawSite | undefined): WebAnalyticsSiteInfo | null {
+  if (!raw || typeof raw.site_tag !== 'string' || !raw.site_tag) return null;
+  const hosts = hostsOf(raw);
+  return { site_tag: raw.site_tag, host: hosts[0] ?? null, hosts, enabled: enabledOf(raw) };
 }
 
 export function webAnalyticsApi(token: string, accountId: string, fetchImpl: typeof fetch = fetch) {
@@ -103,6 +137,16 @@ export function webAnalyticsApi(token: string, accountId: string, fetchImpl: typ
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(siteTag)) return null;
       const data = await rest<RawSite>(`${root}/${siteTag}`, { missing: true });
       return data ? toSite(data.result) : null;
+    },
+
+    /**
+     * Read one Web Analytics site by tag (GET /accounts/{account}/rum/site_info/{site_tag}): its host and whether
+     * Cloudflare has it enabled. Null when the account has no such site.
+     */
+    async readSite(siteTag: string): Promise<WebAnalyticsSiteInfo | null> {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(siteTag)) return null;
+      const data = await rest<RawSite>(`${root}/${siteTag}`, { missing: true });
+      return data ? toSiteInfo(data.result) : null;
     },
 
     async findByToken(siteToken: string): Promise<WebAnalyticsSite | null> {

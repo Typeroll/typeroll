@@ -343,6 +343,7 @@ test('generated renderer builds with no HOME and an unusable package-manager shi
   publication.pages[0].html_content += '<a href="https://before.example/about#team">Retargeted</a>';
   publication.reference_mapping = { format: 1, media: [], website_origins: ['https://before.example'] };
   publication.previous_website_hosts = ['old.sites.example.com'];
+  publication.transport_compression = { hosts: ['example.invalid'], zone_id: 'zone', rule_ref: 'typeroll_compression_0123456789abcdef' };
   await createStaticPublicationProject(publication, destination);
   // Reuse the test environment's installed dependencies without a network install.
   await fs.symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), path.join(destination, 'node_modules'), 'dir');
@@ -381,6 +382,12 @@ test('generated renderer builds with no HOME and an unusable package-manager shi
   const headers = await fs.readFile(path.join(destination, 'dist/_headers'), 'utf8');
   assert.ok(headers.includes('https://old.sites.example.com/*\n  X-Robots-Tag: noindex, nofollow'));
   assert.ok(!headers.includes('https://example.invalid/*\n  X-Robots-Tag: noindex, nofollow'));
+  // The verified website host drops no-transform after every other rule; pages.dev and previous hosts keep it.
+  const compressed = headers.indexOf('\nhttps://example.invalid/*\n  ! Cache-Control\n  Cache-Control: public, no-cache, max-age=0, must-revalidate\n');
+  assert.ok(compressed > headers.indexOf('https://old.sites.example.com/*'));
+  assert.ok(headers.indexOf('\nhttps://example.invalid/_astro/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n') > compressed);
+  assert.ok(headers.indexOf('\nhttps://example.invalid/_assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n') > compressed);
+  assert.ok(headers.slice(0, compressed).split('\n').filter(line => line.includes('Cache-Control:')).every(line => line.includes('no-transform')));
   assert.ok(!result.stderr.includes('Package-manager shim must not run'));
 });
 

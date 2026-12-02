@@ -95,3 +95,52 @@ export function buildPagesHeaders(baseDomain?: string): string {
   }
   return lines.join('\n');
 }
+
+const PLAIN_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const MUTABLE_CACHE = 'public, no-cache, max-age=0, must-revalidate';
+const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+
+/**
+ * Hosts whose zone has Typeroll's verified Configuration Rule (`response_body_buffering: "none"`), so Cloudflare
+ * cannot change their response bodies and `no-transform` may be dropped there to allow gzip/Brotli. Only the
+ * publication's own website host qualifies: never a pages.dev address or a previous website host.
+ */
+export function transportCompressionHeaderHosts(value: unknown, websiteHost: string | undefined, previousHosts: string[] = []): string[] {
+  if (value === undefined || value === null) return [];
+  const hosts = (value as { hosts?: unknown })?.hosts;
+  if (!Array.isArray(hosts) || !hosts.length) throw new Error('Invalid transport compression host');
+  for (const host of hosts) {
+    if (typeof host !== 'string' || host.length > 253 || !PLAIN_HOSTNAME.test(host) || host === 'pages.dev' || host.endsWith('.pages.dev') ||
+      host !== websiteHost || previousHosts.includes(host)) throw new Error('Invalid transport compression host');
+  }
+  return [...new Set(hosts as string[])].sort();
+}
+
+export interface PublicationHeadersInput {
+  /** Headers every response carries, merged into the one global rule. */
+  global: Record<string, string>;
+  website_host?: string;
+  previous_website_hosts?: string[];
+  transport_compression?: { hosts?: unknown } | null;
+}
+
+/**
+ * The `_headers` file of a publication. Without `transport_compression` the output is byte-identical to earlier
+ * Core releases. With it, rules for each listed host follow every other rule: Pages applies matching rules in file
+ * order, and each `! Cache-Control` detaches the policy of earlier rules, so the host `/*` rule replaces the
+ * global policy and the host asset rules, after it, replace that again for hashed assets.
+ */
+export function publicationPagesHeaders(input: PublicationHeadersInput): string {
+  let headers = withGlobalHeaders(buildPagesHeaders(), input.global);
+  headers += '\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
+  headers += '\nhttps://:version.:project.pages.dev/*\n  X-Robots-Tag: noindex, nofollow\n';
+  for (const host of input.previous_website_hosts ?? []) {
+    if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || host === input.website_host) throw new Error('Invalid previous website host');
+    headers += `\nhttps://${host}/*\n  X-Robots-Tag: noindex, nofollow\n`;
+  }
+  for (const host of transportCompressionHeaderHosts(input.transport_compression, input.website_host, input.previous_website_hosts)) {
+    headers += `\nhttps://${host}/*\n  ! Cache-Control\n  Cache-Control: ${MUTABLE_CACHE}\n`;
+    for (const assets of ['_astro', '_assets']) headers += `\nhttps://${host}/${assets}/*\n  ! Cache-Control\n  Cache-Control: ${IMMUTABLE_CACHE}\n`;
+  }
+  return headers;
+}

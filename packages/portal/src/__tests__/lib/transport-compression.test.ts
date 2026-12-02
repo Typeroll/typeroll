@@ -1,0 +1,261 @@
+// Typeroll's Configuration Rule for compressed HTML. Cloudflare is a synthetic,
+// stateful double of the zone's http_config_settings entrypoint.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+import { getStore } from '../../lib/datastore';
+import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
+import { ProviderError } from '../../lib/publishing/providers.mjs';
+import {
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, prepareTransportCompression, transportCompressionHosts,
+  transportRuleExpression, transportRuleRef,
+} from '../../lib/publishing/transport-compression';
+import { CLOUDFLARE_ONBOARDING_OPTIONAL_SCOPES, CLOUDFLARE_TRANSPORT_SCOPES, enabledCloudflareOptionalScopes } from '../../lib/publishing/cloudflare-config';
+import { cloudflarePermissionReport } from '../../lib/publishing/cloudflare-capabilities';
+
+const dns = vi.hoisted(() => ({ provider: vi.fn(), groupId: 'default' }));
+vi.mock('../../lib/publishing/hosting-dns', () => ({ hostingDns: async () => ({ provider: dns.provider, accountId: 'a'.repeat(32), groupId: dns.groupId }) }));
+
+const ZONE = 'zone1';
+const ENTRYPOINT = `/zones/${ZONE}/rulesets/phases/http_config_settings/entrypoint`;
+const REF = transportRuleRef('site');
+const OWN = { ref: REF, description: TRANSPORT_RULE_DESCRIPTION, expression: '(http.host in {"www.example.com"})', action: 'set_config', action_parameters: { response_body_buffering: 'none' }, enabled: true };
+const FOREIGN = [
+  { id: 'f1', ref: 'customer_rocket', expression: 'true', action: 'set_config', action_parameters: { rocket_loader: true }, enabled: true },
+  { id: 'f2', ref: 'customer_ssl', expression: '(http.host eq "shop.example.com")', action: 'set_config', action_parameters: { ssl: 'strict' }, enabled: true },
+];
+
+/** A zone whose entrypoint holds `rules` (or none). `readBack` may alter what a read after a write returns. */
+function zone(rules: any[] | null, options: { deny?: boolean; failWrites?: number; readBack?: (rules: any[]) => any[] } = {}) {
+  let ruleset = rules ? { id: 'rs1', phase: 'http_config_settings', rules: structuredClone(rules) } : null;
+  let written = false, next = 1;
+  const writes: Array<{ method: string; route: string; body: any }> = [];
+  const client = vi.fn(async (route: string, request: { method?: string; body?: any; missing?: boolean } = {}) => {
+    if (options.deny) throw new ProviderError('Cloudflare', 403, [10000]);
+    if (!request.method) {
+      if (route !== ENTRYPOINT) throw new Error(`unexpected ${route}`);
+      if (!ruleset) { if (request.missing) return null; throw new ProviderError('Cloudflare', 404, [10003]); }
+      const copy = structuredClone(ruleset);
+      return written && options.readBack ? { ...copy, rules: options.readBack(copy.rules) } : copy;
+    }
+    if (options.failWrites) throw new ProviderError('Cloudflare', options.failWrites, []);
+    writes.push({ method: request.method, route, body: structuredClone(request.body) }); written = true;
+    if (request.method === 'POST' && route === `/zones/${ZONE}/rulesets`) {
+      ruleset = { id: 'rs-new', phase: request.body.phase, rules: request.body.rules.map((rule: any) => ({ ...rule, id: `r${next++}` })) };
+    } else if (request.method === 'POST' && route === `/zones/${ZONE}/rulesets/rs1/rules`) {
+      ruleset!.rules.push({ ...request.body, id: `r${next++}` });
+    } else if (request.method === 'PATCH') {
+      const id = route.split('/').pop();
+      ruleset!.rules = ruleset!.rules.map(rule => rule.id === id ? { ...request.body, id } : rule);
+    } else throw new Error(`unexpected write ${route}`);
+    return ruleset;
+  });
+  return { client, writes, current: () => ruleset };
+}
+const input = { zoneId: ZONE, siteId: 'site', hosts: ['www.example.com'] };
+
+describe('ensureTransportCompressionRule', () => {
+  it('creates the phase entrypoint with only Typeroll’s rule and returns the read-back proof', async () => {
+    const cf = zone(null);
+    const result = await ensureTransportCompressionRule(cf.client, input);
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets`, body: { name: 'Typeroll configuration', kind: 'zone', phase: 'http_config_settings', rules: [OWN] } }]);
+    expect(result).toEqual({ reason: null, proof: { zone_id: ZONE, ruleset_id: 'rs-new', rule_id: 'r1', ref: REF, expression: OWN.expression, hosts: ['www.example.com'], verified_at: expect.any(String) } });
+    expect(REF).toMatch(/^typeroll_compression_[a-f0-9]{16}$/);
+  });
+
+  it('appends to an existing entrypoint and leaves foreign rules exactly as they were', async () => {
+    const cf = zone(FOREIGN);
+    const result = await ensureTransportCompressionRule(cf.client, input);
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }]);
+    expect(cf.current()!.rules.slice(0, 2)).toEqual(FOREIGN);
+    expect(result.proof).toMatchObject({ ruleset_id: 'rs1', rule_id: 'r1' });
+  });
+
+  it('updates only its own rule when its hosts or settings differ, and writes nothing when it matches', async () => {
+    const cf = zone([FOREIGN[0], { ...OWN, id: 'own', expression: '(http.host in {"old.example.com"})', action_parameters: { response_body_buffering: 'standard' } }, FOREIGN[1]]);
+    const result = await ensureTransportCompressionRule(cf.client, { ...input, hosts: ['www.example.com', 'b.example.com', 'www.example.com'] });
+    expect(cf.writes).toEqual([{ method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/own`,
+      body: { ...OWN, expression: '(http.host in {"b.example.com" "www.example.com"})' } }]);
+    expect(cf.current()!.rules.map(rule => rule.id)).toEqual(['f1', 'own', 'f2']);
+    expect(result.proof).toMatchObject({ rule_id: 'own', hosts: ['b.example.com', 'www.example.com'] });
+    const same = zone([...FOREIGN, { ...OWN, id: 'own' }]);
+    expect((await ensureTransportCompressionRule(same.client, input)).proof).toMatchObject({ rule_id: 'own' });
+    expect(same.writes).toEqual([]);
+  });
+
+  it('refuses two rules with its ref, without writing', async () => {
+    const cf = zone([{ ...OWN, id: 'a' }, { ...OWN, id: 'b' }]);
+    expect(await ensureTransportCompressionRule(cf.client, input)).toEqual({ proof: null, reason: 'duplicate_rule' });
+    expect(cf.writes).toEqual([]);
+  });
+
+  it('refuses when another enabled rule sets response body buffering, without writing', async () => {
+    const cf = zone([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]);
+    expect(await ensureTransportCompressionRule(cf.client, input)).toEqual({ proof: null, reason: 'conflicting_rule' });
+    expect(cf.writes).toEqual([]);
+    // A disabled one does not apply.
+    const disabled = zone([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: false }]);
+    expect((await ensureTransportCompressionRule(disabled.client, input)).proof).not.toBeNull();
+  });
+
+  it('reports permission_required on 401/403 and unavailable on other provider errors', async () => {
+    expect(await ensureTransportCompressionRule(zone(null, { deny: true }).client, input)).toEqual({ proof: null, reason: 'permission_required' });
+    expect(await ensureTransportCompressionRule(zone(null, { failWrites: 403 }).client, input)).toEqual({ proof: null, reason: 'permission_required' });
+    expect(await ensureTransportCompressionRule(zone(null, { failWrites: 500 }).client, input)).toEqual({ proof: null, reason: 'provider_error' });
+  });
+
+  it('refuses a read-back that does not match exactly', async () => {
+    for (const change of [
+      (rules: any[]) => rules.map(rule => rule.ref === REF ? { ...rule, action_parameters: { response_body_buffering: 'none', rocket_loader: false } } : rule),
+      (rules: any[]) => rules.map(rule => rule.ref === REF ? { ...rule, expression: '(http.host in {"other.example.com"})' } : rule),
+      (rules: any[]) => rules.map(rule => rule.ref === REF ? { ...rule, enabled: false } : rule),
+      (rules: any[]) => rules.filter(rule => rule.ref !== REF),
+    ]) {
+      expect(await ensureTransportCompressionRule(zone(FOREIGN, { readBack: change }).client, input)).toEqual({ proof: null, reason: 'read_back_mismatch' });
+    }
+    const doubled = zone(FOREIGN, { readBack: rules => [...rules, { ...rules.at(-1), id: 'copy' }] });
+    expect(await ensureTransportCompressionRule(doubled.client, input)).toEqual({ proof: null, reason: 'duplicate_rule' });
+  });
+
+  it('accepts only plain lowercase hostnames and never pages.dev', async () => {
+    expect(transportCompressionHosts(['b.example.com', 'a.example.com', 'b.example.com'])).toEqual(['a.example.com', 'b.example.com']);
+    for (const host of ['WWW.example.com', 'https://a.example.com', 'a.example.com/x', '*.example.com', 'site.pages.dev', 'localhost', 'a.example.com:443', '']) {
+      expect(transportCompressionHosts([host])).toBeNull();
+    }
+    expect(transportCompressionHosts([])).toBeNull();
+    expect(transportRuleExpression(['a.example.com', 'b.example.com'])).toBe('(http.host in {"a.example.com" "b.example.com"})');
+    const cf = zone(null);
+    expect(await ensureTransportCompressionRule(cf.client, { ...input, hosts: ['x.pages.dev'] })).toEqual({ proof: null, reason: 'invalid_hosts' });
+    expect(cf.client).not.toHaveBeenCalled();
+  });
+});
+
+describe('journaledTransportProvider', () => {
+  beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
+
+  it('journals its own rule writes after the lease check and refuses any other write', async () => {
+    const cf = zone(FOREIGN);
+    const lease = vi.fn(async () => {});
+    const writer = journaledTransportProvider(cf.client, { jobPath: 'organizations/org/sites/site/deploys/job', zoneId: ZONE, siteId: 'site', publicationHost: 'www.example.com', beforeWrite: lease });
+    await ensureTransportCompressionRule(writer, input);
+    expect(lease).toHaveBeenCalledTimes(1);
+    const journal = await getStore().listDocs<any>('organizations/org/sites/site/deploys/job/transport_compression_writes');
+    expect(journal).toEqual([expect.objectContaining({ state: 'submitted', method: 'POST', zone_id: ZONE, hostname: 'www.example.com', rule: OWN })]);
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/f1`, { method: 'PATCH', body: FOREIGN[0] })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/${ZONE}/rulesets/rs1/rules/f1`, { method: 'DELETE' })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    await expect(writer(`/zones/other/rulesets`, { method: 'POST', body: { rules: [OWN] } })).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+  });
+});
+
+describe('prepareTransportCompression', () => {
+  const ORG = 'org';
+  const BASE = 'account-settings.read page.read page.write workers-r2.read workers-r2.write offline_access zone.read dns.read dns.write';
+  const ctx = { orgId: ORG, siteId: 'site', groupId: 'default', versionId: 'main', host: 'www.example.com', fallbackHost: 'site.sites.example.net',
+    activeHost: 'www.example.com', preparingDomain: false, dnsMode: 'automatic' as const, dryRun: false, jobPath: 'organizations/org/sites/site/deploys/job' };
+  beforeEach(async () => {
+    makeTmpFixtures(); await resetDatastore(); dns.provider.mockReset(); dns.groupId = 'default';
+    vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://localhost');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+  async function connect(scope: string) {
+    await getStore().setDoc(connectionPath(ORG, 'cloudflare'), {
+      status: 'connected', revision: 'rev', auth_method: 'oauth', cloudflare: { account_id: 'a'.repeat(32), account_name: 'Synthetic', bucket: '', endpoint: '' },
+      encrypted_credentials: sealCredentials(ORG, 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000, scope } }),
+    });
+  }
+  function zoneProvider(rules: any[] | null) {
+    const cf = zone(rules);
+    dns.provider.mockImplementation(async (route: string, options?: any) => route.startsWith('/zones?')
+      ? [{ id: ZONE, name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }].filter(() => route.includes('name=example.com&'))
+      : cf.client(route, options));
+    return cf;
+  }
+
+  it('ensures the rule and freezes the hosts when the connection grants Config Settings', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    const cf = zoneProvider(null);
+    const result = await prepareTransportCompression(ctx);
+    expect(result.frozen).toEqual({ hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
+    expect(result.frozen).not.toHaveProperty('verified_at');
+    expect(result.report).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF });
+    expect(cf.writes).toHaveLength(1);
+  });
+
+  it('asks for the permission without calling Cloudflare when no connection grants it', async () => {
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', 'config-settings.read config-settings.write');
+    await connect(BASE);
+    const result = await prepareTransportCompression(ctx);
+    expect(result.frozen).toBeNull();
+    expect(result.report).toMatchObject({ state: 'permission_required', code: 'permission_required' });
+    expect(result.report.next_step).toContain('Approve update');
+    expect(result.report.action).toBe('approve_update');
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', '');
+    expect((await prepareTransportCompression(ctx)).report).toMatchObject({ state: 'permission_required', action: null });
+    expect(dns.provider).not.toHaveBeenCalled();
+  });
+
+  it('keeps no-transform for an API token that Cloudflare refuses', async () => {
+    await getStore().setDoc(connectionPath(ORG, 'cloudflare'), { status: 'connected', revision: 'r', auth_method: 'api_token',
+      cloudflare: { account_id: 'a'.repeat(32), account_name: 'Synthetic', bucket: '', endpoint: '' }, encrypted_credentials: sealCredentials(ORG, 'cloudflare', { api_token: 't' }) });
+    const cf = zone(null, { deny: true });
+    dns.provider.mockImplementation(async (route: string, options?: any) => route.startsWith('/zones?')
+      ? [{ id: ZONE, name: 'example.com', status: 'active', account: { id: 'a'.repeat(32) } }].filter(() => route.includes('name=example.com&')) : cf.client(route, options));
+    const result = await prepareTransportCompression(ctx);
+    expect(result).toMatchObject({ frozen: null, report: { state: 'permission_required', zone_id: ZONE } });
+  });
+
+  it('reports a refused rule as unavailable and never throws', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    zoneProvider([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]);
+    expect(await prepareTransportCompression(ctx)).toMatchObject({ frozen: null, report: { state: 'unavailable', code: 'conflicting_rule' } });
+    dns.provider.mockRejectedValue(new Error('network down'));
+    expect(await prepareTransportCompression(ctx)).toMatchObject({ frozen: null, report: { state: 'unavailable', code: 'provider_error' } });
+  });
+
+  it.each([
+    [{ versionId: 'draft' }, 'version_address'],
+    [{ host: 'site.sites.example.net' }, 'fallback_host'],
+    [{ host: 'site.pages.dev', activeHost: 'site.pages.dev' }, 'fallback_host'],
+    [{ preparingDomain: true }, 'domain_not_active'],
+    [{ activeHost: 'old.example.com' }, 'domain_not_active'],
+    [{ dnsMode: 'external' as const }, 'external_dns'],
+    [{ dryRun: true }, 'dry_run'],
+  ])('does not apply to %j', async (change, code) => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    const result = await prepareTransportCompression({ ...ctx, ...change });
+    expect(result).toMatchObject({ frozen: null, report: { state: 'not_applicable', code } });
+    expect(dns.provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('transport compression scopes and capability', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('is an optional onboarding scope pair that a deployment can request', () => {
+    expect(CLOUDFLARE_TRANSPORT_SCOPES).toEqual(['config-settings.read', 'config-settings.write']);
+    expect(CLOUDFLARE_ONBOARDING_OPTIONAL_SCOPES).toEqual(expect.arrayContaining(CLOUDFLARE_TRANSPORT_SCOPES));
+    expect(enabledCloudflareOptionalScopes()).not.toContain('config-settings.write');
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', 'config-settings.read,config-settings.write');
+    expect(enabledCloudflareOptionalScopes()).toEqual(CLOUDFLARE_TRANSPORT_SCOPES);
+  });
+
+  it('is reported as approval_required, then available, in the permission report', async () => {
+    makeTmpFixtures(); await resetDatastore();
+    vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://localhost');
+    vi.stubEnv('TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES', 'config-settings.read config-settings.write');
+    const seal = (scope: string) => getStore().setDoc(connectionPath('org', 'cloudflare'), {
+      status: 'connected', revision: 'rev', auth_method: 'oauth', cloudflare: { account_id: 'a'.repeat(32), account_name: 'Synthetic', bucket: '', endpoint: '' },
+      encrypted_credentials: sealCredentials('org', 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000, scope } }),
+    });
+    await seal('account-settings.read page.read page.write offline_access');
+    let report = await cloudflarePermissionReport('org', 'default');
+    expect(report.capabilities.find(item => item.capability === 'transport_compression')).toMatchObject({ status: 'approval_required', missing_scopes: CLOUDFLARE_TRANSPORT_SCOPES });
+    expect(report.permission_update).toMatchObject({ required: true, missing_scopes: CLOUDFLARE_TRANSPORT_SCOPES });
+    expect(report.permission_update.next_step).toContain('Config Settings (read and edit)');
+    await seal('account-settings.read page.read page.write offline_access config-settings.read config-settings.write');
+    report = await cloudflarePermissionReport('org', 'default');
+    expect(report.capabilities.find(item => item.capability === 'transport_compression')).toMatchObject({ status: 'available', missing_scopes: [] });
+    expect(report.permission_update.required).toBe(false);
+  });
+});

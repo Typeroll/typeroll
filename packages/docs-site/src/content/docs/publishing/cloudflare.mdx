@@ -213,6 +213,55 @@ publication. The same rules apply with either build provider and to Cloud or
 self-hosted Typeroll CMS using this Pages publishing path. Older Core releases
 can fail publication on this cache-retention state instead of warning.
 
+## Compressed HTML on the website host
+
+Published files carry `Cache-Control: ... no-transform`. It stops Cloudflare
+features in your zone from changing the HTML Typeroll verified, but it also
+stops Cloudflare from compressing it, so a page is sent uncompressed (often
+four to five times larger).
+
+When the hosting connection has the optional **Config Settings (read, edit)**
+permission (OAuth scopes `config-settings.read` and `config-settings.write`; for
+an API token, **Zone → Config Rules → Edit**), each publication of the live
+version does this for the Site's active custom website host:
+
+1. Typeroll keeps one **Configuration Rule** for the Site in the host's zone
+   (Cloudflare → your domain → Rules → Configuration Rules), named
+   _Typeroll: stream static HTML of this site without body rewriting_. It
+   matches exactly the website host and sets **Response body buffering** to
+   **None**. Typeroll adds or updates only this rule; it never changes,
+   reorders or deletes your other rules.
+2. Typeroll reads the rule back. Only when it is exactly as written does the
+   publication drop `no-transform` for that host. Pages then serves its HTML
+   with gzip or Brotli. Hashed assets under `/_astro/` and `/_assets/` keep their
+   one-year immutable caching on that host.
+
+What changes on that host: Cloudflare neither changes nor reads HTML response
+bodies there. Features that rewrite or inspect response bodies do not apply,
+including automatically injected Cloudflare Web Analytics, JavaScript
+detections, Email Address Obfuscation, Automatic HTTPS Rewrites, Rocket Loader
+and Replace insecure JavaScript libraries. Request filtering is not affected:
+WAF rules, rate limiting, Bot Fight Mode and redirects still act on requests.
+Typeroll's own [Analytics](../../apps/analytics/) beacon is part of the HTML,
+so it keeps working.
+
+Everything else keeps `no-transform` and exact bytes: `pages.dev` addresses,
+Version addresses, previous website addresses, redirect hosts, a domain while it
+is being prepared or switched (it gets compression with the first publication
+after it is live), and external DNS. It also stays when the permission is
+missing, when another Configuration Rule in the zone sets response body
+buffering, when Typeroll's rule exists twice or reads back differently, or when
+Cloudflare does not answer. None of these fail or delay a publication.
+Verification still compares the decoded bytes of every checked file.
+
+The deployment history, the API and MCP (`get_deploy_status`) report the result
+in `job.transport_compression`: `enabled`, `permission_required` (with the
+**Approve update** step), `unavailable` or `not_applicable`, with a reason
+`code`. Typeroll checks the rule with each publication of the live version and
+recreates it while the connection has the permission. If you delete or change
+it while a compressed publication is live, Cloudflare's body features can change
+that host's HTML again until the next publication.
+
 ## Warm publication work from Core 0.3.73
 
 After the hosting operator deploys Core 0.3.73, newly frozen publications avoid

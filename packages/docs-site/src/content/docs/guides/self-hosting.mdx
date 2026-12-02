@@ -328,6 +328,8 @@ list them.
 | `account-analytics.read` | Account Analytics Read | Read Web Analytics reports for Insights                   |
 | `dynamic-redirect.read`  | Dynamic URL Redirects  | Read Single Redirect rules for redirect hosts such as www |
 | `dynamic-redirect.write` | Dynamic URL Redirects  | Create Single Redirect rules for redirect hosts           |
+| `config-settings.read`   | Config Settings Read   | Read Typeroll's Configuration Rule for compressed HTML    |
+| `config-settings.write`  | Config Settings Write  | Keep that rule for each Site's website host               |
 
 To include them in **Connect Cloudflare**:
 
@@ -336,7 +338,7 @@ To include them in **Connect Cloudflare**:
 
    ```json
    "vars": {
-     "TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES": "account-settings.write account-analytics.read dynamic-redirect.read dynamic-redirect.write"
+     "TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES": "account-settings.write account-analytics.read dynamic-redirect.read dynamic-redirect.write config-settings.read config-settings.write"
    }
    ```
 
@@ -344,7 +346,8 @@ Other values are ignored. You may list only some, for example only the two
 `dynamic-redirect` scopes. Unset, Analytics access is approved per Site with
 **Approve Analytics access**, which requests the two Analytics scopes and still
 requires them on the client, and redirect rules are created by hand
-(`redirect_rule_required`). Existing connections get the listed scopes when an
+(`redirect_rule_required`), and without the two `config-settings` scopes HTML
+keeps `no-transform` and is sent uncompressed. Existing connections get the listed scopes when an
 owner or admin selects **Approve update** on their Cloudflare card. Approving a
 scope enables Analytics for no Site.
 

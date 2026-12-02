@@ -30,6 +30,30 @@ Analytics site for the site's address and fills both fields. `site_tag` is
 always derived from the token, so you never need to enter it. Redeploy the
 site after the token changes so published pages carry the beacon.
 
+### The beacon in the HTML, not zone injection
+
+Typeroll creates the Web Analytics site without automatic setup and publishes
+its own beacon in every page. Cloudflare's zone-level automatic injection is
+not used: on a custom website host where Typeroll
+[sends compressed HTML](../../publishing/cloudflare/#compressed-html-on-the-website-host),
+Cloudflare does not rewrite the published HTML, so it could not inject a beacon
+anyway. Do not turn on automatic setup for the zone as a substitute.
+
+The beacon only counts while Cloudflare has the Web Analytics site enabled.
+Typeroll therefore checks the site when it creates it or resolves a pasted
+token, and again in the [launch readiness report](../../guides/launch-checklist/#analytics-setup):
+
+- Cloudflare has the site turned off: `analytics_site_disabled`. Cloudflare
+  ignores the beacon and nothing is measured. Enable the site in the Cloudflare
+  dashboard (**Analytics & Logs → Web Analytics**), then enable Analytics again.
+- The site is labelled with another host than the one the site publishes to:
+  `analytics_site_host_mismatch`, for example after the site moved to a new
+  domain. Clear `beacon_token` and `site_tag` and enable Analytics again to
+  create a site for the current host, then redeploy.
+
+Apps and agents that rely on Analytics check that the module is enabled and
+that its `setup.status` is `ready`, not only that a token is saved.
+
 First-party conversion events also require a public portal or forms-service
 URL and the platform signing secret; without both, builds omit the event
 endpoint while traffic measurement continues to work.
@@ -125,8 +149,9 @@ the Organization that created or first linked it.
 `update_app` answers `200` with `setup.status: "ready"` when the beacon is set
 up. When no beacon could be set up, Analytics is still saved as enabled and the
 call answers `409` with a `code`, a message and `details.next_step`
-(`details.saved` is `true`). Fix the cause and enable Analytics again; the call
-is safe to repeat. A pasted token that cannot be used is refused with `409` and
+(`details.saved` is `true`). A Web Analytics site that Cloudflare has turned off
+also answers `409` (`analytics_site_disabled`), with its token saved. Fix the
+cause and enable Analytics again; the call is safe to repeat. A pasted token that cannot be used is refused with `409` and
 `details.saved: false`. `read_app` and the module card show the same `setup`.
 
 | `code`                                       | Meaning and next step                                                                                                                                                                               |
@@ -142,6 +167,16 @@ is safe to repeat. A pasted token that cannot be used is refused with `409` and
 | `analytics_site_owned_by_other_organization` | Another Organization sharing the account owns that Web Analytics site. Clear the fields to create one for this site.                                                                                |
 | `analytics_account_mismatch`                 | The saved site is in another account than the one hosting the site, for example after the site moved to another Hosting Group.                                                                      |
 | `analytics_not_provisioned`                  | Enabled earlier without a token. Enable Analytics again to create the Web Analytics site.                                                                                                           |
+| `analytics_site_disabled`                    | Cloudflare has the Web Analytics site turned off, so it ignores the beacon. Enable it in Cloudflare (**Analytics & Logs → Web Analytics**) and enable Analytics again.                              |
+| `analytics_site_host_mismatch`               | The Web Analytics site is labelled with another host than the site's address. Clear the fields and enable Analytics again to create one for the current host, then redeploy.                        |
+
+When Analytics is disabled but its configuration still has `event_rules`,
+`read_app`, `update_app`, the module card and **Publishing → Analytics** show a
+non-blocking `setup` with `status: "warning"` and code
+`analytics_events_not_recorded`: events that installed apps send for those
+rules, such as link click events, are not recorded. Enable Analytics and publish
+the site, or remove the rules. See
+[Events and conversions](../events/#when-analytics-is-disabled).
 
 To replace the saved Web Analytics site with a new one in the hosting account,
 send `{"enabled": true, "config": {"beacon_token": "", "site_tag": ""}}`, then

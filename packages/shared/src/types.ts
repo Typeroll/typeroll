@@ -1902,8 +1902,13 @@ export interface AppProviderAccount {
 }
 
 export interface AppSetupStatus {
-  status: 'ready' | 'action_required';
-  /** Stable machine-readable cause when action is required. */
+  /**
+   * `ready`: the provider resource works. `action_required`: the app cannot work until the next step is done.
+   * `warning`: nothing is blocked, but something the site relies on does not happen (for example Analytics is
+   * disabled while installed apps send events matching its event rules).
+   */
+  status: 'ready' | 'action_required' | 'warning';
+  /** Stable machine-readable cause when action is required or a warning applies. */
   code?: string;
   message?: string;
   next_step?: string;
@@ -2107,6 +2112,13 @@ export interface DeployJob {
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;
   /** Non-blocking editorial, preflight or hosting-cache findings. */
   warnings?: string[];
+  /**
+   * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
+   * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
+   * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
+   */
+  transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable'; code: string; message: string;
+    hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string };
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;
   /** What app derivation consulted and produced for this publication (dry runs too), without the data. */
