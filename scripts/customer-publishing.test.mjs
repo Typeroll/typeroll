@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   digest, createProviderClient, assertInstallation, publishTree, pagesProjectBody,
   assertPagesProject, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, setPagesNodeVersion, assertSuccessfulStaticDeployment,
@@ -77,11 +78,13 @@ async function localGitApi(t) {
   const api = async (route, options = {}) => {
     requests.push({ route, ...options });
     const endpoint = route.replace(/^\/repos\/synthetic-agency\/generated-site/, '');
-    if (endpoint.startsWith('/git/ref/heads/')) {
-      try { return { object: { sha: git(['rev-parse', '--verify', `refs/heads/${endpoint.slice(15)}`]) } }; }
+    if (endpoint.startsWith('/branches/')) {
+      const name = endpoint.slice('/branches/'.length);
+      let sha;
+      try { sha = git(['rev-parse', '--verify', `refs/heads/${name}`]); }
       catch { if (options.missing) return null; throw new Error('Missing ref'); }
+      return { name, commit: { sha, commit: { tree: { sha: git(['rev-parse', `${sha}^{tree}`]) } } } };
     }
-    if (endpoint.startsWith('/git/commits/')) return { tree: { sha: git(['rev-parse', `${endpoint.slice(13)}^{tree}`]) } };
     if (endpoint.startsWith('/git/trees/')) {
       const sha = endpoint.slice(11).split('?')[0];
       return { truncated: false, tree: git(['ls-tree', '-r', sha]).split('\n').filter(Boolean).map(line => {
@@ -130,6 +133,8 @@ test('real Git trees remove stray files, preserve history, skip no-ops and isola
   assert.equal(git(['rev-parse', 'main']), second.commit);
   assert.equal(git(['rev-parse', `${preview.commit}^`]), second.commit);
   assert.equal(git(['show', 'version-next:page.json']), '{"title":"Preview"}');
+  assert.equal(requests.filter(request => request.route.includes('/branches/')).length, 5);
+  assert.ok(requests.every(request => !request.route.includes('/git/ref/') && !request.route.includes('/git/commits/')));
   await assert.rejects(publishTree(api, { ...args, branch: '../main', files: { 'file': 'value' } }), /branch/);
   await assert.rejects(publishTree(api, { ...args, files: { '../outside': 'value' } }), /file/);
 });
@@ -227,7 +232,11 @@ test('three-site onboarding resumes pending builds and verifies a version withou
   const repositories = new Map();
   const projects = new Map();
   const trees = new Map();
-  const commits = new Map([['initial', { tree: { sha: 'empty' } }]]);
+  // Deterministic SHA-1 identities for the in-memory API; the fixture above
+  // independently constructs and verifies the real Git objects.
+  const objectId = value => createHash('sha1').update(value).digest('hex');
+  const initial = objectId('initial'), empty = objectId('empty');
+  const commits = new Map([[initial, { tree: { sha: empty } }]]);
   const refs = new Map();
   const deployments = new Map();
   let counter = 0;
@@ -236,24 +245,26 @@ test('three-site onboarding resumes pending builds and verifies a version withou
     if (route === `/orgs/${config.github_owner}/repos`) {
       const repository = { ...body, default_branch: 'main', id: ++counter, owner: { id: 42, login: config.github_owner } };
       repositories.set(body.name, repository);
-      refs.set(`${body.name}/main`, 'initial');
+      refs.set(`${body.name}/main`, initial);
       return repository;
     }
     const [, name, endpoint = ''] = route.match(/^\/repos\/synthetic-agency\/([^/]+)(.*)$/) ?? [];
     if (!endpoint) return repositories.get(name) ?? null;
-    if (endpoint.startsWith('/git/ref/heads/')) {
-      const sha = refs.get(`${name}/${endpoint.slice(15)}`);
-      return sha ? { object: { sha } } : null;
+    if (endpoint.startsWith('/branches/')) {
+      const branch = endpoint.slice('/branches/'.length), sha = refs.get(`${name}/${branch}`);
+      if (!sha) return null;
+      const head = commits.get(sha);
+      assert.ok(head, 'Branch must identify an existing commit');
+      return { name: branch, commit: { sha, commit: { tree: { sha: head.tree.sha } } } };
     }
-    if (endpoint.startsWith('/git/commits/')) return commits.get(endpoint.slice(13));
     if (endpoint.startsWith('/git/trees/')) return { truncated: false, tree: [] };
     if (endpoint === '/git/trees') {
-      const sha = digest(JSON.stringify(body.tree));
+      const sha = objectId(JSON.stringify(body.tree));
       trees.set(sha, Object.fromEntries(body.tree.map((entry) => [entry.path, entry.content])));
       return { sha };
     }
     if (endpoint === '/git/commits') {
-      const sha = `commit-${++counter}`;
+      const sha = objectId(JSON.stringify({ ...body, sequence: ++counter }));
       commits.set(sha, { tree: { sha: body.tree } });
       return { sha };
     }
