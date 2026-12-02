@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { preparedEntryKey, preparedMediaWindows, prepareMediaBatch } from './fixtures/static-publication/media.mjs';
 import { createShareFallbackPlan } from './fixtures/static-publication/share-fallback.mjs';
 import { shareCopyTarget } from './fixtures/static-publication/media-recipe.mjs';
-import { cachedMediaWindows, materializeMediaBatches } from '../packages/portal/src/lib/builds/executor.mjs';
+import { cachedMediaWindows, materializeMediaBatches, materializationAccessIndices } from '../packages/portal/src/lib/builds/executor.mjs';
 const sha=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
 const copy=value=>structuredClone(value);
 function fixture(count=326){
@@ -123,4 +123,82 @@ test('new pure helpers travel in frozen source and participate in renderer ident
     const identity=rendererSourceDigest(sources);
     for(const file of Object.keys(sources))assert.notEqual(rendererSourceDigest({...sources,[file]:'changed'}),identity);
   }finally{await fs.rm(parent,{recursive:true,force:true});}
+});
+
+const frozenReuseCapability = 'export function preparedMediaWindows(';
+const accessIndices = (f, cursor = 0, maximum = Math.min(100, f.publication.media_manifest.entries.length), job = {}) =>
+  materializationAccessIndices({media_total:f.publication.media_manifest.entries.length,media_access_subset:true,...job}, f.publication, f.preparedEntries, f.reusableFiles, cursor, maximum, frozenReuseCapability);
+test('one uncached icon among100 entries narrows signing targets from100 to1 without changing its window',()=>{
+  const f=fixture(100);f.publication.settings.favicon=f.publication.media[53].cdn_url;
+  assert.deepEqual(accessIndices(f),[53]);
+  assert.equal(accessIndices(f).length,1);assert.equal(f.publication.media_manifest.entries.length,100);
+});
+test('sparse access is explicitly negotiated and old runtime, old source, cold and empty windows retain full grants',()=>{
+  const f=fixture(100);f.publication.settings.favicon=f.publication.media[53].cdn_url;
+  for(const flag of [undefined,false,1,'true'])assert.equal(accessIndices(f,0,100,{media_access_subset:flag}),undefined);
+  assert.equal(materializationAccessIndices({media_total:100,media_access_subset:true},f.publication,f.preparedEntries,{},0,100,'export async function prepareMediaBatch(){}'),undefined);
+  assert.equal(materializationAccessIndices({media_total:100,media_access_subset:true},f.publication,{}, {},0,100,frozenReuseCapability),undefined);
+  assert.equal(accessIndices(fixture(100)),undefined,'whole-window skip must be separately validated');
+  const cold=fixture(100);cold.preparedEntries={};assert.equal(accessIndices(cold),undefined);
+});
+test('sparse access respects partial windows and retained manifest absolute indices',()=>{
+  const f=fixture(201);f.publication.settings.favicon=f.publication.media[53].cdn_url;
+  assert.deepEqual(accessIndices(f,37,63),[53]);
+  const manifest=f.publication.media_manifest;
+  f.publication.retained_media_manifests=[{...manifest,entries:manifest.entries.slice(0,30)}];
+  f.publication.media_manifest={...manifest,entries:manifest.entries.slice(30)};
+  f.publication.media=f.publication.media.slice(30);
+  assert.deepEqual(materializationAccessIndices({media_total:201,media_access_subset:true},f.publication,f.preparedEntries,{},10,100,frozenReuseCapability),[53]);
+});
+test('sparse access never omits changed source, aliases, host, bucket, role or corrupt metadata entries',()=>{
+  for(const mutate of [f=>f.publication.media_manifest.entries[3].sha256='f'.repeat(64),f=>f.publication.media_manifest.entries[3].aliases.push({url:'https://old.test/a',key:'old/a'}),f=>f.publication.settings.favicon=f.publication.media[3].cdn_url,f=>{Object.values(f.preparedEntries)[3].media[0].public_path='/wrong.jpg';},f=>{Object.values(f.preparedEntries)[3].files=[{path:'/3.jpg',sha256:'bad',size:1}];},f=>{delete f.preparedEntries[Object.keys(f.preparedEntries)[3]];}]){
+    const f=fixture(100);mutate(f);assert.deepEqual(accessIndices(f),[3]);
+  }
+  for(const mutate of [f=>f.publication.media_manifest.media_host='other.test',f=>f.publication.media_manifest.public_bucket='other']){
+    const f=fixture(100);mutate(f);assert.equal(accessIndices(f),undefined,'every changed target entry needs its ordinary grant');
+  }
+  const f=fixture(100);Object.values(f.preparedEntries)[3].media=[null];assert.equal(accessIndices(f),undefined,'malformed proof falls back to the full window');
+  for(const [cursor,maximum]of [[-1,100],[0,101],[37,100],[0,0],[0,1.5]])assert.equal(accessIndices(f,cursor,maximum),undefined);
+});
+test('sparse access requires exact Pages availability and valid source-bound remote-share capacity',()=>{
+  const f=fixture(100),entry=f.publication.media_manifest.entries[3],key=preparedEntryKey(f.publication,f.publication.media_manifest,entry);
+  const file={path:'/3.jpg',sha256:'c'.repeat(64),size:5};f.preparedEntries[key].files=[file];
+  f.reusableFiles['3.jpg']={sha256:file.sha256,size:5};
+  f.publication.settings.favicon=f.publication.media[53].cdn_url;
+  assert.deepEqual(accessIndices(f),[53]);
+  for(const proof of [undefined,{sha256:'d'.repeat(64),size:5},{sha256:file.sha256,size:6}]){
+    f.reusableFiles['3.jpg']=proof;assert.deepEqual(accessIndices(f),[3,53]);
+  }
+  const g=fixture(100),manifest=g.publication.media_manifest,share=manifest.entries[3];
+  share.share_source=true;share.size_bytes=400000;manifest.share_fallback=createShareFallbackPlan(manifest,'');
+  g.preparedEntries=Object.fromEntries(manifest.entries.map(e=>[preparedEntryKey(g.publication,manifest,e),{media:[{...e,width:100,height:100,variants:[]}],files:[]}]));
+  const prior=g.preparedEntries[preparedEntryKey(g.publication,manifest,share)].media[0],target=shareCopyTarget(manifest,share);
+  Object.assign(prior,{width:2400,height:1600,share_copy:{kind:target.kind,url:target.url,mime_type:target.mime_type,sha256:'d'.repeat(64),size_bytes:1000,width:1200,height:800}});
+  g.publication.settings.favicon=g.publication.media[53].cdn_url;
+  assert.deepEqual(accessIndices(g),[53]);
+  prior.share_copy.sha256='bad';assert.deepEqual(accessIndices(g),[3,53]);
+  manifest.share_fallback.static_redirects=2000;assert.equal(accessIndices(g),undefined,'invalid global fallback capacity must not omit grants');
+});
+test('sparse and full grants materialize the exact same100-entry output with only the cold source read',async()=>{
+  const f=fixture(100),entry=f.publication.media_manifest.entries[53],bytes=Buffer.from('%PDF-1.7 offline media fixture');
+  Object.assign(entry,{mime_type:'application/pdf',size_bytes:bytes.length,sha256:sha(bytes.toString())});
+  f.publication.media[53]=copy(entry);
+  const indices=accessIndices(f);assert.deepEqual(indices,[53]);
+  const original=globalThis.fetch,reads=[];
+  globalThis.fetch=async url=>{reads.push(String(url));assert.equal(new URL(url).pathname,'/original/53');return new Response(bytes);};
+  const credentials=selected=>({account_id:f.publication.media_manifest.account_id,original_bucket:'private',public_bucket:'public',publication_id:f.publication.publication_id,expires_at:Date.now()+60000,objects:{},originals:Object.fromEntries(selected.map(i=>[f.publication.media_manifest.entries[i].source_key,`https://${f.publication.media_manifest.account_id}.r2.cloudflarestorage.com/original/${i}`]))});
+  try{
+    const full=credentials(Array.from({length:100},(_,i)=>i)),sparse=credentials(indices);
+    assert.equal(Object.keys(full.originals).length,100);assert.equal(Object.keys(sparse.originals).length,1);
+    const options={materialize:true,captureMetadata:true,preparedEntries:f.preparedEntries};
+    const before=await prepareMediaBatch(f.publication,'/unused',0,{...options,access:{credentials:full}});
+    const after=await prepareMediaBatch(f.publication,'/unused',0,{...options,access:{credentials:sparse}});
+    assert.deepEqual(after,before);assert.equal(after.cursor,100);assert.equal(after.metadata_reused,99);assert.equal(reads.length,2);
+  }finally{globalThis.fetch=original;}
+});
+test('a cache miss omitted from a grant fails materialization before any cursor can advance',async()=>{
+  const f=fixture(2),entry=f.publication.media_manifest.entries[1];delete f.preparedEntries[preparedEntryKey(f.publication,f.publication.media_manifest,entry)];
+  const credentials={account_id:f.publication.media_manifest.account_id,original_bucket:'private',public_bucket:'public',publication_id:f.publication.publication_id,expires_at:Date.now()+60000,objects:{},originals:{}};
+  const before=globalThis.fetch;globalThis.fetch=()=>assert.fail('an ungranted cache miss must fail before network access');
+  try{await assert.rejects(prepareMediaBatch(f.publication,'/unused',0,{materialize:true,captureMetadata:true,preparedEntries:f.preparedEntries,access:{credentials}}),/outside the publication grant/);}finally{globalThis.fetch=before;}
 });

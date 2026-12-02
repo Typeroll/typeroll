@@ -438,6 +438,88 @@ it('grants a media slice that spans retained and current manifests with each ent
   expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][4]).toEqual([]);
 });
 
+async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true } = {}) {
+  const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
+  const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
+  const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };
+  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': 'export async function prepareMediaBatch(materialize = false) {}' });
+  const queued = await new OrganizationBuildQueue().enqueue({ ...identity, ...(kind === 'media_preparation' ? { job_id: 'media-request' } : {}), source_sha256: sha256(source) }, revision, 230);
+  if (kind === 'media_preparation') {
+    await getStore().setDoc(paths.site(org, 'site'), { name: 'Site' });
+    await getStore().setDoc(`media_preparations/${sha256('org\0site')}`, { org, site: 'site', active_request: 'request', state: 'running' });
+  }
+  storage.objects.set('sparse-source', source);
+  await getStore().setDoc(buildInputPath(org, queued.key), { source_key: 'sparse-source', kind, media_batched: batched, storage_account_id: 'a'.repeat(32) });
+  await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken) });
+  await getStore().setDoc(paths.deploy(org, 'site', 'job'), { status: 'running', version_id: 'main' });
+  const { customerBuildMediaAccess } = await import('../../lib/publishing/r2-build-credentials');
+  vi.mocked(customerBuildMediaAccess).mockReset();
+  vi.mocked(customerBuildMediaAccess).mockResolvedValue({ grant_url: 'https://example.invalid/scoped', sha256: 'a'.repeat(64), publication_id: identity.publication_id });
+  const claim = await (await request('claim', runnerToken, { protocol: 1, media_batch_access: true, ...(advertise ? { media_access_subset: true } : {}) })).json();
+  if (completed) await getStore().updateDoc(`${buildTasksPath(org)}/${queued.key}`, { media_cursor: 230 });
+  vi.mocked(customerBuildMediaAccess).mockClear();
+  return { claim, key: queued.key, grant: vi.mocked(customerBuildMediaAccess), attempt: { key: queued.key, lease_id: claim.lease_id, cursor: 10 } };
+}
+
+it('negotiates sparse media access only for an explicitly capable batched publication engine', async () => {
+  const f = await sparseMediaFixture(); expect(f.claim.media_access_subset).toBe(true);
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [53] })).status).toBe(200);
+  expect(f.grant).toHaveBeenCalledTimes(1);
+  expect(f.grant.mock.calls[0][2].entries).toEqual([{ id: 'c23' }]);
+  expect(f.grant.mock.calls[0][4]).toEqual([]); expect(f.grant.mock.calls[0][5]).toBe(true);
+  expect((await getStore().getDoc<any>(`${buildTasksPath(org)}/${f.key}`)).media_cursor).toBe(230);
+});
+
+it('preserves ordinary full100 grants for an older engine that does not advertise sparse access', async () => {
+  const f = await sparseMediaFixture({ advertise: false }); expect(f.claim.media_access_subset).toBeUndefined();
+  expect((await request('media-access', f.claim.token, f.attempt)).status).toBe(200);
+  expect(f.grant.mock.calls[0][2].entries).toHaveLength(20); expect(f.grant.mock.calls[0][4]![0].entries).toHaveLength(80);
+});
+
+it('does not negotiate sparse access for non-batched snapshots or private media preparation', async () => {
+  const f = await sparseMediaFixture({ batched: false }); expect(f.claim.media_access_subset).toBeUndefined();
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [53] })).status).toBe(400);
+  expect(f.grant).not.toHaveBeenCalled();
+});
+
+it('keeps private preparation fully scoped even after its last preparation checkpoint', async () => {
+  const f = await sparseMediaFixture({ kind: 'media_preparation' }); expect(f.claim.media_access_subset).toBeUndefined();
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [53] })).status).toBe(400);
+  expect(f.grant).not.toHaveBeenCalled();
+  expect((await request('media-access', f.claim.token, f.attempt)).status).toBe(200);
+  expect(f.grant.mock.calls[0][5]).toBe(false);
+});
+
+it('refuses malformed, duplicate and cross-window sparse grants before storage reads or grant creation', async () => {
+  const f = await sparseMediaFixture(); storage.objects.delete('sparse-source');
+  for (const indices of [null, [], [10, 10], [9], [110], [230], [-1], [10.5], ['10'], [Number.MAX_SAFE_INTEGER + 1], Array.from({ length: 101 }, (_, i) => i + 10)]) {
+    expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: indices })).status).toBe(400);
+    expect(f.grant).not.toHaveBeenCalled();
+  }
+  expect((await request('media-access', f.claim.token, { ...f.attempt, cursor: 229, entry_indices: [230] })).status).toBe(400);
+  expect((await request('media-access', runnerToken, { ...f.attempt, entry_indices: [10] })).status).toBe(409);
+});
+
+it('keeps preparation grants complete until coordinator-owned media preparation has finished', async () => {
+  const f = await sparseMediaFixture({ completed: false }); expect(f.claim.media_access_subset).toBe(true);
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [53] })).status).toBe(400);
+  expect(f.grant).not.toHaveBeenCalled();
+  expect((await request('media-access', f.claim.token, f.attempt)).status).toBe(200);
+  expect(f.grant.mock.calls[0][2].entries.length + f.grant.mock.calls[0][4]![0].entries.length).toBe(100);
+  expect(f.grant.mock.calls[0][5]).toBe(false);
+});
+
+it('retains frozen manifest ownership and ordering for sparse grants spanning current and retained media', async () => {
+  const f = await sparseMediaFixture();
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [109, 29, 30, 10] })).status).toBe(200);
+  const [, , scoped, , others, readOnly] = f.grant.mock.calls[0];
+  expect(scoped).toMatchObject({ media_host: 'old.example.com', entries: [{ id: 'r10' }, { id: 'r29' }] });
+  expect(others).toEqual([{ media_host: 'media.example.com', entries: [{ id: 'c0' }, { id: 'c79' }] }]); expect(readOnly).toBe(true);
+  await getStore().updateDoc(buildInputPath(org, f.key), { media_batched: false });
+  expect((await request('media-access', f.claim.token, { ...f.attempt, entry_indices: [53] })).status).toBe(400);
+  expect(f.grant).toHaveBeenCalledTimes(1);
+});
+
 it('accepts a direct upload receipt only with its matching frozen publication marker', async () => {
   const { frozen, key } = await prepare();
   const claim = await (await request('claim', runnerToken, { protocol: 1 })).json();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describeStaticOutput, outputMeasure, planUploadChunks, withUploadChunk, validateDirectReceipt, availablePagesAssets, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt } from '../packages/portal/src/lib/builds/direct-upload.mjs';
+import { describeStaticOutput, outputMeasure, planUploadChunks, withUploadChunk, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt } from '../packages/portal/src/lib/builds/direct-upload.mjs';
 
 test('a thousand static files produce only a bounded receipt and preserve control files', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'direct-static-'));
@@ -178,4 +178,25 @@ test('an oversized file is named before the total, and memory stays bounded by t
   for (const name of ['a', 'b', 'c']) counted.add(name, 1);
   assert.equal(counted.exceeded().limit, 'files');
   assert.equal(outputMeasure().exceeded(), null);
+});
+
+// Complete metadata, not an empty site receipt, authorizes omission of a probe.
+test('current complete metadata selects only exact prior media descriptors and excludes local fallback bytes',()=>{
+  const previous=priorReceipt(),key='e'.repeat(64),other='f'.repeat(64);
+  previous.prepared_entries={[key]:{media:[{id:'one'}],files:[{path:'/photo.png',...previous.files['photo.png']}]},[other]:{media:[{id:'local'}],files:[{path:'/local.png',sha256:'a'.repeat(64),size:2,local_only:true}]}};
+  const selected=mediaAvailabilityReceipt(previous,[{key,id:'one'},{key:other,id:'local'}]);
+  assert.deepEqual(Object.keys(selected.files),['photo.png']);assert.deepEqual({...selected.manifest},{'/photo.png':'c'.repeat(32)});
+  const empty=mediaAvailabilityReceipt(previous,[{key:other,id:'local'}]);assert.deepEqual(Object.keys(empty.files),[]);assert.deepEqual(Object.keys(empty.manifest),[]);
+  assert.equal(Object.keys(previous.files).length,2,'the full trusted cache remains intact');
+});
+test('missing, corrupt or incompatible metadata falls back instead of asserting no candidate bytes',()=>{
+  const key='e'.repeat(64),refs=[{key,id:'one'}];
+  for(const configure of [p=>{},p=>p.prepared_entries={},p=>p.prepared_entries={[key]:{media:[{id:'other'}],files:[]}},p=>p.prepared_entries={[key]:{media:[{id:'one'}]}},p=>p.prepared_entries={[key]:{media:[{id:'one'}],files:[{path:'/photo.png',sha256:'f'.repeat(64),size:11}]}},p=>p.prepared_entries={[key]:{media:[{id:'one'}],files:[{path:'/missing.png',sha256:'a'.repeat(64),size:11}]}},p=>p.prepared_entries={[key]:{media:[{id:'one'}],files:[{path:'/../private',sha256:'a'.repeat(64),size:11}]}},p=>p.prepared_entries={[key]:{media:[{id:'one'}],files:[{path:'/photo.png',sha256:'a'.repeat(64),size:11,local_only:'true'}]}}]){const previous=priorReceipt();configure(previous);assert.equal(mediaAvailabilityReceipt(previous,refs),null);}
+});
+test('duplicate metadata references are bounded and conflicting duplicates cannot hide corrupted descriptors',()=>{
+  const previous=priorReceipt(),one='e'.repeat(64),two='f'.repeat(64);
+  previous.prepared_entries={[one]:{media:[{id:'one'}],files:[{path:'/photo.png',...previous.files['photo.png']}]},[two]:{media:[{id:'two'}],files:[{path:'/photo.png',sha256:'f'.repeat(64),size:11}]}};
+  assert.equal(Object.keys(mediaAvailabilityReceipt(previous,Array.from({length:20000},()=>({key:one,id:'one'}))).files).length,1);
+  assert.equal(mediaAvailabilityReceipt(previous,[{key:two,id:'two'},{key:one,id:'one'}]),null);
+  assert.equal(mediaAvailabilityReceipt(previous,Array.from({length:20001},()=>({key:one,id:'one'}))),null);
 });
