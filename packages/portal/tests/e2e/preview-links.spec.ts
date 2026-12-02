@@ -104,13 +104,15 @@ for (const mode of ['shared', 'session'] as const) for (const width of [375, 128
     // A page opened at a fragment can subsequently be scrolled elsewhere.
     // Back must restore that later scroll, not jump to the original fragment.
     await frame.locator('body').evaluate(() => window.scrollTo(0, 400));
-    await expect.poll(() => frame.locator('body').evaluate(() => window.scrollY)).toBe(400);
+    // Browsers may quantize the requested position to fractional CSS pixels.
+    await expect.poll(() => frame.locator('body').evaluate(() => Math.abs(window.scrollY - 400))).toBeLessThan(1);
+    const laterScroll = await frame.locator('body').evaluate(() => window.scrollY);
     await frame.getByRole('link', { name: 'Next history page' }).evaluate((element, href) => { element.setAttribute('href', href); (element as HTMLAnchorElement).click(); }, `${root}/${ids[0]}/`);
     await page.waitForURL(current => current.pathname.includes(ids[0]!));
     await expect(frame.getByRole('heading', { name: 'First history page' })).toBeAttached();
     await page.goBack();
     await page.waitForURL(current => current.pathname.includes(ids[1]!));
     await expect(frame.getByRole('heading', { name: 'Second history page' })).toBeAttached();
-    await expect.poll(() => frame.locator('body').evaluate(() => window.scrollY)).toBe(400);
+    await expect.poll(() => frame.locator('body').evaluate(() => window.scrollY).then(scroll => Math.abs(scroll - laterScroll))).toBeLessThan(1);
   } finally { for (const pageId of ids) await e2eStore.deleteTree(`${DEFAULT_MAIN}/pages/${pageId}`); }
 });
