@@ -24,4 +24,3 @@ export function preparedMediaReuse(publication, manifest, entry, reusableFiles, 
       reusableFiles[file.path.slice(1)]?.sha256 === file.sha256 && reusableFiles[file.path.slice(1)]?.size === file.size);
   return { key, prior, reusable };
 }
-
