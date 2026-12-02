@@ -2067,7 +2067,10 @@ export interface DeployJob {
   build_report?: { format: 1; source: 'runner' | 'provider_log'; total_ms?: number; phases: { [phase in 'source' | 'sandbox' | 'dependencies' | 'media' | 'extension_assets' | 'rendering' | 'artifact']?: number };
     dependencies?: { cache: 'hit' | 'miss' | 'ineligible'; bytes: number };
     verification?: { execution: 'warm' | 'cold'; duration_ms: number; checked: number };
-    media?: { metadata_reused?: number; reused_files: number; reused_bytes: number; materialization_ms: number; rendering_ms: number } };
+    media?: { metadata_reused?: number;
+      /** Attempt totals; absent on older engines. These are operation counts, not a byte-cache hit rate. */
+      batching?: { prepasses: number; grant_requests: number; sandbox_starts: number; skipped_windows: number };
+      reused_files: number; reused_bytes: number; materialization_ms: number; rendering_ms: number } };
   /** Last completed CMS checkpoint, excluding time waiting on the customer's build provider. */
   coordinator?: { phase: string; duration_ms: number; updated_at: string };
   /** Last queue observation; scheduled recovery only wakes abandoned chains. */

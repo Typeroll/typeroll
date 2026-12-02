@@ -1,13 +1,31 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { digest, routeFingerprint, validCacheEntry, domainRouteFingerprint, canRebaseCache, replaceRenderOrigins } from './publication-render-cache.mjs';
-import { dependenciesMatch, refreshDependencies } from './publication-dependencies.mjs';
+import { digest, routeFingerprint, validCacheEntry, domainRouteFingerprint, canRebaseCache, replaceRenderOrigins, inspectRenderCache, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_INPUT_FILE } from './publication-render-cache.mjs';
+import { createDependencyMatcher, refreshDependencies } from './publication-dependencies.mjs';
 
 let input;
+export async function readRenderCacheInput(directory) {
+  return fs.readFile(path.join(directory, 'input.json'), 'utf8').then(JSON.parse).then(async value => {
+    // Older frozen renderers supplied inline JSON. New publications pass the
+    // original compressed snapshot, avoiding a second full-HTML serialization.
+    if (!Object.hasOwn(value, 'cache_file')) return value;
+    const cold = { ...value, cache: null, cache_snapshot_sha256: null };
+    if (value.cache_file !== RENDER_CACHE_INPUT_FILE || !/^[a-f0-9]{64}$/.test(value.cache_snapshot_sha256 ?? '')) return cold;
+    try {
+      const file = path.join(path.dirname(directory), RENDER_CACHE_INPUT_FILE);
+      const stat = await fs.lstat(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_RENDER_CACHE_BYTES) return cold;
+      const bytes = await fs.readFile(file);
+      if (bytes.length > MAX_RENDER_CACHE_BYTES || digest(bytes) !== value.cache_snapshot_sha256) return cold;
+      const inspected = inspectRenderCache(bytes);
+      return inspected.cache ? { ...value, cache: inspected.cache } : cold;
+    } catch { return cold; }
+  });
+}
 export async function renderCacheInput() {
   const directory = process.env.TYPEROLL_RENDER_CACHE_WORK;
   if (!directory) return null;
-  input ??= fs.readFile(path.join(directory, 'input.json'), 'utf8').then(JSON.parse);
+  input ??= readRenderCacheInput(directory);
   return input;
 }
 export async function writeRouteReceipt(receipt) {
@@ -27,13 +45,13 @@ export async function selectChangedRoutes(routes, resolvers, trailingSlash) {
     ] };
   })));
   const changed = [];
-  const queries = new Map();
+  const dependenciesMatch = createDependencyMatcher(resolvers);
   for (const route of routes) {
     const rawPath = route.params.slug ? `/${route.params.slug}${trailingSlash === 'never' ? '' : '/'}` : '/';
     const pathname = new URL(encodeURI(rawPath), 'https://publication.invalid').pathname;
     const previous = input.cache?.routes?.[pathname];
     const fingerprint = routeFingerprint(input.plan, pathname, route.props);
-    if (validCacheEntry(previous, fingerprint) && dependenciesMatch(previous.dependencies, resolvers, queries)) {
+    if (validCacheEntry(previous, fingerprint) && dependenciesMatch(previous.dependencies)) {
       await writeRouteReceipt(/^[a-f0-9]{64}$/.test(input.cache_snapshot_sha256 ?? '')
         ? { pathname, reused: true, reason: 'unchanged', cache_reference: { snapshot_sha256: input.cache_snapshot_sha256,
           html_sha256: previous.sha256, fingerprint, dependency_hash: previous.dependencyHash } }

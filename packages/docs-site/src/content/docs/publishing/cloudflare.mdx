@@ -212,3 +212,21 @@ redirects, unknown cache responses or incorrect current content still block
 publication. The same rules apply with either build provider and to Cloud or
 self-hosted Typeroll CMS using this Pages publishing path. Older Core releases
 can fail publication on this cache-retention state instead of warning.
+
+
+## Warm publication work from Core 0.3.73
+
+After the hosting operator deploys Core 0.3.73, newly frozen publications avoid
+sending a second full-HTML cache copy into the renderer. The exact compressed
+snapshot is hash-verified and decoded within the existing size limits. Every
+current route and its final output still participates in publication validation.
+Verification-list preparation also reads the prior list once and persists the
+computed content-addressed lists together before recording their references.
+
+The media-batch shortcut requires an updated organization build engine. It
+first inspects reusable prepared metadata without network access or credentials;
+only complete reusable batches can skip materialization. Cold or changed media,
+icons and required local fallbacks retain the existing checks. Older engines
+continue working through their original bounded batch path. Updating Core does
+not itself replace an organization's engine. Dependency caches, provider queues,
+cache/output work and mandatory publication verification can still affect time.

@@ -40,7 +40,7 @@ vi.mock('../../lib/builds/jobs', () => ({ enqueueBuild: mocks.enqueue, completed
 const engineSetup = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/builds/setup', async original => ({ ...await original<object>(), configureBuildEngine: engineSetup }));
 vi.mock('../../lib/builds/upload', () => ({ finalizeDirectUpload: mocks.direct }));
-vi.mock('../../lib/builds/publication', async original => ({ ...await original<object>(), saveStaticChecks: async () => 'builds/org/checks/verified.json', verifyStaticBatch: mocks.verify, verifyCustomerCandidate: mocks.candidateVerification, saveCustomerVerification: mocks.verificationPlan }));
+vi.mock('../../lib/builds/publication', async original => ({ ...await original<object>(), saveStaticPublicationVerification: async (org: string, current: any, _files: any, previous: any, direct: any, verify: boolean) => ({ static_checks_key: 'builds/org/checks/verified.json', ...(direct && verify ? await mocks.verificationPlan(org, { ...current, static_checks_key: 'builds/org/checks/verified.json' }, direct, previous) : {}) }), verifyStaticBatch: mocks.verify, verifyCustomerCandidate: mocks.candidateVerification, saveCustomerVerification: mocks.verificationPlan }));
 vi.mock('../../lib/deploy/availability', () => ({ probePublication: mocks.probe }));
 const mediaReady = (checked = 1) => ({ ready: true as const, scope: 'scope', checked });
 const mediaPending = (issue: string, host = 'media.example.org') => ({ ready: false as const, scope: 'scope', checked: 0,
@@ -554,6 +554,10 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
     const report = JSON.parse(String(value));
     if (report.event === 'publication_coordinator_timing') timings.push(report);
   });
+  const source = mocks.source.getMockImplementation()!;
+  mocks.source.mockImplementation(async (...values) => { clock += 19; return source(...values); });
+  fonts.freeze.mockImplementation(async () => { clock += 11; return { plan: fontPlan, theme_fonts: null }; });
+  mocks.push.mockImplementation(async () => { clock += 31; return { commit: 'b'.repeat(40), changed: true }; });
   await getStore().setDoc('organizations/org/publishing/build_selection', { provider: providerName, revision: 'selection' });
   await getStore().setDoc(`organizations/org/publishing_private/${providerName === 'github' ? 'github_build_engine' : 'build_engine'}`, { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, provider: providerName, revision: 'engine-1', account_id: 'a'.repeat(32) });
   const provider = mocks.cloudflare.getMockImplementation()!;
@@ -561,10 +565,24 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
     if (route === `/accounts/${'a'.repeat(32)}/pages/projects/${project}`) return { name: project, production_branch: 'main' };
     return provider(route, options);
   });
-  mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+  mocks.enqueue.mockImplementation(async () => { clock += 43; return { key: 'task' }; }); mocks.built.mockResolvedValue(null);
   expect(await executeCustomerPublication(args)).toBe('waiting');
   expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ revision: 'engine-1' }), expect.objectContaining({ org_id: 'org', site_id: 'site', version_id: 'main', branch: 'main', commit: 'b'.repeat(40) }), expect.any(Object), 'publication', { requeueFailed: false });
   expect(mocks.direct).not.toHaveBeenCalled();
+  const frozen = timings.find(report => report.steps.font_prepare);
+  expect(frozen).toMatchObject({ total_ms: 11, measured_ms: 11, unattributed_ms: 0,
+    steps: { source_resolve: { count: 1 }, runtime_resolve: { count: 1 }, source_project: { count: 1 },
+      derivation_run: { count: 1 }, extension_markup: { count: 1 }, media_manifest: { count: 1 },
+      font_prepare: { count: 1, ms: 11, errors: 0 }, renderer_freeze: { count: 1 }, snapshot_save: { count: 1 },
+      checkpoint_save: { count: 1 }, continuation_schedule: { count: 1 } } });
+  expect(timings.find(report => report.steps.git_publish)).toMatchObject({ total_ms: 50, measured_ms: 50, unattributed_ms: 0,
+    steps: { source_tree: { count: 1, ms: 19 }, git_publish: { count: 1, ms: 31, errors: 0 },
+      github_auth: { count: 1 }, repository_prepare: { count: expect.any(Number) }, project_prepare: { count: 1 },
+      checkpoint_save: { count: 1 }, continuation_schedule: { count: 1 } } });
+  expect(timings.find(report => report.steps.build_enqueue)).toMatchObject({ total_ms: 62, measured_ms: 62, unattributed_ms: 0,
+    steps: { source_tree: { count: 1, ms: 19 }, snapshot_read: { count: 1 }, build_enqueue: { count: 1, ms: 43, errors: 0 },
+      media_status: { count: 1 }, checkpoint_save: { count: 1 }, build_wait: { count: 1 } } });
+  expect(mocks.push.mock.calls[0][1].files['publication.json']).not.toMatch(/invocation_id|publication_coordinator_timing|checkpoint_save/);
   await getStore().updateDoc(jobPath, { started_at: new Date(Date.now() - 2 * 60 * 60_000).toISOString() });
   await getStore().setDoc('organizations/org/build_tasks/task', { status: 'queued', deadline: Date.now() + 60_000, media_total: 1001, media_cursor: 750 });
   expect(await executeCustomerPublication(args)).toBe('waiting');
@@ -591,9 +609,29 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   expect(mocks.push.mock.calls[0][1].files['publication.json']).not.toContain('New unsaved');
   const finalization = timings.find(report => report.steps.deployment_finalize);
   expect(finalization).toMatchObject({ job_id: args.jobId, total_ms: 137, measured_ms: 137, unattributed_ms: 0,
-    steps: { deployment_finalize: { count: 1, ms: 137, max_ms: 137, errors: 0 }, static_checks_save: { count: 1 } } });
+    steps: { deployment_finalize: { count: 1, ms: 137, max_ms: 137, errors: 0 }, static_verification_prepare: { count: 1 } } });
   expect(timings.at(-1)?.steps).toMatchObject({ finish_media_check: { count: 1 }, cleanup_retention: { count: 1 } });
   expect(JSON.stringify(timings)).not.toMatch(/example\.com|synthetic-reference|New unsaved|Frozen first version/);
+});
+it('records failed early Git publication timing without changing its failure or exposing provider detail', async () => {
+  let clock = 0;
+  const timings: Array<Record<string, any>> = [];
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  vi.spyOn(console, 'info').mockImplementation(value => {
+    const report = JSON.parse(String(value));
+    if (report.event === 'publication_coordinator_timing') timings.push(report);
+  });
+  const error = new ConnectionError('Synthetic private provider detail /customer-path', 503, 'source_push_failed');
+  mocks.push.mockImplementation(async () => { clock += 23; throw error; });
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', error: error.message,
+    failure: { code: 'source_push_failed', stage: 'publishing to GitHub' } });
+  expect(mocks.enqueue).not.toHaveBeenCalled();
+  expect(mocks.direct).not.toHaveBeenCalled();
+  expect(mocks.push).toHaveBeenCalledTimes(1);
+  expect(timings.find(report => report.steps.git_publish)).toMatchObject({ job_id: args.jobId, total_ms: 23, measured_ms: 23,
+    steps: { git_publish: { count: 1, ms: 23, max_ms: 23, errors: 1 } } });
+  expect(JSON.stringify(timings)).not.toMatch(/Synthetic private|customer-path|Frozen first version|example\.com/);
 });
 it('refuses a whole-site artifact from an engine without direct uploads and uploads nothing', async () => {
   await getStore().setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });

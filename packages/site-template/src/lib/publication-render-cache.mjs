@@ -6,6 +6,7 @@ import { SEO_VALIDATOR_VERSION } from './publication-validation.mjs';
 export const RENDER_CACHE_FORMAT = 10;
 export const MAX_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
 export const MAX_RENDER_CACHE_DECODED_BYTES = 128 * 1024 * 1024;
+export const RENDER_CACHE_INPUT_FILE = 'render-cache-input.gz';
 export const digest = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest('hex');
 
 // Custom blocks are declarative templates, aliases and containers, not
@@ -92,20 +93,52 @@ export function inspectRenderCache(bytes, { maxDecodedBytes = MAX_RENDER_CACHE_D
 }
 export function readRenderCache(bytes) { return inspectRenderCache(bytes).cache; }
 
-/** Keep useful routes even when an unusually large site exceeds the budget. */
-export function encodeRenderCache(cache, { maxBytes = MAX_RENDER_CACHE_BYTES, maxDecodedBytes = MAX_RENDER_CACHE_DECODED_BYTES } = {}) {
+/**
+ * Serialize each route once, while the parent consumes its render receipt.
+ * Keep serialized values, never a memoized claim about mutable route objects.
+ * The resulting bounded JSON/gzip retains the existing cache format.
+ */
+export function createRenderCacheEncoder(cache, { maxBytes = MAX_RENDER_CACHE_BYTES, maxDecodedBytes = MAX_RENDER_CACHE_DECODED_BYTES } = {}) {
   maxBytes = Math.min(maxBytes, MAX_RENDER_CACHE_BYTES);
   maxDecodedBytes = Math.min(maxDecodedBytes, MAX_RENDER_CACHE_DECODED_BYTES);
-  let routes = Object.entries(cache.routes), omitted = 0;
-  for (;;) {
-    const decoded = Buffer.from(JSON.stringify({ ...cache, routes: Object.fromEntries(routes) }));
-    const bytes = decoded.length <= maxDecodedBytes ? gzipSync(decoded) : null;
-    if (bytes && bytes.length <= maxBytes)
-      return { bytes, decoded_bytes: decoded.length, retained_routes: routes.length, omitted_routes: omitted };
-    if (!routes.length) return null;
-    const keep = Math.floor(routes.length / 2);
-    omitted += routes.length - keep; routes = routes.slice(0, keep);
-  }
+  const { routes: _routes, ...metadata } = cache;
+  const encodedMetadata = JSON.stringify(metadata);
+  const prefix = Buffer.from(encodedMetadata.slice(0, -1) + (encodedMetadata === '{}' ? '' : ',') + '"routes":{');
+  const suffix = Buffer.from('}}'), comma = Buffer.from(','), entries = [], paths = new Set();
+  let decodedBytes = prefix.length + suffix.length, omitted = 0;
+  return {
+    addRoute(pathname, entry) {
+      if (paths.has(pathname)) throw Error('Duplicate render cache route');
+      paths.add(pathname);
+      const encoded = Buffer.from(JSON.stringify(pathname) + ':' + JSON.stringify(entry));
+      const bytes = encoded.length + (entries.length ? 1 : 0);
+      if (decodedBytes + bytes > maxDecodedBytes) { omitted++; return false; }
+      entries.push(encoded); decodedBytes += bytes;
+      return true;
+    },
+    encode() {
+      let retained = entries.length;
+      for (;;) {
+        // Avoid joining the complete HTML cache into another UTF-16 string.
+        const parts = [prefix];
+        for (let i = 0; i < retained; i++) { if (i) parts.push(comma); parts.push(entries[i]); }
+        parts.push(suffix);
+        const decoded = Buffer.concat(parts);
+        const bytes = decoded.length <= maxDecodedBytes ? gzipSync(decoded) : null;
+        if (bytes && bytes.length <= maxBytes)
+          return { bytes, decoded_bytes: decoded.length, retained_routes: retained, omitted_routes: omitted + entries.length - retained };
+        if (!retained) return null;
+        retained = Math.floor(retained / 2);
+      }
+    },
+  };
+}
+
+/** Keep useful routes even when an unusually large site exceeds the budget. */
+export function encodeRenderCache(cache, options) {
+  const encoder = createRenderCacheEncoder(cache, options);
+  for (const [pathname, entry] of Object.entries(cache.routes)) encoder.addRoute(pathname, entry);
+  return encoder.encode();
 }
 
 export function cacheInvalidations(cache, plan) {

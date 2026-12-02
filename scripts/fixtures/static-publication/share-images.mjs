@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { SHARE_REDIRECT_LIMIT, staticShareRedirects, shareFallbackPlan } from './share-fallback.mjs';
+import { SHARE_WIDTH, SHARE_MAX_BYTES, RASTER_SHARE, isShareImageEntry, matchesShareEntry as matchesEntry } from './media-roles.mjs';
 
 // Facebook, LinkedIn, X and Slack do not show SVG (or AVIF/TIFF) share images.
 // When a page's og:image is such a file from the site's verified publication
@@ -18,59 +19,16 @@ import { SHARE_REDIRECT_LIMIT, staticShareRedirects, shareFallbackPlan } from '.
 // redirects to it. Only without a separate media host, or when no copy was
 // stored, is the copy written into the website itself, as before.
 
-export const SHARE_WIDTH = 1200;
+export { SHARE_WIDTH, shareImageSources, isSelectedShareImage, isShareImageEntry, needsShareDerivative } from './media-roles.mjs';
 export const SHARE_HEIGHT = 630;
 // The image sits inside this box, leaving a margin on the card.
 const INNER_WIDTH = 1040;
 const INNER_HEIGHT = 470;
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 const MAX_SHARE_IMAGES = 20;
-const RASTERIZE = new Set(['image/svg+xml', 'image/avif', 'image/tiff']);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 20);
 const essence = type => String(type ?? '').split(';')[0].trim().toLowerCase();
 const text = value => typeof value === 'string' ? value.trim() : '';
-
-const sourceCache = new WeakMap();
-/** Every URL a page or the site can select as its share image. */
-export function shareImageSources(publication) {
-  if (sourceCache.has(publication)) return sourceCache.get(publication);
-  const sources = new Set();
-  const add = value => { if (text(value)) sources.add(text(value)); };
-  add(publication.settings?.default_og_image);
-  add(publication.settings?.logo);
-  const mapped = new Map();
-  for (const type of publication.contentTypes ?? []) {
-    const fields = Object.entries(type.schema_field_map ?? {}).filter(([, property]) => property === 'image').map(([field]) => field);
-    if (fields.length) mapped.set(type.id, fields);
-  }
-  for (const page of publication.pages ?? []) {
-    add(page.og_image);
-    for (const field of mapped.get(page.content_type ?? 'page') ?? []) add(page.fields?.[field]);
-  }
-  sourceCache.set(publication, sources);
-  return sources;
-}
-
-function matchesEntry(publication, entry, raw) {
-  const url = publication.reference_mapping?.media?.find(([from]) => from === raw)?.[1] ?? raw;
-  if (entry.cdn_url === url || entry.public_path === url || entry.aliases?.some(alias => alias.url === url)) return true;
-  try { return Boolean(publication.site_url) && new URL(entry.public_path, publication.site_url).href === url; }
-  catch { return false; }
-}
-
-/** Whether the frozen publication selects this entry for a share image. */
-export function isSelectedShareImage(publication, entry) {
-  // The portal marks share images; the build's media stage has no pages to find them.
-  if (entry.share_source === true) return true;
-  for (const source of shareImageSources(publication)) if (matchesEntry(publication, entry, source)) return true;
-  return false;
-}
-
-/** A selected image that networks cannot show as it is. */
-export function isShareImageEntry(publication, entry) {
-  return RASTERIZE.has(essence(entry.mime_type)) && isSelectedShareImage(publication, entry);
-}
-
 /** Resolve only verified, locally prepared publication media, never arbitrary URLs or paths. */
 export async function readFrozenShareImage(publication, files, url) {
   const entry = publication.media_manifest?.entries.find(candidate => isShareImageEntry(publication, candidate) && matchesEntry(publication, candidate, url));
@@ -107,15 +65,7 @@ export async function renderShareImage(bytes, background = '#ffffff') {
 // Pages that share one get a JPEG copy about 1200 px wide, made from the
 // image's own prepared WebP variant (never the original, never upscaled), so
 // the srcset keeps every large variant for sharp on-page display.
-const RASTER_SHARE = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const SHARE_MAX_BYTES = 300_000;
 const MAX_DERIVATIVES = 2_000;
-
-/** True when some page or the site may share this entry and it is a raster image too large to share as it is. */
-export function needsShareDerivative(publication, entry, width, sizeBytes = entry.size_bytes) {
-  if (!RASTER_SHARE.has(essence(entry.mime_type)) || !(Number(sizeBytes) > SHARE_MAX_BYTES || Number(width) > SHARE_WIDTH)) return false;
-  return isSelectedShareImage(publication, entry);
-}
 
 /** Of the prepared variant widths, the one a share copy is made from: the smallest at least 1200 px, else the largest. */
 export function shareVariantWidth(widths) {

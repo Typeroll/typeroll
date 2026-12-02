@@ -113,6 +113,30 @@ export function recordNavigation(pageId, value) {
   return value;
 }
 export function dependenciesMatch(dependencies, resolvers, queries = new Map()) {
+  return matchDependencies(dependencies, resolvers, queries, (_kind, _key, read) => digest(read()));
+}
+/**
+ * One route-selection pass reads one immutable frozen fixture snapshot. Share
+ * current hashes within that pass, never across publications or resolver sets.
+ * Stop retaining additional keys at the bound without weakening their checks.
+ */
+export function createDependencyMatcher(resolvers) {
+  const queries = new Map(), hashes = new Map();
+  let retained = 0;
+  const currentHash = (kind, key, read) => {
+    const values = hashes.get(kind);
+    if (values?.has(key)) return values.get(key);
+    const hash = digest(read());
+    if (retained < 20000) {
+      if (!values) hashes.set(kind, new Map([[key, hash]]));
+      else values.set(key, hash);
+      retained++;
+    }
+    return hash;
+  };
+  return dependencies => matchDependencies(dependencies, resolvers, queries, currentHash);
+}
+function matchDependencies(dependencies, resolvers, queries, currentHash) {
   if (!Array.isArray(dependencies)) return false;
   try {
     return dependencies.every(entry => {
@@ -131,14 +155,14 @@ export function dependenciesMatch(dependencies, resolvers, queries = new Map()) 
           return query.hashes.get(index) === hash;
         });
       }
-      if (entry.kind === 'derived') return digest(resolvers.derived(entry.config)) === entry.hash;
-      if (entry.kind === 'media') return digest(resolvers.media.byUrl.get(entry.url) ?? null) === entry.hash;
-      if (entry.kind === 'backlinks') return digest(resolvers.backlinks[entry.id] ?? null) === entry.hash;
-      if (entry.kind === 'navigation') return digest(resolvers.navigation(entry.id)) === entry.hash;
-      if (entry.kind === 'menu_pages') return digest(resolvers.menuPages()) === entry.hash;
-      if (entry.kind === 'site_fields') return digest(resolvers.siteFields()) === entry.hash;
-      if (entry.kind === 'clock') return digest(resolvers.clock(entry.input)) === entry.hash;
-      if (entry.kind === 'snippet') return typeof entry.id === 'string' && digest(resolvers.snippet(entry.id)) === entry.hash;
+      if (entry.kind === 'derived') return currentHash('derived', digest(entry.config), () => resolvers.derived(entry.config)) === entry.hash;
+      if (entry.kind === 'media') return currentHash('media', entry.url, () => resolvers.media.byUrl.get(entry.url) ?? null) === entry.hash;
+      if (entry.kind === 'backlinks') return currentHash('backlinks', entry.id, () => resolvers.backlinks[entry.id] ?? null) === entry.hash;
+      if (entry.kind === 'navigation') return currentHash('navigation', entry.id, () => resolvers.navigation(entry.id)) === entry.hash;
+      if (entry.kind === 'menu_pages') return currentHash('menu_pages', null, () => resolvers.menuPages()) === entry.hash;
+      if (entry.kind === 'site_fields') return currentHash('site_fields', null, () => resolvers.siteFields()) === entry.hash;
+      if (entry.kind === 'clock') return currentHash('clock', digest(entry.input), () => resolvers.clock(entry.input)) === entry.hash;
+      if (entry.kind === 'snippet') return typeof entry.id === 'string' && currentHash('snippet', entry.id, () => resolvers.snippet(entry.id)) === entry.hash;
       return false;
     });
   } catch { return false; }
