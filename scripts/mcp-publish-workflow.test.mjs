@@ -295,3 +295,22 @@ test('the MCP Registry listing follows npm, uses a verified pinned publisher and
   assert.match(job, /mcp-publisher" login github-oidc/);
   assert.ok(job.indexOf('listed=true') < job.indexOf('mcp-publisher" publish'));
 });
+
+test('all browser shards use the locked preinstalled runtime with bounded fail-closed validation', () => {
+  const shards = jobSource(testWorkflow, 'e2e-shard');
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const version = lock.packages['node_modules/playwright'].version;
+  assert(shards.includes(`mcr.microsoft.com/playwright:v${version}-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e`));
+  assert(shards.includes(`PLAYWRIGHT_RUNTIME_VERSION: '${version}'`));
+  assert.match(shards, /options: --init --ipc=host/);
+  assert.match(shards, /timeout-minutes: 30/);
+  assert.match(shards, /Verify the pinned browser runtime\n        timeout-minutes: 3/);
+  assert(shards.includes("require('node:fs').chownSync(require('node:os').homedir(), process.getuid(), process.getgid())"));
+  assert.match(shards, /actual !== process\.env\.PLAYWRIGHT_RUNTIME_VERSION/);
+  assert.match(shards, /throw new Error/);
+  assert.match(shards, /for \(const browserType of \[chromium, firefox, webkit\]\)/);
+  assert.match(shards, /await browserType\.launch\(\)/);
+  assert.match(shards, /node-version: '22\.23\.5'/);
+  assert.match(shards, /run: npm ci/);
+  assert.doesNotMatch(shards, /test:e2e:install|playwright install|continue-on-error|catch\s*\(/);
+});

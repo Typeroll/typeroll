@@ -148,6 +148,13 @@ jobs:
     needs: plan
     if: needs.plan.outputs.lane != 'docs' && needs.plan.outputs.lane != 'reuse'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e
+      options: --init --ipc=host
+    env:
+      PLAYWRIGHT_RUNTIME_VERSION: '1.62.1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -159,8 +166,23 @@ jobs:
           node-version: '22.23.5'
           cache: 'npm'
       - run: npm ci
-      - name: Install Playwright browsers
-        run: npm run test:e2e:install --workspace=@typeroll/portal
+      - name: Verify the pinned browser runtime
+        timeout-minutes: 3
+        run: |
+          node -e "require('node:fs').chownSync(require('node:os').homedir(), process.getuid(), process.getgid())"
+          node --input-type=module <<'NODE'
+          import { createRequire } from 'node:module';
+          const require = createRequire(import.meta.url);
+          const actual = require('playwright/package.json').version;
+          if (actual !== process.env.PLAYWRIGHT_RUNTIME_VERSION) {
+            throw new Error(`Playwright ${actual} does not match the pinned browser image; update the image before qualification`);
+          }
+          const { chromium, firefox, webkit } = await import('playwright');
+          for (const browserType of [chromium, firefox, webkit]) {
+            const browser = await browserType.launch();
+            await browser.close();
+          }
+          NODE
       - name: Run Playwright
         run: npm run test:e2e --workspace=@typeroll/portal -- --shard=${{ matrix.shard }}/4
       - name: Check isolated preview CSP in all browsers

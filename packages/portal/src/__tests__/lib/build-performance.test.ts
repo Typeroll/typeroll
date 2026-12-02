@@ -46,3 +46,15 @@ it('keeps successful status when diagnostics are unavailable and avoids active j
   await attachBuildPerformance('org', 'site', { ...job(), status: 'running' });
   expect(provider.read).not.toHaveBeenCalled();
 });
+
+
+it('retains only bounded media-batching operation counters and keeps old reports compatible', () => {
+  const media = { reused_files: 0, reused_bytes: 0, materialization_ms: 20, rendering_ms: 30 };
+  const batching = { prepasses: 1, grant_requests: 2, sandbox_starts: 3, skipped_windows: 2 };
+  const result = buildReport({ format: 1, source: 'runner', phases: {}, media: { ...media, batching: { ...batching, token: 'private', url: 'https://private.invalid' } } });
+  expect(result?.media).toEqual({ ...media, batching });
+  expect(buildReport({ format: 1, source: 'runner', phases: {}, media })?.media).toEqual(media);
+  for (const invalid of [-1, 0.1, Infinity, 100001, 'private', undefined]) {
+    expect(buildReport({ format: 1, source: 'runner', phases: {}, media: { ...media, batching: { ...batching, prepasses: invalid } } })?.media).toEqual(media);
+  }
+});

@@ -1,3 +1,4 @@
+import { matchesIcon } from './media-roles.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -165,13 +166,4 @@ export async function readFrozenIcon(publication, files, url) {
   return fs.readFile(file.source);
 }
 
-export function isSiteIconEntry(publication, entry) {
-  return [publication.settings?.favicon, publication.settings?.icon_192, publication.settings?.apple_touch_icon].filter(Boolean).some(url => matchesIcon(publication, entry, url));
-}
-
-function matchesIcon(publication, entry, raw) {
-  const url = publication.reference_mapping?.media?.find(([from]) => from === raw)?.[1] ?? raw;
-  return (
-    entry.cdn_url === url || entry.public_path === url || entry.aliases?.some(alias => alias.url === url)
-    || (publication.site_url && new URL(entry.public_path, publication.site_url).href === url));
-}
+export { isSiteIconEntry } from './media-roles.mjs';

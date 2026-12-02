@@ -10,7 +10,7 @@ import { domainPublicationRevision } from './domain-config';
 import { assertVerificationRetry, candidateVerificationRetry } from './verification-retry';
 import { observePublicationServing } from './publication-serving';
 import { scheduleServingChecks, servingAlarm } from './serving-check';
-import { schedulePublication, waitForBuild, waitForPublicationCondition } from '../scheduling/continuation';
+import { schedulePublication, waitForBuild as continueAfterBuild, waitForPublicationCondition as continueAfterCondition } from '../scheduling/continuation';
 import { recordPublishedMedia } from './published-media';
 import { ensureGithubMainBranch } from './providers.mjs';
 import { createGithubRepository } from './github-user';
@@ -72,7 +72,7 @@ import type { BuildDiagnostic } from '../builds/diagnostics.mjs';
 import { OrganizationBuildQueue, buildTasksPath, buildDeadline, type BuildTask } from '../builds/queue';
 import { finalizeDirectUpload } from '../builds/upload';
 import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-account-claims';
-import { prepareStaticProject, saveStaticChecks, verifyStaticBatch, saveCustomerVerification, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
+import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBatch, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { freezeShareMediaFallback } from './share-media-plan';
 
@@ -123,6 +123,12 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
 
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication }
 export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean };
+// These spans measure scheduling RPCs, never time sleeping for a remote build.
+const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
+  measurePublicationStep('build_wait', () => continueAfterBuild(...args));
+const waitForPublicationCondition = (...args: Parameters<typeof continueAfterCondition>) =>
+  measurePublicationStep('condition_wait', () => continueAfterCondition(...args));
+
 /** One bounded queue attempt. Build waiting is durable queue backoff, never a sleeping Astro process. */
 export async function executeCustomerPublication(args: EnqueueArgs): Promise<DeployRunOutcome> {
   return withPublicationCoordinatorTiming(args.jobId, () => executePublicationAttempt(args));
@@ -172,14 +178,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   // ownership and the HTTP request; this timer never waits for a remote build.
   const heartbeat = setInterval(() => { void assertLease().catch(() => { leaseLost = true; }); }, 30_000);
   heartbeat.unref?.();
-  const checkpoint = async (phase: string, completedPhase = phase, outcome: DeployRunOutcome = 'continue'): Promise<DeployRunOutcome> => {
+  const checkpoint = (phase: string, completedPhase = phase, outcome: DeployRunOutcome = 'continue'): Promise<DeployRunOutcome> => measurePublicationStep('checkpoint_save', async () => {
     await assertLease();
     const elapsed = Math.round(performance.now() - attemptStarted);
     await store.updateDoc(jobPath, { phase, coordinator_retries: 0, coordinator: { phase: completedPhase, duration_ms: elapsed, updated_at: new Date().toISOString() } });
     console.info(JSON.stringify({ event: 'publication_checkpoint', job_id: args.jobId, phase: completedPhase, duration_ms: elapsed }));
-    if (outcome === 'continue') await schedulePublication(jobPath, 'checkpoint');
+    if (outcome === 'continue') await measurePublicationStep('continuation_schedule', () => schedulePublication(jobPath, 'checkpoint'));
     return outcome;
-  };
+  });
   let terminal = false;
   let parkedCandidate = false;
   let preparingDomain = job.publication_intent === 'domain_prepare';
@@ -353,16 +359,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     if (job.verification_retry) await assertVerificationRetry(args.orgId, args.siteId, job, true);
     const buildTask = job.git_publication?.build_task_key
-      ? await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${job.git_publication.build_task_key}`) : null;
+      ? await measurePublicationStep('build_status', () => store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${job.git_publication!.build_task_key}`)) : null;
     const verificationKey = job.git_publication?.verification_task_key;
-    const verifying = verificationKey ? await store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${verificationKey}`) : null;
+    const verifying = verificationKey ? await measurePublicationStep('build_status', () => store.getDoc<BuildTask>(`${buildTasksPath(args.orgId)}/${verificationKey}`)) : null;
     // Build steps, including the static verification on the build engine, have their
     // own deadlines; a step waiting for a provider runner is not observation time.
     const observationStart = Math.max(Date.parse(job.observation_started_at ?? job.started_at), buildTask?.completed_at ?? 0, verifying?.completed_at ?? 0);
     const preparingBuild = [buildTask, verifying].some(task => task && ['queued', 'running'].includes(task.status) && buildDeadline(task) > Date.now());
     // Preserve the build's actual failure instead of masking it with the later
     // public-verification timeout after a long media preparation phase.
-    if (buildTask && ['failed', 'cancelled'].includes(buildTask.status)) await completedBuild(args.orgId, job.git_publication!.build_task_key!);
+    if (buildTask && ['failed', 'cancelled'].includes(buildTask.status)) await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!));
     if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000 && pagesDomainIssue(job.pages_domain)) {
       const pages = pagesDomainIssue(job.pages_domain)!;
       throw new ConnectionError(`Publication verification stopped after 45 minutes: the Cloudflare Pages custom domain ${pages.host} is still ${pages.status}, not active, so the website host was not marked live. ${pages.remedy}`, 409, 'pages_domain_not_active', { pages_domain: job.pages_domain });
@@ -370,7 +376,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (!preparingBuild && Number.isFinite(observationStart) && Date.now() - observationStart > 45 * 60_000) throw new ConnectionError(job.verification_message ? `Publication verification stopped after 45 minutes. ${job.verification_message.replace('Public verification will retry automatically.', '').trim()} Contact support with deployment ${args.jobId}.` : 'Publication verification did not finish within 45 minutes. Check the Cloudflare build and domain status, then retry.', 409, 'publication_observation_timeout');
     if (buildTask && ['queued', 'running'].includes(buildTask.status)) {
       if (buildTask.lease_until > Date.now()) return await waitForBuild(jobPath, args.orgId, job.git_publication!.build_task_key!);
-      if (!await completedBuild(args.orgId, job.git_publication!.build_task_key!)) {
+      if (!await measurePublicationStep('build_status', () => completedBuild(args.orgId, job.git_publication!.build_task_key!))) {
         const remaining = buildTask.media_total && (buildTask.media_cursor ?? 0) < buildTask.media_total;
         await assertLease();
         await store.updateDoc(jobPath, { phase: remaining
@@ -381,7 +387,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     if (verificationKey && (!candidateVerificationRetry(job, true) || job.verification_retry?.candidate_requeued)) {
       if (verifying && ['queued', 'running'].includes(verifying.status)) {
-        if (verifying.lease_until <= Date.now()) await completedBuild(args.orgId, verificationKey);
+        if (verifying.lease_until <= Date.now()) await measurePublicationStep('build_status', () => completedBuild(args.orgId, verificationKey));
         return await waitForBuild(jobPath, args.orgId, verificationKey);
       }
     }
@@ -418,7 +424,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { status: 'running', phase: 'freezing source', execution_backend: 'customer_git' });
       if (job.publication_intent === 'domain_prepare' && job.domain_revision !== domainPublicationRevision(domains)) throw new ConnectionError('Domain settings changed. Prepare a new candidate.', 409);
       const priorPublication = job.source_publication ?? acquired.last_publication;
-      const prior = priorPublication?.snapshot_job_id ? await readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id }, priorPublication) : null;
+      const prior = priorPublication?.snapshot_job_id ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
       const contentCutoff = job.publication_intent === 'domain_prepare' ? priorPublication!.content_cutoff : new Date().toISOString();
       const generated = generatedCloudflareNames(args.orgId, args.siteId);
       const fallbackHost = `${args.versionId === 'main' ? '' : `v-${digest(args.versionId).slice(0, 8)}-`}${generated.site_label}.${group.sites_domain}`;
@@ -445,27 +451,27 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         }
         frozen.settings.sitewide_noindex = frozen.robots_blocked || frozen.authored_noindex === true;
       } else {
-        const resolved = await resolvePublicationVersion(args.orgId, args.siteId, args.versionId);
-        const publicRuntime = await publicationRuntime(args.orgId, args.siteId, args.versionId);
+        const resolved = await measurePublicationStep('source_resolve', () => resolvePublicationVersion(args.orgId, args.siteId, args.versionId));
+        const publicRuntime = await measurePublicationStep('runtime_resolve', () => publicationRuntime(args.orgId, args.siteId, args.versionId));
         // Derived data is computed from the frozen content, before rendering,
         // and frozen into the artifact alongside it. A required provider that
         // fails throws here — which is how the previous live artifact keeps
         // serving, since activation only happens after every step succeeds.
-        frozen = projectStaticPublication({ ...resolved, site: { ...site, domain: host }, media: [], forms: publicRuntime.forms, extensions: publicRuntime.extensions.installations, publicRuntime }, {
+        frozen = await measurePublicationStep('source_project', async () => projectStaticPublication({ ...resolved, site: { ...site, domain: host }, media: [], forms: publicRuntime.forms, extensions: publicRuntime.extensions.installations, publicRuntime }, {
           siteUrl: `https://${host}`, coreCommit: process.env.TYPEROLL_SOURCE_SHA ?? '', publishedAt: contentCutoff,
           noindex: args.versionId !== 'main' || host === fallbackHost, coreBlockTypes: CORE_BLOCK_TYPES,
-        });
+        }));
         // Project first: private fields, provenance and drafts must not reach a provider.
         const content = { version_id: resolved.versionId, pages: frozen.pages, content_types: frozen.contentTypes };
-        const providers = await derivationProvidersFor(args.orgId, args.siteId, publicRuntime.extensions);
+        const providers = await measurePublicationStep('derivation_prepare', () => derivationProvidersFor(args.orgId, args.siteId, publicRuntime.extensions));
         const contentDigest = publicationContentDigest(content), configDigest = publicationConfigDigest(publicRuntime);
-        const derivation = await runBuildDerivations(
+        const derivation = await measurePublicationStep('derivation_run', () => runBuildDerivations(
           {
             org_id: args.orgId, site_id: args.siteId, version_id: resolved.versionId,
             content_digest: contentDigest, content, config_digest: configDigest, provider_version: '',
           },
           providers,
-        );
+        ));
         // The receipt goes on the job, dry runs included, so a derivation can be verified without publishing.
         await store.updateDoc(jobPath, { derivation_receipt: derivationReceipt(contentDigest, configDigest, derivationApps(providers, publicRuntime.extensions), derivation) });
         frozen.authored_noindex = resolved.settings?.sitewide_noindex === true;
@@ -481,15 +487,15 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
             ...(derivation.skipped.length > 0 ? { skipped: derivation.skipped } : {}) };
         }
         // App contract default markup: asked once per build, frozen (the next build's fallback), never fatal.
-        const appMarkup = await prepareExtensionMarkup({ orgId: args.orgId, siteId: args.siteId, frozen, snapshot: publicRuntime.extensions, prior });
+        const appMarkup = await measurePublicationStep('extension_markup', () => prepareExtensionMarkup({ orgId: args.orgId, siteId: args.siteId, frozen, snapshot: publicRuntime.extensions, prior }));
         if (appMarkup.markup) frozen.extension_markup = appMarkup.markup;
         markupWarnings = appMarkup.warnings;
       }
       // Media originals and metadata for a domain-only build come from the public snapshot too.
       const deferReferences = job.publication_intent !== 'domain_prepare' || Boolean(prior?.reference_mapping);
-      const mapped = await publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
+      const mapped = await measurePublicationStep('media_manifest', () => publicationMediaManifest(args.orgId, args.siteId, frozen, host, job.publication_intent === 'domain_prepare' ? prior : undefined, { deferReferences, domains, dryRun: args.dryRun === true,
         // A domain change rebuilds the last publication and never drops a file.
-        acceptMissingMedia: job.publication_intent !== 'domain_prepare' && job.accept_missing_media === true });
+        acceptMissingMedia: job.publication_intent !== 'domain_prepare' && job.accept_missing_media === true }));
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
       const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen)];
       if (warnings.length) await store.updateDoc(jobPath, { warnings });
@@ -497,9 +503,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
       // only its addresses replaced, so the next comparison has a baseline. Clearing authored noindex
       // changes settings the fingerprint cannot replay, so that candidate records none.
-      const impactSnapshot = job.publication_intent === 'domain_prepare'
+      const impactSnapshot = await measurePublicationStep('impact_capture', async () => job.publication_intent === 'domain_prepare'
         ? job.clear_authored_noindex === true ? null : domainChangeImpact(prior?.source_impact_snapshot, `https://${host}`, domains, organization)
-        : await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
+        : capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia));
       const impactLegacy = legacyBaseline(prior, frozen);
       // Links to a redirect host (for example https://www.example.com/page) are frozen as links to the website host.
       const previousOrigins = [site?.domain ? `https://${site.domain}` : '', prior?.site_url ?? '', ...(prior?.reference_mapping?.website_origins ?? []),
@@ -532,19 +538,19 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       else delete frozen.media_redirect_omissions;
       frozen.previous_website_hosts = args.versionId === 'main'
         ? previousWebsiteHosts(savedDomains, host, prior?.site_url ? new URL(prior.site_url).hostname : undefined) : [];
-      const selectedProvider = await selectedBuildProvider(args.orgId);
-      const engine = await readEngineConfiguration(args.orgId, selectedProvider);
+      const selectedProvider = await measurePublicationStep('engine_prepare', () => selectedBuildProvider(args.orgId));
+      const engine = await measurePublicationStep('engine_prepare', () => readEngineConfiguration(args.orgId, selectedProvider));
       const usable = engine?.status === 'ready' || (!!engine?.previous && (engine.status === 'preparing' || engine.status === 'qualifying'));
       frozen.bulk_redirects_enabled = usable;
       freezeShareMediaFallback(frozen);
       const redirectText = pagesRedirectsFile(frozen.redirects ?? [], frozen.settings, frozen.site, { bulkOverflow: true });
       if (pagesBulkRedirects(redirectText).length && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before publishing static redirect overflow.', 409, 'bulk_redirect_build_engine_required');
-      if (pagesBulkRedirects(redirectText).length) await preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
-        await cloudflareClient(args.orgId, fetch, undefined, group.id));
+      if (pagesBulkRedirects(redirectText).length) await measurePublicationStep('redirect_prepare', async () => preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
+        await cloudflareClient(args.orgId, fetch, undefined, group.id)));
       // Fonts are planned and copied now, so no build engine needs network access, Google or the Fonts library to render them.
       // A domain-only republication keeps the fonts its content was frozen with.
       if (!(job.publication_intent === 'domain_prepare' && frozen.settings?.font_plan)) {
-        const siteFonts = await freezeSiteFonts(frozen, prior?.theme_fonts, { orgId: args.orgId, siteId: args.siteId });
+        const siteFonts = await measurePublicationStep('font_prepare', () => freezeSiteFonts(frozen, prior?.theme_fonts, { orgId: args.orgId, siteId: args.siteId }));
         frozen.settings = { ...frozen.settings, font_plan: siteFonts.plan };
         if (siteFonts.theme_fonts) frozen.theme_fonts = siteFonts.theme_fonts; else delete frozen.theme_fonts;
       }
@@ -556,7 +562,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         ...(job.publication_intent === 'domain_prepare' ? { domain_transition_id: args.jobId } : {}) };
       frozen.publication_id = digest(JSON.stringify(stable));
       if (args.dryRun) {
-        await publicationSourceTree(frozen);
+        await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
         assertDryRunValidation(frozen.pages ?? []);
         await finishDryRun(store, jobPath, args, 'source verified (dry-run, no Git push)', contentCutoff);
         terminal = true; return 'ran';
@@ -577,13 +583,13 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         terminal = true; return 'ran';
       }
       // Any Worker release may run the next step; store the renderer it will need first.
-      await freezePublicationRenderer(frozen.core_commit);
+      await measurePublicationStep('renderer_freeze', () => freezePublicationRenderer(frozen.core_commit));
       publication = { hosting_group_id: group.id, hosting_group_revision: group.revision, owner: identity.owner, repo: site?.git_repository ?? generated.pages_project!, project: site?.publishing_migration?.project ?? generated.pages_project!, account_id: cfConnection.cloudflare!.account_id,
         branch: frozen.git_branch, publication_id: frozen.publication_id, content_cutoff: contentCutoff,
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
         // A domain-only candidate is cloned from the live snapshot, so it keeps the app versions live pages already call.
-        extension_versions: publicationExtensionVersions(frozen), ...await saveSnapshot(args, frozen) };
+        extension_versions: publicationExtensionVersions(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
       // An engine update in progress (by another publication or an admin) is awaited before the build, not refused.
       if (site?.publishing_migration && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
@@ -599,7 +605,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const config = githubConfiguration();
     let githubClient: Awaited<ReturnType<typeof githubInstallationClient>> | undefined;
     const github: Awaited<ReturnType<typeof githubInstallationClient>> = async (path, options) => {
-      githubClient ??= await githubInstallationClient({ appId: config.appId, installationId: identity.installation_id, owner: identity.owner, privateKey: config.privateKey });
+      githubClient ??= await measurePublicationStep('github_auth', () => githubInstallationClient({ appId: config.appId, installationId: identity.installation_id, owner: identity.owner, privateKey: config.privateKey }));
       return githubClient(path, options);
     };
     const cloudflare = await measurePublicationStep('resume_preflight', () => cloudflareClient(args.orgId, fetch, undefined, group.id));
@@ -676,30 +682,30 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await measurePublicationStep('resource_claim', () => claimCloudflareResource(args.orgId, publication!.account_id, 'pages_project', publication!.project, { siteId: args.siteId }));
     if (!publication.commit) {
       const frozen = await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!));
-      const files = await publicationSourceTree(frozen);
+      const files = await measurePublicationStep('source_tree', () => publicationSourceTree(frozen));
       // The repository name is settled with GitHub here, not while freezing the source.
-      const repo = await siteRepositoryName(args.orgId, args.siteId, site, github, publication.owner);
+      const repo = await measurePublicationStep('repository_prepare', () => siteRepositoryName(args.orgId, args.siteId, site, github, publication!.owner));
       if (repo !== publication.repo) {
         publication = { ...publication, repo };
         await assertLease();
         await store.updateDoc(jobPath, { git_publication: publication });
       }
       const repoRoot = `/repos/${publication.owner}/${publication.repo}`;
-      let repository = await github(repoRoot, { missing: true });
+      let repository = await measurePublicationStep('repository_prepare', () => github(repoRoot, { missing: true }));
       if (!repository) {
-        await createGithubRepository(args.orgId, github, identity, {
-          name: publication.repo, private: true, auto_init: true, has_issues: false, has_projects: false, has_wiki: false,
+        await measurePublicationStep('repository_prepare', () => createGithubRepository(args.orgId, github, identity, {
+          name: publication!.repo, private: true, auto_init: true, has_issues: false, has_projects: false, has_wiki: false,
           description: generatedRepositoryDescription(args.orgId, args.siteId),
-        });
-        repository = await github(repoRoot);
+        }));
+        repository = await measurePublicationStep('repository_prepare', () => github(repoRoot));
       }
       if (repository.private !== true || String(repository.owner?.id) !== identity.account_id || repository.archived || repository.description !== generatedRepositoryDescription(args.orgId, args.siteId)) {
         throw new ConnectionError('The generated repository does not match this organization. Check GitHub publishing access.', 409);
       }
-      repository = await ensureGithubMainBranch(github, { owner: publication.owner, repo: publication.repo, repository });
-      let connectedProject = publication.build_engine_revision
-        ? await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration) })
-        : await cloudflare(projectRoot, { missing: true });
+      repository = await measurePublicationStep('repository_prepare', () => ensureGithubMainBranch(github, { owner: publication!.owner, repo: publication!.repo, repository }));
+      let connectedProject = await measurePublicationStep('project_prepare', () => publication!.build_engine_revision
+        ? prepareStaticProject(cloudflare, projectRoot, { project: publication!.project, owner: publication!.owner, repo: publication!.repo, repository, requireExisting: Boolean(site?.publishing_migration) })
+        : cloudflare(projectRoot, { missing: true }));
       if (!connectedProject) {
         await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
         await cloudflare(`/accounts/${publication.account_id}/pages/projects`, { method: 'POST', body: pagesProjectBody({ owner: publication.owner, repo: publication.repo, repository, project: publication.project }) });
@@ -727,7 +733,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       await store.updateDoc(jobPath, { phase: 'publishing to GitHub' });
       await assertLease();
-      const pushed = await publishTree(github, { owner: publication.owner, repo: publication.repo, branch: publication.branch, files, message: `Publish ${args.versionId} ${publication.publication_id.slice(0, 12)}` });
+      const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files, message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}` }));
       publication = { ...publication, commit: pushed.commit, project_prepared: true };
       // Record the Git commit before Pages setup: recovery must never capture newer CMS edits.
       await assertLease();
@@ -764,7 +770,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (!publication.build_task_key) {
         // Nothing has been built with the bound engine yet: an outdated engine may be updated first.
         const current = await store.getDoc<GitJob>(jobPath);
-        const step = await prepareEngineForBuild(args.orgId, publication.build_provider ?? 'cloudflare', current?.engine_update);
+        const step = await measurePublicationStep('engine_prepare', () => prepareEngineForBuild(args.orgId, publication!.build_provider ?? 'cloudflare', current?.engine_update));
         if (step.state === 'waiting') {
           await assertLease();
           await store.updateDoc(jobPath, { engine_update: step.record, phase: step.phase });
@@ -790,12 +796,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           throw new ConnectionError(`${engineRuntimeMessage(engineRuntime(engine), false)}${update?.state === 'kept' && update.message ? ` ${update.message}` : ''} The live site is unchanged.`, 409, 'build_engine_update_required',
             { node_version: engineRuntime(engine), required_node_version: BUILD_RUNTIME, auto_update: autoUpdate });
         }
-        const source = await publicationSourceTree(await readSnapshot(args, publication));
+        const source = await measurePublicationStep('source_tree', async () => publicationSourceTree(await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!))));
         const retry = (await store.getDoc<GitJob>(jobPath))?.engine_update?.reason === 'known_failure';
-        const queued = await enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
-          publication_id: publication.publication_id, commit: publication.commit!, branch: publication.branch }, source, 'publication', { requeueFailed: retry });
+        const queued = await measurePublicationStep('build_enqueue', () => enqueueBuild(engine, { org_id: args.orgId, site_id: args.siteId, version_id: args.versionId, job_id: args.jobId,
+          publication_id: publication!.publication_id, commit: publication!.commit!, branch: publication!.branch }, source, 'publication', { requeueFailed: retry }));
         // A stopped background preparation means this build encodes the images itself: say why it takes longer (SE-07).
-        const preparation = await mediaPreparationStatus(args.orgId, args.siteId).catch(() => null);
+        const preparation = await measurePublicationStep('media_status', () => mediaPreparationStatus(args.orgId, args.siteId)).catch(() => null);
         if (preparation?.state === 'failed' || (preparation?.state === 'queued' && preparation.error_code)) {
           const current = await store.getDoc<GitJob>(jobPath);
           await store.updateDoc(jobPath, { media_preparation: { state: preparation.state, error_code: preparation.error_code, error: preparation.error,
@@ -822,9 +828,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // receipt. An engine that returns the whole site predates that; the
         // coordinator never uploads site files itself.
         if (!result.direct) throw new ConnectionError('This build engine returned the whole site instead of a direct upload receipt. Update the build engine in Publishing → Builds, then retry the publication.', 409, 'build_engine_update_required');
-        const staticChecks = await measurePublicationStep('static_checks_save', () => saveStaticChecks(args.orgId, result.files, acquired.last_publication?.static_checks_key ?? undefined, result.direct));
-        publication = { ...publication, static_checks_key: staticChecks };
-        if (result.direct && engine.static_verification) publication = { ...publication, ...await measurePublicationStep('verification_plan_save', () => saveCustomerVerification(args.orgId, publication!, result.direct!, acquired.last_publication)) };
+        const verification = await measurePublicationStep('static_verification_prepare', () => saveStaticPublicationVerification(
+          args.orgId, publication!, result.files, acquired.last_publication, result.direct, engine.static_verification === true));
+        publication = { ...publication, ...verification };
         await store.updateDoc(jobPath, { git_publication: publication, phase: 'uploading static files to the Hosting Group',
           ...(result.task.seo_report ? { seo_report: result.task.seo_report } : {}),
           ...(result.task.render_report ? { render_report: result.task.render_report } : {}),

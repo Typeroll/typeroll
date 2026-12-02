@@ -1,3 +1,5 @@
+import { preparedMediaReuse } from './media-prepared.mjs';
+export { preparedEntryKey } from './media-prepared.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -7,8 +9,8 @@ import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_WIDTHS, SHARE_RECIPE_VERSION, mediaVariantCandidates, mediaVariantSuffix, shareBackground, shareCopyTarget } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
-import { shareFallbackPlan, validPreparedShareCopy } from './share-fallback.mjs';
-import { isSelectedShareImage, isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
+import { shareFallbackPlan } from './share-fallback.mjs';
+import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 // Only this module can pass a whole-publication proof into its bounded slices.
@@ -519,12 +521,22 @@ export async function prepareMedia(publication, root, options = {}) {
   return [...retainedFiles, ...sameHostFiles];
 }
 
-/** Prepared metadata belongs to the exact entry, delivery paths and local rendering role. */
-export function preparedEntryKey(publication, manifest, entry, remoteShareOnly = manifest === publication.media_manifest && Boolean(shareFallbackPlan(publication))) {
-  return hash(JSON.stringify({ format: 1, recipe: MEDIA_RECIPE_VERSION, share_recipe: SHARE_RECIPE_VERSION,
-    receipt: mediaReceiptKey(manifest, entry), delivery: manifest.delivery, website_host: manifest.website_host, media_host: manifest.media_host, share_background: manifest.share_background,
-    cdn_url: entry.cdn_url, icon: isSiteIconEntry(publication, entry), share: isSelectedShareImage(publication, entry),
-    remote_share_only: remoteShareOnly }));
+/**
+ * Capability for updated supervisors: no storage access, no output bytes, only
+ * references into their already verified receipt. Older engines keep using
+ * prepareMediaBatch's unchanged <=100-entry cursor protocol.
+ */
+export function preparedMediaWindows(publication, { reusableFiles = {}, preparedEntries = {} } = {}) {
+  const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
+  const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
+  const remoteShareOnly = Boolean(shareFallbackPlan(publication)), windows = [];
+  for (let cursor = 0; cursor < entries.length; cursor += 100) {
+    const group = entries.slice(cursor, cursor + 100);
+    const candidates = group.map(({ manifest, entry }) => preparedMediaReuse(publication, manifest, entry, reusableFiles,
+      preparedEntries, manifest === publication.media_manifest && remoteShareOnly));
+    windows.push({ cursor, keys: candidates.every(value => value.reusable) ? candidates.map(value => value.key) : null });
+  }
+  return { format: 1, publication_id: publication.publication_id, total: entries.length, windows };
 }
 
 /** Prepare a bounded slice of the frozen library; the coordinator owns the cursor. */
@@ -542,16 +554,10 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
     const group = entries.slice(next, next + size);
     const results = await Promise.allSettled(group.map(async ({ manifest, entry }) => {
       const currentRemoteShareOnly = manifest === publication.media_manifest && remoteShareOnly;
-      const key = metadataEnabled ? preparedEntryKey(publication, manifest, entry, currentRemoteShareOnly) : null, prior = key ? preparedEntries[key] : undefined;
-      // Local favicon/share rendering still needs bytes. Every website file
-      // omitted here must independently exist in the exact Pages target.
-      const reusable = materialize && prior?.media?.[0]?.id === entry.id && Array.isArray(prior.files) &&
-        !isSiteIconEntry(publication, entry) && (!isShareImageEntry(publication, entry) || currentRemoteShareOnly) &&
-        (!currentRemoteShareOnly || validPreparedShareCopy(publication, manifest, entry, prior.media[0],
-          isShareImageEntry(publication, entry) || needsShareDerivative(publication, entry, prior.media[0].width))) &&
-        prior.files.every(file => !file.local_only && typeof file.path === 'string' &&
-          reusableFiles[file.path.slice(1)]?.sha256 === file.sha256 && reusableFiles[file.path.slice(1)]?.size === file.size);
-      if (reusable) {
+      const { key, prior, reusable } = metadataEnabled
+        ? preparedMediaReuse(publication, manifest, entry, reusableFiles, preparedEntries, currentRemoteShareOnly)
+        : { key: null, prior: undefined, reusable: false };
+      if (materialize && reusable) {
         files.push(...prior.files.map(file => ({ path: file.path, sha256: file.sha256, size: file.size, reused: true })));
         if (manifest === publication.media_manifest) {
           const generated = Object.fromEntries(['width', 'height', 'variants', 'share_copy'].filter(name => Object.hasOwn(prior.media[0], name)).map(name => [name, prior.media[0][name]]));

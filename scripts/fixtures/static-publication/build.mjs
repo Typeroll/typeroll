@@ -11,7 +11,7 @@ import { writeSiteIcons, readFrozenIcon } from './site-icons.mjs';
 import { writeShareImages, readFrozenShareImage } from './share-images.mjs';
 import { readPublicationContent } from './content.mjs';
 import { resolvePublicationReferences } from './references.mjs';
-import { createRenderPlan, inspectRenderCache, encodeRenderCache, cacheInvalidations, hydrateRouteReceipt, MAX_RENDER_CACHE_BYTES, MAX_RENDER_CACHE_DECODED_BYTES, RENDER_CACHE_FORMAT } from '../packages/site-template/src/lib/publication-render-cache.mjs';
+import { createRenderPlan, inspectRenderCache, createRenderCacheEncoder, cacheInvalidations, hydrateRouteReceipt, MAX_RENDER_CACHE_BYTES, RENDER_CACHE_FORMAT, RENDER_CACHE_INPUT_FILE } from '../packages/site-template/src/lib/publication-render-cache.mjs';
 
 console.log('TYPEROLL_BUILD_RUNTIME ' + JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version }));
 const timing = {}, buildStarted = Date.now(); let phaseStarted = buildStarted;
@@ -49,7 +49,7 @@ if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(versionId)) throw new Error('Invalid froz
 const work = path.join(root, '.publication-work');
 await fs.rm(work, { recursive: true, force: true });
 const cacheFile = path.join(root, '.publication-cache.json');
-let previousCache = null, cacheSnapshotSha256 = null;
+let previousCache = null, cacheSnapshotSha256 = null, cacheSnapshotBytes = null;
 const cacheReport = { read: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced' : 'missing' };
 if (process.env.TYPEROLL_FULL_BUILD !== '1') {
   try {
@@ -60,7 +60,10 @@ if (process.env.TYPEROLL_FULL_BUILD !== '1') {
       const cacheBytes = await fs.readFile(cacheFile);
       const result = inspectRenderCache(cacheBytes);
       previousCache = result.cache; cacheReport.read = result.read;
-      if (previousCache) cacheSnapshotSha256 = createHash('sha256').update(cacheBytes).digest('hex');
+      if (previousCache) {
+        cacheSnapshotSha256 = createHash('sha256').update(cacheBytes).digest('hex');
+        cacheSnapshotBytes = cacheBytes;
+      }
       cacheReport.read_bytes = stat.size;
     }
   } catch (error) { cacheReport.read = error.code === 'ENOENT' ? 'missing' : 'read_failed'; }
@@ -71,8 +74,11 @@ const renderPlan = createRenderPlan(publication, manifest, process.version, buil
 cacheReport.inputs = renderPlan.inputs;
 cacheReport.invalidations = cacheInvalidations(previousCache, renderPlan);
 await fs.writeFile(path.join(cacheWork, 'input.json'), JSON.stringify({
-  plan: renderPlan, cache: previousCache, cache_snapshot_sha256: cacheSnapshotSha256,
+  plan: renderPlan, cache: null, cache_snapshot_sha256: cacheSnapshotSha256,
+  ...(cacheSnapshotBytes ? { cache_file: RENDER_CACHE_INPUT_FILE } : {}),
 }));
+if (cacheSnapshotBytes) await fs.writeFile(path.join(work, RENDER_CACHE_INPUT_FILE), cacheSnapshotBytes);
+cacheSnapshotBytes = null;
 markPhase('cache_read');
 const fixtures = path.join(work, 'fixtures');
 const base = 'organizations/default/sites/default';
@@ -135,15 +141,16 @@ if (result.error || result.status !== 0) throw new Error('Static renderer build 
 markPhase('astro');
 // Capture raw HTML before bundling/search/extension postprocessing. Every run
 // rebuilds the complete route inventory and global output from this complete tree.
-let cacheRoutes = Object.create(null);
+const cacheEncoder = createRenderCacheEncoder({ format: RENDER_CACHE_FORMAT, origins: renderPlan.origins, domainKey: renderPlan.domainKey, inputs: renderPlan.inputs });
 const currentRoutes = new Set();
-let rendered = 0, reused = 0, cacheBytes = 0, omittedRoutes = 0, receiptBytes = 0, referenceRoutes = 0, reusedHtmlBytes = 0;
+let rendered = 0, reused = 0, omittedRoutes = 0, receiptBytes = 0, referenceRoutes = 0, reusedHtmlBytes = 0;
 for (const name of await fs.readdir(cacheWork)) {
   if (name === 'input.json') continue;
   const bytes = await fs.readFile(path.join(cacheWork, name), 'utf8'); receiptBytes += Buffer.byteLength(bytes);
   const receipt = JSON.parse(bytes);
   if (receipt.cache_reference) referenceRoutes++;
   const { pathname, reused: hit, reason, ...entry } = hydrateRouteReceipt(receipt, previousCache, cacheSnapshotSha256);
+  if (currentRoutes.has(pathname)) throw Error('Duplicate render cache route');
   currentRoutes.add(pathname);
   if (hit) {
     // Only the freshly discovered inventory emits reuse receipts. Never copy
@@ -156,8 +163,7 @@ for (const name of await fs.readdir(cacheWork)) {
     await fs.writeFile(destination, entry.html);
     reusedHtmlBytes += Buffer.byteLength(entry.html);
   }
-  const entryBytes = Buffer.byteLength(JSON.stringify(entry)) + Buffer.byteLength(JSON.stringify(pathname)) + 2;
-  if (typeof entry.html === 'string' && Buffer.byteLength(entry.html) <= 4 * 1024 * 1024 && cacheBytes + entryBytes <= MAX_RENDER_CACHE_DECODED_BYTES - 65536) { cacheRoutes[pathname] = entry; cacheBytes += entryBytes; }
+  if (typeof entry.html === 'string' && Buffer.byteLength(entry.html) <= 4 * 1024 * 1024) cacheEncoder.addRoute(pathname, entry);
   else omittedRoutes++;
   if (hit) reused++; else rendered++;
 }
@@ -211,7 +217,7 @@ if (!validation.passed) { console.error(JSON.stringify(validation.errors.slice(0
 markPhase('validation');
 // Commit cache only after the complete output succeeds; it never enters dist or Git.
 try {
-  const encoded = encodeRenderCache({ format: RENDER_CACHE_FORMAT, origins: renderPlan.origins, domainKey: renderPlan.domainKey, inputs: renderPlan.inputs, routes: cacheRoutes });
+  const encoded = cacheEncoder.encode();
   if (!encoded) throw Error('Cache metadata exceeds its size limit');
   await fs.writeFile(cacheFile + '.tmp', encoded.bytes);
   await fs.rename(cacheFile + '.tmp', cacheFile);

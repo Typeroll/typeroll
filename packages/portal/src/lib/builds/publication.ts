@@ -2,6 +2,7 @@ import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { type ProviderClient } from '../publishing/providers.mjs';
 import { buildStorage } from './storage';
+import { measurePublicationStep } from '../publishing/coordinator-timing';
 import { sha256 } from './contract.mjs';
 import type { DirectReceipt } from './direct-upload.mjs';
 import { staticManifestChecks, staticChecks, verifyStaticResponse, ProbeByteBudgetError, type RetainedImmutable, type RetainedRemoval, type StaticCheck, type StaticObservation } from './verification';
@@ -18,21 +19,59 @@ export interface CustomerVerification {
   verification_task_key?: string | null; build_task_key?: string | null; build_provider?: BuildProvider;
 }
 
-export async function saveCustomerVerification(org: string, current: CustomerVerification, direct: DirectReceipt, previous?: CustomerVerification) {
+function customerVerificationPlan(current: CustomerVerification, direct: DirectReceipt, checks: StaticCheck[], old: StaticCheck[], previous?: CustomerVerification | null) {
   const controls = staticControlsHash(direct.controls);
+  const reuse = !!previous && previous.static_controls_sha256 === controls &&
+    ['account_id', 'project', 'website_host', 'domain_revision'].every(key => current[key as keyof CustomerVerification] === previous[key as keyof CustomerVerification]);
+  const changed = changedStaticChecks(checks, old, reuse);
+  const probes = selectStaticProbes(checks, changed);
+  if (!probes.some(check => check.route === '/.well-known/typeroll/publication.json')) throw new ConnectionError('The publication marker exceeds the coordinator probe budget.', 409);
+  return { controls, changed, probes };
+}
+
+function staticCheckObject(org: string, value: StaticCheck[]) {
+  const bytes = Buffer.from(JSON.stringify(value));
+  return { bytes, key: `builds/${org}/checks/${sha256(bytes)}.json` };
+}
+
+async function persistCheckObjects(storage: { put: (key: string, bytes: Buffer) => Promise<void> }, objects: Array<ReturnType<typeof staticCheckObject>>) {
+  // Immutable content addresses permit independent writes. Drain siblings before
+  // returning a failure so no storage client is closed under an active request.
+  const unique = new Map(objects.map(object => [object.key, object]));
+  const results = await Promise.allSettled([...unique.values()].map(object => storage.put(object.key, object.bytes)));
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure?.status === 'rejected') throw failure.reason;
+}
+
+export async function saveCustomerVerification(org: string, current: CustomerVerification, direct: DirectReceipt, previous?: CustomerVerification) {
   return buildStorage(org, async storage => {
     const checks = JSON.parse((await storage.read(current.static_checks_key!, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[];
     const old = previous?.static_checks_key ? JSON.parse((await storage.read(previous.static_checks_key, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[] : [];
-    const reuse = !!previous && previous.static_controls_sha256 === controls &&
-      ['account_id', 'project', 'website_host', 'domain_revision'].every(key => current[key as keyof CustomerVerification] === previous[key as keyof CustomerVerification]);
-    const changed = changedStaticChecks(checks, old, reuse);
-    const probes = selectStaticProbes(checks, changed);
-    if (!probes.some(check => check.route === '/.well-known/typeroll/publication.json')) throw new ConnectionError('The publication marker exceeds the coordinator probe budget.', 409);
-    const save = async (value: StaticCheck[]) => {
-      const bytes = Buffer.from(JSON.stringify(value)), key = `builds/${org}/checks/${sha256(bytes)}.json`;
-      await storage.put(key, bytes); return key;
-    };
-    return { static_controls_sha256: controls, verification_checks_key: await save(changed), probe_checks_key: await save(probes) };
+    const plan = customerVerificationPlan(current, direct, checks, old, previous);
+    const changed = staticCheckObject(org, plan.changed), probes = staticCheckObject(org, plan.probes);
+    await persistCheckObjects(storage, [changed, probes]);
+    return { static_controls_sha256: plan.controls, verification_checks_key: changed.key, probe_checks_key: probes.key };
+  });
+}
+
+/** Compute all lists from the same authoritative prior read before publishing any checkpoint. */
+export async function saveStaticPublicationVerification(org: string, current: CustomerVerification, files: Record<string, Buffer>, previous?: CustomerVerification | null, direct?: DirectReceipt | null, verify = false) {
+  return buildStorage(org, async storage => {
+    // Prior entries are also needed for removals when account/domain/control
+    // changes prohibit reusing their verification proofs.
+    const old = previous?.static_checks_key ? JSON.parse((await storage.read(previous.static_checks_key, 32 * 1024 * 1024)).toString('utf8')) as StaticCheck[] : [];
+    const checks = direct ? staticManifestChecks(direct.files, Buffer.from(direct.controls._redirects ?? '', 'base64').toString('utf8'), old) : staticChecks(files, old);
+    const full = staticCheckObject(org, checks);
+    const plan = direct && verify ? customerVerificationPlan(current, direct, checks, old, previous) : null;
+    const changed = plan ? staticCheckObject(org, plan.changed) : null, probes = plan ? staticCheckObject(org, plan.probes) : null;
+    const others = [changed, probes].filter((value): value is NonNullable<typeof value> => !!value && value.key !== full.key);
+    const results = await Promise.allSettled([
+      measurePublicationStep('static_checks_save', () => storage.put(full.key, full.bytes)),
+      ...(plan ? [measurePublicationStep('verification_plan_save', () => persistCheckObjects(storage, others))] : []),
+    ]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    return { static_checks_key: full.key, ...(plan ? { static_controls_sha256: plan.controls, verification_checks_key: changed!.key, probe_checks_key: probes!.key } : {}) };
   });
 }
 

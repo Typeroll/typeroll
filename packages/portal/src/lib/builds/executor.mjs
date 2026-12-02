@@ -1,3 +1,5 @@
+import { preparedMediaReuse } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
+import { shareFallbackPlan } from '../../../../../scripts/fixtures/static-publication/share-fallback.mjs';
 import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
@@ -351,17 +353,79 @@ export function runStep(binary, args, { cwd, env, timeout, signal }) {
   });
 }
 
+/** Validate only receipt references from an offline frozen-media prepass. */
+export function cachedMediaWindows(plan, publication, preparedEntries, reusableFiles, sourceHash) {
+  const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
+  const entries = manifests.flatMap(manifest => manifest.entries.map(entry => ({ manifest, entry })));
+  if (plan?.format !== 1 || plan.publication_id !== publication.publication_id || plan.source_sha256 !== sourceHash ||
+      plan.total !== entries.length || !Array.isArray(plan.windows) || plan.windows.length !== Math.ceil(entries.length / 100)) throw Error('media_reuse_plan_scope');
+  const result = new Map(), remoteShareOnly = Boolean(shareFallbackPlan(publication));
+  for (const [index, window] of plan.windows.entries()) {
+    const cursor = index * 100, group = entries.slice(cursor, cursor + 100);
+    if (window.cursor !== cursor || window.keys !== null && (!Array.isArray(window.keys) || window.keys.length !== group.length)) throw Error('media_reuse_plan_window');
+    if (window.keys === null) continue;
+    const batch = { cursor: cursor + group.length, total: entries.length, files: [], media: [], prepared_entries: {}, metadata_reused: group.length };
+    for (const [offset, key] of window.keys.entries()) {
+      const { manifest, entry } = group[offset];
+      const expected = preparedMediaReuse(publication, manifest, entry, reusableFiles, preparedEntries, manifest === publication.media_manifest && remoteShareOnly);
+      if (key !== expected.key || !expected.reusable) throw Error('media_reuse_plan_identity');
+      const prior = expected.prior;
+      if (!/^[a-f0-9]{64}$/.test(key) || !prior || prior.media?.length !== 1 || !Array.isArray(prior.files) ||
+          ['id', 'sha256', 'cdn_url', 'source_key', 'public_key', 'public_path', 'mime_type', 'size_bytes'].some(name => prior.media[0][name] !== entry[name])) throw Error('media_reuse_plan_provenance');
+      for (const file of prior.files) {
+        if (file.local_only || typeof file.path !== 'string' || !file.path.startsWith('/') ||
+            !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') || !Number.isSafeInteger(file.size) || file.size < 0 ||
+            reusableFiles[file.path.slice(1)]?.sha256 !== file.sha256 || reusableFiles[file.path.slice(1)]?.size !== file.size) throw Error('media_reuse_plan_files');
+        assertFilePath(file.path.slice(1), { artifact: true });
+        batch.files.push({ path: file.path, sha256: file.sha256, size: file.size, reused: true });
+      }
+      if (manifest === publication.media_manifest) batch.media.push({ ...entry,
+        ...Object.fromEntries(['width', 'height', 'variants', 'share_copy'].filter(name => Object.hasOwn(prior.media[0], name)).map(name => [name, prior.media[0][name]])) });
+      batch.prepared_entries[key] = prior;
+    }
+    result.set(cursor, batch);
+  }
+  return result;
+}
+
+/** Preserve fixed grant windows even when a materialization batch exhausts its time budget. */
+export async function materializeMediaBatches(total, cachedWindows, materialize) {
+  const prepared = { files: [], media: [], prepared_entries: {}, metadata_reused: 0 };
+  let cursor = 0;
+  while (cursor < total) {
+    const maximum = Math.min(cachedWindows.size ? 100 - cursor % 100 : 100, total - cursor);
+    const result = cachedWindows.get(cursor) ?? await materialize(cursor, maximum);
+    if (!Number.isSafeInteger(result.cursor) || result.cursor <= cursor || result.cursor > cursor + maximum || result.total !== total ||
+        !Array.isArray(result.files) || !Array.isArray(result.media) ||
+        result.metadata_reused !== undefined && (!Number.isSafeInteger(result.metadata_reused) || result.metadata_reused < 0 || result.metadata_reused > result.cursor - cursor)) throw Error('media_materialization_scope_mismatch');
+    prepared.files.push(...result.files); prepared.media.push(...result.media);
+    Object.assign(prepared.prepared_entries, result.prepared_entries ?? {});
+    prepared.metadata_reused += result.metadata_reused ?? 0; cursor = result.cursor;
+  }
+  return prepared;
+}
+
+/** Retry only the read-only Pages upload-grant request, never state-changing callbacks. */
+export async function requestBuildCoordinator({ root, revision, action, token, body, fetchImpl = fetch,
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)), log = message => console.log(message) }) {
+  const encoded = JSON.stringify({ revision, ...body });
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchImpl(`${root}/${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: encoded });
+    if (response.ok) return response.json();
+    await response.body?.cancel().catch(() => {});
+    if (action !== 'direct-upload' || attempt !== 0 || ![502, 503, 504].includes(response.status)) throw Error(`coordinator_${response.status}`);
+    try { log('TYPEROLL_BUILD_RETRY direct_upload_grant attempt=1 next=2'); } catch { /* Logging never changes recovery. */ }
+    await wait(250);
+  }
+}
+
 export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob) {
   if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
   const origin = new URL(config.origin);
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password || !/^[a-zA-Z0-9_-]{1,128}$/.test(config.org_id)) throw Error('invalid_build_coordinator');
   const root = `${origin.origin}/api/builds/runner/${config.org_id}`;
-  const request = async (action, token, body) => {
-    const response = await fetchImpl(`${root}/${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: config.revision, ...body }) });
-    if (!response.ok) throw Error(`coordinator_${response.status}`);
-    return response.json();
-  };
+  const request = (action, token, body) => requestBuildCoordinator({ root, revision: config.revision, action, token, body, fetchImpl });
   const job = claimedJob ?? await request('claim', runnerToken, { protocol: 1, media_batch_access: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, diagnostics: true });
   if (!job) { console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'idle' })); return; }
   // Exact credential values this attempt holds; removed from anything it reports.
@@ -547,18 +611,34 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         await writeWorkFile(work, '.typeroll-runner/prepared-entries.json', JSON.stringify(preparedEntries));
         // Only this trusted media stage receives exact publication-scoped object grants.
         if (job.media_access_batched && job.media_total) {
-          const prepared = { publication_id: job.identity.publication_id, media: [], files: [], prepared_entries: {} };
-          let cursor = 0;
-          while (cursor < job.media_total) {
-            const access = await request('media-access', job.token, { ...attempt, cursor });
+          let cachedWindows = new Map(), grantRequests = 0, sandboxStarts = 0, prepass = 0;
+          // Capability is frozen with the publication, never imported into the supervisor.
+          // No credential or network access enters this optional metadata-only sandbox.
+          if (Object.keys(preparedEntries).length && files['scripts/media.mjs']?.includes('export function preparedMediaWindows(')) {
+            try {
+              await writeWorkFile(work, '.typeroll-runner/media-reuse.mjs',
+                "import fs from 'node:fs/promises'; import { createHash } from 'node:crypto'; import { preparedMediaWindows } from '../scripts/media.mjs'; const bytes=await fs.readFile('/work/publication.json'); const publication=JSON.parse(bytes); const result=preparedMediaWindows(publication,{reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8')),preparedEntries:JSON.parse(await fs.readFile('/work/.typeroll-runner/prepared-entries.json','utf8'))}); result.source_sha256=createHash('sha256').update(bytes).digest('hex'); await fs.writeFile('/work/.typeroll-runner/media-reuse.json',JSON.stringify(result));");
+              prepass = 1; sandboxStarts++;
+              await run(['.typeroll-runner/media-reuse.mjs'], false);
+              const plan = JSON.parse(await readWorkFile(work, '.typeroll-runner/media-reuse.json', 4 * 1024 * 1024));
+              cachedWindows = cachedMediaWindows(plan, JSON.parse(files['publication.json']), preparedEntries, reusable, sha256(files['publication.json']));
+            } catch { console.log('TYPEROLL_MEDIA_CACHE metadata prepass unavailable; materializing ordinary batches'); }
+          }
+          const prepared = await materializeMediaBatches(job.media_total, cachedWindows, async (cursor, maximum) => {
+            const access = await request('media-access', job.token, { ...attempt, cursor }); grantRequests++;
             secretValues(access, secrets);
             await writeWorkFile(work, '.typeroll-runner/materialize.mjs',
-              "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const result=await prepareMediaBatch(publication,'/work'," + cursor + ",{materialize:true,captureMetadata:true,reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8')),preparedEntries:JSON.parse(await fs.readFile('/work/.typeroll-runner/prepared-entries.json','utf8'))}); await fs.writeFile('/work/.typeroll-runner/materialized.json',JSON.stringify(result));");
+              "import fs from 'node:fs/promises'; import { prepareMediaBatch } from '../scripts/media.mjs'; const publication=JSON.parse(await fs.readFile('/work/publication.json','utf8')); const result=await prepareMediaBatch(publication,'/work'," + cursor + ",{materialize:true,captureMetadata:true,maxEntries:" + maximum + ",reusableFiles:JSON.parse(await fs.readFile('/work/.typeroll-runner/reusable-media.json','utf8')),preparedEntries:JSON.parse(await fs.readFile('/work/.typeroll-runner/prepared-entries.json','utf8'))}); await fs.writeFile('/work/.typeroll-runner/materialized.json',JSON.stringify(result));");
+            sandboxStarts++;
             await run(['.typeroll-runner/materialize.mjs'], true, { TYPEROLL_BUILD_MEDIA_ACCESS: JSON.stringify(access) });
-            const result = JSON.parse(await readWorkFile(work, '.typeroll-runner/materialized.json'));
-            if (result.cursor <= cursor || result.cursor > Math.min(cursor + 100, job.media_total) || result.total !== job.media_total || !Array.isArray(result.files) || !Array.isArray(result.media)) throw Error('media_materialization_scope_mismatch');
-            prepared.files.push(...result.files); prepared.media.push(...result.media); Object.assign(prepared.prepared_entries, result.prepared_entries ?? {}); mediaReport.metadata_reused += result.metadata_reused ?? 0; cursor = result.cursor;
-          }
+            return JSON.parse(await readWorkFile(work, '.typeroll-runner/materialized.json'));
+          });
+          mediaReport.metadata_reused = prepared.metadata_reused;
+          prepared.publication_id = job.identity.publication_id;
+          mediaReport.batching ??= { prepasses: 0, grant_requests: 0, sandbox_starts: 0, skipped_windows: 0 };
+          for (const [key, count] of Object.entries({ prepasses: prepass, grant_requests: grantRequests, sandbox_starts: sandboxStarts, skipped_windows: cachedWindows.size })) mediaReport.batching[key] += count;
+          console.log('TYPEROLL_MEDIA_BATCHING ' + JSON.stringify({ prepass, grant_requests: grantRequests, sandbox_starts: sandboxStarts,
+            skipped_windows: cachedWindows.size, metadata_reused: mediaReport.metadata_reused }));
           const byId = new Map(prepared.media.map(media => [media.id, media]));
           const publication = JSON.parse(files['publication.json']);
           if (publication.media_manifest.entries.some(entry => !byId.has(entry.id))) throw Error('media_materialization_incomplete');

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.73
+
+- Retry a transient 502/503/504 response once when reading a Pages asset-upload grant, without replaying publication mutations or rebuilding a completed artifact.
+- Expose optional bounded media-batching operation counts in deployment build reports; older engine reports remain compatible. Update the shared MCP contract accordingly.
+- Skip complete reusable media windows in updated organization engines after a credential-free prepass and independent source/role/storage identity checks; retain bounded grants for cold inputs, icons and required fallbacks. Existing engines keep their compatible path.
+- Pass exact compressed render-cache snapshots between renderer processes, serialize retained entries once and reuse immutable dependency hashes within one route-selection pass. Preserve cache format, byte limits, corruption fallback and complete output validation.
+- Compute static verification lists together from one authoritative prior read, deduplicate immutable writes and drain all writes before publishing their references. Preserve removals, scope guards, probe budgets and existing job formats.
+- Attribute source preparation, repository/Git operations, engine enqueue and awaited scheduling to fixed timing labels without changing publication identity or exposing content.
+
 ## 0.3.72
 
 - Update the storage XML parser to 5.12.1 to fix malformed-attribute validation denial of service; retain the current Firebase and storage SDK versions.

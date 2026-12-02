@@ -775,9 +775,10 @@ re-downloading every unchanged image for verification.
 Typeroll performs bounded checks of publication identity and relevant public
 responses, including small page, asset and removed-route samples. These checks
 are not an exhaustive second download of the site. The existing site remains
-available until verification completes. Existing engines must be updated before
-starting new shared publications; already frozen older jobs retain their original
-artifact and verification path.
+available until verification completes. Engines lacking the required Node
+runtime, direct-upload or static-verification capabilities must be updated before
+starting new shared publications. Supported older engines remain compatible;
+already frozen older jobs retain their original artifact and verification path.
 
 Preparation has a six-hour overall limit, and public verification has its own
 45-minute window after the build completes. Direct static output follows the
@@ -1095,6 +1096,32 @@ its own completed domain preparation after its traffic/cache work is recorded.
 External drift and failed current-file checks still take the normal recovery
 path. Startup, provider queues and required publication checks still contribute
 to elapsed time, so one changed Page does not imply a fixed publication time.
+
+From Core 0.3.73, once the hosting operator deploys that release, verification
+lists are computed together from one bounded read of the previous publication.
+The current file inventory, changed-file checks and small coordinator probes
+keep their existing content-addressed references and scope checks. Independent
+list writes complete before the publication records any of those references.
+Removed files and changed accounts, domains or control files still require
+the normal checks.
+
+New frozen renderers also pass the exact compressed render-cache snapshot to
+the renderer rather than serializing all cached HTML into its input document.
+The snapshot hash, size bounds, route inventory and complete output validation
+remain required; this does not change the cache format or make old frozen
+publications use a newer renderer.
+
+An updated organization build engine can additionally skip complete media
+batches whose exact prepared metadata is reusable. Its initial cache prepass
+has no network access or storage credentials. Batches requiring original bytes,
+icons, changed roles or local fallbacks still receive their normal scoped
+access and checks. Existing engines remain compatible but keep their previous
+per-batch overhead until their normal update. Updated engines report optional
+`build_report.media.batching` counters for prepasses, grant requests, sandbox
+starts and skipped windows through the deployment API and MCP. They are totals
+for materialization attempts, not an image/byte cache-hit rate; absent fields
+on older engines are unmeasured, not zero. These changes do not eliminate
+provider queues or establish a fixed publication-time guarantee.
 
 Public media verification still checks every required address and its SHA-256,
 including retained aliases and stored share copies. It runs at most six checks

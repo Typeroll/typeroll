@@ -250,3 +250,24 @@ it('keeps telemetry numeric and business results intact if a clock fails or move
   expect(reports[0]).toMatchObject({ total_ms: 2, measured_ms: 0, unattributed_ms: 2 });
   expect(JSON.stringify(reports)).not.toMatch(/NaN|Infinity|clock failed/);
 });
+
+
+it('unions the named source and checkpoint spans with their nested I/O waits', async () => {
+  let clock = 0;
+  const reports: PublicationCoordinatorTimingReport[] = [];
+  await withPublicationCoordinatorTiming('early_steps', async () => {
+    await measurePublicationStep('source_tree', async () => {
+      await measurePublicationStep('snapshot_read', async () => { clock = 4; });
+      clock = 12;
+    });
+    await measurePublicationStep('git_publish', async () => { clock = 17; });
+    await measurePublicationStep('checkpoint_save', async () => {
+      clock = 18;
+      await measurePublicationStep('continuation_schedule', async () => { clock = 20; });
+    });
+  }, { now: () => clock, log: report => reports.push(report) });
+  expect(reports[0]).toMatchObject({ total_ms: 20, measured_ms: 20, unattributed_ms: 0,
+    steps: { source_tree: { count: 1, ms: 12 }, snapshot_read: { count: 1, ms: 4 },
+      git_publish: { count: 1, ms: 5 }, checkpoint_save: { count: 1, ms: 3 },
+      continuation_schedule: { count: 1, ms: 2 } } });
+});

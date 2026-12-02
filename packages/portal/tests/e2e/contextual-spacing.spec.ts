@@ -196,8 +196,19 @@ for (const version of [11, 14])
               betweenLinks: second.top - first.bottom,
             };
           });
-          expect(textGap.headingToLink).toBeGreaterThan(textGap.betweenLinks);
-          expect(first!.height).toBeGreaterThanOrEqual(44);
+          expect(textGap.headingToLink).toBeGreaterThan(0);
+          expect(textGap.betweenLinks).toBeGreaterThan(0);
+          // Version 14 fixed grouping by including padding in the 44px target.
+          // Version 11 preserves its 60px targets; their glyph gaps depend on
+          // the platform font and do not promise the newer visual hierarchy.
+          if (version >= 14)
+            expect(textGap.headingToLink).toBeGreaterThan(textGap.betweenLinks);
+          await expect(footer.locator("a").first()).toHaveCSS(
+            "box-sizing",
+            version >= 14 ? "border-box" : "content-box",
+          );
+          expect(first!.height).toBeCloseTo(version >= 14 ? 44 : 60);
+          expect(second!.height).toBeCloseTo(version >= 14 ? 44 : 60);
           expect(second!.y - first!.y - first!.height).toBeCloseTo(0);
         } else await expect(footer).toHaveCSS("row-gap", "4px");
         await page.screenshot({
