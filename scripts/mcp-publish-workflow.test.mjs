@@ -305,6 +305,7 @@ test('all browser shards use the locked preinstalled runtime with bounded fail-c
   assert.match(shards, /options: --init --ipc=host/);
   assert.match(shards, /timeout-minutes: 30/);
   assert.match(shards, /Verify the pinned browser runtime\n        timeout-minutes: 3/);
+  assert(shards.includes("require('node:fs').chownSync(require('node:os').homedir(), process.getuid(), process.getgid())"));
   assert.match(shards, /actual !== process\.env\.PLAYWRIGHT_RUNTIME_VERSION/);
   assert.match(shards, /throw new Error/);
   assert.match(shards, /for \(const browserType of \[chromium, firefox, webkit\]\)/);

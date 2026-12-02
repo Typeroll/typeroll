@@ -169,6 +169,7 @@ jobs:
       - name: Verify the pinned browser runtime
         timeout-minutes: 3
         run: |
+          node -e "require('node:fs').chownSync(require('node:os').homedir(), process.getuid(), process.getgid())"
           node --input-type=module <<'NODE'
           import { createRequire } from 'node:module';
           const require = createRequire(import.meta.url);
