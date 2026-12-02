@@ -3,6 +3,7 @@
 ## 0.3.74
 
 - Limit the initial Pages availability probe to proven reusable media files and omit its upload grant when the verified current metadata needs no Pages files. Preserve complete cache validation, cold and legacy fallbacks, final reused-file checks and static-output qualification.
+- In partially reusable media windows, let compatible engines request read-only access only for independently verified cache misses. Validate the optional bounded subset without changing preparation, cursors or checkpoints; older runtimes, engines and frozen sources retain full-window grants.
 
 ## 0.3.73
 

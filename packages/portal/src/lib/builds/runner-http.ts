@@ -96,6 +96,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
         }
         return privateJson({ ...claim, kind: metadata.kind, source_url: await storage.grant(metadata.source_key),
           storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
+          ...(input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true ? { media_access_subset: true } : {}),
           ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
           ...(assetCache ? { asset_cache: assetCache } : {}),
           ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
@@ -126,6 +127,12 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (!['publication', 'media_preparation'].includes(metadata.kind)) throw new ConnectionError('This task has no media.', 409);
       const cursor = Number(input.cursor);
       if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor >= (task.media_total ?? 0)) throw new ConnectionError('Invalid media access cursor.', 400);
+      const materializeOnly = metadata.kind === 'publication' && metadata.media_batched === true && task.media_cursor === task.media_total;
+      const subset = Object.hasOwn(input, 'entry_indices');
+      const indices = input.entry_indices;
+      if (subset && (!materializeOnly || !Array.isArray(indices) || !indices.length || indices.length > 100 ||
+          indices.some(index => !Number.isSafeInteger(index) || index < cursor || index >= Math.min(cursor + 100, task.media_total ?? 0)) ||
+          new Set(indices).size !== indices.length)) throw new ConnectionError('Invalid media access subset.', 400);
       return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
         const publication = await readBuildMedia(storage, metadata, task.identity);
@@ -135,11 +142,11 @@ export async function runnerRequest(request: Request, org: string, action: strin
         // A slice can span the retained manifests and the current one. The engine prepares each
         // entry with its own manifest, so each is granted with it too.
         const groups = new Map<unknown, unknown[]>();
-        for (const { manifest, entry } of flattened.slice(cursor, cursor + 100)) groups.set(manifest, [...(groups.get(manifest) ?? []), entry]);
+        const selected = subset ? [...indices as number[]].sort((a, b) => a - b).map(index => flattened[index]) : flattened.slice(cursor, cursor + 100);
+        for (const { manifest, entry } of selected) groups.set(manifest, [...(groups.get(manifest) ?? []), entry]);
         const [scoped, ...others] = [...groups].map(([manifest, entries]) => ({ ...(manifest as object), entries }));
         // Completion is coordinator-owned. Old engines get the same read-only
         // materialization grants without needing a new capability handshake.
-        const materializeOnly = metadata.kind === 'publication' && metadata.media_batched === true && task.media_cursor === task.media_total;
         return privateJson(await customerBuildMediaAccess(org, task.identity.site_id, scoped, task.identity.publication_id, others, materializeOnly));
       });
     }
