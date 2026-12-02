@@ -342,10 +342,14 @@ export async function putArtifact(fetchImpl, url, { contentType, body, timeout }
 /**
  * Run one build step in its own process group. A failed step rejects with its
  * reported code and keeps the tail of what it printed on `error.output`.
+ * `user` runs the step as another uid/gid (the agent container's build user).
+ * @param {string} binary @param {string[]} args
+ * @param {{ cwd: string, env: Record<string, string | undefined>, timeout: number, signal: AbortSignal, user?: { uid: number, gid: number } }} options
+ * @returns {Promise<void>}
  */
-export function runStep(binary, args, { cwd, env, timeout, signal }) {
+export function runStep(binary, args, { cwd, env, timeout, signal, user }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(binary, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true, ...(user ? { uid: user.uid, gid: user.gid } : {}) });
     // Both streams, interleaved as printed: some tools report their error on stdout.
     let diagnostic = '', output = '', timedOut = false, settled = false;
     child.stdout.on('data', chunk => { output = (output + chunk.toString('utf8')).slice(-16384); });
@@ -506,6 +510,91 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
   }
 }
 
+/** What this executor can do, sent with every claim. Local build agents send the same body (see packages/build-agent). */
+export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true });
+
+/**
+ * Local build agents run this executor in their own Linux container
+ * (packages/build-agent) and set this variable there. Cloud engines never do,
+ * so nothing below that depends on it changes how they build.
+ */
+export const AGENT_CONTAINER_ENV = 'TYPEROLL_BUILD_AGENT_CONTAINER';
+export const inAgentContainer = (env = process.env) => env[AGENT_CONTAINER_ENV] === '1';
+
+/** One machine-readable progress line for the agent's window; cloud engines print nothing. */
+export function agentStage(stage, progress, env = process.env, log = message => console.log(message)) {
+  if (!inAgentContainer(env)) return;
+  const fraction = Number.isFinite(progress) ? Math.round(Math.max(0, Math.min(1, progress)) * 1000) / 1000 : undefined;
+  log('TYPEROLL_STAGE ' + JSON.stringify(fraction === undefined ? { stage } : { stage, progress: fraction }));
+}
+
+/** The unprivileged user build steps run as when the agent container is the isolation boundary (`node` in the image). */
+export const CONTAINER_BUILD_USER = Object.freeze({ uid: 1000, gid: 1000 });
+/** Fixed paths the build scripts use; the agent image links /work here and /runtime to its Node installation. */
+export const CONTAINER_WORK_LINK = '/tmp/typeroll-agent-work';
+
+/**
+ * The agent chose the `container` sandbox mode for this step: its own probe
+ * found that bubblewrap cannot start in this container engine. Otherwise the
+ * agent starts the container so that bubblewrap works, and builds use it.
+ */
+export const AGENT_SANDBOX_ENV = 'TYPEROLL_BUILD_AGENT_SANDBOX';
+
+/**
+ * Whether a bubblewrap sandbox that cannot start may fall back to the
+ * `container` sandbox mode: only inside the agent's container, only when the
+ * agent chose that mode, only as the container's root supervisor (which runs
+ * each build step as an unprivileged user), and never for a lost lease.
+ * Everywhere else a refused sandbox stops the build.
+ */
+export function containerSandboxFallback(error, { env = process.env, uid = process.getuid?.() } = {}) {
+  return inAgentContainer(env) && env[AGENT_SANDBOX_ENV] === 'container' && uid === 0 && error?.message !== 'build_lease_lost';
+}
+
+/** The agent image installs the runtime for the host; it emulates nothing, so arm64 hosts run arm64. */
+export const agentRuntimeArch = (arch = process.arch, env = process.env) => arch === 'x64' || (inAgentContainer(env) && arch === 'arm64');
+
+/**
+ * In the agent image, bubblewrap is the image's own Debian package, installed
+ * when the agent built the image (an arm64 host has no pinned download).
+ * Used only when it is root-owned and not writable by anyone else.
+ */
+export async function agentSandboxBinary(disk = fs) {
+  for (const name of ['/usr', '/usr/bin', '/usr/bin/bwrap']) {
+    const stat = await disk.lstat(name);
+    if (stat.uid !== 0 || (stat.mode & 0o022) !== 0 || stat.isSymbolicLink() || (name === '/usr/bin/bwrap' ? !stat.isFile() : !stat.isDirectory())) throw Error('sandbox_binary_untrusted');
+  }
+  return '/usr/bin/bwrap';
+}
+
+/** The clean environment the bubblewrap sandbox sets, for a step run without it. */
+export function containerStepEnvironment(env = {}) {
+  return { PATH: '/runtime/bin:/usr/bin:/bin', HOME: '/tmp', ASTRO_TELEMETRY_DISABLED: '1', NODE_OPTIONS: '--max-old-space-size=768', ...env };
+}
+
+/**
+ * Point the agent image's fixed /work at this build's work directory, and
+ * check /runtime is this Node installation. The link is replaced atomically
+ * and lives in the sticky /tmp, so a build step cannot redirect it.
+ */
+export async function linkContainerWork(work, runtime, disk = fs) {
+  if (await disk.readlink('/work') !== CONTAINER_WORK_LINK || await disk.realpath('/runtime') !== await disk.realpath(runtime)) throw Error('container_sandbox_paths');
+  const pending = `${CONTAINER_WORK_LINK}.${process.pid}.${Date.now()}`;
+  await disk.symlink(work, pending);
+  await disk.rename(pending, CONTAINER_WORK_LINK);
+  if (await disk.realpath('/work') !== await disk.realpath(work)) throw Error('container_sandbox_paths');
+}
+
+/** The claimed job a local build agent passes on stdin, and the coordinator it came from. */
+export async function agentClaimedJob(input, env = process.env, limit = 1024 * 1024) {
+  const chunks = []; let size = 0;
+  for await (const chunk of input) { size += chunk.length; if (size > limit) throw Error('agent_job_too_large'); chunks.push(Buffer.from(chunk)); }
+  let job;
+  try { job = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Error('agent_job_invalid'); }
+  if (!job || typeof job !== 'object' || typeof job.token !== 'string' || typeof job.key !== 'string' || !job.identity || typeof job.identity !== 'object') throw Error('agent_job_invalid');
+  return { config: { origin: env.TYPEROLL_ORIGIN ?? '', org_id: env.TYPEROLL_ORG_ID ?? '', revision: env.TYPEROLL_REVISION ?? '' }, job };
+}
+
 /**
  * @param {{ claimWait?: boolean, uploader?: { ready(): Promise<void> } }} [options]
  *   claimWait: ask the coordinator to hold a runner that is up before its step.
@@ -513,12 +602,12 @@ export async function claimNextBuild(claim, { waitMs = CLAIM_WAIT_MS, now = Date
  *   means it was installed before the executor started.
  */
 export async function executeBuild(config, runnerToken, fetchImpl = fetch, claimedJob, options = {}) {
-  if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
+  if (process.platform !== 'linux' || !agentRuntimeArch() || process.versions.node !== BUILD_RUNTIME) throw Error('unsupported_build_runtime');
   const origin = new URL(config.origin);
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password || !/^[a-zA-Z0-9_-]{1,128}$/.test(config.org_id)) throw Error('invalid_build_coordinator');
   const root = `${origin.origin}/api/builds/runner/${config.org_id}`;
   const request = (action, token, body) => requestBuildCoordinator({ root, revision: config.revision, action, token, body, fetchImpl });
-  const claimBody = { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true };
+  const claimBody = CLAIM_CAPABILITIES;
   const job = claimedJob ?? (options.claimWait
     ? await claimNextBuild(() => request('claim', runnerToken, { ...claimBody, claim_wait: true }))
     : await request('claim', runnerToken, claimBody));
@@ -534,7 +623,9 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     phaseTimes[stage] = (phaseTimes[stage] ?? 0) + elapsed;
     console.log('TYPEROLL_BUILD_PHASE ' + JSON.stringify({ phase: stage, duration_ms: elapsed }));
     stage = next; phaseStarted = now;
+    agentStage(next);
   };
+  agentStage(stage);
   const attempt = { key: job.key, lease_id: job.lease_id };
   const heartbeat = setInterval(async () => {
     if (heartbeatBusy) return;
@@ -543,9 +634,9 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     finally { heartbeatBusy = false; }
   }, 20000);
   const temp = await fs.mkdtemp(path.join(tmpdir(), 'typeroll-build-')), work = path.join(temp, 'work');
-  async function command(binary, args, timeout = 720000, environment = {}, cwd = work) {
+  async function command(binary, args, timeout = 720000, environment = {}, cwd = work, user = undefined) {
     if (abort.signal.aborted) throw Error('build_lease_lost');
-    return runStep(binary, args, { cwd, env: { PATH: process.env.PATH, HOME: temp, ...environment }, timeout: Math.min(timeout, Math.max(1, job.deadline - Date.now())), signal: abort.signal });
+    return runStep(binary, args, { cwd, env: { PATH: process.env.PATH, HOME: temp, ...environment }, timeout: Math.min(timeout, Math.max(1, job.deadline - Date.now())), signal: abort.signal, user });
   }
   const storageUrl = value => {
     const url = new URL(value);
@@ -561,13 +652,14 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     const bytes = await responseBytes(await fetchImpl(storageUrl(job.source_url), { redirect: 'error', signal: AbortSignal.timeout(60000) }), MAX_SOURCE_BYTES);
     const files = decodeSource(bytes, job.identity.source_sha256);
     if (job.kind === 'static_verification') {
-      stage = 'verification';
+      stage = 'verification'; agentStage(stage);
       const plan = JSON.parse(files['verification.json']);
       if (plan.publication_id !== job.identity.publication_id || plan.checks.length !== job.media_total) throw Error('verification_scope_mismatch');
       let cursor = job.media_cursor, downloaded = 0;
       while (cursor < job.media_total) {
         const progress = await verifyCandidateBatch(plan, cursor, { fetchImpl, signal: abort.signal, observe: bytes => { downloaded += bytes; } });
         cursor = progress.cursor;
+        agentStage('verification', cursor / Math.max(1, job.media_total));
         const finished = cursor === job.media_total, keepLease = finished || Date.now() < Math.min(startedAt + 12 * 60_000, job.deadline - 120000);
         await request('verification-checkpoint', job.token, { ...attempt, cursor, continue_build: finished, keep_lease: keepLease });
         if (!keepLease) { console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'verification_continuation', job: job.identity.job_id, completed: cursor, total: job.media_total, downloaded_bytes: downloaded })); return; }
@@ -619,7 +711,9 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       }
     }
     const dependency = dependencyCacheConfiguration(files, BUILD_RUNTIME, job);
-    const dependencyScope = job.kind === 'qualification' ? null : dependency.scope, workspaces = dependency.workspaces;
+    // An agent's container is another OS and possibly another architecture than the cloud engine, whose dependency
+    // cache scopes name neither: it neither restores nor stores them, and installs the locked dependencies itself.
+    const dependencyScope = job.kind === 'qualification' || inAgentContainer() ? null : dependency.scope, workspaces = dependency.workspaces;
     const dependencyRequest = dependency.format === 3 && dependencyScope ? { dependency_cache_format: 3, dependency_cache_scope: dependencyScope } : {};
     let restoredDependencies = false;
     if (job.kind !== 'qualification') {
@@ -638,26 +732,45 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       }
     }
     setStage('sandbox');
-    const sandbox = await acquireBuildSandbox(work, fetchImpl), deb = sandbox.bytes;
-    console.log(`TYPEROLL_SANDBOX_CACHE ${sandbox.cached ? 'hit' : 'miss'} bytes=${deb.length}`);
-    await fs.writeFile(path.join(temp, 'sandbox.deb'), deb);
-    await command('dpkg-deb', ['-x', path.join(temp, 'sandbox.deb'), path.join(temp, 'sandbox')], 30000);
-    const binary = await sandboxBinary(path.join(temp, 'sandbox/usr/bin/bwrap'));
+    let sandbox, deb, binary;
+    if (inAgentContainer()) { sandbox = { cached: true }; binary = await agentSandboxBinary(); console.log('TYPEROLL_SANDBOX_CACHE image'); }
+    else {
+      sandbox = await acquireBuildSandbox(work, fetchImpl); deb = sandbox.bytes;
+      console.log(`TYPEROLL_SANDBOX_CACHE ${sandbox.cached ? 'hit' : 'miss'} bytes=${deb.length}`);
+      await fs.writeFile(path.join(temp, 'sandbox.deb'), deb);
+      await command('dpkg-deb', ['-x', path.join(temp, 'sandbox.deb'), path.join(temp, 'sandbox')], 30000);
+      binary = await sandboxBinary(path.join(temp, 'sandbox/usr/bin/bwrap'));
+    }
     await fs.writeFile(path.join(temp, 'passwd'), 'builder:x:1000:1000:Build user:/tmp:/bin/false\n');
     await fs.writeFile(path.join(temp, 'group'), 'builder:x:1000:\n');
     const runtime = path.dirname(path.dirname(await fs.realpath(process.execPath)));
     const head = ['--unshare-all', '--unshare-user', '--die-with-parent', '--new-session', '--uid', '1000', '--gid', '1000', '--cap-drop', 'ALL',
-      '--ro-bind', path.join(temp, 'passwd'), '/etc/passwd', '--ro-bind', path.join(temp, 'group'), '/etc/group', '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf', '--ro-bind', '/etc/hosts', '/etc/hosts', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--symlink', 'usr/bin', '/bin',
+      '--ro-bind', path.join(temp, 'passwd'), '/etc/passwd', '--ro-bind', path.join(temp, 'group'), '/etc/group', '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf', '--ro-bind', '/etc/hosts', '/etc/hosts', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', inAgentContainer() ? '--ro-bind-try' : '--ro-bind', '/lib64', '/lib64', '--symlink', 'usr/bin', '/bin',
       '--ro-bind', runtime, '/runtime'];
     const privateTmp = path.join(temp, 'sandbox-tmp');
     await fs.mkdir(privateTmp, { mode: 0o700 });
     const tail = ['--bind', work, '/work', '--chdir', '/work',
       '--remount-ro', '/', '--clearenv', '--setenv', 'PATH', '/runtime/bin:/usr/bin:/bin', '--setenv', 'HOME', '/tmp',
       '--setenv', 'ASTRO_TELEMETRY_DISABLED', '1', '--setenv', 'NODE_OPTIONS', '--max-old-space-size=768'];
-    const mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), sandboxFeatures(privateTmp));
-    const base = [...head, ...mounts, ...tail];
-    const run = (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
-      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args]);
+    let mounts;
+    try { mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), sandboxFeatures(privateTmp)); }
+    catch (error) {
+      if (!containerSandboxFallback(error)) throw error;
+      const refusal = String(error?.output ?? '').split('\n').find(line => line.startsWith('bwrap:')) ?? error?.message ?? 'unknown';
+      console.log(`TYPEROLL_BUILD_LOG sandbox: bubblewrap cannot start in this build agent container (${refusal.slice(0, 200)})`);
+      console.log('TYPEROLL_BUILD_LOG sandbox: container mode; the agent container is the isolation boundary. Build steps run as an unprivileged user with a clean environment, without per-step network isolation.');
+      await linkContainerWork(work, runtime);
+      await fs.chmod(temp, 0o711);
+    }
+    if (inAgentContainer()) console.log(`TYPEROLL_SANDBOX ${JSON.stringify({ mode: mounts ? 'bubblewrap' : 'container' })}`);
+    const base = mounts && [...head, ...mounts, ...tail];
+    const run = mounts ? (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
+      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args])
+      // Container mode: everything the supervisor wrote becomes the build user's before each step.
+      : async (args, _network = false, env = {}) => {
+        await command('chown', ['-R', '-h', `${CONTAINER_BUILD_USER.uid}:${CONTAINER_BUILD_USER.gid}`, work], 120000, {}, temp);
+        return command('/runtime/bin/node', args, undefined, containerStepEnvironment(env), '/work', CONTAINER_BUILD_USER);
+      };
     if (job.kind === 'qualification') {
       stage = 'uploader';
       await options.uploader?.ready();
@@ -697,6 +810,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         const { continueBuild, keepLease } = mediaCheckpointPolicy(job.kind, progress, startedAt, job.deadline);
         await request('media-checkpoint', job.token, { ...attempt, cursor: progress.cursor, continue_build: continueBuild, keep_lease: keepLease });
         mediaCursor = progress.cursor;
+        agentStage('media', progress.cursor / Math.max(1, progress.total));
         if (!keepLease) {
           console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'preparing_media', completed: progress.cursor, total: progress.total, job: job.identity.job_id, branch: job.identity.branch }));
           return;
@@ -941,7 +1055,13 @@ export function artifactFailureCode(message) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let uploader;
-  try { if (!process.env.TYPEROLL_RUNNER_TOKEN) console.log('Typeroll setup pending. Return to Publishing and select Finish build setup.');
+  try { if (process.argv.includes('--claimed-job-stdin')) {
+      // A local build agent claimed this step with its own credential; every later request uses job.token.
+      if (!inAgentContainer()) throw Error('build_agent_container_required');
+      const { config, job } = await agentClaimedJob(process.stdin);
+      uploader = prepareUploader(fileURLToPath(new URL('./', import.meta.url)), runStep);
+      await executeBuild(config, undefined, fetch, job, { uploader });
+    } else if (!process.env.TYPEROLL_RUNNER_TOKEN) console.log('Typeroll setup pending. Return to Publishing and select Finish build setup.');
     else {
       // Started before the claim so it overlaps claiming, downloading and rendering.
       uploader = prepareUploader(fileURLToPath(new URL('./', import.meta.url)), runStep);

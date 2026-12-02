@@ -1,0 +1,116 @@
+# Builds the Typeroll Build Agent for macOS, Windows and Linux and publishes
+# the installers and update files to the GitHub release build-agent-v<version>.
+# Run manually with the version in packages/build-agent/package.json. Signs
+# when the signing secrets exist; otherwise the artifacts are unsigned (macOS
+# automatic updates then fail, so sign macOS release builds).
+name: Build agent release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Build agent version (must equal packages/build-agent/package.json)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: build-agent-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+          - os: windows-latest
+            target: --win
+          - os: ubuntu-latest
+            target: --linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - name: Check the version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          actual=$(node -p "require('./packages/build-agent/package.json').version")
+          if [ "$actual" != "$VERSION" ]; then echo "packages/build-agent/package.json is $actual, not $VERSION" >&2; exit 1; fi
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test --workspace=@typeroll/build-agent
+      - run: npm run build --workspace=@typeroll/build-agent
+      - name: Package
+        shell: bash
+        working-directory: packages/build-agent
+        env:
+          CSC_LINK: ${{ secrets.BUILD_AGENT_MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.BUILD_AGENT_MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.BUILD_AGENT_APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.BUILD_AGENT_APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.BUILD_AGENT_APPLE_API_ISSUER }}
+          WIN_CSC_LINK: ${{ secrets.BUILD_AGENT_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.BUILD_AGENT_WIN_CSC_KEY_PASSWORD }}
+        run: |
+          # Signing is skipped when a secret is absent; empty variables would make electron-builder try.
+          for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          if [ -n "$APPLE_API_KEY_CONTENT" ]; then
+            printf '%s' "$APPLE_API_KEY_CONTENT" > "$RUNNER_TEMP/apple-api-key.p8"
+            export APPLE_API_KEY="$RUNNER_TEMP/apple-api-key.p8"
+          fi
+          unset APPLE_API_KEY_CONTENT
+          if [ -z "${CSC_LINK:-}" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+          npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-agent-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            packages/build-agent/dist/*.dmg
+            packages/build-agent/dist/*.zip
+            packages/build-agent/dist/*.exe
+            packages/build-agent/dist/*.AppImage
+            packages/build-agent/dist/*.deb
+            packages/build-agent/dist/*.blockmap
+            packages/build-agent/dist/latest*.yml
+
+  publish:
+    name: Publish build-agent-v${{ inputs.version }}
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: build-agent-*
+          merge-multiple: true
+      - name: Create the release (never marked latest) and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tag="build-agent-v$VERSION"
+          if ! gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$REPOSITORY" --target "$SHA" --title "Typeroll Build Agent $VERSION" \
+              --notes "Typeroll Build Agent $VERSION. Installers for macOS, Windows and Linux; installed agents update themselves." --latest=false
+          fi
+          gh release upload "$tag" --repo "$REPOSITORY" --clobber artifacts/*

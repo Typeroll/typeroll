@@ -298,8 +298,10 @@ files whose copy to media storage failed in `job.failure.missing_media`; see
 While the build or verification step waits for a runner, `build_progress.queue`
 says why: `waiting_for_provider` (the provider has not started a runner yet;
 `provider_status` is its own status, such as `queued`) or
-`waiting_for_other_builds` (other builds in the Organization go first). Its
-`message` is also the job's `phase`. A queued build is normal: keep polling the
+`waiting_for_other_builds` (other builds in the Organization go first). With
+[local builds](../../guides/build-on-your-own-computer/), it can also be
+`waiting_for_build_agent` until `fallback_at`, when the cloud engine builds the
+step. Its `message` is also the job's `phase`. A queued build is normal: keep polling the
 same job and do not trigger another deploy. The step's working time starts when
 a runner claims it; only a step no runner claims within 6 hours (`expires_at`)
 fails, with `build_queue_timeout`. See

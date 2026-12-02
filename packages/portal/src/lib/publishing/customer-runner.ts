@@ -615,7 +615,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // engine update is due, since the update would change the revision first.
       const prewarm = engine?.status === 'ready' && (engine.provider ?? 'cloudflare') === 'cloudflare' &&
         !(engineOutdated(engine) && (await readBuildSelection(args.orgId)).auto_update)
-        ? measurePublicationStep('runner_prewarm', () => prewarmBuildRunner(args.orgId, engine)) : undefined;
+        ? measurePublicationStep('runner_prewarm', () => prewarmBuildRunner(args.orgId, engine, args.siteId)) : undefined;
       // Domain publication replaces main immediately; DNS approval never pushes a second branch.
       await assertLease();
       await store.updateDoc(jobPath, { git_publication: publication });

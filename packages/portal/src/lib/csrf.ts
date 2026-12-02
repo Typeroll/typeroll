@@ -34,6 +34,8 @@ const CSRF_EXEMPT_PATHS = new Set([
   '/api/auth/dev-session',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
+  // Build agent registration — a build_agent OAuth access token only, never cookies.
+  '/api/build-agents',
 ]);
 
 // Prefix-based exemptions. MCP endpoints (hosted-MCP transport + OAuth
@@ -46,6 +48,8 @@ const CSRF_EXEMPT_PATHS = new Set([
 const CSRF_EXEMPT_PREFIXES = [
   // Build runner endpoints exclusively validate revocable runner/attempt tokens.
   '/api/builds/runner/',
+  // Build agents authenticate with their agent credential, never cookies.
+  '/api/build-agents/',
   '/api/mcp/',
   // Browser-facing Extension token minting performs its own exact site-origin
   // validation before issuing a short-lived installation assertion. The

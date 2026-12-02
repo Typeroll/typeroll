@@ -1706,6 +1706,9 @@ While a step is queued, `build_progress.queue` in the deploy status (and
   run on the same account, such as `media_preparation`.
 - `waiting_for_other_builds`: other builds in the Organization go first;
   `ahead` counts them. Publications go before background media preparation.
+- `waiting_for_build_agent`: the Site builds locally and the step waits for a
+  build agent until `fallback_at`, when the cloud engine builds it. See
+  [Build on your own computer](../build-on-your-own-computer/#when-the-cloud-engine-builds-instead).
 
 The deploy job's phase says the same in words, for example "waiting for
 Cloudflare to start the verification build (queued 6 min; this organization's

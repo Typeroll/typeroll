@@ -1,0 +1,243 @@
+---
+title: Build on your own computer
+description: Let the Typeroll Build Agent app build an Organization's or one Site's publications on your own computer, with the Organization's cloud build engine as fallback.
+---
+
+:::note[Availability]
+Building on your own computer is in development and arrives with the next Core
+release. Typeroll Cloud offers it once Cloud runs that Core release; a
+self-hosted portal offers it once it is updated. Check your portal's
+`/api/version` before relying on it.
+:::
+
+Typeroll CMS normally builds every publication on the Organization's shared
+build engine in its own Cloudflare or GitHub account. With local builds, the
+**Typeroll Build Agent** app builds publications on a computer you control
+instead, for example a fast workstation or an office machine. Typeroll then
+publishes the finished build exactly as it does a build from the cloud engine.
+
+Use it when you want publications to build on hardware you control, for
+example so that builds do not wait in the cloud provider's build queue. The
+Organization's cloud build engine is still required: it builds whenever no
+agent is ready, and it still runs the build engine's own verification builds.
+
+This guide is for Organization owners and admins, who turn local builds on and
+manage agents, and for Site administrators, who can approve an agent for their
+own Site.
+
+## Requirements
+
+- A ready Organization build engine. In **Account → Publishing**, **Builds**
+  must show a verified Cloudflare or GitHub Actions engine. See
+  [Cloudflare hosting and builds](../../publishing/cloudflare/#set-up-once-per-organization).
+- The **Typeroll Build Agent** app for macOS, Windows or Linux on the computer
+  that builds. It updates itself; a version the Typeroll server no longer
+  accepts builds nothing until it has updated.
+- A container engine on that computer. The app builds every publication inside
+  a Linux container, and its setup assistant finds what is installed and shows
+  every command before it runs anything:
+  - **macOS:** it uses Colima, OrbStack, Podman, Rancher Desktop or Docker
+    Desktop if one is installed. Otherwise it installs its own small Linux
+    virtual machine (Lima) into the app's folder. That needs no administrator
+    password.
+  - **Windows:** it needs WSL 2. An administrator turns it on from the app
+    (Windows asks for approval, then restarts); other users get the exact
+    command to send to IT. The app then sets up Podman for your account.
+  - **Linux:** it uses Podman or Docker Engine if installed, or installs
+    Podman with your password after you click. Without administrator rights it
+    gives you a message for your administrator. Membership in the `docker`
+    group is equivalent to root access; rootless Podman avoids that.
+  - Docker Desktop is free for personal use, education, non-commercial open
+    source projects and small businesses; other organizations need a paid
+    Docker subscription.
+- Builds are fully sandboxed (no network while pages are rendered) when the
+  engine lets the app start its sandbox inside the container, as rootful
+  Docker engines such as Colima do. Rootless engines get container-only
+  isolation; the app shows which one applies.
+- An Organization owner or admin who turns on local builds and chooses which
+  Sites build locally. Agents build nothing until this is on.
+
+## Sign in and approve the agent
+
+1. Start the Typeroll Build Agent app and choose to sign in. The app opens your
+   browser at your Typeroll portal.
+2. Sign in if asked. Approving an agent requires a recent sign-in, as approving
+   an AI connection does.
+3. The page **Build on this computer?** asks you to choose what the agent
+   builds:
+   - **An Organization** where you are owner or admin. The agent builds every
+     Site that the Organization has enabled for local builds.
+   - **One Site** that you administer. The agent builds only that Site, and
+     only while the Site is enabled for local builds.
+4. Select **Allow building on this computer**. The browser returns to the app,
+   which registers the agent and starts waiting for work.
+
+Continue only if you started the app on your own computer just now. If you did
+not, select **Cancel**.
+
+The approval creates a personal connection named **Build agent:** followed by
+the computer's name. It appears in **Account → AI connections**. One approval
+registers one agent; to set up another computer, sign in from its app.
+
+What the agent receives:
+
+- The publication content it builds (the frozen pages, settings and media
+  access that build needs), only for the time of that build.
+- Never your Cloudflare, GitHub or storage credentials. Every file transfer
+  uses short-lived access that Typeroll grants for that one build.
+
+The agent's sign-in works only for building. It cannot edit content, use the
+REST API or MCP, or change settings.
+
+## Turn on local builds
+
+An Organization owner or admin chooses which Sites build locally:
+
+1. Open **Account → Publishing** and find **Builds**.
+2. Turn on local builds.
+3. Choose the Sites: **all Sites** of the Organization, or a list of Sites.
+4. Set the fallback time: how long a build waits for an agent before the cloud
+   engine builds it. It can be from 15 seconds to 10 minutes; the default is
+   60 seconds.
+5. Save.
+
+Sites that are not enabled keep building on the cloud engine, even when an
+agent is online. A Site agent builds its Site only while that Site is enabled.
+
+### With the API or MCP
+
+Read the current settings in `local_builds` of `GET /api/v1/publishing/builds`
+(MCP: `read_organization_build_engine`):
+
+```json
+{ "enabled": false, "sites": "all", "fallback_ms": 60000 }
+```
+
+Change them with `POST /api/v1/publishing/builds` and an organization API key
+(MCP: `set_organization_local_builds`):
+
+```json
+{
+  "action": "local_builds",
+  "revision": "<selection.revision>",
+  "enabled": true,
+  "sites": ["<site id>", "<site id>"],
+  "fallback_ms": 60000
+}
+```
+
+- `revision` is `selection.revision` from the read. A stale revision is refused
+  with `409 build_settings_changed`; read again or use
+  `details.current_revision`.
+- `sites` is `"all"` or a list of Site ids. Every listed Site must belong to the
+  Organization; otherwise the request is refused with
+  `400 local_builds_unknown_site`.
+- `fallback_ms` is whole milliseconds from `15000` to `600000`.
+- Omitted fields keep their current value.
+
+## How builds are shared
+
+- Agents fetch work from Typeroll; Typeroll never connects to your computer.
+- Several computers can serve one Organization. They share its build queue:
+  the first ready agent with a free slot takes the next build it may run.
+- Each agent has 1 to 8 slots (1 by default), the number of builds it runs at
+  the same time.
+- The order does not change. Builds still run in queue order, and one Site
+  still builds one step at a time.
+- Agents build publications, their static verification and media preparation.
+  Checking the build engine itself always runs on the cloud engine.
+
+## When the cloud engine builds instead
+
+The Organization's cloud build engine builds a step when:
+
+- no agent that may build the Site is online and ready with a free slot and a
+  working container engine, or
+- no agent starts the step within the fallback time.
+
+While a step waits for an agent, the deploy status shows
+`build_progress.queue.state` as `waiting_for_build_agent`, with `fallback_at`,
+the time the cloud engine takes over. You do not need to publish again: the
+same publication continues on the cloud engine when the fallback time is
+reached.
+
+A step an agent has already started is never cancelled for the fallback. If
+the agent stops answering while it builds, Typeroll recovers the step as it does
+for any build engine that stops answering. When you stop the agent or quit the
+app while it is building, it gives the step back: the step is queued again at
+once, for another agent or the cloud engine.
+
+Builds an agent runs are not counted as running on the cloud provider account,
+so they do not delay other Sites' cloud builds.
+
+## See and revoke agents
+
+Organization owners and admins see every agent of the Organization in the
+**Build agents** card under **Account → Publishing → Builds**:
+
+- its name and state: **online**, **busy** or **offline**
+- platform (macOS, Windows or Linux) and number of slots
+- scope: the whole Organization or one Site
+- when it was last seen
+- what it is building now
+- **Revoke**, which disconnects the agent and revokes its sign-in
+
+An agent is online for 30 seconds after it last checked in.
+
+The same with the API, using an organization API key:
+
+| Action          | REST                                                | MCP                               |
+| --------------- | --------------------------------------------------- | --------------------------------- |
+| List agents     | `GET /api/v1/publishing/build-agents`               | `list_organization_build_agents`  |
+| Read one agent  | `GET /api/v1/publishing/build-agents/{agent_id}`    |                                   |
+| Revoke an agent | `DELETE /api/v1/publishing/build-agents/{agent_id}` | `revoke_organization_build_agent` |
+
+The list also returns the Organization's `local_builds` settings. No secrets
+are returned.
+
+An agent is also revoked when:
+
+- the person who approved it revokes its sign-in in **Account → AI
+  connections**, or the sign-in expires;
+- the person who approved it leaves the Organization or loses the role the
+  approval needed (owner or admin for an Organization agent, Site administrator
+  for a Site agent).
+
+A revoked agent stops at its next request and takes no new builds. A build it
+had already started cannot be finished by it; Typeroll recovers that step as it
+does for any build engine that stops answering.
+
+## Deployment history
+
+A deployment an agent built shows **Built on** followed by the agent's name in
+the deployment history. Active builds in `GET /api/v1/publishing/builds` list
+the same in `runner`: `{ type: "agent", agent_id, name }`. When `runner`
+is absent or null, the Organization's cloud engine built it. A retry that runs
+on the cloud engine shows the cloud engine again.
+
+## Security
+
+- Approve only a sign-in that you started from the Typeroll Build Agent app on
+  your own computer. The sign-in returns only to the app on the same computer
+  (a loopback address), never to a website.
+- Every build runs in its own Linux container, without access to your files
+  outside the build's own working area.
+- Keep the computer trustworthy and updated. Typeroll publishes what the agent
+  builds, so anyone who controls the computer could change what is published.
+  Revoke the agent if the computer is lost or shared with people who should not
+  publish.
+- Every approved computer can build, and so publish, the Sites its agent may
+  build. Approve agents only on computers your Organization trusts.
+
+## Cloud and self-hosting
+
+Local builds are part of Core and work the same on Typeroll Cloud and on a
+self-hosted portal. On Typeroll Cloud the app signs in at
+`https://app.typeroll.com`. For a self-hosted portal, enter your own portal's
+`https://` address in the app before signing in. In both cases the
+Organization's own Cloudflare or GitHub build engine is the fallback, and the
+Organization's hosting accounts receive the published files.
+
+See also [Connect your accounts](../customer-publishing/),
+[Cloudflare hosting and builds](../../publishing/cloudflare/) and
+[Personal AI connections](../ai-connections/).

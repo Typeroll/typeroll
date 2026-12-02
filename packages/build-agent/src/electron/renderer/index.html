@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>Typeroll Build Agent</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark">T</span><div><h1>Typeroll Build Agent</h1><p id="subtitle">Builds your Organization's publications on this computer</p></div></div>
+    <div class="top-right"><span id="status" class="pill">Starting</span><span id="update" class="muted"></span><span id="version" class="muted"></span></div>
+  </header>
+  <div id="banner" class="banner" hidden></div>
+  <main id="app"></main>
+  <script src="renderer.js"></script>
+</body>
+</html>

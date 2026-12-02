@@ -1,0 +1,35 @@
+{
+  "name": "@typeroll/build-agent",
+  "productName": "Typeroll Build Agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typeroll Build Agent: builds an Organization's Typeroll CMS publications on your own computer, in a Linux container.",
+  "license": "MIT",
+  "author": "Typeroll contributors",
+  "type": "module",
+  "main": "src/electron/main.mjs",
+  "bin": {
+    "typeroll-build-agent": "bin/typeroll-build-agent.mjs"
+  },
+  "exports": {
+    ".": "./src/core/index.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "node scripts/build.mjs && electron .",
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/build.mjs && electron-builder --config electron-builder.config.cjs",
+    "screenshot": "node scripts/screenshot.mjs",
+    "smoke:container": "node scripts/container-smoke.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  }
+}

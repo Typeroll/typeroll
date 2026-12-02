@@ -25,7 +25,8 @@ export const GET: APIRoute = async ({ request }) => {
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['mcp'],
+      // build_agent: the Typeroll Build Agent app; its tokens are accepted only by POST /api/build-agents.
+      scopes_supported: ['mcp', 'build_agent'],
       // Public clients use PKCE. DCR validates and signs exact callbacks.
     }),
     {

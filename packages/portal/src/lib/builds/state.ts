@@ -21,7 +21,9 @@ export const selectionPath = (org: string) => `organizations/${org}/publishing/b
  * publication. On for organizations whose engine was first set up from Core
  * 0.2.156; off (absent) for existing ones until an admin turns it on.
  */
-export interface BuildSelection { provider: BuildProvider; revision: string; auto_update?: boolean }
+export interface BuildSelection { provider: BuildProvider; revision: string; auto_update?: boolean;
+  /** Local build agents: see local-builds.ts (normalizeLocalBuilds). */
+  local_builds?: import('./local-builds').LocalBuildSettings }
 export interface EngineConfiguration { publication_validation?: number; media_preparation?: boolean; static_verification?: boolean;
   /** Its runner keeps claiming while the coordinator prepares a step, so the coordinator may start it early (prewarmBuildRunner). Optional: older runners exit idle at once. */
   claim_wait?: boolean;
@@ -54,7 +56,13 @@ export interface BuildInput {
   /** The provider's status of the current dispatch, as the coordinator last read it (Cloudflare: queued, initializing, running, stopped; GitHub: queued, in_progress, completed…). */
   provider_status?: string | null; provider_status_at?: number | null;
   /** Set when the dispatch is a runner the coordinator started ahead of this step (prewarmBuildRunner): when that runner was started. */
-  dispatch_prewarmed_at?: number }
+  dispatch_prewarmed_at?: number;
+  /**
+   * Until when the step is kept for a local build agent (dispatchPendingBuild):
+   * the cloud engine is not dispatched and its runners do not claim the step
+   * before then. 0 or absent: not held.
+   */
+  agent_hold_until?: number }
 /**
  * The organization's one runner started ahead of a publication (see
  * prewarmBuildRunner). `dispatching` records the intent before the provider

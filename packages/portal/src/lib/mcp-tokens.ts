@@ -16,6 +16,15 @@ const REFRESH_RETRY_WINDOW_MS = 60 * 1000;
 const CODE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 type TokenKind = 'access' | 'refresh';
+/**
+ * What a token may be used for. `mcp` (the default, and every token minted
+ * before scopes existed) is accepted only by the MCP endpoint; `build_agent`
+ * only by the build-agent registration endpoint, with its own audience.
+ */
+export type OAuthScope = 'mcp' | 'build_agent';
+/** The Organization (and optionally one Site) a `build_agent` grant was approved for. */
+export interface BuildAgentTarget { org_id: string; site_id: string | null }
+const SCOPES: readonly OAuthScope[] = ['mcp', 'build_agent'];
 
 interface TokenPayload {
   /** The underlying typeroll_live_... key. Embedded so the MCP route can
@@ -31,6 +40,16 @@ interface TokenPayload {
   exp: number;
   /** Random id so two tokens minted in the same second are still distinct. */
   jti: string;
+  /** Absent on tokens minted before scopes existed: those are `mcp`. */
+  scope?: OAuthScope;
+  /** Required for `build_agent`. */
+  target?: BuildAgentTarget;
+}
+
+function validTarget(target: unknown): target is BuildAgentTarget {
+  const value = target as BuildAgentTarget | null;
+  const segment = (id: unknown) => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id);
+  return !!value && typeof value === 'object' && segment(value.org_id) && (value.site_id === null || segment(value.site_id));
 }
 
 function getSigningKey(): Buffer {
@@ -62,12 +81,18 @@ export interface IssueArgs {
   expiresAt?: number;
   /** Token id; refresh rotation records it as the chain head. */
   jti?: string;
+  /** Default `mcp`. A `build_agent` token needs its target. */
+  scope?: OAuthScope;
+  target?: BuildAgentTarget;
 }
 
 /** Issue a credential bound to this portal's MCP endpoint audience and one client. */
 export function issueToken(args: IssueArgs): { token: string; expiresIn: number } {
   if (args.kind !== 'access' && args.kind !== 'refresh') throw new Error('Unsupported token kind');
   if (typeof args.clientId !== 'string' || !args.clientId) throw new Error('A token needs a client id');
+  const scope = args.scope ?? 'mcp';
+  if (!SCOPES.includes(scope)) throw new Error('Unsupported token scope');
+  if (scope === 'build_agent' && (!validTarget(args.target) || args.kind !== 'access')) throw new Error('A build agent grant issues one access token for its target');
   const now = Math.floor(Date.now() / 1000);
   const exp = Math.min(now + ttlFor(args.kind), args.expiresAt ?? Infinity);
   const payload: TokenPayload = {
@@ -78,6 +103,7 @@ export function issueToken(args: IssueArgs): { token: string; expiresIn: number 
     iat: now,
     exp,
     jti: args.jti ?? newTokenId(),
+    ...(scope === 'build_agent' ? { scope, target: { org_id: args.target!.org_id, site_id: args.target!.site_id } } : {}),
   };
   const nonce = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', grantEncryptionKey(), nonce);
@@ -95,6 +121,10 @@ export interface VerifiedToken {
   jti: string;
   /** Expiry in seconds since the epoch. */
   exp: number;
+  /** Always set by verifyToken; absent only on hand-built values, which mean `mcp`. */
+  scope?: OAuthScope;
+  /** Present for `build_agent`. */
+  target?: BuildAgentTarget;
 }
 
 /**
@@ -112,7 +142,10 @@ export function verifyToken(token: string, expectedAudience?: string): VerifiedT
     const payload = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8')) as TokenPayload;
     if (!payload.client_id || !payload.api_key || !payload.jti || !Number.isFinite(payload.exp) || payload.exp <= Date.now() / 1000 ||
         (expectedAudience && payload.aud !== expectedAudience) || !['access', 'refresh'].includes(payload.kind)) return null;
-    return { apiKey: payload.api_key, audience: payload.aud, kind: payload.kind, clientId: payload.client_id, jti: payload.jti, exp: payload.exp };
+    const scope = payload.scope ?? 'mcp';
+    if (!SCOPES.includes(scope) || (scope === 'build_agent' && !validTarget(payload.target))) return null;
+    return { apiKey: payload.api_key, audience: payload.aud, kind: payload.kind, clientId: payload.client_id, jti: payload.jti, exp: payload.exp, scope,
+      ...(scope === 'build_agent' ? { target: payload.target } : {}) };
   } catch { return null; }
 }
 
@@ -219,6 +252,9 @@ interface AuthorizationGrant {
   /** Store TTL: removed a day after the code expired. */
   delete_at: number;
   consumed: boolean;
+  /** Absent means `mcp`. */
+  scope?: OAuthScope;
+  target?: BuildAgentTarget;
 }
 
 const USED_RECORD_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -229,7 +265,9 @@ function grantEncryptionKey(): Buffer {
 
 export async function issueAuthorizationCode(args: {
   apiKey: string; audience: string; pkce: string; redirectUri: string; clientId?: string;
+  scope?: OAuthScope; target?: BuildAgentTarget;
 }): Promise<{ token: string; expiresIn: number }> {
+  if (args.scope === 'build_agent' && (!validTarget(args.target) || !args.clientId)) throw new Error('A build agent grant needs a client and target');
   const token = crypto.randomBytes(32).toString('base64url');
   const id = crypto.createHash('sha256').update(token).digest('hex');
   const nonce = crypto.randomBytes(12);
@@ -243,6 +281,7 @@ export async function issueAuthorizationCode(args: {
     pkce: args.pkce,
     redirect_uri: args.redirectUri,
     ...(args.clientId ? { client_id: args.clientId } : {}),
+    ...(args.scope === 'build_agent' ? { scope: 'build_agent' as const, target: { org_id: args.target!.org_id, site_id: args.target!.site_id } } : {}),
     expires_at: Date.now() + CODE_TTL_SECONDS * 1000,
     delete_at: Date.now() + CODE_TTL_SECONDS * 1000 + USED_RECORD_GRACE_MS,
     consumed: false,
@@ -251,27 +290,45 @@ export async function issueAuthorizationCode(args: {
   return { token, expiresIn: CODE_TTL_SECONDS };
 }
 
-/** Validate all bindings and claim the grant in the same transaction. */
+/** Validate all bindings and claim the grant in the same transaction. Only `mcp` grants. */
 export async function exchangeAuthorizationCode(args: {
   code: string; audience: string; codeVerifier: string; redirectUri: string; clientId?: string;
 }): Promise<string | null> {
+  const grant = await exchangeAuthorizationGrant({ ...args, audiences: [args.audience] });
+  return grant?.scope === 'mcp' ? grant.apiKey : null;
+}
+
+export interface ExchangedGrant { apiKey: string; audience: string; scope: OAuthScope; target?: BuildAgentTarget }
+
+/**
+ * Validate all bindings and claim the grant in the same transaction. The
+ * grant's audience must be one of `audiences` (and equal `resource` when the
+ * client names one); the caller issues tokens for the returned scope and
+ * audience only.
+ */
+export async function exchangeAuthorizationGrant(args: {
+  code: string; audiences: string[]; resource?: string; codeVerifier: string; redirectUri: string; clientId?: string;
+}): Promise<ExchangedGrant | null> {
   if (typeof args.code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(args.code)) return null;
   if (typeof args.codeVerifier !== 'string' || typeof args.redirectUri !== 'string') return null;
   const id = crypto.createHash('sha256').update(args.code).digest('hex');
   const grant = await getStore().compareAndUpdateDoc<AuthorizationGrant>(
     paths.mcpAuthorizationCode(id),
     (current) => !current.consumed && current.expires_at > Date.now() &&
-      current.audience === args.audience && current.redirect_uri === args.redirectUri &&
+      args.audiences.includes(current.audience) && (!args.resource || args.resource === current.audience) && current.redirect_uri === args.redirectUri &&
       (!current.client_id || (current.client_id === args.clientId && /^[A-Za-z0-9._~-]{43,128}$/.test(args.codeVerifier))) && verifyPkce(args.codeVerifier, current.pkce),
     { consumed: true, sealed_key: null },
   );
   if (!grant?.sealed_key) return null;
+  const scope = grant.scope ?? 'mcp';
+  if (!SCOPES.includes(scope) || (scope === 'build_agent' && (!validTarget(grant.target) || !grant.client_id))) return null;
   try {
     const sealed = Buffer.from(grant.sealed_key, 'base64url');
     const decipher = crypto.createDecipheriv('aes-256-gcm', grantEncryptionKey(), sealed.subarray(0, 12));
     decipher.setAAD(Buffer.from(id));
     decipher.setAuthTag(sealed.subarray(12, 28));
-    return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8');
+    const apiKey = Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString('utf8');
+    return { apiKey, audience: grant.audience, scope, ...(scope === 'build_agent' ? { target: grant.target } : {}) };
   } catch {
     return null;
   }

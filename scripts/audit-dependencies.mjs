@@ -117,7 +117,9 @@ export function evaluateAudit(audit, options = {}) {
 // published sites. The documentation site is a build-time tool: its own
 // dependencies are audited and reported, but do not block a release.
 export const SHIPPED_WORKSPACES = ['@typeroll/portal', '@typeroll/shared', '@typeroll/mcp-server', '@typeroll/site-template'];
-export const BUILD_ONLY_WORKSPACES = ['@typeroll/docs-site'];
+// The build agent's npm dependencies are Electron and electron-builder, used to
+// package the desktop app; none of their packages ship inside it.
+export const BUILD_ONLY_WORKSPACES = ['@typeroll/docs-site', '@typeroll/build-agent'];
 
 export function auditArguments(workspaces, { includeRoot }) {
   return ['audit', '--json', ...(includeRoot ? ['--include-workspace-root'] : []), ...workspaces.map((name) => `--workspace=${name}`)];

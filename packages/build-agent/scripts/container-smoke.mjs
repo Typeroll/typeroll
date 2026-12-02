@@ -1,0 +1,129 @@
+// Offline container smoke test of the agent's step containers.
+//
+// Needs Docker or Podman. Builds the agent image for the engine's own
+// architecture when missing (from `npm run build`'s context), probes the
+// sandbox like the app, and runs a fake coordinator, build storage and Pages
+// candidate on an internal network with no internet route. Each step
+// container starts exactly as the agent starts it (plus a test CA in a
+// throwaway image layer):
+//   1. a static verification job end to end;
+//   2. a publication job end to end in the probed sandbox, checking that the
+//      render step has no network while the media step has;
+//   3. the explicit `container` sandbox mode in the same image.
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CONTAINER_MODE_SECURITY_ARGS, detectEngine, ensureImage, probeSandbox, runContainerStep, stepRunArgs } from '../src/core/container.mjs';
+import { loadImageContext } from '../src/core/service.mjs';
+import { parseExecutorLine } from '../src/core/progress.mjs';
+import { smokeSite } from './smoke/site.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const { encodeSource, BUILD_PROTOCOL, BUILD_RUNTIME } = await import(pathToFileURL(path.resolve(here, '../../portal/src/lib/builds/contract.mjs')).href);
+const engine = await detectEngine();
+if (!engine.ok) { console.log(`SKIP: ${engine.error}`); process.exit(0); }
+const context = await loadImageContext(path.resolve(here, '../container/.context'));
+const { tag } = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, onLog: console.log });
+const { sandbox, reason } = await probeSandbox({ engine: engine.engine, tag, platform: engine.platform });
+console.log(`engine ${engine.engine} ${engine.version} ${engine.platform}; image ${tag}; sandbox probe: ${sandbox}${reason ? ` (${reason})` : ''}`);
+const run = (...args) => execFileSync(engine.engine, args, { encoding: 'utf8' }).trim();
+
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'typeroll-agent-smoke-'));
+const id = randomBytes(4).toString('hex'), network = `typeroll-smoke-${id}`, server = `typeroll-smoke-coordinator-${id}`, smokeImage = `typeroll-build-agent-smoke:${id}`;
+const revision = 'rev-smoke', storage = 'smoketest.r2.cloudflarestorage.com';
+try {
+  // Test-only TLS: a throwaway CA trusted by the step through NODE_EXTRA_CA_CERTS.
+  const names = ['coordinator.typeroll.test', storage, 'candidate.smoke.pages.dev'];
+  const ssl = args => execFileSync('openssl', args, { stdio: 'ignore' });
+  ssl(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Typeroll smoke CA', '-keyout', path.join(dir, 'ca.key'), '-out', path.join(dir, 'ca.pem'), '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign']);
+  ssl(['req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=smoke', '-keyout', path.join(dir, 'server.key'), '-out', path.join(dir, 'server.csr')]);
+  await fs.writeFile(path.join(dir, 'ext.cnf'), `subjectAltName=${names.map(name => `DNS:${name}`).join(',')}\nextendedKeyUsage=serverAuth\n`);
+  ssl(['x509', '-req', '-in', path.join(dir, 'server.csr'), '-CA', path.join(dir, 'ca.pem'), '-CAkey', path.join(dir, 'ca.key'), '-CAcreateserial', '-days', '1', '-out', path.join(dir, 'server.pem'), '-extfile', path.join(dir, 'ext.cnf')]);
+
+  const identityFor = (name, source, publicationId) => ({ protocol: BUILD_PROTOCOL, org_id: 'org_smoke', site_id: 'site_smoke', version_id: 'main', job_id: `job_${name}`, publication_id: publicationId,
+    source_sha256: createHash('sha256').update(source).digest('hex'), commit: 'c'.repeat(40), branch: 'main', node_version: BUILD_RUNTIME });
+  const jobFor = (name, kind, source, publicationId, extra = {}) => ({ key: createHash('sha256').update(name).digest('hex'), lease_id: `lease-${name}`, token: `job-token-${randomBytes(12).toString('hex')}`,
+    kind, identity: identityFor(name, source, publicationId), revision, source_url: `https://${storage}/source/${name}`, storage_account_id: 'smoketest', media_cursor: 0, deadline: Date.now() + 10 * 60_000, ...extra });
+
+  const page = '<!doctype html><title>smoke</title>';
+  const verification = { publication_id: 'a'.repeat(64), origin: 'https://candidate.smoke.pages.dev/', checks: [
+    { route: '/', status: 200, sha256: createHash('sha256').update(page).digest('hex'), size: page.length }, { route: '/removed/', status: 404 }] };
+  const verificationSource = encodeSource({ 'verification.json': JSON.stringify(verification) });
+  const verifyJob = jobFor('verify', 'static_verification', verificationSource, 'a'.repeat(64), { media_total: verification.checks.length });
+  const publicationSource = encodeSource(smokeSite('d'.repeat(64)));
+  const publishJob = jobFor('publish', 'publication', publicationSource, 'd'.repeat(64), { media_total: 0, media_access_batched: false, direct_upload: false });
+  await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ revision, storage, candidate: 'candidate.smoke.pages.dev', page,
+    jobs: [['verify', verifyJob, verificationSource], ['publish', publishJob, publicationSource]].map(([name, job, source]) => ({ name, token: job.token, key: job.key, lease_id: job.lease_id, source_base64: source.toString('base64') })) }));
+  for (const file of ['coordinator.mjs', 'sandbox-probe.mjs']) await fs.copyFile(path.join(here, 'smoke', file), path.join(dir, file));
+  await fs.chmod(dir, 0o755);
+  for (const file of await fs.readdir(dir)) await fs.chmod(path.join(dir, file), 0o644);
+  // No host mounts (Colima and Docker Desktop share only some host folders): a throwaway image adds /smoke to the agent image.
+  await fs.writeFile(path.join(dir, 'Dockerfile'), `FROM ${tag}\nCOPY . /smoke/\n`);
+  run('build', '--platform', engine.platform, '--pull=false', '-q', '-t', smokeImage, dir);
+
+  run('network', 'create', '--internal', network);
+  run('run', '-d', '--rm', '--name', server, '--platform', engine.platform, '--network', network, ...names.flatMap(name => ['--network-alias', name]),
+    '--entrypoint', 'node', smokeImage, '/smoke/coordinator.mjs');
+  for (let i = 0; i < 50 && !run('logs', server).includes('SMOKE_READY'); i++) await new Promise(resolve => setTimeout(resolve, 200));
+
+  /** One step container with the agent's own arguments, plus the internal network and the test CA. */
+  const runStep = async (job, mode) => {
+    const name = `typeroll-step-smoke-${job.kind}-${id}`;
+    const args = stepRunArgs({ engine: engine.engine, sandbox: mode, platform: engine.platform, image: smokeImage, name, origin: 'https://coordinator.typeroll.test', orgId: 'org_smoke', revision, task: job.key, cpus: 2, memoryBytes: 2 * 1024 ** 3 });
+    args.splice(args.length - 1, 0, '--network', network, '-e', 'NODE_EXTRA_CA_CERTS=/smoke/ca.pem');
+    const lines = [], started = Date.now();
+    const { code } = await runContainerStep({ engine: engine.engine, args, job, name, onLine: line => lines.push(line) }).done;
+    console.log(lines.map(line => `  ${job.kind}| ${line}`).join('\n'));
+    assert.ok(!lines.join('\n').includes(job.token), 'the step never prints its lease token');
+    return { code, lines, events: lines.map(parseExecutorLine), ms: Date.now() - started };
+  };
+  const coordinatorLog = () => run('logs', server).split('\n').filter(line => line.startsWith('SMOKE_'));
+  const calls = jobName => coordinatorLog().filter(line => line.startsWith('SMOKE_REQUEST ')).map(line => JSON.parse(line.slice(14))).filter(call => call.host === 'coordinator.typeroll.test' && call.job === jobName);
+
+  // 1. Static verification.
+  const verified = await runStep(verifyJob, sandbox);
+  assert.equal(verified.code, 0);
+  assert.deepEqual(verified.events.filter(event => event.type === 'stage').map(event => event.progress === undefined ? event.stage : `${event.stage}:${event.progress}`), ['source', 'verification', 'verification:1']);
+  assert.equal(verified.events.find(event => event.type === 'result')?.result.status, 'verified');
+  assert.deepEqual(calls('verify').map(call => call.path.split('/').pop()), ['verification-checkpoint', 'upload', 'complete']);
+  assert.ok(calls('verify').every(call => call.authorization_ok && call.revision_ok && call.lease_ok), 'every coordinator call uses the job token, revision and lease');
+  console.log(`PASS static verification end to end in ${verified.ms} ms`);
+
+  // 2. A publication in the probed sandbox.
+  const published = await runStep(publishJob, sandbox);
+  const log = coordinatorLog();
+  console.log(log.filter(line => !line.includes('"job":"verify"')).map(line => `  coordinator| ${line}`).join('\n'));
+  assert.equal(published.code, 0, 'the publication step exits 0');
+  assert.ok(published.lines.includes(`TYPEROLL_SANDBOX ${JSON.stringify({ mode: sandbox })}`), `the executor reports the ${sandbox} sandbox`);
+  assert.deepEqual(published.events.filter(event => event.type === 'stage').map(event => event.stage), ['source', 'dependencies', 'sandbox', 'dependencies', 'media', 'extension_assets', 'rendering', 'artifact', 'artifact']);
+  assert.equal(published.events.find(event => event.type === 'result')?.result.status, 'completed');
+  assert.deepEqual(calls('publish').map(call => call.path.split('/').pop()), ['upload', 'complete']);
+  assert.ok(calls('publish').every(call => call.authorization_ok && call.revision_ok && call.lease_ok));
+  const networkLine = log.find(line => line.startsWith('SMOKE_NETWORK '));
+  const reach = JSON.parse(networkLine.slice('SMOKE_NETWORK '.length));
+  assert.equal(reach.media, 'connected', 'the media step has the network it needs');
+  if (sandbox === 'bubblewrap') {
+    assert.notEqual(reach.render, 'connected', 'the render step has no network');
+    assert.notEqual(reach.render_by_address, 'connected', 'the render step cannot reach the coordinator by address either');
+    console.log(`PASS publication end to end in bubblewrap in ${published.ms} ms; render step network: ${reach.render}, by address ${reach.render_by_address}; media step network: ${reach.media}; build uid ${reach.uid}`);
+  } else console.log(`NOTE publication in container mode in ${published.ms} ms; render step network: ${reach.render}, by address ${reach.render_by_address} (no per-step isolation)`);
+
+  // 3. The explicit container mode, with its own flags, as the fallback when the probe fails.
+  const probe = (env) => JSON.parse(run('run', '--rm', '--platform', engine.platform, '--network', 'none', '--read-only', '-v', '/tmp', ...CONTAINER_MODE_SECURITY_ARGS,
+    '-e', 'TYPEROLL_BUILD_AGENT_CONTAINER=1', ...env, '--entrypoint', 'node', smokeImage, '/smoke/sandbox-probe.mjs').split('\n').find(line => line.startsWith('SMOKE_SANDBOX ')).slice(14));
+  const fallback = probe(['-e', 'TYPEROLL_BUILD_AGENT_SANDBOX=container']);
+  console.log(`  container-mode| ${JSON.stringify(fallback)}`);
+  assert.notEqual(fallback.bubblewrap, 'started', 'without SYS_ADMIN bubblewrap cannot start');
+  assert.equal(fallback.fallback, true, 'the agent-chosen container mode is allowed');
+  assert.deepEqual([fallback.step.uid, fallback.step.gid, fallback.step.home, fallback.step.supervisor, fallback.work_link, fallback.root_filesystem], [1000, 1000, '/tmp', 'EACCES', true, 'EROFS']);
+  assert.deepEqual(fallback.step.env, ['ASTRO_TELEMETRY_DISABLED', 'HOME', 'NODE_OPTIONS', 'PATH', 'TYPEROLL_BUILD_MEDIA_ACCESS']);
+  assert.equal(probe([]).fallback, false, 'without the agent choosing it, a refused bubblewrap stops the build');
+  console.log('PASS container mode only when the agent chooses it: steps run as uid 1000 with a clean environment');
+} finally {
+  for (const args of [['rm', '-f', server], ['network', 'rm', network], ['image', 'rm', smokeImage]]) { try { execFileSync(engine.engine, args, { stdio: 'ignore' }); } catch { /* Gone. */ } }
+  await fs.rm(dir, { recursive: true, force: true });
+}

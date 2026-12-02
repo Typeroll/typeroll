@@ -447,7 +447,7 @@ Prepare or update the organization Cloudflare or GitHub build engine and start i
 
 Permission: `read`
 
-Read the selected provider, saved Cloudflare and GitHub build engines, and active jobs for the organization (each with job_id, site_id, kind and status: queued, running, or publishing while a built publication uploads and verifies; image preparation jobs are media-…). A queued job also has queue (the same object as get_deploy_status build_progress.queue: waiting_for_provider while the provider has not started a runner yet, waiting_for_other_builds while other jobs in this organization go first) and phase, its message; queueing is normal, do not retrigger. A job stays listed until its deploy reaches a final status, except a domain switch that is built and verified and only waits for DNS approval: it is listed under awaiting_approval, uses no build capacity, and does not block other sites from publishing. selection.auto_update says whether outdated engines are updated by the next publication (set_organization_build_auto_update); each engine (and the selected one at the top level) has node_version (the Node.js version its builds run on) and required_node_version (the one this Typeroll builds with), update_available (boolean) and update_reason: engine_source_changed (older code than this Typeroll; publishing still works) or capability_missing (publishing is blocked until the engine is updated), else null. With selection.auto_update on, the next publication applies the update first; otherwise an organization admin updates it with setup_organization_build_engine when no build is running. Requires an organization API key; REST: GET /api/v1/publishing/builds. No provider credentials are returned.
+Read the selected provider, saved Cloudflare and GitHub build engines, and active jobs for the organization (each with job_id, site_id, kind and status: queued, running, or publishing while a built publication uploads and verifies; image preparation jobs are media-…). A queued job also has queue (the same object as get_deploy_status build_progress.queue: waiting_for_provider while the provider has not started a runner yet, waiting_for_other_builds while other jobs in this organization go first) and phase, its message; queueing is normal, do not retrigger. A job stays listed until its deploy reaches a final status, except a domain switch that is built and verified and only waits for DNS approval: it is listed under awaiting_approval, uses no build capacity, and does not block other sites from publishing. selection.auto_update says whether outdated engines are updated by the next publication (set_organization_build_auto_update); local_builds { enabled, sites, fallback_ms } says which Sites local build agents build (set_organization_local_builds, list_organization_build_agents), an active job has runner { type: agent, agent_id, name } while a build agent runs it, and a queued job kept for a build agent has queue.state waiting_for_build_agent with fallback_at, when the cloud engine builds it instead; each engine (and the selected one at the top level) has node_version (the Node.js version its builds run on) and required_node_version (the one this Typeroll builds with), update_available (boolean) and update_reason: engine_source_changed (older code than this Typeroll; publishing still works) or capability_missing (publishing is blocked until the engine is updated), else null. With selection.auto_update on, the next publication applies the update first; otherwise an organization admin updates it with setup_organization_build_engine when no build is running. Requires an organization API key; REST: GET /api/v1/publishing/builds. No provider credentials are returned.
 
 ### `check_organization_build_access`
 
@@ -487,6 +487,41 @@ Turn automatic build engine updates on or off for the organization (Cloudflare a
 | --- | --- | --- | --- | --- |
 | `enabled` | body | boolean | yes |  |
 | `revision` | body | string | yes |  |
+
+### `set_organization_local_builds`
+
+`POST /api/v1/publishing/builds`
+
+Permission: `write`
+
+Choose which Sites the organization’s local build agents (the Typeroll Build Agent app on members’ own computers) build, and how long a queued build waits for one. enabled turns local builds on or off; sites is "all" or a list of this organization’s Site ids; fallback_ms (15000–600000, default 60000) is how long a queued build of an enabled Site waits for a ready agent before the organization’s cloud build engine builds it. Omitted fields keep their value. A step an agent already started is never cancelled. The current settings are local_builds in read_organization_build_engine. Requires an organization API key and selection.revision from read_organization_build_engine (a stale revision is refused with build_settings_changed and details.current_revision); REST: POST /api/v1/publishing/builds with action local_builds.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `revision` | body | string | yes |  |
+| `enabled` | body | boolean | no |  |
+| `sites` | body | string \| string[] | no |  |
+| `fallback_ms` | body | integer | no |  |
+
+### `list_organization_build_agents`
+
+`GET /api/v1/publishing/build-agents`
+
+Permission: `read`
+
+List the organization’s local build agents: name, platform, concurrency, scope (organization or one Site), status (online, busy, offline or revoked; online means a heartbeat in the last 30 seconds), last_heartbeat_at, current_work (Site, step kind, stage, progress 0–1) and who approved it, plus local_builds. Never returns agent secrets. Agents are registered only from the Typeroll Build Agent app with an owner’s or admin’s approval. Requires an organization API key; REST: GET /api/v1/publishing/build-agents.
+
+### `revoke_organization_build_agent`
+
+`DELETE /api/v1/publishing/build-agents/{agent_id}`
+
+Permission: `write`
+
+Revoke a local build agent and the sign-in it was registered with. It stops at its next request; a build it already started keeps its lease until it ends or expires, and queued builds go to another agent or the cloud build engine. Cannot be undone: the person signs in again from the app to register the computer anew. Requires an organization API key and agent_id from list_organization_build_agents; REST: DELETE /api/v1/publishing/build-agents/{agent_id}.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `agent_id` | path | string | yes |  |
 
 ### `cancel_organization_build`
 

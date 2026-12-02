@@ -8,14 +8,23 @@ import type { readBuildSettings } from '../lib/builds/selection';
 type BuildSettings = Awaited<ReturnType<typeof readBuildSettings>>;
 import './PublishingBuilds.css';
 
+/**
+ * Announces build settings a card on the Publishing page read or saved, so the
+ * other cards keep the current selection revision without reloading.
+ */
+export const BUILD_SETTINGS_EVENT = 'typeroll:build-settings';
+export interface BuildSettingsEventDetail { source: 'builds' | 'agents'; settings: { selection: { revision: string } } }
+
 export default function PublishingBuilds({ refreshAfterCloudflareReturn = false }: { refreshAfterCloudflareReturn?: boolean }) {
   // The server captures the callback result before another island clears the URL.
   const pendingConnectionCheck = useRef(refreshAfterCloudflareReturn);
   const [engine, setEngine] = useState<BuildEngine | null>(null);
   const [settings, setSettings] = useState<BuildSettings | null>(null);
   const viewing = useRef<BuildProvider | null>(null);
-  function adopt(value: BuildSettings | BuildEngine, provider?: BuildProvider) {
-    if ('engines' in value) { setSettings(value); viewing.current = provider ?? viewing.current ?? value.selection.provider; setEngine(value.engines[viewing.current]); }
+  function adopt(value: BuildSettings | BuildEngine, provider?: BuildProvider, announce = true) {
+    if ('engines' in value) {
+      if (announce) window.dispatchEvent(new CustomEvent<BuildSettingsEventDetail>(BUILD_SETTINGS_EVENT, { detail: { source: 'builds', settings: value as unknown as BuildSettingsEventDetail['settings'] } }));
+      setSettings(value); viewing.current = provider ?? viewing.current ?? value.selection.provider; setEngine(value.engines[viewing.current]); }
     else setEngine(value);
   }
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
@@ -47,6 +56,15 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not read build settings.'); }
   }
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    // The Build agents card saved local build settings, which changes the selection revision.
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent<BuildSettingsEventDetail>).detail;
+      if (detail?.source !== 'builds' && detail?.settings && 'engines' in detail.settings) adopt(detail.settings as unknown as BuildSettings, undefined, false);
+    };
+    window.addEventListener(BUILD_SETTINGS_EVENT, changed);
+    return () => window.removeEventListener(BUILD_SETTINGS_EVENT, changed);
+  }, []);
   useEffect(() => {
     if (engine?.issue?.code !== 'build_verification_running' && !settings?.active_jobs.length) return;
     const timer = window.setInterval(() => { if (!inFlight.current && document.visibilityState === 'visible') void (engine?.issue?.code === 'build_verification_running' ? check() : load()); }, 15000);
@@ -207,7 +225,7 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
     {!github && state === 'approval_required' && <button className="btn" disabled={busy} onClick={() => void approve()}>Approve build permissions</button>}
     {settings && !active && state === 'ready' && <button className="btn" disabled={busy} onClick={() => void manage('select')}>Use {github ? 'GitHub Actions' : 'Cloudflare'} for new builds</button>}
     {!!settings?.active_jobs.length && <section className="publishing-builds__activity" aria-label="Active builds"><h3>Active builds</h3><ul>{settings.active_jobs.map(job => <li key={job.key}>
-      <div><strong>{job.site_name}</strong><span>{job.version_id} · {job.provider === 'github' ? 'GitHub Actions' : 'Cloudflare'} · {job.status === 'publishing' ? 'Uploading and verifying' : job.status === 'running' ? 'Building' : 'Queued'}</span>{job.queue && <span role="status">{queueSentence(job.queue.message)} Starts automatically; you can close this page.</span>}{job.static_verification && <span role="status">Verifying static files: {job.static_verification.completed} of {job.static_verification.total} checked on your build account. Continues automatically; you can close this page.</span>}{job.media_preparation && job.media_preparation.completed < job.media_preparation.total && <span role="status">Preparing media: {job.media_preparation.completed} of {job.media_preparation.total} files ready. Continues automatically; you can close this page.</span>}</div>
+      <div><strong>{job.site_name}</strong><span>{job.version_id} · {job.runner?.type === 'agent' ? `Build agent: ${job.runner.name ?? job.runner.agent_id ?? 'unnamed'}` : job.provider === 'github' ? 'GitHub Actions' : 'Cloudflare'} · {job.status === 'publishing' ? 'Uploading and verifying' : job.status === 'running' ? 'Building' : 'Queued'}</span>{job.queue && <span role="status">{queueSentence(job.queue.message)} Starts automatically; you can close this page.</span>}{job.static_verification && <span role="status">Verifying static files: {job.static_verification.completed} of {job.static_verification.total} checked on your build account. Continues automatically; you can close this page.</span>}{job.media_preparation && job.media_preparation.completed < job.media_preparation.total && <span role="status">Preparing media: {job.media_preparation.completed} of {job.media_preparation.total} files ready. Continues automatically; you can close this page.</span>}</div>
       {job.provider === 'github' && job.status !== 'publishing' && <button className="btn btn--secondary" disabled={busy} onClick={() => void manage('cancel', job.key)} aria-label={`Cancel build for ${job.site_name}`}>Cancel build</button>}
     </li>)}</ul></section>}
     {!!settings?.awaiting_approval?.length && <section className="publishing-builds__activity" aria-label="Domain switches waiting for approval"><h3>Waiting for domain approval</h3><ul>{settings.awaiting_approval.map(job => <li key={job.key}>

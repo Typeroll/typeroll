@@ -9,7 +9,7 @@ export type PublishingTab = 'github' | 'cloudflare' | 'builds' | 'hosting' | 'do
 /** Maps a card id, or a link hash such as `media-title`, to its tab on the Publishing page. */
 export function publishingTabFor(id: string): PublishingTab | null {
   const key = id.replace(/^loading-/, '').replace(/-title$/, '');
-  if (key === 'publishing-builds' || key === 'builds') return 'builds';
+  if (key === 'publishing-builds' || key === 'builds' || key === 'build-agents') return 'builds';
   // Media storage lives in the organization's Cloudflare account, so it sits under the Cloudflare tab.
   if (key === 'media') return 'cloudflare';
   if (key === 'hosting' || key.startsWith('hosting-')) return 'hosting';

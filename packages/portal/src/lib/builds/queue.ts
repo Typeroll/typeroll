@@ -3,6 +3,7 @@ import { getStore, type ReadWriteStore } from '../datastore';
 import { BUILD_PROTOCOL, assertBuildIdentity, sha256, type BuildIdentity, type RenderReport, type SeoReport, type BuildReport } from './contract.mjs';
 import { ConnectionError } from '../publishing/connections';
 import type { BuildDiagnostic } from './diagnostics.mjs';
+import type { BuildRunner } from '@typeroll/shared';
 
 export interface BuildTask {
   identity: BuildIdentity;
@@ -39,6 +40,23 @@ export interface BuildTask {
   render_report?: RenderReport;
   build_report?: BuildReport;
   seo_report?: SeoReport;
+  /** The local build agent holding (or that last held) this step; absent or null for a cloud engine. */
+  runner?: BuildRunner | null;
+  /** Set when a build agent's attempt failed or vanished: the step was given back once and only the cloud engine may take it. */
+  cloud_only?: boolean;
+  agent_failure_retried?: boolean;
+  /** The build method and versions that claimed this attempt (see runner-usage.ts). */
+  runner_usage?: import('./runner-usage').RunnerUsage;
+}
+/**
+ * A local build agent's claim: only queued steps of these Sites and kinds.
+ * Engine claims pass none and are unchanged, except that they leave a step
+ * held for a local agent (BuildInput.agent_hold_until) alone.
+ */
+export interface AgentClaimFilter {
+  agent_id: string; name: string;
+  sites: 'all' | ReadonlySet<string>;
+  kinds: ReadonlySet<string>;
 }
 export interface BuildClaim {
   key: string; identity: BuildIdentity; lease_id: string; token: string;
@@ -112,7 +130,7 @@ export class OrganizationBuildQueue {
       media_cursor: existing.media_reused ?? 0, media_batches: 0, attempt: 0, lease_id: null, lease_until: 0, token_hash: null, artifact_sha256: null, artifact_key: null, error_code: null, error_detail: null });
     return this.store.getDoc<BuildTask>(path);
   }
-  async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }): Promise<BuildClaim | null> {
+  async claim(org: string, engineRevision: string, protocol: number, expected?: { key: string; dispatch_id: string }, agent?: AgentClaimFilter): Promise<BuildClaim | null> {
     if (protocol !== BUILD_PROTOCOL) throw new ConnectionError('Update the build engine before claiming work.', 409, 'build_protocol_unsupported');
     // One equality filter avoids requiring a provider-specific composite index.
     const exact = expected ? await this.store.getDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(expected.key)}`) : null;
@@ -121,12 +139,19 @@ export class OrganizationBuildQueue {
     // must not keep reclaiming the slot ahead of a user-requested publication.
     // Read kinds only for eligible candidates; exact GitHub claims stay pinned.
     const priority = new Map<string, number>();
+    const inputs = new Map<string, { kind: string; agent_hold_until?: number } | null>();
     if (!expected) await Promise.all(pending.filter(task => task.engine_revision === engineRevision && task.lease_until <= this.clock()).map(async task => {
-      const input = await this.store.getDoc<{ kind: string }>(`organizations/${pathPart(org)}/build_inputs/${pathPart(task.id)}`);
+      const input = await this.store.getDoc<{ kind: string; agent_hold_until?: number }>(`organizations/${pathPart(org)}/build_inputs/${pathPart(task.id)}`);
       priority.set(task.id, input?.kind === 'media_preparation' ? 1 : 0);
+      inputs.set(task.id, input);
     }));
     for (const task of pending.sort((a, b) => (priority.get(a.id) ?? 0) - (priority.get(b.id) ?? 0) || a.created_at - b.created_at)) {
       if (!['queued', 'running'].includes(task.status) || task.engine_revision !== engineRevision || task.lease_until > this.clock() || (expected && task.provider_dispatch_id === expected.dispatch_id)) continue;
+      if (agent) {
+        // An agent never touches a step it may not build: no claim, no expiry, no recovery.
+        const kind = inputs.get(task.id)?.kind;
+        if (task.status !== 'queued' || task.cloud_only || !kind || !agent.kinds.has(kind) || (agent.sites !== 'all' && !agent.sites.has(task.identity.site_id))) continue;
+      } else if (!expected && task.status === 'queued' && !task.cloud_only && (inputs.get(task.id)?.agent_hold_until ?? 0) > this.clock()) continue;
       const path = `${buildTasksPath(org)}/${task.id}`;
       if (queuedBuildExpired(task, this.clock())) { await expireQueuedBuild(this.store, org, task.id, this.clock()); continue; }
       if (task.status === 'running' && task.provider_dispatch_id?.startsWith('warm:') && task.deadline > this.clock() && task.attempt < buildAttemptLimit(task)) {
@@ -140,6 +165,17 @@ export class OrganizationBuildQueue {
           if (recovered) return this.claim(org, engineRevision, protocol, expected);
         }
       }
+      // A computer that slept, lost its connection, crashed or was revoked says nothing
+      // about the site: its step is given back once, to the cloud engine only.
+      if (task.status === 'running' && task.runner?.type === 'agent' && !task.agent_failure_retried && task.deadline > this.clock() && task.attempt < buildAttemptLimit(task)) {
+        const requeued = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.status === 'running' && current.lease_id === task.lease_id && current.lease_until <= this.clock(),
+          { status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, provider_dispatch_id: null, runner: null, cloud_only: true, agent_failure_retried: true });
+        if (requeued) {
+          console.warn(JSON.stringify({ event: 'build_agent_step_requeued', org_id: org, task: task.id, reason: 'lease_expired', attempt: task.attempt }));
+          return this.claim(org, engineRevision, protocol, expected, agent);
+        }
+        continue;
+      }
       if (task.status === 'running' || buildDeadline(task, this.clock()) <= this.clock() || task.attempt >= buildAttemptLimit(task)) {
         await this.store.compareAndUpdateDoc<BuildTask>(path, current => ['queued', 'running'].includes(current.status) && current.lease_until <= this.clock(),
           { status: 'failed', token_hash: null, error_code: task.status === 'running' ? 'build_connection_lost' : 'build_timeout', completed_at: this.clock() });
@@ -152,7 +188,8 @@ export class OrganizationBuildQueue {
       const won = await this.store.compareAndUpdateDoc<BuildTask>(path, current => current.engine_revision === engineRevision &&
         current.status === 'queued' && !queuedBuildExpired(current, now) && current.lease_until <= now && current.deadline === task.deadline && queuedSince(current) === queuedSince(task) &&
         deadline > now && current.attempt === task.attempt && (!expected || current.provider_dispatch_id !== expected.dispatch_id),
-        { status: 'running', lease_id: lease, token_hash: sha256(token), lease_until: now + LEASE_MS, attempt: task.attempt + 1, claimed_at: now, deadline, provider_dispatch_id: expected?.dispatch_id ?? null });
+        { status: 'running', lease_id: lease, token_hash: sha256(token), lease_until: now + LEASE_MS, attempt: task.attempt + 1, claimed_at: now, deadline, provider_dispatch_id: expected?.dispatch_id ?? null,
+          ...(agent ? { runner: { type: 'agent' as const, agent_id: agent.agent_id, name: agent.name } } : task.runner ? { runner: null } : {}) });
       if (won) return { key: task.id, identity: task.identity, lease_id: lease, token, expires_at: now + LEASE_MS, deadline, media_cursor: task.media_cursor ?? 0, media_total: task.media_total ?? 0 };
     }
     return null;
@@ -193,6 +230,18 @@ export class OrganizationBuildQueue {
         ...(artifact.seo_report ? { seo_report: artifact.seo_report } : {}),
         ...(artifact.build_report ? { build_report: artifact.build_report } : {}),
         ...(artifact.render_report ? { render_report: artifact.render_report } : {}) });
+    if (!won) throw rejected();
+  }
+  /**
+   * A local build agent gives back a step it holds (its computer stops or
+   * sleeps): the step is queued again at once, with the same frozen identity
+   * and the attempt it used, instead of waiting for the lease to expire.
+   */
+  async release(org: string, key: string, lease: string, token: string) {
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+      current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.runner?.type === 'agent' &&
+      current.deadline > this.clock() && current.lease_until > this.clock() && equalToken(token, current.token_hash),
+      { status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, runner: null, dependency_cache_lease: null } as Partial<BuildTask>);
     if (!won) throw rejected();
   }
   /** Cancel a step no runner holds, so an abandoned round never takes a runner. */

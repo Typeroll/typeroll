@@ -16,6 +16,7 @@ import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type B
 import { buildStorage } from './storage';
 import { freezeBuildMedia } from './media-source';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
+import { readyAgentFor } from './agents';
 
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
@@ -61,8 +62,9 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
 /** Whether a runner claimed another step of this organization since `since` (it served that step instead). */
 export async function runnerServedAnotherStep(org: string, key: string, since: number) {
   if (!Number.isFinite(since) || since <= 0) return false;
-  const claimed = await getStore().listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'claimed_at', op: '>=', value: since }], limit: 5 });
-  return claimed.some(task => task.id !== key);
+  const claimed = await getStore().listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'claimed_at', op: '>=', value: since }], limit: 10 });
+  // A local build agent's claim says nothing about the provider runner this dispatch started.
+  return claimed.some(task => task.id !== key && task.runner?.type !== 'agent');
 }
 
 /** Explicit dispatch is serialized separately from claims; retries never change the frozen source. */
@@ -83,6 +85,7 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
     throw new ConnectionError('The verification runner did not start before the queue deadline. Retry verification without rebuilding.', 409, 'build_queue_timeout');
   }
   if (buildDeadline(task) <= Date.now() || task.attempt >= buildAttemptLimit(task)) throw new ConnectionError('The shared build timed out. Retry the publication.', 409, 'shared_build_timeout');
+  if (await holdForBuildAgent(org, key, task, input)) return;
   if (config.provider === 'github') return dispatchPendingGithubBuild(org, key, config, task, input);
   const client = await cloudflareClient(org);
   if (input.dispatch_uncertain) {
@@ -111,7 +114,7 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   // starts and exhaust their retry limit before they have had a turn.
   const now = Date.now();
   const waiting = describeBuildQueue({ id: key, task, input },
-    (await readQueueEntries(org)).filter(entry => !queuedBuildExpired(entry.task, now)), now);
+    (await readQueueEntries(org)).filter(entry => !queuedBuildExpired(entry.task, now) && !heldForAgent(entry.input, now)), now);
   if (waiting && (waiting.ahead > 0 || waiting.running_kinds.length > 0)) return;
   // The first dispatch can use a runner started ahead of this step. It is the
   // dispatch from then on: provider status, stopped-and-redispatch and the
@@ -142,6 +145,33 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   } catch { /* Preserve uncertainty until provider history or a claimed task establishes the outcome. */ }
 }
 
+const heldForAgent = (input: BuildInput | null, now: number) => (input?.agent_hold_until ?? 0) > now;
+
+/**
+ * Keep a queued step for a local build agent instead of dispatching the cloud
+ * engine: while its Site is enabled for local builds, an agent that may build
+ * it is online with a free slot, no cloud dispatch is outstanding, and less
+ * than `fallback_ms` passed since the step was queued. The hold is recorded
+ * on the step's input (agent_hold_until), which keeps engine runners from
+ * claiming it and lets the publication recheck exactly when it ends; the
+ * existing continuation then dispatches the cloud engine. Returns false, and
+ * releases an earlier hold, when the cloud engine should be dispatched now.
+ * An agent's claim never changes dispatch_attempt.
+ */
+async function holdForBuildAgent(org: string, key: string, task: BuildTask, input: BuildInput, now = Date.now()): Promise<boolean> {
+  const queuedAt = task.queued_at ?? task.created_at;
+  const outstanding = !!input.dispatch_id || !!input.dispatch_uncertain;
+  const settings = task.status === 'queued' && !task.cloud_only && !outstanding && Number.isFinite(queuedAt) ? await readyAgentFor(org, task.identity.site_id, input.kind, now) : null;
+  const until = settings ? queuedAt + settings.fallback_ms : 0;
+  const store = getStore(), path = buildInputPath(org, key);
+  if (settings && now < until) {
+    if (input.agent_hold_until !== until) await store.compareAndUpdateDoc<BuildInput>(path, current => !current.dispatch_id && !current.dispatch_uncertain, { agent_hold_until: until });
+    return true;
+  }
+  if ((input.agent_hold_until ?? 0) > now) { await store.updateDoc(path, { agent_hold_until: 0 }); input.agent_hold_until = 0; }
+  return false;
+}
+
 /**
  * A runner started ahead of a step is adopted only this long after it was
  * started. It started no earlier than that, so it still asks for work for at
@@ -168,10 +198,12 @@ const supportsPrewarm = (config: EngineConfiguration | null | undefined): config
  * organization and claims only its steps; it receives no source until it
  * claims a frozen step.
  */
-export async function prewarmBuildRunner(org: string, config?: EngineConfiguration | null): Promise<{ started: boolean; reason?: string; build_uuid?: string }> {
+export async function prewarmBuildRunner(org: string, config?: EngineConfiguration | null, siteId?: string): Promise<{ started: boolean; reason?: string; build_uuid?: string }> {
   try {
     const engine = config === undefined ? await readEngineConfiguration(org) : config;
     if (!supportsPrewarm(engine)) return { started: false, reason: 'engine_unsupported' };
+    // A started runner would claim the step before a local agent could.
+    if (siteId && await readyAgentFor(org, siteId, 'publication')) return { started: false, reason: 'build_agent_ready' };
     const store = getStore(), path = buildRunnerPrewarmPath(org);
     const active = await store.listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'status', op: 'in', value: ['queued', 'running'] }], limit: 1 });
     if (active.length) return { started: false, reason: 'runner_busy' };

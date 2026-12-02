@@ -364,6 +364,42 @@ that read and needs an organization key.
   `active_jobs`. The attempt can no longer publish. Completed builds cannot be
   cancelled.
 
+### Local builds and build agents
+
+In development for the next Core release. The Typeroll Build Agent app builds
+publications on a person's own computer, with the cloud engine as fallback.
+See [Build on your own computer](../../guides/build-on-your-own-computer/).
+These tools need an organization API key, or a personal connection, of an
+Organization owner or admin.
+
+| Action                                             | MCP tool                          | API route below `/api/v1`                    |
+| -------------------------------------------------- | --------------------------------- | -------------------------------------------- |
+| Turn local builds on or off and choose their Sites | `set_organization_local_builds`   | `POST /publishing/builds` (`local_builds`)   |
+| List build agents and their state                  | `list_organization_build_agents`  | `GET /publishing/build-agents`               |
+| Read one build agent                               |                                   | `GET /publishing/build-agents/{agent_id}`    |
+| Revoke a build agent                               | `revoke_organization_build_agent` | `DELETE /publishing/build-agents/{agent_id}` |
+
+- `read_organization_build_engine` (`GET /api/v1/publishing/builds`) returns
+  the settings in `local_builds`: `{ enabled, sites, fallback_ms }`. `sites` is
+  `"all"` or a list of Site ids; `fallback_ms` is 15000 to 600000 (default
+  60000). Each active job has `runner`: null for the cloud engine, or
+  `{ type: "agent", agent_id, name }` while an agent builds it. A step kept for
+  agents has `queue.state` `waiting_for_build_agent` with `fallback_at`.
+- `set_organization_local_builds` takes `revision` (`selection.revision`) and
+  any of `enabled`, `sites` and `fallback_ms`; omitted fields keep their value.
+  A stale revision answers `409 build_settings_changed` with
+  `details.current_revision`. Invalid settings answer `400 local_builds_invalid`,
+  and a Site outside the Organization `400 local_builds_unknown_site`.
+- `list_organization_build_agents` returns
+  `{ agents, local_builds, online_window_ms }`. Each agent has its `id`,
+  `name`, `platform`, `arch`, `app_version`, `concurrency`, `scope`
+  (Organization or one Site),
+  `status` (`online`, `busy`, `offline` or `revoked`), `last_heartbeat_at`,
+  free slots, container engine and `current_work`. No secrets are returned.
+- `revoke_organization_build_agent` takes `agent_id` and returns
+  `{ revoked: true, agent }`. It also revokes the agent's sign-in; the agent
+  stops at its next request.
+
 ## Analytics across Sites
 
 | Action                          | MCP tool                      | API route below `/api/v1`      | Permission       |

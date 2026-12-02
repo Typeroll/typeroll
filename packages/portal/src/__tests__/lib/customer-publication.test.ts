@@ -568,7 +568,8 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   mocks.enqueue.mockImplementation(async () => { clock += 43; return { key: 'task' }; }); mocks.built.mockResolvedValue(null);
   expect(await executeCustomerPublication(args)).toBe('waiting');
   // Only a Cloudflare engine's runner is started while Git publishes, once, from the source freeze.
-  expect(mocks.prewarm.mock.calls).toEqual(providerName === 'cloudflare' ? [['org', expect.objectContaining({ revision: 'engine-1', status: 'ready' })]] : []);
+  // The Site lets the prewarm leave a publication a ready local build agent will build alone.
+  expect(mocks.prewarm.mock.calls).toEqual(providerName === 'cloudflare' ? [['org', expect.objectContaining({ revision: 'engine-1', status: 'ready' }), 'site']] : []);
   expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ revision: 'engine-1' }), expect.objectContaining({ org_id: 'org', site_id: 'site', version_id: 'main', branch: 'main', commit: 'b'.repeat(40) }), expect.any(Object), 'publication', { requeueFailed: false });
   expect(mocks.direct).not.toHaveBeenCalled();
   const frozen = timings.find(report => report.steps.font_prepare);

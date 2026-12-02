@@ -14,7 +14,7 @@ export interface BuildQueueState {
    * first. `waiting_for_provider`: nothing is ahead in Typeroll's queue; the
    * provider has not started a runner for this step yet.
    */
-  state: 'waiting_for_provider' | 'waiting_for_other_builds';
+  state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent';
   queued_at: string;
   queued_for_seconds: number;
   provider: 'cloudflare' | 'github';
@@ -28,6 +28,11 @@ export interface BuildQueueState {
   running_kinds: string[];
   /** When the step fails with `build_queue_timeout` if no runner has claimed it by then. */
   expires_at: string;
+  /**
+   * `waiting_for_build_agent` only: when the Organization's cloud engine is
+   * started instead if no local build agent has claimed the step by then.
+   */
+  fallback_at?: string;
   /** The same state in words, used as the deploy job's phase. */
   message: string;
 }
@@ -50,6 +55,8 @@ export function buildQueueMessage(queue: Omit<BuildQueueState, 'message'>, kind:
   const name = queue.provider === 'github' ? 'GitHub Actions' : 'Cloudflare';
   const step = kind === 'static_verification' ? 'the verification build' : 'the build';
   const since = `queued ${waited(queue.queued_for_seconds)}`;
+  if (queue.state === 'waiting_for_build_agent')
+    return `waiting for a build agent on your computer to start ${step} (${since}; ${name} builds it if no agent has started it by ${queue.fallback_at?.slice(11, 19) ?? 'the fallback time'} UTC)`;
   if (queue.state === 'waiting_for_other_builds')
     return `waiting for ${queue.ahead} other build${queue.ahead === 1 ? '' : 's'} in this organization (${since})`;
   if (['initializing', 'running', 'in_progress'].includes(queue.provider_status ?? '')) return `${name} is starting ${step} (${since})`;
@@ -67,19 +74,24 @@ export function describeBuildQueue(entry: QueueEntry, others: QueueEntry[], now 
   const provider = providerOf(input), queuedAt = task.queued_at ?? task.created_at;
   if (!Number.isFinite(queuedAt)) return null;
   const peers = others.filter(other => other.id !== entry.id && providerOf(other.input) === provider);
-  // Shared Cloudflare runners claim the organization's oldest eligible step.
-  // A GitHub run claims only the step it was started for, so nothing is ahead.
-  const ahead = provider === 'cloudflare' ? peers.filter(other => other.task.status === 'queued' && other.task.engine_revision === task.engine_revision &&
-    (claimOrder(other) - claimOrder(entry) || other.task.created_at - task.created_at) < 0) : [];
-  const running = peers.filter(other => other.task.status === 'running' && other.task.lease_until > now);
+  // A step kept for a local build agent waits for the agent, not the provider.
+  const heldUntil = (input?.agent_hold_until ?? 0) > now ? input!.agent_hold_until! : null;
+  // Shared Cloudflare runners claim the organization's oldest eligible step,
+  // except steps kept for a local agent. A GitHub run claims only the step it
+  // was started for, so nothing is ahead.
+  const ahead = provider === 'cloudflare' && !heldUntil ? peers.filter(other => other.task.status === 'queued' && other.task.engine_revision === task.engine_revision &&
+    (other.input?.agent_hold_until ?? 0) <= now && (claimOrder(other) - claimOrder(entry) || other.task.created_at - task.created_at) < 0) : [];
+  // Steps a local agent runs use the agent's computer, not the provider account.
+  const running = peers.filter(other => other.task.status === 'running' && other.task.lease_until > now && other.task.runner?.type !== 'agent');
   const state: Omit<BuildQueueState, 'message'> = {
-    state: ahead.length ? 'waiting_for_other_builds' : 'waiting_for_provider',
+    state: heldUntil ? 'waiting_for_build_agent' : ahead.length ? 'waiting_for_other_builds' : 'waiting_for_provider',
     queued_at: new Date(queuedAt).toISOString(), queued_for_seconds: Math.max(0, Math.floor((now - queuedAt) / 1000)),
     provider, provider_status: input?.provider_status ?? null,
     provider_status_at: input?.provider_status_at ? new Date(input.provider_status_at).toISOString() : null,
     ahead: ahead.length, ahead_kinds: [...new Set(ahead.map(other => kindOf(other.input)))],
     running_kinds: [...new Set(running.map(other => kindOf(other.input)))],
     expires_at: new Date(queuedBuildExpiresAt(task)).toISOString(),
+    ...(heldUntil ? { fallback_at: new Date(heldUntil).toISOString() } : {}),
   };
   return { ...state, message: buildQueueMessage(state, kindOf(input)) };
 }

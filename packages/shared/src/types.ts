@@ -2089,6 +2089,12 @@ export interface DeployJob {
   /** Last queue observation; scheduled recovery only wakes abandoned chains. */
   coordinator_observed_at?: string;
   execution_backend?: 'customer_git' | 'organization_cloudflare' | 'organization_github';
+  /**
+   * The runner that claimed this publication's build step. Set when a local
+   * build agent claims it; absent means the Organization's cloud build engine
+   * (`execution_backend`) built it.
+   */
+  runner?: BuildRunner | null;
   id: string;
   version_id: string;
   environment: DeployEnvironment;
@@ -2151,6 +2157,15 @@ export interface DeployJob {
   cost?: DeployCost;
   /** Public, non-secret evidence used to verify the exact uploaded files. */
   availability?: DeploymentAvailability;
+}
+
+/** Who built a step: a local build agent, or the Organization's Cloudflare or GitHub engine. */
+export interface BuildRunner {
+  type: 'agent' | 'cloudflare' | 'github';
+  /** The build agent's id, for `type: "agent"`. */
+  agent_id?: string;
+  /** The build agent's name, for `type: "agent"`. */
+  name?: string;
 }
 
 export interface DeploymentAvailability {
