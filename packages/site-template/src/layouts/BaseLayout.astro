@@ -65,9 +65,11 @@ interface Props {
   mediaByUrl?: { get(url: string): { width?: number; height?: number; mime_type?: string; alt?: string } | undefined };
   /** The first section's background image, preloaded because CSS reveals it late. */
   preloadImage?: string | null;
+  /** One proven external origin of the complete body's first high-priority image. */
+  imagePreconnectOrigin?: string | null;
 }
 
-const { page, contentType, settings, blockCss, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImage } = Astro.props;
+const { page, contentType, settings, blockCss, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImage, imagePreconnectOrigin } = Astro.props;
 const extensionRuntime = extensions?.installations?.length
   ? buildExtensionRuntimeScript(extensions, { analytics: apps?.apps?.analytics?.enabled && typeof apps.apps.analytics.config.event_token === 'string' && typeof apps.apps.analytics.config.event_endpoint === 'string'
       ? { endpoint: apps.apps.analytics.config.event_endpoint, token: apps.apps.analytics.config.event_token, requires_consent: settings.cookie_consent?.enabled === true } : undefined })
@@ -160,6 +162,10 @@ const serviceStylesheets = fontPlan?.service_stylesheets ?? [];
 // The origins a service's stylesheet and font files come from, warmed like Google's.
 const serviceOrigins = [...new Set(serviceStylesheets.map(url => new URL(url).origin))]
   .map(origin => ({ origin, fonts: origin === 'https://api.fontshare.com' ? 'https://cdn.fontshare.com' : origin }));
+const existingConnectionOrigins = new Set([
+  ...(googleFontUrl ? ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'] : []),
+  ...serviceOrigins.flatMap(({ origin, fonts }) => [origin, fonts]),
+]);
 const fontPreload = renderVersion >= FONT_PLAN_RENDER_VERSION && fontPlan?.preload?.startsWith(SELF_HOSTED_FONTS_DIRECTORY) ? fontPlan.preload : null;
 
 // CLS guard: while the Google webfont is loading, the browser uses the
@@ -184,6 +190,7 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
 
     <SEOHead contentType={contentType} page={page} settings={settings} extraJsonLd={extraJsonLd} breadcrumbs={breadcrumbs} mediaByUrl={mediaByUrl} />
     {preloadImage && <link rel="preload" as="image" href={preloadImage} fetchpriority="high" />}
+    {imagePreconnectOrigin && !existingConnectionOrigins.has(imagePreconnectOrigin) && <link rel="preconnect" href={imagePreconnectOrigin} data-tr-image-preconnect />}
 
     {layered && <style set:html={`${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`} />}
     <style set:html={themeStyle} />

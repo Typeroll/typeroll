@@ -769,6 +769,15 @@ widths are included once; small originals also receive a full-width candidate.
 Typeroll never enlarges the generated pixels. A layout wider than the original
 can still enlarge it on screen, so upload enough resolution for its intended use.
 
+From Core 0.3.75, responsive selection also accounts for verified transfer
+size. If a strictly wider variant of the same image and format costs no more
+bytes, the narrower candidate is omitted from the generated `srcset`. This
+does not relabel widths, regenerate files or remove existing public URLs.
+Candidates without verified byte metadata remain available. Existing picture
+sources are adjusted only when every candidate is unambiguously matched to
+the same image and format. The browser still chooses among the retained
+candidates using the real widths and layout sizes.
+
 This prevents a modern browser from selecting a smaller image just because its
 chosen `<picture>` format lacks the original width. Changing `sizes` alone cannot
 recover missing pixels. Previewing the original is not a substitute for checking

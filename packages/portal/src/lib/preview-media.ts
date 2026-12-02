@@ -82,11 +82,24 @@ export async function withPreviewResponsiveImages(html: string, orgId: string, s
 
 async function responsiveImages(html: string, orgId: string, siteId: string, token: string): Promise<string> {
   const { getDocuments } = await import('./datastore');
-  const { buildMediaLookup, paths, transformBodyForSeo } = await import('@typeroll/shared');
+  const { buildMediaLookup, paths, transformBodyForSeo, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
   const { preparedVariantSlots, hydratePreparedWidths } = await import('./publishing/media-storage');
   const { runMaintenance } = await import('./runtime/background-tasks');
   const base = `/preview/${encodeURIComponent(siteId)}/media/`;
   const suffix = `?token=${encodeURIComponent(token)}`;
+  const pageUrl = process.env.PORTAL_PUBLIC_URL ?? 'https://preview.invalid/';
+  const priority = pageImagePriority(html, pageUrl);
+  const transform = (lookup: ReturnType<typeof buildMediaLookup>) => {
+    // Match publication: only the complete composed body gets an automatic
+    // leading image. Header/footer retain authored loading and priorities.
+    const body = priority.body;
+    const out = body
+      ? transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false })
+        + transformBodyForSeo(html.slice(body.start, body.end), lookup)
+        + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false })
+      : transformBodyForSeo(html, lookup, { leadingImage: !priority.document });
+    return withPageImagePreconnect(out, pageUrl);
+  };
   const ids = new Set<string>();
   for (const match of html.matchAll(new RegExp(`${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^?"'\\s<>/]+)\\?token=`, 'g'))) {
     try {
@@ -94,7 +107,7 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
       if (id && id !== '.' && id !== '..' && !/[\/\\\0]/.test(id)) ids.add(id);
     } catch { /* not ours */ }
   }
-  if (!ids.size) return transformBodyForSeo(html, buildMediaLookup([]));
+  if (!ids.size) return transform(buildMediaLookup([]));
   const selected = [...ids].slice(0, 500);
   // Site-owned metadata travels in bounded RPC batches, not one round trip per image.
   const items = await getDocuments<import('@typeroll/shared').Media>(selected.map(id => `${paths.media(orgId, siteId)}/${id}`));
@@ -110,5 +123,5 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
   // Workers keep bounded receipt hydration alive after sending the response.
   // New preparations capture widths when they finish, before a preview needs them.
   await runMaintenance(() => hydratePreparedWidths(orgId, siteId, items.filter(item => item !== null)), 'image dimensions will be retried on the next preview');
-  return transformBodyForSeo(html, buildMediaLookup(media));
+  return transform(buildMediaLookup(media));
 }

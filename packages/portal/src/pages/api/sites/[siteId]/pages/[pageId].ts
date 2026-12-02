@@ -112,6 +112,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
     // rendering sanitizes again, but nothing should read raw stored HTML.
     const clean = sanitizeBody(update.html_content, settings?.iframe_allowed_hosts);
     const transformed = transformBodyForSeo(clean, lookup, {
+      deferImageLoading: true,
       cfImageOrigin: process.env.CF_IMAGE_ORIGIN || undefined,
       defaultSizes,
     });

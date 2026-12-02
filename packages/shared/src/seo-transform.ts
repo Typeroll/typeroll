@@ -1,6 +1,7 @@
 /**
- * Post-save body transforms that nudge the HTML toward better SEO + Core
- * Web Vitals without surprising the editor:
+ * Shared body preparation for SEO and Core Web Vitals. Automatic loading
+ * defaults can wait until full page composition via deferImageLoading;
+ * explicit author loading attributes remain intact.
  *
  *   - Adds loading="lazy" + decoding="async" to every <img> except the
  *     first one (LCP candidate gets eager loading).
@@ -10,12 +11,12 @@
  *     srcset variants when the CDN is on Cloudflare. Gated by env var so
  *     non-CF deployments don't get broken URLs.
  *
- * The transform is idempotent: running it on already-transformed HTML
- * leaves it untouched. That matters because the page PUT handler stores
- * the transformed body, and a re-save shouldn't accumulate attributes.
+ * The transform is idempotent: repeated preparation does not accumulate
+ * attributes or picture wrappers, including when a page save persists it.
  */
 
 import type { Media, MediaVariant } from '@typeroll/shared';
+import { Parser } from 'htmlparser2';
 
 interface MediaLookupEntry {
   width?: number;
@@ -85,6 +86,9 @@ export interface TransformOptions {
    * high-priority slot from the body's first image.
    */
   leadingImage?: boolean;
+  /** Saved body fragments may later follow a template hero. Keep responsive
+   * metadata, but assign automatic loading/priority only to the composed page. */
+  deferImageLoading?: boolean;
 }
 
 /**
@@ -130,7 +134,80 @@ export function transformBodyForSeo(
   opts: TransformOptions = {},
 ): string {
   if (!html) return html;
+  const protectedMarkup = protectInertImageMarkup(html);
+  if (!protectedMarkup) return html;
+  const transformed = transformActiveBodyForSeo(protectedMarkup.html, lookup, opts);
+  return protectedMarkup.restore(transformed) ?? html;
+}
+
+const INERT_IMAGE_CONTEXTS = new Set(['script', 'style', 'template', 'noscript', 'textarea', 'title', 'svg', 'math', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext']);
+const IMAGE_MARKER_PREFIX = '\u0000TR_SEO_INERT_';
+interface MarkupRange { start: number; end: number }
+
+/** Preserve inert bytes through every transform without letting apparent tags take an image slot. */
+function protectInertImageMarkup(html: string): { html: string; restore(value: string): string | null } | null {
+  if (html.length > 8 * 1024 * 1024 || html.includes('\u0000')) return null;
+  const frames: Array<{ name: string; protectedStart?: number; inert: boolean }> = [], ranges: MarkupRange[] = [];
+  let ambiguous = false, tokens = 0, attributeTag = '';
+  const bounded = () => { if (++tokens > 100_000) { ambiguous = true; parser.pause(); return false; } return true; };
+  const parser = new Parser({
+    onopentagname(name) { attributeTag = name; },
+    onattribute(_name, value) {
+      if (!bounded()) return;
+      // The remaining active-tag traversal is intentionally unchanged. An
+      // apparent tag inside an attribute must not poison its lexical picture
+      // boundary or become a tag when an img attribute is rebuilt.
+      if (!frames.at(-1)?.inert && !INERT_IMAGE_CONTEXTS.has(attributeTag) && /<\/?(?:img|picture|source)\b/i.test(attributeTag === 'img' ? decodeAttr(value) : value)) ambiguous = true;
+    },
+    onopentag(name, _attrs, implied) {
+      if (!bounded()) return;
+      if (frames.length >= 512) { ambiguous = true; parser.pause(); return; }
+      const alreadyInert = frames.at(-1)?.inert ?? false, inert = alreadyInert || INERT_IMAGE_CONTEXTS.has(name);
+      if (inert && implied) ambiguous = true;
+      frames.push({ name, inert, ...(!alreadyInert && inert ? { protectedStart: parser.startIndex } : {}) });
+    },
+    onclosetag(name, implied) {
+      const frame = frames.pop();
+      if (!frame || frame.name !== name) { ambiguous = true; return; }
+      if (frame.protectedStart !== undefined) {
+        if (implied || !html.slice(parser.startIndex, parser.endIndex + 1).match(new RegExp(`^<\\/${name}\\s*>$`, 'i'))) ambiguous = true;
+        else ranges.push({ start: frame.protectedStart, end: parser.endIndex + 1 });
+      }
+    },
+    oncomment() {
+      if (!bounded() || frames.at(-1)?.inert) return;
+      const raw = html.slice(parser.startIndex, parser.endIndex + 1);
+      if (!raw.startsWith('<!--') || !raw.endsWith('-->')) ambiguous = true;
+      else ranges.push({ start: parser.startIndex, end: parser.endIndex + 1 });
+    },
+    onprocessinginstruction() {
+      if (bounded() && !frames.at(-1)?.inert) ranges.push({ start: parser.startIndex, end: parser.endIndex + 1 });
+    },
+  }, { decodeEntities: false });
+  try { parser.end(html); } catch { return null; }
+  if (ambiguous) return null;
+  ranges.sort((a, b) => a.start - b.start);
+  const originals: string[] = []; let cursor = 0, active = '';
+  for (const range of ranges) {
+    if (range.start < cursor || range.end <= range.start || range.end > html.length) return null;
+    active += html.slice(cursor, range.start) + IMAGE_MARKER_PREFIX + originals.length + '\u0000';
+    originals.push(html.slice(range.start, range.end)); cursor = range.end;
+  }
+  active += html.slice(cursor);
+  return { html: active, restore(value) {
+    const seen = new Set<number>(); let mismatch = false;
+    const restored = value.replace(/\u0000TR_SEO_INERT_(\d+)\u0000/g, (_match, rawIndex: string) => {
+      const index = Number(rawIndex);
+      if (!Number.isSafeInteger(index) || index >= originals.length || seen.has(index)) { mismatch = true; return ''; }
+      seen.add(index); return originals[index];
+    });
+    return mismatch || seen.size !== originals.length || restored.includes('\u0000') ? null : restored;
+  } };
+}
+
+function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: TransformOptions): string {
   html = expandArtDirection(html, lookup, opts);
+  html = pruneKnownPictureSources(html, lookup);
   let imgIndex = 0;
 
   // Single pass over <img> tags. Don't re-wrap an <img> that is already
@@ -163,13 +240,13 @@ export function transformBodyForSeo(
     // 1. loading / decoding defaults. Block templates mark their images
     //    lazy; the first visual image overrides that, since a lazy LCP
     //    image waits for layout before it starts loading.
-    if (isLeading && attrs.loading === 'lazy') attrs.loading = 'eager';
+    if (!opts.deferImageLoading && isLeading && attrs.loading === 'lazy') attrs.loading = 'eager';
     // Header and footer images keep their own loading: they are usually above the fold.
-    if (!('loading' in attrs) && opts.leadingImage !== false) attrs.loading = isLeading ? 'eager' : 'lazy';
+    if (!opts.deferImageLoading && !('loading' in attrs) && opts.leadingImage !== false) attrs.loading = isLeading ? 'eager' : 'lazy';
     if (!('decoding' in attrs)) attrs.decoding = 'async';
-    if (isLeading && attrs.loading !== 'lazy' && !('fetchpriority' in attrs)) attrs.fetchpriority = 'high';
+    if (!opts.deferImageLoading && isLeading && attrs.loading !== 'lazy' && !('fetchpriority' in attrs)) attrs.fetchpriority = 'high';
     // High priority on a lazy image contradicts itself; lazy wins.
-    if (attrs.loading === 'lazy' && attrs.fetchpriority === 'high') delete attrs.fetchpriority;
+    if (!opts.deferImageLoading && attrs.loading === 'lazy' && attrs.fetchpriority === 'high') delete attrs.fetchpriority;
 
     // 2. width/height + alt injection from Media lookup.
     const src = attrs.src;
@@ -230,7 +307,7 @@ export function transformBodyForSeo(
 
     return serializeImg(attrs);
   });
-  return withoutAutoSizesOnEagerImages(out);
+  return withoutAutoSizesOnEagerImages(out, opts.deferImageLoading);
 }
 
 /**
@@ -247,9 +324,9 @@ function layoutSizes(fallback: string): string {
  * height. Never on the <img> itself: browsers give an <img sizes="auto"> a
  * 300×150 placeholder size, which enlarges small images without dimensions.
  */
-function withoutAutoSizesOnEagerImages(html: string): string {
+function withoutAutoSizesOnEagerImages(html: string, deferred = false): string {
   const strip = (markup: string) => markup.replace(/(\ssizes=")auto\s*,\s*/gi, '$1');
-  const eligible = (img: string) => /\sloading="lazy"/i.test(img) && /\swidth="\d+"/i.test(img) && /\sheight="\d+"/i.test(img);
+  const eligible = (img: string) => (/\sloading="lazy"/i.test(img) || deferred && !/\sloading=/i.test(img)) && /\swidth="\d+"/i.test(img) && /\sheight="\d+"/i.test(img);
   return html
     .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, picture => {
       const img = /<img\b[^>]*>/i.exec(picture)?.[0] ?? '';
@@ -262,20 +339,149 @@ function withoutAutoSizesOnEagerImages(html: string): string {
     });
 }
 
+/** Keep malformed legacy descriptors from displacing a valid responsive candidate. */
+function validVariantLocation(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || /^[?#]/.test(value) || /[\u0000-\u0020\u007f"'<>\\,]/.test(value)) return false;
+  try {
+    const url = new URL(value, 'https://typeroll.invalid/');
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password;
+  } catch { return false; }
+}
+
+/** Frozen materialization supplies byte counts with the verified file digest; previews and older metadata may not. */
+function variantByteCost(variant: MediaVariant): number | null {
+  return Number.isSafeInteger(variant.size_bytes) && variant.size_bytes > 0 &&
+    'sha256' in variant && typeof variant.sha256 === 'string' && /^[a-f0-9]{64}$/.test(variant.sha256)
+    ? variant.size_bytes : null;
+}
+
 /**
- * Build an `srcset` value filtered to a single format. Sorted ascending
- * by width so the browser's selection logic works as expected (it
- * iterates and picks the first wide enough for the viewport).
+ * Keep the same-format width/verified-byte frontier. A larger file's descriptor
+ * is never relabeled: omit only a smaller candidate that costs at least as
+ * many bytes as a strictly wider one. Unknown byte costs remain available.
  */
+function variantFrontier(variants: MediaVariant[]): MediaVariant[] {
+  const matching = variants.map((variant, index) => ({ variant, index })).sort((a, b) => a.variant.width - b.variant.width);
+  const retained = new Set<number>();
+  let cheapestWider = Infinity;
+  for (let index = matching.length - 1; index >= 0;) {
+    const end = index, width = matching[index].variant.width;
+    while (index >= 0 && matching[index].variant.width === width) index--;
+    // Equal-width entries never dominate one another. Only earlier groups
+    // (strictly wider images) may remove a candidate from this group.
+    for (let current = index + 1; current <= end; current++) {
+      const cost = variantByteCost(matching[current].variant);
+      if (cost === null || cost < cheapestWider) retained.add(matching[current].index);
+    }
+    for (let current = index + 1; current <= end; current++) {
+      const cost = variantByteCost(matching[current].variant);
+      if (cost !== null) cheapestWider = Math.min(cheapestWider, cost);
+    }
+  }
+  return variants.filter((_variant, index) => retained.has(index));
+}
+
 function buildVariantSrcset(
   variants: MediaVariant[],
   format: MediaVariant['format'],
 ): string | null {
   const matching = variants
-    .filter((v) => v.format === format)
+    .filter((v) => v && v.format === format && Number.isSafeInteger(v.width) && v.width > 0 && validVariantLocation(v.cdn_url))
     .sort((a, b) => a.width - b.width);
   if (matching.length === 0) return null;
-  return matching.map((v) => `${v.cdn_url} ${v.width}w`).join(', ');
+  return variantFrontier(matching).map((v) => `${v.cdn_url} ${v.width}w`).join(', ');
+}
+
+/** Prune only existing options whose complete same-image receipt metadata is unambiguous. */
+function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
+  if (!/<picture\b/i.test(html)) return html;
+  const known = new Map<string, { parent: MediaLookupEntry; variant: MediaVariant } | null>();
+  for (const parent of lookup.byUrl.values()) for (const variant of parent.variants ?? []) {
+    if (!variant || !validVariantLocation(variant.cdn_url)) continue;
+    // Even identical duplicate rows could have come from distinct source media.
+    if (known.has(variant.cdn_url)) known.set(variant.cdn_url, null);
+    else known.set(variant.cdn_url, ['avif', 'webp'].includes(variant.format) && Number.isSafeInteger(variant.width) && variant.width > 0 &&
+      variantByteCost(variant) !== null ? { parent, variant } : null);
+  }
+  interface SourceToken { attrs: Record<string, string>; duplicates: boolean; value: MarkupRange | null }
+  interface PictureToken { valid: boolean; closed: boolean; images: number; sources: SourceToken[] }
+  interface Frame { name: string; inert: boolean; picture?: PictureToken }
+  const frames: Frame[] = [], pictures: PictureToken[] = [], edits: Array<MarkupRange & { value: string }> = [];
+  let attributes: Array<{ name: string; value: MarkupRange | null }> = [], ambiguous = false, tokens = 0;
+  const parser = new Parser({
+    onopentagname() { attributes = []; },
+    onattribute(name, _value, quote) {
+      if (++tokens > 100_000) { ambiguous = true; parser.pause(); return; }
+      let value: MarkupRange | null = null;
+      if (name === 'srcset' && (quote === '"' || quote === "'")) {
+        const raw = html.slice(parser.startIndex, parser.endIndex + 1), prefix = /^srcset\s*=\s*(["'])/i.exec(raw);
+        if (prefix?.[1] === quote) {
+          const start = parser.startIndex + prefix[0].length, end = html.indexOf(quote, start);
+          if (end >= start && end <= parser.endIndex) value = { start, end };
+        }
+      }
+      attributes.push({ name, value });
+    },
+    onopentag(name, attrs, implied) {
+      if (++tokens > 100_000 || frames.length >= 512) { ambiguous = true; parser.pause(); return; }
+      const parent = frames.at(-1), inert = Boolean(parent?.inert || INERT_IMAGE_CONTEXTS.has(name));
+      const frame: Frame = { name, inert, picture: parent?.picture };
+      if (name === 'picture' && !inert) {
+        if (parent?.picture) parent.picture.valid = false;
+        frame.picture = { valid: !parent?.picture && !implied && !/\/\s*>$/.test(html.slice(parser.startIndex, parser.endIndex + 1)), closed: false, images: 0, sources: [] };
+        pictures.push(frame.picture);
+      } else if (parent?.picture) {
+        const picture = parent.picture;
+        if (inert || implied || parent.name !== 'picture') picture.valid = false;
+        else if (name === 'img') picture.images++;
+        else if (name === 'source' && picture.images === 0) {
+          const duplicates = attributes.filter(attr => attr.name === 'srcset').length !== 1 || attributes.filter(attr => attr.name === 'type').length !== 1;
+          picture.sources.push({ attrs, duplicates, value: attributes.find(attr => attr.name === 'srcset')?.value ?? null });
+        } else picture.valid = false;
+      }
+      frames.push(frame);
+    },
+    onclosetag(name, implied) {
+      const frame = frames.pop();
+      if (!frame || frame.name !== name) { ambiguous = true; return; }
+      if (!frame.picture || frame.inert) return;
+      if (name === 'picture') frame.picture.closed = !implied && /^<\/picture\s*>$/i.test(html.slice(parser.startIndex, parser.endIndex + 1));
+      else if (implied && !['source', 'img'].includes(name)) frame.picture.valid = false;
+    },
+  }, { decodeEntities: true });
+  try { parser.end(html); } catch { return html; }
+  if (ambiguous) return html;
+  for (const picture of pictures) {
+    if (!picture.valid || !picture.closed || picture.images !== 1) continue;
+    for (const source of picture.sources) {
+      const format = /^image\/(avif|webp)$/i.exec(source.attrs.type ?? '')?.[1].toLowerCase();
+      if (source.duplicates || !source.value || !format || !source.attrs.srcset) continue;
+      const values = source.attrs.srcset.split(',').map(value => value.trim());
+      if (values.length < 2) continue;
+      const variants: MediaVariant[] = [], urls = new Set<string>(), widths = new Set<number>();
+      let parent: MediaLookupEntry | undefined, valid = true;
+      for (const value of values) {
+        const parsed = /^(\S+)\s+([1-9]\d*)w$/.exec(value);
+        if (!parsed) { valid = false; break; }
+        const url = parsed[1], width = Number(parsed[2]), candidate = known.get(url);
+        if (!Number.isSafeInteger(width) || !candidate || candidate.variant.width !== width || candidate.variant.format !== format ||
+            urls.has(url) || widths.has(width) || parent && parent !== candidate.parent) { valid = false; break; }
+        urls.add(url); widths.add(width); parent = candidate.parent; variants.push(candidate.variant);
+      }
+      if (!valid) continue;
+      const retained = new Set(variantFrontier(variants));
+      if (retained.size === variants.length) continue;
+      const srcset = variants.filter(variant => retained.has(variant)).map(variant => `${variant.cdn_url} ${variant.width}w`).join(', ');
+      edits.push({ ...source.value, value: escapeAttr(srcset) });
+    }
+  }
+  const chunks: string[] = []; let cursor = 0;
+  for (const edit of edits.sort((a, b) => a.start - b.start)) {
+    if (edit.start < cursor || edit.end > html.length || edit.start >= edit.end) return html;
+    chunks.push(html.slice(cursor, edit.start), edit.value); cursor = edit.end;
+  }
+  chunks.push(html.slice(cursor));
+  return chunks.join('');
 }
 
 /**

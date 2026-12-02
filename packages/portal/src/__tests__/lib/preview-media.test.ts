@@ -16,6 +16,38 @@ it('opens imported PDF links through private preview media without confusing for
 const TOKEN = 'tok.en/+=';
 const signed = (id: string) => `/preview/mysite/media/${id}?token=${encodeURIComponent(TOKEN)}`;
 
+it('matches published whole-body priority after a template hero without promoting header or distant prose images', async () => {
+  const { buildMediaLookup, transformBodyForSeo, pageImagePriority } = await import('@typeroll/shared');
+  const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
+  const lookup = buildMediaLookup([]);
+  const savedBody = transformBodyForSeo('<img id="article" src="https://media.example/article.jpg">', lookup, { deferImageLoading: true });
+  const body = '<section data-block="hero"><img id="hero" src="https://media.example/hero.jpg" loading="lazy"></section>'
+    + '<p>' + 'Long content. '.repeat(1000) + '</p><div data-block="prose">' + savedBody + '</div>'
+    + '<img id="author" src="https://author.example/later.jpg" loading="eager" fetchpriority="high">';
+  const published = transformBodyForSeo(body, lookup);
+  const html = '<!doctype html><html><head><script>const text="<main>not the body</main>";</script></head><body>'
+    + '<header><img id="header" src="https://header.example/logo.jpg"></header><main>' + body
+    + '</main><footer><img id="footer" src="https://footer.example/banner.jpg" loading="eager"></footer></body></html>';
+  const preview = await withPreviewResponsiveImages(html, 'org', 'mysite', TOKEN);
+  const tag = (value: string, id: string) => value.match(new RegExp(`<img\\b[^>]*\\bid="${id}"[^>]*>`))![0];
+  for (const id of ['hero', 'article', 'author']) expect(tag(preview, id)).toBe(tag(published, id));
+  expect(tag(preview, 'hero')).toContain('fetchpriority="high"');
+  expect(tag(preview, 'article')).toContain('loading="lazy"');
+  expect(tag(preview, 'article')).not.toContain('fetchpriority');
+  expect(tag(preview, 'header')).not.toMatch(/loading=|fetchpriority=/);
+  expect(tag(preview, 'footer')).toContain('loading="eager"');
+  expect(preview).toContain('<link rel="preconnect" href="https://media.example" data-tr-image-preconnect>');
+  expect(pageImagePriority(published, 'https://site.example/').preconnectOrigin).toBe('https://media.example');
+});
+
+it('does not assign automatic priority or a hint when the full preview has no explicit safe main boundary', async () => {
+  const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
+  const html = '<html><head></head><body><main><img src="https://media.example/hero.jpg" loading="lazy"></body></html>';
+  const preview = await withPreviewResponsiveImages(html, 'org', 'mysite', TOKEN);
+  expect(preview).toContain('loading="lazy"');
+  expect(preview).not.toMatch(/fetchpriority="high"|data-tr-image-preconnect/);
+});
+
 it('opens absolute private PDF links with a fragment through the signed preview route', () => {
   const url = 'https://portal.test/api/sites/mysite/media/pdf/content';
   const media = [{ id: 'pdf', mime_type: 'application/pdf', cdn_url: url }] as Media[];

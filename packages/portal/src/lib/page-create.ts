@@ -167,7 +167,9 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
     const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1><p>Start writing…</p>`, settings?.iframe_allowed_hosts);
     const media = await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
-    page.html_content = transformBodyForSeo(clean, buildMediaLookup(media), { cfImageOrigin: process.env.CF_IMAGE_ORIGIN || undefined, defaultSizes: page.image_sizes_default || settings?.image_sizes_default });
+    // The page template may place a hero before this body. Assign automatic
+    // loading priority only after the complete body and template are composed.
+    page.html_content = transformBodyForSeo(clean, buildMediaLookup(media), { deferImageLoading: true, cfImageOrigin: process.env.CF_IMAGE_ORIGIN || undefined, defaultSizes: page.image_sizes_default || settings?.image_sizes_default });
   }
   const headingError = await validatePagePresentation(ctx, type, page);
   if (headingError) throw new WorkingCopyError(headingError, 400);

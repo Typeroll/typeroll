@@ -2,6 +2,10 @@
 
 ## 0.3.75
 
+- Publish MCP 0.45.163 with the updated shared package; tool request and response contracts remain compatible.
+- Omit a smaller responsive candidate only when a wider variant of the same image and format has a verified equal or lower byte cost; preserve real widths, public files and unknown custom picture sources.
+- Assign automatic image loading after Page template and body composition instead of persisting leading-image defaults on saved HTML fragments. Match signed preview to publication while retaining explicit author choices.
+- Preconnect one proven external HTTPS origin for the composed body's first high-priority image, preserving existing hints and skipping ambiguous or custom-CORS images.
 - Reuse the exact SHA-pinned sandbox package from verified private dependency caches in updated build engines. Keep cold and older-cache downloads, reject corrupt packages, and retain sandbox extraction and host-isolation checks.
 - Overlap independent final artifact and optional render-cache uploads after output qualification, draining both before completion or failure cleanup.
 - Read independent current Cloudflare domain/DNS and Bulk Redirect configuration in parallel before mutations; refresh DNS after domain registration and retain fresh traffic, ownership and activation checks.

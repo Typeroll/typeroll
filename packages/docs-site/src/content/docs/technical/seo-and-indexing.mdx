@@ -280,11 +280,26 @@ For more complex Page-specific graphs, author and review explicit JSON-LD.
 
 The renderer prepares the page body for a fast largest paint:
 
-- **Images.** The first two content images load eagerly, and get
-  `fetchpriority="high"` unless they set their own priority, even when a block
-  template marks its image `loading="lazy"`. Later images load lazily. Logo
+- **Images.** The first visual content image loads eagerly and gets
+  `fetchpriority="high"` unless it sets its own priority, even when a block
+  template marks its image `loading="lazy"`. Later images without an explicit
+  loading choice load lazily. This is decided after the Page template and all
+  body blocks are composed, rather than once for each saved HTML fragment. Logo
   blocks, images inside logo links and images of 96×96 px or smaller do not
   count as the first images. An image is never both lazy and high priority.
+  Explicit eager choices on later images are preserved; review these when an
+  offscreen image competes with the hero. An existing saved eager choice is
+  not automatically reclassified as a renderer default.
+- **Responsive variants.** From Core 0.3.75, a smaller-width candidate is omitted
+  when a strictly wider variant of the same image and format has a verified
+  equal or lower byte count. Real widths and URLs are preserved. Missing or
+  ambiguous verification metadata leaves the candidates available; custom
+  picture sources are pruned only when their complete list is proven to refer
+  to the same image. Files and existing public addresses are not removed.
+- **Connections.** From Core 0.3.75, the renderer and signed preview can emit one
+  preconnect for the first high-priority body image's external HTTPS origin.
+  This requires an unambiguous shared origin across its picture candidates,
+  preserves existing hints and skips images with custom CORS behavior.
 - **Backgrounds.** When the page's first section shows a background image
   (a Section or container background, a Hero in the full-image layout, or a
   Call to action with its image as background), the head preloads it with
@@ -296,7 +311,11 @@ The renderer prepares the page body for a fast largest paint:
   or styles may differ from the theme's.
 
 These rules apply when the site is published again; an already published site
-is not rewritten.
+is not rewritten. Cloud requires the corresponding platform release. Signed
+previews use the composed body too, so header and footer images do not take
+its automatic priority slot. Automatic defaults on newly saved HTML fragments
+are deferred until composition from Core 0.3.75; existing authored attributes
+are retained.
 
 ## Language alternatives
 
