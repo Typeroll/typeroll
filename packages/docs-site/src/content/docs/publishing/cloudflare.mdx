@@ -125,6 +125,19 @@ publication. Unchanged page HTML is restored from the exact
 verified render-cache snapshot; each restored page still receives the complete
 publication validation.
 
+From Core 0.3.72, once your hosting operator deploys that release, a new frozen
+publication can prove that every possible remote share-image redirect fits
+beside its native redirects. It then omits unused local fallback files.
+Engines with the prepared-media cache can reuse the exact source-bound share
+metadata on later publications, avoiding repeated receipt/copy downloads in
+the builder. This follows the existing immutable remote-media proof policy:
+it is prior verified evidence, not a fresh download of every copy. New or
+unusable metadata still verifies the actual bytes, icons keep their local
+inputs, and exhausted redirect capacity keeps the byte-verified local fallback.
+The offline renderer independently checks the actual redirect bound and stops
+if it contradicts the frozen plan. Old frozen publications keep their original
+behavior; an engine update is not needed to consume the new frozen plan.
+
 The engines can also restore a verified dependency archive for the same package
 manifest, dependency lock, npm settings and Linux/Node runtime. The archive is
 captured immediately after `npm ci --ignore-scripts`, before site scripts run.

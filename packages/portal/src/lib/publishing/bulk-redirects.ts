@@ -23,6 +23,10 @@ const description = (ctx: BulkRedirectContext) => `Typeroll static redirect over
 const owner = (ctx: BulkRedirectContext) => `typeroll:${digest(JSON.stringify([ctx.org, ctx.site, ctx.version, ctx.host])).slice(0, 32)}`;
 const owned = (ctx: BulkRedirectContext, item: Item) => item.comment.startsWith(owner(ctx) + ':');
 const hashItems = (items: Item[]) => digest(JSON.stringify([...items].sort((a, b) => a.redirect.source_url.localeCompare(b.redirect.source_url))));
+const sameMappings = (left: Item[], right: Item[]) => {
+  const mappings = (items: Item[]) => JSON.stringify(items.map(item => item.redirect).sort((a, b) => a.source_url.localeCompare(b.source_url)));
+  return mappings(left) === mappings(right);
+};
 
 /** Cloudflare decodes unreserved source bytes and Unicode in API responses.
  * Keep reserved delimiters encoded: /encoded%2Fpath is not /encoded/path.
@@ -43,6 +47,9 @@ export async function saveBulkPlan(job: string, rules: PagesPathRedirect[]): Pro
 export async function readBulkPlan(job: string, reference?: BulkPlanReference): Promise<PagesPathRedirect[]> {
   if (!reference) return [];
   if (!Number.isInteger(reference.chunks) || reference.chunks < 1 || reference.chunks > 200) throw new Error('Invalid frozen Bulk Redirect plan');
+  // The trusted reference already identifies these exact bytes. Keep writing
+  // the existing chunk format so an older coordinator can resume this job.
+  if (reference.chunks === 1 && reference.count === 0 && reference.digest === digest('[]')) return [];
   const parts = await mapPublicationParts(Array.from({ length: reference.chunks }, (_, index) => index), async index => {
     const part = await getStore().getDoc<{ data: string }>(`${job}/bulk_redirect_plan/${index}`);
     if (typeof part?.data !== 'string') throw new Error('Missing frozen Bulk Redirect plan');
@@ -178,10 +185,9 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
         // A newer publication on this hostname owns its own comment identity.
         // Restoring the old job must never replace that later publication.
         const expected = `${owner(ctx)}:${digest(rollback.publication).slice(0, 16)}`;
-        const sameRedirects = (entries: Item[]) => JSON.stringify(entries.map(item => item.redirect).sort((a, b) => a.source_url.localeCompare(b.source_url)));
-        if (sameRedirects(previousOwned) === sameRedirects(bulkRedirectItems(ctx, rollback.before))) return true;
+        if (sameMappings(previousOwned, bulkRedirectItems(ctx, rollback.before))) return true;
         const recorded = state.owners?.[owner(ctx)];
-        if (recorded && recorded !== rollback.publication && recorded !== ctx.publication && !previousOwned.some(item => item.comment === expected)) throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
+        if (recorded && recorded !== rollback.publication && recorded !== ctx.publication) throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
         if (previousOwned.length && previousOwned.some(item => item.comment !== expected && item.comment !== items[0]?.comment)) {
           throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
         }
@@ -192,6 +198,12 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
           await store.createDocIfMissing(journal, { plan: await saveBulkPlan(journal, before), restored: false });
         }
       }
+      // Publication comments are provenance, not redirect behavior. Recheck the
+      // actual owned list before reusing its exact mappings, retain its bytes
+      // and record the new owner under the same lease instead of rewriting an
+      // account-wide list for a page-only edit. The owner ledger also prevents
+      // an old rollback from treating an inherited comment as current authority.
+      if (sameMappings(previousOwned, items)) { if (activate) await recordOwner(); return true; }
       const desired = [...previous.filter(item => !owned(ctx, item)), ...items];
       if (hashItems(previous) === hashItems(desired)) { if (activate) await recordOwner(); return true; }
       const sources = desired.map(item => item.redirect.source_url);

@@ -135,6 +135,32 @@ it('freezes once, waits for the exact Git commit, and hides the live link until 
   expect(await previewPublicationImpact('org', 'site', 'main')).toMatchObject({ comparison: 'verified_snapshot', provisional: true, total: 1, changed_pages: 1, classification: 'page_content_only' });
 });
 
+it('reuses completed same-job domain preparation while still verifying the current public identity', async () => {
+  await executeCustomerPublication(args); complete();
+  mocks.probe.mockImplementation(async origin => origin.includes('.pages.dev'));
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  const saved = (await getStore().getDoc<any>(jobPath)).git_publication;
+  expect(saved).toMatchObject({ website_preparation: { action: 'verify', certificate_ready: true }, traffic_applied: true,
+    cache_purged_deployment: 'deployment', cache_purged_hosts: ['www.example.com'] });
+  mocks.cloudflare.mockClear(); mocks.probe.mockClear(); mocks.probe.mockResolvedValue(true);
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route.startsWith('/zones?') || route.includes('/domains/'))).toHaveLength(0);
+  expect(mocks.probe.mock.calls.some(([origin, , id]) => origin === 'https://www.example.com' && id === saved.publication_id)).toBe(true);
+  expect(await getStore().getDoc(jobPath)).toMatchObject({ status: 'succeeded' });
+});
+
+it('does not omit DNS preparation or cache refresh for an unrecorded host purge', async () => {
+  await executeCustomerPublication(args); complete();
+  mocks.probe.mockImplementation(async origin => origin.includes('.pages.dev'));
+  await executeCustomerPublication(args);
+  const saved = (await getStore().getDoc<any>(jobPath)).git_publication;
+  await getStore().updateDoc(jobPath, { git_publication: { ...saved, cache_purged_hosts: [] } });
+  mocks.cloudflare.mockClear(); mocks.probe.mockResolvedValue(true);
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.cloudflare.mock.calls.some(([route]) => route.startsWith('/zones?'))).toBe(true);
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route.endsWith('/purge_cache'))).toHaveLength(1);
+});
+
 it('checks the images of the live site once the publication is done and reports any that are not served', async () => {
   vi.mocked(checkLiveMedia).mockResolvedValueOnce({ status: 'failing', checked: 4, failing: [{ url: 'https://media.example.org/a.png', http_status: null, error: 'getaddrinfo ENOTFOUND media.example.org' }] });
   expect(await executeCustomerPublication(args)).toBe('waiting');
@@ -1035,6 +1061,50 @@ it('keeps direct publication waiting for customer verification, then runs only b
   expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', deploy_url: 'https://www.example.com' });
 });
 
+it('does not discover Pages deployments before the shared engine returns its first result', async () => {
+  await getStore().setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  mocks.cloudflare.mockImplementation(async (route, options) => route === `/accounts/${'a'.repeat(32)}/pages/projects/${project}` ? { name: project, production_branch: 'main' } : provider(route, options));
+  mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(mocks.enqueue).toHaveBeenCalledTimes(1);
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route.includes('/deployments'))).toHaveLength(0);
+});
+
+it('validates an unprepared shared project with one read rather than duplicate discovery', async () => {
+  const store = getStore();
+  await store.setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  const root = `/accounts/${'a'.repeat(32)}/pages/projects/${project}`;
+  mocks.cloudflare.mockImplementation(async (route, options) => route === root ? { name: project, production_branch: 'main' } : provider(route, options));
+  mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+  await executeCustomerPublication(args);
+  const saved = (await store.getDoc<any>(jobPath)).git_publication;
+  await store.updateDoc(jobPath, { git_publication: { ...saved, project_prepared: false } });
+  mocks.cloudflare.mockClear();
+  expect(await executeCustomerPublication(args)).toBe('waiting');
+  expect(mocks.cloudflare.mock.calls.filter(([route]) => route === root)).toHaveLength(1);
+});
+
+it('recovers a finalized deployment after receipt processing without requiring another build result', async () => {
+  const store = getStore();
+  await store.setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
+  const provider = mocks.cloudflare.getMockImplementation()!;
+  mocks.cloudflare.mockImplementation(async (route, options) => route === `/accounts/${'a'.repeat(32)}/pages/projects/${project}` ? { name: project, production_branch: 'main' } : provider(route, options));
+  mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+  await executeCustomerPublication(args);
+  const saved = (await store.getDoc<any>(jobPath)).git_publication;
+  // Receipt/checks were persisted, then the provider accepted finalization but
+  // its response was lost before deployment_id could be recorded.
+  await store.updateDoc(jobPath, { git_publication: { ...saved, static_checks_key: 'verified-checks' } });
+  complete(); mocks.probe.mockResolvedValue(true); mocks.verify.mockResolvedValue(true);
+  mocks.built.mockClear(); mocks.direct.mockClear(); mocks.cloudflare.mockClear();
+  expect(await executeCustomerPublication(args)).toBe('ran');
+  expect(mocks.cloudflare.mock.calls.some(([route]) => route.includes('/deployments?'))).toBe(true);
+  expect(mocks.built).not.toHaveBeenCalled(); expect(mocks.direct).not.toHaveBeenCalled();
+  expect(await store.getDoc(jobPath)).toMatchObject({ status: 'succeeded', git_publication: { deployment_id: 'deployment' } });
+});
+
 it('attaches and verifies the media host before the deployment replaces the live site', async () => {
   const store = getStore();
   await store.setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, revision: 'engine-1', account_id: 'a'.repeat(32) });
@@ -1094,6 +1164,15 @@ async function engineJobWithMedia() {
   mocks.verificationPlan.mockResolvedValue({ verification_checks_key: 'customer-checks', probe_checks_key: 'bounded-probes', static_controls_sha256: 'controls' });
   mocks.direct.mockImplementation(async () => { complete(); return mocks.deployment; });
 }
+
+it('freezes the share fallback plan into the source passed to any organization engine', async () => {
+  await getStore().updateDoc(paths.page('org', 'site', 'home'), { og_image: 'https://media.example.com/photo.png' });
+  await engineJobWithMedia();
+  const frozen = mocks.source.mock.calls[0][0];
+  expect(frozen.media_manifest.entries).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'photo', share_source: true })]));
+  expect(frozen.media_manifest.share_fallback).toMatchObject({ format: 1, max_copies: 1, scope: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(frozen.publication_id).toMatch(/^[a-f0-9]{64}$/);
+});
 
 it('does not trust the earlier unchecked media flag when a job resumes', async () => {
   await engineJobWithMedia();

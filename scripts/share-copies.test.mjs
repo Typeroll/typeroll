@@ -9,6 +9,7 @@ import { prepareMedia, prepareMediaBatch } from './fixtures/static-publication/m
 import { mediaReceiptKey } from './fixtures/static-publication/media-receipt.mjs';
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix, shareCopyTarget } from './fixtures/static-publication/media-recipe.mjs';
 import { writeShareImages } from './fixtures/static-publication/share-images.mjs';
+import { createShareFallbackPlan } from './fixtures/static-publication/share-fallback.mjs';
 
 // Share copies of images on a separate media host go through the ordinary
 // media stage: exact R2 grants, immutable keys, receipts and reuse.
@@ -33,7 +34,7 @@ async function withShareFixture(run, { grantShare = true, rejectPut = () => fals
   const manifest = { delivery: 'r2', account_id: account, original_bucket: 'private', public_bucket: 'public', site_prefix: prefix,
     website_host: 'www.site.test', media_host: 'media.site.test', share_background: '#102030', entries };
   const grant = key => ({ get: `${origin}/${key}`, put: `${origin}/${key}`, headers: {} });
-  for (const entry of entries) {
+  const grantEntry = entry => {
     objects[entry.public_key] = grant(entry.public_key);
     objects[mediaReceiptKey(manifest, entry)] = grant(mediaReceiptKey(manifest, entry));
     if (entry.mime_type === 'image/png') for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
@@ -44,9 +45,22 @@ async function withShareFixture(run, { grantShare = true, rejectPut = () => fals
     }
     const share = shareCopyTarget(manifest, entry);
     if (grantShare) { objects[share.key] = grant(share.key); objects[share.receipt_key] = grant(share.receipt_key); }
-  }
-  const grants = Buffer.from(JSON.stringify({ publication_id: 'frozen', expires_at: Date.now() + 60_000, account_id: account, original_bucket: 'private', public_bucket: 'public', originals, objects, prepared }));
-  process.env.TYPEROLL_BUILD_MEDIA_ACCESS = JSON.stringify({ grant_url: `${origin}/grant`, sha256: sha(grants) });
+  };
+  for (const entry of entries) grantEntry(entry);
+  let grants;
+  const refreshGrants = () => {
+    grants = Buffer.from(JSON.stringify({ publication_id: 'frozen', expires_at: Date.now() + 60_000, account_id: account, original_bucket: 'private', public_bucket: 'public', originals, objects, prepared }));
+    process.env.TYPEROLL_BUILD_MEDIA_ACCESS = JSON.stringify({ grant_url: `${origin}/grant`, sha256: sha(grants) });
+  };
+  refreshGrants();
+  const replacePhoto = bytes => {
+    const entry = entries[1], name = 'replacement-photo.png';
+    Object.assign(entry, { source_key: `private/${prefix}/originals/${name}`, public_key: `${prefix}/${name}`, public_path: `/${name}`,
+      cdn_url: `https://media.site.test/${name}`, sha256: sha(bytes), size_bytes: bytes.length,
+      aliases: [{ url: `https://media.shared.test/${prefix}/${name}`, key: `${prefix}/${name}` }] });
+    stored.set(entry.source_key, bytes); originals[entry.source_key] = `${origin}/${entry.source_key}`;
+    grantEntry(entry); refreshGrants();
+  };
   globalThis.fetch = async (address, options = {}) => {
     const key = new URL(address).pathname.slice(1);
     if (key === 'grant') return new Response(grants);
@@ -59,13 +73,150 @@ async function withShareFixture(run, { grantShare = true, rejectPut = () => fals
   };
   const publication = () => ({ publication_id: 'frozen', site_url: 'https://www.site.test', settings: { colors: { background: '#123' } }, contentTypes: [], pages: [],
     media: entries.map(entry => ({ id: entry.id, cdn_url: entry.cdn_url, mime_type: entry.mime_type, size_bytes: entry.size_bytes })), media_manifest: manifest });
-  try { await run({ publication, manifest, entries, stored, writes, root }); }
+  try { await run({ publication, manifest, entries, stored, writes, root, replacePhoto }); }
   finally {
     globalThis.fetch = fetchBefore;
     if (envBefore === undefined) delete process.env.TYPEROLL_BUILD_MEDIA_ACCESS; else process.env.TYPEROLL_BUILD_MEDIA_ACCESS = envBefore;
     await fs.rm(root, { recursive: true, force: true });
   }
 }
+
+const withFallbackPlan = publication => {
+  const plan = createShareFallbackPlan(publication.media_manifest, '');
+  assert.ok(plan);
+  publication.media_manifest = { ...publication.media_manifest, share_fallback: plan };
+  return publication;
+};
+
+test('a proven remote-share plan reuses unchanged image metadata without downloading fallback bytes', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const first = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, captureMetadata: true });
+  assert.equal(first.files.length, 0, 'cold bytes are verified without retaining unused local fallback files');
+  assert.equal(Object.keys(first.prepared_entries).length, 2);
+  assert.ok(first.media.every(item => item.share_copy));
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = () => { throw Error('unchanged remote metadata needs no object reads'); };
+  try {
+    const next = withFallbackPlan(publication());
+    next.pages = [{ id: 'home', title: 'Only this body changed' }];
+    const prepared = await prepareMediaBatch(next, root, 0, { materialize: true, captureMetadata: true, preparedEntries: first.prepared_entries });
+    assert.equal(prepared.metadata_reused, 2);
+    assert.deepEqual(prepared.files, []);
+    next.media = prepared.media;
+    const dist = path.join(root, 'planned-dist'); await fs.mkdir(dist);
+    for (const [index, item] of next.media.entries()) await fs.writeFile(path.join(dist, `${index}.html`),
+      `<meta property="og:image" content="${item.cdn_url}"><meta name="twitter:image" content="${item.cdn_url}">`);
+    await writeShareImages(dist, next, () => assert.fail('remote copies need no original bytes'),
+      () => assert.fail('remote copies need no variant bytes'), () => assert.fail('proven capacity needs no local fallback'));
+    for (const [index, item] of next.media.entries()) assert.ok((await fs.readFile(path.join(dist, `${index}.html`), 'utf8')).includes(item.share_copy.url));
+    assert.equal((await fs.readFile(path.join(dist, '_redirects'), 'utf8')).trim().split('\n').length, 2);
+  } finally { globalThis.fetch = fetchBefore; }
+}));
+
+test('changing one share-image address verifies that image while reusing the other image', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const first = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, captureMetadata: true });
+  const next = publication(); next.media_manifest = structuredClone(next.media_manifest);
+  next.media_manifest.entries[1].cdn_url = 'https://media.site.test/new-photo.png';
+  next.media[1].cdn_url = next.media_manifest.entries[1].cdn_url;
+  withFallbackPlan(next);
+  const fetchBefore = globalThis.fetch, reads = [];
+  globalThis.fetch = (url, options) => { reads.push(new URL(url).pathname.slice(1)); return fetchBefore(url, options); };
+  try {
+    const result = await prepareMediaBatch(next, root, 0, { materialize: true, captureMetadata: true, preparedEntries: first.prepared_entries });
+    assert.equal(result.metadata_reused, 1);
+    assert.equal(result.files.length, 0);
+    assert.ok(reads.some(key => key.includes('photo.png.share-')));
+    assert.ok(!reads.some(key => key.includes('logo.svg')), 'the unchanged image performs no receipt or body reads');
+    assert.ok(result.media.find(item => item.id === 'photo').share_copy.url.startsWith('https://media.site.test/new-photo.png.share-'));
+  } finally { globalThis.fetch = fetchBefore; }
+}));
+
+test('replacing one image prepares its new bytes and reuses the unchanged share image', () => withShareFixture(async ({ publication, root, replacePhoto }) => {
+  await prepareMediaBatch(publication(), root);
+  const first = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, captureMetadata: true });
+  replacePhoto(await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#bb7711' } }).png().toBuffer());
+  await prepareMediaBatch(publication(), root);
+  const fetchBefore = globalThis.fetch, reads = [];
+  globalThis.fetch = (url, options) => { reads.push(new URL(url).pathname.slice(1)); return fetchBefore(url, options); };
+  try {
+    const result = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, preparedEntries: first.prepared_entries });
+    assert.equal(result.metadata_reused, 1);
+    assert.deepEqual(result.files, []);
+    assert.ok(reads.some(key => key.includes('replacement-photo.png.share-')));
+    assert.ok(!reads.some(key => key.includes('logo.svg')));
+    assert.notEqual(result.media.find(item => item.id === 'photo').share_copy.sha256, first.media.find(item => item.id === 'photo').share_copy.sha256);
+  } finally { globalThis.fetch = fetchBefore; }
+}));
+
+test('a proven plan still rejects missing or corrupted copies without trusted prior metadata', () => withShareFixture(async ({ publication, manifest, entries, stored, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const target = shareCopyTarget(manifest, entries[1]), original = stored.get(target.key);
+  stored.delete(target.key);
+  await assert.rejects(prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true }), /byte verification/);
+  stored.set(target.key, Buffer.from('tampered'));
+  await assert.rejects(prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true }), /byte verification/);
+  stored.set(target.key, original);
+}));
+
+test('offline rendering refuses a share plan when the actual redirect file exceeds its proven bound', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const next = withFallbackPlan(publication());
+  const prepared = await prepareMediaBatch(next, root, 0, { materialize: true }); next.media = prepared.media;
+  const dist = path.join(root, 'changed-dist'); await fs.mkdir(dist);
+  await fs.writeFile(path.join(dist, '_redirects'), '/unexpected /target 301\n');
+  await assert.rejects(writeShareImages(dist, next, () => null), /share_fallback_plan_changed/);
+}));
+
+test('cached share metadata with another target falls back to fresh verification', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const first = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, captureMetadata: true });
+  const cached = structuredClone(first.prepared_entries);
+  const photo = Object.values(cached).find(entry => entry.media[0].id === 'photo');
+  photo.media[0].share_copy.url = 'https://other.example.test/forged.jpg';
+  const result = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, preparedEntries: cached });
+  assert.equal(result.metadata_reused, 1);
+  assert.ok(result.media.find(item => item.id === 'photo').share_copy.url.startsWith('https://media.site.test/'));
+}));
+
+test('an older engine materialization call uses the frozen plan without requesting the metadata cache', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const pub = withFallbackPlan(publication());
+  const result = await prepareMediaBatch(pub, root, 0, { materialize: true });
+  assert.deepEqual(result.prepared_entries, {});
+  assert.deepEqual(result.files, []);
+  pub.media = result.media;
+  const dist = path.join(root, 'older-engine-dist'); await fs.mkdir(dist);
+  await fs.writeFile(path.join(dist, 'index.html'), `<meta property="og:image" content="${pub.media[1].cdn_url}">`);
+  await writeShareImages(dist, pub, () => assert.fail('a verified remote copy supplies the page'),
+    () => assert.fail('no original variant is needed'), () => assert.fail('no local fallback is needed'));
+  assert.ok((await fs.readFile(path.join(dist, 'index.html'), 'utf8')).includes(pub.media[1].share_copy.url));
+}));
+
+test('a later full redirect budget materializes fallback bytes instead of trusting an empty-file cache', () => withShareFixture(async ({ publication, root }) => {
+  await prepareMediaBatch(publication(), root);
+  const first = await prepareMediaBatch(withFallbackPlan(publication()), root, 0, { materialize: true, captureMetadata: true });
+  const pub = withFallbackPlan(publication()); pub.media_manifest.share_fallback.static_redirects = 2000;
+  const result = await prepareMediaBatch(pub, root, 0, { materialize: true, preparedEntries: first.prepared_entries });
+  assert.equal(result.metadata_reused, 0);
+  assert.equal(result.files.length, 2);
+  assert.ok(result.files.every(file => file.local_only && file.source));
+  pub.media = result.media;
+  const dist = path.join(root, 'exhausted-cached-dist'); await fs.mkdir(dist);
+  const redirects = Array.from({ length: 2000 }, (_, i) => `/old${i} /target 301`).join('\n');
+  await fs.writeFile(path.join(dist, '_redirects'), redirects);
+  for (const [index, item] of pub.media.entries()) await fs.writeFile(path.join(dist, `${index}.html`), `<meta property="og:image" content="${item.cdn_url}">`);
+  await writeShareImages(dist, pub, () => null, () => null, async copy => {
+    const file = result.files.find(file => file.share_copy_sha256 === copy.sha256);
+    return file ? fs.readFile(file.source) : null;
+  });
+  assert.equal(await fs.readFile(path.join(dist, '_redirects'), 'utf8'), redirects);
+  for (const [index, item] of pub.media.entries()) {
+    const copy = `/_assets/share/share-${item.share_copy.sha256.slice(0, 20)}.${index ? 'jpg' : 'png'}`;
+    assert.ok((await fs.readFile(path.join(dist, `${index}.html`), 'utf8')).includes(copy));
+    assert.equal(sha(await fs.readFile(path.join(dist, copy))), item.share_copy.sha256);
+  }
+}));
 
 test('the media stage stores share copies on the media host with receipts, and reuses them unchanged', () => withShareFixture(async ({ publication, manifest, entries, stored, writes, root }) => {
   const first = publication();

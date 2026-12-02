@@ -7,9 +7,12 @@ import sharp from 'sharp';
 import { mediaReceiptKey } from './media-receipt.mjs';
 import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_WIDTHS, SHARE_RECIPE_VERSION, mediaVariantCandidates, mediaVariantSuffix, shareBackground, shareCopyTarget } from './media-recipe.mjs';
 import { isSiteIconEntry } from './site-icons.mjs';
+import { shareFallbackPlan, validPreparedShareCopy } from './share-fallback.mjs';
 import { isSelectedShareImage, isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+// Only this module can pass a whole-publication proof into its bounded slices.
+const verifiedRemoteShareFallback = Symbol('verifiedRemoteShareFallback');
 const cache = 'public, max-age=31536000, immutable';
 async function boundedBytes(response, limit = 25 * 1024 * 1024) {
   const chunks = []; let size = 0;
@@ -108,6 +111,7 @@ export async function boundedAll(tasks, limit) {
 
 /** Runs on the customer's build machine. No original or generated image is committed to Git. */
 export async function prepareMedia(publication, root, options = {}) {
+  const remoteShareOnly = options[verifiedRemoteShareFallback] === true || Boolean(shareFallbackPlan(publication));
   options.access ??= {};
   const retainedFiles = [];
   for (const previous of publication.retained_media_manifests ?? []) {
@@ -267,6 +271,9 @@ export async function prepareMedia(publication, root, options = {}) {
     }
     if (!options.prepareOnly) {
       media.share_copy = { kind: target.kind, url: target.url, mime_type: target.mime_type, width: receipt.width, height: receipt.height, sha256: receipt.sha256, size_bytes: receipt.size_bytes };
+      // With proven space for every possible remote share redirect, rendering
+      // never needs this local fallback. Cold preparation still verifies bytes.
+      if (remoteShareOnly && !isSiteIconEntry(publication, entry)) return true;
       // The offline renderer normally links to this verified remote copy. Keep
       // these same bytes for its website fallback instead of downloading and
       // rendering the source again when the redirect budget is exhausted.
@@ -513,10 +520,11 @@ export async function prepareMedia(publication, root, options = {}) {
 }
 
 /** Prepared metadata belongs to the exact entry, delivery paths and local rendering role. */
-export function preparedEntryKey(publication, manifest, entry) {
+export function preparedEntryKey(publication, manifest, entry, remoteShareOnly = manifest === publication.media_manifest && Boolean(shareFallbackPlan(publication))) {
   return hash(JSON.stringify({ format: 1, recipe: MEDIA_RECIPE_VERSION, share_recipe: SHARE_RECIPE_VERSION,
     receipt: mediaReceiptKey(manifest, entry), delivery: manifest.delivery, website_host: manifest.website_host, media_host: manifest.media_host, share_background: manifest.share_background,
-    icon: isSiteIconEntry(publication, entry), share: isSelectedShareImage(publication, entry) }));
+    cdn_url: entry.cdn_url, icon: isSiteIconEntry(publication, entry), share: isSelectedShareImage(publication, entry),
+    remote_share_only: remoteShareOnly }));
 }
 
 /** Prepare a bounded slice of the frozen library; the coordinator owns the cursor. */
@@ -526,17 +534,21 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
   if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > entries.length || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('Invalid media preparation cursor');
   const started = clock(), files = [], media = [], prepared = {}, diagnostics = { roles: {}, share_sources_avoided: 0 }; let next = cursor, metadataReused = 0;
   const metadataEnabled = captureMetadata || Object.keys(preparedEntries).length > 0;
+  const remoteShareOnly = Boolean(shareFallbackPlan(publication));
   while (next < entries.length && next - cursor < maxEntries && (next === cursor || clock() - started < budgetMs)) {
     // Prime the shared grant once, then overlap independent files. Only a fully
     // verified contiguous group advances the cursor; drain siblings on failure.
     const size = next === cursor ? 1 : mediaTransferGroupSize(entries, next, Math.min(transferConcurrency, maxEntries - (next - cursor)));
     const group = entries.slice(next, next + size);
     const results = await Promise.allSettled(group.map(async ({ manifest, entry }) => {
-      const key = metadataEnabled ? preparedEntryKey(publication, manifest, entry) : null, prior = key ? preparedEntries[key] : undefined;
+      const currentRemoteShareOnly = manifest === publication.media_manifest && remoteShareOnly;
+      const key = metadataEnabled ? preparedEntryKey(publication, manifest, entry, currentRemoteShareOnly) : null, prior = key ? preparedEntries[key] : undefined;
       // Local favicon/share rendering still needs bytes. Every website file
       // omitted here must independently exist in the exact Pages target.
       const reusable = materialize && prior?.media?.[0]?.id === entry.id && Array.isArray(prior.files) &&
-        !isSiteIconEntry(publication, entry) && !isShareImageEntry(publication, entry) &&
+        !isSiteIconEntry(publication, entry) && (!isShareImageEntry(publication, entry) || currentRemoteShareOnly) &&
+        (!currentRemoteShareOnly || validPreparedShareCopy(publication, manifest, entry, prior.media[0],
+          isShareImageEntry(publication, entry) || needsShareDerivative(publication, entry, prior.media[0].width))) &&
         prior.files.every(file => !file.local_only && typeof file.path === 'string' &&
           reusableFiles[file.path.slice(1)]?.sha256 === file.sha256 && reusableFiles[file.path.slice(1)]?.size === file.size);
       if (reusable) {
@@ -549,7 +561,8 @@ export async function prepareMediaBatch(publication, root, cursor = 0, { maxEntr
         return;
       }
       const current = { ...publication, retained_media_manifests: [], media_manifest: { ...manifest, entries: [entry] }, media: [{ ...entry }] };
-      const output = await mediaContext.run(entry, () => prepareMedia(current, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles, diagnostics }));
+      const output = await mediaContext.run(entry, () => prepareMedia(current, root, { prepareOnly: !materialize, materializeOnly: materialize, cacheOnly, access, reusableFiles, diagnostics,
+        [verifiedRemoteShareFallback]: currentRemoteShareOnly }));
       if (materialize) {
         files.push(...output); if (manifest === publication.media_manifest) media.push(...current.media);
         // Older engines do not consume this index; keep their I/O unchanged.

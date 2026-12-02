@@ -74,6 +74,7 @@ import { finalizeDirectUpload } from '../builds/upload';
 import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-account-claims';
 import { prepareStaticProject, saveStaticChecks, verifyStaticBatch, saveCustomerVerification, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
+import { freezeShareMediaFallback } from './share-media-plan';
 
 interface GitPublication extends CustomerVerification {
   bulk_redirects?: BulkPlanReference;
@@ -535,6 +536,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const engine = await readEngineConfiguration(args.orgId, selectedProvider);
       const usable = engine?.status === 'ready' || (!!engine?.previous && (engine.status === 'preparing' || engine.status === 'qualifying'));
       frozen.bulk_redirects_enabled = usable;
+      freezeShareMediaFallback(frozen);
       const redirectText = pagesRedirectsFile(frozen.redirects ?? [], frozen.settings, frozen.site, { bulkOverflow: true });
       if (pagesBulkRedirects(redirectText).length && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before publishing static redirect overflow.', 409, 'bulk_redirect_build_engine_required');
       if (pagesBulkRedirects(redirectText).length) await preflightBulkRedirects(args.orgId, group.id, cfConnection.cloudflare!.account_id, host,
@@ -732,11 +734,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await store.updateDoc(jobPath, { git_publication: publication });
       return await checkpoint(publication.build_engine_revision ? 'preparing static build' : 'connecting Cloudflare build', 'source published');
     }
-    let project = publication.deployment_receipt ? { uses_functions: false, latest_deployment: publication.deployment_receipt } : await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
+    let project;
     if (publication.build_engine_revision && !publication.project_prepared) {
       const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
       project = await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration) });
-    }
+    } else project = publication.deployment_receipt ? { uses_functions: false, latest_deployment: publication.deployment_receipt } : await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
     if (!project) {
       const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
       await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
@@ -748,9 +750,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       throw new ConnectionError('Cloudflare must use the generated GitHub repository and static build configuration.', 409);
     }
     if (!publication.commit) throw new Error('Frozen publication has no Git commit');
-    let deployment = publication.deployment_receipt ?? await measurePublicationStep('deployment_lookup', () => publication!.deployment_id
-      ? cloudflare(`${projectRoot}/deployments/${encodeURIComponent(publication!.deployment_id)}`)
-      : findPublicationDeployment(cloudflare, projectRoot, { project: publication!.project, commit: publication!.commit!, branch: publication!.branch, ignoreSkipped: Boolean(publication!.build_engine_revision) }));
+    let deployment = publication.deployment_receipt;
+    // Before a shared engine's first result there is no deployment to find.
+    // Finalization performs its own exact commit/branch recovery lookup.
+    // Retain discovery once checks were saved: a lost finalization response
+    // must recover even when the completed build receipt is no longer ready.
+    if (!deployment && (!publication.build_engine_revision || publication.deployment_id || publication.static_checks_key)) {
+      deployment = await measurePublicationStep('deployment_lookup', () => publication!.deployment_id
+        ? cloudflare(`${projectRoot}/deployments/${encodeURIComponent(publication!.deployment_id)}`)
+        : findPublicationDeployment(cloudflare, projectRoot, { project: publication!.project, commit: publication!.commit!, branch: publication!.branch, ignoreSkipped: Boolean(publication!.build_engine_revision) }));
+    }
     if (publication.build_engine_revision) {
       if (!publication.build_task_key) {
         // Nothing has been built with the bound engine yet: an outdated engine may be updated first.
@@ -911,16 +920,23 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await assertLease();
     await store.updateDoc(jobPath, { git_publication: publication, phase: 'ready to connect domain' });
     const dnsMode = args.versionId === 'main' && domains.desired.website_host ? domains.dns_mode : group.dns_mode;
-    const dns = dnsMode === 'automatic' ? await measurePublicationStep('domain_prepare', () => hostingDns(args.orgId, group.id, publication!.website_host)) : null;
+    // A resumed job's verified preparation is already bound to this unchanged
+    // account/project/domain context above. Once traffic and its cache refresh
+    // are recorded, public byte verification needs no fresh DNS discovery.
+    // Undefined retains recoverPublicationCache's normal DNS lookup on drift;
+    // null means DNS is explicitly managed externally.
+    const dnsRequired = !publication.website_preparation || !publication.traffic_applied || publication.cache_purged_deployment !== deployment.id || !publication.cache_purged_hosts?.includes(publication.website_host) || becomesLive(publication);
+    const dns = dnsMode === 'automatic' ? dnsRequired ? await measurePublicationStep('domain_prepare', () => hostingDns(args.orgId, group.id, publication!.website_host)) : undefined : null;
     const preparation = publication.website_preparation ?? await measurePublicationStep('domain_prepare', () => preparePagesDomain(cloudflare, { accountId: publication!.account_id, project: publication!.project,
       branch: publication!.branch, deployment: publication!.deployment_receipt ?? deployment, hostname: publication!.website_host,
       configureTraffic: !preparingDomain && domains.cutover_approved_revision !== domains.revision, dnsProvider: dns?.provider, dnsAccountId: dns?.accountId,
       dnsMode, orgId: args.orgId }));
     let mediaPreparation: import('./domain-provider').DomainPreparation | null = null;
-    let mediaDns: Awaited<ReturnType<typeof hostingDns>> | null = null;
+    let mediaDns: Awaited<ReturnType<typeof hostingDns>> | null | undefined = null;
     const mediaManifest = frozen.media_manifest;
     if (mediaManifest?.delivery === 'static' && mediaManifest.media_host !== publication.website_host) {
-      mediaDns = domains.dns_mode === 'automatic' ? await measurePublicationStep('domain_prepare', () => hostingDns(args.orgId, group.id, mediaManifest.media_host)) : null;
+      const mediaDnsRequired = !publication.media_preparation || !publication.traffic_applied || publication.cache_purged_deployment !== deployment.id || !publication.cache_purged_hosts?.includes(mediaManifest.media_host);
+      mediaDns = domains.dns_mode === 'automatic' ? mediaDnsRequired ? await measurePublicationStep('domain_prepare', () => hostingDns(args.orgId, group.id, mediaManifest.media_host)) : undefined : null;
       const mediaAccess = mediaDns;
       mediaPreparation = publication.media_preparation ?? await measurePublicationStep('domain_prepare', () => preparePagesDomain(cloudflare, { accountId: publication!.account_id, project: publication!.project,
         branch: publication!.branch, deployment: publication!.deployment_receipt ?? deployment, hostname: mediaManifest.media_host, dnsMode: domains.dns_mode,

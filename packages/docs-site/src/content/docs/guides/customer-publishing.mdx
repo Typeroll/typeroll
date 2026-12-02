@@ -1067,6 +1067,35 @@ it does not receive private variant writes or historical alias writes. These
 coordinator changes work with existing engines. Publications frozen earlier
 continue through the verified full-source fallback.
 
+From Core 0.3.72, once the hosting operator deploys that release, new
+publications can reuse prepared remote share-image metadata without downloading
+unused local fallback copies. Typeroll first proves that the frozen redirect
+configuration has room for every possible share-image redirect; the offline
+renderer independently checks the actual capacity. If capacity is insufficient
+or the proof is unavailable, local fallback bytes are prepared and verified as
+before. Icons and images that need a local rendering input keep those bytes.
+Older frozen publications keep their original behavior. The optimization
+travels with the new frozen source and works on existing engines; reusing the
+metadata across publications requires an engine with the prepared-media cache.
+
+A newly selected or replaced image, changed storage/path/alias, or changed
+rendering role requires matching new preparation. Cold or unusable metadata
+still takes the byte-verified path. Warm remote metadata follows the existing
+immutable media-proof policy; it does not promise a fresh download of every
+remote object on every publication. Current-origin probes, explicit exhaustive
+verification, candidate checks and complete file inventories remain in effect.
+`metadata_reused` can increase while `reused_files` stays zero when the images
+are served from the separate media host rather than the Pages deployment.
+
+Core 0.3.72 also retains unchanged Bulk Redirect mappings after reading and
+comparing their actual provider state, instead of rewriting their publication
+comments. Ownership and rollback checks remain publication-specific. Shared
+builds avoid redundant Pages discovery, and a resumed publication can reuse
+its own completed domain preparation after its traffic/cache work is recorded.
+External drift and failed current-file checks still take the normal recovery
+path. Startup, provider queues and required publication checks still contribute
+to elapsed time, so one changed Page does not imply a fixed publication time.
+
 Public media verification still checks every required address and its SHA-256,
 including retained aliases and stored share copies. It runs at most six checks
 concurrently and hashes image streams without buffering whole originals. The
