@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.76
+
+- Keep unchanged routes reusable when a publication records already verified current image variants as aliases. Preserve authored source ordering and retain dependency checks for real variant changes, legacy or moved aliases, custom sources and ambiguous or incomplete proof.
+
 ## 0.3.75
 
 - Publish MCP 0.45.163 with the updated shared package; tool request and response contracts remain compatible.
