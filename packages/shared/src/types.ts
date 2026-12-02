@@ -2071,7 +2071,9 @@ export interface DeployJob {
   render_report?: { format: 1; mode: 'full' | 'partial'; rendered: number; reused: number; total: number; removed: number; reason: string; cache?: { read?: string; save?: string; encoding?: string; transfer?: string; transfer_reason?: string; storage?: string; read_bytes?: number; stored_bytes?: number; decoded_bytes?: number; retained_routes?: number; omitted_routes?: number; invalidations?: string[]; inputs?: { renderer: string; globals: string; environment: string } } };
   /** Numeric build diagnostics. Missing phases are unmeasured, never zero. */
   build_report?: { format: 1; source: 'runner' | 'provider_log'; total_ms?: number; phases: { [phase in 'source' | 'sandbox' | 'dependencies' | 'media' | 'extension_assets' | 'rendering' | 'artifact']?: number };
-    dependencies?: { cache: 'hit' | 'miss' | 'ineligible'; bytes: number };
+    dependencies?: { cache: 'hit' | 'miss' | 'ineligible'; bytes: number;
+      /** Negotiated dependency-cache format; absent on older engine reports. */
+      format?: 2 | 3 };
     verification?: { execution: 'warm' | 'cold'; duration_ms: number; checked: number };
     media?: { metadata_reused?: number;
       /** Attempt totals; absent on older engines. These are operation counts, not a byte-cache hit rate. */

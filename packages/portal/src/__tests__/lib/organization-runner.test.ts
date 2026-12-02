@@ -626,3 +626,74 @@ it.each([false, true])('keeps a completed publication valid when saving cache di
     expect(JSON.stringify(pointer)).not.toContain('secret-url');
   }
 });
+
+// Optional graph-cache capability never changes the publication protocol or
+// lets a legacy archive be recorded under the new install-only scope.
+async function prepareDependencyScopes({ graph = true } = {}) {
+  const prepared = await prepare('publication', 2);
+  await getStore().updateDoc(buildInputPath(org, prepared.key), { dependency_cache_scope: '1'.repeat(64), ...(graph ? { dependency_cache_install_scope: '2'.repeat(64) } : {}) });
+  await getStore().updateDoc(paths.deploy(org, 'site', 'job'), { environment: 'production', git_publication: { publication_id: prepared.frozen.publication_id, commit: prepared.frozen.commit, build_task_key: prepared.key } });
+  const { dependencyCachePath } = await import('../../lib/builds/state');
+  for (const scope of ['1'.repeat(64), '2'.repeat(64)]) await getStore().setDoc(dependencyCachePath(org, scope), { scope, key: scope, lease: '12345678-1234-1234-1234-123456789012', sha256: scope, account: 'a'.repeat(32), created_at: 1 });
+  return { ...prepared, dependencyCachePath };
+}
+async function completeDependencyClaim(prepared: Awaited<ReturnType<typeof prepareDependencyScopes>>, claim: any, extra = {}) {
+  const files = Object.fromEntries(Object.entries(qualificationFiles(identity.publication_id)).map(([name, value]) => [name, Buffer.from(value)]));
+  const artifact = encodeArtifact(prepared.frozen, files);
+  storage.objects.set(`builds/org/tasks/${prepared.key}/${claim.lease_id}/artifact.json`, artifact);
+  return request('complete', claim.token, { key: prepared.key, lease_id: claim.lease_id, sha256: sha256(artifact), seo_report: validSeoReport(files), dependency_cache_sha256: 'd'.repeat(64), ...extra });
+}
+it('echoes install-graph format only on opt-in, grants its pointer and binds exact cache writes to the authenticated lease', async () => {
+  const prepared = await prepareDependencyScopes();
+  const claim = await (await request('claim', runnerToken, { protocol: 1, dependency_cache: true, dependency_cache_format: 3 })).json();
+  expect(claim).toMatchObject({ dependency_cache_format: 3, dependency_cache_scope: '2'.repeat(64), dependency_cache: { scope: '2'.repeat(64), sha256: '2'.repeat(64) } });
+  expect(await getStore().getDoc(`${buildTasksPath(org)}/${prepared.key}`)).toMatchObject({ dependency_cache_lease: { lease_id: claim.lease_id, format: 3, scope: '2'.repeat(64) } });
+  const attempt = { key: prepared.key, lease_id: claim.lease_id };
+  storage.grants.mockClear();
+  for (const extra of [{}, { dependency_cache_format: 3, dependency_cache_scope: '1'.repeat(64) }, { dependency_cache_format: 3 }]) expect((await request('dependency-cache-upload', claim.token, { ...attempt, ...extra })).status).toBe(409);
+  expect(storage.grants).not.toHaveBeenCalled();
+  const graph = { dependency_cache_format: 3, dependency_cache_scope: '2'.repeat(64) };
+  expect((await request('dependency-cache-upload', claim.token, { ...attempt, ...graph })).status).toBe(200);
+  expect((await completeDependencyClaim(prepared, claim)).status).toBe(409);
+  expect((await completeDependencyClaim(prepared, claim, { ...graph, dependency_cache_scope: '1'.repeat(64) })).status).toBe(409);
+  expect(await getStore().getDoc(`${buildTasksPath(org)}/${prepared.key}`)).toMatchObject({ status: 'running' });
+  expect((await completeDependencyClaim(prepared, claim, graph)).status).toBe(200);
+  expect(await getStore().getDoc(prepared.dependencyCachePath(org, '2'.repeat(64)))).toMatchObject({ key: prepared.key, sha256: 'd'.repeat(64) });
+  expect(await getStore().getDoc(prepared.dependencyCachePath(org, '1'.repeat(64)))).toMatchObject({ key: '1'.repeat(64), sha256: '1'.repeat(64) });
+});
+it('old engines and old queued metadata retain the exact legacy pointer and cannot write the new scope', async () => {
+  for (const requestFormat of [undefined, 3]) {
+    // The second iteration simulates an older queued job without graph metadata.
+    if (requestFormat === 3) { makeTmpFixtures(); await resetDatastore(); await getStore().setDoc(connectionPath(org, 'cloudflare'), { status: 'connected', cloudflare: { account_id: 'a'.repeat(32) } }); await getStore().setDoc(connectionPath(org, 'github'), { status: 'connected', github: { installation_id: 'installation' } }); }
+    const prepared = await prepareDependencyScopes({ graph: requestFormat === undefined });
+    const claim = await (await request('claim', runnerToken, { protocol: 1, dependency_cache: true, ...(requestFormat ? { dependency_cache_format: requestFormat } : {}) })).json();
+    expect(claim.dependency_cache_format).toBeUndefined(); expect(claim.dependency_cache_scope).toBeUndefined(); expect(claim.dependency_cache.scope).toBe('1'.repeat(64));
+    expect((await request('dependency-cache-upload', claim.token, { key: prepared.key, lease_id: claim.lease_id, dependency_cache_format: 3, dependency_cache_scope: '2'.repeat(64) })).status).toBe(409);
+    expect((await request('dependency-cache-upload', claim.token, { key: prepared.key, lease_id: claim.lease_id })).status).toBe(200);
+    expect((await completeDependencyClaim(prepared, claim)).status).toBe(200);
+    expect(await getStore().getDoc(prepared.dependencyCachePath(org, '1'.repeat(64)))).toMatchObject({ key: prepared.key });
+    expect(await getStore().getDoc(prepared.dependencyCachePath(org, '2'.repeat(64)))).toMatchObject({ key: '2'.repeat(64) });
+  }
+});
+it('a new legacy lease cannot inherit format3 and stale graph cache uploads/completions stay rejected', async () => {
+  const prepared = await prepareDependencyScopes();
+  const old = await (await request('claim', runnerToken, { protocol: 1, dependency_cache: true, dependency_cache_format: 3 })).json();
+  expect((await request('media-checkpoint', old.token, { key: prepared.key, lease_id: old.lease_id, cursor: 2 })).status).toBe(200);
+  const next = await (await request('claim', runnerToken, { protocol: 1, dependency_cache: true })).json();
+  expect(next.lease_id).not.toBe(old.lease_id); expect(next.dependency_cache_format).toBeUndefined(); expect(next.dependency_cache.scope).toBe('1'.repeat(64));
+  const graph = { dependency_cache_format: 3, dependency_cache_scope: '2'.repeat(64) };
+  expect((await request('dependency-cache-upload', old.token, { key: prepared.key, lease_id: old.lease_id, ...graph })).status).toBe(409);
+  expect((await completeDependencyClaim(prepared, old, graph)).status).toBe(409);
+  expect((await request('dependency-cache-upload', next.token, { key: prepared.key, lease_id: next.lease_id, ...graph })).status).toBe(409);
+  expect((await completeDependencyClaim(prepared, next)).status).toBe(200);
+});
+it.each([2, 4, '3', null])('rejects unknown cache format %s before granting any cache access', async format => {
+  await prepareDependencyScopes(); storage.grants.mockClear();
+  expect((await request('claim', runnerToken, { protocol: 1, dependency_cache: true, dependency_cache_format: format })).status).toBe(400);
+  expect(storage.grants).not.toHaveBeenCalled();
+});
+it('a graph lease completes the qualified artifact normally when optional cache capture failed', async () => {
+  const prepared = await prepareDependencyScopes(), claim = await (await request('claim', runnerToken, { protocol: 1, dependency_cache: true, dependency_cache_format: 3 })).json();
+  expect((await completeDependencyClaim(prepared, claim, { dependency_cache_sha256: undefined })).status).toBe(200);
+  expect(await getStore().getDoc(prepared.dependencyCachePath(org, '2'.repeat(64)))).toMatchObject({ key: '2'.repeat(64) });
+});

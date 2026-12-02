@@ -42,8 +42,9 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const scope = publication && kind === 'publication' ? mediaPreparationScope(publication) : null;
   const reuse = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
   const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
+  const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
-  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
+  await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), ...(installScope ? { dependency_cache_install_scope: installScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
     ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true } : {}),
     ...(options.directUpload === false ? { direct_upload: false } : {}),
     ...(kind === 'static_verification' && options.warmParent ? { warm_parent: options.warmParent } : {}) } satisfies BuildInput);

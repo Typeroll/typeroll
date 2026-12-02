@@ -58,3 +58,12 @@ it('retains only bounded media-batching operation counters and keeps old reports
     expect(buildReport({ format: 1, source: 'runner', phases: {}, media: { ...media, batching: { ...batching, prepasses: invalid } } })?.media).toEqual(media);
   }
 });
+
+it('retains known cache formats without inventing a format for older reports', () => {
+  const report = (format?: unknown) => ({ format: 1, source: 'runner', phases: { dependencies: 9 },
+    dependencies: { cache: 'hit', bytes: 42, ...(format === undefined ? {} : { format }), token: 'private' } });
+  for (const format of [2, 3]) expect(buildReport(report(format))?.dependencies).toEqual({ cache: 'hit', bytes: 42, format });
+  for (const format of [undefined, '3', 0, 4, Infinity, null, false]) {
+    expect(buildReport(report(format))?.dependencies).toEqual({ cache: 'hit', bytes: 42 });
+  }
+});

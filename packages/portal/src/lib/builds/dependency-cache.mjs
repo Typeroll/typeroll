@@ -6,6 +6,7 @@ import { createGzip, createGunzip } from 'node:zlib';
 import { createHash } from 'node:crypto';
 export const MAX_DEPENDENCY_CACHE_BYTES = 128 * 1024 * 1024;
 export const DEPENDENCY_CACHE_MAGIC = Buffer.from('TYPEROLL-DEPENDENCIES-2\n');
+export const INSTALL_DEPENDENCY_CACHE_MAGIC = Buffer.from('TYPEROLL-DEPENDENCIES-3\n');
 const MAX_DECODED_BYTES = 512 * 1024 * 1024, MAX_HEADER_BYTES = 8 * 1024 * 1024;
 async function runtimeIdentity() {
   // Native dependencies are portable only within the same runtime/base OS.
@@ -44,9 +45,50 @@ function validate(entries, workspaces) {
         !workspaces.some(prefix => linkTarget(entry) === prefix || linkTarget(entry).startsWith(prefix + '/'))) throw Error('dependency_cache_link');
   }
 }
+function exactWorkspaceLinks(entries, workspaces, links) {
+  if (!links || typeof links !== 'object' || Array.isArray(links) || Object.entries(links).some(([name, target]) =>
+    !/^node_modules\/(?:@[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+$/.test(name) || name.split('/').some(part => part === '.' || part === '..') || !workspaces.includes(target)) ||
+    workspaces.some(name => !Object.values(links).includes(name))) throw Error('dependency_cache_workspace_links');
+  const declared = new Map(Object.entries(links)), names = new Map(entries.map(entry => [entry.path, entry]));
+  for (const [name, target] of declared) {
+    const entry = names.get(name);
+    if (entry?.kind !== 'link' || linkTarget(entry) !== target) throw Error('dependency_cache_workspace_links');
+  }
+  for (const entry of entries) if (entry.kind === 'link') {
+    let target = linkTarget(entry); const seen = new Set();
+    for (let depth = 0;; depth++) {
+      if (depth > 64 || seen.has(target)) throw Error('dependency_cache_workspace_links');
+      seen.add(target); const parts = target.split('/'); let replaced = false;
+      for (let i = 1; i <= parts.length; i++) {
+        const ancestor = names.get(parts.slice(0, i).join('/'));
+        if (ancestor?.kind === 'link') { target = path.posix.normalize(path.posix.join(linkTarget(ancestor), ...parts.slice(i))); replaced = true; break; }
+      }
+      if (!replaced) break;
+    }
+    if (workspaces.some(name => target === name || target.startsWith(name + '/')) && declared.get(entry.path) !== target)
+      throw Error('dependency_cache_workspace_links');
+  }
+}
+async function freshWorkspaceRoots(root, workspaces) {
+  const rootStat = await fs.lstat(root);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw Error('dependency_cache_workspace_source');
+  const real = await fs.realpath(root);
+  for (const workspace of workspaces) {
+    let target = real;
+    for (const part of workspace.split('/')) {
+      target = path.join(target, part); const stat = await fs.lstat(target);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('dependency_cache_workspace_source');
+    }
+    const manifest = await fs.lstat(path.join(target, 'package.json'));
+    if (!manifest.isFile() || manifest.isSymbolicLink()) throw Error('dependency_cache_workspace_source');
+  }
+}
 /** Capture immediately after npm ci, before any source-controlled script executes. */
-export async function packDependencies(root, scope, workspaces = []) {
+/** @param {{format?: number, workspaceLinks?: Record<string, string>}} [options] */
+export async function packDependencies(root, scope, workspaces = [], { format = 2, workspaceLinks = undefined } = {}) {
   if (!validWorkspaces(workspaces)) throw Error('dependency_cache_scope');
+  if (![2, 3].includes(format)) throw Error('dependency_cache_scope');
+  if (format === 3) await freshWorkspaceRoots(root, workspaces);
   const entries = [];
   async function walk(directory, prefix) {
     for (const item of await fs.readdir(directory, { withFileTypes: true })) {
@@ -59,11 +101,12 @@ export async function packDependencies(root, scope, workspaces = []) {
     }
   }
   await walk(path.join(root, 'node_modules'), 'node_modules'); validate(entries, workspaces);
-  const header = Buffer.from(JSON.stringify({ format: 2, scope, workspaces, runtime: await runtimeIdentity(), entries }));
+  if (format === 3) exactWorkspaceLinks(entries, workspaces, workspaceLinks);
+  const header = Buffer.from(JSON.stringify({ format, scope, workspaces, ...(format === 3 ? { workspace_links: workspaceLinks } : {}), runtime: await runtimeIdentity(), entries }));
   if (header.length > MAX_HEADER_BYTES) throw Error('dependency_cache_limit');
   const length = Buffer.alloc(4); length.writeUInt32BE(header.length);
   async function* payload() {
-    yield DEPENDENCY_CACHE_MAGIC; yield length; yield header;
+    yield format === 3 ? INSTALL_DEPENDENCY_CACHE_MAGIC : DEPENDENCY_CACHE_MAGIC; yield length; yield header;
     for (const entry of entries) if (entry.kind === 'file') {
       let count = 0;
       for await (const chunk of createReadStream(path.join(root, entry.path))) { count += chunk.length; if (count > entry.size) throw Error('dependency_cache_changed'); yield chunk; }
@@ -109,18 +152,26 @@ class CacheReader {
   async end() { if (this.pending.length || await this.more()) throw Error('dependency_cache_trailing_bytes'); }
 }
 /** Validate header/paths before writing; stream files and create links last. */
-export async function restoreDependencies(root, bytes, scope, expectedHash, workspaces = []) {
+/** @param {{format?: number, workspaceLinks?: Record<string, string>}} [options] */
+export async function restoreDependencies(root, bytes, scope, expectedHash, workspaces = [], { format = 2, workspaceLinks = undefined } = {}) {
   if (!validWorkspaces(workspaces)) throw Error('dependency_cache_scope');
+  if (![2, 3].includes(format)) throw Error('dependency_cache_scope');
   if (bytes.length > MAX_DEPENDENCY_CACHE_BYTES || createHash('sha256').update(bytes).digest('hex') !== expectedHash) throw Error('dependency_cache_integrity');
   const source = Readable.from([bytes]), unzip = createGunzip(); source.on('error', error => unzip.destroy(error)); source.pipe(unzip);
   const reader = new CacheReader(unzip), directory = path.join(root, 'node_modules'); let created = false;
   try {
-    if (!(await reader.take(DEPENDENCY_CACHE_MAGIC.length)).equals(DEPENDENCY_CACHE_MAGIC)) throw Error('dependency_cache_invalid');
+    const magic = format === 3 ? INSTALL_DEPENDENCY_CACHE_MAGIC : DEPENDENCY_CACHE_MAGIC;
+    if (!(await reader.take(magic.length)).equals(magic)) throw Error('dependency_cache_invalid');
     const length = (await reader.take(4)).readUInt32BE(0);
     if (!length || length > MAX_HEADER_BYTES) throw Error('dependency_cache_limit');
     const value = JSON.parse((await reader.take(length)).toString('utf8'));
-    if (value.format !== 2 || value.scope !== scope || JSON.stringify(value.workspaces) !== JSON.stringify(workspaces) || JSON.stringify(value.runtime) !== JSON.stringify(await runtimeIdentity())) throw Error('dependency_cache_scope');
+    if (value.format !== format || value.scope !== scope || JSON.stringify(value.workspaces) !== JSON.stringify(workspaces) || JSON.stringify(value.runtime) !== JSON.stringify(await runtimeIdentity())) throw Error('dependency_cache_scope');
     validate(value.entries, workspaces);
+    if (format === 3) {
+      if (JSON.stringify(value.workspace_links) !== JSON.stringify(workspaceLinks)) throw Error('dependency_cache_workspace_links');
+      exactWorkspaceLinks(value.entries, workspaces, workspaceLinks);
+      await freshWorkspaceRoots(root, workspaces);
+    }
     await fs.mkdir(directory); created = true;
     for (const entry of value.entries) if (entry.kind === 'directory') await fs.mkdir(path.join(root, entry.path), { recursive: true });
     for (const entry of value.entries) if (entry.kind === 'file') {

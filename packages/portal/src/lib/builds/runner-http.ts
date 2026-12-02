@@ -11,8 +11,8 @@ import { ConnectionError } from '../publishing/connections';
 import { privateJson, publishingJsonBody, connectionFailure } from '../publishing/http';
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
-import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, type BuildTask } from './queue';
-import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
+import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, type BuildTask } from './queue';
+import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
@@ -32,6 +32,10 @@ export async function runnerRequest(request: Request, org: string, action: strin
     const token = request.headers.get('authorization')?.match(/^Bearer ([a-zA-Z0-9_.-]{1,16384})$/)?.[1];
     if (!token) return privateJson({ error: 'Build authentication required.' }, 401);
     const input = await publishingJsonBody(request, ['complete', 'fail'].includes(action) ? MAX_RUNNER_RESULT_BYTES : 8192);
+    if (input.dependency_cache_format !== undefined && input.dependency_cache_format !== 3)
+      return privateJson({ error: 'Unsupported dependency cache format.' }, 400);
+    if (input.dependency_cache_scope !== undefined && (input.dependency_cache_format !== 3 || typeof input.dependency_cache_scope !== 'string' || !/^[a-f0-9]{64}$/.test(input.dependency_cache_scope) || !['dependency-cache-upload', 'complete'].includes(action)))
+      return privateJson({ error: 'Invalid dependency cache scope.' }, 400);
     const queue = new OrganizationBuildQueue(), store = getStore();
     if (action === 'claim' || action === 'warm-claim') {
       const warm = action === 'warm-claim' ? await claimWarmVerification(org, String(input.key), String(input.lease_id), token) : undefined;
@@ -48,6 +52,15 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (metadata?.kind === 'media_preparation' && (engine.status !== 'ready' || !await preparationStillRunning(task))) { await queue.cancel(org, claim.key); throw new ConnectionError('Media preparation cancelled.', 409); }
       if (!metadata || metadata.storage_account_id !== engine.account_id || (['publication', 'static_verification'].includes(metadata.kind) && (engine.status !== 'ready' || !await publicationStillRunning(task)))) {
         await queue.cancel(org, claim.key); throw new ConnectionError('This publication is no longer eligible to build.', 409);
+      }
+      const installScope = metadata.kind === 'publication' && input.dependency_cache === true && input.dependency_cache_format === 3 &&
+        /^[a-f0-9]{64}$/.test(metadata.dependency_cache_install_scope ?? '') ? metadata.dependency_cache_install_scope : undefined;
+      if (installScope) {
+        const bound = await store.compareAndUpdateDoc<BuildTask & DependencyCacheLease>(`${buildTasksPath(org)}/${claim.key}`,
+          current => current.status === 'running' && current.lease_id === claim.lease_id && current.lease_until > Date.now() &&
+            current.deadline > Date.now() && current.identity.source_sha256 === claim.identity.source_sha256 && equalToken(claim.token, current.token_hash),
+          { dependency_cache_lease: { lease_id: claim.lease_id, format: 3, scope: installScope } });
+        if (!bound) throw new ConnectionError('Build dependency cache lease changed.', 409);
       }
       return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
@@ -86,10 +99,11 @@ export async function runnerRequest(request: Request, org: string, action: strin
               assetCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/artifact.json`), sha256: cached.sha256, identity: cached.identity };
           } catch { /* Expired or unavailable receipts fall back to ordinary downloads. */ }
         }
-        if (metadata.kind === 'publication' && input.dependency_cache === true && metadata.dependency_cache_scope) {
+        const dependencyScope = installScope ?? metadata.dependency_cache_scope;
+        if (metadata.kind === 'publication' && input.dependency_cache === true && /^[a-f0-9]{64}$/.test(dependencyScope ?? '')) {
           try {
-            const cached = await store.getDoc<DependencyCachePointer>(dependencyCachePath(org, metadata.dependency_cache_scope));
-            if (cached?.account === storage.account && cached.scope === metadata.dependency_cache_scope && /^[a-f0-9]{64}$/.test(cached.key) &&
+            const cached = await store.getDoc<DependencyCachePointer>(dependencyCachePath(org, dependencyScope!));
+            if (cached?.account === storage.account && cached.scope === dependencyScope && /^[a-f0-9]{64}$/.test(cached.key) &&
                 /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease))
               dependencyCache = { scope: cached.scope, sha256: cached.sha256, url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/dependencies.bin`) };
           } catch { /* Optional; npm ci is the authoritative fallback. */ }
@@ -100,11 +114,12 @@ export async function runnerRequest(request: Request, org: string, action: strin
           ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
           ...(assetCache ? { asset_cache: assetCache } : {}),
           ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),
+          ...(installScope ? { dependency_cache_format: 3, dependency_cache_scope: installScope } : {}),
           ...(mediaAccess ? { media_access: mediaAccess } : {}) });
       });
     }
     const key = String(input.key), lease = String(input.lease_id);
-    const task = await queue.authorize(org, key, lease, token);
+    const task = await queue.authorize(org, key, lease, token) as BuildTask & DependencyCacheLease;
     const metadata = await store.getDoc<BuildInput>(buildInputPath(org, key));
     const provider = metadata?.provider ?? 'cloudflare';
     const engine = await readEngineConfiguration(org, provider);
@@ -112,6 +127,20 @@ export async function runnerRequest(request: Request, org: string, action: strin
     await assertEngineConnections(org, engine);
     if (!metadata || (['publication', 'static_verification'].includes(metadata.kind) && !await publicationStillRunning(task))) { await queue.cancel(org, key); throw new ConnectionError('Publication cancelled.', 409); }
     if (metadata.kind === 'media_preparation' && !await preparationStillRunning(task)) { await queue.cancel(org, key); throw new ConnectionError('Media preparation cancelled.', 409); }
+    if (metadata.kind !== 'publication' && (input.dependency_cache_format !== undefined || input.dependency_cache_scope !== undefined || input.dependency_cache_sha256 !== undefined))
+      throw new ConnectionError('This task has no publication dependency cache.', 409);
+    const cacheScope = () => {
+      const binding = task.dependency_cache_lease?.lease_id === lease ? task.dependency_cache_lease : null;
+      if (input.dependency_cache_format === 3) {
+        if (!binding || binding.format !== 3 || binding.scope !== metadata.dependency_cache_install_scope || input.dependency_cache_scope !== binding.scope)
+          throw new ConnectionError('Dependency cache format/scope was not negotiated for this lease.', 409);
+        return binding.scope;
+      }
+      if (binding || !/^[a-f0-9]{64}$/.test(metadata.dependency_cache_scope ?? '')) throw new ConnectionError('This lease has no legacy dependency cache.', 409);
+      return metadata.dependency_cache_scope!;
+    };
+    const dependencyScope = action === 'complete' && metadata.kind === 'publication' &&
+      (input.dependency_cache_format !== undefined || typeof input.dependency_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.dependency_cache_sha256)) ? cacheScope() : null;
     if (action === 'heartbeat') { await queue.heartbeat(org, key, lease, token); return privateJson({ ok: true }); }
     if (action === 'verification-checkpoint') {
       if (metadata.kind !== 'static_verification') throw new ConnectionError('This task has no static verification phase.', 409);
@@ -167,7 +196,8 @@ export async function runnerRequest(request: Request, org: string, action: strin
       return privateJson({ jwt: grant.jwt, target: { account: publication.account_id, project: publication.project } });
     }
     if (action === 'dependency-cache-upload') {
-      if (metadata.kind !== 'publication' || !metadata.dependency_cache_scope) throw new ConnectionError('This task has no dependency cache.', 409);
+      if (metadata.kind !== 'publication') throw new ConnectionError('This task has no dependency cache.', 409);
+      cacheScope();
       return await buildStorage(org, async storage => {
         if (storage.account !== metadata.storage_account_id) throw new ConnectionError('Build storage changed.', 409);
         return privateJson({ url: await storage.grant(`builds/${org}/tasks/${key}/${lease}/dependencies.bin`, true, 'application/octet-stream') });
@@ -277,8 +307,8 @@ export async function runnerRequest(request: Request, org: string, action: strin
             { build_report: { ...job.build_report, verification: { execution: task.provider_dispatch_id?.startsWith('warm:') ? 'warm' : 'cold', duration_ms: Number(report.duration_ms), checked: task.media_total! } } });
       }
     }
-    if (metadata.kind === 'publication' && metadata.dependency_cache_scope && typeof input.dependency_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.dependency_cache_sha256)) {
-      const pointer: DependencyCachePointer = { scope: metadata.dependency_cache_scope, key, lease, sha256: input.dependency_cache_sha256,
+    if (dependencyScope && typeof input.dependency_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.dependency_cache_sha256)) {
+      const pointer: DependencyCachePointer = { scope: dependencyScope, key, lease, sha256: input.dependency_cache_sha256,
         account: metadata.storage_account_id, created_at: task.created_at };
       try {
         const path = dependencyCachePath(org, pointer.scope);

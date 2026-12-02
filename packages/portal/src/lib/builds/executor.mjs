@@ -1,6 +1,6 @@
 import { preparedMediaReuse, preparedEntryKey, materializedPreparedMedia } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
 import { shareFallbackPlan } from '../../../../../scripts/fixtures/static-publication/share-fallback.mjs';
-import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
+import { dependencyCacheConfiguration } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
 import { readCachedSandbox, cacheSandbox } from './sandbox-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
@@ -481,7 +481,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.hash || origin.username || origin.password || !/^[a-zA-Z0-9_-]{1,128}$/.test(config.org_id)) throw Error('invalid_build_coordinator');
   const root = `${origin.origin}/api/builds/runner/${config.org_id}`;
   const request = (action, token, body) => requestBuildCoordinator({ root, revision: config.revision, action, token, body, fetchImpl });
-  const job = claimedJob ?? await request('claim', runnerToken, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, diagnostics: true });
+  const job = claimedJob ?? await request('claim', runnerToken, { protocol: 1, media_batch_access: true, media_access_subset: true, static_verification: true, render_cache: true, asset_cache: true, dependency_cache: true, dependency_cache_format: 3, diagnostics: true });
   if (!job) { console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'idle' })); return; }
   // Exact credential values this attempt holds; removed from anything it reports.
   const secrets = secretValues([runnerToken, job.token, job.media_access]);
@@ -578,17 +578,20 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         console.log(`TYPEROLL_MEDIA_CACHE unavailable (${transferFailureReason(error)}); downloading every required media file instead of reusing the previous publication's`);
       }
     }
-    const dependencyScope = job.kind === 'qualification' ? null : dependencyCacheKey(files, BUILD_RUNTIME), workspaces = dependencyWorkspaces(files) ?? [];
+    const dependency = dependencyCacheConfiguration(files, BUILD_RUNTIME, job);
+    const dependencyScope = job.kind === 'qualification' ? null : dependency.scope, workspaces = dependency.workspaces;
+    const dependencyRequest = dependency.format === 3 && dependencyScope ? { dependency_cache_format: 3, dependency_cache_scope: dependencyScope } : {};
     let restoredDependencies = false;
     if (job.kind !== 'qualification') {
       setStage('dependencies');
       dependencyReport.cache = dependencyScope ? 'miss' : 'ineligible';
+      if (dependencyScope) dependencyReport.format = dependency.format;
       if (dependencyScope && job.dependency_cache?.scope === dependencyScope) {
         try {
           const response = await fetchImpl(storageUrl(job.dependency_cache.url), { redirect: 'error', signal: AbortSignal.timeout(30000) });
           if (!response.ok) throw Error('dependency_cache_unavailable');
           const cached = await responseBytes(response, MAX_DEPENDENCY_CACHE_BYTES);
-          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256, workspaces);
+          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256, workspaces, dependency.options);
           restoredDependencies = true; dependencyReport.cache = 'hit'; dependencyReport.bytes = cached.length;
           console.log('TYPEROLL_DEPENDENCIES restored verified locked dependencies');
         } catch { console.log('TYPEROLL_DEPENDENCIES cache unavailable; installing the locked dependencies'); }
@@ -629,8 +632,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           // Capture before running any source script. Later build mutations
           // never enter a shared dependency cache.
           await cacheSandbox(work, deb, BWRAP_SHA);
-          const cached = await packDependencies(work, dependencyScope, workspaces);
-          const grant = await request('dependency-cache-upload', job.token, attempt);
+          const cached = await packDependencies(work, dependencyScope, workspaces, dependency.options);
+          const grant = await request('dependency-cache-upload', job.token, { ...attempt, ...dependencyRequest });
           await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/octet-stream', body: cached, timeout: 60000 });
           dependencyHash = sha256(cached);
         } catch { console.log('TYPEROLL_DEPENDENCIES could not retain optional locked dependency cache'); }
@@ -829,7 +832,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     // Close the measurement without changing artifact-transfer recovery context.
     setStage('artifact');
     const performance = { format: 1, source: 'runner', total_ms: Date.now() - startedAt, phases: phaseTimes, media: mediaReport, dependencies: dependencyReport };
-    const completed = await request('complete', job.token, { ...attempt, keep_warm: job.kind === 'publication' && Date.now() - startedAt < 10 * 60000, dependency_cache_sha256: dependencyHash, sha256: sha256(artifact), render_cache_sha256: cacheHash, render_report: report, seo_report: validation, build_report: performance });
+    const completed = await request('complete', job.token, { ...attempt, keep_warm: job.kind === 'publication' && Date.now() - startedAt < 10 * 60000, ...(dependencyHash ? dependencyRequest : {}), dependency_cache_sha256: dependencyHash, sha256: sha256(artifact), render_cache_sha256: cacheHash, render_report: report, seo_report: validation, build_report: performance });
     console.log('TYPEROLL_BUILD_RESULT ' + JSON.stringify({ status: 'completed', job: job.identity.job_id, branch: job.identity.branch, render_report: report, media_report: mediaReport, build_report: performance }));
     if (completed.warm_verification === true) {
       // The completed lease no longer owns build actions. Its narrow warm token

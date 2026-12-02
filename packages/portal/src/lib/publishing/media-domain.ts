@@ -213,9 +213,11 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
       message: `The HTTPS certificate for ${host} is ${ssl}, not active. Cloudflare issues it after the R2 custom domain is active; this usually takes a few minutes.` } };
   }
   if (!options.reuseVerified) return verifyPublicMediaDelivery(manifest, organizationHost);
-  const context = createHash('sha256').update(JSON.stringify({ format: 1, account: manifest.account_id, bucket: manifest.public_bucket,
+  // OAuth grant rotation changes revision, not the verified storage/routing identity.
+  // Current provider authorization, domain checks and origin byte probes still run.
+  const context = createHash('sha256').update(JSON.stringify({ format: 2, account: manifest.account_id, bucket: manifest.public_bucket,
     prefix: manifest.site_prefix, media_host: manifest.media_host, website_host: manifest.website_host, delivery: manifest.delivery,
-    connection_revision: connection.revision, domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost) })).digest('hex');
+    domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost) })).digest('hex');
   const receiptPath = mediaDeliveryReceiptPath(orgId, manifest.site_prefix);
   let previous: MediaDeliveryReceipt | null = null;
   try { previous = await getStore().getDoc<MediaDeliveryReceipt>(receiptPath); } catch { /* Availability never grants reuse. */ }
