@@ -1135,6 +1135,21 @@ and the frozen renderer; older combinations keep full-batch grants and the
 same progress checkpoints. These optimizations need the normal engine update;
 deploying Core alone does not update customer engines.
 
+Engines updated to Core 0.3.75 can reuse the exact pinned sandbox package from
+their verified private dependency cache. A cache miss keeps the normal download
+path; a package with a different hash is rejected. The cached package is saved
+before website build code runs, and sandbox extraction, isolation and host
+checks still run for every build. After final output validation, independent
+artifact and optional render-cache uploads can overlap; both finish before the
+engine reports completion. Older engines remain compatible and keep their
+previous startup and transfer behavior.
+
+Core 0.3.75 also overlaps independent fresh provider reads while preparing
+domains and Bulk Redirects, and obtains the Git branch head and tree in one
+read. DNS changes, certificate checks, shared redirect ownership and non-forced
+Git updates retain their normal checks. No previous publication receipt is
+used to assume that the provider's current state is unchanged.
+
 Public media verification still checks every required address and its SHA-256,
 including retained aliases and stored share copies. It runs at most six checks
 concurrently and hashes image streams without buffering whole originals. The

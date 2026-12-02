@@ -2,6 +2,7 @@ import { preparedMediaReuse, preparedEntryKey } from '../../../../../scripts/fix
 import { shareFallbackPlan } from '../../../../../scripts/fixtures/static-publication/share-fallback.mjs';
 import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
+import { readCachedSandbox, cacheSandbox } from './sandbox-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,13 +17,14 @@ import { BUILD_RUNTIME, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_B
 /**
  * Where the sandbox binary comes from, in order: upstream, then our mirror.
  *
- * Every publication build downloads this and runs the customer's build inside
- * it, so whoever serves it is a hard availability dependency for publishing —
- * not just for releases. On 2026-09-22 snapshot.ubuntu.com returned 5xx for
+ * Cold publication builds download this and retain the whole verified package
+ * in their private dependency cache. A warm hit is hashed again before use;
+ * missing entries keep this original source order. The sources remain an
+ * availability dependency for cold builds, not just for releases. On 2026-09-22 snapshot.ubuntu.com returned 5xx for
  * hours and no customer site could be published.
  *
  * Upstream stays first deliberately. A mirror that is tried first becomes the
- * normal path for every build including self-hosted ones, so a mistake in our
+ * normal download path for cache misses including self-hosted ones, so a mistake in our
  * bucket — wrong object, changed access, misconfiguration — would land on
  * everyone's ordinary case. Reached only after upstream has already failed,
  * its blast radius is exactly the outage it exists for.
@@ -261,6 +263,19 @@ export async function acquireSandbox(fetchImpl, sources = BWRAP_SOURCES, digest 
   log(`TYPEROLL_SANDBOX_UNAVAILABLE no source served the pinned build sandbox — ${failures.join('; ')}. ` +
     'The pinned artifact is not in question; its hosts are. Retry when a host recovers.');
   throw Error('unavailable');
+}
+
+/** A corrupt cached binary is a substitution, never a reason to try an online replacement. */
+export async function acquireBuildSandbox(root, fetchImpl, sources = BWRAP_SOURCES, digest = BWRAP_SHA, log = console.error) {
+  const cached = await readCachedSandbox(root, digest);
+  return cached ? { bytes: cached, cached: true } : { bytes: await acquireSandbox(fetchImpl, sources, digest, log), cached: false };
+}
+
+/** Drain both immutable transfers before complete, failure reporting or temporary-directory cleanup. */
+export async function uploadBuildOutputs(required, optional) {
+  const results = await Promise.allSettled([Promise.resolve().then(required), optional ? Promise.resolve().then(optional) : Promise.resolve(undefined)]);
+  if (results[0].status === 'rejected') throw results[0].reason;
+  return results[1];
 }
 
 /**
@@ -563,8 +578,25 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         console.log(`TYPEROLL_MEDIA_CACHE unavailable (${transferFailureReason(error)}); downloading every required media file instead of reusing the previous publication's`);
       }
     }
+    const dependencyScope = job.kind === 'qualification' ? null : dependencyCacheKey(files, BUILD_RUNTIME), workspaces = dependencyWorkspaces(files) ?? [];
+    let restoredDependencies = false;
+    if (job.kind !== 'qualification') {
+      setStage('dependencies');
+      dependencyReport.cache = dependencyScope ? 'miss' : 'ineligible';
+      if (dependencyScope && job.dependency_cache?.scope === dependencyScope) {
+        try {
+          const response = await fetchImpl(storageUrl(job.dependency_cache.url), { redirect: 'error', signal: AbortSignal.timeout(30000) });
+          if (!response.ok) throw Error('dependency_cache_unavailable');
+          const cached = await responseBytes(response, MAX_DEPENDENCY_CACHE_BYTES);
+          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256, workspaces);
+          restoredDependencies = true; dependencyReport.cache = 'hit'; dependencyReport.bytes = cached.length;
+          console.log('TYPEROLL_DEPENDENCIES restored verified locked dependencies');
+        } catch { console.log('TYPEROLL_DEPENDENCIES cache unavailable; installing the locked dependencies'); }
+      }
+    }
     setStage('sandbox');
-    const deb = await acquireSandbox(fetchImpl);
+    const sandbox = await acquireBuildSandbox(work, fetchImpl), deb = sandbox.bytes;
+    console.log(`TYPEROLL_SANDBOX_CACHE ${sandbox.cached ? 'hit' : 'miss'} bytes=${deb.length}`);
     await fs.writeFile(path.join(temp, 'sandbox.deb'), deb);
     await command('dpkg-deb', ['-x', path.join(temp, 'sandbox.deb'), path.join(temp, 'sandbox')], 30000);
     const binary = await sandboxBinary(path.join(temp, 'sandbox/usr/bin/bwrap'));
@@ -591,31 +623,17 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       await run(['qualification.mjs']);
     } else {
       setStage('dependencies');
-      const dependencyScope = dependencyCacheKey(files, BUILD_RUNTIME), workspaces = dependencyWorkspaces(files) ?? [];
-      dependencyReport.cache = dependencyScope ? 'miss' : 'ineligible';
-      let restoredDependencies = false;
-      if (dependencyScope && job.dependency_cache?.scope === dependencyScope) {
+      if (!restoredDependencies) await run(['/runtime/lib/node_modules/npm/bin/npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], true);
+      if (dependencyScope && (!restoredDependencies || !sandbox.cached)) {
         try {
-          const response = await fetchImpl(storageUrl(job.dependency_cache.url), { redirect: 'error', signal: AbortSignal.timeout(30000) });
-          if (!response.ok) throw Error('dependency_cache_unavailable');
-          const cached = await responseBytes(response, MAX_DEPENDENCY_CACHE_BYTES);
-          await restoreDependencies(work, cached, dependencyScope, job.dependency_cache.sha256, workspaces);
-          restoredDependencies = true; dependencyReport.cache = 'hit'; dependencyReport.bytes = cached.length;
-          console.log('TYPEROLL_DEPENDENCIES restored verified locked dependencies');
-        } catch { console.log('TYPEROLL_DEPENDENCIES cache unavailable; installing the locked dependencies'); }
-      }
-      if (!restoredDependencies) {
-        await run(['/runtime/lib/node_modules/npm/bin/npm-cli.js', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], true);
-        if (dependencyScope) {
-          try {
-            // Capture before running any source script. Later build mutations
-            // never enter a shared dependency cache.
-            const cached = await packDependencies(work, dependencyScope, workspaces);
-            const grant = await request('dependency-cache-upload', job.token, attempt);
-            await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/octet-stream', body: cached, timeout: 60000 });
-            dependencyHash = sha256(cached);
-          } catch { console.log('TYPEROLL_DEPENDENCIES could not retain optional locked dependency cache'); }
-        }
+          // Capture before running any source script. Later build mutations
+          // never enter a shared dependency cache.
+          await cacheSandbox(work, deb, BWRAP_SHA);
+          const cached = await packDependencies(work, dependencyScope, workspaces);
+          const grant = await request('dependency-cache-upload', job.token, attempt);
+          await putArtifact(fetchImpl, storageUrl(grant.url), { contentType: 'application/octet-stream', body: cached, timeout: 60000 });
+          dependencyHash = sha256(cached);
+        } catch { console.log('TYPEROLL_DEPENDENCIES could not retain optional locked dependency cache'); }
       }
       await fs.mkdir(path.join(work, '.typeroll-runner'));
       await writeWorkFile(work, '.typeroll-runner/prepare.mjs',
@@ -767,10 +785,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       }
     }
     const artifact = encodeArtifact(job.identity, artifactFiles);
-    const upload = await request('upload', job.token, { ...attempt, artifact_format: 2 });
-    if (upload.content_type !== 'application/octet-stream') throw Error('artifact_format_unsupported');
-    await putArtifact(fetchImpl, storageUrl(upload.artifact_url), { contentType: upload.content_type, body: artifact, timeout: 120000 });
-    let cacheHash, report;
+    let cacheHash, report, cacheUpload;
     if (job.kind === 'publication') {
       try {
         const reportPath = path.join(work, '.publication-work/render-report.json');
@@ -784,16 +799,31 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
           const cachePath = path.join(work, '.publication-cache.json');
           const stat = await fs.lstat(cachePath);
           if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > MAX_RENDER_CACHE_BYTES) throw Error('render_cache_invalid');
-          const cached = await fs.readFile(cachePath);
-          const grant = await request('render-cache-upload', job.token, attempt);
-          const response = await fetchImpl(storageUrl(grant.url), { method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(30000), headers: { 'Content-Type': 'application/json' }, body: cached });
-          if (!response.ok) throw Error('render_cache_upload_failed');
-          cacheHash = sha256(cached);
-          if (report.cache) report.cache.storage = 'uploaded';
+          // Snapshot after the final render/repair. The independent transfers
+          // cannot read source output while a sandbox is still changing it.
+          const cached = await fs.readFile(cachePath), hash = sha256(cached);
+          cacheUpload = async () => {
+            const grant = await request('render-cache-upload', job.token, attempt);
+            const response = await fetchImpl(storageUrl(grant.url), { method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(30000), headers: { 'Content-Type': 'application/json' }, body: cached });
+            if (!response.ok) throw Error('render_cache_upload_failed');
+            return hash;
+          };
         } catch {
           if (report.cache) report.cache.storage = report.cache.save === 'write_failed' ? 'not_saved' : 'upload_failed';
           console.log('TYPEROLL_RENDER_CACHE could not save optional baseline');
         }
+      }
+    }
+    const cachedOutput = await uploadBuildOutputs(async () => {
+      const upload = await request('upload', job.token, { ...attempt, artifact_format: 2 });
+      if (upload.content_type !== 'application/octet-stream') throw Error('artifact_format_unsupported');
+      await putArtifact(fetchImpl, storageUrl(upload.artifact_url), { contentType: upload.content_type, body: artifact, timeout: 120000 });
+    }, cacheUpload);
+    if (cacheUpload) {
+      if (cachedOutput.status === 'fulfilled') { cacheHash = cachedOutput.value; if (report.cache) report.cache.storage = 'uploaded'; }
+      else {
+        if (report.cache) report.cache.storage = report.cache.save === 'write_failed' ? 'not_saved' : 'upload_failed';
+        console.log('TYPEROLL_RENDER_CACHE could not save optional baseline');
       }
     }
     // Close the measurement without changing artifact-transfer recovery context.

@@ -1,7 +1,7 @@
 // Where the build sandbox comes from, and what happens when a source lies.
 //
-// Every publication downloads this binary and runs the customer's build inside
-// it, so whoever serves it is an availability dependency for publishing. On
+// Cold publications download this binary; warm private-cache hits recheck the
+// same pinned SHA before execution. Cache misses keep upstream first. On
 // 2026-09-22 snapshot.ubuntu.com returned 5xx for hours and nothing could be
 // published. The mirror exists for that; the pinned hash means neither source
 // has to be trusted.
@@ -12,7 +12,7 @@ import { BWRAP_SOURCES, BWRAP_SHA, BWRAP_URL } from '../../lib/builds/executor.m
 describe('sandbox binary sources', () => {
   it('tries canonical upstream first and our mirror only as a fallback', () => {
     // Order matters beyond preference. A mirror tried first is the normal path
-    // for every build including self-hosted ones, so a mistake in our bucket
+    // for every cache miss including self-hosted ones, so a mistake in our bucket
     // would land on everyone's ordinary case. Reached only after upstream has
     // failed, it can only affect the outage it exists for.
     expect(BWRAP_SOURCES.length).toBeGreaterThan(1);

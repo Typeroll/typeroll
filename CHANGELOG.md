@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.75
+
+- Reuse the exact SHA-pinned sandbox package from verified private dependency caches in updated build engines. Keep cold and older-cache downloads, reject corrupt packages, and retain sandbox extraction and host-isolation checks.
+- Overlap independent final artifact and optional render-cache uploads after output qualification, draining both before completion or failure cleanup.
+- Read independent current Cloudflare domain/DNS and Bulk Redirect configuration in parallel before mutations; refresh DNS after domain registration and retain fresh traffic, ownership and activation checks.
+- Obtain the exact Git branch head and parent tree in one validated read while preserving complete tree replacement, blob verification and non-forced concurrent-update protection.
+
 ## 0.3.74
 
 - Limit the initial Pages availability probe to proven reusable media files and omit its upload grant when the verified current metadata needs no Pages files. Preserve complete cache validation, cold and legacy fallbacks, final reused-file checks and static-output qualification.

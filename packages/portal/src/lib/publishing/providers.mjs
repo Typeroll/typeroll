@@ -220,15 +220,27 @@ export async function publishTree(github, { owner, repo, branch = 'main', files,
     if (name.startsWith('/') || name.includes('\\') || name.split('/').some((part) => !part || part === '.' || part === '..' || part === '.git') ||
         typeof content !== 'string' || /[\x00-\x1f\x7f]/.test(name)) throw new Error('Invalid publication file');
   }
-  let ref = await github(`${root}/git/ref/heads/${branch}`, { missing: true });
-  if (!ref) {
+  // The branch response binds its name, head and head tree in one read.
+  // Ref updates below still use that exact parent and never force a newer head.
+  const readBranch = async name => {
+    const current = await github(`${root}/branches/${name}`, { missing: true });
+    if (current === null) return null;
+    const commit = current?.commit?.sha, tree = current?.commit?.commit?.tree?.sha;
+    if (current?.name !== name || typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit) ||
+        typeof tree !== 'string' || !/^[a-f0-9]{40}$/.test(tree)) {
+      throw new Error('GitHub returned an invalid publication branch identity');
+    }
+    return current;
+  };
+  let current = await readBranch(branch);
+  if (current === null) {
     if (branch === 'main') throw new Error('Repository main branch must be initialized before publication');
-    const main = await github(`${root}/git/ref/heads/main`);
-    await github(`${root}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: main.object.sha } });
-    ref = main;
+    current = await readBranch('main');
+    if (current === null) throw new Error('Repository main branch must be initialized before publication');
+    await github(`${root}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${branch}`, sha: current.commit.sha } });
   }
-  const parent = await github(`${root}/git/commits/${ref.object.sha}`);
-  const previous = await github(`${root}/git/trees/${parent.tree.sha}?recursive=1`);
+  const parent = current.commit.sha, parentTree = current.commit.commit.tree.sha;
+  const previous = await github(`${root}/git/trees/${parentTree}?recursive=1`);
   const blobs = new Map((previous.truncated ? [] : previous.tree ?? []).filter(entry => entry.type === 'blob' && entry.mode === '100644').map(entry => [entry.path, entry.sha]));
   // Large new files are stored as blobs first, so the tree request carries
   // object ids only. GitHub refused an 11 MB inline publication.json from the
@@ -264,9 +276,9 @@ export async function publishTree(github, { owner, repo, branch = 'main', files,
       await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
     }
   }
-  if (parent.tree.sha === tree.sha) return { commit: ref.object.sha, changed: false, branch };
+  if (parentTree === tree.sha) return { commit: parent, changed: false, branch };
   const commit = await github(`${root}/git/commits`, {
-    method: 'POST', body: { message, tree: tree.sha, parents: [ref.object.sha] },
+    method: 'POST', body: { message, tree: tree.sha, parents: [parent] },
   });
   await github(`${root}/git/refs/heads/${branch}`, { method: 'PATCH', body: { sha: commit.sha, force: false } });
   return { commit: commit.sha, changed: true, branch };

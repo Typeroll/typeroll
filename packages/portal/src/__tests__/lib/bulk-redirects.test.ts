@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { bulkRedirectItems, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
+import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
 import { pagesRedirectsFile, type PagesPathRedirect } from '@typeroll/shared';
 import { ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
 
@@ -55,6 +55,89 @@ async function finish(p: ReturnType<typeof provider>, context = ctx, redirects: 
   for (let i = 0; i < 6; i++) if (await prepareBulkRedirects(context, redirects, p.client, activate)) return;
   throw Error('did not finish');
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const configRoutes = [`/accounts/${ctx.account}/rules/lists`, `/accounts/${ctx.account}/rulesets/phases/http_request_redirect/entrypoint`];
+const preflightHost = 'www.example.com';
+function blockedConfigurationReads(client: ProviderClient) {
+  const bothStarted = deferred<void>(), firstSettled = deferred<void>();
+  const blocked = configRoutes.map(() => deferred<void>()), entered: string[] = [];
+  const wrapped: ProviderClient = async (route, options = {}) => {
+    const index = configRoutes.indexOf(route);
+    if ((options.method ?? 'GET') === 'GET' && index !== -1 && !entered.includes(route)) {
+      entered.push(route);
+      if (entered.length === 2) bothStarted.resolve();
+      try { await blocked[index]!.promise; return await client(route, options); }
+      finally { firstSettled.resolve(); }
+    }
+    return client(route, options);
+  };
+  return { client: wrapped, blocked, entered, bothStarted: bothStarted.promise, firstSettled: firstSettled.promise };
+}
+async function preflightProvider(p: ReturnType<typeof provider>): Promise<ProviderClient> {
+  await getStore().setDoc(`organizations/${ctx.org}/publishing_connections/cloudflare`, {
+    status: 'connected', revision: 'fixture', cloudflare: { account_id: ctx.account },
+  });
+  return async (route, options) => {
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'example.com', account: { id: ctx.account }, status: 'active' }];
+    if (route === `/zones/zone/dns_records?name=${preflightHost}&per_page=100`) return [{ name: preflightHost, proxied: true }];
+    return p.client(route, options);
+  };
+}
+
+for (const stage of ['preflight', 'prepare'] as const) {
+  it(`overlaps the two independent ${stage} reads and waits for both before proceeding`, async () => {
+    const p = provider(), gate = blockedConfigurationReads(stage === 'preflight' ? await preflightProvider(p) : p.client);
+    let settled = false;
+    const operation = (stage === 'preflight' ? preflightBulkRedirects(ctx.org, 'default', ctx.account, preflightHost, gate.client)
+      : prepareBulkRedirects(ctx, rules, gate.client)).then(value => ({ value }), error => ({ error })).finally(() => { settled = true; });
+    await Promise.race([gate.bothStarted, operation.then(() => { throw Error('Configuration reads did not overlap'); })]);
+    expect(gate.entered.sort()).toEqual([...configRoutes].sort());
+    gate.blocked[1]!.resolve(); // Completion order must not swap lists and entrypoint results.
+    await gate.firstSettled;
+    expect(settled).toBe(false);
+    expect(p.state.writes).toEqual([]);
+    gate.blocked[0]!.resolve();
+    expect(await operation).not.toHaveProperty('error');
+    if (stage === 'preflight') expect(p.state.writes).toEqual([]);
+    else expect(p.state.writes).toEqual(expect.arrayContaining([expect.stringContaining('PUT /rules/lists/')]));
+  });
+
+  for (const failedIndex of [0, 1]) it(`drains a failed ${stage} read ${failedIndex} before returning or releasing its lease`, async () => {
+    const p = provider(), gate = blockedConfigurationReads(stage === 'preflight' ? await preflightProvider(p) : p.client);
+    const failure = Error('Read failed'); let settled = false;
+    const operation = (stage === 'preflight' ? preflightBulkRedirects(ctx.org, 'default', ctx.account, preflightHost, gate.client)
+      : prepareBulkRedirects(ctx, rules, gate.client)).then(() => null, error => error).finally(() => { settled = true; });
+    await gate.bothStarted;
+    gate.blocked[failedIndex]!.reject(failure);
+    await gate.firstSettled;
+    expect(settled).toBe(false);
+    expect(p.state.writes).toEqual([]);
+    const stateKey = `organizations/${ctx.org}/publishing/bulk_redirects_${ctx.account}`;
+    if (stage === 'prepare') expect(await getStore().getDoc(stateKey)).toMatchObject({ lease: expect.any(String), until: expect.any(Number) });
+    gate.blocked[1 - failedIndex]!.resolve();
+    expect(await operation).toBe(failure);
+    expect(p.state.writes).toEqual([]);
+    if (stage === 'prepare') expect(await getStore().getDoc(stateKey)).toMatchObject({ lease: null, until: 0 });
+  });
+}
+
+it('keeps the fresh activation entrypoint read immediately before the owned pointer write', async () => {
+  const p = provider(); await finish(p, ctx, rules, false);
+  const original = p.client, events: string[] = [];
+  p.client = async (route, options = {}) => { events.push(`${options.method ?? 'GET'} ${route}`); return original(route, options); };
+  await finish(p);
+  const pointer = events.findIndex(event => event === `POST /accounts/${ctx.account}/rulesets`);
+  expect(pointer).toBeGreaterThan(0);
+  expect(events[pointer - 1]).toBe(`GET ${configRoutes[1]}`);
+  expect(events[pointer + 1]).toBe(`GET ${configRoutes[1]}`);
+  expect(events.filter(event => event === `GET ${configRoutes[1]}`)).toHaveLength(3);
+});
+
 it('stages before activation and keeps exact status, target, host and query behavior', async () => {
   const p = provider();
   await finish(p, ctx, rules, false);
