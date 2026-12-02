@@ -1,4 +1,4 @@
-import { preparedMediaReuse } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
+import { preparedMediaReuse, preparedEntryKey } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
 import { shareFallbackPlan } from '../../../../../scripts/fixtures/static-publication/share-fallback.mjs';
 import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
+import { describeStaticOutput, validateDirectReceipt, availablePagesAssets, mediaAvailabilityReceipt, retainPagesAssets, reusedMediaReceipt, mergeDirectReceipt, planUploadChunks, withUploadChunk, DIRECT_RECEIPT } from './direct-upload.mjs';
 import { buildDiagnostic, secretValues, transientFailureCode } from './diagnostics.mjs';
 import { BUILD_RUNTIME, MAX_SOURCE_BYTES, MAX_ARTIFACT_BYTES, MAX_RENDER_CACHE_BYTES, MAX_SEO_REPORT_BYTES, decodeSource, decodeArtifact, encodeArtifact, sha256, assertFilePath, renderReport, seoReport, outputDigest } from './contract.mjs';
 
@@ -388,6 +388,21 @@ export function cachedMediaWindows(plan, publication, preparedEntries, reusableF
   return result;
 }
 
+/** Probe only metadata-proven current media files; older snapshots keep the original path. */
+export async function availablePreparedMediaAssets(previous, publication, frozenMediaSource, requestGrant, fetchImpl = fetch) {
+  validateDirectReceipt(previous);
+  let candidates = previous;
+  if (typeof frozenMediaSource === 'string' && frozenMediaSource.includes('export function preparedMediaWindows(')) {
+    const manifests = [...(publication.retained_media_manifests ?? []), ...(publication.media_manifest ? [publication.media_manifest] : [])];
+    const remoteShareOnly = Boolean(shareFallbackPlan(publication));
+    const references = manifests.flatMap(manifest => manifest.entries.map(entry => ({ id: entry.id,
+      key: preparedEntryKey(publication, manifest, entry, manifest === publication.media_manifest && remoteShareOnly) })));
+    candidates = mediaAvailabilityReceipt(previous, references) ?? previous;
+  }
+  if (!Object.keys(candidates.files).length) return {};
+  return availablePagesAssets(candidates, await requestGrant(), fetchImpl);
+}
+
 /** Preserve fixed grant windows even when a materialization batch exhausts its time budget. */
 export async function materializeMediaBatches(total, cachedWindows, materialize) {
   const prepared = { files: [], media: [], prepared_entries: {}, metadata_reused: 0 };
@@ -515,8 +530,8 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         const bytes = await responseBytes(response, 8 * 1024 * 1024);
         const cached = decodeArtifact(bytes, job.asset_cache.identity, job.asset_cache.sha256);
         previousAssets = validateDirectReceipt(JSON.parse(cached[DIRECT_RECEIPT].toString('utf8')));
-        const grant = await request('direct-upload', job.token, attempt);
-        reusableFiles = await availablePagesAssets(previousAssets, grant, fetchImpl);
+        reusableFiles = await availablePreparedMediaAssets(previousAssets, JSON.parse(files['publication.json']), files['scripts/media.mjs'],
+          () => request('direct-upload', job.token, attempt), fetchImpl);
         preparedEntries = previousAssets.prepared_entries ?? {};
       } catch (error) {
         previousAssets = undefined; reusableFiles = {};

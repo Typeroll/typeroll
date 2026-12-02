@@ -104,6 +104,33 @@ export function validateDirectReceipt(value) {
   return value;
 }
 
+/**
+ * Complete current metadata can prove which prior files are media candidates.
+ * Null preserves the legacy full-receipt probe when that proof is unavailable.
+ * An empty receipt is an internal no-byte-reuse decision, never an artifact.
+ */
+export function mediaAvailabilityReceipt(previous, references) {
+  try {
+    validateDirectReceipt(previous);
+    if (!Array.isArray(references) || references.length > 20000) return null;
+    const files = new Map(), visited = new Set();
+    for (const reference of references) {
+      if (!/^[a-f0-9]{64}$/.test(reference?.key ?? '') || typeof reference.id !== 'string' || !reference.id || reference.id.length > 200) return null;
+      const entry = previous.prepared_entries?.[reference.key];
+      if (!entry || entry.media[0].id !== reference.id || !Array.isArray(entry.files)) return null;
+      if (visited.has(reference.key)) continue;
+      visited.add(reference.key);
+      for (const file of entry.files) {
+        if (file.local_only === true) continue;
+        const other = files.get(file.path);
+        if (other && (other.sha256 !== file.sha256 || other.size !== file.size)) return null;
+        files.set(file.path, { ...file, reused: true });
+      }
+    }
+    return reusedMediaReceipt([...files.values()], previous);
+  } catch { return null; }
+}
+
 /** Ask the same asset availability endpoint used by the pinned official uploader.
  * Failure is a cache miss, never permission to omit bytes from an upload. */
 export async function availablePagesAssets(receipt, grant, fetchImpl = fetch) {

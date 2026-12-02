@@ -1123,6 +1123,14 @@ for materialization attempts, not an image/byte cache-hit rate; absent fields
 on older engines are unmeasured, not zero. These changes do not eliminate
 provider queues or establish a fixed publication-time guarantee.
 
+An organization engine updated to Core 0.3.74 also limits its initial Pages
+availability check to the current media files that can actually be reused.
+When complete, verified prepared metadata needs no Pages files, it omits that
+check and its upload grant. Missing or older metadata keeps the compatible
+existing path. Final checks for any reused files, new uploads and the exact
+static output remain required. This optimization needs the normal engine
+update; deploying Core alone does not update customer engines.
+
 Public media verification still checks every required address and its SHA-256,
 including retained aliases and stored share copies. It runs at most six checks
 concurrently and hashes image streams without buffering whole originals. The

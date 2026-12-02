@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.74
+
+- Limit the initial Pages availability probe to proven reusable media files and omit its upload grant when the verified current metadata needs no Pages files. Preserve complete cache validation, cold and legacy fallbacks, final reused-file checks and static-output qualification.
+
 ## 0.3.73
 
 - Retry a transient 502/503/504 response once when reading a Pages asset-upload grant, without replaying publication mutations or rebuilding a completed artifact.
