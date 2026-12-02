@@ -2,6 +2,7 @@
 
 ## 0.3.72
 
+- Update the storage XML parser to 5.12.1 to fix malformed-attribute validation denial of service; retain the current Firebase and storage SDK versions.
 - Reuse prepared remote share-image metadata when the frozen redirect-capacity proof makes local fallbacks unnecessary. Verify cold/new inputs, preserve icons and exhausted-capacity fallbacks, and refuse a changed offline redirect budget.
 - Preserve unchanged Bulk Redirect mappings without rewriting publication comments; retain current provider-state checks and protect newer ownership from stale rollback.
 - Remove redundant shared-build Pages discovery and reuse completed same-job domain preparation while retaining exact candidate/file verification and recovery.
