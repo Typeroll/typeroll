@@ -44,6 +44,28 @@ interface MediaLookup {
   byVariantUrl?: Map<string, Array<{ url: string; media: MediaLookupEntry }>>;
 }
 
+/** A complete current list already has the same verified cost-pruning path.
+ * Recording its alias after publication must not change its output or receipt.
+ * Legacy/moved lists, animation, ambiguous owners and incomplete proof keep
+ * their explicit provenance: adopting those can change the rendered source. */
+function redundantCurrentVariantProof(proof: unknown, url: string, media: MediaLookupEntry, unique: (url: string) => boolean): boolean {
+  if (!proof || typeof proof !== 'object' || media.animated || !/^[a-f0-9]{64}$/.test(media.sourceSha256 ?? '') ||
+      !Number.isSafeInteger(media.width) || media.width! < 1) return false;
+  const p = proof as { recipe?: unknown; source_sha256?: unknown; format?: unknown; width?: unknown; variants?: Array<{ slot?: unknown; width?: unknown; url?: unknown }> };
+  if (p.recipe !== 'v3' || p.source_sha256 !== media.sourceSha256 || p.width !== media.width ||
+      !['avif', 'webp'].includes(p.format as string) || !Array.isArray(p.variants)) return false;
+  const widths = [...[320, 640, 1024, 1920].filter(width => width < media.width!), media.width!];
+  const current = media.variants?.filter(variant => variant?.format === p.format) ?? [];
+  return p.variants.length === widths.length && current.length === widths.length && widths.every((width, index) => {
+    const slot = index === widths.length - 1 ? 'original' : `w${width}`;
+    const address = `${url}.v3.${slot}.${media.sourceSha256!.slice(0, 16)}.${p.format}`;
+    const registered = p.variants![index];
+    const matches = current.filter(variant => variant.width === width && variant.cdn_url === address);
+    return registered?.slot === slot && registered.width === width && registered.url === address && validVariantLocation(address) &&
+      unique(address) && matches.length === 1 && verifiedImageByteCost(matches[0]) !== null;
+  });
+}
+
 export function buildMediaLookup(media: Media[]): MediaLookup {
   const byUrl = new Map<string, MediaLookupEntry>();
   for (const m of media) {
@@ -62,16 +84,24 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       animated: 'animated' in m && m.animated === true,
     });
   }
+  const variantOwners = new Map<string, number>();
+  for (const media of byUrl.values()) for (const variant of media.variants ?? []) {
+    if (variant && validVariantLocation(variant.cdn_url)) variantOwners.set(variant.cdn_url, (variantOwners.get(variant.cdn_url) ?? 0) + 1);
+  }
   const byVariantUrl = new Map<string, Array<{ url: string; media: MediaLookupEntry }>>();
   for (const [url, media] of byUrl) {
-    const proofs = Array.isArray(media.generatedVariantSources) ? media.generatedVariantSources.slice(0, 100) : [];
+    // The transform refuses an oversized proof set in full, rather than
+    // adopting its first entries. Its dependency projection must do the same.
+    const proofs = Array.isArray(media.generatedVariantSources) && media.generatedVariantSources.length <= 100 ? media.generatedVariantSources : [];
     const aliases = Array.isArray(media.registeredVariantAliases) ? media.registeredVariantAliases.slice(0, 2000) : [];
     const candidates = new Set([...(media.variants ?? []).map(variant => variant?.cdn_url), ...aliases,
       ...proofs.flatMap(proof => Array.isArray(proof?.variants) ? proof.variants.slice(0, 10).map((variant: { url?: unknown }) => variant?.url) : [])]);
     for (const candidate of candidates) {
       if (typeof candidate !== 'string') continue;
       const { registeredVariantAliases: _aliases, generatedVariantSources: _proofs, ...metadata } = media;
-      const value = { url, media: { ...metadata, generatedVariantSources: proofs.filter(proof => Array.isArray(proof?.variants) && proof.variants.some((variant: { url?: unknown }) => variant?.url === candidate)) } };
+      const value = { url, media: { ...metadata, generatedVariantSources: proofs.filter(proof => Array.isArray(proof?.variants) &&
+        proof.variants.some((variant: { url?: unknown }) => variant?.url === candidate) &&
+        !redundantCurrentVariantProof(proof, url, media, address => variantOwners.get(address) === 1)) } };
       const owners = byVariantUrl.get(candidate) ?? []; owners.push(value); byVariantUrl.set(candidate, owners);
     }
   }
@@ -408,9 +438,12 @@ function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
   // a generated source, even if they look like familiar variant filenames.
   interface GeneratedSource { parent: MediaLookupEntry; format: string; variants: Array<{ url: string; width: number }> }
   const generated = new Map<string, GeneratedSource | null>();
-  for (const parent of lookup.byUrl.values()) {
+  for (const [url, parent] of lookup.byUrl) {
     if (!/^[a-f0-9]{64}$/.test(parent.sourceSha256 ?? '') || !Array.isArray(parent.generatedVariantSources) || parent.generatedVariantSources.length > 100) continue;
     for (const proof of parent.generatedVariantSources) {
+      // Current exact lists use ordinary pruning even after their alias is
+      // recorded. This also preserves authored candidate ordering consistently.
+      if (redundantCurrentVariantProof(proof, url, parent, address => known.get(address)?.parent === parent)) continue;
       if (!proof || proof.source_sha256 !== parent.sourceSha256 || !['v2', 'v3'].includes(proof.recipe) || !['avif', 'webp'].includes(proof.format) ||
           !Number.isSafeInteger(proof.width) || proof.width < 1 || !Array.isArray(proof.variants)) continue;
       const expected = [...[320, 640, 1024, 1920].filter(width => width < proof.width), proof.width];

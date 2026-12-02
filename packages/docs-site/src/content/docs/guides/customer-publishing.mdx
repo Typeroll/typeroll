@@ -979,6 +979,13 @@ removing an image also invalidate its consumers. Within a query, changes to a
 visited record may cause a rebuild even if the changed field is not displayed.
 This is dependency tracking, not a promise of minimum possible work.
 
+From Core 0.3.76, recording an already verified current image variant as a
+published alias does not by itself invalidate unchanged HTML. Actual changes to
+the original, variant bytes, ownership or custom/legacy image sources still
+participate in dependency checks. This avoids an extra render after first-time
+image preparation; it does not skip publication verification or the first build
+needed by a changed renderer or image recipe.
+
 The route inventory, sitemap, robots rules, redirects, search index and shared
 asset processing are regenerated from the complete current site. Removed routes
 are never copied from the cache. Image preparation and verified variant reuse
