@@ -1,13 +1,15 @@
 ---
 title: Images and media for editors
-description: Upload images, write alt text, choose the right size and crop, and replace or remove files safely in Typeroll's media library and editor.
+description: Upload original images, let Typeroll prepare responsive versions automatically, and replace or remove files safely in the media library and editor.
 ---
 
 The media library holds a site's images, videos, PDFs and other files. Pages
 use them through blocks such as Image, Hero, Gallery, Card, Video and the
 background of a section. When a site is published,
-Typeroll creates smaller AVIF and WebP versions of each image, so visitors on
-phones download less. This guide covers the everyday work.
+Typeroll prepares responsive versions automatically, so visitors on phones
+download less. Upload the original image and choose where it belongs. You do
+not need to convert it to WebP or AVIF, export separate screen sizes, write
+image markup or configure loading priority. This guide covers the everyday work.
 
 ## Upload
 
@@ -21,6 +23,27 @@ offers every kind.
   PDF, and MP4 or WebM video. See
   [file names and types](../../tools/media/#file-names-and-types).
 - **Size:** up to 25 MB per file. Compress a long video first.
+
+Choose **Upload** or **Choose image** in an image field. The selected image is
+shown as a preview; using an external address is an optional advanced choice.
+The file is checked before it becomes selectable. During a batch upload, each
+verified image becomes available without waiting for the last file.
+
+Typeroll chooses image formats and responsive sizes and prioritizes the first
+visual content image after the complete page is assembled. Later automatic
+images wait until they are near the viewport. The original remains available;
+preparing smaller versions does not replace it or publish it by itself.
+
+From Core 0.3.75, new image preparations apply the camera's orientation before
+resizing, retain animation by using the animated original, and share verified
+variant metadata with previews. Existing published image addresses remain
+available under their original recipe; adopting the corrected recipe can need
+one initial preparation. Cloud needs the matching platform release.
+
+Upload enough source detail for the intended display: Typeroll does not enlarge
+the source pixels or restore detail missing from a blurred or very small file.
+Alt text and an optional focal point describe the content and intended crop;
+they do not require image-optimization settings.
 
 ## Uploading, preparing and publishing are separate
 

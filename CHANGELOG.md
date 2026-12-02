@@ -3,6 +3,10 @@
 ## 0.3.75
 
 - Publish MCP 0.45.163 with the updated shared package; tool request and response contracts remain compatible.
+- Prepare new image variants with camera orientation applied and preserve animated originals instead of flattening them. Freeze the image recipe explicitly so older publications and immutable image URLs keep their original bytes.
+- Reuse verified private image metadata in previews and smaller editor thumbnails; support authenticated prepared-variant reads through the API and optional MCP diagnostic argument.
+- Make choose/upload/preview the primary media-field flow, keep addresses optional, show each verified upload immediately and cap concurrent uploads at four. Recover transient verification failures on the same upload.
+- Measure automatic image sizes before early loading and when layout changes, avoiding fallback overfetch while preserving authored image rules.
 - Omit a smaller responsive candidate only when a wider variant of the same image and format has a verified equal or lower byte cost; preserve real widths, public files and unknown custom picture sources.
 - Assign automatic image loading after Page template and body composition instead of persisting leading-image defaults on saved HTML fragments. Match signed preview to publication while retaining explicit author choices.
 - Preconnect one proven external HTTPS origin for the composed body's first high-priority image, preserving existing hints and skipping ambiguous or custom-CORS images.

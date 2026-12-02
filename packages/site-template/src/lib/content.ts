@@ -1,5 +1,5 @@
-import { trackedPageSource, trackedBacklinks, trackedMenuPages, trackedSiteFields, trackedSnippets } from './publication-dependencies.mjs';
-import { createPageSource, DEFAULT_CONTENT_TYPE, menuPagesFromSource, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type PageSourceConfig, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
+import { trackedPageSource, trackedBacklinks, trackedMenuPages, trackedSiteFields, trackedSnippets, trackedMediaLookup } from './publication-dependencies.mjs';
+import { buildMediaLookup, createPageSource, DEFAULT_CONTENT_TYPE, menuPagesFromSource, resolveContentPage, publicContentPage, siteFieldValues, liveBaseUrlOf, siteTimeZone, snippetFile, snippetReceipt, snippetSourceFrom, type MenuPage, type Snippet, type SnippetFile, type SnippetSource, type MenuSource, type PageSourceConfig, type SiteFieldGroup, type SiteFields } from '@typeroll/shared';
 // Build-time content fetching. All functions resolve the org+site IDs from
 // env vars so call sites don't need to thread them through.
 
@@ -96,6 +96,8 @@ export function _resetBuildCachesForTests(): void {
   getAppsPublic = buildMemo(loadAppsPublic);
   getDerived = buildMemo(loadDerived);
   getExtensionsPublic = buildMemo(loadExtensionsPublic);
+  getAllMedia = buildMemo(loadAllMedia);
+  getMediaLookup = buildMemo(loadMediaLookup);
   getPartials = buildMemo(loadPartials);
   getMenus = buildMemo(loadMenus);
   buildMenuPages = buildMemo(loadMenuPages);
@@ -189,15 +191,22 @@ export let getExtensionsPublic = buildMemo(loadExtensionsPublic);
  * Load every Media doc on this site. Used at build time by the SEO/CWV
  * post-pass on rendered HTML — the transform looks up each `<img src>`
  * by CDN URL to pull width/height (CLS prevention) and variants
- * (AVIF/WebP srcset). Cheap; media docs are small and there's typically
- * <1000 per site.
+ * (AVIF/WebP srcset). Share the frozen library read across static routes;
+ * development still reloads current media on each request.
  *
  * Media lives per-site (not per-version) so this is version-independent.
  */
-export async function getAllMedia(): Promise<Media[]> {
+async function loadAllMedia(): Promise<Media[]> {
   const { orgId, siteId } = ids();
   return getStore().listDocs<Media>(paths.media(orgId, siteId));
 }
+export let getAllMedia = buildMemo(loadAllMedia);
+
+/** The pure URL/variant index is immutable within this build, not a route receipt. */
+async function loadMediaLookup() {
+  return buildMediaLookup(await getAllMedia());
+}
+export let getMediaLookup = buildMemo(loadMediaLookup);
 
 async function loadPartials(): Promise<{
   header: PartialDoc | null;
@@ -553,8 +562,8 @@ export async function renderPartialHtml(
   // body images, without taking the body's leading image slot.
   const optimise = async (html: string | null) => {
     if (!html) return html;
-    const { buildMediaLookup, transformBodyForSeo } = await import('@typeroll/shared');
-    return transformBodyForSeo(html, buildMediaLookup(await getAllMedia()), { leadingImage: false });
+    const { transformBodyForSeo } = await import('@typeroll/shared');
+    return transformBodyForSeo(html, trackedMediaLookup(await getMediaLookup()), { leadingImage: false });
   };
   const render = async (): Promise<string | null> => optimise(await renderUnoptimised());
   const renderUnoptimised = async (): Promise<string | null> => {

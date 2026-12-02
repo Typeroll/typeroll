@@ -4,13 +4,15 @@ import { mediaReadiness } from '../lib/media/readiness';
 import MediaDetail from './MediaDetail';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
-import { finalizedMediaRecord } from '../lib/media/client-upload';
-import { finalizeUpload } from '../lib/media/client-upload';
+import { finalizedMediaRecord, finalizeUpload, MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
 
 interface UploadState {
   id: string;
   filename: string;
-  progress: number;      // 0-100
+  progress: number;      // 0-100 transferred; verification is a separate phase.
+  phase: 'queued' | 'uploading' | 'verifying' | 'complete' | 'error';
+  finalize?: UploadInfo;
+  retryable?: boolean;
   cdnUrl?: string;
   error?: string;
 }
@@ -23,6 +25,8 @@ interface Props {
   /** Called when an item is selected (used by MediaPicker). */
   onSelect?: (item: Media) => void;
 }
+
+const MAX_CONCURRENT_UPLOADS = 4;
 
 export default function MediaLibrary({ siteId, initialItems, selectable, onSelect }: Props) {
   const [items, setItems] = useState<Media[]>(initialItems);
@@ -37,6 +41,8 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const shown = filterMedia(items, filter, query);
   const demoCount = items.filter((m) => m.demo).length;
   const inputRef = useRef<HTMLInputElement>(null);
+  const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
+  const activeUploads = useRef(0);
 
   const activeItem = activeId ? items.find((m) => m.id === activeId) ?? null : null;
 
@@ -106,40 +112,58 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     };
   }, []);
 
-  async function uploadFiles(files: File[]) {
+  function uploadFiles(files: File[]) {
     const queue = files.map((f) => ({
       id: `up-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       filename: f.name,
       progress: 0,
+      phase: 'queued' as const,
       file: f,
     }));
     setUploads((u) => [...u, ...queue.map(({ file: _, ...rest }) => rest)]);
+    queuedUploads.current.push(...queue.map(({ id, file }) => ({ id, file, siteId })));
+    drainUploads();
+  }
 
-    const newlyUploaded: Media[] = [];
-    await Promise.all(
-      queue.map(async (q) => {
-        try {
-          const uploaded = await uploadOne(siteId, q.file, (pct) => {
-            setUploads((u) => u.map((x) => (x.id === q.id ? { ...x, progress: pct } : x)));
-          });
-          setUploads((u) => u.map((x) => (x.id === q.id ? { ...x, progress: 100, cdnUrl: uploaded.cdn_url } : x)));
-          newlyUploaded.push(uploaded);
-          // Remove from upload list after a beat
-          window.setTimeout(() => {
-            setUploads((u) => u.filter((x) => x.id !== q.id));
-          }, 1200);
-        } catch (e) {
-          setUploads((u) =>
-            u.map((x) =>
-              x.id === q.id ? { ...x, error: e instanceof Error ? e.message : 'Failed' } : x
-            )
-          );
-        }
-      })
-    );
+  function drainUploads() {
+    while (activeUploads.current < MAX_CONCURRENT_UPLOADS && queuedUploads.current.length) {
+      const task = queuedUploads.current.shift()!;
+      activeUploads.current++;
+      void runUpload(task);
+    }
+  }
 
-    if (newlyUploaded.length) {
-      setItems((cur) => [...newlyUploaded, ...cur]);
+  async function runUpload(task: { id: string; file: File; siteId: string }) {
+    setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
+    try {
+      const uploaded = await uploadOne(task.siteId, task.file, (pct) => {
+        setUploads((u) => u.map((x) => (x.id === task.id ? { ...x, progress: pct } : x)));
+      }, info => setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'verifying', progress: 100, finalize: info } : x)));
+      completeUpload(task.id, uploaded);
+    } catch (error) {
+      setUploads((u) => u.map((x) => x.id === task.id
+        ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Failed' }
+        : x));
+    } finally {
+      activeUploads.current--;
+      drainUploads();
+    }
+  }
+
+  function completeUpload(id: string, uploaded: Media) {
+    setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
+    setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100, cdnUrl: uploaded.cdn_url, error: undefined, retryable: false } : x));
+    window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
+  }
+
+  async function retryVerification(upload: UploadState) {
+    if (!upload.finalize || !upload.retryable) return;
+    setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'verifying', error: undefined, retryable: false } : x));
+    try {
+      await finalizeUpload(siteId, upload.finalize);
+      completeUpload(upload.id, await finalizedMediaRecord(siteId, upload.finalize));
+    } catch (error) {
+      setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Verification failed' } : x));
     }
   }
 
@@ -149,6 +173,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
 
   return (
     <div className="media">
+      <p className="text-sm muted">Upload your original images. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>
       {preparation && filter !== 'pdf' && (
         <div className="media__alert" role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
@@ -221,8 +246,9 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 )}
               </div>
               <div className="media__upload-status">
-                {u.error ? '⚠' : u.cdnUrl ? '✓' : u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
+                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
               </div>
+              {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>Retry verification</button>}
               {u.error && (
                 <button
                   type="button"
@@ -313,7 +339,8 @@ ${mediaThumbStyles}`}</style>
 async function uploadOne(
   siteId: string,
   file: File,
-  onProgress: (pct: number) => void
+  onProgress: (pct: number) => void,
+  onVerifying: (upload: UploadInfo) => void
 ): Promise<Media> {
   // 1. Request a signed URL.
   const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
@@ -348,6 +375,7 @@ async function uploadOne(
   //    until then), sanitize SVG, and apply cache headers or queue variants.
   //    A refused file (for example an SVG that cannot be made safe) is
   //    deleted again and its reason shown in the upload list.
+  onVerifying({ finalizeUrl: presignData.finalizeUrl, mediaId: presignData.mediaId });
   await finalizeUpload(siteId, presignData);
 
   // Use the real, finalized record; a synthetic id makes details/save/delete return 404.

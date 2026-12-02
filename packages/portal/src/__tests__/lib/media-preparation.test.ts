@@ -92,8 +92,10 @@ it('captures missing dimensions from the completed preparation without another i
   const { sealCredentials } = await import('../../lib/publishing/connections');
   vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-preparation-encryption-key-32chars');
   const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({ Body: {
-    transformToByteArray: async () => Buffer.from(JSON.stringify({ source_sha256: 'b'.repeat(64), format: 'webp', width: 1536 })),
-  } });
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ format: 1, source_sha256: 'b'.repeat(64), recipe: 'v3', recipe_sha256: 'e'.repeat(64),
+      mime_type: 'image/png', width: 1536, height: 1024, source_width: 1536, source_height: 1024, pages: 1, animated: false, source_format: 'png',
+      variants: [320, 640, 1024, 1536].flatMap(width => ['webp', 'avif'].map(format => ({ width, slot: width === 1536 ? 'original' : `w${width}`, format, sha256: 'c'.repeat(64), size_bytes: width * 10 }))) })); },
+  } } as never);
   try {
     await store.updateDoc(connectionPath('org', 'cloudflare'), { encrypted_credentials: sealCredentials('org', 'cloudflare', {
       access_key_id: 'synthetic-key', secret_access_key: 'synthetic-secret',
@@ -104,7 +106,7 @@ it('captures missing dimensions from the completed preparation without another i
     await requestMediaPreparation('org', 'site', 'new'); await releaseDelay(); await runPendingMediaPreparation('org');
     mocks.completed.mockResolvedValue({ task: {}, files: {} });
     await runPendingMediaPreparation('org');
-    expect(await store.getDoc(`${paths.media('org', 'site')}/new`)).toMatchObject({ prepared_width: 1536, preparation: { state: 'ready' } });
+    expect(await store.getDoc(`${paths.media('org', 'site')}/new`)).toMatchObject({ prepared_width: 1536, prepared_image: { width: 1536, height: 1024, animated: false }, preparation: { state: 'ready' } });
     expect(send).toHaveBeenCalledTimes(1);
     expect(mocks.enqueue).toHaveBeenCalledTimes(1);
   } finally { send.mockRestore(); vi.unstubAllEnvs(); }
@@ -130,7 +132,7 @@ it('an automatic upload selects only requested images, not a legacy library with
 
 it('finalizing an already prepared image or non-image creates no background work', async () => {
   const store = await configureEngine();
-  await store.setDoc(`${paths.media('org', 'site')}/ready`, { ...imageDoc('a'), preparation: { state: 'ready', source_sha256: 'a'.repeat(64), recipe: 'v2' } });
+  await store.setDoc(`${paths.media('org', 'site')}/ready`, { ...imageDoc('a'), preparation: { state: 'ready', source_sha256: 'a'.repeat(64), recipe: 'v3' } });
   await store.setDoc(`${paths.media('org', 'site')}/pdf`, { ...imageDoc('b'), mime_type: 'application/pdf' });
   expect(await requestMediaPreparation('org', 'site', 'ready')).toBe(false);
   expect(await requestMediaPreparation('org', 'site', 'pdf')).toBe(false);
@@ -203,7 +205,7 @@ it('completing a task from before the recipe rollout does not certify the new re
   mocks.completed.mockResolvedValue(null);
   await runPendingMediaPreparation('org');
   expect(mocks.enqueue).toHaveBeenCalledTimes(2);
-  expect((await store.listDocs('media_preparations'))[0]).toMatchObject({recipe:'v2'});
+  expect((await store.listDocs('media_preparations'))[0]).toMatchObject({recipe:'v3'});
 });
 
 const decodeFailure = (media: string, overrides: Record<string, unknown> = {}) => ({

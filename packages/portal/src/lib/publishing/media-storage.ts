@@ -10,6 +10,7 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 import { r2Endpoint } from '../r2-endpoint';
 
 import { requiresSvgSanitization, withMediaExtension } from '../media/file-types';
+import { preparedImageReceiptKey, validPreparedImageReceipt } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 type Location = NonNullable<Media['storage']>;
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -165,12 +166,22 @@ async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: strin
 export const PREPARED_VARIANT_WIDTHS = [320, 640, 1024, 1920];
 const PREPARED_RECIPE = 'v2';
 
+/** Only metadata from the ready source and exact preparation recipe may affect a preview. */
+export function preparedImageMetadata(media: Media): Media['prepared_image'] | null {
+  return media.storage?.provider === 'organization_r2' && media.storage.state === 'ready' && media.preparation?.state === 'ready' && media.preparation.recipe === 'v3' && media.preparation.source_sha256 === media.sha256 &&
+    validPreparedImageReceipt(media.prepared_image, media.sha256, 'v3', media.mime_type) ? media.prepared_image! : null;
+}
+
 /**
  * The prepared variants of a private image, as `slot` (`w640`, `original`) and
  * rendered width, or null when it has none yet. They exist once background
  * preparation has handled the image's current bytes with the current recipe.
  */
 export function preparedVariantSlots(media: Media): Array<{ slot: string; width: number }> | null {
+  if (media.preparation?.recipe === 'v3') {
+    const prepared = preparedImageMetadata(media);
+    return prepared ? [...new Map(prepared.variants.map(variant => [variant.slot, { slot: variant.slot, width: variant.width }])).values()] : null;
+  }
   const width = media.width ?? media.prepared_width;
   if (media.storage?.provider !== 'organization_r2' || media.storage.state !== 'ready' || !media.sha256 || !width || !Number.isSafeInteger(width) || width < 1) return null;
   if (media.preparation?.state !== 'ready' || media.preparation.recipe !== PREPARED_RECIPE || media.preparation.source_sha256 !== media.sha256) return null;
@@ -184,6 +195,7 @@ export function preparedVariantSlots(media: Media): Array<{ slot: string; width:
  * valid receipt for the image's current bytes.
  */
 export async function preparedSourceWidth(orgId: string, siteId: string, media: Media & { id: string }): Promise<number | null> {
+  if (media.preparation?.recipe === 'v3') return hydratePreparedImage(orgId, siteId, media);
   if (media.width || media.prepared_width) return media.width ?? media.prepared_width ?? null;
   if (media.storage?.provider !== 'organization_r2' || media.storage.state !== 'ready' || !media.sha256 ||
     media.preparation?.state !== 'ready' || media.preparation.recipe !== PREPARED_RECIPE || media.preparation.source_sha256 !== media.sha256) return null;
@@ -203,6 +215,40 @@ export async function preparedSourceWidth(orgId: string, siteId: string, media: 
   return width;
 }
 
+async function hydratePreparedImage(orgId: string, siteId: string, media: Media & { id: string }): Promise<number | null> {
+  const ready = preparedImageMetadata(media);
+  if (ready) return ready.width;
+  if (media.storage?.provider !== 'organization_r2' || media.storage.state !== 'ready' || !media.sha256 ||
+      media.preparation?.state !== 'ready' || media.preparation.recipe !== 'v3' || media.preparation.source_sha256 !== media.sha256) return null;
+  const key = preparedImageReceiptKey(await siteMediaPrefix(orgId, siteId), media.sha256, 'v3', media.mime_type);
+  const r2 = await storageClient(orgId, media.storage);
+  try {
+    const object = await r2.send(new GetObjectCommand({ Bucket: media.storage.bucket, Key: key }), { abortSignal: AbortSignal.timeout(10_000) });
+    if (!object.Body) return null;
+    const chunks: Buffer[] = []; let size = 0;
+    if ((object.ContentLength ?? 0) > 16384) { await object.Body.cancel?.().catch(() => {}); return null; }
+    for await (const chunk of object.Body) {
+      size += chunk.length;
+      if (size > 16384) return null;
+      chunks.push(Buffer.from(chunk));
+    }
+    const value = JSON.parse(Buffer.concat(chunks).toString());
+    if (!validPreparedImageReceipt(value, media.sha256, 'v3', media.mime_type)) return null;
+    const prepared: NonNullable<Media['prepared_image']> = {
+      format: 1, recipe: 'v3', source_sha256: value.source_sha256, recipe_sha256: value.recipe_sha256, mime_type: value.mime_type,
+      width: value.width, height: value.height, source_width: value.source_width, source_height: value.source_height, pages: value.pages, animated: value.animated, source_format: value.source_format,
+      variants: value.variants.map((variant: any) => ({ slot: variant.slot, width: variant.width, format: variant.format, sha256: variant.sha256, size_bytes: variant.size_bytes })),
+    };
+    const updated = await getStore().compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`,
+      current => current.sha256 === media.sha256 && current.mime_type === media.mime_type && current.storage?.provider === media.storage?.provider &&
+        current.storage?.state === 'ready' && current.storage?.account_id === media.storage?.account_id && current.storage?.bucket === media.storage?.bucket && current.storage?.key === media.storage?.key &&
+        current.storage?.generation === media.storage?.generation && current.preparation?.state === 'ready' &&
+        current.preparation.recipe === 'v3' && current.preparation.source_sha256 === media.sha256,
+      { prepared_image: prepared, prepared_width: prepared.width });
+    return updated ? prepared.width : null;
+  } catch { return null; } finally { r2.destroy(); }
+}
+
 const widthHydrations = new WeakMap<ReturnType<typeof getStore>, Map<string, Promise<number | null>>>();
 
 /** Optional metadata repair, shared by preparation completion and legacy
@@ -212,9 +258,9 @@ export async function hydratePreparedWidths(orgId: string, siteId: string, media
   const store = getStore();
   let pending = widthHydrations.get(store);
   if (!pending) { pending = new Map(); widthHydrations.set(store, pending); }
-  const missing = media.filter(item => !item.width && !item.prepared_width && item.storage?.provider === 'organization_r2' &&
+  const missing = media.filter(item => (item.preparation?.recipe === 'v3' ? !preparedImageMetadata(item) : !item.width && !item.prepared_width) && item.storage?.provider === 'organization_r2' &&
     item.storage.state === 'ready' && item.sha256 && item.preparation?.state === 'ready' &&
-    item.preparation.recipe === PREPARED_RECIPE && item.preparation.source_sha256 === item.sha256);
+    [PREPARED_RECIPE, 'v3'].includes(item.preparation.recipe) && item.preparation.source_sha256 === item.sha256);
   // A large legacy library or unavailable receipt store cannot hold a
   // preparation poll/maintenance task indefinitely. Later views retry gaps.
   const deadline = Date.now() + 20_000;
@@ -248,8 +294,9 @@ async function privateMediaReadUrlForRecord(orgId: string, siteId: string, media
   let key = media.storage.key, contentType = media.mime_type;
   if (options.variant !== undefined) {
     const match = /^(w\d{3,4}|original)\.(avif|webp)$/.exec(options.variant);
-    if (!match || !preparedVariantSlots(media)?.some(entry => entry.slot === match[1])) throw new ConnectionError('This media variant is not prepared.', 404, 'media_variant_unavailable');
-    key = `private/${await siteMediaPrefix(orgId, siteId)}/prepared/${PREPARED_RECIPE}/${media.sha256}/${match[1]}.${match[2]}`;
+    if (!match || !preparedVariantSlots(media)?.some(entry => entry.slot === match[1]) || media.preparation?.recipe === 'v3' &&
+        !preparedImageMetadata(media)?.variants.some(variant => variant.slot === match[1] && variant.format === match[2])) throw new ConnectionError('This media variant is not prepared.', 404, 'media_variant_unavailable');
+    key = `private/${await siteMediaPrefix(orgId, siteId)}/prepared/${media.preparation?.recipe ?? PREPARED_RECIPE}/${media.sha256}/${match[1]}.${match[2]}`;
     contentType = `image/${match[2]}`;
   }
   const cache = Math.max(0, Math.min(3600, Math.floor(options.cacheSeconds ?? 0), ttlSeconds - 60));

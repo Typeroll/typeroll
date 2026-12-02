@@ -648,6 +648,14 @@ To read a private original from a script, call
 answers `{ "read_url": "…", "expires_in": 60 }`; fetch `read_url` within a
 minute. The MCP tool `read_private_media_url` returns the same address.
 
+From Core 0.3.75 / MCP 0.45.163, a technical client may add
+`?variant=w320.webp` (or the MCP `variant` argument) for a prepared variant
+reported in the `media.prepared_image` field of `read_media`. The same Site authorization is
+required. Only existing, verified slots and formats can be read; an unavailable
+variant returns 404. This is optional diagnostic access, not an ordinary
+upload step. The editor uses verified smaller images automatically and keeps
+animated originals animated. Never save a temporary signed read URL in content.
+
 - `<img src>` attributes in page HTML
 - `og_image` and `logo` settings fields
 - Page custom fields of type `image`
@@ -714,7 +722,18 @@ CDN response; use the deletion/cleanup endpoints and inspect their result.
 | Logo                | SVG preferred; PNG at 2× if SVG not available |
 | Favicon             | 32×32px PNG or ICO                            |
 
-Typeroll doesn't resize images at serve time. Use appropriately-sized source images.
+These are source-resolution suggestions, not instructions to export separate
+files for each screen. Upload a sufficiently detailed original; Typeroll
+prepares responsive images automatically before publication, without resizing
+at request time. Manual conversion, compression settings and HTML image
+attributes are not required for ordinary image fields. It never enlarges
+missing source pixels.
+
+Automatic raster preparation in Core 0.3.75 covers JPEG, PNG/APNG, WebP,
+AVIF, GIF and TIFF, including their supported MIME aliases. SVG stays vector.
+Other accepted storage types, such as HEIC, BMP and JPEG XL, do not gain
+automatic website-image conversion from the bundled build engine. Storage
+acceptance alone is not a guarantee of browser display or an installed decoder.
 
 ## Background preparation
 

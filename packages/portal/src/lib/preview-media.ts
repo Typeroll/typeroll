@@ -83,7 +83,8 @@ export async function withPreviewResponsiveImages(html: string, orgId: string, s
 async function responsiveImages(html: string, orgId: string, siteId: string, token: string): Promise<string> {
   const { getDocuments } = await import('./datastore');
   const { buildMediaLookup, paths, transformBodyForSeo, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
-  const { preparedVariantSlots, hydratePreparedWidths } = await import('./publishing/media-storage');
+  const { preparedVariantSlots, preparedImageMetadata, hydratePreparedWidths } = await import('./publishing/media-storage');
+  const { registeredVariantAliases, generatedVariantSourcesFor } = await import('../../../../scripts/fixtures/static-publication/media-recipe.mjs');
   const { runMaintenance } = await import('./runtime/background-tasks');
   const base = `/preview/${encodeURIComponent(siteId)}/media/`;
   const suffix = `?token=${encodeURIComponent(token)}`;
@@ -115,9 +116,15 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
   for (const item of items) {
     if (!item) continue;
     const url = `${base}${encodeURIComponent(item.id)}${suffix}`;
+    const prepared = preparedImageMetadata(item);
+    const registered = prepared ? registeredVariantAliases(item) : [];
     const slots = preparedVariantSlots(item) ?? [];
-    media.push({ ...item, cdn_url: url, variants: slots.flatMap(({ slot, width }) => (['avif', 'webp'] as const)
-      .map(format => ({ width, format, cdn_url: `${url}&variant=${slot}.${format}`, size_bytes: 0 }))) });
+    media.push({ ...item, cdn_url: url, ...(prepared ? { width: prepared.width, height: prepared.height, source_width: prepared.source_width, source_height: prepared.source_height,
+      animated: prepared.animated, registered_variant_aliases: registered,
+      generated_variant_sources: generatedVariantSourcesFor(registered, item.sha256, prepared.source_width, prepared.width) } : {}),
+      variants: prepared ? prepared.variants.map(variant => ({ ...variant, cdn_url: `${url}&variant=${variant.slot}.${variant.format}` }))
+        : slots.flatMap(({ slot, width }) => (['avif', 'webp'] as const)
+          .map(format => ({ width, format, cdn_url: `${url}&variant=${slot}.${format}`, size_bytes: 0 }))) });
   }
   // Legacy records may predate dimension capture. Render their originals now;
   // Workers keep bounded receipt hydration alive after sending the response.

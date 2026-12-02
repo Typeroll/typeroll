@@ -18,7 +18,10 @@ export const GET: APIRoute = async context => {
     owner = { orgId: guard.value.owner_org_id, siteId: guard.value.site.id };
   }
   try {
-    const url = await privateMediaReadUrl(owner.orgId, owner.siteId, context.params.mediaId!);
+    const variant = new URL(context.request.url).searchParams.get('variant');
+    const url = variant === null
+      ? await privateMediaReadUrl(owner.orgId, owner.siteId, context.params.mediaId!)
+      : await privateMediaReadUrl(owner.orgId, owner.siteId, context.params.mediaId!, 60, { variant });
     return new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' } });
   } catch (error) { return connectionFailure(error); }
 };

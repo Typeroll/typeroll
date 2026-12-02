@@ -1,6 +1,6 @@
 import { selectChangedRoutes } from './publication-route-cache.mjs';
-import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getAllMedia, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, pageForFacet, isHomePage, urlFor } from './content';
-import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, buildMediaLookup, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
+import { getDerivedDataUrl, getDerived, buildBacklinks, buildMenuPages, buildPageSource, getBuildNow, getSiteFields, getSnippetFiles, getAllPages, getMediaLookup, getSiteSettings, getContentTypes, getBlockTypes, getPageTemplate, getPages, pageForFacet, isHomePage, urlFor } from './content';
+import { queryDerivedSource, siteFieldClockHtml, snippetReceipt, snippetSourceFrom, pageNavigation, buildCoreBlockRegistry, composePageWithTemplate, findPaginatedListing, facetRoutes, pageBreadcrumbs, pageContentValues } from '@typeroll/shared';
 import type { Block, FacetRoute, Page } from '@typeroll/shared';
 
 // A taxonomy page IS a page — synthetic Page doc, optional PageTemplate,
@@ -101,7 +101,7 @@ export async function getChangedSiteRoutes() {
   const snippets = snippetSourceFrom(await getSnippetFiles());
   return selectChangedRoutes(routes, {
     derived: (config: Parameters<typeof queryDerivedSource>[1]) => config.source === '$data_url' ? [{ url: dataUrl }] : queryDerivedSource(derived, config),
-    media: buildMediaLookup(await getAllMedia()),
+    media: await getMediaLookup(),
     query: await buildPageSource(), backlinks: await buildBacklinks(), menuPages: await buildMenuPages(),
     // The receipts of site fields (content.ts buildSiteFields) and of date-dependent output.
     siteFields: () => siteFieldsDoc, clock: (input: Parameters<typeof siteFieldClockHtml>[0]) => siteFieldClockHtml(input, getBuildNow()),

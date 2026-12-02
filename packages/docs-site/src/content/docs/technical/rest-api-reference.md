@@ -2040,11 +2040,12 @@ Pre-flight for uploads: whether media uploads can go through for this site right
 
 Permission: `read`
 
-Get a 60-second read URL for a private media original. Use it for authorized image inspection; never store it in page content or generated source. Use the stable media URL or ID in content.
+Get a 60-second read URL for a private media original or a verified prepared image variant. Optional variant uses a slot and format reported in media.prepared_image by read_media (for example w320.webp); unavailable variants return 404. Use this for authorized inspection, never in saved page content. Ordinary uploads and image fields choose optimized images automatically; use the stable media URL or ID in content.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `media_id` | path | string | yes |  |
+| `variant` | query | string | no | Optional verified slot and format from media.prepared_image, such as w320.webp; omit for the original. |
 
 ### `list_media`
 

@@ -290,6 +290,11 @@ The renderer prepares the page body for a fast largest paint:
   Explicit eager choices on later images are preserved; review these when an
   offscreen image competes with the hero. An existing saved eager choice is
   not automatically reclassified as a renderer default.
+  Native layouts supply responsive sizes automatically. From Core 0.3.75,
+  early loading also measures automatic images before promoting them and
+  updates their sizes when the layout changes. Editors do not need to configure
+  `sizes` or loading attributes for ordinary image fields; manual overrides
+  remain available for specialized markup.
 - **Responsive variants.** From Core 0.3.75, a smaller-width candidate is omitted
   when a strictly wider variant of the same image and format has a verified
   equal or lower byte count. Real widths and URLs are preserved. Missing or

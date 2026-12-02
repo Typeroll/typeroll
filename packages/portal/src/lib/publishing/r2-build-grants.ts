@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
 import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publication/media-receipt.mjs';
 
-import { MEDIA_RECIPE_VERSION, MEDIA_VARIANT_SLOTS, mediaVariantSuffix, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /**
  * Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key.
@@ -17,23 +17,40 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
   const read = (bucket: string, key: string) => getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: ttlSeconds });
   const objects: Record<string, { get: string; put?: string; headers?: Record<string, string> }> = {};
   const prepared: Record<string, { get: string; put: string; headers: Record<string, string> }> = {};
+  const legacyPrepared: Record<string, { get: string }> = {};
   const originals: Record<string, string> = {};
   for (const manifest of manifests) for (const entry of manifest.entries) {
+    const version = mediaRecipe(manifest);
     if (!entry.source_key.startsWith(`private/${manifest.site_prefix}/originals/`)) throw new Error('Original escaped publication scope');
     originals[entry.source_key] = await read(manifest.original_bucket, entry.source_key);
     const suffixes = [{ suffix: '', mime: entry.mime_type }];
-    if (['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'].includes(entry.mime_type)) {
+    if ((version === 'v3' ? CURRENT_RASTER_TYPES : MEDIA_RASTER_TYPES).includes(entry.mime_type)) {
       for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
         for (const tail of ['', '.receipt.json']) {
-          const key = `private/${manifest.site_prefix}/prepared/${MEDIA_RECIPE_VERSION}/${entry.sha256}/${slot}.${format}${tail}`;
+          const key = `private/${manifest.site_prefix}/prepared/${version}/${entry.sha256}/${slot}.${format}${tail}`;
           if (prepared[key] || materializeOnly) continue;
           const headers = { 'content-type': tail ? 'application/json' : `image/${format}`, 'cache-control': 'private, no-store', 'if-none-match': '*' };
           prepared[key] = { get: await read(manifest.original_bucket, key), headers,
             put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.original_bucket, Key: key, ContentType: headers['content-type'], CacheControl: headers['cache-control'], IfNoneMatch: '*' }),
               { expiresIn: ttlSeconds, signableHeaders: new Set(Object.keys(headers)) }) };
         }
-        const suffix = mediaVariantSuffix(slot, entry.sha256, format);
+        const suffix = mediaVariantSuffix(slot, entry.sha256, format, version);
         suffixes.push({ suffix, mime: `image/${format}` }, { suffix: suffix + '.receipt.json', mime: 'application/json' });
+        if (version === 'v3' && !materializeOnly && entry.legacy_prepared_source?.source_sha256 === entry.sha256) {
+          for (const tail of ['', '.receipt.json']) {
+            const key = `private/${manifest.site_prefix}/prepared/v2/${entry.sha256}/${slot}.${format}${tail}`;
+            if (!legacyPrepared[key]) legacyPrepared[key] = { get: await read(manifest.original_bucket, key) };
+          }
+        }
+      }
+      if (version === 'v3' && !materializeOnly) {
+        const key = preparedImageReceiptKey(manifest.site_prefix, entry.sha256, version, entry.mime_type);
+        if (!prepared[key]) {
+          const headers = { 'content-type': 'application/json', 'cache-control': 'private, no-store', 'if-none-match': '*' };
+          prepared[key] = { get: await read(manifest.original_bucket, key), headers,
+            put: await getSignedUrl(client, new PutObjectCommand({ Bucket: manifest.original_bucket, Key: key, ContentType: headers['content-type'], CacheControl: headers['cache-control'], IfNoneMatch: '*' }),
+              { expiresIn: ttlSeconds, signableHeaders: new Set(Object.keys(headers)) }) };
+        }
       }
     }
     if (manifest.cache_only) continue;
@@ -45,9 +62,9 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
       if (!base.startsWith(`${manifest.site_prefix}/`) || base.split('/').some((part: string) => part === '..' || part === '.')) throw new Error('Public object escaped publication scope');
       for (const { suffix, mime } of suffixes) {
         if (suffix.endsWith('.receipt.json') && base !== entry.public_key) continue;
-        if (suffix.startsWith(`.prepared-${MEDIA_RECIPE_VERSION}.`) && base !== entry.public_key) continue;
+        if (suffix.startsWith(`.prepared-${version}.`) && base !== entry.public_key) continue;
         const key = base + suffix;
-        if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${MEDIA_RECIPE_VERSION}.`) && !suffix.includes('.share-')) continue;
+        if (objects[key] || materializeOnly && suffix.endsWith('.receipt.json') && !suffix.startsWith(`.prepared-${version}.`) && !suffix.includes('.share-')) continue;
         if (materializeOnly) { objects[key] = { get: await read(manifest.public_bucket, key) }; continue; }
         const headers = { 'content-type': mime, 'cache-control': 'public, max-age=31536000, immutable', 'if-none-match': '*' };
         objects[key] = { get: await read(manifest.public_bucket, key), headers,
@@ -58,7 +75,7 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
   }
   // A cache-only manifest adds no public objects (see above).
   const grants = { format: 1, publication_id: publicationId, account_id: base.account_id, original_bucket: base.original_bucket,
-    public_bucket: base.public_bucket, expires_at: Date.now() + ttlSeconds * 1000, originals, objects, prepared };
+    public_bucket: base.public_bucket, expires_at: Date.now() + ttlSeconds * 1000, originals, objects, prepared: { ...legacyPrepared, ...prepared } };
   const bytes = Buffer.from(JSON.stringify(grants));
   const key = `build-grants/${base.site_prefix}/${randomUUID()}.json`;
   await client.send(new PutObjectCommand({ Bucket: base.original_bucket, Key: key, Body: bytes, ContentType: 'application/json', CacheControl: 'private, no-store' }));

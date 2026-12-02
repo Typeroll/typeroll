@@ -51,17 +51,17 @@ from those internal keys.
 Options, in order of preference:
 
 a. **Reuse an existing one.** Search `list_media` before generating anything.
-   From Core 0.3.48 it also lists pending or failed imports for repair: select
-   only records whose `readiness.selectable` is true. A reserved CDN address
-   alone does not establish that a usable file exists.
+From Core 0.3.48 it also lists pending or failed imports for repair: select
+only records whose `readiness.selectable` is true. A reserved CDN address
+alone does not establish that a usable file exists.
 
 b. **Generate locally.** The user's Claude Code installation has
-   access to whatever image-gen tools they've configured (DALL-E,
-   Midjourney, Stable Diffusion, Replicate, etc.). Generate and save
-   to a tempfile.
+access to whatever image-gen tools they've configured (DALL-E,
+Midjourney, Stable Diffusion, Replicate, etc.). Generate and save
+to a tempfile.
 
 c. **Source from the web** with appropriate licensing (the user is
-   responsible for clearing rights). Save locally before upload.
+responsible for clearing rights). Save locally before upload.
 
 ### 2. Mint a signed upload URL
 
@@ -118,8 +118,8 @@ Or from JS (Claude Code can run a one-line script):
 
 ```js
 await fetch(uploadUrl, {
-  method: 'PUT',
-  headers: { 'Content-Type': contentType },
+  method: "PUT",
+  headers: { "Content-Type": contentType },
   body: await fs.readFile(path),
 });
 ```
@@ -171,12 +171,20 @@ run vision on your behalf — your model does, your usage.
 
 ### 5. Embed in a page
 
-`read_page` the target, insert `<img>` in the right spot:
+Read the target Page. In block mode, prefer a native Image, Hero or Gallery
+block and set its image field to the verified `cdn_url`. Do not switch a block
+Page to HTML mode to add an image. Typeroll chooses responsive formats, widths
+and loading priority after the whole Page is composed; ordinary images need
+no hand-authored `srcset`, `sizes` or `fetchpriority`.
+
+For a Page already in HTML mode, insert the image in its body:
 
 ```html
-<img src="<cdn_url>"
-     alt="<alt_text>"
-     style="width: 100%; height: auto; display: block; margin: 2rem 0;" />
+<img
+  src="<cdn_url>"
+  alt="<alt_text>"
+  style="width: 100%; height: auto; display: block; margin: 2rem 0;"
+/>
 ```
 
 Then `update_page` with the new HTML. Or, if you're generating a hero
@@ -185,8 +193,8 @@ for a brand-new page, include the `<img>` directly in `create_page`'s
 
 ## Pitfalls
 
-- **Always set `alt_text`.** Empty alt is bad for SEO + accessibility.
-  Default to a one-sentence description of what's in the image.
+- **Describe meaningful images.** Use context-appropriate alt text. Leave
+  purely decorative images empty so screen readers skip them.
 - **`<script>` etc. in SVGs.** The page sanitizer drops `<script>`
   inside SVG, so an icon set that includes script-based animations
   won't render correctly. Use static SVG or a JPG/PNG export.
@@ -199,23 +207,34 @@ for a brand-new page, include the `<img>` directly in `create_page`'s
   that contains internal info, don't bake that prompt into the
   filename. Use a descriptive but generic filename.
 
-## Format choice
+## Source images and automatic optimization
 
-- **PNG** for logos, icons with hard edges, anything with text.
-- **JPG** for photos. Smaller file, better for big hero images.
-- **WebP** if the target audience runs modern browsers (95%+ in 2026).
-- **SVG** for icons + simple illustrations. Vector scales perfectly.
+Upload the original in a supported format. Do not require the user to resize,
+compress or convert it first: Typeroll prepares its responsive WebP/AVIF
+versions automatically and never enlarges missing source detail. Preserve a
+vector original when a logo or illustration is already SVG. Source files
+remain available; optimization does not publish an upload by itself.
+
+- **SVG** works for icons and simple vector illustrations.
 - **PDF** is supported by `create_upload_url` for document downloads;
   link with `<a href>`, not `<img>`.
 
-## Check publication resolution (Core 0.2.37+)
+## Preparation and publication
 
 Native AVIF/WebP generation includes each smaller preset and the full original
-width, without upscaling or duplicate width descriptors. Check `currentSrc` and
-the actual encoded dimensions on the published site; the CMS preview can use the
-original and hide an undersized derivative. Do not compensate with custom CSS
-or `sizes` alone. Existing static sites need republication for the versioned v2
-recipe; unchanged subsequent builds reuse verified media.
+width, without upscaling or duplicate width descriptors. From Core 0.3.75,
+new preparations apply camera orientation before resizing and keep animated
+sources animated instead of replacing them with still-image variants. Verified
+prepared metadata is reused in previews. A preview uses the original safely
+while preparation is queued. Existing static sites need a normal publication
+to adopt corrected variants; unchanged later builds reuse verified media.
+The first adoption can need one preparation pass. Cloud needs the matching
+platform release. Users do not need to inspect encoded derivatives or edit
+HTML to complete an ordinary upload.
+
+When investigating a reported rendering defect, an agent can inspect the
+actual published `currentSrc` and encoded dimensions. Treat that as diagnostics,
+not a per-upload requirement or a reason to add compensating CSS.
 `generate_image_variants` reports pending build-time work; it does not encode
 variants synchronously or repair a broken upload. Inspect `get_media_preparation`
 and the actual published output instead of looping that endpoint.

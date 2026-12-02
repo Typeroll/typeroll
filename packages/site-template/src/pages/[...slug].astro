@@ -13,7 +13,7 @@ import { buildFormSource,
   buildSnippetSource,
   getLiveBaseUrl,
   getBuildNow,
-  getAllMedia,
+  getMediaLookup,
   getAllPages,
   getAppsPublic,
   getDerived,
@@ -30,7 +30,6 @@ import { FORMS_RUNTIME_JS, formShellCss,
   queryDerivedSource,
   buildContentPageSchema,
   buildCoreBlockRegistry,
-  buildMediaLookup,
   buildPageSchema,
   collectBlockAssets, platformLayer,
   collectClientCapabilities,
@@ -273,7 +272,7 @@ if (bodyHtml && bodyHtml.includes('data-tr-form')) {
 // already did most of this — running again is idempotent. Block-mode
 // pages get optimised here for the first time.
 // The same tracked lookup also gives SEOHead the share image's size and type.
-const mediaLookup = trackedMediaLookup(buildMediaLookup(await getAllMedia()));
+const mediaLookup = trackedMediaLookup(await getMediaLookup());
 if (bodyHtml) {
   // Resolve the responsive-image `sizes` default: page-level overrides the
   // site-wide setting; a per-<img> `sizes` attr still wins over both inside

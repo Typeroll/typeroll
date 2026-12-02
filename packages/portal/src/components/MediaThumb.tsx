@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
+import { preparedImageSource } from '../lib/media/prepared-image-source';
 
 /** What a media item is, for its thumbnail, the type filter and which fields may use it. */
 export type MediaKind = 'image' | 'video' | 'pdf' | 'audio' | 'other';
@@ -19,7 +20,10 @@ export function mediaKind(item: Pick<Media, 'mime_type' | 'filename'>): MediaKin
 const LABELS: Record<MediaFilter, string> = { all: 'All', image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
 
 /** The smallest prepared image variant that still fills a thumbnail, else the original. */
-function thumbnailSource(item: Media, width: number): string {
+export function thumbnailSource(item: Media, width: number): string {
+  const prepared = preparedImageSource(item, width);
+  if (prepared) return prepared;
+  if (item.preparation?.recipe === 'v3') return item.cdn_url;
   const variants = (item.variants ?? []).filter((variant) => variant.cdn_url && variant.width && variant.width >= width);
   variants.sort((a, b) => (a.width ?? 0) - (b.width ?? 0) || (a.format === 'webp' ? -1 : 1));
   return variants[0]?.cdn_url ?? item.cdn_url;

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./blocks": "./src/blocks.ts",
+    "./image-variants": "./src/image-variant-selection.ts",
     "./iframe-policy": "./src/iframe-policy.ts"
   },
   "scripts": {

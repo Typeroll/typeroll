@@ -45,8 +45,8 @@ for (const entry of fixture.entries) {
   originals[entry.source_key] = `${origin}/${entry.source_key}`;
   const suffixes = [''];
   if (entry.mime_type.startsWith('image/')) for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
-    for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/${MEDIA_RECIPE_VERSION}/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
-    const suffix = mediaVariantSuffix(slot, entry.sha256, format); suffixes.push(suffix, suffix + '.receipt.json');
+    for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/v2/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
+    const suffix = mediaVariantSuffix(slot, entry.sha256, format, 'v2'); suffixes.push(suffix, suffix + '.receipt.json');
   }
   for (const base of [entry.public_key, ...entry.aliases.map(alias => alias.key)]) for (const suffix of suffixes) objects[base + suffix] = grant(base + suffix);
   const completion = mediaReceiptKey(manifest, entry); objects[completion] = grant(completion);

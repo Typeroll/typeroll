@@ -1,6 +1,6 @@
 import { applyMediaReplacements } from '../media/replacement';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
-import { shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { paths, type Media, type Redirect } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
@@ -87,6 +87,14 @@ function assertPublicMediaReferences(content: unknown) {
 
 export function replacePublicationReferences<T>(value: T, replacements: Map<string, string>): T {
   return replaceReferences(value, replacements);
+}
+
+/** Complete registered variant matrices, bound to verified dimensions of these exact source bytes. */
+export function generatedVariantSources(item: Media) {
+  if (!item.sha256 || item.preparation?.state !== 'ready' || item.preparation.source_sha256 !== item.sha256) return [];
+  const prepared = validPreparedImageReceipt(item.prepared_image, item.sha256, 'v3', item.mime_type) ? item.prepared_image! : null;
+  return generatedVariantSourcesFor(registeredVariantAliases(item), item.sha256,
+    prepared?.source_width ?? (item.preparation.recipe === 'v2' ? item.prepared_width : undefined), prepared?.width);
 }
 
 /** Image bytes and temporary credentials are excluded; Git contains identity, hashes and public routing only. */
@@ -274,11 +282,17 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
       if (!aliases.some(alias => alias.url === url)) aliases.push({ url, key });
     }
     replacements.set(item.cdn_url, url);
-    for (const alias of item.source_aliases ?? []) replacements.set(alias, url);
+    // A recorded generated srcset must keep its role until verified prepared
+    // dimensions exist. Collapsing every width into the original corrupts its
+    // descriptors and makes a later token-aware reconciliation impossible.
+    const generated = /\.(?:v2|v3)\.(?:w320|w640|w1024|w1920|original)\.([a-f0-9]{16})\.(?:webp|avif)$/;
+    for (const alias of item.source_aliases ?? []) if (generated.exec(alias)?.[1] !== item.sha256?.slice(0, 16)) replacements.set(alias, url);
     // Existing responsive URLs remain valid aliases; the current build regenerates its own variant list.
-    for (const variant of item.variants ?? []) replacements.set(variant.cdn_url, url);
+    for (const variant of item.variants ?? []) if (generated.exec(variant.cdn_url)?.[1] !== item.sha256?.slice(0, 16)) replacements.set(variant.cdn_url, url);
     const entry: Record<string, any> = { id: item.id, filename: item.filename, mime_type: safe.mime_type, alt_text: item.alt_text, title: item.title, caption: item.caption,
-      cdn_url: url, variants: [], source_key: item.storage.key, sha256: item.sha256, size_bytes: item.size_bytes,
+      cdn_url: url, variants: [], media_recipe: MEDIA_RECIPE_VERSION, generated_variant_sources: generatedVariantSources(item), registered_variant_aliases: registeredVariantAliases(item),
+      ...(legacyPreparedSource(item) ? { legacy_prepared_source: legacyPreparedSource(item) } : {}), source_key: item.storage.key, source_generation: item.storage.generation,
+      source_account_id: item.storage.account_id, source_bucket: item.storage.bucket, sha256: item.sha256, size_bytes: item.size_bytes,
       public_key: publicKey, public_path: publicPath, aliases, ...(svg ? { svg_sanitized: true } : {}),
       ...(legacyUrls.length ? { legacy_urls: legacyUrls } : {}),
       ...((wordpressMediaPath((item as ImportingMedia).source_url) ?? (item as any).wordpress_upload)
@@ -305,7 +319,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   } else assertPublicMediaReferences(authoredMediaContent(publicContent));
   await markOrganizationMediaHostUsed(orgId, organization);
   return { content: publicContent, media: entries, sourceMedia: media, libraryIds, warnings,
-    manifest: { delivery, account_id: connection.cloudflare.account_id, original_bucket: connection.cloudflare.bucket, public_bucket: connection.cloudflare.public_bucket,
+    manifest: { delivery, media_recipe: MEDIA_RECIPE_VERSION, account_id: connection.cloudflare.account_id, original_bucket: connection.cloudflare.bucket, public_bucket: connection.cloudflare.public_bucket,
       media_host: host, website_host: websiteHost, dns_mode: domains.dns_mode, media_path_prefix: publicPrefix, site_prefix: prefix,
       // Share copies on a media host are keyed by their card background, so their exact objects can be granted before the build.
       ...(entries.some(entry => entry.share_source) ? { share_background: shareBackground(content.settings?.colors?.background) } : {}), entries } };
@@ -354,7 +368,7 @@ export function selectRetainedMedia(previous: any[], current: any, content: Reco
 
 /** Keep old public routes without preparing identical current files a second time. */
 export function retainDistinctMediaManifests(previous: any[], current: any): any[] {
-  const namespace = (manifest: any) => JSON.stringify(['account_id', 'original_bucket', 'public_bucket', 'site_prefix', 'delivery', 'media_host', 'website_host', 'media_path_prefix'].map(field => manifest[field] ?? null));
+  const namespace = (manifest: any) => JSON.stringify([mediaRecipe(manifest), ...['account_id', 'original_bucket', 'public_bucket', 'site_prefix', 'delivery', 'media_host', 'website_host', 'media_path_prefix'].map(field => manifest[field] ?? null)]);
   const identity = (entry: any) => JSON.stringify([entry.id, entry.source_key, entry.sha256, entry.public_key, entry.public_path]);
   const known = new Map<string, Map<string, Set<string>>>();
   const add = (manifest: any, entry: any) => {

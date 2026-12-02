@@ -17,6 +17,7 @@
 
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
+import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -29,11 +30,18 @@ interface MediaLookupEntry {
    *  the transform emits a `<picture>` block with `<source>` for each
    *  format so browsers pick the smallest supported variant. */
   variants?: MediaVariant[];
+  sourceSha256?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  generatedVariantSources?: unknown;
+  registeredVariantAliases?: unknown;
+  animated?: boolean;
 }
 
 interface MediaLookup {
   /** cdn_url → media metadata for known media docs on this site. */
   byUrl: Map<string, MediaLookupEntry>;
+  byVariantUrl?: Map<string, Array<{ url: string; media: MediaLookupEntry }>>;
 }
 
 export function buildMediaLookup(media: Media[]): MediaLookup {
@@ -46,9 +54,29 @@ export function buildMediaLookup(media: Media[]): MediaLookup {
       alt: m.alt_text,
       mime_type: m.mime_type,
       variants: m.variants,
+      sourceSha256: m.sha256,
+      sourceWidth: 'source_width' in m && typeof m.source_width === 'number' ? m.source_width : undefined,
+      sourceHeight: 'source_height' in m && typeof m.source_height === 'number' ? m.source_height : undefined,
+      generatedVariantSources: 'generated_variant_sources' in m ? m.generated_variant_sources : undefined,
+      registeredVariantAliases: 'registered_variant_aliases' in m ? m.registered_variant_aliases : undefined,
+      animated: 'animated' in m && m.animated === true,
     });
   }
-  return { byUrl };
+  const byVariantUrl = new Map<string, Array<{ url: string; media: MediaLookupEntry }>>();
+  for (const [url, media] of byUrl) {
+    const proofs = Array.isArray(media.generatedVariantSources) ? media.generatedVariantSources.slice(0, 100) : [];
+    const aliases = Array.isArray(media.registeredVariantAliases) ? media.registeredVariantAliases.slice(0, 2000) : [];
+    const candidates = new Set([...(media.variants ?? []).map(variant => variant?.cdn_url), ...aliases,
+      ...proofs.flatMap(proof => Array.isArray(proof?.variants) ? proof.variants.slice(0, 10).map((variant: { url?: unknown }) => variant?.url) : [])]);
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') continue;
+      const { registeredVariantAliases: _aliases, generatedVariantSources: _proofs, ...metadata } = media;
+      const value = { url, media: { ...metadata, generatedVariantSources: proofs.filter(proof => Array.isArray(proof?.variants) && proof.variants.some((variant: { url?: unknown }) => variant?.url === candidate)) } };
+      const owners = byVariantUrl.get(candidate) ?? []; owners.push(value); byVariantUrl.set(candidate, owners);
+    }
+  }
+  for (const owners of byVariantUrl.values()) owners.sort((a, b) => a.url.localeCompare(b.url));
+  return { byUrl, byVariantUrl };
 }
 
 const CF_RESIZE_WIDTHS = [400, 800, 1200, 1600];
@@ -253,6 +281,11 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
     if (src) {
       const meta = lookup.byUrl.get(src);
       if (meta) {
+        if (meta.width && meta.height && meta.sourceWidth && meta.sourceHeight &&
+            (meta.width !== meta.sourceWidth || meta.height !== meta.sourceHeight) &&
+            attrs.width === String(meta.sourceWidth) && attrs.height === String(meta.sourceHeight)) {
+          attrs.width = String(meta.width); attrs.height = String(meta.height);
+        }
         if (!('width' in attrs) && meta.width) attrs.width = String(meta.width);
         if (!('height' in attrs) && meta.height) attrs.height = String(meta.height);
         // Don't overwrite an existing alt (even empty — author may have meant it).
@@ -348,39 +381,6 @@ function validVariantLocation(value: unknown): value is string {
   } catch { return false; }
 }
 
-/** Frozen materialization supplies byte counts with the verified file digest; previews and older metadata may not. */
-function variantByteCost(variant: MediaVariant): number | null {
-  return Number.isSafeInteger(variant.size_bytes) && variant.size_bytes > 0 &&
-    'sha256' in variant && typeof variant.sha256 === 'string' && /^[a-f0-9]{64}$/.test(variant.sha256)
-    ? variant.size_bytes : null;
-}
-
-/**
- * Keep the same-format width/verified-byte frontier. A larger file's descriptor
- * is never relabeled: omit only a smaller candidate that costs at least as
- * many bytes as a strictly wider one. Unknown byte costs remain available.
- */
-function variantFrontier(variants: MediaVariant[]): MediaVariant[] {
-  const matching = variants.map((variant, index) => ({ variant, index })).sort((a, b) => a.variant.width - b.variant.width);
-  const retained = new Set<number>();
-  let cheapestWider = Infinity;
-  for (let index = matching.length - 1; index >= 0;) {
-    const end = index, width = matching[index].variant.width;
-    while (index >= 0 && matching[index].variant.width === width) index--;
-    // Equal-width entries never dominate one another. Only earlier groups
-    // (strictly wider images) may remove a candidate from this group.
-    for (let current = index + 1; current <= end; current++) {
-      const cost = variantByteCost(matching[current].variant);
-      if (cost === null || cost < cheapestWider) retained.add(matching[current].index);
-    }
-    for (let current = index + 1; current <= end; current++) {
-      const cost = variantByteCost(matching[current].variant);
-      if (cost !== null) cheapestWider = Math.min(cheapestWider, cost);
-    }
-  }
-  return variants.filter((_variant, index) => retained.has(index));
-}
-
 function buildVariantSrcset(
   variants: MediaVariant[],
   format: MediaVariant['format'],
@@ -389,7 +389,7 @@ function buildVariantSrcset(
     .filter((v) => v && v.format === format && Number.isSafeInteger(v.width) && v.width > 0 && validVariantLocation(v.cdn_url))
     .sort((a, b) => a.width - b.width);
   if (matching.length === 0) return null;
-  return variantFrontier(matching).map((v) => `${v.cdn_url} ${v.width}w`).join(', ');
+  return efficientImageVariants(matching).map((v) => `${v.cdn_url} ${v.width}w`).join(', ');
 }
 
 /** Prune only existing options whose complete same-image receipt metadata is unambiguous. */
@@ -401,10 +401,37 @@ function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
     // Even identical duplicate rows could have come from distinct source media.
     if (known.has(variant.cdn_url)) known.set(variant.cdn_url, null);
     else known.set(variant.cdn_url, ['avif', 'webp'].includes(variant.format) && Number.isSafeInteger(variant.width) && variant.width > 0 &&
-      variantByteCost(variant) !== null ? { parent, variant } : null);
+      verifiedImageByteCost(variant) !== null ? { parent, variant } : null);
   }
-  interface SourceToken { attrs: Record<string, string>; duplicates: boolean; value: MarkupRange | null }
-  interface PictureToken { valid: boolean; closed: boolean; images: number; sources: SourceToken[] }
+  // The freezer preserves complete registered generated lists before ordinary
+  // reference rewriting. Partial aliases or repeated original URLs cannot prove
+  // a generated source, even if they look like familiar variant filenames.
+  interface GeneratedSource { parent: MediaLookupEntry; format: string; variants: Array<{ url: string; width: number }> }
+  const generated = new Map<string, GeneratedSource | null>();
+  for (const parent of lookup.byUrl.values()) {
+    if (!/^[a-f0-9]{64}$/.test(parent.sourceSha256 ?? '') || !Array.isArray(parent.generatedVariantSources) || parent.generatedVariantSources.length > 100) continue;
+    for (const proof of parent.generatedVariantSources) {
+      if (!proof || proof.source_sha256 !== parent.sourceSha256 || !['v2', 'v3'].includes(proof.recipe) || !['avif', 'webp'].includes(proof.format) ||
+          !Number.isSafeInteger(proof.width) || proof.width < 1 || !Array.isArray(proof.variants)) continue;
+      const expected = [...[320, 640, 1024, 1920].filter(width => width < proof.width), proof.width];
+      if (proof.variants.length !== expected.length) continue;
+      let base: string | undefined;
+      const valid = proof.variants.every((variant: { url?: unknown; width?: unknown; slot?: unknown }, index: number) => {
+        if (typeof variant.url !== 'string' || !validVariantLocation(variant.url) || variant.width !== expected[index]) return false;
+        const slot = index === expected.length - 1 ? 'original' : `w${expected[index]}`;
+        const suffix = `.${proof.recipe}.${slot}.${parent.sourceSha256!.slice(0, 16)}.${proof.format}`;
+        if (variant.slot !== slot || !variant.url.endsWith(suffix)) return false;
+        const origin = variant.url.slice(0, -suffix.length);
+        if (base && origin !== base) return false;
+        base = origin; return true;
+      });
+      if (!valid) continue;
+      const source: GeneratedSource = { parent, format: proof.format, variants: proof.variants };
+      for (const variant of source.variants) generated.set(variant.url, generated.has(variant.url) ? null : source);
+    }
+  }
+  interface SourceToken { attrs: Record<string, string>; duplicates: boolean; value: MarkupRange | null; tag: MarkupRange }
+  interface PictureToken { valid: boolean; closed: boolean; images: number; fallback?: string; sources: SourceToken[] }
   interface Frame { name: string; inert: boolean; picture?: PictureToken }
   const frames: Frame[] = [], pictures: PictureToken[] = [], edits: Array<MarkupRange & { value: string }> = [];
   let attributes: Array<{ name: string; value: MarkupRange | null }> = [], ambiguous = false, tokens = 0;
@@ -433,10 +460,10 @@ function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
       } else if (parent?.picture) {
         const picture = parent.picture;
         if (inert || implied || parent.name !== 'picture') picture.valid = false;
-        else if (name === 'img') picture.images++;
+        else if (name === 'img') { picture.images++; picture.fallback = attrs.src; }
         else if (name === 'source' && picture.images === 0) {
           const duplicates = attributes.filter(attr => attr.name === 'srcset').length !== 1 || attributes.filter(attr => attr.name === 'type').length !== 1;
-          picture.sources.push({ attrs, duplicates, value: attributes.find(attr => attr.name === 'srcset')?.value ?? null });
+          picture.sources.push({ attrs, duplicates, value: attributes.find(attr => attr.name === 'srcset')?.value ?? null, tag: { start: parser.startIndex, end: parser.endIndex + 1 } });
         } else picture.valid = false;
       }
       frames.push(frame);
@@ -457,6 +484,26 @@ function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
       const format = /^image\/(avif|webp)$/i.exec(source.attrs.type ?? '')?.[1].toLowerCase();
       if (source.duplicates || !source.value || !format || !source.attrs.srcset) continue;
       const values = source.attrs.srcset.split(',').map(value => value.trim());
+      // Positive AND negative source-specific receipts let newly prepared or
+      // imported variants invalidate only the pages that name their URLs.
+      for (const value of values) {
+        const url = /^(\S+)/.exec(value)?.[1];
+        if (url) lookup.byVariantUrl?.get(url);
+      }
+      const first = /^(\S+)\s+([1-9]\d*)w$/.exec(values[0]), managed = first ? generated.get(first[1]) : null;
+      if (managed && lookup.byUrl.get(picture.fallback ?? '') === managed.parent && managed.format === format && managed.variants.length === values.length && values.every(value => {
+        const candidate = /^(\S+)\s+([1-9]\d*)w$/.exec(value);
+        return candidate && generated.get(candidate[1]) === managed && managed.variants.some(variant => variant.url === candidate[1] && variant.width === Number(candidate[2]));
+      }) && new Set(values.map(value => /^(\S+)\s+([1-9]\d*)w$/.exec(value)?.[1])).size === values.length) {
+        const selected = managed.parent.variants?.filter(variant => variant.format === format) ?? [];
+        if (managed.parent.animated && !selected.length) {
+          const close = /^\s*<\/source\s*>/i.exec(html.slice(source.tag.end));
+          edits.push({ start: source.tag.start, end: source.tag.end + (close?.[0].length ?? 0), value: '' });
+          continue;
+        }
+        const srcset = selected.length && selected.every(variant => verifiedImageByteCost(variant) !== null) ? buildVariantSrcset(selected, format as 'avif' | 'webp') : null;
+        if (srcset) { edits.push({ ...source.value, value: escapeAttr(srcset) }); continue; }
+      }
       if (values.length < 2) continue;
       const variants: MediaVariant[] = [], urls = new Set<string>(), widths = new Set<number>();
       let parent: MediaLookupEntry | undefined, valid = true;
@@ -469,7 +516,7 @@ function pruneKnownPictureSources(html: string, lookup: MediaLookup): string {
         urls.add(url); widths.add(width); parent = candidate.parent; variants.push(candidate.variant);
       }
       if (!valid) continue;
-      const retained = new Set(variantFrontier(variants));
+      const retained = new Set(efficientImageVariants(variants));
       if (retained.size === variants.length) continue;
       const srcset = variants.filter(variant => retained.has(variant)).map(variant => `${variant.cdn_url} ${variant.width}w`).join(', ');
       edits.push({ ...source.value, value: escapeAttr(srcset) });

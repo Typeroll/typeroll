@@ -1,4 +1,4 @@
-import { preparedMediaReuse, preparedEntryKey } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
+import { preparedMediaReuse, preparedEntryKey, materializedPreparedMedia } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
 import { shareFallbackPlan } from '../../../../../scripts/fixtures/static-publication/share-fallback.mjs';
 import { dependencyCacheKey, dependencyWorkspaces } from './dependency-cache-key.mjs';
 import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } from './dependency-cache.mjs';
@@ -394,9 +394,9 @@ export function cachedMediaWindows(plan, publication, preparedEntries, reusableF
         assertFilePath(file.path.slice(1), { artifact: true });
         batch.files.push({ path: file.path, sha256: file.sha256, size: file.size, reused: true });
       }
-      if (manifest === publication.media_manifest) batch.media.push({ ...entry,
-        ...Object.fromEntries(['width', 'height', 'variants', 'share_copy'].filter(name => Object.hasOwn(prior.media[0], name)).map(name => [name, prior.media[0][name]])) });
-      batch.prepared_entries[key] = prior;
+      const currentMedia = materializedPreparedMedia(manifest, entry, prior);
+      if (manifest === publication.media_manifest) batch.media.push(currentMedia);
+      batch.prepared_entries[key] = { ...prior, media: [currentMedia] };
     }
     result.set(cursor, batch);
   }

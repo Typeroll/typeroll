@@ -38,10 +38,10 @@ async function withShareFixture(run, { grantShare = true, rejectPut = () => fals
     objects[entry.public_key] = grant(entry.public_key);
     objects[mediaReceiptKey(manifest, entry)] = grant(mediaReceiptKey(manifest, entry));
     if (entry.mime_type === 'image/png') for (const slot of MEDIA_VARIANT_SLOTS) for (const format of ['webp', 'avif']) {
-      const suffix = mediaVariantSuffix(slot, entry.sha256, format);
+      const suffix = mediaVariantSuffix(slot, entry.sha256, format, 'v2');
       objects[entry.public_key + suffix] = grant(entry.public_key + suffix);
       objects[entry.public_key + suffix + '.receipt.json'] = grant(entry.public_key + suffix + '.receipt.json');
-      for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/${MEDIA_RECIPE_VERSION}/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
+      for (const tail of ['', '.receipt.json']) { const key = `private/${prefix}/prepared/v2/${entry.sha256}/${slot}.${format}${tail}`; prepared[key] = grant(key); }
     }
     const share = shareCopyTarget(manifest, entry);
     if (grantShare) { objects[share.key] = grant(share.key); objects[share.receipt_key] = grant(share.receipt_key); }
