@@ -31,7 +31,11 @@ vi.mock('../../lib/net/safe-fetch', () => ({ safeFetch: vi.fn(async (url: URL) =
 }) }));
 
 import { preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope } from '../../lib/publishing/media-domain';
-import { ConnectionError } from '../../lib/publishing/connections';
+import { ConnectionError, getConnection, type Connection } from '../../lib/publishing/connections';
+import { cloudflareClient } from '../../lib/publishing/cloudflare-oauth';
+import { mediaDeliveryReceiptPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
+import { getStore } from '../../lib/datastore';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { safeFetch } from '../../lib/net/safe-fetch';
 
 const bytes = 'synthetic photo bytes';
@@ -45,7 +49,13 @@ function manifest(overrides: Record<string, unknown> = {}) {
 }
 const serve = (url: string, body: string | Uint8Array) => state.responses.set(url, () => new Response(typeof body === 'string' ? body : Buffer.from(body)));
 
-beforeEach(() => {
+const defaultClient = vi.mocked(cloudflareClient).getMockImplementation()!;
+const connected = (revision = 'r1'): Connection => ({ status: 'connected', revision, cloudflare: { account_id: 'acct', account_name: 'Fixture account', bucket: 'originals', endpoint: 'https://acct.r2.cloudflarestorage.com', public_bucket: 'public' } });
+
+beforeEach(async () => {
+  makeTmpFixtures(); await resetDatastore();
+  vi.mocked(getConnection).mockReset().mockResolvedValue(connected());
+  vi.mocked(cloudflareClient).mockReset().mockImplementation(defaultClient);
   state.domains.clear(); state.rules = null; state.writes.length = 0; state.responses.clear();
   state.organization = { media_host: null, dns_mode: 'automatic' };
   vi.mocked(safeFetch).mockClear();
@@ -191,4 +201,111 @@ it('reuses unchanged media proofs, checks changed bytes and keeps original expir
   expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now: now + 24 * 3600000 + 1001, previous: second.receipt })).toMatchObject({ ready: true, checked: 10, reused: 0 });
   serve(entries[0].cdn_url, 'host now serves wrong bytes');
   expect(await verifyPublicMediaDelivery(manifest({ entries }), null, { context, now: now + 2000, previous: second.receipt })).toMatchObject({ ready: false, pending: { issue: 'wrong_bytes' } });
+});
+
+
+function reusableFixture() {
+  state.domains.set(host, { domain: host, enabled: true, zoneId: 'zone', status: { ownership: 'active', ssl: 'active' } });
+  state.rules = [rule('media/site123')];
+  const entries = Array.from({ length: 10 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.png` }));
+  for (const entry of entries) serve(entry.cdn_url, bytes);
+  return manifest({ entries });
+}
+
+it('keeps fresh public-byte receipts through an ordinary same-account grant revision rotation', async () => {
+  const current = reusableFixture();
+  const first = await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: 'domain-r1' });
+  expect(first).toMatchObject({ ready: true, checked: 10, reused: 0 }); if (!first.ready) return;
+  const retained = first.receipt!.checks.find(check => check.url === current.entries[1].cdn_url)!.verified_at;
+  vi.mocked(getConnection).mockResolvedValue(connected('r2'));
+  vi.mocked(safeFetch).mockClear(); vi.mocked(cloudflareClient).mockClear();
+  const second = await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: 'domain-r1' });
+  expect(second).toMatchObject({ ready: true, checked: 1, reused: 9 }); if (!second.ready) return;
+  expect(second.receipt!.context).toBe(first.receipt!.context);
+  expect(second.receipt!.checks.find(check => check.url === current.entries[1].cdn_url)!.verified_at).toBe(retained);
+  expect(cloudflareClient).toHaveBeenCalledWith('org', fetch, 'r2');
+  expect(safeFetch).toHaveBeenCalledTimes(1); expect(state.writes).toEqual([]);
+});
+
+it('keeps the byte context stable when client creation itself renews the grant', async () => {
+  const current = reusableFixture();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  vi.mocked(cloudflareClient).mockImplementationOnce(async (...args) => {
+    vi.mocked(getConnection).mockResolvedValue(connected('renewed'));
+    return defaultClient(...args);
+  });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
+  // The next invocation reads the newly persisted grant, not the pre-refresh revision.
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
+  expect(cloudflareClient).toHaveBeenLastCalledWith('org', fetch, 'renewed');
+});
+
+it('performs a current byte probe on each origin and rereads provider domains after revision rotation', async () => {
+  const current = reusableFixture();
+  const sharedHost = 'media.shared-fixture.test';
+  state.organization = { media_host: sharedHost, dns_mode: 'automatic' };
+  state.domains.set(sharedHost, { domain: sharedHost, enabled: true, zoneId: 'zone', status: { ownership: 'active', ssl: 'active' } });
+  current.entries = current.entries.map(entry => ({ ...entry, aliases: [{ url: `https://${sharedHost}/media/site123/${new URL(entry.cdn_url).pathname.slice(1)}` }] }));
+  for (const entry of current.entries) serve(entry.aliases[0].url, bytes);
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 20, reused: 0 });
+  vi.mocked(getConnection).mockResolvedValue(connected('r2')); vi.mocked(safeFetch).mockClear();
+  // A stale receipt cannot conceal current provider state, even after a harmless token renewal.
+  state.domains.get(sharedHost).status.ssl = 'pending';
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: false, checked: 0, pending: { issue: 'certificate_pending' } });
+  expect(safeFetch).not.toHaveBeenCalled();
+  state.domains.get(sharedHost).status.ssl = 'active';
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true, checked: 2, reused: 18 });
+  expect(safeFetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['domain', 'organization'] as const)('rechecks all bytes after a real %s context change', async changed => {
+  const current = reusableFixture();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: 'd1' })).toMatchObject({ checked: 10, reused: 0 });
+  if (changed === 'organization') state.organization = { ...state.organization, dns_mode: 'external' };
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true, domainRevision: changed === 'domain' ? 'd2' : 'd1' })).toMatchObject({ checked: 10, reused: 0 });
+});
+
+it.each(['account', 'bucket'] as const)('refuses changed %s storage identity before provider or byte reuse', async changed => {
+  const current = reusableFixture();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true });
+  const connection = connected('r2');
+  if (changed === 'account') connection.cloudflare!.account_id = 'other'; else connection.cloudflare!.public_bucket = 'other';
+  vi.mocked(getConnection).mockResolvedValue(connection); vi.mocked(cloudflareClient).mockClear(); vi.mocked(safeFetch).mockClear();
+  await expect(preparePublicMediaDelivery('org', current, { reuseVerified: true })).rejects.toMatchObject({ status: 409 });
+  expect(cloudflareClient).not.toHaveBeenCalled(); expect(safeFetch).not.toHaveBeenCalled();
+});
+
+it.each(['expired', 'future'] as const)('does not reuse %s receipt checks through a harmless revision rotation', async invalid => {
+  const current = reusableFixture(), now = 1_800_000_000_000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10 });
+    const path = mediaDeliveryReceiptPath('org', current.site_prefix), receipt = (await getStore().getDoc<MediaDeliveryReceipt>(path))!;
+    await getStore().setDoc(path, { ...receipt, checks: receipt.checks.map(check => ({ ...check, verified_at: invalid === 'future' ? now + 60_000 : now - MEDIA_DELIVERY_RECEIPT_TTL_MS - 1 })) });
+    vi.mocked(getConnection).mockResolvedValue(connected('r2'));
+    expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  } finally { clock.mockRestore(); }
+});
+
+it('reads new source bytes instead of reusing a matching URL with a different hash', async () => {
+  const current = reusableFixture();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10 });
+  const changed = current.entries.map((entry, index) => index === 1 ? { ...entry, sha256: hash('new original bytes') } : entry);
+  serve(changed[1].cdn_url, 'new original bytes'); vi.mocked(getConnection).mockResolvedValue(connected('r2'));
+  expect(await preparePublicMediaDelivery('org', { ...current, entries: changed }, { reuseVerified: true })).toMatchObject({ checked: 2, reused: 8 });
+  serve(changed[0].cdn_url, 'wrong current origin bytes');
+  expect(await preparePublicMediaDelivery('org', { ...current, entries: changed }, { reuseVerified: true })).toMatchObject({ ready: false, pending: { issue: 'wrong_bytes' } });
+});
+
+
+it('checks bytes once when moving from the old credential-revision context to format two', async () => {
+  const current = reusableFixture(), now = Date.now();
+  const oldContext = createHash('sha256').update(JSON.stringify({ format: 1, account: current.account_id, bucket: current.public_bucket,
+    prefix: current.site_prefix, media_host: current.media_host, website_host: current.website_host, delivery: current.delivery,
+    connection_revision: 'r1', organization: state.organization, hosts: [host] })).digest('hex');
+  await getStore().setDoc(mediaDeliveryReceiptPath('org', current.site_prefix), { format: 1, context: oldContext,
+    checks: current.entries.map(entry => ({ url: entry.cdn_url, sha256: entry.sha256, verified_at: now })) });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  vi.mocked(getConnection).mockResolvedValue(connected('r2'));
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
 });

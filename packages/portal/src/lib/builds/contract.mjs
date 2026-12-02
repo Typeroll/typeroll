@@ -53,7 +53,8 @@ export function buildReport(value) {
   if (!Object.keys(phases).length && !validMedia) return undefined;
   return { format: 1, source: value.source, phases, ...(integer(value.total_ms) ? { total_ms: value.total_ms } : {}),
     ...(validMedia ? { media: { ...Object.fromEntries(['reused_files', 'reused_bytes', 'materialization_ms', 'rendering_ms'].map(key => [key, media[key]])), ...(integer(media.metadata_reused, 20000) ? { metadata_reused: media.metadata_reused } : {}), ...(validBatching ? { batching: Object.fromEntries(batchingKeys.map(key => [key, batching[key]])) } : {}) } } : {}),
-    ...(['hit', 'miss', 'ineligible'].includes(value.dependencies?.cache) && integer(value.dependencies?.bytes, 128 * 1024 * 1024) ? { dependencies: { cache: value.dependencies.cache, bytes: value.dependencies.bytes } } : {}) };
+    ...(['hit', 'miss', 'ineligible'].includes(value.dependencies?.cache) && integer(value.dependencies?.bytes, 128 * 1024 * 1024) ? { dependencies: { cache: value.dependencies.cache, bytes: value.dependencies.bytes,
+      ...([2, 3].includes(value.dependencies.format) ? { format: value.dependencies.format } : {}) } } : {}) };
 }
 
 export function renderReport(value) {

@@ -1095,6 +1095,14 @@ verification, candidate checks and complete file inventories remain in effect.
 `metadata_reused` can increase while `reused_files` stays zero when the images
 are served from the separate media host rather than the Pages deployment.
 
+From Core 0.3.77, routine renewal of the same Cloudflare account's credentials
+does not by itself discard fresh public-media byte checks. Account, bucket,
+namespace, domain and routing changes still invalidate the corresponding
+context. Every publication still checks the current provider configuration and
+probes each public origin; retained per-file checks keep their original
+24-hour expiry and must match the exact URL and content hash. This changes
+verification reuse, not authentication or token renewal.
+
 Core 0.3.72 also retains unchanged Bulk Redirect mappings after reading and
 comparing their actual provider state, instead of rewriting their publication
 comments. Ownership and rollback checks remain publication-specific. Shared
@@ -1150,6 +1158,21 @@ checks still run for every build. After final output validation, independent
 artifact and optional render-cache uploads can overlap; both finish before the
 engine reports completion. Older engines remain compatible and keep their
 previous startup and transfer behavior.
+
+After the normal engine update to Core 0.3.77, unchanged npm installation
+inputs can also retain their verified dependency cache when only renderer
+workspace source or release metadata changes. Every publication still supplies
+its own frozen workspace source; the cache must link to that source rather than
+contain an older copied workspace. Package manifests, the dependency lock,
+registry integrity, npm configuration, runtime and platform remain part of the
+installation identity. Changed installation inputs or an unusable archive take
+the normal installation path. Older engines keep their existing source-bound
+cache until they support the new format; deploying Core alone does not opt them
+in. Updated engine reports expose optional `build_report.dependencies.format`:
+`3` identifies the negotiated installation-graph cache and `2` the source-bound
+format; an absent field is unmeasured. The first publication using a new cache
+format may still be cold, and this does not remove provider queues or
+publication verification.
 
 Core 0.3.75 also overlaps independent fresh provider reads while preparing
 domains and Bulk Redirects, and obtains the Git branch head and tree in one

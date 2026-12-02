@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.77
+
+- Publish MCP 0.45.165 with optional negotiated dependency-cache format diagnostics; older reports remain compatible.
+- Reuse verified npm installations across source-only workspace changes when the engine negotiates the installation-graph cache. Require exact links to fresh frozen workspaces, exclude script-dependent installations and retain native/archive integrity checks and older engines' source-bound cache.
+- Preserve fresh public-media byte checks through same-account credential renewal while retaining current provider authorization, domain checks, origin probes, exact URL/hash matching and the original 24-hour receipt lifetime.
+
 ## 0.3.76
 
 - Publish MCP 0.45.164 with the updated shared package; tool request and response contracts remain compatible.

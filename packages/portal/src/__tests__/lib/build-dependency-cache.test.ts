@@ -13,6 +13,8 @@ afterEach(async () => { for (const p of roots.splice(0)) await fs.rm(p, { recurs
 const source = () => ({ 'package.json': '{"dependencies":{"example":"1.0.0"}}', 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/example': { resolved: 'https://registry.npmjs.org/example/-/example-1.0.0.tgz', integrity: 'sha512-c3ludGhldGlj' } } }) });
 it('binds immutable dependency bytes to package, lock, npm settings and runtime', () => {
   const files = source(), key = dependencyCacheKey(files, '22.23.5'); expect(key).toMatch(/^[a-f0-9]{64}$/);
+  // Wire-compatible legacy scope: old installed executors compute this exact key.
+  expect(key).toBe('6620e65fa2643f7a4afa09902ee3549c421a879d86b8f02f048828006ef19138');
   expect(dependencyCacheKey({ ...files, 'unrelated-page.json': 'changed' }, '22.23.5')).toBe(key);
   for (const changed of [{ ...files, '.npmrc': 'omit=optional' }, { ...files, 'package.json': '{}' }]) expect(dependencyCacheKey(changed, '22.23.5')).not.toBe(key);
   expect(dependencyCacheKey(files, '22.23.6')).not.toBe(key);

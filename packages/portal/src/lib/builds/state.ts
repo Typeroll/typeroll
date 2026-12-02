@@ -11,6 +11,8 @@ export interface AssetCachePointer extends RenderCachePointer { identity: BuildI
 
 export const dependencyCachePath = (org: string, scope: string) => `organizations/${org}/build_dependency_caches/${scope}`;
 export interface DependencyCachePointer extends RenderCachePointer { scope: string }
+/** Bound atomically to the queue's current authenticated lease, never inherited by its retry. */
+export interface DependencyCacheLease { dependency_cache_lease?: { lease_id: string; format: 3; scope: string } }
 
 export type BuildProvider = 'cloudflare' | 'github';
 export const selectionPath = (org: string) => `organizations/${org}/publishing/build_selection`;
@@ -39,6 +41,7 @@ export const buildInputPath = (org: string, key: string) => `organizations/${org
 export interface BuildInput {
   /** Exact frozen media subset, under sources/<digest>.media.json. Older jobs read their full source. */
   dependency_cache_scope?: string;
+  dependency_cache_install_scope?: string;
   warm_parent?: string;
   media_source_sha256?: string;
   media_batched?: boolean;
