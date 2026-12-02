@@ -19,6 +19,7 @@ import contractSource from './contract.mjs?raw';
 import cacheReportSource from './render-cache-report.mjs?raw';
 import assetsSource from './assets.mjs?raw';
 import diagnosticsSource from './diagnostics.mjs?raw';
+import uploaderInstallSource from './uploader-install.mjs?raw';
 import { getStore } from '../datastore';
 import { encryptSecret } from '../secret-crypto';
 import { restorePreviousEngine } from './engine-restore';
@@ -37,12 +38,20 @@ import { enqueueBuild, completedBuild } from './jobs';
 import { engineSourceDigest } from './engine-source';
 
 export function cloudflareBuildFiles(origin: string, org: string, revision: string): Record<string, string> {
-  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
+  return { 'media-prepared.mjs': media_prepared, 'media-roles.mjs': media_roles, 'media-recipe.mjs': media_recipe, 'media-receipt.mjs': media_receipt, 'share-fallback.mjs': share_fallback, 'dependency-cache.mjs': dependencyCacheSource, 'dependency-cache-key.mjs': dependencyCacheKeySource, 'sandbox-cache.mjs': sandboxCacheSource, 'package-lock.json': uploaderLock, 'static-verifier.mjs': staticVerifier, 'pages-redirect-limits.mjs': pagesRedirectLimits, 'direct-upload.mjs': directUpload.replace('../../../../shared/src/pages-redirect-limits.mjs', './pages-redirect-limits.mjs'), 'assets.mjs': assetsSource, 'executor.mjs': executorSource.replaceAll('../../../../../scripts/fixtures/static-publication/', './'), 'diagnostics.mjs': diagnosticsSource, 'uploader-install.mjs': uploaderInstallSource, 'contract.mjs': contractSource, 'render-cache-report.mjs': cacheReportSource, 'engine.json': JSON.stringify({ origin, org_id: org, revision }),
     '.node-version': BUILD_RUNTIME + '\n', 'package.json': JSON.stringify({ ...JSON.parse(uploaderPackage), scripts: { build: 'node executor.mjs', 'qualify:artifact': 'node finalize.mjs' } }),
     'finalize.mjs': "console.log('Typeroll build attempt finished. Static hosting is handled by the publication coordinator.');\n",
     'README.md': '# Typeroll shared builds\n\nGenerated source only. One runner for this organization. Site repositories and version branches remain separate. Public Worker URLs are disabled. Builds are dispatched explicitly by Typeroll.\n' };
 }
 export const CLOUDFLARE_ENGINE_SOURCE = engineSourceDigest(cloudflareBuildFiles('', '', ''));
+/**
+ * The Workers Builds command. A runner source with uploader-install.mjs starts
+ * the executor at once and installs its locked uploader alongside the build;
+ * any other runner commit, such as an older engine restored after a failed
+ * update (only its token is restored), installs it first as before. In sh,
+ * `a || b && c` runs c after a, or after b succeeds.
+ */
+export const CLOUDFLARE_BUILD_COMMAND = '[ -f uploader-install.mjs ] || npm ci --ignore-scripts --no-audit --no-fund && npm run build';
 
 export async function configureBuildEngine(org: string, input: Record<string, unknown>) {
   if (!input.action || input.action === 'check') {
@@ -79,7 +88,7 @@ export async function configureBuildEngine(org: string, input: Record<string, un
   if (!previous) await store.createDocIfMissing(selectionPath(org), { provider: 'cloudflare', revision: randomUUID(), auto_update: true });
   const revision = randomUUID(), token = randomBytes(32).toString('base64url');
   const { previous: _older, ...replaced } = previous ?? { previous: null };
-  let config: EngineConfiguration = { previous: previous?.status === 'ready' ? replaced as Omit<EngineConfiguration, 'previous'> : null, media_preparation: true, static_verification: true, publication_validation: 1, engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE, node_version: BUILD_RUNTIME, revision, account_id: cf.cloudflare.account_id, owner: git.github.owner, installation_id: git.github.installation_id,
+  let config: EngineConfiguration = { previous: previous?.status === 'ready' ? replaced as Omit<EngineConfiguration, 'previous'> : null, media_preparation: true, static_verification: true, claim_wait: true, publication_validation: 1, engine_source_sha256: CLOUDFLARE_ENGINE_SOURCE, node_version: BUILD_RUNTIME, revision, account_id: cf.cloudflare.account_id, owner: git.github.owner, installation_id: git.github.installation_id,
     worker_tag: '', trigger_uuid: '', runner_commit: '', token_hash: sha256(token), encrypted_token: encryptSecret(JSON.stringify({ org, token })),
     status: 'preparing', setup_lease_until: Date.now() + 180000 };
   if (previous) {
@@ -141,7 +150,7 @@ export async function configureBuildEngine(org: string, input: Record<string, un
       return readBuildEngine(org);
     }
     const connection = await client(`${base}/builds/repos/connections`, { method: 'PUT', body: { provider_type: 'github', provider_account_id: String(repo.owner.id), provider_account_name: config.owner, repo_id: String(repo.id), repo_name: current.runner_repo } });
-    const triggerBody = { branch_includes: ['main'], branch_excludes: [], path_includes: ['*'], path_excludes: ['*'], build_command: 'npm ci --ignore-scripts --no-audit --no-fund && npm run build', deploy_command: 'npm run qualify:artifact', root_directory: '/', build_token_uuid: tokenId, build_caching_enabled: false, trigger_name: 'Typeroll shared builds' };
+    const triggerBody = { branch_includes: ['main'], branch_excludes: [], path_includes: ['*'], path_excludes: ['*'], build_command: CLOUDFLARE_BUILD_COMMAND, deploy_command: 'npm run qualify:artifact', root_directory: '/', build_token_uuid: tokenId, build_caching_enabled: false, trigger_name: 'Typeroll shared builds' };
     if (trigger) {
       if (trigger.repo_connection?.repo_id && String(trigger.repo_connection.repo_id) !== String(repo.id)) throw new ConnectionError('The Worker is connected to a different repository.', 409);
       trigger = await client(`${base}/builds/triggers/${trigger.trigger_uuid}`, { method: 'PATCH', body: triggerBody });

@@ -4,6 +4,8 @@ export const LEGACY_BUILD_RUNTIME: string;
 export const MAX_SOURCE_BYTES: number;
 export const MAX_ARTIFACT_BYTES: number;
 export const MAX_RENDER_CACHE_BYTES: number;
+export const CLAIM_WAIT_MS: number;
+export const CLAIM_WAIT_INTERVAL_MS: number;
 export interface RenderReport { format: 1; mode: 'full' | 'partial'; rendered: number; reused: number; total: number; removed: number; reason: string; cache?: NonNullable<import('@typeroll/shared').DeployJob['render_report']>['cache'] }
 export function renderReport(value: unknown): RenderReport | undefined;
 export type BuildReport = NonNullable<import('@typeroll/shared').DeployJob['build_report']>;

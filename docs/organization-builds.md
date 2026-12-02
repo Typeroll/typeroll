@@ -163,6 +163,26 @@ Uncertain Cloudflare dispatch responses are reconciled against build history.
 They do not cause an immediate second billable dispatch. No engine is enabled
 solely because permission checks or the first token setup succeeded.
 
+Engines whose configuration records `claim_wait` (set up from this Core on)
+can be started ahead of a publication. `prewarmBuildRunner` in `builds/jobs.ts`
+dispatches one runner when the organization has no queued or running step and no
+unconsumed prewarm, recording the intent in
+`publishing_private/build_runner_prewarm` before the provider call; a lost
+response is never repeated. While that record is fresh (`CLAIM_WAIT_MS`, 75 s)
+the claim endpoint answers `{ pending: true }` to runners that send
+`claim_wait: true`, and they ask again every 2.5 s, within the per-organization
+claim limit. The first dispatch of the next step consumes the record once
+(`PREWARM_ADOPT_MS`, 60 s) and adopts its build as `dispatch_id` without
+counting an attempt; provider-status polling and redispatch after `stopped`
+apply unchanged. The runner authenticates as the organization and claims only
+its steps. Older engines never get `pending` and exit idle at once.
+
+The trigger command `[ -f uploader-install.mjs ] || npm ci … && npm run build`
+starts a runner source that installs its own locked uploader at once; the
+executor runs the same `npm ci --ignore-scripts` in the background and awaits
+it before the first uploader use, retrying once. Any other runner commit, such
+as an older engine restored after a failed update, still installs first.
+
 ## Public availability checks
 
 Publishing verifies actual static response bytes and records the outcome for

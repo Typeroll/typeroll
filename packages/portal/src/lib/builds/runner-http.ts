@@ -17,8 +17,8 @@ import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
 import { normalizeDiagnostic, transientFailureCode } from './diagnostics.mjs';
-import { decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
-import { publicationStillRunning } from './jobs';
+import { CLAIM_WAIT_INTERVAL_MS, decodeSource, MAX_SOURCE_BYTES, MAX_RUNNER_RESULT_BYTES, sha256, renderReport, buildReport, seoReport, outputDigest } from './contract.mjs';
+import { publicationStillRunning, buildRunnerAwaitingStep } from './jobs';
 import { qualificationFiles } from './qualification';
 import { enginePath, type BuildEngine } from './cloudflare';
 import { authorizeGithubClaim } from './github-claim';
@@ -46,7 +46,12 @@ export async function runnerRequest(request: Request, org: string, action: strin
       // GitHub applies its authenticated per-run limit before acquiring a lease.
       if (!warm && !authorized && !(await rateLimit(`build-claim:${org}`, 30, 60000, { scope: `organizations/${org}` })).allowed) return privateJson({ error: 'Too many build claims.' }, 429);
       const claim = warm?.claim ?? authorized?.claim ?? await queue.claim(org, engine.revision, Number(input.protocol));
-      if (!claim) return privateJson(null);
+      if (!claim) {
+        // A runner started ahead of its publication asks again while that step is prepared.
+        // Only runners that send claim_wait understand `pending`; older ones get null as before.
+        const awaiting = !warm && !authorized && input.claim_wait === true && await buildRunnerAwaitingStep(org, engine.revision);
+        return privateJson(awaiting ? { pending: true, retry_after_ms: CLAIM_WAIT_INTERVAL_MS } : null);
+      }
       const task = await queue.authorize(org, claim.key, claim.lease_id, claim.token);
       const metadata = await store.getDoc<BuildInput>(buildInputPath(org, claim.key));
       if (metadata?.kind === 'media_preparation' && (engine.status !== 'ready' || !await preparationStillRunning(task))) { await queue.cancel(org, claim.key); throw new ConnectionError('Media preparation cancelled.', 409); }

@@ -1159,6 +1159,17 @@ artifact and optional render-cache uploads can overlap; both finish before the
 engine reports completion. Older engines remain compatible and keep their
 previous startup and transfer behavior.
 
+A Cloudflare engine updated to Core 0.3.78 starts its runner while Typeroll
+freezes the publication and pushes it to Git, so the provider's startup time
+overlaps that work instead of following it. The runner asks for its step for at
+most 75 seconds and then stops; it receives no source until it claims a frozen
+step of its own Organization. It also installs its locked uploader while the
+build runs instead of before it. Older and GitHub engines keep the previous
+start. An unused early start, for example when a publication stops before its
+build, can use up to about 75 seconds of Workers Builds time. Coordinator
+steps also make fewer repeated Cloudflare reads with the Core 0.3.78 runtime;
+exact deployment, static-only and candidate checks are unchanged.
+
 After the normal engine update to Core 0.3.77, unchanged npm installation
 inputs can also retain their verified dependency cache when only renderer
 workspace source or release metadata changes. Every publication still supplies
