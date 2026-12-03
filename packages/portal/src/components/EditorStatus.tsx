@@ -19,7 +19,7 @@ import { PublishingRequirements } from './PublishingRequirements';
 import { useEffect, useState } from 'react';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
-import { liveDomainConfirmMessage, postDeploy } from './liveDomainConfirmation';
+import { startPublication } from './startPublication';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -107,22 +107,13 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     if (busy) return;
     const current = await refresh();
     if (!current?.ready) return;
-    const live = current.publication?.production ? current.publication : null;
-    const message = live ? liveDomainConfirmMessage(live)
-      : 'Deploy to your live production site? This rebuilds the static files and uploads them. Visitors will see the new version once it finishes.';
-    if (!confirm(message)) return;
     setErr(null);
     setJob({ status: 'queued', phase: 'starting' });
     try {
-      const { res, data, cancelled } = await postDeploy(siteId, { environment: 'production', ...(live ? { confirm_live_domains: true } : {}) });
-      if (cancelled) { setJob(null); return; }
-      if (!res.ok && data.code === 'publishing_setup_required') {
-        await refresh();
-        setJob(null);
-        return;
-      }
-      if (!res.ok || !(data.jobId ?? data.job_id)) throw new Error(data.error ?? 'Failed to start deploy');
-      watch((data.jobId ?? data.job_id) as string);
+      const started = await startPublication(siteId, current, 'Deploy to your live production site? This rebuilds the static files and uploads them. Visitors will see the new version once it finishes.');
+      if ('cancelled' in started) { setJob(null); return; }
+      if ('setupRequired' in started) { await refresh(); setJob(null); return; }
+      watch(started.jobId);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to start deploy');
       setJob(null);

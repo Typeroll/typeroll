@@ -1,4 +1,6 @@
 import { usePreviewRefresh } from './hooks/usePreviewRefresh';
+import { announceSaved } from './saved-notice';
+import { useLastDeployedAt } from './useLastDeployedAt';
 import { changesVisualPreview, changedEditorFields } from '../lib/editor-preview-refresh';
 import PageDraftRecovery from './PageDraftRecovery';
 import CustomCssEditor from './CustomCssEditor';
@@ -60,7 +62,8 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false }: Props) {
+  const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   // Edits autosave to a server-side working copy; the canonical page only
   // changes on the deliberate Save (or a status change) in the Publish menu.
   const [draft, setDraft] = useState<Page>({ ...page, ...(workingCopy?.fields ?? {}) } as Page);
@@ -198,6 +201,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   // Deliberate Save — flush the latest draft into the working copy, then
   // COMMIT it server-side (revision snapshot, SEO transform, redirect
   // hygiene — the same path agents use via the v1 API).
+  const savedRecord = { content_type: draft.content_type, own_page: ownPageOptional && draft.own_page !== false };
+
   async function saveAll() {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     return enqueueWrite(async () => {
@@ -230,6 +235,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
           lastSaved.current = JSON.stringify(updated);
           return updated;
         });
+        announceSaved({ status: draft.status, record: savedRecord });
         setLayoutWarnings((responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
@@ -276,6 +282,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         lastSaved.current = JSON.stringify(updated);
         return updated;
       });
+      announceSaved({ status: next, was: draft.status, record: savedRecord });
       setStatus('saved');
       reloadPreview();
       window.setTimeout(() => setStatus('idle'), 1500);

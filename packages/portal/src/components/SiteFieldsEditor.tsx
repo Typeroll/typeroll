@@ -6,6 +6,7 @@
 // site-fields-model.ts.
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Clock, Copy, Lock, Plus, Trash2 } from 'lucide-react';
 import {
   MAIN_VERSION_ID, MAX_SITE_FIELD_GROUPS, MAX_SITE_FIELDS, WEEKDAYS, localDate, siteTimeZone, validateSiteFieldGroups, validateSiteFieldValues,
@@ -171,6 +172,7 @@ export default function SiteFieldsEditor({ siteId, versionId, permission, canDef
       setDrafts((current) => { const copy = { ...current }; delete copy[group.id]; return copy; });
       setValueErrors((current) => { const copy = { ...current }; delete copy[group.id]; return copy; });
       const live = group.fields.filter(isLiveField).length;
+      if (live < group.fields.length) announceSaved({ partlyLive: live > 0 });
       setNotice(live === 0 ? `Saved “${group.label}”. Published pages show the change after the next publish.`
         : live === group.fields.length ? `Saved “${group.label}”. Live fields show on the site within a minute.`
         : `Saved “${group.label}”. Live fields show on the site within a minute; the others after the next publish.`);
@@ -246,6 +248,7 @@ export default function SiteFieldsEditor({ siteId, versionId, permission, canDef
       const current = next.groups[defActive]?.id ?? next.groups[0]?.id ?? '';
       setActive(current);
       setNotice('Saved the settings pages and their fields.');
+      announceSaved();
     } catch (error) {
       setProblem({ kind: 'error', message: error instanceof Error ? error.message : 'Saving failed' });
     } finally {

@@ -77,7 +77,7 @@ for (const width of [390, 1440]) test(`Page template choices and manual order sa
     await page.getByLabel('Limit the templates editors can choose').check();
     await page.getByRole('checkbox', { name: templateIds[1], exact: true }).check();
     await page.getByRole('button', { name: 'Save content type', exact: true }).click();
-    await expect(page.getByRole('status')).toHaveText('Content type saved.');
+    await expect(page.getByRole('status').filter({ hasText: 'Content type saved.' })).toBeVisible();
     expect(await e2eStore.read(typeFile)).toMatchObject({ sort_field: 'sort_order', sort_dir: 'asc', allowed_templates: templateIds.slice(0, 2) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`type-options-${width}.png`), fullPage: true });

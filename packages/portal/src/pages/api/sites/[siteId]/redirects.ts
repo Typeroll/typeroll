@@ -30,7 +30,7 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     auto_generated: false,
   };
   await getStore().setDoc(`${paths.redirects(owner_org_id, site.id, versionId)}/${check.id}`, doc);
-  return redirect(`/app/sites/${site.id}/redirects`);
+  return redirect(`/app/sites/${site.id}/redirects?saved=1`);
 };
 
 function normalize(p: string): string {

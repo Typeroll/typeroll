@@ -1,3 +1,4 @@
+import { announceSaved } from '../components/saved-notice';
 import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, type SiteSettingsSection } from './site-settings-sections';
 
 /** Navigation stays in-document so unsaved values survive section changes. */
@@ -103,6 +104,7 @@ export function initializeSiteSettings() {
         dirty.delete(section);
         document.querySelector<HTMLElement>(`[data-settings-dirty="${section}"]`)!.hidden = true;
         messages.set(section, { text: 'Saved. Publish the site when you want these changes to go live.' });
+        if (section !== 'publishing' && section !== 'access') announceSaved({ settings: true });
       } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
     } catch (error) {
       messages.set(section, { text: error instanceof Error ? error.message : 'Could not save. Try again.', error: true });

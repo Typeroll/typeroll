@@ -127,7 +127,9 @@ export default function BlockTypePreview({ siteId, typeId, definition, schema, r
         {errors.length > 0 && <p className="bb-status bb-status--error">The definition has {errors.length} {errors.length === 1 ? 'error' : 'errors'}. Fix {errors.length === 1 ? 'it' : 'them'} to see the preview.</p>}
         <div ref={frameBox} className="bb-frame" style={{ height: frameHeight * scale + 24 }}>
           <div className="bb-frame__scaler" style={{ width: px, transform: scale < 1 ? `scale(${scale})` : undefined }}>
+            {/* A new frame for each document, so edits add no steps to the browser history. */}
             <iframe
+              key={doc}
               ref={iframe}
               title="Block type preview"
               srcDoc={doc}

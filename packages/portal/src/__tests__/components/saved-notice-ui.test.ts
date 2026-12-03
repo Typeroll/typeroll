@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+// The notice after a save: publish now or go on editing. Every API call is a mocked fetch.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import SavedNotice from '../../components/SavedNotice';
+import { announceSaved, announceSavedOnNextPage, PUBLISHED_EVENT, type SavedDetail } from '../../components/saved-notice';
+
+let root: Root, container: HTMLDivElement, jobs: Array<Record<string, unknown>>, deploys: Array<Record<string, unknown>>, deployAnswer: () => Response, ready: boolean;
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+const next = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+const button = (text: string) => [...container.querySelectorAll('button')].find(item => item.textContent === text);
+const save = async (detail: SavedDetail = {}) => { await act(async () => announceSaved(detail)); await flush(); };
+const click = async (text: string) => { await act(async () => button(text)!.click()); await flush(); };
+
+async function mount(props: Partial<Parameters<typeof SavedNotice>[0]> = {}) {
+  await act(async () => root.render(createElement(SavedNotice, { siteId: 's', canPublish: true, ...props })));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  sessionStorage.clear();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  jobs = []; deploys = []; ready = true;
+  deployAnswer = () => reply(200, { jobId: 'job' });
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/publishing')) return reply(200, { ready, mode: 'hosted', required: ready ? [] : [{ code: 'x', message: 'Connect a host', settings_url: '/setup' }] });
+    if (url.endsWith('/deploy')) { deploys.push(JSON.parse(String(init!.body))); return deployAnswer(); }
+    if (url.includes('/deploys/')) return reply(200, jobs.length > 1 ? jobs.shift() : jobs[0]);
+    if (url.endsWith('/live-lists')) return reply(200, { types: ['event'] });
+    throw new Error(`unexpected ${url}`);
+  }));
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it('shows nothing and asks nothing until something is saved', async () => {
+  await mount();
+  expect(container.textContent).toBe('');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('publishes from the notice and tells the editors', async () => {
+  jobs = [{ status: 'running', phase: 'building' }, { status: 'succeeded' }];
+  const published = vi.fn();
+  window.addEventListener(PUBLISHED_EVENT, published);
+  await mount(); await save({ status: 'published' });
+  expect(container.textContent).toContain('Visitors see it after the next publication.');
+  await click('Publish now');
+  expect(deploys).toEqual([{ environment: 'production' }]);
+  expect(container.textContent).toContain('You can keep working.');
+  expect(button('Publish now')).toBeUndefined();
+  await next();
+  expect(container.textContent).toContain('Published. Visitors see the saved changes.');
+  expect(published).toHaveBeenCalledOnce();
+  window.removeEventListener(PUBLISHED_EVENT, published);
+});
+
+it('goes away on Make more changes and returns at the next save', async () => {
+  await mount(); await save();
+  await click('Make more changes');
+  expect(container.textContent).toBe('');
+  await save({ auto: true });
+  expect(container.textContent).toBe('');
+  await save();
+  expect(button('Publish now')).toBeDefined();
+  expect(deploys).toEqual([]);
+});
+
+it('does nothing when the person does not confirm', async () => {
+  vi.mocked(confirm).mockReturnValue(false);
+  await mount(); await save(); await click('Publish now');
+  expect(deploys).toEqual([]);
+  expect(button('Publish now')).toBeDefined();
+});
+
+it('offers another publication for what was saved meanwhile', async () => {
+  jobs = [{ status: 'running' }, { status: 'succeeded' }];
+  await mount(); await save(); await click('Publish now');
+  await save({ status: 'published' });
+  expect(container.textContent).toContain('Publishing…');
+  await next();
+  expect(button('Publish now')).toBeDefined();
+});
+
+it('keeps that offer when the notice is closed during a publication', async () => {
+  jobs = [{ status: 'running' }, { status: 'succeeded' }];
+  await mount(); await save(); await click('Publish now'); await click('Close');
+  expect(container.textContent).toBe('');
+  await save();
+  await next();
+  expect(button('Publish now')).toBeDefined();
+});
+
+it('says that a running publication may miss the change and offers another', async () => {
+  deployAnswer = () => reply(200, { job_id: 'other', already_running: true });
+  jobs = [{ status: 'running' }, { status: 'succeeded' }];
+  const published = vi.fn();
+  window.addEventListener(PUBLISHED_EVENT, published);
+  await mount(); await save(); await click('Publish now');
+  expect(container.textContent).toContain('may not include this change');
+  await next();
+  expect(button('Publish now')).toBeDefined();
+  expect(published).not.toHaveBeenCalled();
+  window.removeEventListener(PUBLISHED_EVENT, published);
+});
+
+it('shows why a publication failed and can try again', async () => {
+  jobs = [{ status: 'failed', error: 'No space left' }];
+  await mount(); await save(); await click('Publish now');
+  expect(container.querySelector('[role="alert"]')!.textContent).toBe('No space left');
+  expect(container.textContent).toContain('saved but not published');
+  expect(button('Try again')).toBeDefined();
+  expect(button('Close')).toBeDefined();
+  deployAnswer = () => reply(500, { error: 'Not now' });
+  await click('Try again');
+  expect(container.querySelector('[role="alert"]')!.textContent).toBe('Not now');
+});
+
+it('comes back when a publication fails after it was closed', async () => {
+  jobs = [{ status: 'running' }, { status: 'failed', error: 'No space left' }];
+  await mount(); await save(); await click('Publish now'); await click('Close');
+  await next();
+  expect(container.querySelector('[role="alert"]')!.textContent).toBe('No space left');
+});
+
+it('asks before leaving out unsaved edits', async () => {
+  let first = true;
+  deployAnswer = () => { if (first) { first = false; return reply(409, { code: 'unsaved_content', unsaved: [{ kind: 'page', id: 'home' }] }); } return reply(200, { jobId: 'job' }); };
+  jobs = [{ status: 'running' }];
+  await mount(); await save(); await click('Publish now');
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(deploys[1]).toEqual({ environment: 'production', allow_unsaved: true });
+});
+
+it('does not offer to publish without the right or the setup', async () => {
+  await mount({ canPublish: false }); await save();
+  expect(button('Publish now')).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+  ready = false;
+  await mount({ canPublish: true }); await save();
+  expect(button('Publish now')).toBeUndefined();
+  expect(container.querySelector('a')!.getAttribute('href')).toBe('/setup');
+});
+
+it('reads the live lists only for a record without its own page', async () => {
+  await mount(); await save({ status: 'published', record: { content_type: 'event', own_page: true } });
+  expect(vi.mocked(fetch).mock.calls.some(call => String(call[0]).endsWith('/live-lists'))).toBe(false);
+  await save({ status: 'published', record: { content_type: 'event', own_page: false } });
+  await flush();
+  expect(container.textContent).toContain('within about a minute');
+});
+
+it('tells about a deletion on the page that opens next, once', async () => {
+  announceSavedOnNextPage({ action: 'deleted' });
+  await mount(); await flush();
+  expect(container.textContent).toContain('Deleted.');
+  expect(sessionStorage.length).toBe(0);
+});

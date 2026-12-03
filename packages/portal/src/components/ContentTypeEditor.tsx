@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { templateMatchesContentType, type PageTemplate, type ContentType, type FieldDefinition } from '@typeroll/shared';
 export default function ContentTypeEditor({ siteId, contentType, templates }: { siteId: string; contentType?: ContentType; templates: PageTemplate[] }) {
   const [type, setType] = useState<Partial<ContentType>>(contentType ?? { fields: [], route_template: '/{slug}' });
@@ -15,7 +16,7 @@ export default function ContentTypeEditor({ siteId, contentType, templates }: { 
       });
       const result = await response.json(); if (!response.ok) throw new Error(result.error ?? 'Could not save content type');
       if (!contentType) window.location.href = `/app/sites/${siteId}/content-types/${result.content_type.id}`;
-      else setMessage('Content type saved.');
+      else { setMessage('Content type saved.'); announceSaved(); }
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   }}>
     <style>{`

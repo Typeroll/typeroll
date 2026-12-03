@@ -14,6 +14,7 @@
 //     a template
 
 import { useEffect, useMemo, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import type { Block, BlockType, PageTemplate, SiteStyle } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES, TEMPLATE_CONTENT_SLOT_TYPE_ID } from '@typeroll/shared';
 import { Plus, GripVertical, Save, ArrowLeft } from 'lucide-react';
@@ -137,6 +138,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
       if (!isGlobal) setDraft(await res.json() as PageTemplate);
+      announceSaved({ auto: true });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {

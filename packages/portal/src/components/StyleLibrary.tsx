@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import type { BlockType, BreakpointWidths, SiteColors, SiteStyle, StyleBreakpoint, StyleProps, StyleShadow, StyleTarget } from '@typeroll/shared';
 import {
   COLOR_TOKENS,
@@ -168,6 +169,7 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
     setSelected(saved.id); setDraft(structuredClone(saved)); setIsNew(false);
     setMessage('Saved. Pages using this style show the change in preview now and on the live site after the next deploy.');
     setNotes(result.warnings ?? []);
+    announceSaved();
   }
 
   async function remove() {
@@ -176,6 +178,7 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
     const response = await fetch(`/api/sites/${siteId}/styles/${encodeURIComponent(draft.id)}`, { method: 'DELETE' });
     setBusy(false);
     if (!response.ok) { setErrors(['Could not delete the style.']); return; }
+    announceSaved({ action: 'deleted' });
     const rest = styles.filter(s => s.id !== draft.id);
     setStyles(rest);
     rest[0] ? select(rest[0]) : (setDraft(null), setSelected(null));
@@ -188,6 +191,7 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
     setBusy(false);
     if (!response.ok) { setErrors(result.errors ?? [result.error ?? 'Could not add the standard styles.']); return; }
     setStyles(result.styles);
+    if (result.added.length) announceSaved();
     if (!draft && result.styles[0]) select(result.styles[0]);
     const adjusted = result.adjusted?.length ? ` ${result.adjusted.length} use the body text colour because a palette colour is unreadable on the background; see below.` : '';
     setMessage((result.added.length ? `Added ${result.added.length} standard styles.` : 'All standard styles are already here.') + adjusted);
@@ -281,7 +285,8 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
           <div>
             <p className="muted text-sm" style={{ margin: '0 0 .25rem' }}>Preview at {previewWidth}px in the site's fonts</p>
             <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: 8, background: '#fff' }}>
-              {previewDoc && <iframe title="Style preview" sandbox="" srcDoc={previewDoc} style={{ width: previewWidth, height: 220, border: 0, display: 'block' }} />}
+              {/* A new frame for each document, so edits add no steps to the browser history. */}
+              {previewDoc && <iframe key={previewDoc} title="Style preview" sandbox="" srcDoc={previewDoc} style={{ width: previewWidth, height: 220, border: 0, display: 'block' }} />}
             </div>
           </div>
 

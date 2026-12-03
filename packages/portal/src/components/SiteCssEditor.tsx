@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { announceSaved } from './saved-notice';
 import type { SiteStyle } from '@typeroll/shared';
 import CustomCssEditor from './CustomCssEditor';
 
@@ -38,6 +39,7 @@ export default function SiteCssEditor({ siteId, initialCss, styles, canEdit }: {
           const res = await fetch(`/api/sites/${siteId}/custom-css`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ css }) });
           const body = await res.json().catch(() => ({})) as { warnings?: string[]; error?: string };
           if (!res.ok) throw new Error(body.error ?? `Saving failed (${res.status})`);
+          announceSaved();
           return body.warnings;
         }}
       />

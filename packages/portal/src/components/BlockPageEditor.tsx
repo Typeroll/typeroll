@@ -1,4 +1,6 @@
 import { usePreviewRefresh } from './hooks/usePreviewRefresh';
+import { announceSaved } from './saved-notice';
+import { useLastDeployedAt } from './useLastDeployedAt';
 import { changesVisualPreview } from '../lib/editor-preview-refresh';
 import { TemplateDesignFindings, type TemplateDesignFindingView } from './TemplateDesignFindings';
 import { decodeHTML } from 'entities';
@@ -140,7 +142,8 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
+  const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
   // The organization collection; null when this person may not use it.
@@ -923,6 +926,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
    *  path (revision snapshot, SEO transform, redirect hygiene — same as
    *  agents use via the v1 API). Status is deliberately excluded — it has
    *  its own action below and never rides along with a content save. */
+  const savedRecord = { content_type: draft.content_type, own_page: draft.own_page !== false && Boolean(contentType?.route_template) };
+
   async function saveAll(): Promise<void> {
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
     setStatus('saving');
@@ -940,6 +945,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
       setHasWc(false);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
+      announceSaved({ status: draft.status, record: savedRecord });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       // The flush above may already have reloaded the canvas, but that render
@@ -1003,6 +1009,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Status change failed (${res.status})`);
       }
       setDraft((d) => ({ ...d, status: next as Page['status'], date_updated: new Date().toISOString() }));
+      announceSaved({ status: next, was: draft.status, record: savedRecord });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       reloadPreview();

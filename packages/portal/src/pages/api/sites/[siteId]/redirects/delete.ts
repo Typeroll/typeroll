@@ -14,5 +14,5 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
   if (!id) return new Response('id required', { status: 400 });
 
   await vstore.deleteRedirect(owner_org_id, site.id, versionId, id);
-  return redirect(`/app/sites/${site.id}/redirects`);
+  return redirect(`/app/sites/${site.id}/redirects?saved=1`);
 };

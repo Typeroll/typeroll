@@ -13,6 +13,7 @@
 // maps old fields to new ones or confirms the data loss.
 
 import { useEffect, useMemo, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import type { BlockType, BlockTypeProblem, FieldDefinition } from '@typeroll/shared';
 import { AlertTriangle, Save, Trash2 } from 'lucide-react';
 import BlockTypeFieldsEditor from './BlockTypeFieldsEditor';
@@ -193,6 +194,7 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
       setStatus({ kind: 'saved', message: isNew ? 'Created. Add it to pages from the block library.' : `Saved. Pages using it show the change; the live site updates at the next deploy.${moved}` });
       if (result.warnings) setProblems(result.warnings);
       onSaved(result.block_type);
+      if (!isNew) announceSaved();
     } catch (e) {
       setStatus({ kind: 'error', message: (e as Error).message });
     }
