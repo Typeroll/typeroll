@@ -9,7 +9,7 @@ test('style library: add standard styles, edit one, refuse low contrast, and app
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoReady(page, '/app/sites/default/styles');
     await page.getByRole('button', { name: 'Add standard styles' }).click();
-    await expect(page.getByRole('status')).toContainText(/Added \d+ standard styles|already here/);
+    await expect(page.getByRole('status').filter({ hasText: /standard styles|already here/ })).toContainText(/Added \d+ standard styles|already here/);
 
     await page.getByRole('button', { name: /^Eyebrow/ }).click();
     await page.getByLabel('Size', { exact: true }).fill('0.875rem');
@@ -26,7 +26,7 @@ test('style library: add standard styles, edit one, refuse low contrast, and app
     await page.getByLabel('Text colour value').fill('#1d4ed8');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.getByRole('button', { name: 'Save style' }).click();
-    await expect(page.getByRole('status')).toContainText('Saved');
+    await expect(page.getByRole('status').filter({ hasText: 'Pages using this style' })).toContainText('Saved');
     await page.screenshot({ path: info.outputPath('styles-1440.png'), fullPage: true });
 
     await page.setViewportSize({ width: 390, height: 900 });

@@ -64,7 +64,12 @@ for (const width of [320, 1280]) test(`unfinished media stays inspectable withou
     await ready.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(ready.getByText('Saved', { exact: true })).toBeVisible();
     expect((await e2eStore.read(`${DEFAULT_SITE}/media/${ids[0]}`)).public_path).toBe('/products/photo.jpg');
+    // The notice about publishing waits until the dialog closes.
+    const notice = page.getByRole('region', { name: 'Saved changes' });
+    await expect(notice).toBeHidden();
     await ready.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(notice).toBeVisible();
+    await notice.getByRole('button', { name: 'Make more changes' }).click();
     await page.getByRole('button', { name: `View details for ${ids[0]}.jpg` }).click();
     await expect(ready.getByLabel('Public path', { exact: true })).toHaveValue('/products/photo.jpg');
     await ready.getByLabel('Public path', { exact: true }).fill('');

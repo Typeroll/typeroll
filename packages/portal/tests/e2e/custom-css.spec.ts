@@ -21,7 +21,7 @@ test('site and page CSS are checked, saved and applied', async ({ page }, info) 
     await siteCss.fill('[data-block="heading"] { letter-spacing: 0.02em }\n.pricing-note { color: rgb(185, 28, 28) }');
     await expect(page.getByText(/targets platform markup/)).toBeVisible();
     await page.getByRole('button', { name: 'Save CSS' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
     expect((await e2eStore.read(settingsDoc)).custom_css).toContain('.pricing-note');
     await page.screenshot({ path: info.outputPath('site-css-1280.png'), fullPage: true });
 

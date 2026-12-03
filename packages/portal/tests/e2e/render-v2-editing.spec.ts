@@ -20,7 +20,7 @@ test('render version 2: heading parts with styles, class on the element and para
     await page.setViewportSize({ width: 1440, height: 1000 });
     await gotoReady(page, '/app/sites/default/styles');
     await page.getByRole('button', { name: 'Add standard styles' }).click();
-    await expect(page.getByRole('status')).toContainText(/Added \d+ standard styles|already here/);
+    await expect(page.getByRole('status').filter({ hasText: /standard styles|already here/ })).toContainText(/Added \d+ standard styles|already here/);
 
     await gotoReady(page, '/app/sites/default/pages/render-v2');
     const preview = page.frameLocator('iframe[title="Preview"]');
