@@ -144,9 +144,9 @@ describe('credentials and revocation', () => {
     expect((await heartbeat(agent, heartbeatBody({ slots_total: 9 }))).status).toBe(400);
     expect((await heartbeat(agent, heartbeatBody({ slots_free: 2 }))).status).toBe(400);
     expect((await heartbeat(agent, heartbeatBody({ active: [{ task: 'nope', site_id: 'site', kind: 'publication', stage: 'build' }] }))).status).toBe(400);
-    expect(await (await heartbeat(agent)).json()).toEqual({ enabled_sites: [], fallback_ms: 60000, poll_ms: 5000, revoked: false, min_version: BUILD_AGENT_MIN_VERSION, latest_version: BUILD_AGENT_LATEST_VERSION, update_required: false });
+    expect(await (await heartbeat(agent)).json()).toEqual({ enabled_sites: [], fallback_ms: 60000, poll_ms: 5000, revoked: false, deactivated: false, min_version: BUILD_AGENT_MIN_VERSION, latest_version: BUILD_AGENT_LATEST_VERSION, update_required: false });
     await localBuilds({ enabled: true, sites: ['site'], fallback_ms: 30000 });
-    expect(await (await heartbeat(agent, heartbeatBody({ slots_total: 2, slots_free: 2 }))).json()).toEqual({ enabled_sites: ['site'], fallback_ms: 30000, poll_ms: 5000, revoked: false, min_version: BUILD_AGENT_MIN_VERSION, latest_version: BUILD_AGENT_LATEST_VERSION, update_required: false });
+    expect(await (await heartbeat(agent, heartbeatBody({ slots_total: 2, slots_free: 2 }))).json()).toEqual({ enabled_sites: ['site'], fallback_ms: 30000, poll_ms: 5000, revoked: false, deactivated: false, min_version: BUILD_AGENT_MIN_VERSION, latest_version: BUILD_AGENT_LATEST_VERSION, update_required: false });
     const list = await agents.listBuildAgents(org);
     expect(list.revision).toBe((await readBuildSettings(org)).selection.revision);
     expect(list.local_builds).toEqual({ enabled: true, sites: ['site'], fallback_ms: 30000 });

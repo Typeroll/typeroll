@@ -96,19 +96,15 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
    approval always registers that Site's agent; an Organization approval
    registers an Organization agent, or a Site agent for one of its Sites when
    asked. `201` response: `{ agent_id, org_id, site_id?, agent_secret, scope:
-   { type, site_id }, org_name, site_name?, poll_ms, heartbeat_ms,
-   expires_at }`. The
+   { type, site_id }, org_name, site_name?, poll_ms, heartbeat_ms }`. The
    secret is shown once and stored hashed. One sign-in registers one agent
    (`409 build_agent_grant_used`); registration is limited to 10 per person
    per hour.
 6. All further agent calls send `Authorization: Agent <agent_id>.<secret>`
    (`agent_id` is `ba` + 24 hex characters, the secret 43 base64url
    characters; compared in constant time).
-7. The secret expires 90 days after registration (`expires_at`, ISO 8601).
-   After that the agent answers like a revoked one with the reason
-   `expired` (see Revocation), and the app asks the person to sign in again,
-   which registers a new agent. An agent stored without `expires_at` expires
-   90 days after its `created_at`.
+7. The secret has no time limit: the computer stays signed in until it is
+   revoked (see Revocation) or signs out. It can be deactivated meanwhile.
 
 ### Revocation
 
@@ -119,23 +115,32 @@ An agent is revoked when:
 - the person signs out in the app, which calls `sign-out` with the agent's own
   credential and also revokes the sign-in (best effort: offline, the app
   forgets its credential and says that the portal could not be told);
-- its sign-in (personal connection) is revoked, expires, or the person's
-  account no longer allows delegated access; or
+- its sign-in (personal connection) is revoked, or the person's account no
+  longer allows delegated access (for example after a password change); or
 - the person who approved it leaves the Organization or loses the role the
-  approval needed (checked at every heartbeat, claim and lease call); or
-- its secret expires (`expires_at`, 90 days after registration).
+  approval needed (checked at every heartbeat, claim and lease call).
 
-The agent's `revoked_reason` is `revoked`, `grant_revoked`, `role_removed` or
-`expired`. A revoked agent's heartbeat answers `200 { revoked: true, reason,
+The agent's `revoked_reason` is `revoked`, `grant_revoked` or `role_removed`.
+A revoked agent's heartbeat answers `200 { revoked: true, reason,
 enabled_sites: [], … }`; its claims and queue reads answer `401
 build_agent_revoked` with `details.reason`. Lease calls for a step it already
 claimed answer `409 build_agent_revoked` (also with `details.reason`), except
 `release`; the step then follows the existing lease recovery when its lease
-expires. An expired agent is never counted as ready, even within 30 s of its
-last heartbeat.
+expires.
 
 Revocation also deletes the render and asset cache pointers the agent wrote
 (see Caches and warm verification), so no other agent builds on its output.
+
+### Deactivation
+
+An Organization owner or admin deactivates an agent (UI, API or MCP) and
+activates it again, without a new sign-in. `deactivated_at` and
+`deactivated_by` are stored; no cache pointer is removed. A deactivated agent
+is never counted as ready, its claims answer `null`, its heartbeat answers
+`deactivated: true` with `enabled_sites: []`, and lease calls for a step it
+already claimed answer `409 build_agent_deactivated`, except `release`. The app
+stops its running builds and releases them, so they are queued again at once.
+Signing out and revoking work as before; a revoked agent cannot be activated.
 
 ## Agent API
 
@@ -148,9 +153,9 @@ Revocation also deletes the render and asset cache pointers the agent wrote
   active: [{ task, site_id, kind, stage, progress? }] }` where `progress` is a
   fraction from 0 to 1 and `container.sandbox` says how build code is isolated
   (see Client notes); response `{ enabled_sites: "all" | string[], fallback_ms,
-  poll_ms, revoked: boolean, reason?, min_version, latest_version,
+  poll_ms, revoked: boolean, deactivated: boolean, reason?, min_version, latest_version,
   update_required }` (`reason` only with `revoked: true`: `revoked`,
-  `grant_revoked`, `role_removed` or `expired`).
+  `grant_revoked` or `role_removed`).
   An agent is online for 30 s after a heartbeat; send one at least every
   10 s. `slots_total` becomes the agent's `concurrency`. Limit: 20 per minute.
 - `GET /api/build-agents/{agent_id}/queue`: `{ queue: [{ task, site_id,
@@ -207,19 +212,21 @@ Revocation also deletes the render and asset cache pointers the agent wrote
   `{ agents: [summary], local_builds, revision, online_window_ms }` (`revision` is
   the build selection revision that saving `local_builds` needs).
 - `GET /api/v1/publishing/build-agents/{agent_id}` → `summary`.
+- `POST /api/v1/publishing/build-agents/{agent_id}` `{ active: boolean }` →
+  `{ agent: summary }` (see Deactivation).
 - `DELETE /api/v1/publishing/build-agents/{agent_id}` →
   `{ revoked: true, agent: summary }`.
 - `summary`: `{ id, name, platform, arch, app_version, concurrency, scope: {
   type, site_id?, site_name? }, created_by, created_by_email?, created_at,
-  status: "online" | "busy" | "offline" | "revoked", online, reported_state,
+  status: "online" | "busy" | "offline" | "deactivated" | "revoked", online, reported_state,
   last_heartbeat_at, slots_total, slots_free, container, current_work: [{ task,
-  site_id, site_name, kind, stage, progress? }], expires_at, revoked_at,
+  site_id, site_name, kind, stage, progress? }], deactivated_at, revoked_at,
   revoked_reason? }` (`revoked_reason`: `revoked`, `grant_revoked`,
-  `role_removed` or `expired`). The Build agents card shows "Expires in N
-  days" for an agent that is not revoked. No secrets.
+  or `role_removed`). No secrets.
 - The portal uses `/api/orgs/publishing/build-agents` (GET) and
-  `/api/orgs/publishing/build-agents/{agent_id}` (DELETE) with the session.
-- MCP: `list_organization_build_agents`, `revoke_organization_build_agent`.
+  `/api/orgs/publishing/build-agents/{agent_id}` (POST, DELETE) with the session.
+- MCP: `list_organization_build_agents`,
+  `set_organization_build_agent_active`, `revoke_organization_build_agent`.
 
 ## Coordinator behavior
 
@@ -343,9 +350,7 @@ the window; `src/core` is plain Node ESM with no Electron import).
   real directory owned by this user (it is tightened to 0700 if looser), and
   a credential file that is a link, another user's or readable by others is
   refused. On Windows the directory's ACL is set once per process to this
-  user's SID and SYSTEM (`icacls … /inheritance:r /grant:r`, no shell). The
-  registration keeps `expires_at`; the window shows "Sign-in expires" and the
-  CLI's `status` prints it. Sign-out, in the
+  user's SID and SYSTEM (`icacls … /inheritance:r /grant:r`, no shell). Sign-out, in the
   window and the CLI, calls `POST /api/build-agents/{agent_id}/sign-out` first
   and then removes the credential, also when the portal does not answer.
 - One app per configuration directory (`requestSingleInstanceLock`); a second
@@ -365,10 +370,8 @@ the window; `src/core` is plain Node ESM with no Electron import).
   on any agent call, or `revoked: true`, stops claiming; running steps keep
   their own leases. A 403 `build_agent_cache_write_refused` is never read as a
   revocation (the agent does not ask for that upload). The window and log say
-  why from `reason` (heartbeat) or `details.reason` (401): `expired` "This
-  computer's sign-in expired after 90 days. Sign in again to keep building.",
-  `revoked` (removed by an owner or admin), `grant_revoked` (sign-in revoked
-  or ended) or `role_removed` (the approver lost the role). The heartbeat
+  why from `reason` (heartbeat) or `details.reason` (401): `revoked`
+  (removed by an owner or admin), `grant_revoked` (sign-in revoked or ended) or `role_removed` (the approver lost the role). The heartbeat
   sends `container.engine: "none"` when no engine was found.
 - Claims wait until the sandbox is known: `container.ok` is false, and
   nothing is claimed or started, while the image is (re)built, the probe has

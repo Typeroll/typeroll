@@ -267,34 +267,51 @@ describe('warm verification (S4)', () => {
   });
 });
 
-describe('secret expiry (S6)', () => {
-  it('expires an agent 90 days after registration and answers like a revoked agent', async () => {
+describe('a connected computer', () => {
+  it('stays signed in without a time limit', async () => {
     const agent = await register();
-    expect(agent.expires_at).toBe(new Date(start + 90 * DAY).toISOString());
-    expect(await getStore().getDoc(agents.buildAgentPath(org, agent.agent_id))).toMatchObject({ expires_at: new Date(start + 90 * DAY).toISOString() });
-    expect((await agents.listBuildAgents(org)).agents[0]).toMatchObject({ expires_at: new Date(start + 90 * DAY).toISOString() });
-    advance(90 * DAY - 1000);
-    expect(await (await heartbeat(agent)).json()).toMatchObject({ revoked: false });
+    expect(agent).not.toHaveProperty('expires_at');
+    advance(2 * 365 * DAY);
+    expect(await (await heartbeat(agent)).json()).toMatchObject({ revoked: false, deactivated: false });
     const key = await enqueue('site', 'job-site');
-    const claimed = await (await agentClaim(agent.credential)).json();
-    expect(claimed).toMatchObject({ key });
-    advance(1000);
-    // The step it holds stops at its next lease call.
-    expect(await (await runner('heartbeat', `Bearer ${claimed.token}`, { key, lease_id: claimed.lease_id, revision: claimed.revision })).json()).toMatchObject({ code: 'build_agent_revoked' });
-    expect(await agents.readyAgentFor(org, 'site', 'publication')).toBeNull();
-    expect(await (await heartbeat(agent)).json()).toMatchObject({ revoked: true, reason: 'expired', enabled_sites: [] });
-    const refused = await agentClaim(agent.credential);
-    expect(refused.status).toBe(401);
-    expect(await refused.json()).toMatchObject({ code: 'build_agent_revoked', details: { reason: 'expired' } });
-    expect((await agents.listBuildAgents(org)).agents[0]).toMatchObject({ status: 'revoked', revoked_reason: 'expired' });
+    expect(await (await agentClaim(agent.credential)).json()).toMatchObject({ key });
   });
 
-  it('counts an agent registered without an expiry from its registration', async () => {
+  it('builds nothing while deactivated, gives its step back and works again without a new sign-in', async () => {
     const agent = await register();
-    const stored = (await getStore().getDoc<Record<string, unknown>>(agents.buildAgentPath(org, agent.agent_id)))!;
-    const { id: _id, expires_at: _expires, ...legacy } = stored;
-    await getStore().setDoc(agents.buildAgentPath(org, agent.agent_id), legacy);
-    advance(90 * DAY);
-    expect(await (await heartbeat(agent)).json()).toMatchObject({ revoked: true, reason: 'expired' });
+    await heartbeat(agent);
+    const key = await enqueue('site', 'job-site');
+    expect(await agents.readyAgentFor(org, 'site', 'publication')).not.toBeNull();
+    const claimed = await (await agentClaim(agent.credential)).json();
+    expect(claimed).toMatchObject({ key });
+    expect(await agents.setBuildAgentActive(org, agent.agent_id, false, 'admin')).toMatchObject({ status: 'deactivated', revoked_at: null });
+    expect(await agents.readyAgentFor(org, 'site', 'publication')).toBeNull();
+    const lease = { key, lease_id: claimed.lease_id, revision: claimed.revision };
+    for (const action of ['heartbeat', 'upload', 'complete', 'fail']) {
+      const refused = await runner(action, `Bearer ${claimed.token}`, lease);
+      expect(refused.status, action).toBe(409);
+      expect(await refused.json()).toMatchObject({ code: 'build_agent_deactivated' });
+    }
+    expect(await (await heartbeat(agent)).json()).toMatchObject({ revoked: false, deactivated: true, enabled_sites: [] });
+    expect((await runner('release', `Bearer ${claimed.token}`, { ...lease, reason: 'agent_stopped' })).status).toBe(200);
+    expect(await task(key)).toMatchObject({ status: 'queued', runner: null });
+    expect(await (await agentClaim(agent.credential)).json()).toBeNull();
+    const first = (await agents.readBuildAgent(org, agent.agent_id)).deactivated_at;
+    advance(1000);
+    expect((await agents.setBuildAgentActive(org, agent.agent_id, false, 'other')).deactivated_at).toBe(first);
+    await agents.setBuildAgentActive(org, agent.agent_id, true, 'admin');
+    expect(await (await heartbeat(agent)).json()).toMatchObject({ deactivated: false });
+    expect((await agents.readBuildAgent(org, agent.agent_id)).status).toBe('online');
+    expect(await (await agentClaim(agent.credential)).json()).toMatchObject({ key });
+  });
+
+  it('cannot be activated once revoked, and is unknown to another Organization', async () => {
+    const agent = await register();
+    await agents.setBuildAgentActive(org, agent.agent_id, false, 'admin');
+    await expect(agents.setBuildAgentActive('another-org', agent.agent_id, true, 'x')).rejects.toMatchObject({ status: 404 });
+    await agents.revokeBuildAgent(org, agent.agent_id, 'admin');
+    await expect(agents.setBuildAgentActive(org, agent.agent_id, true, 'admin')).rejects.toMatchObject({ code: 'build_agent_revoked' });
+    expect((await agents.readBuildAgent(org, agent.agent_id)).status).toBe('revoked');
+    expect((await agentClaim(agent.credential)).status).toBe(401);
   });
 });

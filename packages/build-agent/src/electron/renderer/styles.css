@@ -26,7 +26,7 @@ a { color: var(--color-primary); }
 .sidebar__label { font-size: 10px; text-transform: uppercase; letter-spacing: .16em; color: var(--sb-text-faint); font-weight: 500; }
 .status { display: flex; align-items: center; gap: 8px; color: var(--sb-text); font-weight: 500; }
 .status::before { content: ''; width: 8px; height: 8px; border-radius: 999px; background: #a1a1aa; flex: none; }
-.status.ready::before { background: #4ade80; } .status.busy::before, .status.paused::before, .status.stopping::before { background: #f6c177; } .status.unavailable::before, .status.revoked::before { background: #f87171; }
+.status.ready::before { background: #4ade80; } .status.busy::before, .status.paused::before, .status.stopping::before, .status.deactivated::before { background: #f6c177; } .status.unavailable::before, .status.revoked::before { background: #f87171; }
 .sidebar__nav { padding: 0 12px; display: grid; gap: 2px; }
 .sidebar__link { position: relative; font: inherit; text-align: left; padding: 7px 10px 7px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--sb-text-muted); cursor: pointer; line-height: 1.25; transition: color 120ms ease, background 120ms ease; }
 .sidebar__link:hover { background: var(--sb-bg-hover); color: var(--sb-text); }

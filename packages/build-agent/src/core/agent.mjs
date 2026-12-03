@@ -14,11 +14,12 @@ export const jobRevision = job => typeof job?.revision === 'string' ? job.revisi
 
 /** What the window says when the coordinator revoked this agent, by `reason`. */
 export const REVOKED_MESSAGES = {
-  expired: "This computer's sign-in expired after 90 days. Sign in again to keep building.",
   revoked: 'An Organization owner or admin removed this computer. Sign in again to keep building.',
   grant_revoked: "This computer's sign-in was revoked or has ended. Sign in again to keep building.",
   role_removed: 'The person who connected this computer no longer has the role it needs in the Organization. Someone with that role must sign in again.',
 };
+/** An Organization owner or admin deactivated this computer in the portal; its sign-in is kept. */
+export const DEACTIVATED_MESSAGE = 'An Organization owner or admin deactivated this computer. It builds again when it is activated in the portal.';
 export const revokedMessage = reason => REVOKED_MESSAGES[reason] ?? REVOKED_MESSAGES.revoked;
 
 /** The sandbox a step may run in; anything else (still probing, probe failed) builds nothing. */
@@ -47,7 +48,7 @@ export class BuildAgent extends EventEmitter {
     this.client = client; this.runner = runner; this.capabilities = capabilities;
     this.concurrency = clampConcurrency(concurrency); this.container = container;
     this.sleep = sleep; this.now = now; this.log = log;
-    this.paused = false; this.revoked = false; this.stopping = false; this.stopped = false;
+    this.paused = false; this.revoked = false; this.deactivated = false; this.stopping = false; this.stopped = false;
     this.settings = { enabled_sites: 'all', poll_ms: 5000, fallback_ms: 60_000 };
     /** @type {Map<string, any>} */ this.active = new Map();
     this.queue = []; this.lastError = null; this.lastHeartbeatAt = null; this.connected = false;
@@ -63,14 +64,14 @@ export class BuildAgent extends EventEmitter {
   /** The state the coordinator sees. */
   get state() {
     if (this.stopping || this.revoked || !this.containerReady || this.version.update_required) return 'unavailable';
-    if (this.paused) return 'paused';
+    if (this.paused || this.deactivated) return 'paused';
     return this.slotsFree === 0 ? 'busy' : 'ready';
   }
 
   /** The container engine works and its sandbox is known: a step never starts while the probe is unfinished or failed. */
   get containerReady() { return Boolean(this.container.ok) && KNOWN_SANDBOXES.has(this.container.sandbox); }
 
-  canClaim() { return !this.stopping && !this.revoked && !this.version.update_required && !this.paused && this.containerReady && this.slotsFree > 0 && this.hasEligibleSites; }
+  canClaim() { return !this.stopping && !this.revoked && !this.version.update_required && !this.paused && !this.deactivated && this.containerReady && this.slotsFree > 0 && this.hasEligibleSites; }
 
   #setVersion(gate) {
     const before = this.version;
@@ -106,6 +107,24 @@ export class BuildAgent extends EventEmitter {
     this.emit('revoked', reason);
   }
 
+  #setDeactivated(value) {
+    if (value === this.deactivated) return;
+    this.deactivated = value;
+    this.log(value ? DEACTIVATED_MESSAGE : 'activated again in the portal');
+    // The coordinator refuses the running steps from now on; another computer or the cloud builds them.
+    if (value) this.#handBack(); else this.wake();
+  }
+
+  /** Stop every running build and give its step back. */
+  #handBack() {
+    return Promise.all([...this.active.values()].filter(build => !build.stopping && !build.ended).map(async build => {
+      build.stopping = true;
+      await build.handle?.stop().catch(() => {});
+      try { const outcome = await this.client.release(build.job, jobRevision(build.job), build.stage); this.log(`${outcome} ${build.task.slice(0, 12)} after stopping it`); }
+      catch (error) { this.log(`could not hand back ${build.task.slice(0, 12)}: ${error.message}`); }
+    }));
+  }
+
   async heartbeatOnce() {
     try {
       const settings = await this.client.heartbeat(this.heartbeatPayload());
@@ -114,6 +133,7 @@ export class BuildAgent extends EventEmitter {
       if (this.lastError && !this.revoked) this.lastError = null;
       this.#setVersion(settings);
       if (settings.revoked) this.#revoke(settings.reason);
+      else this.#setDeactivated(settings.deactivated);
     } catch (error) { this.#refuse(error); }
     this.#changed();
   }
@@ -150,7 +170,7 @@ export class BuildAgent extends EventEmitter {
       await this.client.release(job, jobRevision(job)).catch(() => {});
       return 'error';
     }
-    if (this.stopping || this.revoked || !this.containerReady) { await this.client.release(job, jobRevision(job)).catch(() => {}); return 'skipped'; }
+    if (this.stopping || this.revoked || this.deactivated || !this.containerReady) { await this.client.release(job, jobRevision(job)).catch(() => {}); return 'skipped'; }
     try { this.#start(job); }
     catch (error) {
       // The step could not start (for example, the sandbox became unknown meanwhile): give it back at once.
@@ -186,7 +206,15 @@ export class BuildAgent extends EventEmitter {
     build.done = handle.done.then(async ({ code }) => {
       if (code !== 0 && !build.stopping) {
         // The executor reports its own failures; this covers a container that ended before it could.
-        try { await this.client.reportFailure(job, jobRevision(job), code === 137 ? 'build_agent_container_killed' : 'build_agent_container_exit', build.stage); }
+        try {
+          const reported = await this.client.reportFailure(job, jobRevision(job), code === 137 ? 'build_agent_container_killed' : 'build_agent_container_exit', build.stage);
+          // Refused: the step may have stopped because this computer was deactivated. Then give it back now, not when its lease expires.
+          if (!reported) {
+            build.ended = true;
+            await this.heartbeatOnce();
+            if (this.deactivated) { build.stopping = true; await this.client.release(job, jobRevision(job), build.stage); }
+          }
+        }
         catch (error) { this.log(`could not report ${job.key.slice(0, 12)}: ${error.message}`); }
       }
       this.active.delete(job.key);
@@ -252,14 +280,7 @@ export class BuildAgent extends EventEmitter {
    */
   async stop({ force = false } = {}) {
     this.stopping = true; this.wake(); this.#changed();
-    if (force) {
-      await Promise.all([...this.active.values()].map(async build => {
-        build.stopping = true;
-        await build.handle.stop().catch(() => {});
-        try { const outcome = await this.client.release(build.job, jobRevision(build.job), build.stage); this.log(`${outcome} ${build.task.slice(0, 12)} after stopping it`); }
-        catch (error) { this.log(`could not hand back ${build.task.slice(0, 12)}: ${error.message}`); }
-      }));
-    }
+    if (force) await this.#handBack();
     await Promise.all([...this.active.values()].map(build => build.done));
     await this.heartbeatOnce();
     this.abort.abort(); this.wake();
@@ -270,8 +291,8 @@ export class BuildAgent extends EventEmitter {
   snapshot() {
     const now = this.now();
     return {
-      state: this.revoked ? 'revoked' : this.stopped ? 'stopped' : this.stopping ? 'stopping' : this.state,
-      paused: this.paused, revoked: this.revoked, revoked_reason: this.revokedReason ?? null, connected: this.connected, last_error: this.lastError, last_heartbeat_at: this.lastHeartbeatAt, version: this.version,
+      state: this.revoked ? 'revoked' : this.stopped ? 'stopped' : this.stopping ? 'stopping' : this.deactivated ? 'deactivated' : this.state,
+      paused: this.paused, deactivated: this.deactivated, revoked: this.revoked, revoked_reason: this.revokedReason ?? null, connected: this.connected, last_error: this.lastError, last_heartbeat_at: this.lastHeartbeatAt, version: this.version,
       slots_total: this.concurrency, slots_free: this.slotsFree, container: this.container, settings: this.settings,
       active: [...this.active.values()].map(build => ({ task: build.task, site_id: build.site_id, kind: build.kind, stage: build.stage, progress: build.progress,
         started_at: build.started_at, elapsed_ms: now - build.started_at, log: build.log.tail(40) })),

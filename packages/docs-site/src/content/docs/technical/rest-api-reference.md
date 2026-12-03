@@ -509,7 +509,20 @@ Choose which Sites the organization’s local build agents (the Typeroll Build A
 
 Permission: `read`
 
-List the organization’s local build agents: name, platform, concurrency, scope (organization or one Site), status (online, busy, offline or revoked; online means a heartbeat in the last 30 seconds), last_heartbeat_at, current_work (Site, step kind, stage, progress 0–1) and who approved it, plus local_builds. Never returns agent secrets. Agents are registered only from the Typeroll Build Agent app with an owner’s or admin’s approval. Requires an organization API key; REST: GET /api/v1/publishing/build-agents.
+List the organization’s local build agents: name, platform, concurrency, scope (organization or one Site), status (online, busy, offline, deactivated or revoked; online means a heartbeat in the last 30 seconds), last_heartbeat_at, current_work (Site, step kind, stage, progress 0–1) and who approved it, plus local_builds. Never returns agent secrets. Agents are registered only from the Typeroll Build Agent app with an owner’s or admin’s approval. Requires an organization API key; REST: GET /api/v1/publishing/build-agents.
+
+### `set_organization_build_agent_active`
+
+`POST /api/v1/publishing/build-agents/{agent_id}`
+
+Permission: `write`
+
+Deactivate a local build agent (active: false) or activate it again (active: true). A deactivated agent gets no builds, and a build it is running stops and starts again on another agent or the cloud build engine. Its sign-in is kept, so activating it needs no new sign-in; a revoked agent answers 409 build_agent_revoked. Requires an organization API key and agent_id from list_organization_build_agents; REST: POST /api/v1/publishing/build-agents/{agent_id}.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `agent_id` | path | string | yes |  |
+| `active` | body | boolean | yes |  |
 
 ### `revoke_organization_build_agent`
 

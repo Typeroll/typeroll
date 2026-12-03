@@ -11,7 +11,7 @@ afterEach(async () => { if (root) await act(async () => root.unmount()); documen
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const agent = (overrides: Record<string, unknown> = {}) => ({
   id: 'ba' + 'a'.repeat(24), name: 'Studio Mac', platform: 'macos', arch: 'arm64', app_version: '0.1.0', concurrency: 2,
-  scope: { type: 'organization' }, created_by: 'user-1', created_by_email: 'ada@example.com', created_at: '2026-12-01T10:00:00Z', expires_at: '2027-03-01T10:00:00Z',
+  scope: { type: 'organization' }, created_by: 'user-1', created_by_email: 'ada@example.com', created_at: '2026-12-01T10:00:00Z',
   status: 'busy', online: true, reported_state: 'busy', last_heartbeat_at: new Date(NOW - 5000).toISOString(), slots_total: 2, slots_free: 1,
   container: { ok: true, engine: 'docker', version: '27.0' },
   current_work: [{ task: 'f'.repeat(64), site_id: 'shop', site_name: 'Shop', kind: 'publication', stage: 'render', progress: 0.42 }],
@@ -27,9 +27,10 @@ const AGENTS = [
 const settings = (revision: string, local_builds: Record<string, unknown> = { enabled: true, sites: 'all', fallback_ms: 60000 }) => ({ selection: { provider: 'cloudflare', revision }, local_builds });
 const SITES = { sites: [{ site_id: 'shop', name: 'Shop' }, { site_id: 'blog', name: 'Blog' }] };
 
-function route(handlers: { agents?: () => unknown; builds?: () => unknown; post?: (body: Record<string, unknown>) => Response; remove?: () => Response }) {
+function route(handlers: { agents?: () => unknown; builds?: () => unknown; post?: (body: Record<string, unknown>) => Response; remove?: () => Response; active?: (body: Record<string, unknown>) => Response }) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith('/api/orgs/publishing/build-agents/') && init?.method === 'DELETE') return handlers.remove!();
+    if (url.startsWith('/api/orgs/publishing/build-agents/') && init?.method === 'POST') return handlers.active!(JSON.parse(init.body as string));
     if (url === '/api/orgs/publishing/build-agents') return Response.json(handlers.agents?.() ?? { agents: AGENTS, local_builds: { enabled: true, sites: 'all', fallback_ms: 60000 }, online_window_ms: 30000 });
     if (url === '/api/orgs/publishing/builds' && init?.method === 'POST') return handlers.post!(JSON.parse(init.body as string));
     if (url === '/api/orgs/publishing/builds') return Response.json(handlers.builds?.() ?? settings('rev-1'));
@@ -257,13 +258,24 @@ it('labels an active build that a build agent runs', async () => {
   expect(items[1]).toContain('main · Cloudflare · Building');
 });
 
-it('shows when each computer has to sign in again', async () => {
-  vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.stubGlobal('fetch', route({ agents: () => ({ agents: [agent(), agent({ id: 'ba' + 'd'.repeat(24), name: 'Late laptop', expires_at: new Date(NOW - 1000).toISOString() }),
-    agent({ id: 'ba' + 'e'.repeat(24), name: 'Expired', status: 'revoked', online: false, current_work: [], revoked_at: new Date(NOW).toISOString(), revoked_reason: 'expired' })],
-    local_builds: { enabled: true, sites: 'all', fallback_ms: 60000 }, online_window_ms: 30000 }) }));
+it('deactivates a computer after asking, and activates it again', async () => {
+  const bodies: unknown[] = [];
+  let deactivated = false;
+  vi.stubGlobal('fetch', route({ agents: () => ({ agents: [agent(deactivated ? { status: 'deactivated', deactivated_at: new Date().toISOString(), current_work: [] } : {})], local_builds: { enabled: true, sites: 'all', fallback_ms: 60000 }, online_window_ms: 30000 }),
+    active: body => { bodies.push(body); deactivated = body.active === false; return Response.json({ agent: {} }); } }));
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm); window.confirm = confirm;
   const container = await mount();
-  expect(container.querySelector('[data-agent="ba' + 'a'.repeat(24) + '"]')?.textContent).toContain('Expires in 89 days');
-  expect(container.querySelector('[data-agent="ba' + 'd'.repeat(24) + '"]')?.textContent).toContain('Expired · sign in again from the app');
-  expect(container.querySelector('[data-agent="ba' + 'e'.repeat(24) + '"]')?.textContent).toContain('Its sign-in expired after 90 days');
+  await act(async () => { button(container, 'Deactivate').click(); });
+  expect(bodies).toEqual([]);
+  confirm.mockReturnValue(true);
+  await act(async () => { button(container, 'Deactivate').click(); });
+  expect(bodies).toEqual([{ active: false }]);
+  expect(container.querySelector('.build-agents__badge')?.textContent).toBe('Deactivated');
+  expect(container.querySelector('.publishing-card__status')?.textContent).toContain('0 of 1 build agent online');
+  expect(container.textContent).toContain('It is still signed in.');
+  expect(container.textContent).not.toMatch(/90 days|Expires/);
+  await act(async () => { button(container, 'Activate').click(); });
+  expect(bodies).toEqual([{ active: false }, { active: true }]);
+  expect(button(container, 'Deactivate')).toBeTruthy();
 });

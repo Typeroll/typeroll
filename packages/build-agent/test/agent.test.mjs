@@ -218,7 +218,7 @@ test('a claimed step that cannot start is handed back at once', async () => {
 
 test('a revoked agent says why, by the coordinator\'s reason', async () => {
   const { REVOKED_MESSAGES } = await import('../src/core/agent.mjs');
-  for (const reason of ['expired', 'revoked', 'grant_revoked', 'role_removed']) {
+  for (const reason of ['revoked', 'grant_revoked', 'role_removed']) {
     const client = fakeClient({ heartbeat: { revoked: true, reason } });
     const subject = agent({ client, runner: fakeRunner() });
     const reasons = []; subject.on('revoked', value => reasons.push(value));
@@ -227,11 +227,43 @@ test('a revoked agent says why, by the coordinator\'s reason', async () => {
     assert.deepEqual(reasons, [reason]);
     assert.equal(subject.snapshot().revoked_reason, reason);
   }
-  assert.match(REVOKED_MESSAGES.expired, /expired after 90 days.*[Ss]ign in again/);
   const { PortalError } = await import('../src/core/api.mjs');
   const subject = agent({ client: fakeClient({ claims: [new PortalError(401, 'revoked', 'build_agent_revoked', { reason: 'role_removed' })] }), runner: fakeRunner() });
   await subject.claimOnce();
   assert.equal(subject.lastError, REVOKED_MESSAGES.role_removed);
+});
+
+test('deactivated in the portal: running builds are handed back, nothing is claimed, and activating is enough', async () => {
+  const client = fakeClient({ claims: [job('a'), job('b')] }), runner = fakeRunner();
+  const subject = agent({ client, runner });
+  await subject.claimOnce();
+  client.heartbeat = async () => ({ enabled_sites: [], poll_ms: 5000, fallback_ms: 60000, revoked: false, deactivated: true });
+  await subject.heartbeatOnce();
+  await tick(); await tick();
+  assert.deepEqual(client.released.map(entry => entry.key), [job('a').key]);
+  assert.equal(subject.snapshot().state, 'deactivated');
+  assert.equal(subject.heartbeatPayload().state, 'paused');
+  assert.equal(subject.revoked, false);
+  assert.equal(await subject.claimOnce(), 'skipped');
+  client.heartbeat = async () => ({ enabled_sites: 'all', poll_ms: 5000, fallback_ms: 60000, revoked: false, deactivated: false });
+  await subject.heartbeatOnce();
+  assert.equal(await subject.claimOnce(), 'claimed');
+});
+
+test('a step that stopped because of the deactivation is given back once, and an ordinary refusal is still a failure', async () => {
+  for (const deactivated of [true, false]) {
+    const client = fakeClient({ claims: [job('a')] }), runner = fakeRunner();
+    const subject = agent({ client, runner });
+    await subject.claimOnce();
+    client.reportFailure = async () => false;
+    client.heartbeat = async () => ({ enabled_sites: 'all', poll_ms: 5000, fallback_ms: 60000, revoked: false, deactivated });
+    const { done } = subject.active.get(job('a').key);
+    runner.started[0].finish(1);
+    await done;
+    assert.equal(client.released.length, deactivated ? 1 : 0);
+    assert.equal(subject.recent[0].status, deactivated ? 'stopped' : 'failed');
+    assert.equal(subject.active.size, 0);
+  }
 });
 
 test('a 403 cache refusal never revokes the agent', async () => {

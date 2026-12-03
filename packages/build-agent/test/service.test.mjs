@@ -25,7 +25,7 @@ test('sign-in registers this computer, stores the credential and starts building
     if (target.pathname === '/token') return json({ access_token: 'access' });
     if (target.pathname === '/api/build-agents') {
       assert.deepEqual(JSON.parse(init.body).scope, { type: 'organization' });
-      return json({ agent_id: 'agt_1', org_id: 'org_1', agent_secret: 'x'.repeat(40), org_name: 'Northwind', expires_at: '2027-03-02T00:00:00.000Z' }, 201);
+      return json({ agent_id: 'agt_1', org_id: 'org_1', agent_secret: 'x'.repeat(40), org_name: 'Northwind' }, 201);
     }
     if (target.pathname.endsWith('/heartbeat')) { heartbeats.push(JSON.parse(init.body)); return json({ enabled_sites: 'all', poll_ms: 60000, fallback_ms: 60000, revoked: false }); }
     if (target.pathname.endsWith('/queue')) return json([]);
@@ -51,7 +51,7 @@ test('sign-in registers this computer, stores the credential and starts building
     assert.ok(probes.every(args => args.includes(`sha256:${'e'.repeat(64)}`) && args.includes(`seccomp=${path.join(context, 'seccomp-bubblewrap.json')}`)), 'the probe runs the image ID with the bundled profile');
     await service.signIn({ portal: 'https://portal.example.com', scopeType: 'organization', name: 'Laptop' });
     const snapshot = service.snapshot();
-    assert.deepEqual(snapshot.credential, { portal: 'https://portal.example.com', agent_id: 'agt_1', org_id: 'org_1', org_name: 'Northwind', site_id: null, site_name: null, scope_type: 'organization', name: 'Laptop', expires_at: '2027-03-02T00:00:00.000Z' });
+    assert.deepEqual(snapshot.credential, { portal: 'https://portal.example.com', agent_id: 'agt_1', org_id: 'org_1', org_name: 'Northwind', site_id: null, site_name: null, scope_type: 'organization', name: 'Laptop' });
     assert.ok(!JSON.stringify(snapshot).includes('x'.repeat(40)), 'the window never sees the agent secret');
     assert.equal((await credentials.load()).agent_secret, 'x'.repeat(40));
     assert.equal(snapshot.settings.concurrency, 2, 'default: half the CPUs, at most two');

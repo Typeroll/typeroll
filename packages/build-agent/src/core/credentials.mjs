@@ -11,8 +11,7 @@ import { execCommand } from './process.mjs';
 
 const FIELDS = ['portal', 'agent_id', 'org_id', 'agent_secret', 'name', 'scope_type'];
 export function validCredential(value) {
-  return Boolean(value) && FIELDS.every(key => typeof value[key] === 'string' && value[key]) && ['organization', 'site'].includes(value.scope_type)
-    && (value.expires_at === undefined || value.expires_at === null || typeof value.expires_at === 'string');
+  return Boolean(value) && FIELDS.every(key => typeof value[key] === 'string' && value[key]) && ['organization', 'site'].includes(value.scope_type);
 }
 
 /**

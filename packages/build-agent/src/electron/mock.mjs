@@ -14,8 +14,7 @@ export function mockSnapshot(now = Date.now()) {
   const minutes = n => now - n * 60_000;
   return {
     app_version: '0.1.0', signed_in: true, signing_in: null, error: null,
-    credential: { portal: 'https://app.typeroll.com', agent_id: 'agt_7f3k2m', org_id: 'org_north', org_name: 'Northwind Studio', site_id: null, site_name: null, scope_type: 'organization', name: 'Studio Mac mini',
-      expires_at: new Date(now + 83 * 86_400_000).toISOString() },
+    credential: { portal: 'https://app.typeroll.com', agent_id: 'agt_7f3k2m', org_id: 'org_north', org_name: 'Northwind Studio', site_id: null, site_name: null, scope_type: 'organization', name: 'Studio Mac mini' },
     engine: { ok: true, state: 'running', engine: 'docker', version: '29.5.2', cpus: 8, memory: 16 * 1024 ** 3, arch: 'aarch64' },
     image: { state: 'ready', tag: 'typeroll-build-agent:0.1.0', platform: 'linux/arm64' },
     sandbox: { sandbox: 'bubblewrap' },

@@ -20,7 +20,6 @@ test('registration sends the contract body with the OAuth token and validates th
   assert.equal(calls[0].headers.Authorization, 'Bearer oauth-access');
   assert.deepEqual(calls[0].body, { name: 'Laptop', platform: 'darwin', arch: 'arm64', app_version: '0.1.0', concurrency: 2, scope: { type: 'site', site_id: 'site_9' } });
   assert.equal(result.site_id, 'site_9');
-  assert.equal(result.expires_at, null, 'no expiry named');
   await assert.rejects(registerAgent({ portal: 'https://p.example', accessToken: 't', name: 'n', platform: 'linux', arch: 'x64', appVersion: '0.1.0', concurrency: 1, scope: { type: 'site', site_id: 'site_9' } },
     recorder([[201, { agent_id: 'agt_1', org_id: 'org_1', agent_secret: 'short' }]]).fetchImpl), /unexpected response/);
   await assert.rejects(registerAgent({ portal: 'https://p.example', accessToken: 't', name: 'n', platform: 'linux', arch: 'x64', appVersion: '0.1.0', concurrency: 1, scope: { type: 'agency' } }, fetchImpl), TypeError);
@@ -30,7 +29,7 @@ test('agent calls use the Agent credential; claims add provider agent to the exe
   const { calls, fetchImpl } = recorder([[200, { enabled_sites: ['s1', 7], poll_ms: 10, fallback_ms: 60000, revoked: false }], [200, [{ task: 't' }]], [200, null]]);
   const subject = client(fetchImpl);
   const settings = await subject.heartbeat({ state: 'ready', slots_total: 1, slots_free: 1, container: { ok: true, engine: 'docker' }, active: [] });
-  assert.deepEqual(settings, { enabled_sites: ['s1'], poll_ms: 1000, fallback_ms: 60000, revoked: false, min_version: null, latest_version: null, update_required: false });
+  assert.deepEqual(settings, { enabled_sites: ['s1'], poll_ms: 1000, fallback_ms: 60000, revoked: false, deactivated: false, min_version: null, latest_version: null, update_required: false });
   assert.deepEqual(await subject.queue(), [{ task: 't' }]);
   assert.equal(await subject.claim({ protocol: 1, render_cache: true }), null);
   assert.deepEqual(calls.map(call => [call.method, call.url.replace('https://portal.example.com', '')]),
@@ -68,9 +67,9 @@ test('a failure the executor already reported is not reported twice', async () =
 });
 
 test('heartbeat answers fall back to safe defaults', () => {
-  assert.deepEqual(heartbeatSettings(null), { enabled_sites: [], fallback_ms: 60000, poll_ms: 5000, revoked: false, min_version: null, latest_version: null, update_required: false });
+  assert.deepEqual(heartbeatSettings(null), { enabled_sites: [], fallback_ms: 60000, poll_ms: 5000, revoked: false, deactivated: false, min_version: null, latest_version: null, update_required: false });
   assert.deepEqual(heartbeatSettings({ enabled_sites: 'all', poll_ms: 999_999, revoked: 'yes', min_version: '0.1.0', latest_version: 'latest', update_required: 'true' }),
-    { enabled_sites: 'all', fallback_ms: 60000, poll_ms: 60000, revoked: false, min_version: '0.1.0', latest_version: null, update_required: false });
+    { enabled_sites: 'all', fallback_ms: 60000, poll_ms: 60000, revoked: false, deactivated: false, min_version: '0.1.0', latest_version: null, update_required: false });
 });
 
 test('a claim below the minimum version is a 426 the agent understands', async () => {
@@ -79,17 +78,12 @@ test('a claim below the minimum version is a 426 the agent understands', async (
   assert.throws(() => new AgentClient({ portal: 'https://p.example', agentId: 'a', orgId: 'o', secret: 's', appVersion: 'dev' }), TypeError);
 });
 
-test('registration keeps the secret\'s expiry when the portal names one', async () => {
-  const body = { agent_id: 'ba' + 'f'.repeat(24), org_id: 'org_1', agent_secret: 'S'.repeat(43), expires_at: '2027-03-02T10:00:00.000Z' };
-  const input = { portal: 'https://p.example', accessToken: 't', name: 'n', platform: 'linux', arch: 'x64', appVersion: '0.1.0', concurrency: 1, scope: { type: 'organization' } };
-  assert.equal((await registerAgent(input, recorder([[201, body]]).fetchImpl)).expires_at, '2027-03-02T10:00:00.000Z');
-  assert.equal((await registerAgent(input, recorder([[201, { ...body, expires_at: 'soon' }]]).fetchImpl)).expires_at, null);
-});
-
 test('revocation reasons are read from heartbeats and 401 answers; a 403 cache refusal is not a revocation', async () => {
-  assert.deepEqual(heartbeatSettings({ revoked: true, reason: 'expired' }).reason, 'expired');
+  assert.deepEqual(heartbeatSettings({ revoked: true, reason: 'role_removed' }).reason, 'role_removed');
+  assert.equal(heartbeatSettings({ revoked: false, deactivated: true }).deactivated, true);
+  assert.equal(heartbeatSettings({ revoked: false, deactivated: 'yes' }).deactivated, false);
   assert.deepEqual(heartbeatSettings({ revoked: true, reason: 'something new' }).reason, 'revoked');
-  assert.equal('reason' in heartbeatSettings({ revoked: false, reason: 'expired' }), false);
+  assert.equal('reason' in heartbeatSettings({ revoked: false, reason: 'role_removed' }), false);
   await assert.rejects(client(recorder([[401, { error: 'revoked', code: 'build_agent_revoked', details: { reason: 'grant_revoked' } }]]).fetchImpl).queue(),
     error => error.revoked && error.reason === 'grant_revoked');
   await assert.rejects(client(recorder([[403, { error: 'Agents never write the dependency cache.', code: 'build_agent_cache_write_refused' }]]).fetchImpl).claim({ protocol: 1 }),

@@ -14,14 +14,13 @@ interface SiteChoice { id: string; name: string }
 const DEFAULT_LOCAL_BUILDS: LocalBuildSettings = { enabled: false, sites: 'all', fallback_ms: 60_000 };
 const FALLBACK_SECONDS = { min: 15, max: 600 } as const;
 const POLL_MS = 15_000;
-const STATUS_LABEL: Record<BuildAgentSummary['status'], string> = { online: 'Online', busy: 'Busy', offline: 'Offline', revoked: 'Revoked' };
+const STATUS_LABEL: Record<BuildAgentSummary['status'], string> = { online: 'Online', busy: 'Busy', offline: 'Offline', deactivated: 'Deactivated', revoked: 'Revoked' };
 const PLATFORM_LABEL: Record<string, string> = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
 const KIND_LABEL: Record<string, string> = { publication: 'Publication', static_verification: 'Static file check', media_preparation: 'Media preparation' };
 const REVOKED_REASON: Record<string, string> = {
   revoked: 'Revoked by an Organization administrator',
-  grant_revoked: 'Its sign-in was revoked or expired',
+  grant_revoked: 'Its sign-in was revoked',
   role_removed: 'The person who approved it no longer has the required role',
-  expired: 'Its sign-in expired after 90 days',
 };
 
 const toDraft = (settings: LocalBuildSettings): Draft => ({
@@ -42,15 +41,6 @@ function lastSeen(iso: string | null, now: number): string {
   if (diff < day) return `${Math.floor(diff / hour)} h ago`;
   if (diff < 30 * day) return `${Math.floor(diff / day)} d ago`;
   return new Date(time).toLocaleDateString();
-}
-
-/** "expires in N days" for an agent's sign-in, or "expired". */
-export function expiresIn(iso: string | null | undefined, now: number): string | null {
-  const time = Date.parse(iso ?? '');
-  if (!Number.isFinite(time)) return null;
-  if (time <= now) return 'Expired · sign in again from the app';
-  const days = Math.ceil((time - now) / (24 * 60 * 60_000));
-  return `Expires in ${days} day${days === 1 ? '' : 's'}`;
 }
 
 async function readJson(response: Response): Promise<Record<string, any>> {
@@ -183,6 +173,19 @@ export default function BuildAgents() {
   function announce(settings: SettingsResponse) {
     window.dispatchEvent(new CustomEvent<BuildSettingsEventDetail>(BUILD_SETTINGS_EVENT, { detail: { source: 'agents', settings } }));
   }
+  async function setActive(agent: BuildAgentSummary, active: boolean) {
+    if (inFlight.current) return;
+    if (!active && !window.confirm(`Deactivate the build agent “${agent.name}”? It stops building at once. Builds it is running start again elsewhere. You can activate it again here, without a new sign-in.`)) return;
+    inFlight.current = true; setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await fetch(`/api/orgs/publishing/build-agents/${encodeURIComponent(agent.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active }) });
+      const value = await readJson(response);
+      if (!response.ok) throw Error(value.error || 'Could not change the build agent.');
+      setNotice(`Build agent “${agent.name}” ${active ? 'activated' : 'deactivated'}.`);
+      await loadAgents(true);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not change the build agent.'); }
+    finally { inFlight.current = false; setBusy(false); }
+  }
   async function revoke(agent: BuildAgentSummary) {
     if (inFlight.current) return;
     if (!window.confirm(`Revoke the build agent “${agent.name}”? It stops building for this Organization at once, and its sign-in is revoked. To build on this computer again, sign in from the Typeroll Build Agent app again.`)) return;
@@ -199,7 +202,7 @@ export default function BuildAgents() {
 
   const live = agents?.filter(agent => agent.status !== 'revoked') ?? [];
   const revoked = agents?.filter(agent => agent.status === 'revoked') ?? [];
-  const online = live.filter(agent => agent.online).length;
+  const online = live.filter(agent => agent.online && agent.status !== 'deactivated').length;
   const settings = saved?.local_builds;
   const state: PublishingState = error || listError ? 'error' : !agents || !saved ? 'waiting' : settings?.enabled && online ? 'ready' : 'neutral';
   const status = !agents && !listError ? 'Loading…' : !agents ? 'Could not load build agents'
@@ -223,9 +226,9 @@ export default function BuildAgents() {
           <div><dt>Parallel builds</dt><dd>{active ? `${agent.slots_free} of ${agent.slots_total} free` : `${agent.concurrency}`}</dd></div>
           <div><dt>Last seen</dt><dd>{lastSeen(agent.last_heartbeat_at, now)}</dd></div>
           {agent.created_by_email && <div><dt>Approved by</dt><dd>{agent.created_by_email}</dd></div>}
-          {agent.status !== 'revoked' && expiresIn(agent.expires_at, now) && <div><dt>Sign-in</dt><dd>{expiresIn(agent.expires_at, now)}</dd></div>}
           {agent.status === 'revoked' && <div><dt>Revoked</dt><dd>{REVOKED_REASON[agent.revoked_reason ?? 'revoked'] ?? 'Revoked'}{agent.revoked_at ? ` · ${lastSeen(agent.revoked_at, now)}` : ''}</dd></div>}
         </dl>
+        {agent.status === 'deactivated' && <p className="muted">Deactivated{agent.deactivated_at ? ` · ${lastSeen(agent.deactivated_at, now)}` : ''}. It builds nothing until you activate it. It is still signed in.</p>}
         {active && agent.reported_state === 'paused' && <p className="muted">Paused on this computer. It builds again when it is resumed in the app.</p>}
         {active && agent.update_required && <p className="muted" role="note">This app version ({agent.app_version}) is too old to build. It updates itself automatically; until then the cloud engine builds.</p>}
         {active && agent.container && !agent.container.ok && <p className="muted">The container engine ({agent.container.engine}) cannot run builds on this computer right now. Open the app there to see why; until then the cloud engine builds.</p>}
@@ -236,13 +239,18 @@ export default function BuildAgents() {
           </li>)}
         </ul>}
       </div>
-      {agent.status !== 'revoked' && <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Revoke ${agent.name}`} onClick={() => void revoke(agent)}>Revoke</button>}
+      {agent.status !== 'revoked' && <div className="build-agents__actions">
+        {agent.status === 'deactivated'
+          ? <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Activate ${agent.name}`} onClick={() => void setActive(agent, true)}>Activate</button>
+          : <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Deactivate ${agent.name}`} onClick={() => void setActive(agent, false)}>Deactivate</button>}
+        <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Revoke ${agent.name}`} onClick={() => void revoke(agent)}>Revoke</button>
+      </div>}
     </li>;
   };
 
   return <PublishingCard id="build-agents" title="Build agents" state={state} status={status}>
     <p>Build agents build this Organization’s publications on members’ own computers, inside a container. The Organization’s cloud build engine stays the fallback, so publishing keeps working when no computer is available.</p>
-    <p>To add a computer, install the Typeroll Build Agent app on it and sign in. An Organization owner or admin can approve it for the whole Organization; a Site administrator can approve it for one Site. A computer’s sign-in lasts 90 days; then the app asks to sign in again. The guide “Build on your own computer” in the Typeroll documentation explains the setup.</p>
+    <p>To add a computer, install the Typeroll Build Agent app on it and sign in. An Organization owner or admin can approve it for the whole Organization; a Site administrator can approve it for one Site. It stays signed in until you deactivate or revoke it here. The guide “Build on your own computer” in the Typeroll documentation explains the setup.</p>
     {agents && !live.length && <p className="muted">No computers build for this Organization yet.</p>}
     {settings && !settings.enabled && live.length > 0 && <p className="muted">Local builds are off. These build agents wait until you turn them on below.</p>}
     {live.length > 0 && <ul className="build-agents__list" aria-label="Build agents">{live.map(agentItem)}</ul>}

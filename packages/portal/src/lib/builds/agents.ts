@@ -20,8 +20,6 @@ export const AGENT_POLL_MS = 5_000;
 /** How often an agent sends a heartbeat. */
 export const AGENT_HEARTBEAT_MS = 10_000;
 export const AGENT_MAX_CONCURRENCY = 8;
-/** An agent's secret is valid this long after registration; then the app signs in again. */
-export const AGENT_SECRET_TTL_MS = 90 * 24 * 60 * 60_000;
 /** The steps an agent builds. Qualification stays with the cloud engine it verifies. */
 export const AGENT_KINDS: ReadonlySet<string> = new Set(['publication', 'static_verification', 'media_preparation']);
 
@@ -42,13 +40,14 @@ export interface BuildAgent {
   /** User id of the person who approved the agent. */
   created_by: string; created_at: string;
   secret_hash: string;
-  /** When the secret stops working (AGENT_SECRET_TTL_MS after registration). */
-  expires_at?: string;
   /** The personal OAuth connection the agent was registered with; revoking it revokes the agent. */
   connection_prefix: string;
   revoked_at: string | null;
-  revoked_reason?: 'revoked' | 'grant_revoked' | 'role_removed' | 'expired' | null;
+  revoked_reason?: 'revoked' | 'grant_revoked' | 'role_removed' | null;
   revoked_by?: string | null;
+  /** Deactivated by an Organization owner or admin: it builds nothing until it is activated again. Its sign-in is kept. */
+  deactivated_at?: string | null;
+  deactivated_by?: string | null;
   /** Milliseconds since the epoch. */
   last_heartbeat_at: number | null;
   last_state: BuildAgentState | null;
@@ -143,7 +142,7 @@ export function agentOnline(agent: Pick<BuildAgent, 'revoked_at' | 'last_heartbe
 /** Online, reporting a working container and a free slot. */
 export function agentReady(agent: BuildAgent, now = Date.now()) {
   const state = agent.last_state;
-  return agentOnline(agent, now) && now < agentExpiresAt(agent) && !agent.update_required && !!state && ['ready', 'busy'].includes(state.state) && state.container.ok && state.slots_free > 0;
+  return agentOnline(agent, now) && !agent.deactivated_at && !agent.update_required && !!state && ['ready', 'busy'].includes(state.state) && state.container.ok && state.slots_free > 0;
 }
 
 // ─── Registration ──────────────────────────────────────────────────────────
@@ -191,7 +190,7 @@ export async function registerBuildAgent(grant: { userId: string; prefix: string
   const store = getStore();
   if (!await store.createDocIfMissing(grantPath(grant.prefix), { org_id: org, agent_id: id, created_at: new Date(now).toISOString() }))
     throw new ConnectionError('This sign-in already registered a build agent. Sign in again from the app to register another.', 409, 'build_agent_grant_used');
-  const agent: BuildAgent = { ...input, created_by: grant.userId, created_at: new Date(now).toISOString(), secret_hash: sha256(secret), expires_at: new Date(now + AGENT_SECRET_TTL_MS).toISOString(), connection_prefix: grant.prefix,
+  const agent: BuildAgent = { ...input, created_by: grant.userId, created_at: new Date(now).toISOString(), secret_hash: sha256(secret), connection_prefix: grant.prefix,
     revoked_at: null, revoked_reason: null, revoked_by: null, last_heartbeat_at: null, last_state: null };
   await store.setDoc(buildAgentPath(org, id), agent);
   await store.setDoc(indexPath(id), { org_id: org });
@@ -199,13 +198,7 @@ export async function registerBuildAgent(grant: { userId: string; prefix: string
   const [orgDoc, siteDoc] = await Promise.all([store.getDoc<{ name?: string }>(paths.org(org)), input.scope.site_id ? store.getDoc<{ name?: string }>(paths.site(org, input.scope.site_id)) : null]);
   return { agent_id: id, org_id: org, ...(input.scope.site_id ? { site_id: input.scope.site_id } : {}), agent_secret: secret,
     scope: input.scope, org_name: orgDoc?.name ?? org, ...(input.scope.site_id ? { site_name: siteDoc?.name ?? input.scope.site_id } : {}),
-    poll_ms: AGENT_POLL_MS, heartbeat_ms: AGENT_HEARTBEAT_MS, expires_at: agent.expires_at };
-}
-
-/** When an agent's secret expires. Agents registered before expiry existed count from their registration. */
-export function agentExpiresAt(agent: Pick<BuildAgent, 'expires_at' | 'created_at'>): number {
-  const stored = Date.parse(agent.expires_at ?? '');
-  return Number.isFinite(stored) ? stored : Date.parse(agent.created_at) + AGENT_SECRET_TTL_MS;
+    poll_ms: AGENT_POLL_MS, heartbeat_ms: AGENT_HEARTBEAT_MS };
 }
 
 // ─── Authentication ────────────────────────────────────────────────────────
@@ -238,8 +231,7 @@ export async function authenticateBuildAgent(header: string | null | undefined, 
   const agent = await store.getDoc<BuildAgent>(buildAgentPath(org, credential.agentId));
   if (!agent || !equalToken(credential.secret, agent.secret_hash)) throw authFailure();
   if (agent.revoked_at) return { org, id: credential.agentId, agent, revoked: true };
-  // An expired secret answers like a revoked agent, so the app asks to sign in again.
-  const problem = !(Date.now() < agentExpiresAt(agent)) ? 'expired' as const : options.checkGrant ? await grantProblem(org, agent) : null;
+  const problem = options.checkGrant ? await grantProblem(org, agent) : null;
   if (problem) {
     await revokeAgentRecord(org, credential.agentId, problem, null);
     const current = await store.getDoc<BuildAgent>(buildAgentPath(org, credential.agentId));
@@ -296,7 +288,23 @@ export async function revokeBuildAgent(org: string, id: string, by: string | nul
 }
 
 /**
- * Lease calls of a step an agent claimed stop once that agent is revoked, its
+ * Deactivate an agent, or activate it again. A deactivated agent keeps its
+ * sign-in and its heartbeat, gets no work, and its running steps stop at their
+ * next lease call; giving them back is still allowed.
+ */
+export async function setBuildAgentActive(org: string, id: string, active: boolean, by: string | null) {
+  const store = getStore(), path = buildAgentPath(org, id);
+  if (!await store.getDoc<BuildAgent>(path)) throw new ConnectionError('Build agent not found.', 404, 'build_agent_not_found');
+  const changed = await store.compareAndUpdateDoc<BuildAgent>(path, current => !current.revoked_at && Boolean(current.deactivated_at) === active,
+    active ? { deactivated_at: null, deactivated_by: null } : { deactivated_at: new Date().toISOString(), deactivated_by: by });
+  const agent = (await store.getDoc<BuildAgent>(path))!;
+  if (agent.revoked_at) throw new ConnectionError('This build agent was revoked. Sign in from the app on that computer to connect it again.', 409, 'build_agent_revoked', { reason: agentRevokedReason(agent) });
+  if (changed) console.info(JSON.stringify({ event: active ? 'build_agent_activated' : 'build_agent_deactivated', org_id: org, agent_id: id }));
+  return describeBuildAgent(org, id, agent);
+}
+
+/**
+ * Lease calls of a step an agent claimed stop once that agent is deactivated or revoked, its
  * sign-in ends, or the person who approved it loses the required role. The
  * last two revoke the agent here, without waiting for its next heartbeat.
  */
@@ -305,10 +313,12 @@ export async function assertBuildAgentActive(org: string, id: string) {
   const agent = AGENT_ID.test(id) ? await getStore().getDoc<BuildAgent>(buildAgentPath(org, id)) : null;
   if (!agent) throw refused('revoked');
   if (agent.revoked_at) throw refused(agentRevokedReason(agent));
-  const problem = !(Date.now() < agentExpiresAt(agent)) ? 'expired' as const : await grantProblem(org, agent);
-  if (!problem) return;
-  await revokeAgentRecord(org, id, problem, null);
-  throw refused(problem);
+  const problem = await grantProblem(org, agent);
+  if (problem) {
+    await revokeAgentRecord(org, id, problem, null);
+    throw refused(problem);
+  }
+  if (agent.deactivated_at) throw new ConnectionError('This build agent is deactivated.', 409, 'build_agent_deactivated');
 }
 
 export async function limitAgent(org: string, id: string, action: 'heartbeat' | 'queue' | 'claim') {
@@ -358,7 +368,8 @@ export async function agentHeartbeat(auth: AuthenticatedAgent, body: Record<stri
     { last_heartbeat_at: now, last_state: state, concurrency: state.slots_total, ...(version ? { app_version: version } : {}), update_required: versions.update_required });
   if (!saved) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true,
     reason: agentRevokedReason((await getStore().getDoc<BuildAgent>(buildAgentPath(auth.org, auth.id))) ?? auth.agent), ...versions };
-  return { enabled_sites: agentSites(auth.agent, settings), fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: false, ...versions };
+  const deactivated = Boolean(auth.agent.deactivated_at);
+  return { enabled_sites: deactivated ? [] : agentSites(auth.agent, settings), fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: false, deactivated, ...versions };
 }
 
 // ─── Coordinator ───────────────────────────────────────────────────────────
@@ -382,8 +393,9 @@ async function agentRunningSteps(org: string, id: string, now = Date.now()) {
   return tasks.filter(task => task.runner?.type === 'agent' && task.runner.agent_id === id && task.lease_until > now).length;
 }
 
-/** The claim filter for this agent, or null when it may not claim now (no enabled Site, or every slot is in use). */
+/** The claim filter for this agent, or null when it may not claim now (deactivated, no enabled Site, or every slot is in use). */
 export async function agentClaimFilter(auth: AuthenticatedAgent, now = Date.now()) {
+  if (auth.agent.deactivated_at) return null;
   const settings = await readLocalBuilds(auth.org);
   const sites = agentSites(auth.agent, settings);
   if (sites !== 'all' && !sites.length) return null;
@@ -429,7 +441,7 @@ export async function agentQueue(auth: AuthenticatedAgent, now = Date.now()) {
   return { queue: entries.filter(entry => entry !== null).sort((a, b) => (a!.queued_at ?? '').localeCompare(b!.queued_at ?? '')) };
 }
 
-export type BuildAgentStatus = 'online' | 'busy' | 'offline' | 'revoked';
+export type BuildAgentStatus = 'online' | 'busy' | 'offline' | 'deactivated' | 'revoked';
 
 async function describeBuildAgent(org: string, id: string, agent: BuildAgent, now = Date.now(), siteNames = new Map<string, string>()) {
   const store = getStore();
@@ -439,19 +451,18 @@ async function describeBuildAgent(org: string, id: string, agent: BuildAgent, no
   };
   const online = agentOnline(agent, now);
   const state = agent.last_state;
-  const status: BuildAgentStatus = agent.revoked_at ? 'revoked' : !online ? 'offline'
+  const status: BuildAgentStatus = agent.revoked_at ? 'revoked' : agent.deactivated_at ? 'deactivated' : !online ? 'offline'
     : state && (state.state === 'busy' || state.slots_free === 0 || state.active.length > 0) ? 'busy' : 'online';
   const member = await store.getDoc<Member>(`${paths.members(org)}/${agent.created_by}`).catch(() => null);
   return { id, name: agent.name, platform: agent.platform, arch: agent.arch, app_version: agent.app_version, update_required: agent.update_required === true, concurrency: agent.concurrency,
     scope: { type: agent.scope.type, ...(agent.scope.site_id ? { site_id: agent.scope.site_id, site_name: await siteName(agent.scope.site_id) } : {}) },
     created_by: agent.created_by, ...(member?.email ? { created_by_email: member.email } : {}), created_at: agent.created_at,
-    expires_at: new Date(agentExpiresAt(agent)).toISOString(),
     status, online, reported_state: online ? state?.state ?? null : null,
     last_heartbeat_at: iso(agent.last_heartbeat_at),
     slots_total: state?.slots_total ?? agent.concurrency, slots_free: online ? state?.slots_free ?? 0 : 0,
     container: state?.container ?? null,
     current_work: online && state ? await Promise.all(state.active.map(async entry => ({ ...entry, site_name: await siteName(entry.site_id) }))) : [],
-    revoked_at: agent.revoked_at, ...(agent.revoked_at ? { revoked_reason: agent.revoked_reason ?? 'revoked' } : {}) };
+    deactivated_at: agent.deactivated_at ?? null, revoked_at: agent.revoked_at, ...(agent.revoked_at ? { revoked_reason: agent.revoked_reason ?? 'revoked' } : {}) };
 }
 export type BuildAgentSummary = Awaited<ReturnType<typeof describeBuildAgent>>;
 

@@ -186,7 +186,7 @@ test('the command line signs out on the server and forgets the credential; run w
 
 test('run ends for good when the portal says the sign-in has ended', async () => {
   const dir = await temporary();
-  const server = http.createServer((request, response) => response.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'build_agent_revoked', details: { reason: 'expired' } })));
+  const server = http.createServer((request, response) => response.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'build_agent_revoked', details: { reason: 'grant_revoked' } })));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     await new FileCredentialStore(path.join(dir, 'agent-credential.json')).save({ portal: `http://127.0.0.1:${server.address().port}`, agent_id: 'agt_1', org_id: 'org_1', site_id: null, agent_secret: 's'.repeat(43), name: 'server', scope_type: 'organization', registered_at: new Date().toISOString() });
@@ -196,7 +196,7 @@ test('run ends for good when the portal says the sign-in has ended', async () =>
     child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
     const code = await new Promise(resolve => { const timer = setTimeout(() => child.kill('SIGKILL'), 45_000); child.once('close', value => { clearTimeout(timer); resolve(value); }); });
     assert.equal(code, EXIT_SIGN_IN, output);
-    assert.match(output, /expired after 90 days/);
+    assert.match(output, /sign-in was revoked or has ended/);
   } finally { server.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

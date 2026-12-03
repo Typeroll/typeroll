@@ -83,9 +83,8 @@ The approval creates a personal connection named **Build agent:** followed by
 the computer's name. It appears in **Account → AI connections**. One approval
 registers one agent; to set up another computer, sign in from its app.
 
-The computer's sign-in lasts 90 days. Then the app asks you to sign in again,
-which approves the computer anew. The **Build agents** card shows when each
-computer's sign-in expires.
+The computer stays signed in. There is no time limit: it builds until you sign
+out in the app, or deactivate or revoke it in the portal.
 
 What the agent receives:
 
@@ -210,27 +209,31 @@ the same step back a second time, only the cloud engine builds it.
 Builds an agent runs are not counted as running on the cloud provider account,
 so they do not delay other Sites' cloud builds.
 
-## See and revoke agents
+## See, deactivate and revoke agents
 
 Organization owners and admins see every agent of the Organization in the
 **Build agents** card under **Account → Publishing → Builds**:
 
-- its name and state: **online**, **busy** or **offline**
+- its name and state: **online**, **busy**, **offline** or **deactivated**
 - platform (macOS, Windows or Linux) and number of slots
 - scope: the whole Organization or one Site
-- when it was last seen and when its sign-in expires
+- when it was last seen
 - what it is building now
+- **Deactivate**, which stops it at once but keeps its sign-in. Builds it is
+  running start again on another agent or the cloud engine. **Activate** lets it
+  build again.
 - **Revoke**, which disconnects the agent and revokes its sign-in
 
 An agent is online for 30 seconds after it last checked in.
 
 The same with the API, using an organization API key:
 
-| Action          | REST                                                | MCP                               |
-| --------------- | --------------------------------------------------- | --------------------------------- |
-| List agents     | `GET /api/v1/publishing/build-agents`               | `list_organization_build_agents`  |
-| Read one agent  | `GET /api/v1/publishing/build-agents/{agent_id}`    |                                   |
-| Revoke an agent | `DELETE /api/v1/publishing/build-agents/{agent_id}` | `revoke_organization_build_agent` |
+| Action                          | REST                                                                                                 | MCP                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| List agents                     | `GET /api/v1/publishing/build-agents`                                                                | `list_organization_build_agents`      |
+| Read one agent                  | `GET /api/v1/publishing/build-agents/{agent_id}`                                                     |                                       |
+| Deactivate or activate an agent | `POST /api/v1/publishing/build-agents/{agent_id}` with `{ "active": false }` or `{ "active": true }` | `set_organization_build_agent_active` |
+| Revoke an agent                 | `DELETE /api/v1/publishing/build-agents/{agent_id}`                                                  | `revoke_organization_build_agent`     |
 
 The list also returns the Organization's `local_builds` settings. No secrets
 are returned.
@@ -238,11 +241,10 @@ are returned.
 An agent is also revoked when:
 
 - the person who approved it revokes its sign-in in **Account → AI
-  connections**, or the sign-in expires;
+  connections**, or changes the password; or
 - the person who approved it leaves the Organization or loses the role the
   approval needed (owner or admin for an Organization agent, Site administrator
-  for a Site agent); or
-- its sign-in is 90 days old. The app then asks to sign in again.
+  for a Site agent).
 
 A revoked agent stops at its next request and takes no new builds. A build it
 had already started cannot be finished by it; Typeroll recovers that step as it

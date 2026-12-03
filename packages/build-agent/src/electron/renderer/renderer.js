@@ -2,7 +2,7 @@
 'use strict';
 
 const app = document.getElementById('app');
-const STATUS = { ready: 'Ready', busy: 'Busy', paused: 'Paused', unavailable: 'Unavailable', revoked: 'Revoked', stopping: 'Stopping', stopped: 'Stopped' };
+const STATUS = { ready: 'Ready', busy: 'Busy', paused: 'Paused', deactivated: 'Deactivated', unavailable: 'Unavailable', revoked: 'Revoked', stopping: 'Stopping', stopped: 'Stopped' };
 const KIND = { publication: 'Publication', media_preparation: 'Media preparation', static_verification: 'Verification', qualification: 'Engine check' };
 const STAGE = { source: 'Downloading source', dependencies: 'Installing dependencies', sandbox: 'Preparing sandbox', media: 'Preparing media', extension_assets: 'Extension assets',
   rendering: 'Rendering pages', artifact: 'Uploading', verification: 'Verifying', uploader: 'Preparing uploader' };
@@ -60,22 +60,12 @@ function signInView() {
         : button({ class: 'primary', disabled: busy, onclick: () => act(async () => { const result = await window.agent.signIn(form); if (!result.ok) snapshot.error = result.error; }) }, 'Sign in with browser')));
 }
 
-/** When this computer's sign-in ends (the agent secret expires 90 days after registration). */
-function expiryText(iso) {
-  const at = Date.parse(iso ?? '');
-  if (!Number.isFinite(at)) return null;
-  const days = Math.ceil((at - Date.now()) / 86_400_000);
-  const date = new Date(at).toLocaleDateString();
-  return days <= 0 ? `Expired on ${date}` : `${date} (in ${days} day${days === 1 ? '' : 's'})`;
-}
-
 function accountCard() {
-  const c = snapshot.credential, sites = snapshot.agent?.settings?.enabled_sites, expires = expiryText(c.expires_at);
+  const c = snapshot.credential, sites = snapshot.agent?.settings?.enabled_sites;
   return el('section', { class: 'card' }, el('h2', {}, 'Signed in'),
     el('div', { class: 'big' }, c.org_name ?? c.org_id),
     el('div', { class: 'muted' }, c.site_id ? `Site: ${c.site_name ?? c.site_id}` : sites === 'all' ? 'All Sites enabled for local builds' : Array.isArray(sites) ? `${sites.length} Site(s) enabled for local builds` : 'Organization'),
-    el('dl', { class: 'kv' }, el('dt', {}, 'Computer'), el('dd', {}, c.name), el('dt', {}, 'Portal'), el('dd', {}, c.portal.replace(/^https:\/\//, '')),
-      expires ? [el('dt', {}, 'Sign-in expires'), el('dd', {}, expires)] : null),
+    el('dl', { class: 'kv' }, el('dt', {}, 'Computer'), el('dd', {}, c.name), el('dt', {}, 'Portal'), el('dd', {}, c.portal.replace(/^https:\/\//, ''))),
     el('div', { class: 'row' }, button({ disabled: busy, onclick: () => act(() => window.agent.signOut()) }, 'Sign out')));
 }
 
@@ -155,7 +145,7 @@ function setupScreen() {
 function slotsCard() {
   const a = snapshot.agent, total = snapshot.settings.concurrency, used = a ? a.active.length : 0;
   return el('section', { class: 'card' }, el('h2', {}, 'This computer'),
-    el('div', { class: 'big' }, a?.paused ? 'Paused' : `${Math.max(0, total - used)} of ${total} slots free`),
+    el('div', { class: 'big' }, a?.deactivated ? 'Deactivated' : a?.paused ? 'Paused' : `${Math.max(0, total - used)} of ${total} slots free`),
     el('div', { class: 'slots' }, Array.from({ length: total }, (_, i) => el('div', { class: `slot ${i < used ? 'used' : ''}` }))),
     el('div', { class: 'row' },
       el('span', { class: 'muted' }, 'Parallel builds'),
@@ -201,6 +191,13 @@ function updateNotice() {
     update?.status === 'available' ? [' ', el('a', { href: '#', onclick: event => { event.preventDefault(); window.agent.openRelease(); } }, 'Open the release page')] : null);
 }
 
+/** An Organization owner or admin deactivated this computer in the portal. */
+function deactivatedNotice() {
+  if (!snapshot.agent?.deactivated) return null;
+  return el('div', { class: 'notice warn' }, el('strong', {}, 'Deactivated in the portal'), ' · This computer builds nothing until an Organization owner or admin activates it again. You stay signed in. ',
+    el('a', { href: '#', onclick: event => { event.preventDefault(); window.agent.openPortal(); } }, 'Open portal'));
+}
+
 /** A newer release this copy will not install itself (Linux, or a copy that is not the signed release). */
 function availableNotice() {
   const update = snapshot.update;
@@ -219,7 +216,7 @@ function activeBuilds() {
       el('div', { class: 'bar' }, el('div', { style: `width:${Math.round((build.progress ?? 0) * 100)}%` })),
       el('div', { class: 'meta' }, el('span', {}, `${Math.round((build.progress ?? 0) * 100)}%`), el('span', {}, `Elapsed ${duration(build.elapsed_ms)}`)),
       el('pre', { class: 'log' }, (build.log ?? []).slice(-8).join('\n') || 'Starting container…'))))
-      : el('div', { class: 'empty' }, snapshot.agent?.paused ? 'Paused.' : 'Nothing is building here right now.'));
+      : el('div', { class: 'empty' }, snapshot.agent?.deactivated ? 'Deactivated.' : snapshot.agent?.paused ? 'Paused.' : 'Nothing is building here right now.'));
 }
 
 function queueTable() {
@@ -294,7 +291,7 @@ function render() {
   document.getElementById('banner').hidden = !error; setText('banner', error ?? '');
   const focused = document.activeElement?.id, sandboxed = snapshot.sandbox?.sandbox === 'bubblewrap';
   app.replaceChildren(...(screen === 'setup' ? setupScreen()
-    : snapshot.signed_in ? [updateNotice(), availableNotice(), sandboxed ? null : sandboxNotice(), activeBuilds(), queueTable(), sandboxed ? sandboxNotice() : null, el('div', { class: 'cards' }, slotsCard(), engineCard(), accountCard())].filter(Boolean)
+    : snapshot.signed_in ? [updateNotice(), deactivatedNotice(), availableNotice(), sandboxed ? null : sandboxNotice(), activeBuilds(), queueTable(), sandboxed ? sandboxNotice() : null, el('div', { class: 'cards' }, slotsCard(), engineCard(), accountCard())].filter(Boolean)
       : [signInView(), el('div', { class: 'signin' }, engineCard())]));
   for (const log of app.querySelectorAll('.log')) log.scrollTop = log.scrollHeight;
   if (focused && document.activeElement?.id !== focused) document.getElementById(focused)?.focus({ preventScroll: true });

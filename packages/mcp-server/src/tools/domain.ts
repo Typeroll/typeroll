@@ -135,9 +135,15 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'list_organization_build_agents', noSite: true,
-    description: 'List the organization’s local build agents: name, platform, concurrency, scope (organization or one Site), status (online, busy, offline or revoked; online means a heartbeat in the last 30 seconds), last_heartbeat_at, current_work (Site, step kind, stage, progress 0–1) and who approved it, plus local_builds. Never returns agent secrets. Agents are registered only from the Typeroll Build Agent app with an owner’s or admin’s approval. Requires an organization API key; REST: GET /api/v1/publishing/build-agents.',
+    description: 'List the organization’s local build agents: name, platform, concurrency, scope (organization or one Site), status (online, busy, offline, deactivated or revoked; online means a heartbeat in the last 30 seconds), last_heartbeat_at, current_work (Site, step kind, stage, progress 0–1) and who approved it, plus local_builds. Never returns agent secrets. Agents are registered only from the Typeroll Build Agent app with an owner’s or admin’s approval. Requires an organization API key; REST: GET /api/v1/publishing/build-agents.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('publishing/build-agents'))),
+  },
+  {
+    name: 'set_organization_build_agent_active', noSite: true,
+    description: 'Deactivate a local build agent (active: false) or activate it again (active: true). A deactivated agent gets no builds, and a build it is running stops and starts again on another agent or the cloud build engine. Its sign-in is kept, so activating it needs no new sign-in; a revoked agent answers 409 build_agent_revoked. Requires an organization API key and agent_id from list_organization_build_agents; REST: POST /api/v1/publishing/build-agents/{agent_id}.',
+    inputSchema: { agent_id: z.string().regex(/^ba[a-f0-9]{24}$/), active: z.boolean() },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPost(`publishing/build-agents/${args.agent_id}`, { active: args.active }))),
   },
   {
     name: 'revoke_organization_build_agent', noSite: true,

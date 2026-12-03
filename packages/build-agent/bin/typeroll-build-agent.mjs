@@ -103,7 +103,7 @@ Paste it only here; never send it to anyone.
     if (background) console.log(`Background service: ${background}`);
     const credential = await service.credentials.load();
     const engine = await detectEngine();
-    console.log(credential ? `Signed in: ${credential.portal} · Organization ${credential.org_name ?? credential.org_id}${credential.site_id ? ` · Site ${credential.site_name ?? credential.site_id}` : ''} · agent ${credential.agent_id} (${credential.name})${credential.expires_at ? ` · sign-in expires ${credential.expires_at}` : ''}` : 'Not signed in.');
+    console.log(credential ? `Signed in: ${credential.portal} · Organization ${credential.org_name ?? credential.org_id}${credential.site_id ? ` · Site ${credential.site_name ?? credential.site_id}` : ''} · agent ${credential.agent_id} (${credential.name})` : 'Not signed in.');
     console.log(engine.ok ? `Container engine: ${engine.engine} ${engine.version ?? ''} (${engine.cpus ?? '?'} CPUs, ${engine.memory ? Math.round(engine.memory / 1024 ** 3) : '?'} GiB)` : `Container engine: ${engine.error}`);
     if (credential) {
       const queue = await new AgentClient({ portal: credential.portal, agentId: credential.agent_id, orgId: credential.org_id, secret: credential.agent_secret, appVersion: pkg.version }).queue();

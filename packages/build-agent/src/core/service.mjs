@@ -31,7 +31,6 @@ export function approvedScope(token) {
 const publicCredential = credential => credential && {
   portal: credential.portal, agent_id: credential.agent_id, org_id: credential.org_id, org_name: credential.org_name ?? null,
   site_id: credential.site_id ?? null, site_name: credential.site_name ?? null, scope_type: credential.scope_type, name: credential.name,
-  expires_at: credential.expires_at ?? null,
 };
 
 /**
