@@ -245,7 +245,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A card with a download link (download_url_field) or an unlinked title still keeps separate links, because the download goes somewhere else.',
     ],
   },
+  {
+    version: 23, core_version: '0.3.84', title: 'Fields inside text',
+    changes: [
+      'A text, link or email field of a block may hold {{page.…}}, {{item.…}}, {{props.…}} and {{content_type.…}} among other text, such as "Area: {{page.title}}" or "tel:{{props.phone}}". Before, only a field that held nothing but the token resolved, and a token among other text was shown as typed. Rich text already resolved such tokens and is unchanged.',
+      'A value is inserted as text. One that is missing, a list or a group shows nothing. Fields of blocks with their own code (Embed) are unchanged.',
+    ],
+  },
 ];
+
+/** Render version from which a field's tokens resolve among other text. */
+export const INLINE_BINDINGS_RENDER_VERSION = 23;
 
 /** Render version from which an action label (same destination as the title) keeps a Post card's whole-card link. */
 export const WHOLE_CARD_ACTION_RENDER_VERSION = 22;

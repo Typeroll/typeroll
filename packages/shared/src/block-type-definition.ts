@@ -339,7 +339,7 @@ function checkComposition(
             if (!childItems) error(`${at}/data/items`, `{{${binding[1]}}} must name a list field.`);
           }
         } else if (INLINE_TOKEN.test(raw)) {
-          warn(`${at}/data/${key}`, 'Bindings only resolve as a whole value, e.g. "{{props.title}}"; text around them is shown as typed.');
+          warn(`${at}/data/${key}`, 'Text around a binding needs render version 23 and a text, link or email field. Otherwise bind the whole value, e.g. "{{props.title}}".');
         }
       }
       if (block.children) visit(block.children, `${at}/children`, block.type === 'core/repeater' ? childItems : itemFields);

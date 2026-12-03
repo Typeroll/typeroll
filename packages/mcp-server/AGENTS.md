@@ -250,7 +250,8 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
     editors change its content.
   - **Composed** (preferred): `composition` is a tree of existing blocks;
     `schema` declares the props editors fill in. Inner blocks bind props
-    as the whole value — `"{{props.title}}"` — and a `core/repeater` with
+    as the whole value — `"{{props.title}}"`, or among other text from
+    render version 23 (`"tel:{{props.phone}}"`) — and a `core/repeater` with
     `items: "{{props.items}}"` (an array prop) renders its children once
     per item, reading `"{{item.title}}"`, `"{{item.link.href}}"`.
   - **Template** (advanced): own markup with `{{field}}`, `{{{richtext}}}`,

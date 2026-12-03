@@ -497,7 +497,7 @@ const tools: Anthropic.Tool[] = [
           type: 'array',
           description: 'FieldDefinition[]: { name, type, label, help?, required?, default?, options? (select), fields? (array/object), item_label?, min_items?, max_items? }.',
         },
-        composition: { type: 'array', description: 'Block[] the type is built from: { id, type, data, children? }. Bind data to fields with "{{props.name}}" / "{{item.name}}" as the whole value.' },
+        composition: { type: 'array', description: 'Block[] the type is built from: { id, type, data, children? }. Bind data to fields with "{{props.name}}" / "{{item.name}}" as the whole value, or among other text from render version 23.' },
         template: { type: 'string', description: 'Markup for a template type (instead of composition).' },
         styles: { type: 'string', description: 'CSS scoped to the block; use :scope for the block element itself.' },
       },

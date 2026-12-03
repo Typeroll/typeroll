@@ -83,7 +83,7 @@ import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
-import { blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -396,7 +396,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // doesn't know how to loop over items.
   if (blockType.container === 'repeater') {
     const compiled = compileResponsiveData(effectiveBlock, blockType);
-    resolveFieldBindings(blockType, compiled.flatData, options.context);
+    resolveFieldBindings(blockType, compiled.flatData, options);
     localizeDefaultLabels(blockType, compiled.flatData, options);
     const responsiveBlock: Block = { ...effectiveBlock, data: compiled.flatData };
     let html = renderRepeater(responsiveBlock, blockType, options);
@@ -457,7 +457,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   const compiled = compileResponsiveData(effectiveBlock, blockType);
 
-  resolveFieldBindings(blockType, compiled.flatData, options.context);
+  resolveFieldBindings(blockType, compiled.flatData, options);
   localizeDefaultLabels(blockType, compiled.flatData, options);
 
   if (effectiveBlock.type === 'template/page_featured_image') {
@@ -845,7 +845,7 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
     return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
   }
   const compiled = compileResponsiveData(effectiveBlock, blockType);
-  resolveFieldBindings(blockType, compiled.flatData, options.context);
+  resolveFieldBindings(blockType, compiled.flatData, options);
   const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
   const innerOptions: RenderBlocksOptions = {
     ...options,
@@ -1542,20 +1542,49 @@ const BINDING = /^\s*\{\{\s*((?:page|site|item|props|content_type)\.[\w.-]+)\s*\
 /** Field types whose bound value keeps its own type instead of becoming text. */
 const STRUCTURED_BINDING_TYPES = new Set(['array', 'object', 'list', 'link', 'boolean', 'number', 'page_ref_list', 'multiselect']);
 
+/** Field types that may hold tokens among other text (render version 23). */
+const INLINE_BINDING_TYPES = new Set(['text', 'textarea', 'url', 'email']);
+// `site.*` is not here: resolveAuthoredVariables expands it in the finished text.
+const INLINE_TOKEN = /(?<!\{)\{\{\s*((?:page|item|props|content_type)\.[\w.-]+)\s*\}\}(?!\})/g;
+
+/** True when the template prints the field as markup: its tokens then resolve, escaped, when the template is filled in. */
+function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
+  return new RegExp(`\\{\\{\\{\\s*${field.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}\\}`).test(
+    [blockType.template, ...(blockType.render_versions ?? []).map(entry => entry.template)].join('\n'));
+}
+
+/** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined): string {
+  if (!value.includes('{{')) return value;
+  return value.replace(INLINE_TOKEN, (_, token: string) => {
+    const resolved = resolveDottedToken(token, data, context);
+    if (resolved == null) return '';
+    if (typeof resolved !== 'object') return String(resolved);
+    return typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '';
+  });
+}
+
 /**
  * A block field may bind exactly to typed render context, e.g.
  * core/button.href = "{{item.pdf_url}}" or a composed block's heading text =
- * "{{props.title}}". Only a whole-value binding resolves, never a token inside
- * other text, and the value is never evaluated as a template again. Text-like
+ * "{{props.title}}". The value is never evaluated as a template again. From
+ * render version 23 a text field may also hold such tokens among other text
+ * ("Area: {{page.title}}", "tel:{{props.phone}}"). Text-like
  * fields receive text; arrays, objects, links, booleans and numbers keep their
  * value so a repeater can loop over `{{props.items}}`.
  */
-function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, context: RenderContext | undefined): void {
+function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): void {
+  const context = options.context;
+  // Blocks that carry their own code keep their text exactly as written.
+  const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
   for (const field of blockType.schema ?? []) {
     const value = data[field.name];
     if (typeof value !== 'string') continue;
     const match = value.match(BINDING);
-    if (!match) continue;
+    if (!match) {
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context);
+      continue;
+    }
     const resolved = resolveDottedToken(match[1]!, data, context);
     if (STRUCTURED_BINDING_TYPES.has(field.type)) {
       data[field.name] = field.type === 'boolean' ? resolved === true
