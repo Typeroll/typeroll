@@ -209,13 +209,6 @@ async function writeTombstone(
   });
 }
 
-/**
- * Delete semantics:
- * - On main: literal delete (no one shadows main).
- * - On a branch: write a tombstone if the doc exists anywhere up the chain;
- *   the branch's own override (if any) is also deleted literally so the
- *   storage doesn't carry stale data.
- */
 /** Lists that update without a publication follow records saved on main. Never fails the save. */
 async function recordsChanged(orgId: string, siteId: string, versionId: string, types: Array<string | undefined>): Promise<void> {
   if (versionId !== MAIN_VERSION_ID || types.every(type => !type || type === 'page')) return;
@@ -223,6 +216,13 @@ async function recordsChanged(orgId: string, siteId: string, versionId: string, 
   catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after a save`, error instanceof Error ? error.message : error); }
 }
 
+/**
+ * Delete semantics:
+ * - On main: literal delete (no one shadows main).
+ * - On a branch: write a tombstone if the doc exists anywhere up the chain;
+ *   the branch's own override (if any) is also deleted literally so the
+ *   storage doesn't carry stale data.
+ */
 async function deleteChain(
   orgId: string,
   siteId: string,

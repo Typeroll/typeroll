@@ -69,9 +69,11 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 /** A record was saved or removed on main. Returns at once where no live list shows its type. */
 export async function liveListRecordsChanged(orgId: string, siteId: string, types: Array<string | undefined>): Promise<void> {
-  const state = await getStore().getDoc<LiveListState>(statePath(orgId, siteId));
-  if (!state?.types?.length || !types.some(type => type && state.types!.includes(type))) return;
-  await runMaintenance(() => refreshLiveLists(orgId, siteId), 'live lists will be refreshed at the next save');
+  // Nothing of this delays the save's answer, not even finding out whether the site has live lists.
+  await runMaintenance(async () => {
+    const state = await getStore().getDoc<LiveListState>(statePath(orgId, siteId));
+    if (state?.types?.length && types.some(type => type && state.types!.includes(type))) await refreshLiveLists(orgId, siteId);
+  }, 'live lists will be refreshed at the next save');
 }
 
 /** Images prepared in the background may complete a list that waits for them. */
