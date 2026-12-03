@@ -5,6 +5,8 @@ export * from './block-field-types.js';
 export * from './block-unknown-fields.js';
 export * from './block-media.js';
 export * from './ui-text.js';
+export * from './interaction-text.js';
+export * from './list-view.js';
 export * from './site-display-settings.js';
 export * from './not-found-text.js';
 export * from './rtl-css.js';

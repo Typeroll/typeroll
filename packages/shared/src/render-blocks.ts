@@ -12,6 +12,7 @@ import { coerceFieldValue } from './block-field-types.js';
 import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
+import { datedItems, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { backgroundMedia, effectAssets, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
 //
@@ -786,6 +787,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       rootAttrs['data-block-data'] = JSON.stringify(effectiveBlock.data ?? {});
     }
   }
+  if (blockType.id === 'core/section') {
+    const list = sectionOfEmptyList(html);
+    html = list.html;
+    Object.assign(rootAttrs, list.attrs);
+  }
   if (Object.keys(rootAttrs).length > 0) {
     html = injectAttrsIntoFirstTag(html, rootAttrs);
   }
@@ -976,6 +982,8 @@ function renderRepeater(
     return `<!-- repeater missing item_block: ${escapeHtml(itemBlockId)} -->`;
   }
 
+  const language = options.context?.page?.language ?? options.context?.site?.language;
+  const view = listView(data, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
   // Resolve items: static array from data, or external collection source.
   let items: Record<string, unknown>[] = [];
   if (sourceType === 'static') {
@@ -1024,7 +1032,8 @@ function renderRepeater(
       exclude_id: data.exclude_current === true ? String(options.context?.page?.id ?? '') : undefined,
       // paginate supersedes limit: the archive owns the full item list and
       // slices per page; a limit would silently cap the archive.
-      limit: perPage > 0 ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
+      // A date condition decides before the limit does.
+      limit: perPage > 0 || view?.condition ? undefined : (typeof data.limit === 'number' ? data.limit : undefined),
       sort_by: typeof data.sort_by === 'string' ? data.sort_by : undefined,
       sort_order: data.sort_order === 'asc' || data.sort_order === 'desc' ? data.sort_order : undefined,
       filter_field: childrenOf ? 'parent' : filterField,
@@ -1039,6 +1048,10 @@ function renderRepeater(
         return Array.isArray(v) ? v.includes(extra.value) : String(v ?? '') === extra.value;
       });
     }
+    if (view?.condition) {
+      const ordered = Boolean(data.sort_by) || (Array.isArray(data.page_ids) && data.page_ids.length > 0) || (Array.isArray(data.pinned_ids) && data.pinned_ids.length > 0);
+      items = datedItems(items, view, undefined, ordered, perPage > 0);
+    }
     if (perPage > 0) {
       const current = Math.max(1, options.context?.pagination?.current ?? 1);
       const totalPages = Math.max(1, Math.ceil(items.length / perPage));
@@ -1047,7 +1060,7 @@ function renderRepeater(
       const pager = totalPages > 1
         ? renderPager(current, totalPages, baseUrl, options.context?.pagination?.trailing_slash, data.pager_link_style_id, options.context?.page?.language ?? options.context?.site?.language)
         : '';
-      return renderRepeaterItems(block, blockType, itemBlockType, data, items, options) + pager;
+      return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view?.hideSection ? { ...view, condition: '' } : null) + pager;
     }
   } else if (sourceType === 'related' || sourceType === 'backlinks') {
     // Reference-driven sources. Both reduce to "render exactly this list of
@@ -1079,7 +1092,7 @@ function renderRepeater(
     }
     if (data.exclude_current === true) ids = ids.filter(id => id !== String(options.context?.page?.id ?? ''));
     ids = [...new Set(ids)];
-    if (ids.length === 0) return data.empty_state ? renderRepeaterItems(block, blockType, itemBlockType, data, [], options) : '';
+    if (ids.length === 0) return data.empty_state || view?.hideSection ? renderRepeaterItems(block, blockType, itemBlockType, data, [], options, view) : '';
     const cap = typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
     items = options.pageSource({
       content_type: target,
@@ -1091,7 +1104,7 @@ function renderRepeater(
       const sort = pageSort(undefined, { sort_by: data.sort_by, sort_order: data.sort_order === 'desc' ? 'desc' : 'asc' });
       items = [...items].sort((a, b) => comparePageValues(a, b, sort));
     }
-    if (cap) items = items.slice(0, cap);
+    items = datedItems(items, view, cap, Boolean(data.sort_by));
   } else if (sourceType === 'children_blocks') {
     // Render each direct child block as one repeater item, preserving the
     // child's authored block type. Useful for "I want each item to be a
@@ -1101,7 +1114,8 @@ function renderRepeater(
     return wrapRepeater(block, blockType, data, inner, options, children.length);
   }
 
-  return renderRepeaterItems(block, blockType, itemBlockType, data, items, options);
+  if (view && (sourceType === 'static' || sourceType === 'derived')) items = datedItems(items, view, undefined, sourceType === 'static');
+  return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view);
 }
 
 /** Render a repeater's resolved items into the layout shell. Shared by the
@@ -1114,7 +1128,22 @@ function renderRepeaterItems(
   data: Record<string, unknown>,
   items: Record<string, unknown>[],
   options: RenderBlocksOptions,
+  view: ListView | null = null,
 ): string {
+  const limit = view?.condition && typeof data.limit === 'number' && data.limit > 0 ? data.limit : undefined;
+  const shown = view ? initiallyShown(items, view, limit) : null;
+  const choices = view ? listChoices(items, view.filters, options.pageSource) : [];
+  const position = new Map(items.map((item, index) => [item, index]));
+  const marked = (html: string, item: Record<string, unknown>) => {
+    if (!view || !html.trim()) return html;
+    const index = position.get(item)!;
+    return injectAttrsIntoFirstTag(html.trimStart(), listItemAttributes(item, index, view, choices[index] ?? [], shown!.has(index)));
+  };
+  const emptyHtml = (value: unknown) => resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+  const inView = (html: string) => view ? wrapListView(html, view, {
+    id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language: options.context?.page?.language ?? options.context?.site?.language,
+    emptyHtml: view.condition && data.empty_state ? emptyHtml(data.empty_state) : undefined,
+  }) : html;
   const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};
   // For each iteration, push the current item into the render context so
   // the item template can reference `{{item.title}}`, `{{item.url}}` etc.
@@ -1135,8 +1164,10 @@ function renderRepeaterItems(
       };
       const itemTemplate = !data.item_block && block.children?.length ? block.children : undefined;
       if (itemTemplate) {
-        return withImageSizes(instanceTree(itemTemplate, `${sanitizeCssId(block.id)}__i${offset + i}`)
+        const parts = withImageSizes(instanceTree(itemTemplate, `${sanitizeCssId(block.id)}__i${offset + i}`)
           .map(child => renderBlock(child, iterOptions)).join(''), itemSizes);
+        // Several blocks per item show and hide together.
+        return marked(view && itemTemplate.length > 1 ? `<div>${parts}</div>` : parts, item);
       }
       const itemBlock: Block = {
         id: `${block.id}__i${offset + i}`,
@@ -1146,17 +1177,17 @@ function renderRepeaterItems(
         // regardless of item data).
         data: { ...item, ...overrides },
       };
-      return withImageSizes(renderBlock(itemBlock, iterOptions), itemSizes);
+      return marked(withImageSizes(renderBlock(itemBlock, iterOptions), itemSizes), item);
     })
     .join('');
 
-  if (items.length === 0 && data.empty_state) {
+  if (items.length === 0 && data.empty_state && !view?.condition) {
     // A richtext field: from render version 14 its formatting renders (the final sanitizer pass still applies).
-    return wrapRepeater(block, blockType, data, resolveRenderVersion(options.renderVersion) >= 14 ? String(data.empty_state) : escapeHtml(data.empty_state), options, 0);
+    return inView(wrapRepeater(block, blockType, data, emptyHtml(data.empty_state), options, 0));
   }
 
   const groupBy = typeof data.group_by === 'string' ? data.group_by.trim() : '';
-  if (!groupBy) return wrapRepeater(block, blockType, data, renderItems(items), options, items.length);
+  if (!groupBy) return inView(wrapRepeater(block, blockType, data, renderItems(items), options, items.length));
 
   const groups = new Map<string, Record<string, unknown>[]>();
   for (const item of items) {
@@ -1177,14 +1208,14 @@ function renderRepeaterItems(
   const titleStyle = typeof data.group_title_style_id === 'string' && STYLE_ID_PATTERN.test(data.group_title_style_id)
     ? ` ${styleClassName(data.group_title_style_id)}` : '';
   let offset = 0;
-  return [...groups.entries()]
+  return inView([...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }) * direction)
     .map(([label, group]) => {
       const inner = renderItems(group, offset);
       offset += group.length;
       return `<section class="tr-repeater-group" data-repeater-group="${escapeHtml(label)}"><${level} class="tr-repeater-group-title${titleStyle}">${escapeHtml(label)}</${level}>${wrapRepeater(block, blockType, data, inner, options, group.length)}</section>`;
     })
-    .join('');
+    .join(''));
 }
 
 /** Archive pager: prev/next + numbered links. Page 1 is the page's own
@@ -2448,7 +2479,7 @@ export function collectUsedBlockTypeIds(blocks: Block[], out: Set<string> = new 
 }
 
 /** Include types instantiated by aliases and repeaters, as well as authored nodes. */
-function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions['registry'], renderVersion?: number): Set<string> {
+function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions['registry'], renderVersion?: number, onList?: (data: Record<string, unknown>) => void): Set<string> {
   const used = collectUsedBlockTypeIds(blocks);
   const activeItems = new Set<object>();
   const compositionPath = new Set<string>();
@@ -2472,6 +2503,7 @@ function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions
     }
     if (expanded?.blockType.container === 'repeater') {
       const data = compileResponsiveData(expanded.block, expanded.blockType).flatData;
+      onList?.(data);
       const itemType = String(data.item_block ?? '');
       const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};
       if (itemType && data.source_type !== 'children_blocks') {
@@ -2563,7 +2595,8 @@ export function collectBlockAssets(
   opts?: CollectAssetsOptions,
 ): BlockAssetBundle {
   blocks = applyRouteOverridesToTree(withGlobalBlockContent(blocks, opts?.globalBlockSource), opts?.route);
-  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion)].sort();
+  let listViews = false;
+  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); })].sort();
   const css: string[] = [];
   const js: string[] = [];
   const used: string[] = [];
@@ -2596,6 +2629,7 @@ export function collectBlockAssets(
     if (partCss) css.push(`/* block parts */\n${partCss}`);
   }
 
+  if (listViews) { css.push(`/* list view */\n${LIST_VIEW_CSS}`); js.push(`/* list view */\n${LIST_VIEW_RUNTIME}`); }
   const effects = effectAssets(blocks, resolveRenderVersion(opts?.renderVersion));
   css.push(...effects.css);
   js.push(...effects.js);
