@@ -2,6 +2,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { execCommand } from './process.mjs';
+import { contextArchive } from './tar.mjs';
 
 export const IMAGE_NAME = 'typeroll-build-agent';
 export const CONTEXT_LABEL = 'com.typeroll.build-agent.context';
@@ -32,7 +33,7 @@ export const imageTag = appVersion => `${IMAGE_NAME}:${appVersion}`;
 /**
  * The engine's own architecture as an image platform. The image is always
  * native: bubblewrap cannot create namespaces under emulation (QEMU), so an
- * emulated image could only build in the weaker `container` sandbox mode.
+ * emulated image could not build at all.
  */
 export function hostPlatform(arch) {
   const value = String(arch ?? '').toLowerCase();
@@ -76,10 +77,6 @@ export function bubblewrapSecurityArgs(engine, seccompProfile) {
     '--security-opt', `seccomp=${seccompProfile}`, '--security-opt', 'apparmor=unconfined', '--security-opt', 'no-new-privileges'];
 }
 
-/** The `container` sandbox mode: the engine's default profiles, and only what the root supervisor needs to hand files to the build user. */
-export const CONTAINER_MODE_SECURITY_ARGS = ['--cap-drop', 'ALL', ...['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID', 'KILL'].flatMap(cap => ['--cap-add', cap]),
-  '--security-opt', 'no-new-privileges'];
-
 /**
  * bubblewrap's probe: the namespaces and mounts every step needs, with the
  * mounts the executor falls back to (no private /proc, four device nodes),
@@ -94,15 +91,15 @@ export const NETWORK_RULES_PROBE_INPUT = 'table inet typeroll_agent_probe {\n  c
 /**
  * Whether bubblewrap starts in a step container with bubblewrapSecurityArgs
  * on this engine, and whether its supervisor can install the step's network
- * rules there. 'bubblewrap' when both work; 'container' (and the reason, which
- * the window shows) when bubblewrap cannot start; 'unavailable' when
- * bubblewrap starts but network rules cannot be installed: steps would build
- * without the rules that keep them off private networks, so none start.
+ * rules there. 'bubblewrap' when both work. Anything else is 'unavailable',
+ * with the reason the window shows, and no step starts: without bubblewrap,
+ * build code would have network access in every step and no rules keeping it
+ * off this computer's networks.
  */
 export async function probeSandbox({ engine, image, platform, seccompProfile, exec = engineExec }) {
   const common = ['run', '--rm', '--pull', 'never', '--platform', platform, '--network', 'none', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m', ...bubblewrapSecurityArgs(engine, seccompProfile)];
   const result = await exec(engine, [...common, '--entrypoint', '/usr/bin/bwrap', image, ...SANDBOX_PROBE], { timeout: 60_000 });
-  if (result.code !== 0) return { sandbox: 'container', reason: firstLine(result.stderr) || result.error || `exit ${result.code}` };
+  if (result.code !== 0) return { sandbox: 'unavailable', reason: firstLine(result.stderr) || result.error || `exit ${result.code}` };
   const rules = await exec(engine, ['run', '--rm', '-i', ...common.slice(2), '--entrypoint', '/usr/sbin/nft', image, ...NETWORK_RULES_PROBE], { timeout: 60_000, input: NETWORK_RULES_PROBE_INPUT });
   if (rules.code !== 0) return { sandbox: 'unavailable', reason: `network rules cannot be installed: ${firstLine(rules.stderr) || rules.error || `exit ${rules.code}`}` };
   return { sandbox: 'bubblewrap' };
@@ -256,13 +253,11 @@ export const clampConcurrency = value => Math.max(1, Math.min(8, Math.round(Numb
  * the agent's own network (inter-container traffic off), the capabilities its
  * root supervisor needs, and CPU, memory and process limits. The image is the
  * ID recorded when it was built, never a tag that could have been moved.
- * `sandbox` is what the startup probe found: 'bubblewrap' starts the container
- * so the executor's own sandbox works; 'container' keeps the engine's default
- * profiles and tells the executor to use the container as the boundary.
- * @param {{ engine?: string, sandbox: 'bubblewrap' | 'container', image: string, name: string, network: string, seccompProfile?: string, origin: string, orgId: string, revision: string, task: string, cpus: number, memoryBytes: number, tmpBytes?: number, pidsLimit?: number, platform: string }} step
+ * `sandbox` is what the startup probe found; only 'bubblewrap' starts a step.
+ * @param {{ engine?: string, sandbox: 'bubblewrap', image: string, name: string, network: string, seccompProfile?: string, origin: string, orgId: string, revision: string, task: string, cpus: number, memoryBytes: number, tmpBytes?: number, pidsLimit?: number, platform: string }} step
  */
 export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, seccompProfile, origin, orgId, revision, task, cpus, memoryBytes, tmpBytes = memoryBytes, pidsLimit = 4096, platform }) {
-  if (!['bubblewrap', 'container'].includes(sandbox)) throw new TypeError('Unknown sandbox mode');
+  if (sandbox !== 'bubblewrap') throw new TypeError('Unknown sandbox mode');
   if (!['linux/amd64', 'linux/arm64'].includes(platform)) throw new TypeError('Unsupported platform');
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw new TypeError('Invalid container name');
   if (!IMAGE_ID.test(String(image ?? ''))) throw new TypeError('Steps run the image by its ID');
@@ -276,8 +271,8 @@ export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, 
     '--cpus', String(cpus), '--memory', memory, '--memory-swap', memory, '--pids-limit', String(pidsLimit),
     // exec: the build runs installed tools (esbuild and other native binaries) from its work directory under /tmp.
     '--read-only', '--tmpfs', `/tmp:rw,exec,nosuid,nodev,mode=1777,size=${tmp}`,
-    ...(sandbox === 'bubblewrap' ? bubblewrapSecurityArgs(engine, seccompProfile) : CONTAINER_MODE_SECURITY_ARGS),
-    '-e', 'TYPEROLL_BUILD_AGENT_CONTAINER=1', ...(sandbox === 'container' ? ['-e', 'TYPEROLL_BUILD_AGENT_SANDBOX=container'] : []),
+    ...bubblewrapSecurityArgs(engine, seccompProfile),
+    '-e', 'TYPEROLL_BUILD_AGENT_CONTAINER=1',
     '-e', `TYPEROLL_ORIGIN=${origin_.origin}`, '-e', `TYPEROLL_ORG_ID=${orgId}`, '-e', `TYPEROLL_REVISION=${revision}`,
     image];
 }
@@ -303,8 +298,10 @@ export async function imageLabels(engine, tag, exec = engineExec) {
  * building it from the bundled context when it does not. Returns the claim
  * capabilities the image's executor declared at build time, so a claim
  * never promises more than the executor that runs it can do.
+ * `contextOnStdin` sends the context as an archive: the app-managed Lima VM
+ * runs its Docker CLI inside the VM, which cannot read this computer's files.
  */
-export async function ensureImage({ engine, image, platform, exec = engineExec, onLog = () => {}, buildTimeout = 30 * 60_000 }) {
+export async function ensureImage({ engine, image, platform, contextOnStdin = false, exec = engineExec, onLog = () => {}, buildTimeout = 30 * 60_000 }) {
   const tag = imageTag(image.app_version);
   let inspected = await imageLabels(engine, tag, exec), labels = inspected?.labels;
   if (labels?.[CONTEXT_LABEL] !== image.context_sha256 || labels?.[PLATFORM_LABEL] !== platform) {
@@ -313,7 +310,8 @@ export async function ensureImage({ engine, image, platform, exec = engineExec, 
     const nodeImage = nodeImageReference(image.node_image_digest || NODE_IMAGE_DIGEST);
     const pull = await exec(engine, ['pull', '--platform', platform, nodeImage], { timeout: buildTimeout });
     if (pull.code !== 0) throw Error(`Could not download ${nodeImage}: ${firstLine(pull.stderr)}`);
-    const built = await exec(engine, imageBuildArgs({ tag, contextDir: image.context_dir, contextSha: image.context_sha256, capabilities: image.capabilities, platform, nodeImage }), { timeout: buildTimeout });
+    const built = await exec(engine, imageBuildArgs({ tag, contextDir: contextOnStdin ? '-' : image.context_dir, contextSha: image.context_sha256, capabilities: image.capabilities, platform, nodeImage }),
+      { timeout: buildTimeout, ...(contextOnStdin ? { input: await contextArchive(image.context_dir) } : {}) });
     if (built.code !== 0) throw Error(`Could not build ${tag}: ${firstLine(built.stderr.split('\n').reverse().join('\n'))}`);
     inspected = await imageLabels(engine, tag, exec); labels = inspected?.labels;
     if (labels?.[CONTEXT_LABEL] !== image.context_sha256 || labels?.[PLATFORM_LABEL] !== platform) throw Error(`${tag} is not the image just built`);

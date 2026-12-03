@@ -3,6 +3,7 @@
 // streams, and written only below the app's own data directory.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { shellQuote } from '../shell.mjs';
 
@@ -59,10 +60,24 @@ export async function downloadVerified(pin, destination, { fetchImpl = fetch, on
   return { path: destination, sha256: digest, size: received };
 }
 
-/** Where the app keeps a runtime it manages: only below its own data directory. */
+/** macOS's limit for a Unix socket path, and what Lima adds below LIMA_HOME for its longest one. */
+const SOCKET_PATH_MAX = 104;
+
+/**
+ * Lima keeps sockets in LIMA_HOME, and macOS refuses a socket path of 104
+ * bytes or more. The app's data directory is too deep for that, so the VM then
+ * lives in a short hidden folder in the person's home, one per data directory.
+ */
+export function limaHomeFor(dataDir, home = os.homedir()) {
+  const inside = path.join(dataDir, 'runtime', 'lima-home');
+  if (Buffer.byteLength(path.join(inside, LIMA_INSTANCE, 'ssh.sock.1234567890123456')) < SOCKET_PATH_MAX) return inside;
+  return path.join(home, '.typeroll-agent', createHash('sha256').update(dataDir).digest('hex').slice(0, 8));
+}
+
+/** Where the app keeps a runtime it manages: below its own data directory, except LIMA_HOME (see limaHomeFor). */
 export function managedPaths(dataDir) {
   const root = path.join(dataDir, 'runtime');
-  return { root, downloads: path.join(root, 'downloads'), lima: path.join(root, 'lima'), limaHome: path.join(root, 'lima-home'), podman: path.join(root, 'podman'), bin: path.join(root, 'bin') };
+  return { root, downloads: path.join(root, 'downloads'), lima: path.join(root, 'lima'), limaHome: limaHomeFor(dataDir), podman: path.join(root, 'podman'), bin: path.join(root, 'bin') };
 }
 
 export const LIMA_INSTANCE = 'typeroll';
@@ -84,7 +99,9 @@ export const LIMA_PORT_FORWARDS = [
 /**
  * Runs in the VM as root at every boot and after every Docker start: rejects
  * traffic from containers to the Mac (192.168.5.2 reaches the Mac's loopback
- * services). DOCKER-USER is the chain Docker leaves to the administrator.
+ * services), except name lookups: that address is also the VM's resolver, and
+ * Lima may redirect port 53 to another port, so the original port counts.
+ * DOCKER-USER is the chain Docker leaves to the administrator.
  */
 export const LIMA_HOST_BLOCK_SCRIPT = `#!/bin/sh
 set -eu
@@ -93,6 +110,10 @@ cat > /etc/typeroll-build-agent/block-host.sh <<'SCRIPT'
 #!/bin/sh
 iptables -N DOCKER-USER 2>/dev/null || true
 iptables -C DOCKER-USER -d ${LIMA_HOST_ADDRESS}/32 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d ${LIMA_HOST_ADDRESS}/32 -j REJECT
+for proto in udp tcp; do
+  while iptables -D DOCKER-USER -d ${LIMA_HOST_ADDRESS}/32 -p "$proto" -m conntrack --ctorigdstport 53 -j RETURN 2>/dev/null; do :; done
+  iptables -I DOCKER-USER -d ${LIMA_HOST_ADDRESS}/32 -p "$proto" -m conntrack --ctorigdstport 53 -j RETURN
+done
 SCRIPT
 chmod 0755 /etc/typeroll-build-agent/block-host.sh
 printf '[Service]\\nExecStartPost=/etc/typeroll-build-agent/block-host.sh\\n' > /etc/systemd/system/docker.service.d/typeroll-block-host.conf
@@ -106,10 +127,10 @@ export const limaTemplateEdits = () => `.portForwards = ${JSON.stringify(LIMA_PO
 /**
  * The app-managed macOS runtime: Lima's own VM (Apple Virtualization, vz)
  * under the person's account, with Docker inside. No administrator rights:
- * everything lives in the app's data directory, including LIMA_HOME, so it
+ * everything lives in the app's data directory and limaHomeFor, so it
  * never touches ~/.lima, /usr/local or other system paths. The VM mounts no
  * host folder (--mount-none), forwards no port or socket to the Mac, and its
- * containers cannot reach the Mac (see LIMA_HOST_BLOCK_SCRIPT).
+ * containers cannot reach the Mac beyond name lookups (see LIMA_HOST_BLOCK_SCRIPT).
  */
 export function limaCommands(dataDir, { cpus = 4, memoryGiB = 6, diskGiB = 60 } = {}) {
   const paths = managedPaths(dataDir), limactl = path.join(paths.lima, 'bin', 'limactl');

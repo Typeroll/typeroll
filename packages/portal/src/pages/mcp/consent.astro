@@ -3,7 +3,8 @@ import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
 import { listOrganizations } from '../../lib/organization-session';
 import { consentError, requestedScope } from '../../lib/mcp-consent';
-import { hasRecentSignIn, reauthenticationPath } from '../../lib/recent-sign-in';
+import { needsPassword } from '../../lib/password-confirmation';
+import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
 import { buildAgentTargets } from '../../lib/builds/agents';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -15,8 +16,9 @@ const session = error ? null : await getSession(Astro.cookies);
 const continuation = Astro.url.pathname + Astro.url.search;
 if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(continuation)}`);
 if (!error && session && !session.orgId) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
-// Approving a connection needs a recent sign-in.
-if (!error && session && !hasRecentSignIn(session)) return Astro.redirect(reauthenticationPath(continuation));
+// An older sign-in confirms the password with the approval.
+const askPassword = !error && !!session && await needsPassword(session);
+const passwordIncorrect = params.get('confirm') === PASSWORD_INCORRECT;
 const organizations = session ? await listOrganizations(session) : [];
 const callback = error ? '' : new URL(params.get('redirect_uri')!);
 const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope'].includes(name));
@@ -48,10 +50,17 @@ const firstTarget = targets[0] ? (targets[0].organization ? `org:${targets[0].id
               </optgroup>)}
             </select>
           </div>
+          {askPassword && <>
+            {passwordIncorrect && <p role="alert" style="color: var(--color-danger)">That password is not correct.</p>}
+            <div class="field">
+              <label for="consent-password">Confirm your password</label>
+              <input id="consent-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+            </div>
+          </>}
           <p class="muted text-sm">An Organization owner or admin chooses which Sites build locally in Publishing → Builds. Revoke the agent there, or this sign-in in Account → AI connections; the agent stops at its next request.</p>
           <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
             <button type="submit" class="btn" name="decision" value="allow">Allow building on this computer</button>
-            <button type="submit" class="btn btn--ghost" name="decision" value="deny">Cancel</button>
+            <button type="submit" class="btn btn--ghost" name="decision" value="deny" formnovalidate>Cancel</button>
           </div>
         </form>}
       </> : <>
@@ -63,10 +72,17 @@ const firstTarget = targets[0] ? (targets[0].organization ? `org:${targets[0].id
         <p>Choose a site with your AI assistant before working. It can read content, make changes and perform actions allowed by your role. Review changes before saving or publishing.</p>
         <form method="POST" action="/api/mcp/oauth/complete" class="stack">
           {oauthFields.map(([name, value]) => <input type="hidden" name={name} value={value} />)}
+          {askPassword && <>
+            {passwordIncorrect && <p role="alert" style="color: var(--color-danger)">That password is not correct.</p>}
+            <div class="field">
+              <label for="consent-password">Confirm your password</label>
+              <input id="consent-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+            </div>
+          </>}
           <p class="muted text-sm">No API key copying is needed. Revoke this connection in Account → AI connections. The connection lasts until you revoke it.</p>
           <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
             <button type="submit" class="btn" name="decision" value="allow">Allow access</button>
-            <button type="submit" class="btn btn--ghost" name="decision" value="deny">Cancel</button>
+            <button type="submit" class="btn btn--ghost" name="decision" value="deny" formnovalidate>Cancel</button>
           </div>
         </form>
         <p class="muted text-sm">Prefer manual configuration? API keys still work with MCP and the REST API. You can close this window and create one in the portal.</p>

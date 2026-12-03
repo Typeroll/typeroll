@@ -34,8 +34,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force \
 RUN printf 'typeroll-build-agent\n' > /opt/typeroll-runner/.agent-image \
  && chown root:root /opt/typeroll-runner/.agent-image && chmod 0644 /opt/typeroll-runner/.agent-image
 
-# Fixed paths the build scripts use. /runtime is this Node installation; /work
-# is pointed at each build's work directory by the executor in container mode.
-RUN ln -s /usr/local /runtime && ln -s /tmp/typeroll-agent-work /work
+# The fixed path the executor finds this Node installation at.
+RUN ln -s /usr/local /runtime
 
 ENTRYPOINT ["node", "/opt/typeroll-runner/executor.mjs", "--claimed-job-stdin"]

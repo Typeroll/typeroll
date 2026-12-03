@@ -33,6 +33,8 @@ module.exports = {
   // electron-builder adds the production dependency tree (electron-updater) itself.
   files: ['package.json', 'src/**/*', 'bin/**/*', '!**/*.test.mjs'],
   extraResources: [{ from: 'container/.context', to: 'container', filter: ['**/*'] }],
+  // No spaces: GitHub renames an asset with spaces, and then latest*.yml would name a file that does not exist.
+  artifactName: 'Typeroll-Build-Agent-${version}-${arch}.${ext}',
   asar: true,
   npmRebuild: false,
   afterPack: './scripts/fuses.cjs',
@@ -55,9 +57,11 @@ module.exports = {
     signtoolOptions: { publisherName: [PUBLISHER] },
     verifyUpdateCodeSignature: true,
   },
-  nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
-  linux: { target: ['AppImage', 'deb'], category: 'Development', maintainer: 'Typeroll contributors <hello@typeroll.com>', synopsis: 'Builds Typeroll CMS publications on this computer' },
-  deb: { depends: [] },
+  nsis: { artifactName: 'Typeroll-Build-Agent-Setup-${version}.${ext}', oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
+  // The package name is scoped, which is no valid executable or Debian package name.
+  linux: { target: ['AppImage', 'deb'], executableName: 'typeroll-build-agent', category: 'Development', maintainer: 'Typeroll contributors <hello@typeroll.com>', synopsis: 'Builds Typeroll CMS publications on this computer' },
+  // electron-builder's defaults plus the sound and display libraries Electron loads at start.
+  deb: { packageName: 'typeroll-build-agent', depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libasound2t64 | libasound2', 'libgbm1'] },
   // Generates app-update.yml and latest*.yml. The app reads the release named
   // build-agent-v<version> itself (see src/core/updates.mjs), because this
   // repository's "latest" release is Core's; the workflow uploads with

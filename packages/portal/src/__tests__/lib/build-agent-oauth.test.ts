@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
@@ -6,6 +6,7 @@ import { getStore } from '../../lib/datastore';
 import { rememberOrganization } from '../../lib/organization-session';
 import { signClientId, issueToken, verifyToken } from '../../lib/mcp-tokens';
 import { createPersonalConnection } from '../../lib/api-keys';
+import { getPortalAuth, _resetPortalAuthForTests } from '../../lib/identity/portal-auth';
 
 // The person approving: signed in recently unless a test says otherwise.
 const session = vi.hoisted(() => ({ value: { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() } as Record<string, unknown> }));
@@ -44,6 +45,8 @@ const register = (token: string, body: Record<string, unknown> = { name: 'Studio
 const mcp = (token: string) => hostedMcp({ request: new Request(`${origin}/api/mcp`, { method: 'POST',
   headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }) } as never) as Promise<Response>;
+
+afterEach(() => { vi.unstubAllEnvs(); _resetPortalAuthForTests(); });
 
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore();
@@ -130,14 +133,19 @@ describe('build_agent OAuth scope', () => {
     expect(await (await register(body.access_token)).json()).toMatchObject({ scope: { type: 'site', site_id: 'site' }, site_name: 'Main Site' });
   });
 
-  it('asks for a recent sign-in before approving, and limits the grant to the Organization', async () => {
+  it('asks for the password after an older sign-in, and limits the grant to the Organization', async () => {
     session.value = { ...session.value, signedInAtMs: Date.now() - 60 * 60_000 };
+    vi.stubEnv('AUTH_SECRET', 'test-auth-secret-0123456789abcdef-0123456789');
+    const context = await getPortalAuth()!.$context;
+    await context.internalAdapter.linkAccount({ userId: 'person', providerId: 'credential', accountId: 'person', password: await context.password.hash('correct horse battery') });
     const clientId = signClientId([callback]);
     const stale = await consent({ client_id: clientId, build_agent_target: 'org:org' });
     expect(stale.status).toBe(303);
-    expect(stale.headers.get('location')).toContain('reauth=1');
-    session.value = { ...session.value, signedInAtMs: Date.now() };
-    await approve();
+    expect(stale.headers.get('location')).toContain('/mcp/consent?');
+    expect(stale.headers.get('location')).toContain('confirm=password_required');
+    expect(await getStore().listDocs('personal_connections/person/connections')).toEqual([]);
+    const confirmed = await consent({ client_id: clientId, build_agent_target: 'org:org', password: 'correct horse battery' });
+    expect(new URL(confirmed.headers.get('location')!).searchParams.get('code')).toBeTruthy();
     const connections = await getStore().listDocs<{ name: string; allowed_org_ids?: string[]; read_only?: boolean }>('personal_connections/person/connections');
     expect(connections).toEqual([expect.objectContaining({ name: 'Build agent: 127.0.0.1:53111', allowed_org_ids: ['org'], read_only: true })]);
   });

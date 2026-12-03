@@ -633,7 +633,9 @@ transactional contract. Apps must classify their mail correctly. Direct bulk
 sends share the same Site allowance and category opt-out checks as queues. A
 bulk send without `delivery_group` belongs to the group `default`: a recipient
 who opted out of `default` for your installation receives no ungrouped bulk
-mail. Transactional mail is checked against a group only when it names one.
+mail. Ungrouped mail carries no unsubscribe link of its own, so send campaign
+mail through a queue with a `delivery_group` if recipients should be able to
+leave it. Transactional mail is checked against a group only when it names one.
 
 All queue routes use an enabled installation credential with `email:send`,
 Organization and installation headers. Queues and receipts are scoped to that

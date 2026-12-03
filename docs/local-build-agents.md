@@ -64,8 +64,9 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
    redirect `http://127.0.0.1:<port>/callback`, requesting scope
    `build_agent`. A `build_agent` request with any other redirect (HTTPS,
    private schemes, a loopback address without a port) is refused.
-2. The consent screen ("Build on this computer?") requires a recent sign-in
-   like MCP approvals and lets the person choose the target: an Organization
+2. The consent screen ("Build on this computer?") asks for the
+   person's password when their sign-in is more than ten minutes old, like MCP
+   approvals (accounts without a password are not asked), and lets the person choose the target: an Organization
    where they are owner or admin, or one Site they administer (Organization
    owner/admin, or a member whose role carries the Site `admin` permission in
    an Organization that enforces roles, `roles_enforced`). Without role
@@ -112,10 +113,13 @@ An agent is revoked when:
 
 - an Organization owner or admin revokes it (UI, API or MCP), which also
   revokes its sign-in;
+- the person signs out in the app, which calls `sign-out` with the agent's own
+  credential and also revokes the sign-in (best effort: offline, the app
+  forgets its credential and says that the portal could not be told);
 - its sign-in (personal connection) is revoked, expires, or the person's
   account no longer allows delegated access; or
 - the person who approved it leaves the Organization or loses the role the
-  approval needed (checked at every heartbeat and claim); or
+  approval needed (checked at every heartbeat, claim and lease call); or
 - its secret expires (`expires_at`, 90 days after registration).
 
 The agent's `revoked_reason` is `revoked`, `grant_revoked`, `role_removed` or
@@ -132,9 +136,12 @@ Revocation also deletes the render and asset cache pointers the agent wrote
 
 ## Agent API
 
+- `POST /api/build-agents/{agent_id}/sign-out`: the agent revokes itself; `{ ok:
+  true }`, also when already revoked.
+
 - `POST /api/build-agents/{agent_id}/heartbeat`: request `{ state: "ready" |
   "busy" | "paused" | "unavailable", slots_total (1–8), slots_free (0–slots_total),
-  container: { ok, engine, version?, sandbox?: "bubblewrap" | "container" },
+  container: { ok, engine, version?, sandbox?: "bubblewrap" },
   active: [{ task, site_id, kind, stage, progress? }] }` where `progress` is a
   fraction from 0 to 1 and `container.sandbox` says how build code is isolated
   (see Client notes); response `{ enabled_sites: "all" | string[], fallback_ms,
@@ -279,6 +286,18 @@ to change what the cloud engine builds with.
   to 6 hours, and a Cloudflare Pages upload token for its provider lifetime.
   They are scoped to that step's attempt, and nothing an agent uploads is
   published unless its lease completes, which revocation refuses.
+- Prepared images outlive an agent. A media step stores each prepared image and
+  its receipt under an address derived from the original and its preparation
+  settings. The first writer wins, and later builds, cloud builds included,
+  reuse it without preparing the image again. A controlled agent can therefore
+  plant altered images, and revoking it does not remove them. The limits: only
+  images that had no prepared version yet, only Sites the agent may build,
+  only the image formats the grant names, and never HTML, scripts or styles.
+  A changed original or preparation setting gets a new address.
+- Steps share the engine's Linux kernel. Bubblewrap, seccomp and dropped
+  capabilities limit build code, but a kernel flaw could break out into the
+  engine's VM, or into the computer itself where the engine runs without one
+  (Linux).
 - An agent's ready state is self-reported. An agent that reports `ready` with
   a free slot but never claims keeps eligible steps held, but at most for
   `fallback_ms` after each step was queued (a release does not restart that
@@ -360,10 +379,9 @@ the window; `src/core` is plain Node ESM with no Electron import).
 - At start the agent probes the image (by ID): bubblewrap with the step's
   security options and the mounts the executor falls back to (no private
   `/proc`, four device nodes), then `nft -f -` loading a small rule set. Both
-  work: `bubblewrap`. Bubblewrap fails: `container`. Bubblewrap works but the
-  rules cannot be installed: `unavailable`, and no step starts (the window
+  work: `bubblewrap`. Otherwise: `unavailable`, and no step starts (the window
   says why).
-- Bubblewrap steps run with `--cap-drop ALL --cap-add SYS_ADMIN --cap-add
+- Steps run with `--cap-drop ALL --cap-add SYS_ADMIN --cap-add
   NET_ADMIN --cap-add SETFCAP --cap-add SETUID --cap-add SETGID --cap-add
   DAC_OVERRIDE --security-opt seccomp=<profile> --security-opt
   apparmor=unconfined --security-opt no-new-privileges`, a read-only root,
@@ -399,29 +417,29 @@ the window; `src/core` is plain Node ESM with no Electron import).
   off (`com.docker.network.bridge.enable_icc=false`); an existing network of
   that name without it is replaced. Podman cannot turn that off, so each
   Podman step gets its own network (`isolate=true`), removed afterwards.
-- In bubblewrap mode the root supervisor installs nftables rules (`table inet
+- The root supervisor installs nftables rules (`table inet
   typeroll_agent`, one `nft -f` transaction) in the step container's network
   namespace before any build code runs: loopback and DNS (port 53) to the
   resolvers in `/etc/resolv.conf` stay open; `0.0.0.0/8`, `10.0.0.0/8`,
   `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
-  `192.168.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`, the default gateway and the
+  `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`,
+  `240.0.0.0/4`, `::/96`, `::ffff:0:0/96`, `64:ff9b::/96`, `64:ff9b:1::/48`,
+  `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, the default gateway and the
   addresses of `host.docker.internal`, `gateway.docker.internal`,
   `host.containers.internal` and `host.lima.internal` are rejected; the public
   internet is allowed. Build code shares that namespace in its network steps
   but holds no capability over it. If the rules cannot be installed the build
   fails with `build_agent_network_rules_failed`.
-- If the bubblewrap probe fails (rootless engines, restricted kernels), the
-  agent runs steps with the engine's default profiles and only CHOWN,
-  DAC_OVERRIDE, FOWNER, SETUID, SETGID and KILL, and sets
-  `TYPEROLL_BUILD_AGENT_SANDBOX=container`: the executor's explicit
-  `container` mode (build steps as uid 1000 with a clean environment; no
-  per-step network isolation and no network rules). After every step the
-  supervisor ends all of uid 1000's processes (a uid-1000 process sends
-  SIGKILL to every process it may signal, repeated until `/proc` shows none;
-  otherwise `build_agent_step_processes_remain`).
+- If the bubblewrap probe or the network rules probe fails (restricted
+  kernels, some rootless engines), nothing builds on that computer: the
+  sandbox is `unavailable`, the window says why, and the cloud engine builds.
+  There is no weaker mode. The probe runs again every 30 s, and from **Check
+  again**, until it succeeds.
+- After each static upload the supervisor ends all of uid 1000's processes (a
+  uid-1000 process sends SIGKILL to every process it may signal, repeated
+  until `/proc` shows none; otherwise `build_agent_step_processes_remain`).
 - The heartbeat reports `container.sandbox`; the window shows it above
-  everything else, as a warning for `container` and `unavailable`, with the
-  reason.
+  everything else, as a warning with the reason when it is `unavailable`.
 
 ### Image
 
@@ -473,8 +491,7 @@ digest, so Organization engines are offered the usual update.
   `/lib64` is bound only if present; no shared dependency cache;
   `--disable-userns` where it works; `TYPEROLL_SANDBOX {"mode"}` is printed
   after the sandbox probe; the network rules are installed before any build
-  code runs (bubblewrap mode); container mode ends every uid-1000 process
-  after each step.
+  code runs. A bubblewrap that cannot start stops the build.
 - The static uploader (wrangler) runs as uid 1000 in a sticky home
   (`<temp>/uploader`, 1777), never as the root supervisor. Before a chunk is
   moved, every path component of each name must be a real directory or a
@@ -486,9 +503,6 @@ digest, so Organization engines are offered the usual update.
 - `TYPEROLL_STAGE {"stage", "progress"?}` at every stage change and media or
   verification checkpoint; `CLAIM_CAPABILITIES` is exported; `runStep`
   accepts `user: { uid, gid }`.
-- `container` sandbox mode only when the agent set
-  `TYPEROLL_BUILD_AGENT_SANDBOX=container`, the supervisor is root and
-  bubblewrap failed. Otherwise a failed bubblewrap probe stops the build.
 
 ### Updates
 
@@ -554,7 +568,9 @@ digest, so Organization engines are offered the usual update.
   neutral note on its license terms; Linux notes that the docker group is
   root-equivalent.
 - macOS managed runtime: pinned Lima 2.3.0 (SHA-256 per architecture in
-  `setup/runtimes.mjs`) into the app's data directory, `LIMA_HOME` there too,
+  `setup/runtimes.mjs`) into the app's data directory, `LIMA_HOME` in
+  `~/.typeroll-agent/<hash of the data directory>` (the data directory is too
+  deep for macOS's 104-byte socket paths; `limaHomeFor`),
   `limactl create --vm-type=vz --mount-none --set=<edits>
   template:docker-rootful` under the person's account, and a `docker` wrapper
   (`limactl shell … sudo docker`, paths single-quoted) that only the agent has
@@ -563,11 +579,10 @@ digest, so Organization engines are offered the usual update.
   Mac's 127.0.0.1, and the template forwards the Docker socket) and add a
   provision script that rejects container traffic to 192.168.5.2 (the Mac,
   whose loopback services Lima's user-mode network reaches) in Docker's
-  `DOCKER-USER` chain, again after every Docker start (systemd
-  `ExecStartPost`). No host folder is mounted. The edit expression was
-  validated with `limactl template yq` (Lima 2.2.0); the VM itself has not
-  been created here. No administrator password and nothing outside the app's
-  folder. The VM's Linux image is verified by Lima's template digests; Docker
+  `DOCKER-USER` chain, except name lookups (the same address is the VM's
+  resolver), again after every Docker start (systemd `ExecStartPost`). The
+  image's build context goes to `docker build -` as a tar archive on stdin,
+  since the VM cannot read the Mac's files. No host folder is mounted. No administrator password and nothing outside those two folders. The VM's Linux image is verified by Lima's template digests; Docker
   inside the VM comes from Docker's signed apt repository.
 - Windows: administrators enable WSL 2 with `wsl.exe --install
   --no-distribution` through UAC after their click, restart, and setup resumes
@@ -589,9 +604,8 @@ digest, so Organization engines are offered the usual update.
   computer."
 - Windows: the Podman archive path and destination reach PowerShell's
   `Expand-Archive` as environment variables, never inside the command text.
-- After setup the agent rebuilds the image, probes the sandbox and shows
-  bubblewrap or container-only isolation with the reason (for example,
-  rootless Podman cannot grant SYS_ADMIN).
+- After setup the agent rebuilds the image, probes the sandbox and shows that
+  builds are sandboxed, or that none start, with the reason.
 
 ### Verified on this Mac (Colima, Docker 29.5.2, Apple Silicon)
 
@@ -602,8 +616,8 @@ digest, so Organization engines are offered the usual update.
   and Pages candidate on an internal network (203.0.113.0/24): a static
   verification and a publication end to end in bubblewrap (render step: DNS
   `EAI_AGAIN`, direct connect `ENETUNREACH`; media step connected; `/proc` and
-  `--disable-userns` fallbacks logged), the explicit container mode only when
-  chosen, and on an agent network with internet access: before the rules the
+  `--disable-userns` fallbacks logged), a container without the sandbox
+  capability building nothing, and on an agent network with internet access: before the rules the
   container reached the Mac's loopback through `host.docker.internal`, the
   VM's sshd through the gateway and a LAN address (192.168.1.1); after them
   build code in bubblewrap got `ECONNREFUSED` for the host, the gateway,
@@ -618,8 +632,18 @@ digest, so Organization engines are offered the usual update.
   `allow-jit` it runs (`allow-unsigned-executable-memory` is not needed).
   Ad-hoc signatures have no Team ID, so library validation could only be
   exercised with a Developer ID signature.
-- Not verified: a real site's build, Podman, Docker Desktop, OrbStack, Lima
-  (the managed runtime never ran here), Windows and Linux hosts, WSL setup,
+- The managed macOS runtime (2026-12-03): the setup assistant's own path from
+  download to ready in 2 minutes with a data directory in `~/Library/Application
+  Support`, Docker 29.10.1 in Lima 2.3.0; the same smoke test passed inside
+  that VM.
+- Ubuntu 24.04 arm64 (kernel 6.8, unprivileged user namespaces restricted by
+  AppArmor, 2026-12-03): the smoke test passed with rootful Docker 29.1.3,
+  rootful Podman 4.9.3 and rootless Podman 4.9.3, all in bubblewrap with the
+  network rules; unit tests, the CLI, the deb and the AppImage (packaged there,
+  started under Xvfb, sandbox found). The arm64 AppImage needs `libz.so`
+  (`zlib1g-dev`); releases ship x64.
+- Not verified: a real site's build, rootless Docker, Docker Desktop, OrbStack,
+  Windows and x64 Linux hosts, WSL setup,
   Developer ID signing, notarization and a real update, the release workflow
   and `release-macos.mjs` (never run), sign-in against a real portal.
 

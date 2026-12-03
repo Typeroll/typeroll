@@ -14,7 +14,9 @@ const signal = new AbortController().signal;
 const run = (binary, args, options = {}) => runStep(binary, args, { cwd: '/tmp', env: { PATH: process.env.PATH }, timeout: 60000, signal, ...options })
   .catch(error => { console.error(`SMOKE_STEP_FAILED ${binary} ${args.slice(0, 2).join(' ')}: ${error.message}\n${error.output ?? ''}`); throw error; });
 const gateway = defaultGateways(await fs.readFile('/proc/net/route', 'utf8'))[0];
-const targets = { host: ['host.docker.internal', Number(process.env.SMOKE_HOST_PORT)], gateway: [gateway, 22], private_10: ['10.0.0.1', 443], private_172: ['172.16.0.1', 443],
+// The engine's host address, looked up once: a slow resolver must not look like a blocked connection. Linux engines may name none.
+const hostAddress = (await Promise.all(['host.docker.internal', 'host.containers.internal'].map(name => dns.lookup(name, { family: 4 }).catch(() => null)))).find(Boolean)?.address;
+const targets = { ...(hostAddress ? { host: [hostAddress, Number(process.env.SMOKE_HOST_PORT)] } : {}), gateway: [gateway, 22], private_10: ['10.0.0.1', 443], private_172: ['172.16.0.1', 443],
   private_192: ['192.168.1.1', 443], cgnat: ['100.64.0.1', 443], link_local: ['169.254.169.254', 80] };
 const probe = `import dns from 'node:dns/promises'; import https from 'node:https'; import net from 'node:net'; import fs from 'node:fs';
 const connect = (host, port) => new Promise(resolve => { const socket = net.connect(port, host); socket.setTimeout(4000);

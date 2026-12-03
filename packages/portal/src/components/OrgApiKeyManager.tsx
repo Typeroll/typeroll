@@ -5,7 +5,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
-import { REAUTHENTICATION_REQUIRED, reauthenticationPath } from '../lib/recent-sign-in';
+import PasswordConfirmation from './PasswordConfirmation';
+import { asksForPassword } from '../lib/recent-sign-in';
 
 interface ApiKeySummary {
   id: string;
@@ -29,7 +30,8 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
   const [newKeyMeta, setNewKeyMeta] = useState<ApiKeySummary | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reauthenticate, setReauthenticate] = useState(false);
+  const [askPassword, setAskPassword] = useState(false);
+  const [password, setPassword] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,19 +41,19 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
   async function createKey(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setReauthenticate(false);
     const trimmed = name.trim();
     if (!trimmed) return;
     try {
       const res = await fetch('/api/orgs/api-keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify({ name: trimmed, ...(askPassword ? { password } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        // A key outlives the session: creating one needs a recent sign-in.
-        setReauthenticate(data.code === REAUTHENTICATION_REQUIRED);
+        // A key outlives the session: after an older sign-in the server asks for the password.
+        if (asksForPassword(data.code)) setAskPassword(true);
+        setPassword('');
         throw new Error(data.error ?? `Create failed (${res.status})`);
       }
       setNewToken(data.token);
@@ -59,6 +61,8 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
       setKeys((existing) => [data.key, ...existing]);
       setName('');
       setCreating(false);
+      setAskPassword(false);
+      setPassword('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Create failed');
     }
@@ -72,7 +76,6 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
       const revokedAt = new Date().toISOString();
       setKeys((existing) => existing.map((k) => (k.id === prefix ? { ...k, revoked_at: revokedAt } : k)));
     } catch (e) {
-      setReauthenticate(false);
       setError(e instanceof Error ? e.message : 'Revoke failed');
     }
   }
@@ -126,7 +129,9 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
         </div>
 
         {creating && (
-          <form className="row" onSubmit={createKey} style={{ gap: '0.5rem' }}>
+          <form className="stack" onSubmit={createKey}>
+            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
+            <div className="row" style={{ gap: '0.5rem' }}>
             <input
               ref={inputRef}
               value={name}
@@ -136,16 +141,16 @@ export default function OrgApiKeyManager({ initialKeys }: Props) {
               style={{ flex: 1 }}
             />
             <button type="submit" className="btn">Create</button>
-            <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); }}>
+            <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); setAskPassword(false); setPassword(''); }}>
               Cancel
             </button>
+            </div>
           </form>
         )}
 
         {error && (
           <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>
             {error}
-            {reauthenticate && <> <a href={reauthenticationPath(window.location.pathname)}>Sign in again</a></>}
           </p>
         )}
 

@@ -5,7 +5,8 @@ import { issueAuthorizationCode } from '../../../../lib/mcp-tokens';
 import { consentError, consentAudience, requestedScope } from '../../../../lib/mcp-consent';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../../lib/auth-request';
 import { listOrganizations } from '../../../../lib/organization-session';
-import { hasRecentSignIn, reauthenticationPath } from '../../../../lib/recent-sign-in';
+import { confirmPassword } from '../../../../lib/password-confirmation';
+import { asksForPassword } from '../../../../lib/recent-sign-in';
 import { mayApproveBuildAgent } from '../../../../lib/builds/agents';
 
 export const prerender = false;
@@ -41,13 +42,17 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const redirect = new URL(params.get('redirect_uri')!);
   const state = params.get('state');
   if (state) redirect.searchParams.set('state', state);
+  const refused = form.get('decision') === 'allow' ? await confirmPassword(session, form.get('password')) : null;
+  if (refused) {
+    const { code } = await refused.clone().json().catch(() => ({})) as { code?: string };
+    if (!asksForPassword(code)) return refused;
+    // Back to the consent page, which shows its password field.
+    return new Response(null, { status: 303, headers: {
+      Location: `/mcp/consent?${params}&confirm=${code}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    } });
+  }
   if (form.get('decision') === 'deny') {
     redirect.searchParams.set('error', 'access_denied');
-  } else if (!hasRecentSignIn(session)) {
-    // Approval needs a recent sign-in; the consent page asks again afterwards.
-    return new Response(null, { status: 303, headers: {
-      Location: reauthenticationPath(`/mcp/consent?${params}`), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-    } });
   } else if (scope === 'build_agent') {
     // A build agent is approved for one Organization, or one of its Sites, by
     // someone who administers it. Its grant is limited to that Organization,

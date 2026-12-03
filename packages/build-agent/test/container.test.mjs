@@ -3,8 +3,13 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { CAPABILITIES_LABEL, CONTEXT_LABEL, NETWORK_LABEL, PINNED_NODE_IMAGE_DIGEST, PLATFORM_LABEL, SANDBOX_PROBE, agentClaimCapabilities, agentNetworkName, bubblewrapSeccompProfile, bubblewrapSecurityArgs, clampConcurrency, defaultConcurrency, detectEngine, engineMissingMessage, ensureImage, ensureNetwork, hostPlatform, imageBuildArgs, networkCreateArgs, nodeImageReference, probeSandbox, runContainerStep, stepResources, stepRunArgs } from '../src/core/container.mjs';
+import { KNOWN_SANDBOXES } from '../src/core/agent.mjs';
+import { contextArchive } from '../src/core/tar.mjs';
 import { containerStepRunner } from '../src/core/runner.mjs';
 import { job } from './helpers.mjs';
 
@@ -40,17 +45,12 @@ test('each step runs in a throwaway, limited container with no host mounts', () 
   assert.deepEqual(env, ['TYPEROLL_BUILD_AGENT_CONTAINER=1', 'TYPEROLL_ORIGIN=https://app.typeroll.com', 'TYPEROLL_ORG_ID=org_1', 'TYPEROLL_REVISION=rev-1'], 'never the container sandbox mode');
 });
 
-test('the container sandbox mode keeps the default profiles and is chosen explicitly', () => {
-  const args = stepRunArgs({ ...step, sandbox: 'container' });
-  const all = flag => args.flatMap((arg, index) => arg === flag ? [args[index + 1]] : []);
-  assert.deepEqual(all('--cap-add'), ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID', 'KILL']);
-  assert.deepEqual(all('--security-opt'), ['no-new-privileges']);
-  assert.ok(all('-e').includes('TYPEROLL_BUILD_AGENT_SANDBOX=container'));
-  assert.ok(args.includes('--read-only'));
+test('a step runs in bubblewrap or not at all', () => {
+  assert.deepEqual([...KNOWN_SANDBOXES], ['bubblewrap']);
+  for (const sandbox of ['container', 'unavailable', undefined]) assert.throws(() => stepRunArgs({ ...step, sandbox }), TypeError, String(sandbox));
   assert.ok(!bubblewrapSecurityArgs('podman', '/p.json').some(arg => /unmask|systempaths|seccomp=unconfined/.test(arg)), 'Podman keeps its masked /proc paths and seccomp too');
   assert.throws(() => bubblewrapSecurityArgs('docker'), TypeError, 'never without the profile');
   assert.throws(() => bubblewrapSecurityArgs('docker', 'unconfined'), TypeError);
-  assert.throws(() => stepRunArgs({ ...step, sandbox: undefined }), TypeError);
   assert.throws(() => stepRunArgs({ ...step, platform: 'linux/s390x' }), TypeError);
 });
 
@@ -88,7 +88,7 @@ test('images are built for the engine architecture', () => {
   assert.equal(hostPlatform('s390x'), null);
 });
 
-test('the startup probe runs bubblewrap with the step flags, checks the network rules, and falls back to container mode', async () => {
+test('the startup probe runs bubblewrap with the step flags, checks the network rules, and builds nothing when either fails', async () => {
   const seen = [];
   const ok = await probeSandbox({ engine: 'docker', image: imageId, platform: 'linux/arm64', seccompProfile: '/p.json', exec: async (binary, args, options) => { seen.push({ args, input: options.input }); return { code: 0, stdout: '', stderr: '' }; } });
   assert.deepEqual(ok, { sandbox: 'bubblewrap' });
@@ -99,7 +99,7 @@ test('the startup probe runs bubblewrap with the step flags, checks the network 
   assert.equal(nft.args[nft.args.indexOf('--entrypoint') + 1], '/usr/sbin/nft');
   assert.match(nft.input, /reject/);
   const refused = await probeSandbox({ engine: 'docker', image: imageId, platform: 'linux/amd64', seccompProfile: '/p.json', exec: async () => ({ code: 1, stdout: '', stderr: 'bwrap: setting up uid map: Operation not permitted\n' }) });
-  assert.deepEqual(refused, { sandbox: 'container', reason: 'bwrap: setting up uid map: Operation not permitted' });
+  assert.deepEqual(refused, { sandbox: 'unavailable', reason: 'bwrap: setting up uid map: Operation not permitted' });
   const noRules = await probeSandbox({ engine: 'docker', image: imageId, platform: 'linux/amd64', seccompProfile: '/p.json',
     exec: async (binary, args) => args.includes('/usr/sbin/nft') ? { code: 1, stdout: '', stderr: 'Error: Could not process rule: Operation not permitted\n' } : { code: 0, stdout: '', stderr: '' } });
   assert.equal(noRules.sandbox, 'unavailable', 'bubblewrap without network rules builds nothing');
@@ -194,6 +194,33 @@ test('the image is built only when its context label differs, and its capabiliti
   assert.equal(args.at(-1), '/ctx');
 });
 
+test('an engine that cannot read this computer\'s files gets the build context on stdin', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'typeroll-context-'));
+  try {
+    await fs.mkdir(path.join(dir, 'runner')); await fs.writeFile(path.join(dir, 'Dockerfile'), 'FROM scratch\n'); await fs.writeFile(path.join(dir, 'runner/executor.mjs'), 'x'.repeat(700));
+    let built, labels = null;
+    const exec = async (binary, args, options = {}) => {
+      if (args[0] === 'image') return labels ? { code: 0, stdout: `sha256:${'1'.repeat(64)} ${JSON.stringify(labels)}` } : { code: 1, stdout: '', stderr: 'No such image' };
+      if (args[0] === 'build') { built = { args, input: options.input }; labels = { [CONTEXT_LABEL]: 'ctx', [PLATFORM_LABEL]: 'linux/arm64', [CAPABILITIES_LABEL]: '{"protocol":1}' }; }
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const image = { app_version: '0.1.0', context_sha256: 'ctx', context_dir: dir, capabilities: { protocol: 1 } };
+    await ensureImage({ engine: 'docker', image, platform: 'linux/arm64', exec, contextOnStdin: true });
+    assert.equal(built.args.at(-1), '-', 'never a path of this computer');
+    assert.ok(!built.args.join(' ').includes(dir));
+    const listed = spawnSync('tar', ['-tf', '-'], { input: built.input, encoding: 'utf8' });
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.deepEqual(listed.stdout.trim().split('\n').sort(), ['Dockerfile', 'runner/executor.mjs']);
+    assert.equal(spawnSync('tar', ['-xOf', '-', 'runner/executor.mjs'], { input: built.input, encoding: 'utf8' }).stdout, 'x'.repeat(700));
+    assert.deepEqual(await contextArchive(dir), built.input, 'the same files give the same archive');
+    labels = null;
+    await ensureImage({ engine: 'docker', image, platform: 'linux/arm64', exec });
+    assert.equal(built.args.at(-1), dir); assert.equal(built.input, undefined);
+    await fs.symlink('/etc/passwd', path.join(dir, 'link'));
+    await assert.rejects(contextArchive(dir), /build context/);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
 test('a step gets its claimed job on stdin and reports every line', async () => {
   let stdin = '', spawned;
   const spawnImpl = (binary, args) => {
@@ -227,9 +254,9 @@ test('a step gets its claimed job on stdin and reports every line', async () => 
 
 test('a step never starts while the sandbox is unknown, and a failed network starts no container', async () => {
   const base = { engine: () => ({ engine: 'docker', platform: 'linux/amd64', cpus: 4, memory: 8 * 1024 ** 3 }), image: () => imageId, seccompProfile: () => '/p.json', network: 'typeroll-agent-ba1', origin: 'https://app.typeroll.com', orgId: 'org_1', concurrency: () => 1 };
-  for (const sandbox of [undefined, 'unavailable']) assert.throws(() => containerStepRunner({ ...base, sandbox: () => sandbox, spawnImpl: () => { throw Error('never'); } }).start(job('a'), { onLine: () => {} }), /not known/);
+  for (const sandbox of [undefined, 'unavailable', 'container']) assert.throws(() => containerStepRunner({ ...base, sandbox: () => sandbox, spawnImpl: () => { throw Error('never'); } }).start(job('a'), { onLine: () => {} }), /not known/);
   const lines = [];
-  const handle = containerStepRunner({ ...base, sandbox: () => 'container', spawnImpl: () => { throw Error('never spawned'); }, exec: async () => ({ code: 1, stderr: 'permission denied' }) }).start(job('a'), { onLine: line => lines.push(line) });
+  const handle = containerStepRunner({ ...base, sandbox: () => 'bubblewrap', spawnImpl: () => { throw Error('never spawned'); }, exec: async () => ({ code: 1, stderr: 'permission denied' }) }).start(job('a'), { onLine: line => lines.push(line) });
   assert.deepEqual(await handle.done, { code: null, signal: null });
   assert.match(lines[0], /^TYPEROLL_AGENT_ERROR Could not create the network/);
   void runContainerStep;

@@ -25,6 +25,7 @@ const { readBuildQueue } = await import('../../lib/builds/queue-state');
 const agents = await import('../../lib/builds/agents');
 const { configureBuildSettings, readBuildSettings } = await import('../../lib/builds/selection');
 const { POST: heartbeatRoute } = await import('../../pages/api/build-agents/[agentId]/heartbeat');
+const { POST: signOutRoute } = await import('../../pages/api/build-agents/[agentId]/sign-out');
 const { GET: queueRoute } = await import('../../pages/api/build-agents/[agentId]/queue');
 
 const org = 'org', runnerToken = 'r'.repeat(43);
@@ -152,9 +153,9 @@ describe('credentials and revocation', () => {
     const listed = list.agents[0];
     expect(listed).toMatchObject({ status: 'online', concurrency: 2, slots_free: 2, last_heartbeat_at: new Date(start).toISOString(), created_by_email: 'owner@example.test', platform: 'macos' });
     expect(JSON.stringify(listed)).not.toContain(agent.agent_secret);
-    expect((await heartbeat(agent, heartbeatBody({ container: { ok: true, engine: 'docker', sandbox: 'chroot' } }))).status).toBe(400);
-    expect((await heartbeat(agent, heartbeatBody({ slots_total: 2, slots_free: 2, container: { ok: true, engine: 'docker', sandbox: 'container' } }))).status).toBe(200);
-    expect((await agents.listBuildAgents(org)).agents[0].container).toEqual({ ok: true, engine: 'docker', sandbox: 'container' });
+    for (const sandbox of ['chroot', 'container']) expect((await heartbeat(agent, heartbeatBody({ container: { ok: true, engine: 'docker', sandbox } }))).status).toBe(400);
+    expect((await heartbeat(agent, heartbeatBody({ slots_total: 2, slots_free: 2, container: { ok: true, engine: 'docker', sandbox: 'bubblewrap' } }))).status).toBe(200);
+    expect((await agents.listBuildAgents(org)).agents[0].container).toEqual({ ok: true, engine: 'docker', sandbox: 'bubblewrap' });
     advance(30_000);
     expect((await agents.listBuildAgents(org)).agents[0]).toMatchObject({ status: 'offline', online: false, current_work: [] });
   });
@@ -193,6 +194,37 @@ describe('credentials and revocation', () => {
     expect((await queue(agent)).status).toBe(401);
     const lookup = await getStore().getDoc<{ revoked_at?: string }>(paths.apiKeyLookupEntry(agent.connection.prefix));
     expect(lookup?.revoked_at).toBeTruthy();
+  });
+
+  it('lets the app sign out: the agent revokes only itself, with its sign-in', async () => {
+    const agent = await register(), other = await register();
+    const signOut = (id: string, credential: string) => signOutRoute({ request: new Request(`https://portal.test/api/build-agents/${id}/sign-out`, { method: 'POST', headers: { Authorization: credential } }), params: { agentId: id } } as never) as Promise<Response>;
+    expect((await signOut(agent.agent_id, other.credential)).status).toBe(401);
+    expect((await signOut(agent.agent_id, `Agent ${agent.agent_id}.${'x'.repeat(40)}`)).status).toBe(401);
+    expect((await getStore().getDoc<any>(agents.buildAgentPath(org, agent.agent_id))).revoked_at).toBeFalsy();
+    expect((await signOut(agent.agent_id, agent.credential)).status).toBe(200);
+    expect((await agentClaim(agent.credential)).status).toBe(401);
+    expect((await getStore().getDoc<{ revoked_at?: string }>(paths.apiKeyLookupEntry(agent.connection.prefix)))?.revoked_at).toBeTruthy();
+    expect((await getStore().getDoc<any>(agents.buildAgentPath(org, other.agent_id))).revoked_at).toBeFalsy();
+    expect((await signOut(agent.agent_id, agent.credential)).status, 'again is harmless').toBe(200);
+  });
+
+  it.each([
+    ['the approver loses the role', 'role_removed', async () => { await getStore().updateDoc(`${paths.members(org)}/owner-person`, { role: 'editor' }); }],
+    ['the approver is removed', 'role_removed', async () => { await getStore().deleteDoc(`${paths.members(org)}/owner-person`); }],
+    ['the sign-in is revoked', 'grant_revoked', async (prefix: string) => { await revokePersonalConnection('owner-person', prefix); }],
+  ] as const)('stops a step already running when %s, without waiting for a heartbeat', async (_name, reason, change) => {
+    const agent = await register();
+    const key = await enqueue('site', 'job-site');
+    await localBuilds({ enabled: true, sites: ['site'] });
+    const claimed = await (await agentClaim(agent.credential)).json();
+    const lease = { key, lease_id: claimed.lease_id, revision: claimed.revision };
+    expect((await runner('heartbeat', `Bearer ${claimed.token}`, lease)).status).toBe(200);
+    await change(agent.connection.prefix);
+    const refused = await runner('upload', `Bearer ${claimed.token}`, lease);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: 'build_agent_revoked', details: { reason } });
+    expect(await getStore().getDoc<any>(agents.buildAgentPath(org, agent.agent_id))).toMatchObject({ revoked_reason: reason });
   });
 
   it('revokes an agent whose sign-in was revoked or whose approver lost the role', async () => {

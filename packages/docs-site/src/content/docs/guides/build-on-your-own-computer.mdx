@@ -40,8 +40,8 @@ own Site.
   every command before it runs anything:
   - **macOS:** it uses Colima, OrbStack, Podman, Rancher Desktop or Docker
     Desktop if one is installed. Otherwise it installs its own small Linux
-    virtual machine (Lima) into the app's folder. That needs no administrator
-    password.
+    virtual machine (Lima) into folders of your own account. That needs no
+    administrator password.
   - **Windows:** it needs WSL 2. An administrator turns it on from the app
     (Windows asks for approval, then restarts); other users get the exact
     command to send to IT. The app then sets up Podman for your account.
@@ -52,10 +52,10 @@ own Site.
   - Docker Desktop is free for personal use, education, non-commercial open
     source projects and small businesses; other organizations need a paid
     Docker subscription.
-- Builds are fully sandboxed (no network while pages are rendered) when the
-  engine lets the app start its sandbox inside the container, as rootful
-  Docker engines such as Colima do. Rootless engines get container-only
-  isolation; the app shows which one applies.
+- Builds are always sandboxed: no network while pages are rendered, and only the
+  public internet otherwise. Docker, and Podman with or without root, let the
+  app start its sandbox. If an engine does not, the app builds nothing on that
+  computer, says why, and the cloud engine builds instead.
 - An Organization owner or admin who turns on local builds and chooses which
   Sites build locally. Agents build nothing until this is on.
 
@@ -63,8 +63,8 @@ own Site.
 
 1. Start the Typeroll Build Agent app and choose to sign in. The app opens your
    browser at your Typeroll portal.
-2. Sign in if asked. Approving an agent requires a recent sign-in, as approving
-   an AI connection does.
+2. Sign in if asked. If you signed in more than ten minutes ago, the approval
+   page asks you to confirm your password, as approving an AI connection does.
 3. The page **Build on this computer?** asks you to choose what the agent
    builds:
    - **An Organization** where you are owner or admin. The agent builds every
@@ -232,19 +232,26 @@ on the cloud engine shows the cloud engine again.
   your own computer. The sign-in returns only to the app on the same computer
   (a loopback address), never to a website.
 - Every build runs in its own Linux container, without access to your files
-  outside the build's own working area. With the sandbox, build code reaches
-  only the public internet: not this computer's own services, your local
-  network or the container engine's gateway.
+  outside the build's own working area. Build code reaches only the public
+  internet: not this computer's own services, your local network or the
+  container engine's gateway. Where the app cannot set that up, it builds
+  nothing.
 - Keep the computer trustworthy and updated. Typeroll publishes what the agent
   builds, so anyone who controls the computer could change what is published.
   Revoke the agent if the computer is lost or shared with people who should not
   publish.
 - Every approved computer can build, and so publish, the Sites its agent may
   build. Approve agents only on computers your Organization trusts.
-- A computer never changes what the cloud engine builds with. Agents do not
+- The cloud engine does not build with what a computer saved. Agents do not
   read or write the Organization's shared dependency cache, the cloud engine
   ignores render and asset caches that agents saved, and revoking an agent
   removes the caches it saved.
+- There is one exception: prepared images. Images that a computer has resized or
+  converted are reused by later builds, also after the computer is revoked. If
+  a computer was misused, look through the images of the Sites it built. An
+  image you upload again, changed, is prepared again.
+- Signing out in the app revokes the computer. So does removing it under **Build
+  agents**, or removing the person who approved it.
 - Revoking an agent stops its next request. Short-lived transfer permissions
   that a build had already received stay valid until they expire (at most a
   few hours for media), but nothing that agent builds is published after it

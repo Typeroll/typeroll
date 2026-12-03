@@ -80,7 +80,7 @@ function engineCard() {
     el('div', { class: 'big' }, el('span', { class: `dot ${ok ? 'ok' : e.ok ? 'warn' : 'bad'}` }), label),
     el('div', { class: 'muted' }, e.ok ? [`${e.cpus ?? '?'} CPUs`, gib(e.memory), 'running'].filter(Boolean).join(' · ') : e.error ?? ''),
     el('dl', { class: 'kv' }, el('dt', {}, 'Image'), el('dd', {}, image.state === 'ready' ? `${image.tag} · ${image.platform ?? ''} · ready` : image.state === 'building' ? `Building ${image.tag ?? ''}…` : image.state === 'error' ? image.error : '—'),
-      el('dt', {}, 'Sandbox'), el('dd', {}, snapshot.sandbox ? (snapshot.sandbox.sandbox === 'bubblewrap' ? 'Bubblewrap' : snapshot.sandbox.sandbox === 'unavailable' ? 'Unavailable' : 'Container only') : '—')),
+      el('dt', {}, 'Sandbox'), el('dd', {}, snapshot.sandbox ? (snapshot.sandbox.sandbox === 'bubblewrap' ? 'Bubblewrap' : 'Unavailable') : '—')),
     snapshot.sandbox?.explanation ? el('p', { class: 'muted' }, snapshot.sandbox.explanation) : null,
     el('div', { class: 'row' }, el('button', { disabled: busy, onclick: () => act(() => window.agent.refreshEngine()) }, 'Check again'),
       el('button', { class: ok ? '' : 'primary', onclick: () => { screen = 'setup'; window.agent.setupDetect(); render(); } }, ok ? 'Setup assistant' : 'Set up a container engine')));
@@ -132,7 +132,7 @@ function setupScreen() {
   const sandbox = snapshot.sandbox;
   const result = setup.status === 'ready' || (sandbox && snapshot.engine.ok) ? (sandbox?.sandbox === 'bubblewrap'
     ? el('div', { class: 'sandbox ok' }, el('strong', {}, 'Ready · sandboxed builds'), ' · Bubblewrap runs inside the container, as on Typeroll Cloud. Rendering has no network access.')
-    : sandbox ? el('div', { class: 'sandbox warn' }, el('strong', {}, 'Ready · container-only isolation'), ` · ${sandbox.explanation ?? sandbox.reason ?? ''} Build code can reach the network in every step.`) : null) : null;
+    : sandbox ? el('div', { class: 'sandbox warn' }, el('strong', {}, 'No builds start'), ` · ${sandbox.explanation ?? sandbox.reason ?? 'The build sandbox could not be prepared.'} The cloud engine builds instead.`) : null) : null;
   return [
     el('section', { class: 'card' }, el('div', { class: 'build-head' }, el('h2', { style: 'margin:0' }, 'Setup assistant'), back),
       el('p', { class: 'muted' }, 'Builds run in a Linux container. Nothing here asks for an administrator password unless you click a step that says so, and every such command is shown first.'),
@@ -162,17 +162,14 @@ function slotsCard() {
     el('div', { class: 'muted', style: 'margin-top:8px' }, a?.paused ? 'Running builds finish; no new builds start.' : a?.last_heartbeat_at ? `Online · last contact ${ago(a.last_heartbeat_at)}` : 'Connecting…'));
 }
 
-/** How build code is isolated, shown above everything else: container-only mode lets build code reach the network. */
+/** Whether builds can be sandboxed here, shown above everything else: without the sandbox none start. */
 function sandboxNotice() {
   const sandbox = snapshot.sandbox;
   if (!sandbox) return null;
   if (sandbox.sandbox === 'bubblewrap') return el('div', { class: 'sandbox ok' }, el('strong', {}, 'Sandboxed builds'),
     ' · Each build step runs in bubblewrap inside the container, as on Typeroll Cloud. Rendering has no network access; other steps reach only the public internet.');
-  if (sandbox.sandbox === 'unavailable') return el('div', { class: 'sandbox warn' }, el('strong', {}, 'No builds start'),
-    ` · ${sandbox.explanation ?? sandbox.reason ?? 'The build sandbox could not be prepared.'} `,
-    el('a', { href: '#', onclick: event => { event.preventDefault(); screen = 'setup'; window.agent.setupDetect(); render(); } }, 'Open the setup assistant'));
-  return el('div', { class: 'sandbox warn' }, el('strong', {}, 'Container-only isolation'),
-    ` · ${sandbox.explanation ?? `Bubblewrap cannot start in this container engine${sandbox.reason ? ` (${sandbox.reason})` : ''}.`} Builds run in the container alone, and build code can reach the network in every step, rendering included. `,
+  return el('div', { class: 'sandbox warn' }, el('strong', {}, 'No builds start'),
+    ` · ${sandbox.explanation ?? sandbox.reason ?? 'The build sandbox could not be prepared.'} The cloud engine builds instead. `,
     el('a', { href: '#', onclick: event => { event.preventDefault(); screen = 'setup'; window.agent.setupDetect(); render(); } }, 'Open the setup assistant'));
 }
 

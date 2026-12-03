@@ -28,8 +28,9 @@ connections**, which also shows when each token was last used. Typeroll shows a
 token only once, so store it in a password manager or secret store. Writes made
 with a personal token are recorded with your user id.
 
-Creating a token needs a sign-in from the last ten minutes. Otherwise the
-portal asks you to sign in again first. The same applies to creating an
+If you signed in more than ten minutes ago, the form asks you to confirm your
+password before it creates a token. You never have to sign in again, and an
+account that only uses GitHub sign-in is not asked. The same applies to creating an
 organization or site API key. Resetting or changing your password ends every
 personal API token and AI connection created before the change, whether or not
 you also choose **sign out other sessions**; that choice decides only whether

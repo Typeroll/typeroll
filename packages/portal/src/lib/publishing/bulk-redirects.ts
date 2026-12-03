@@ -30,8 +30,10 @@ const identity = (ctx: BulkRedirectContext) => `typeroll_redirects_${digest(ctx.
 const description = (ctx: BulkRedirectContext) => `Typeroll static redirect overflow: ${ctx.org}`;
 // Items belong to a Site's Version, not to the host they were published on: a
 // publication replaces all of its owner's items, so a host the Version moved
-// away from keeps no stale sources. Items written before this carry an owner
-// digest that also covers their host; their own source host recomputes it.
+// away from keeps no stale sources. The label on an item still covers its host
+// too, because that is the only label an older coordinator recognizes: after a
+// Core rollback it must find its items, not stop on duplicate sources. An
+// item's own source host recomputes the label, so ownership spans hosts here.
 const ownerKey = (org: string, site: string, version: string) => `typeroll:${digest(JSON.stringify([org, site, version])).slice(0, 32)}`;
 const legacyOwnerKey = (org: string, site: string, version: string, host: string) => `typeroll:${digest(JSON.stringify([org, site, version, host])).slice(0, 32)}`;
 const owner = (ctx: BulkRedirectContext) => ownerKey(ctx.org, ctx.site, ctx.version);
@@ -93,7 +95,7 @@ export function bulkRedirectItems(ctx: BulkRedirectContext, rules: PagesPathRedi
       if (decodeURIComponent(new URL(rule.from_path, `https://${ctx.host}`).pathname) !== decodeURIComponent(rule.from_path)) throw new Error('normalized path differs');
     } catch { throw new ConnectionError('An overflow source contains an invalid encoding or dot segment. Correct that source without broadening its redirect coverage.', 409, 'bulk_redirect_source_invalid'); }
   }
-  return rules.map(rule => ({ comment: `${owner(ctx)}${publicationSuffix(ctx.publication)}`, redirect: {
+  return rules.map(rule => ({ comment: `${legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host)}${publicationSuffix(ctx.publication)}`, redirect: {
     source_url: ctx.host + canonicalSourcePath(new URL(rule.from_path, `https://${ctx.host}`).pathname),
     target_url: new URL(rule.to_path, `https://${ctx.host}`).href, status_code: rule.status_code,
     include_subdomains: false, subpath_matching: false, preserve_path_suffix: false, preserve_query_string: false,
@@ -265,7 +267,8 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
   };
   const recordOwner = async () => {
     if (pruneOnly) return;
-    const owners = { ...state.owners, [owner(ctx)]: ctx.publication };
+    // Both keys: an older coordinator's rollback reads the per-host one.
+    const owners = { ...state.owners, [owner(ctx)]: ctx.publication, [legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host)]: ctx.publication };
     if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { owners })) throw new ConnectionError('Bulk Redirect ownership changed.', 409, 'bulk_redirect_conflict');
     state.owners = owners;
   };
@@ -295,8 +298,8 @@ async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedire
         // A newer publication of this Site's Version owns its own comment
         // identity. Restoring the old job must never replace that publication.
         if (sameMappings(previousOwned, journalItems(ctx, rollback.before))) return true;
-        const recorded = state.owners?.[owner(ctx)] ?? state.owners?.[legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host)];
-        if (recorded && recorded !== rollback.publication && recorded !== ctx.publication) throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
+        const recorded = [owner(ctx), legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host)].map(key => state.owners?.[key]);
+        if (recorded.some(publication => publication && publication !== rollback.publication && publication !== ctx.publication)) throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
         if (previousOwned.some(item => !item.comment.endsWith(publicationSuffix(rollback.publication)) && !item.comment.endsWith(publicationSuffix(ctx.publication)))) {
           throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
         }

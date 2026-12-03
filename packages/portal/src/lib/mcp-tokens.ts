@@ -13,7 +13,7 @@ const REFRESH_TTL_SECONDS = 60 * 60 * 24 * 365 * 100;
 // A client that lost the response may present the token it just rotated again
 // within this short window and receives the same successor; later it is a
 // replay.
-const REFRESH_RETRY_WINDOW_MS = 10 * 1000;
+const REFRESH_RETRY_WINDOW_MS = 60 * 1000;
 const CODE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 type TokenKind = 'access' | 'refresh';

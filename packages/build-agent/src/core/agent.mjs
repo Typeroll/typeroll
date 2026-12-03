@@ -21,8 +21,8 @@ export const REVOKED_MESSAGES = {
 };
 export const revokedMessage = reason => REVOKED_MESSAGES[reason] ?? REVOKED_MESSAGES.revoked;
 
-/** The sandbox modes a step may run in; anything else (still probing, probe failed) builds nothing. */
-export const KNOWN_SANDBOXES = new Set(['bubblewrap', 'container']);
+/** The sandbox a step may run in; anything else (still probing, probe failed) builds nothing. */
+export const KNOWN_SANDBOXES = new Set(['bubblewrap']);
 
 /** The credentials inside a claimed job, removed from anything the agent shows. */
 export const jobSecrets = job => secretStrings([job?.token, job?.media_access, job?.source_url, job?.render_cache?.url, job?.asset_cache?.url, job?.dependency_cache?.url]);

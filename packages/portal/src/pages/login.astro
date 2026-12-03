@@ -10,13 +10,10 @@ import { safeReturnPath } from '../lib/return-path';
 // Accounts without a confirmed email go to "Check your email". Pending
 // sessions (no org yet) go to onboarding; full sessions go to the app,
 // or back to the application page that asked them to sign in again.
-// `?reauth=1` asks a signed-in account to sign in again before an action
-// that needs a recent sign-in (lib/recent-sign-in.ts).
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 const session = await getSessionIdentity(Astro.cookies);
 if (session && !session.emailVerified) return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
-const reauthenticate = Astro.url.searchParams.get('reauth') === '1' && session?.authSource === 'account' && isAccountSignInConfigured();
-if (session && !reauthenticate) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 
 // `?mode=signup` opens account creation directly, e.g. from a "Create an account" link.
 const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
@@ -31,8 +28,7 @@ const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'));
       <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
       {accountsReady ? (
         <>
-          {reauthenticate && <p class="text-sm" role="status">Sign in again to continue. This confirms it is still you before a new token or AI connection is created.</p>}
-          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} initialError={initialError} initialEmail={reauthenticate ? session?.email : undefined} />
+          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} initialError={initialError} />
         </>
       ) : devAuthEnabled ? (
         <>

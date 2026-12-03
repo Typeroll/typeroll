@@ -29,8 +29,8 @@ export type BuildAgentReportedState = 'ready' | 'busy' | 'paused' | 'unavailable
 export interface BuildAgentActive { task: string; site_id: string; kind: string; stage: string; progress?: number }
 export interface BuildAgentState {
   state: BuildAgentReportedState; slots_total: number; slots_free: number;
-  /** `sandbox`: how build code is isolated — `bubblewrap` (as on cloud engines) or the agent container alone. */
-  container: { ok: boolean; engine: string; version?: string; sandbox?: 'bubblewrap' | 'container' };
+  /** `sandbox`: how build code is isolated; `bubblewrap`, as on cloud engines, is the only mode that builds. */
+  container: { ok: boolean; engine: string; version?: string; sandbox?: 'bubblewrap' };
   active: BuildAgentActive[];
 }
 export interface BuildAgentScope { type: 'organization' | 'site'; site_id: string | null }
@@ -295,11 +295,20 @@ export async function revokeBuildAgent(org: string, id: string, by: string | nul
   return describeBuildAgent(org, id, (await store.getDoc<BuildAgent>(path))!);
 }
 
-/** Lease calls of a step an agent claimed stop once that agent is revoked. */
+/**
+ * Lease calls of a step an agent claimed stop once that agent is revoked, its
+ * sign-in ends, or the person who approved it loses the required role. The
+ * last two revoke the agent here, without waiting for its next heartbeat.
+ */
 export async function assertBuildAgentActive(org: string, id: string) {
+  const refused = (reason: NonNullable<BuildAgent['revoked_reason']>) => new ConnectionError('This build agent was revoked.', 409, 'build_agent_revoked', { reason });
   const agent = AGENT_ID.test(id) ? await getStore().getDoc<BuildAgent>(buildAgentPath(org, id)) : null;
-  if (!agent || agent.revoked_at || !(Date.now() < agentExpiresAt(agent)))
-    throw new ConnectionError('This build agent was revoked.', 409, 'build_agent_revoked', { reason: agent?.revoked_at ? agentRevokedReason(agent) : agent ? 'expired' : 'revoked' });
+  if (!agent) throw refused('revoked');
+  if (agent.revoked_at) throw refused(agentRevokedReason(agent));
+  const problem = !(Date.now() < agentExpiresAt(agent)) ? 'expired' as const : await grantProblem(org, agent);
+  if (!problem) return;
+  await revokeAgentRecord(org, id, problem, null);
+  throw refused(problem);
 }
 
 export async function limitAgent(org: string, id: string, action: 'heartbeat' | 'queue' | 'claim') {
@@ -322,8 +331,8 @@ function heartbeatState(body: Record<string, unknown>): BuildAgentState {
   if (!container || typeof container.ok !== 'boolean' || !engine) throw invalid('container needs ok and engine');
   const version = container.version === undefined ? undefined : text(container.version, 80);
   if (container.version !== undefined && !version) throw invalid('container.version');
-  if (container.sandbox !== undefined && container.sandbox !== 'bubblewrap' && container.sandbox !== 'container') throw invalid('container.sandbox');
-  const sandbox = container.sandbox as 'bubblewrap' | 'container' | undefined;
+  if (container.sandbox !== undefined && container.sandbox !== 'bubblewrap') throw invalid('container.sandbox');
+  const sandbox = container.sandbox as 'bubblewrap' | undefined;
   const active = body.active === undefined ? [] : body.active;
   if (!Array.isArray(active) || active.length > AGENT_MAX_CONCURRENCY) throw invalid(`active lists at most ${AGENT_MAX_CONCURRENCY} steps`);
   return { state: state as BuildAgentReportedState, slots_total: total, slots_free: free,

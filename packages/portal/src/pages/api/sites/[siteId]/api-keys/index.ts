@@ -11,13 +11,14 @@
 // Writes: create a new key (returns the plaintext token exactly once). Only
 // the owning organization mints keys: a key is stored under the owner and is
 // not bound to a share, so a share recipient's key would outlive the share.
-// Minting needs a sign-in from the last ten minutes, like a personal API
+// Minting needs a sign-in from the last ten
+// minutes or the person's password, like a personal API
 // token: the key outlives the session that creates it.
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requireOwnerPermission } from '../../../../../lib/access';
 import { apiKeyShareSummary, apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../../lib/api-keys';
-import { hasRecentSignIn, REAUTHENTICATION_REQUIRED } from '../../../../../lib/recent-sign-in';
+import { confirmPassword } from '../../../../../lib/password-confirmation';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -36,13 +37,11 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const adminCheck = requireOwnerPermission(guard.value, 'admin', 'Only the owning organization can create API keys for this site');
   if (!adminCheck.ok) return adminCheck.response;
   const { session, site, owner_org_id } = guard.value;
-  if (!hasRecentSignIn(session)) {
-    const response = json({ error: 'Sign in again to create an API key.', code: REAUTHENTICATION_REQUIRED }, 403);
-    response.headers.set('Cache-Control', 'no-store');
-    return response;
-  }
+  const body = await request.json().catch(() => ({})) as { password?: unknown } | null;
+  const refused = await confirmPassword(session, body?.password);
+  if (refused) return refused;
 
-  const parsed = parseApiKeyName(await request.json().catch(() => ({})));
+  const parsed = parseApiKeyName(body);
   if ('error' in parsed) return json({ error: parsed.error }, 400);
 
   const result = await createApiKey({

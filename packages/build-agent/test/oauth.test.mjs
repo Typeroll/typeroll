@@ -38,6 +38,8 @@ test('the loopback listener binds 127.0.0.1 on a random port and accepts only it
     const code = loopback.waitForCode('expected-state', { timeoutMs: 5000 });
     assert.equal((await get(loopback.redirectUri.replace('/callback', '/other'))).status, 404);
     assert.equal((await get(`${loopback.redirectUri}?code=evil&state=wrong`)).status, 400);
+    const malformed = await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: new URL(loopback.redirectUri).port, path: '//[' }, response => { response.resume(); resolve(response.statusCode); }).on('error', reject));
+    assert.equal(malformed, 400, 'a malformed target is refused; the listener keeps running');
     const ok = await get(`${loopback.redirectUri}?code=the-code&state=expected-state`);
     assert.equal(ok.status, 200);
     assert.equal(await code, 'the-code');

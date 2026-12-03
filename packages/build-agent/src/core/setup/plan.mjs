@@ -89,10 +89,11 @@ export function setupPlan(env) {
   return { status: ready ? 'ready' : 'action_needed', recommended: usable[0]?.id ?? null, paths: paths.sort((a, b) => rank(a) - rank(b)) };
 }
 
-/** Why the probe chose container-only isolation, in words a person can act on. */
+/** Why builds cannot be sandboxed here, in words a person can act on. */
 export function sandboxExplanation({ engine, rootless, reason }) {
-  if (rootless) return `Rootless ${engine === 'podman' ? 'Podman' : 'Docker'} cannot give the build container the SYS_ADMIN capability bubblewrap needs, so builds use the container alone.`;
-  if (/uid map/i.test(reason ?? '')) return 'The container engine refused to map users into the sandbox (missing SETFCAP or user namespaces).';
+  if (/^network rules cannot be installed/i.test(reason ?? '')) return `The rules that keep build code off this computer's networks cannot be installed (${reason}).`;
+  if (/uid map/i.test(reason ?? '') && !rootless) return 'The container engine refused to map users into the sandbox (missing SETFCAP or user namespaces).';
+  if (rootless) return `Rootless ${engine === 'podman' ? 'Podman' : 'Docker'} did not let the build sandbox start${reason ? ` (${reason})` : ''}. Use a rootful engine, or let the cloud build.`;
   if (/namespace/i.test(reason ?? '')) return 'The container engine does not allow the user namespaces bubblewrap needs (an emulated architecture or a restricted kernel).';
   return reason ? `Bubblewrap could not start: ${reason}` : null;
 }

@@ -106,7 +106,8 @@ export async function startLoopback({ host = '127.0.0.1', port = 0 } = {}) {
   result.catch(() => {});
   let expected;
   const server = http.createServer((request, response) => {
-    const url = new URL(request.url ?? '/', `http://${host}`);
+    let url;
+    try { url = new URL(request.url ?? '/', `http://${host}`); } catch { response.writeHead(400).end(); return; }
     if (request.method !== 'GET' || url.pathname !== '/callback') { response.writeHead(404).end(); return; }
     const state = url.searchParams.get('state');
     if (!expected || !sameSecret(state, expected)) { response.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(page('Sign-in not recognized', 'Return to the Typeroll Build Agent and start sign-in again.')); return; }

@@ -228,8 +228,7 @@ export default function BuildAgents() {
         </dl>
         {active && agent.reported_state === 'paused' && <p className="muted">Paused on this computer. It builds again when it is resumed in the app.</p>}
         {active && agent.update_required && <p className="muted" role="note">This app version ({agent.app_version}) is too old to build. It updates itself automatically; until then the cloud engine builds.</p>}
-        {active && agent.container?.ok && agent.container.sandbox === 'container' && <p className="muted" role="note">This computer isolates builds with its container only: the build sandbox could not start here, so build code can reach the network while rendering. Update the container engine or open the app for details.</p>}
-        {active && agent.container && !agent.container.ok && <p className="muted">The container engine ({agent.container.engine}) is not running on this computer, so it cannot build. Start it or open the app for details.</p>}
+        {active && agent.container && !agent.container.ok && <p className="muted">The container engine ({agent.container.engine}) cannot run builds on this computer right now. Open the app there to see why; until then the cloud engine builds.</p>}
         {!!agent.current_work.length && <ul className="build-agents__work" aria-label={`Current work of ${agent.name}`}>
           {agent.current_work.map(work => <li key={work.task}>
             Building <strong>{work.site_name}</strong> · {KIND_LABEL[work.kind] ?? work.kind} · {work.stage}

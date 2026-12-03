@@ -61,7 +61,8 @@ test('sign-in registers this computer, stores the credential and starts building
     await service.setConcurrency(3);
     assert.equal(service.agent.concurrency, 3);
     await service.signOut();
-    assert.equal(await credentials.load(), null);
+    assert.ok(requests.includes('POST /api/build-agents/agt_1/sign-out'), 'the portal is told, so the secret stops working there too');
+    assert.equal(await credentials.load(), null, 'signed out here even though this portal answered 404');
     assert.equal(service.agent, null);
   } finally { await service.stopAgent().catch(() => {}); service.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
@@ -91,7 +92,8 @@ test('the seccomp profile is the bundled file, or a copy inside the managed Lima
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('without network rules, or while the image is rebuilt, the container is not ready', async () => {
+test('without bubblewrap or network rules nothing builds until a later probe finds both', async () => {
+  let blocked = 'nft';
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'typeroll-agent-unavailable-'));
   try {
     const capabilities = { protocol: 1 };
@@ -101,14 +103,23 @@ test('without network rules, or while the image is rebuilt, the container is not
       if (args[0] === '--version') return binary === 'docker' ? { code: 0, stdout: 'Docker version 29.7.2' } : { code: null, error: 'ENOENT' };
       if (args[0] === 'info') return { code: 0, stdout: JSON.stringify({ ServerVersion: '29.5.2', NCPU: 4, MemTotal: 8 * 1024 ** 3, Architecture: 'aarch64' }) };
       if (args[0] === 'image') return { code: 0, stdout: `sha256:${'e'.repeat(64)} ${JSON.stringify({ [CONTEXT_LABEL]: 'c'.repeat(64), [PLATFORM_LABEL]: 'linux/arm64', [CAPABILITIES_LABEL]: JSON.stringify(capabilities) })}` };
-      if (args.includes('/usr/sbin/nft')) return { code: 1, stderr: 'Error: Could not process rule: Operation not permitted' };
+      if (args.includes('/usr/bin/bwrap') && blocked === 'bwrap') return { code: 1, stderr: 'bwrap: Creating new namespace failed' };
+      if (args.includes('/usr/sbin/nft') && blocked) return { code: 1, stderr: 'Error: Could not process rule: Operation not permitted' };
       return { code: 0, stdout: '', stderr: '' };
     };
     const service = new AgentService({ credentials: new FileCredentialStore(path.join(dir, 'c.json')), settings: new SettingsStore(path.join(dir, 's.json')), contextDir: dir, appVersion: '0.1.0', exec, openBrowser: () => {}, cpus: 4 });
     try {
       await service.init();
-      assert.equal(service.sandbox.sandbox, 'unavailable');
-      assert.deepEqual(service.containerStatus(), { ok: false, engine: 'docker', version: '29.5.2' }, 'no sandbox the agent may use is reported');
+      for (const cause of ['nft', 'bwrap', 'bwrap']) {
+        blocked = cause;
+        await service.refreshEngine();
+        assert.equal(service.sandbox.sandbox, 'unavailable', cause);
+        assert.deepEqual(service.containerStatus(), { ok: false, engine: 'docker', version: '29.5.2' }, 'no sandbox the agent may use is reported');
+      }
+      assert.equal(service.messages.filter(entry => entry.message.includes('Creating new namespace failed')).length, 1, 'the same refusal is logged once');
+      blocked = null;
+      await service.refreshEngine();
+      assert.equal(service.containerStatus().ok, true, 'the watch finds an engine that can sandbox builds again');
       service.sandbox = { sandbox: 'bubblewrap' }; service.image = { ...service.image, id: undefined };
       assert.equal(service.containerStatus().ok, false, 'never without the recorded image ID');
     } finally { service.close(); }

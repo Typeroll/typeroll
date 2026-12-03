@@ -12,8 +12,9 @@
 // APPLE_TEAM_ID, or APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER). The
 // script refuses to run unless: this is macOS; the checkout is clean and at
 // the commit the draft release targets; the draft exists and is still a
-// draft; and none of the macOS files are on the release yet. It never
-// replaces an asset. Every .app it built must verify as signed by Autopilot
+// draft; the commit is on main; and none of the macOS files are on the
+// release yet. It installs exactly the locked dependencies first, without the
+// signing credentials in their environment. It never replaces an asset. Every .app it built must verify as signed by Autopilot
 // Sverige AB and notarized before anything is uploaded. With --publish it then
 // publishes the draft (never marked latest), which makes the version
 // available to every platform at once.
@@ -54,6 +55,9 @@ export function notarizationMissing(env) {
   return `Notarization needs APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID=${APPLE_TEAM_ID} (or APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER); run this through the signing wrapper.`;
 }
 
+/** The environment for installing dependencies: their install scripts never see a credential. */
+export const withoutCredentials = env => Object.fromEntries(Object.entries(env).filter(([name]) => !/^(APPLE_|CSC_|WIN_CSC_|OP_|GH_|GITHUB_|NPM_TOKEN|NODE_AUTH_TOKEN)|TOKEN|SECRET|PASSWORD/i.test(name)));
+
 const run = (binary, args, options = {}) => execFileSync(binary, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...options }).trim();
 
 async function main() {
@@ -72,6 +76,12 @@ async function main() {
   const release = view.status === 0 ? JSON.parse(view.stdout) : null;
   const precheck = releaseConflict(release, { tag, commit, files: [] });
   if (precheck) throw Error(precheck);
+
+  // Only what main contains is signed, with exactly the locked dependencies.
+  run('git', ['-C', repo, 'fetch', '--quiet', `https://github.com/${REPOSITORY}.git`, 'main']);
+  if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD']).status !== 0) throw Error(`${commit} is not on ${REPOSITORY} main.`);
+  run('npm', ['ci', '--no-audit', '--no-fund'], { cwd: repo, stdio: 'inherit', env: withoutCredentials(process.env) });
+  if (run('git', ['-C', repo, 'status', '--porcelain'])) throw Error('Installing the locked dependencies changed the checkout.');
 
   const dist = path.join(pkg, 'dist');
   await fs.rm(dist, { recursive: true, force: true });

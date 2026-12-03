@@ -444,12 +444,24 @@ it('resumes a staged operation of an older coordinator with its per-host ownersh
   const current = managedItem(legacyComment('one', 'main', ctx.host, 'p0'), ctx.host);
   seedActiveList(p, [old, current]);
   p.state.lists.push({ id: 'lb', name: `${listName}_b`, description: `Typeroll static redirect overflow: ${ctx.org}`, kind: 'redirect' });
-  const staged = [old, ...bulkRedirectItems(ctx, rules)];
+  // Labelled as the older coordinator labelled them, so the staged hash matches.
+  const staged = [old, ...bulkRedirectItems(ctx, rules).map(item => ({ ...item, comment: legacyComment('one', 'main', ctx.host, ctx.publication) }))];
   const hash = digest(JSON.stringify([...staged].sort((a, b) => a.redirect.source_url.localeCompare(b.redirect.source_url))));
   await getStore().setDoc(`organizations/${ctx.org}/publishing/bulk_redirects_${ctx.account}`, { lease: null, until: 0,
     pending: { job: ctx.job, publication: ctx.publication, base: 'a', slot: 'b', hash } });
   await finish(p);
   expect(activeSources(p)).toEqual(['legacy.example.test/old/', 'www.example.test/old/']);
+});
+
+it('labels items so that an older coordinator still finds them after a Core rollback', async () => {
+  const p = provider(); await finish(p);
+  const active = p.state.rules.find(rule => rule.ref === listName).action_parameters.from_list.name;
+  const items = p.state.items[p.state.lists.find(list => list.name === active).id];
+  const label = legacyComment('one', 'main', ctx.host, ctx.publication);
+  expect(items.map((item: any) => item.comment)).toEqual(items.map(() => label));
+  const state = await getStore().getDoc<any>(`organizations/${ctx.org}/publishing/bulk_redirects_${ctx.account}`);
+  expect(state.owners[label.slice(0, label.lastIndexOf(':'))]).toBe(ctx.publication);
+  expect(Object.keys(state.owners)).toHaveLength(2);
 });
 
 it('rolls a moved Version back onto the host its items were journaled from', async () => {

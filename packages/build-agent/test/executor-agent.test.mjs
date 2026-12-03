@@ -1,6 +1,5 @@
 // The executor's local-build-agent mode (packages/portal/src/lib/builds/executor.mjs):
-// a claimed job on stdin, TYPEROLL_STAGE progress lines, and the `container`
-// sandbox mode. Everything here is inert unless the agent sets
+// a claimed job on stdin and TYPEROLL_STAGE progress lines. Everything here is inert unless the agent sets
 // TYPEROLL_BUILD_AGENT_CONTAINER=1, which cloud engines never do.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,9 +9,9 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AGENT_BLOCKED_IPV4, AGENT_BLOCKED_IPV6, AGENT_CONTAINER_ENV, AGENT_IMAGE_MARKER, AGENT_SANDBOX_ENV, AGENT_USERNS_FEATURE, CLAIM_CAPABILITIES, agentImageMarker, agentNetworkRules, agentRuntimeArch, agentSandboxBinary, assertAgentUploadNames, buildUserProcesses,
-  CONTAINER_WORK_LINK, agentClaimedJob, agentStage, containerSandboxFallback, containerStepEnvironment, defaultGateways, inAgentContainer, installAgentNetworkRules, linkContainerWork, prepareAgentUploadChunk, readAgentUploaderManifest,
-  resolvConfNameservers, runStep, sandboxMounts, sandboxFeatures, stopBuildUserProcesses, agentSandboxFeatures, uploaderRunAs, containerModeStep } from '../../portal/src/lib/builds/executor.mjs';
+import { AGENT_BLOCKED_IPV4, AGENT_BLOCKED_IPV6, AGENT_CONTAINER_ENV, AGENT_IMAGE_MARKER, AGENT_USERNS_FEATURE, CLAIM_CAPABILITIES, agentImageMarker, agentNetworkRules, agentRuntimeArch, agentSandboxBinary, assertAgentUploadNames, buildUserProcesses,
+  agentClaimedJob, agentStage, defaultGateways, inAgentContainer, installAgentNetworkRules, prepareAgentUploadChunk, readAgentUploaderManifest,
+  resolvConfNameservers, runStep, sandboxMounts, sandboxFeatures, stopBuildUserProcesses, agentSandboxFeatures, uploaderRunAs } from '../../portal/src/lib/builds/executor.mjs';
 
 const executor = fileURLToPath(new URL('../../portal/src/lib/builds/executor.mjs', import.meta.url));
 const agentEnv = { [AGENT_CONTAINER_ENV]: '1' };
@@ -34,18 +33,6 @@ test('stage lines are printed only inside the agent container', () => {
   agentStage('rendering', undefined, agentEnv, line => lines.push(line), marker);
   agentStage('media', 7, agentEnv, line => lines.push(line), marker);
   assert.deepEqual(lines, ['TYPEROLL_STAGE {"stage":"media","progress":0.123}', 'TYPEROLL_STAGE {"stage":"rendering"}', 'TYPEROLL_STAGE {"stage":"media","progress":1}']);
-});
-
-test('the container sandbox mode is used only when the agent chose it, as the container root supervisor', () => {
-  const refused = Object.assign(Error('build_process_exit_1'), { output: 'bwrap: setting up uid map: Operation not permitted' });
-  const chosen = { ...agentEnv, [AGENT_SANDBOX_ENV]: 'container' };
-  assert.equal(containerSandboxFallback(refused, { env: {}, uid: 0, marker }), false, 'never for cloud engines');
-  assert.equal(containerSandboxFallback(refused, { env: { [AGENT_SANDBOX_ENV]: 'container' }, uid: 0, marker }), false, 'never outside the agent container');
-  assert.equal(containerSandboxFallback(refused, { env: agentEnv, uid: 0, marker }), false, 'an agent that started bubblewrap containers never falls back silently');
-  assert.equal(containerSandboxFallback(refused, { env: chosen, uid: 1000, marker }), false, 'a non-root supervisor cannot drop build steps to another user');
-  assert.equal(containerSandboxFallback(Error('build_lease_lost'), { env: chosen, uid: 0, marker }), false);
-  assert.equal(containerSandboxFallback(refused, { env: chosen, uid: 0, marker: () => false }), false, 'variables alone, without the image marker, never choose container mode');
-  assert.equal(containerSandboxFallback(refused, { env: chosen, uid: 0, marker }), true);
 });
 
 test('arm64 runs only in the agent image; cloud engines stay x64', () => {
@@ -80,30 +67,6 @@ test("the agent image's bubblewrap is used only when root-owned and not writable
   await assert.rejects(agentSandboxBinary(disk({ '/usr/bin/bwrap': { isSymbolicLink: () => true } })), /sandbox_binary_untrusted/);
   await assert.rejects(agentSandboxBinary(disk({ '/usr/bin/bwrap': { mode: 0o4755 } })), /sandbox_binary_untrusted/, 'never a setuid bubblewrap');
   await assert.rejects(agentSandboxBinary(disk({ '/usr/bin': { mode: 0o2755 } })), /sandbox_binary_untrusted/, 'never a setgid directory');
-});
-
-test('container-mode steps get the sandbox environment, not the supervisor environment', () => {
-  const env = containerStepEnvironment({ TYPEROLL_BUILD_MEDIA_ACCESS: '{}' });
-  assert.deepEqual(env, { PATH: '/runtime/bin:/usr/bin:/bin', HOME: '/tmp', ASTRO_TELEMETRY_DISABLED: '1', NODE_OPTIONS: '--max-old-space-size=768', TYPEROLL_BUILD_MEDIA_ACCESS: '{}' });
-});
-
-test('/work is relinked atomically to the current build only when the image paths are as expected', async () => {
-  const operations = [];
-  const disk = {
-    links: { '/work': CONTAINER_WORK_LINK },
-    async readlink(name) { return this.links[name]; },
-    async realpath(name) { return name === '/runtime' ? '/usr/local' : name === '/work' ? this.links[CONTAINER_WORK_LINK] : name; },
-    async symlink(target, name) { operations.push(['symlink', target, name]); this.links[name] = target; },
-    async rename(from, to) { operations.push(['rename', from, to]); this.links[to] = this.links[from]; },
-  };
-  await linkContainerWork('/tmp/typeroll-build-x/work', '/usr/local', disk);
-  assert.equal(operations.length, 2);
-  assert.equal(operations[0][1], '/tmp/typeroll-build-x/work');
-  assert.equal(operations[1][2], CONTAINER_WORK_LINK);
-  disk.links['/work'] = '/elsewhere';
-  await assert.rejects(linkContainerWork('/tmp/typeroll-build-x/work', '/usr/local', disk), /container_sandbox_paths/);
-  disk.links['/work'] = CONTAINER_WORK_LINK;
-  await assert.rejects(linkContainerWork('/tmp/typeroll-build-x/work', '/opt/node', disk), /container_sandbox_paths/);
 });
 
 test('a claimed job is read from stdin with the coordinator from the environment', async () => {
@@ -164,8 +127,8 @@ test('network rules: private ranges, the gateway and host addresses are rejected
   assert.ok(at('oifname "lo" accept') > 0);
   for (const range of AGENT_BLOCKED_IPV4) assert.ok(at(`ip daddr ${range} reject`) > at('oifname "lo" accept'), range);
   for (const range of AGENT_BLOCKED_IPV6) assert.ok(at(`ip6 daddr ${range} reject`) > 0, range);
-  assert.deepEqual(AGENT_BLOCKED_IPV4, ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16']);
-  assert.deepEqual(AGENT_BLOCKED_IPV6, ['::1/128', 'fc00::/7', 'fe80::/10']);
+  assert.deepEqual(AGENT_BLOCKED_IPV4, ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']);
+  assert.deepEqual(AGENT_BLOCKED_IPV6, ['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
   assert.ok(at('ip daddr 203.0.113.1 reject') > 0, 'the gateway, even in a public range');
   assert.ok(at('ip daddr 192.168.5.2 reject') > 0 && at('ip6 daddr 2001:db8::2 reject') > 0, 'host addresses');
   assert.ok(at('ip daddr 10.89.0.1 udp dport 53 accept') < at('ip daddr 10.0.0.0/8 reject'), 'the resolver, before the private ranges');
@@ -189,7 +152,7 @@ test('the build refuses to start when the network rules cannot be installed', as
     error => error.message === 'build_agent_network_rules_failed' && /Operation not permitted/.test(error.output));
 });
 
-test('container mode ends every build-user process after a step', async () => {
+test('every process of the build user is ended after the uploader', async () => {
   let remaining = [[41, 42], [42], []], runs = 0;
   const run = async (binary, args, options) => { runs++; assert.deepEqual(options.user, { uid: 1000, gid: 1000 }); assert.match(args.join(' '), /process\.kill\(-1, 'SIGKILL'\)/); };
   await stopBuildUserProcesses({ list: async () => remaining.shift() ?? [], run });
@@ -237,27 +200,16 @@ test('in the agent container bubblewrap tries --disable-userns and the uploader 
   assert.deepEqual(uploaderRunAs('/tmp/b', agentEnv, () => false), { user: undefined, home: '/tmp/b' });
 });
 
-test('a container-mode step runs as the build user and ends its processes even when it fails', async () => {
-  const calls = [];
-  let stops = 0;
-  const command = async (binary, args, timeout, environment, cwd, user) => { calls.push({ binary, args, cwd, user }); if (binary !== 'chown' && args[0] === 'fail.mjs') throw Error('build_process_exit_1'); };
-  const step = containerModeStep(command, { work: '/tmp/b/work', temp: '/tmp/b', stop: async () => { stops++; } });
-  await step(['ok.mjs'], true, { TYPEROLL_BUILD_MEDIA_ACCESS: '{}' });
-  assert.deepEqual(calls.map(call => [call.binary, call.user?.uid ?? null]), [['chown', null], ['/runtime/bin/node', 1000]]);
-  assert.deepEqual(calls[0].args, ['-R', '-h', '1000:1000', '/tmp/b/work']);
-  assert.equal(stops, 1);
-  await assert.rejects(step(['fail.mjs']), /build_process_exit_1/);
-  assert.equal(stops, 2, 'stopped after a failed step too');
-});
-
 test('executeBuild wires the agent-only protections in order', async () => {
   // The direct-upload and sandbox paths run only against a real coordinator; this pins their order in the source.
   const source = await fs.readFile(executor, 'utf8');
   const body = source.slice(source.indexOf('export async function executeBuild('));
   const at = text => { const index = body.indexOf(text); assert.ok(index > 0, text); return index; };
-  assert.ok(at('agentSandboxFeatures(privateTmp)') < at('if (inAgentContainer() && mounts) {'));
-  assert.ok(at('await installAgentNetworkRules(') < at('const run = mounts ?'), 'rules before any build step can run');
-  assert.ok(at('containerModeStep(command, { work, temp })') > at('const run = mounts ?'));
+  assert.ok(at('agentSandboxFeatures(privateTmp)') < at('await installAgentNetworkRules('));
+  assert.ok(at('await installAgentNetworkRules(') < at('const run = (args, network'), 'rules before any build step can run');
+  assert.doesNotMatch(source, /TYPEROLL_BUILD_AGENT_SANDBOX|containerMode|containerSandboxFallback/, 'nothing runs a build step without bubblewrap');
+  assert.match(body, /const run = \(args, network = false, env = \{\}\) => command\(binary, /, 'every build step goes through bubblewrap');
+  assert.doesNotMatch(body.slice(at('const mounts = await sandboxMounts'), body.indexOf('const run = ')), /catch/, 'a refused sandbox stops the build');
   assert.ok(at('uploaderRunAs(temp)') < at('if (uploaderUser) await assertAgentUploadNames(dist, names);'));
   assert.ok(at('if (uploaderUser) await assertAgentUploadNames(dist, names);') < at('await withUploadChunk(dist,'));
   assert.ok(at('if (uploaderUser) await prepareAgentUploadChunk(directory);') < at("'pages', 'project', 'upload', directory"));

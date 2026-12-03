@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import YAML from 'yaml';
-import { macReleaseFile, notarizationMissing, releaseConflict } from '../scripts/release-macos.mjs';
+import { macReleaseFile, notarizationMissing, releaseConflict, withoutCredentials } from '../scripts/release-macos.mjs';
 
 const require = createRequire(import.meta.url);
 const read = name => fs.readFile(new URL(name, import.meta.url), 'utf8');
@@ -42,6 +42,20 @@ test('macOS entitlements are minimal: JIT only, never disable-library-validation
   const { spawnSync } = await import('node:child_process');
   const ignored = spawnSync('git', ['check-ignore', '-q', 'build/entitlements.mac.plist'], { cwd: new URL('..', import.meta.url) });
   assert.equal(ignored.status, 1, 'build/entitlements.mac.plist is not git-ignored');
+});
+
+test('release files have no spaces, which GitHub would rename behind latest*.yml', () => {
+  const builder = require('../electron-builder.config.cjs');
+  for (const name of [builder.artifactName, builder.nsis.artifactName]) assert.match(name, /^[\w.${}-]+$/);
+  for (const target of ['mac', 'dmg', 'win', 'linux', 'deb']) assert.equal(builder[target].artifactName, undefined, target);
+  assert.match(builder.artifactName, /\$\{arch\}/, 'one file per architecture');
+});
+
+test('the Linux packages have a safe executable name and declare the libraries they need', () => {
+  const builder = require('../electron-builder.config.cjs');
+  assert.match(builder.linux.executableName, /^[a-z-]+$/, 'the scoped package name cannot be packaged');
+  assert.equal(builder.deb.packageName, 'typeroll-build-agent');
+  for (const name of ['libgtk-3-0', 'libnss3', 'libsecret-1-0', 'libasound2t64 | libasound2', 'libgbm1']) assert.ok(builder.deb.depends.includes(name), name);
 });
 
 test('electron-updater checks every Windows installer against the publisher', () => {
@@ -111,4 +125,5 @@ test('the macOS release script never overwrites a release asset and publishes on
   assert.equal(notarizationMissing({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: '3P6C9JLJ62' }), null);
   assert.match(notarizationMissing({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'OTHER' }), /APPLE_TEAM_ID=3P6C9JLJ62/);
   assert.match(notarizationMissing({}), /signing wrapper/);
+  assert.deepEqual(withoutCredentials({ PATH: '/bin', HOME: '/h', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', CSC_NAME: 'c', GH_TOKEN: 'd', OP_SERVICE_ACCOUNT_TOKEN: 'e', NPM_TOKEN: 'f' }), { PATH: '/bin', HOME: '/h' }, 'dependency install scripts never see a credential');
 });

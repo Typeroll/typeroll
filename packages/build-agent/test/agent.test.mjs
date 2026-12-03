@@ -60,8 +60,8 @@ test('without a working container engine the agent is unavailable and claims not
   assert.equal(subject.heartbeatPayload().state, 'unavailable');
   assert.deepEqual(subject.heartbeatPayload().container, { ok: false, engine: 'none' }, 'the coordinator requires an engine name');
   assert.equal(await subject.claimOnce(), 'skipped');
-  await subject.setContainer({ ok: true, engine: 'podman', version: '5.6.0', sandbox: 'container' });
-  assert.deepEqual(subject.heartbeatPayload().container, { ok: true, engine: 'podman', version: '5.6.0', sandbox: 'container' });
+  await subject.setContainer({ ok: true, engine: 'podman', version: '5.6.0', sandbox: 'bubblewrap' });
+  assert.deepEqual(subject.heartbeatPayload().container, { ok: true, engine: 'podman', version: '5.6.0', sandbox: 'bubblewrap' });
   assert.equal(await subject.claimOnce(), 'claimed');
 });
 

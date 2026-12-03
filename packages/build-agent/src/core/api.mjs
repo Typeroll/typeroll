@@ -99,6 +99,9 @@ export class AgentClient {
     return heartbeatSettings(await this.#call('POST', `/api/build-agents/${this.agentId}/heartbeat`, payload, 'Heartbeat'));
   }
 
+  /** Revoke this computer at the portal; its secret and sign-in stop working. */
+  async signOut() { await this.#call('POST', `/api/build-agents/${this.agentId}/sign-out`, undefined, 'Signing out', 10_000); }
+
   async queue() {
     const body = await this.#call('GET', `/api/build-agents/${this.agentId}/queue`, undefined, 'Reading the build queue');
     return Array.isArray(body) ? body : Array.isArray(body?.queue) ? body.queue : [];

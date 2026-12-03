@@ -96,7 +96,8 @@ export class SetupAssistant extends EventEmitter {
     await this.settings.update({ engine, runtime });
     await this.#step('probe', () => this.refreshEngine({ engine, runtime }));
     const sandbox = this.sandboxStatus();
-    this.#set({ status: 'ready', sandbox });
+    // Ready only when builds can be sandboxed; otherwise the window says why nothing builds here.
+    this.#set({ status: sandbox?.sandbox === 'bubblewrap' ? 'ready' : 'detected', sandbox });
     await this.#persist({ path: null, awaiting_restart: false });
   }
 

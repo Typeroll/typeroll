@@ -106,7 +106,8 @@ export class AgentService extends EventEmitter {
     this.engine = { ...this.engine, state: 'checking' }; this.#changed();
     const engine = await detectEngine({ ...(this.exec ? { exec: this.exec } : {}), preferred: this.settings.engine });
     this.engine = { ...engine, state: engine.ok ? 'running' : engine.installed ? 'stopped' : 'missing' };
-    if (engine.ok && (this.image.state !== 'ready' || this.image.platform !== engine.platform || this.image.engine !== engine.engine)) {
+    // A sandbox that could not start is probed again: the engine may have been restarted or reconfigured since.
+    if (engine.ok && (this.image.state !== 'ready' || !this.knownSandbox || this.image.platform !== engine.platform || this.image.engine !== engine.engine)) {
       try {
         const context = await loadImageContext(this.contextDir);
         // The image version is the app version: an updated app builds its own image on start.
@@ -115,16 +116,16 @@ export class AgentService extends EventEmitter {
         this.image = { state: 'building', tag: `typeroll-build-agent:${context.app_version}` }; this.sandbox = null; this.#changed();
         await this.agent?.setContainer(this.containerStatus());
         const exec = this.exec ? { exec: this.exec } : {};
-        const ready = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, ...exec, onLog: message => this.log(message) });
+        const ready = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, contextOnStdin: this.settings.runtime?.kind === 'lima', ...exec, onLog: message => this.log(message) });
         this.image = { state: 'ready', tag: ready.tag, id: ready.id, capabilities: agentClaimCapabilities(ready.capabilities), platform: engine.platform, engine: engine.engine };
         this.seccompProfile = await prepareSeccompProfile({ contextDir: this.contextDir, runtime: this.settings.runtime, ...exec });
-        // Bubblewrap where the engine allows it in a step container; otherwise the explicit container mode.
+        // Bubblewrap where the engine allows it in a step container; otherwise nothing builds here.
         this.sandbox = await probeSandbox({ engine: engine.engine, image: ready.id, platform: engine.platform, seccompProfile: this.seccompProfile, ...exec });
-        this.sandbox.explanation = this.sandbox.sandbox === 'bubblewrap' ? null : this.sandbox.sandbox === 'unavailable' ? `No builds start: ${this.sandbox.reason}.`
-          : sandboxExplanation({ engine: engine.engine, rootless: engine.rootless, reason: this.sandbox.reason });
-        this.log(this.sandbox.sandbox === 'bubblewrap' ? 'Build sandbox: bubblewrap inside the container, as on cloud engines'
-          : this.sandbox.sandbox === 'unavailable' ? `Build sandbox unavailable: ${this.sandbox.reason}. No builds start.`
-            : `Build sandbox: container only; bubblewrap cannot start here (${this.sandbox.reason}). Build code can reach the network in every step.`);
+        this.sandbox.explanation = this.sandbox.sandbox === 'bubblewrap' ? null : sandboxExplanation({ engine: engine.engine, rootless: engine.rootless, reason: this.sandbox.reason });
+        const outcome = this.sandbox.sandbox === 'bubblewrap' ? 'Build sandbox: bubblewrap inside the container, as on cloud engines' : `Build sandbox unavailable: ${this.sandbox.reason}. No builds start.`;
+        // An unavailable sandbox is probed every 30 s; its log line is not repeated.
+        if (outcome !== this.sandboxOutcome) this.log(outcome);
+        this.sandboxOutcome = outcome;
       } catch (error) { this.image = { state: 'error', error: error.message }; this.sandbox = null; this.log(error.message); }
     }
     if (this.agent && this.image.capabilities) this.agent.capabilities = this.image.capabilities;
@@ -201,8 +202,14 @@ export class AgentService extends EventEmitter {
     this.agent = null; this.#changed();
   }
 
+  /** Sign out here and, when the portal answers, revoke this computer there too. */
   async signOut({ force = true } = {}) {
     await this.stopAgent({ force });
+    const credential = this.credential;
+    if (credential) {
+      try { await new AgentClient({ portal: credential.portal, agentId: credential.agent_id, orgId: credential.org_id, secret: credential.agent_secret, appVersion: this.appVersion, fetchImpl: this.fetchImpl }).signOut(); }
+      catch (error) { if (!error.revoked) this.log('The portal could not be told about the sign-out; remove this computer under Build agents in the portal.'); }
+    }
     await this.credentials.clear();
     this.credential = null; this.log('Signed out'); this.#changed();
   }

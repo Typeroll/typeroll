@@ -547,29 +547,8 @@ export function agentStage(stage, progress, env = process.env, log = message => 
   log('TYPEROLL_STAGE ' + JSON.stringify(fraction === undefined ? { stage } : { stage, progress: fraction }));
 }
 
-/** The unprivileged user build steps run as when the agent container is the isolation boundary (`node` in the image). */
+/** The unprivileged user the static uploader runs as in the agent container (`node` in the image). */
 export const CONTAINER_BUILD_USER = Object.freeze({ uid: 1000, gid: 1000 });
-/** Fixed paths the build scripts use; the agent image links /work here and /runtime to its Node installation. */
-export const CONTAINER_WORK_LINK = '/tmp/typeroll-agent-work';
-
-/**
- * The agent chose the `container` sandbox mode for this step: its own probe
- * found that bubblewrap cannot start in this container engine. Otherwise the
- * agent starts the container so that bubblewrap works, and builds use it.
- */
-export const AGENT_SANDBOX_ENV = 'TYPEROLL_BUILD_AGENT_SANDBOX';
-
-/**
- * Whether a bubblewrap sandbox that cannot start may fall back to the
- * `container` sandbox mode: only inside the agent's container, only when the
- * agent chose that mode, only as the container's root supervisor (which runs
- * each build step as an unprivileged user), and never for a lost lease.
- * Everywhere else a refused sandbox stops the build.
- */
-export function containerSandboxFallback(error, { env = process.env, uid = process.getuid?.(), marker = imageMarker } = {}) {
-  return inAgentContainer(env, marker) && env[AGENT_SANDBOX_ENV] === 'container' && uid === 0 && error?.message !== 'build_lease_lost';
-}
-
 /** The agent image installs the runtime for the host; it emulates nothing, so arm64 hosts run arm64. */
 export const agentRuntimeArch = (arch = process.arch, env = process.env, marker = imageMarker) => arch === 'x64' || (inAgentContainer(env, marker) && arch === 'arm64');
 
@@ -590,22 +569,13 @@ export const uploaderRunAs = (temp, env = process.env, marker = imageMarker) => 
   ? { user: CONTAINER_BUILD_USER, home: path.join(temp, 'uploader') } : { user: undefined, home: temp };
 
 /**
- * A step in the explicit `container` sandbox mode: everything the supervisor
- * wrote becomes the build user's, the step runs as that user with the
- * sandbox's clean environment, and nothing it started outlives it.
- * @param {(binary: string, args: string[], timeout?: number, environment?: Record<string, string>, cwd?: string, user?: { uid: number, gid: number }) => Promise<void>} command
+ * Destinations build code in an agent container never reaches: private, shared,
+ * link-local, loopback, protocol-assignment, benchmark, multicast and reserved
+ * ranges, and IPv6 ranges that carry an IPv4 address (mapped, compatible and
+ * NAT64), which a router could translate to a private one.
  */
-export function containerModeStep(command, { work, temp, stop = stopBuildUserProcesses }) {
-  return async (args, _network = false, env = {}) => {
-    await command('chown', ['-R', '-h', `${CONTAINER_BUILD_USER.uid}:${CONTAINER_BUILD_USER.gid}`, work], 120000, {}, temp);
-    try { return await command('/runtime/bin/node', args, undefined, containerStepEnvironment(env), '/work', CONTAINER_BUILD_USER); }
-    finally { await stop(); }
-  };
-}
-
-/** Destinations build code in an agent container never reaches: private, shared, link-local and loopback ranges. */
-export const AGENT_BLOCKED_IPV4 = Object.freeze(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16']);
-export const AGENT_BLOCKED_IPV6 = Object.freeze(['::1/128', 'fc00::/7', 'fe80::/10']);
+export const AGENT_BLOCKED_IPV4 = Object.freeze(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']);
+export const AGENT_BLOCKED_IPV6 = Object.freeze(['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
 /** Names container engines give the computer running them; their addresses are blocked too, whatever range they are in. */
 export const AGENT_HOST_NAMES = Object.freeze(['host.docker.internal', 'gateway.docker.internal', 'host.containers.internal', 'host.lima.internal']);
 export const AGENT_NFT = '/usr/sbin/nft';
@@ -678,9 +648,8 @@ export async function buildUserProcesses(uid = 1000, disk = fs) {
 }
 
 /**
- * Container mode: end every process of the build user after each step, so
- * nothing a build started keeps running while the supervisor reads or moves
- * its output. A process of that user sends SIGKILL to every process it may
+ * End every process of the build user after the uploader, so nothing it
+ * started keeps running while the supervisor reads or moves the output. A process of that user sends SIGKILL to every process it may
  * signal (all of the build user's); this repeats until none is left.
  */
 export async function stopBuildUserProcesses({ list = () => buildUserProcesses(CONTAINER_BUILD_USER.uid), run = runStep, attempts = 10 } = {}) {
@@ -699,8 +668,7 @@ export async function stopBuildUserProcesses({ list = () => buildUserProcesses(C
  * real directory or a regular file with one link (no symlink, device, socket
  * or hard link that could point outside the output), and readable by the
  * build user the uploader runs as. Nothing else runs meanwhile (the sandbox
- * steps have ended and container mode stops the build user's processes), so
- * what was checked is what the uploader reads.
+ * steps have ended), so what was checked is what the uploader reads.
  */
 export async function prepareAgentUploadChunk(directory, disk = fs) {
   const walk = async (dir, stat) => {
@@ -746,24 +714,6 @@ export async function agentSandboxBinary(disk = fs) {
     if (stat.uid !== 0 || (stat.mode & UNTRUSTED_MODE_BITS) !== 0 || stat.isSymbolicLink() || (name === '/usr/bin/bwrap' ? !stat.isFile() : !stat.isDirectory())) throw Error('sandbox_binary_untrusted');
   }
   return '/usr/bin/bwrap';
-}
-
-/** The clean environment the bubblewrap sandbox sets, for a step run without it. */
-export function containerStepEnvironment(env = {}) {
-  return { PATH: '/runtime/bin:/usr/bin:/bin', HOME: '/tmp', ASTRO_TELEMETRY_DISABLED: '1', NODE_OPTIONS: '--max-old-space-size=768', ...env };
-}
-
-/**
- * Point the agent image's fixed /work at this build's work directory, and
- * check /runtime is this Node installation. The link is replaced atomically
- * and lives in the sticky /tmp, so a build step cannot redirect it.
- */
-export async function linkContainerWork(work, runtime, disk = fs) {
-  if (await disk.readlink('/work') !== CONTAINER_WORK_LINK || await disk.realpath('/runtime') !== await disk.realpath(runtime)) throw Error('container_sandbox_paths');
-  const pending = `${CONTAINER_WORK_LINK}.${process.pid}.${Date.now()}`;
-  await disk.symlink(work, pending);
-  await disk.rename(pending, CONTAINER_WORK_LINK);
-  if (await disk.realpath('/work') !== await disk.realpath(work)) throw Error('container_sandbox_paths');
 }
 
 /** The claimed job a local build agent passes on stdin, and the coordinator it came from. */
@@ -933,27 +883,16 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
     const tail = ['--bind', work, '/work', '--chdir', '/work',
       '--remount-ro', '/', '--clearenv', '--setenv', 'PATH', '/runtime/bin:/usr/bin:/bin', '--setenv', 'HOME', '/tmp',
       '--setenv', 'ASTRO_TELEMETRY_DISABLED', '1', '--setenv', 'NODE_OPTIONS', '--max-old-space-size=768'];
-    let mounts;
-    try { mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), agentSandboxFeatures(privateTmp)); }
-    catch (error) {
-      if (!containerSandboxFallback(error)) throw error;
-      const refusal = String(error?.output ?? '').split('\n').find(line => line.startsWith('bwrap:')) ?? error?.message ?? 'unknown';
-      console.log(`TYPEROLL_BUILD_LOG sandbox: bubblewrap cannot start in this build agent container (${refusal.slice(0, 200)})`);
-      console.log('TYPEROLL_BUILD_LOG sandbox: container mode; the agent container is the isolation boundary. Build steps run as an unprivileged user with a clean environment, without per-step network isolation.');
-      await linkContainerWork(work, runtime);
-      await fs.chmod(temp, 0o711);
-    }
-    if (inAgentContainer()) console.log(`TYPEROLL_SANDBOX ${JSON.stringify({ mode: mounts ? 'bubblewrap' : 'container' })}`);
+    const mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), agentSandboxFeatures(privateTmp));
+    if (inAgentContainer()) console.log(`TYPEROLL_SANDBOX ${JSON.stringify({ mode: 'bubblewrap' })}`);
     // Bubblewrap in the agent container: no network step may reach private addresses, the gateway or the host.
-    if (inAgentContainer() && mounts) {
+    if (inAgentContainer()) {
       const installed = await installAgentNetworkRules((binary, args) => command(binary, args, 30000, {}, temp), path.join(temp, 'network-rules.nft'));
       console.log(`TYPEROLL_BUILD_LOG network: private ranges, ${installed.gateways.length} gateway(s) and ${installed.hosts.length} host address(es) blocked for build steps`);
     }
-    const base = mounts && [...head, ...mounts, ...tail];
-    const run = mounts ? (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
-      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args])
-      // Container mode: everything the supervisor wrote becomes the build user's before each step, and nothing of the step outlives it.
-      : containerModeStep(command, { work, temp });
+    const base = [...head, ...mounts, ...tail];
+    const run = (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
+      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args]);
     if (job.kind === 'qualification') {
       stage = 'uploader';
       await options.uploader?.ready();

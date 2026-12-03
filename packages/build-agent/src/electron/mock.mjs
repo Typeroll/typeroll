@@ -48,10 +48,10 @@ export function mockSnapshot(now = Date.now()) {
 }
 
 export class MockService extends EventEmitter {
-  constructor({ signedOut = false, containerSandbox = false, setup = false } = {}) {
+  constructor({ signedOut = false, noSandbox = false, setup = false } = {}) {
     super(); this.state = mockSnapshot();
     if (setup) this.state = { ...this.state, setup: mockSetup(), engine: { ok: false, state: 'missing', installed: false, error: 'No container engine is running.' }, image: { state: 'unknown' }, sandbox: null };
-    if (containerSandbox) this.state = { ...this.state, sandbox: { sandbox: 'container', reason: 'bwrap: Creating new namespace failed' } };
+    if (noSandbox) this.state = { ...this.state, sandbox: { sandbox: 'unavailable', reason: 'bwrap: Creating new namespace failed' } };
     if (signedOut) this.state = { ...this.state, signed_in: false, credential: null, agent: null };
   }
   snapshot() { const fresh = mockSnapshot(); return { ...this.state, agent: this.state.agent && { ...fresh.agent, paused: this.state.agent.paused, state: this.state.agent.state, slots_total: this.state.agent.slots_total }, settings: this.state.settings }; }

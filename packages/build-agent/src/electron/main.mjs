@@ -71,7 +71,7 @@ async function createUpdates() {
 }
 
 function createService() {
-  if (mock) return new MockService({ signedOut: process.argv.includes('--mock-signed-out'), containerSandbox: process.argv.includes('--mock-container-sandbox'), setup: process.argv.includes('--mock-setup') });
+  if (mock) return new MockService({ signedOut: process.argv.includes('--mock-signed-out'), noSandbox: process.argv.includes('--mock-no-sandbox'), setup: process.argv.includes('--mock-setup') });
   const userData = app.getPath('userData');
   return new AgentService({
     credentials: new EncryptedCredentialStore(path.join(userData, 'agent-credential.bin'), cipher),
