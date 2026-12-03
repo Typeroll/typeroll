@@ -136,3 +136,20 @@ describe('native Page field lists', () => {
     expect(review.missing_fields).toEqual(['missing']);
   });
 });
+
+describe('email and date fields', () => {
+  const definitions: FieldDefinition[] = [{ name: 'contact', type: 'email', label: 'Contact' }, { name: 'founded', type: 'date', label: 'Founded' }, { name: 'opens', type: 'datetime', label: 'Opens' }];
+  const data = { fields: definitions.map(field => ({ field: field.name })) };
+  it('shows an address as a link and dates in the page language', () => {
+    const document = dom(render({ contact: 'info@example.com', founded: '2026-12-03', opens: '2026-12-04T09:00:00Z' }, data, definitions));
+    expect(document.querySelector('a')?.getAttribute('href')).toBe('mailto:info@example.com');
+    expect([...document.querySelectorAll('dd')].map(node => node.textContent)).toEqual(['info@example.com', 'Dec 3, 2026', 'Dec 4, 2026']);
+  });
+  it('keeps row HTML, leaves out empty values and never links text that is not an address', () => {
+    expect(render({ contact: 'info@example.com' }, { fields: [{ field: 'contact', html: '<dt>{{label}}</dt><dd><b>{{value}}</b></dd>' }] }, definitions)).toContain('<b><a href="mailto:info@example.com">');
+    expect(render({ contact: '', founded: '' }, data, definitions)).not.toContain('<dd>');
+    const odd = render({ contact: 'javascript:alert(1)"><b>' }, data, definitions);
+    expect(odd).not.toContain('<a ');
+    expect(odd).not.toContain('<b>');
+  });
+});

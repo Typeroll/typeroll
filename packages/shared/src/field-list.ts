@@ -1,5 +1,6 @@
 import type { BlockType, FieldDefinition } from './types.js';
 import type { RenderBlocksOptions } from './render-blocks.js';
+import { formatDisplayDate } from './ui-text.js';
 import { applyTrailingSlash } from './url-policy.js';
 
 /** Values remain on the Page; the template stores only field names and presentation. */
@@ -88,6 +89,12 @@ export function renderFieldList(
         const href = webUrl(value);
         return href ? `<a href="${escape(href)}">${escape(text(value))}</a>` : '';
       }
+      case 'email': {
+        const address = text(value);
+        return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) ? `<a href="mailto:${escape(address)}">${escape(address)}</a>` : escape(address);
+      }
+      case 'date': case 'datetime':
+        return escape(formatDisplayDate(text(value), options.context?.page?.language ?? options.context?.site?.language, options.context?.site?.date_format));
       case 'select': case 'multiselect': {
         const option = (v: string) => {
           const label = field.option_labels?.[field.options?.indexOf(v) ?? -1] || v;
