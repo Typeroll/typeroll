@@ -167,9 +167,11 @@ describe('review preview images', () => {
     expect(html).toContain('width="2048" height="1360"');
     // The first image is the likely largest paint, as on the published site.
     expect(html).toMatch(/alt="Oven"[^>]*loading="eager"[^>]*fetchpriority="high"/);
-    // Not prepared yet: the original file, without sources.
+    // Not prepared yet: the published markup, with the original file in place of each variant.
+    expect(html).toContain(`<source type="image/avif" srcset="${src('new')} 320w`);
     expect(html).toContain(`<img src="${src('new')}"`);
-    expect(html.match(/<picture>/g)).toHaveLength(1);
+    expect(html).not.toContain(`${src('new')}&amp;variant=`);
+    expect(html.match(/<picture>/g)).toHaveLength(2);
   });
 });
 
