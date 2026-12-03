@@ -148,6 +148,9 @@ my-site/
 ├── typeroll.json
 ├── typeroll.lock.json
 ├── .gitignore
+├── CLAUDE.md
+├── .claude/skills/
+├── .agents/skills/
 ├── brief/
 │   ├── site.md
 │   ├── brand.md
@@ -206,6 +209,26 @@ does not depend on the portal's optional built-in AI chat:
 An existing workspace receives this text with `init --update` when its
 `AGENTS.md` is unchanged; an edited `AGENTS.md` is kept, so add the pointers
 yourself.
+
+## Migrate a website
+
+The skill `typeroll-migrate` moves a website in six steps. It is in
+`.claude/skills/` for Claude Code and `.agents/skills/` for Codex, with the same text.
+
+1. **Inventory:** every address, type of content, file, form and video on the old site.
+2. **Model:** a proposal for content types, fields and templates. You approve it.
+3. **Prototype:** a few pages of each type. You approve them.
+4. **Import:** the rest, as drafts. It can be interrupted and run again, and it
+   never replaces a page that was changed in the CMS.
+5. **Compare:** texts, addresses, headings, videos, files and images against the old site.
+6. **Hand over:** the launch report, with what is left to fix.
+
+Results are saved in `qa/migration/`, and a step does not start until the one
+before it has passed. Page text from the old site stays in the ignored
+`sources/private/`. Plain running text and Breakdance pages are converted.
+Everything else is listed for you or the agent to build with blocks. Nothing is
+published, and DNS is not changed. The scripts need Python 3 and, for the
+comparison, Node.js and Playwright.
 
 You may version this workspace in your own private Git repository. Keep it
 separate from the CMS-generated publication repository: changes to a site are
