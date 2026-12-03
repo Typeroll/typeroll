@@ -121,6 +121,30 @@ describe('migration launch report', () => {
     expect(blocked.warnings.map(warning => warning.id)).toEqual(['broken_fragment_links']);
   });
 
+  it('warns about a content type whose pages repeat one layout without a template, without blocking launch', async () => {
+    const site = await seedReadyEvidence();
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    const block = (type: string) => ({ id: type.replace('/', '-'), type, data: {} });
+    await store.setDoc(paths.contentType(ORG, SITE, 'person'), { name: 'person', label_singular: 'Person', label_plural: 'People', fields: [], route_template: '', created_at: '2026-09-06T08:00:00.000Z' });
+    const save = (id: string, extra: Partial<Page> = {}) => store.setDoc(paths.page(ORG, SITE, id), {
+      id, title: id, slug: id, path: `/people/${id}`, status: 'published', content_mode: 'blocks', content_type: 'person',
+      // A longer text has the same layout.
+      blocks: [block('core/heading'), ...Array(1 + id.length % 2).fill(block('core/prose')), block('core/button')], ...extra,
+    } as Page);
+    for (const id of ['a', 'bb', 'c', 'dd']) await save(id);
+    const report = () => buildMigrationLaunchReport({ store, orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID, site, now: () => new Date('2026-09-06T11:00:00.000Z') });
+    expect((await report()).missing_templates).toEqual([]);
+    await save('e');
+    await save('draft', { status: 'draft' });
+    const found = await report();
+    expect(found.launch_ready).toBe(true);
+    expect(found.missing_templates).toMatchObject([{ content_type: 'person', pages: 5, same_shape: 5, shape: ['core/heading', 'core/prose', 'core/button'] }]);
+    expect(found.warnings).toContainEqual({ id: 'content_type_without_template', detail: expect.stringContaining('5 of 5 People pages') });
+    for (const id of ['a', 'bb', 'c']) await save(id, { template: 'person' });
+    expect((await report()).missing_templates).toEqual([]);
+  });
+
   it('blocks launch on copied source-platform scripts and tracking without consent', async () => {
     const site = await seedReadyEvidence();
     const { getStore } = await import('../../lib/datastore');

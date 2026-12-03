@@ -9,6 +9,7 @@ import { analyzeCoverage } from './wp/url-inventory';
 import { publicUrlsFor } from './site-public-urls';
 import { auditMigrationScripts, scriptAuditIssues, type ScriptFinding } from './migration-script-audit';
 import { vstore } from './version-store';
+import { missingTemplates, type MissingTemplate } from './missing-template';
 
 export interface MigrationSeoAcceptance {
   status: 'accepted' | 'rejected';
@@ -70,6 +71,8 @@ export interface MigrationLaunchReport {
     status: 'clean' | 'issues';
     findings: ScriptFinding[];
   };
+  /** Content types whose pages repeat one layout without a template. */
+  missing_templates: MissingTemplate[];
 }
 
 export async function buildMigrationLaunchReport(args: {
@@ -89,6 +92,7 @@ export async function buildMigrationLaunchReport(args: {
     store.getDoc<MigrationSeoAcceptance>(paths.migrationSeoAcceptance(orgId, siteId, versionId)),
   ]);
   const chainWarnings = redirectChainWarnings(await vstore.redirects(orgId, siteId, versionId));
+  const layouts = missingTemplates(await vstore.contentTypes(orgId, siteId, versionId), await vstore.pages(orgId, siteId, versionId));
   const scriptFindings = await loadScriptFindings(store, orgId, siteId, versionId);
   const issues: Array<{ id: string; detail: string }> = [];
   for (const warning of chainWarnings.filter(entry => entry.code === 'redirect_loop')) issues.push({ id: warning.code, detail: `${warning.from_path} follows ${warning.via.join(' → ')} → ${warning.final_target}. Review the final target and shorten the chain.` });
@@ -105,6 +109,7 @@ export async function buildMigrationLaunchReport(args: {
   const brokenFragments = liveBroken.length - brokenLiveLinks.length;
   const warnings: MigrationLaunchReport['warnings'] = [];
   if (brokenFragments) warnings.push({ id: 'broken_fragment_links', detail: `${brokenFragments} link(s) point to a #fragment that does not exist on the target Page; the Page opens at the top.` });
+  for (const entry of layouts) warnings.push({ id: 'content_type_without_template', detail: `${entry.same_shape} of ${entry.pages} ${entry.label} pages are built with the same blocks but have no template. Put the shared layout in a page template, and what differs in fields.` });
   if (unpublishedLiveTargets.length) issues.push({ id: 'unpublished_internal_targets', detail: `${unpublishedLiveTargets.length} link(s) target unpublished Pages.` });
   if (summary.unhandled > 0) issues.push({ id: 'inventory_unhandled', detail: `${summary.unhandled} inventory URL(s) are unhandled.` });
   if (exclusionsWithoutReason > 0) {
@@ -193,6 +198,7 @@ export async function buildMigrationLaunchReport(args: {
     },
     seo_parity: { status: seoStatus, evidence: seoEvidence ?? null },
     scripts: { status: scriptFindings.length ? 'issues' : 'clean', findings: scriptFindings },
+    missing_templates: layouts,
   };
 }
 
