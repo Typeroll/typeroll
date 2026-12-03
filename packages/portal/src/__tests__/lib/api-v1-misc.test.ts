@@ -215,6 +215,21 @@ describe('settings endpoints', () => {
     expect(s?.colors?.secondary).toBe('#fff');
   });
 
+  it('PATCH says that blocks cannot use a colour of your own, and removes it with null', async () => {
+    const { token } = await setup();
+    const { vstore } = await import('../../lib/version-store');
+    const patch = (colors: Record<string, string | null>) => callRoute(
+      import('../../pages/api/v1/sites/[siteId]/settings'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/settings`, { siteId: SITE },
+      { headers: bearer(token), body: { colors } },
+    );
+    const added = await patch({ brand_green: '#00aa55' });
+    expect(added.status).toBe(200);
+    expect((await added.json()).warnings).toEqual(expect.arrayContaining([expect.stringContaining('brand_green')]));
+    expect((await patch({ brand_green: null })).status).toBe(200);
+    expect((await vstore.settings(ORG, SITE, MAIN_VERSION_ID))?.colors).not.toHaveProperty('brand_green');
+    expect((await patch({ primary: null })).status).toBe(400);
+  });
+
   it('PATCH configures native cookie consent and preserves omitted fields', async () => {
     const { token } = await setup();
     const { vstore } = await import('../../lib/version-store');

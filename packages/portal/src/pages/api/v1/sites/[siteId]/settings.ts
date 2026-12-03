@@ -268,8 +268,8 @@ export const PATCH: APIRoute = async ({ request, params }) => {
         if (value !== null && !isOnColorValue(value)) return apiError(`colors.${key} must be a hex colour such as "#ffffff" (#rgb or #rrggbb), or null for the automatic choice`, 400);
       } else if (key === 'surface_hover') {
         if (value !== null && !isOnColorValue(value)) return apiError('colors.surface_hover must be a hex colour, or null for the derived shade', 400);
-      } else if (value === null) {
-        return apiError(`colors.${key} cannot be cleared; only on_primary, on_secondary and on_accent are optional`, 400);
+      } else if (value === null && (THEME_COLOR_KEYS as readonly string[]).includes(key)) {
+        return apiError(`colors.${key} cannot be cleared; only on_primary, on_secondary, on_accent, surface_hover and colours of your own are optional`, 400);
       } else if ((THEME_COLOR_KEYS as readonly string[]).includes(key)) {
         const error = themeColorError(key, value);
         if (error) return apiError(error, 400);
@@ -381,6 +381,11 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   // (the render version picks the automatic on_* colours); say so instead of
   // failing the write. An explicit on_* colour is kept even when it is hard to
   // read: it is the site's choice, reported with both measures.
+  if (body.colors && typeof body.colors === 'object') {
+    const own = Object.entries(body.colors as Record<string, unknown>).filter(([key, value]) => value !== null && key !== 'surface_hover'
+      && !(THEME_COLOR_KEYS as readonly string[]).includes(key) && !(ON_COLOR_TOKENS as readonly string[]).includes(key)).map(([key]) => key);
+    if (own.length) warnings.push(`Blocks and styles cannot use these colours: ${own.join(', ')}. They use ${THEME_COLOR_KEYS.join(', ')}. Send null to remove a colour of your own.`);
+  }
   if (update.colors || update.render_version !== undefined) {
     const { styles, colors, renderVersion, registry } = await readStyles(ctx);
     warnings.push(...onColorWarnings(colors, renderVersion));

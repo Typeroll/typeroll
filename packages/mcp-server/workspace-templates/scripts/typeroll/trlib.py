@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -62,8 +63,15 @@ class Client:
         self.tools = None
         self.verified = False
         self.opener = urllib.request.build_opener(NoRedirect)
+        # One MCP session answers one request at a time: calls from several
+        # threads wait for each other instead of reading each other's answers.
+        self.lock = threading.RLock()
 
     def rpc(self, method, params=None, notify=False):
+        with self.lock:
+            return self._rpc(method, params, notify)
+
+    def _rpc(self, method, params, notify):
         self.sequence += 1
         body = {'jsonrpc': '2.0', 'method': method}
         if params is not None:
@@ -112,6 +120,10 @@ class Client:
             seen.add(cursor)
 
     def call(self, tool, args=None):
+        with self.lock:
+            return self._call(tool, args)
+
+    def _call(self, tool, args):
         if self.tools is None:
             self.initialize()
         if tool not in self.tools:
@@ -162,12 +174,14 @@ def decode_rpc(raw, request_id):
 
 
 _client = None
+_client_lock = threading.Lock()
 
 
 def call(tool, args=None):
     global _client
-    if _client is None:
-        _client = Client()
+    with _client_lock:
+        if _client is None:
+            _client = Client()
     return _client.call(tool, args)
 
 
