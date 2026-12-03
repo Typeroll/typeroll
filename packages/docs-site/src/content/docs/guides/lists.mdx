@@ -16,7 +16,12 @@ none of them is built exactly as before.
   "content_type": "coworker",
   "visitor_filters": [
     { "field": "areas", "label": "County" },
-    { "field": "role", "label": "Role", "control": "buttons", "all_label": "All roles" }
+    {
+      "field": "role",
+      "label": "Role",
+      "control": "buttons",
+      "all_label": "All roles"
+    }
   ],
   "filter_empty_text": "Nobody matches your choice."
 }
@@ -36,8 +41,14 @@ left out. Filters are not used together with **Items per page**.
 A site's own script, for example a map, can make a choice and follow the list:
 
 ```js
-document.dispatchEvent(new CustomEvent('typeroll:list-filter', { detail: { field: 'areas', value: 'skane' } }));
-document.addEventListener('typeroll:list-change', event => console.log(event.detail));
+document.dispatchEvent(
+  new CustomEvent("typeroll:list-filter", {
+    detail: { field: "areas", value: "skane" },
+  }),
+);
+document.addEventListener("typeroll:list-change", (event) =>
+  console.log(event.detail),
+);
 ```
 
 ## Show records by date
@@ -73,11 +84,11 @@ Set `live_updates: true` (**Update without publishing**). When a record is
 saved as published, scheduled, unpublished or deleted on the main version, the
 list on the live site follows within about a minute, without a publication:
 
-| Record                | Saved as published                            | Unpublished or deleted                                             |
-| --------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
-| Without its own page  | Appears or changes at once                    | Leaves at once                                                     |
-| With its own page     | Appears or changes when the site is published | Leaves the list at once; its page stays until the site is published |
-| Changed to no own page | Shows at once, without a link                | Leaves at once                                                     |
+| Record                 | Saved as published                            | Unpublished or deleted                                              |
+| ---------------------- | --------------------------------------------- | ------------------------------------------------------------------- |
+| Without its own page   | Appears or changes at once                    | Leaves at once                                                      |
+| With its own page      | Appears or changes when the site is published | Leaves the list at once; its page stays until the site is published |
+| Changed to no own page | Shows at once, without a link                 | Leaves at once                                                      |
 
 The page still contains the list as of its publication. The design, such as
 cards, styles and block settings, is always the published one. Nothing unsaved
