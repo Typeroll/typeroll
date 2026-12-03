@@ -1730,7 +1730,7 @@ Add a font file to the site's Fonts library (not the media library), so a role c
 
 Permission: `read`
 
-List the action types a form can run after a submission (core "email" and "webhook" plus types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. Read this before writing `actions` with create_form/update_form. Admin permission required.
+List the action types a form can run after a submission (core "email", "webhook" and "mailchimp" plus types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. Read this before writing `actions` with create_form/update_form. Admin permission required.
 
 ## Site: Forms
 

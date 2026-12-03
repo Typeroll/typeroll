@@ -197,6 +197,25 @@ const CORE_ACTIONS: FormActionDef[] = [
       await deliverFormWebhook(action, ctx);
     },
   },
+  {
+    type: 'mailchimp',
+    label: 'Add to a Mailchimp audience',
+    description: 'Add the person to a Mailchimp audience. Someone who has unsubscribed stays unsubscribed.',
+    admin_only: true,
+    config_fields: [
+      { key: 'api_key', label: 'API key', type: 'password', secret: true, required: true, help: 'Mailchimp → Profile → Extras → API keys. Ends with the data centre, for example -us21.' },
+      { key: 'audience_id', label: 'Audience ID', type: 'text', required: true },
+      { key: 'email_field', label: 'Email field', type: 'text', required: true, default: 'email', help: 'The form field that holds the email address.' },
+      { key: 'consent_field', label: 'Consent field', type: 'text', help: 'Optional. Only people who ticked this field are added.' },
+      { key: 'merge_fields', label: 'Other fields', type: 'text', help: 'Optional. Mailchimp tag = form field, for example: FNAME=first_name, LNAME=last_name' },
+      { key: 'tags', label: 'Tags', type: 'text', help: 'Optional, comma-separated.' },
+      { key: 'double_opt_in', label: 'Ask new people to confirm by email', type: 'boolean', default: true },
+    ],
+    run: async (action, ctx) => {
+      const { deliverMailchimp } = await import('./webhook');
+      await deliverMailchimp(action, ctx);
+    },
+  },
 ];
 
 let registry: Map<string, FormActionDef> | null = null;

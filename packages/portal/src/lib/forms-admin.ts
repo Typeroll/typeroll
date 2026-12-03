@@ -13,6 +13,7 @@ import { FORM_ABANDONED_MAX_HOURS } from '@typeroll/shared';
 import type { Form, FormField, FormStep, FormAction, EmailActionConfig } from '@typeroll/shared';
 import { encryptSecret, SECRET_MASK } from './secret-crypto';
 import { parseWebhookUrl } from './forms/webhook';
+import { mailchimpDataCenter, parseMailchimpConfig } from './forms/mailchimp';
 
 export const FORM_ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
@@ -184,6 +185,23 @@ export function validateEmailActions(
         type: 'webhook',
         config: { url: url.href, fields: [...new Set(fields)], secret_enc: secretEnc, webhook_id: webhookId },
       });
+      continue;
+    }
+    if (a?.type === 'mailchimp') {
+      if (knownTypes && !knownTypes.includes(a.type)) return 'Unknown action type "mailchimp"';
+      const c = (a.config ?? {}) as Record<string, unknown>;
+      const config = parseMailchimpConfig(c, allowedWebhookFields);
+      if (typeof config === 'string') return config;
+      const id = NON_EMPTY_STR(a.id) ? a.id : crypto.randomUUID();
+      const stored = existingActions.find((candidate) => candidate.type === 'mailchimp' && candidate.id === id)?.config.api_key_enc;
+      let apiKeyEnc = typeof stored === 'string' ? stored : undefined;
+      if (NON_EMPTY_STR(c.api_key) && c.api_key !== SECRET_MASK) {
+        if (!mailchimpDataCenter(c.api_key)) return 'That is not a Mailchimp API key. It ends with the data centre, for example -us21';
+        try { apiKeyEnc = encryptSecret(c.api_key.trim()); }
+        catch (error) { return error instanceof Error ? error.message : 'The Mailchimp API key could not be encrypted'; }
+      }
+      if (!apiKeyEnc) return 'Mailchimp needs an API key';
+      out.push({ id, type: 'mailchimp', config: { ...config, api_key_enc: apiKeyEnc } });
       continue;
     }
     if (a?.type !== 'email') {
