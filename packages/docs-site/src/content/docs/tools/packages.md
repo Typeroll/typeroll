@@ -553,13 +553,13 @@ lists them in `scripts`; the editor shows them and asks.
 
 ## REST endpoints
 
-| Method and path                                         | Body                                                                            | Answer                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }` |
-| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                 | The `.typeroll` file (the signed token is the credential)         |
-| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                       | `{ package, signature, plan, warnings, errors, needs }`           |
-| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                        | `{ report }`                                                      |
-| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings }`  |
+| Method and path                                         | Body                                                                                            | Answer                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }` |
+| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                                 | The `.typeroll` file (the signed token is the credential)         |
+| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                                       | `{ package, signature, plan, warnings, errors, needs }`           |
+| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                                        | `{ report }`                                                      |
+| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings }`  |
 | `POST /api/v1/sites/{siteId}/clipboard/paste`           | `{ clipboard, page_id, after_block_id? \| position?, parent_id?, slot_index?, allow_scripts? }` | `{ report, page, mode, media, message }`                          |
 
 The portal uses session routes with the same rules:
