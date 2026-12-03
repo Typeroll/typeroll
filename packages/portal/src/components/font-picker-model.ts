@@ -236,13 +236,6 @@ export function isFontRoleField(field: { type: string; name: string; options?: r
 
 // ── Preview stylesheets ───────────────────────────────────────────────────
 
-/** Every character of the samples, both cases, for Google's `text=` subsetting. */
-export function sampleCharacters(language: string | undefined): string {
-  const sample = fontSampleText(language);
-  const text = `${sample.heading} ${sample.body}`;
-  return [...new Set([...`${text}${text.toUpperCase()}${text.toLowerCase()}`])].filter(char => char.trim()).sort().join('');
-}
-
 /** A CSS font-family stack for previewing a family. */
 export function previewFontStack(family: string | undefined, category?: CatalogFont['category']): string {
   if (!family) return 'inherit';
@@ -250,32 +243,34 @@ export function previewFontStack(family: string | undefined, category?: CatalogF
   return isSystemFont(family) ? fontFamilyCss(family) : `${fontFamilyCss(family)}, ${fallback}`;
 }
 
-/** The weights a preview loads for a catalog family: the nearest to 400 and 700. */
-export function previewWeights(option: Pick<FontOption, 'weights'>): number[] {
-  if (!option.weights.length) return [];
-  return unique([matchFontWeight(400, option.weights)!, matchFontWeight(700, option.weights)!]);
+/** The service stylesheet a family's preview links, or null. */
+export function previewStylesheet(family: string, context: { uploads?: readonly LibraryFile[] | null; services?: readonly FontService[] | null }): string | null {
+  if (describeFontValue(family, context.uploads, context.services).source !== 'service') return null;
+  const service = (context.services ?? []).find(candidate => candidate.families.some(name => sameName(name, family)));
+  return service ? fontServiceStylesheet(service) : null;
 }
 
-/**
- * The Google Fonts stylesheet that previews one family. With `text`, Google
- * returns only those characters, so a list of previews stays tiny.
- */
-export function googlePreviewUrl(family: string, options: { text?: string; weights?: number[] } = {}): string {
-  const weights = options.weights?.length ? `:wght@${options.weights.join(';')}` : '';
-  const text = options.text ? `&text=${encodeURIComponent(options.text)}` : '';
-  return `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family.trim()).replace(/%20/g, '+')}${weights}${text}&display=swap`;
-}
-
-/** The stylesheet a family's preview needs, or null (system and uploaded families need none). */
-export function previewStylesheet(family: string, context: { uploads?: readonly LibraryFile[] | null; services?: readonly FontService[] | null; text?: string }): string | null {
+/** The Google family a preview loads through Typeroll (the browser never contacts Google), or null. */
+export function previewFamily(family: string, context: { uploads?: readonly LibraryFile[] | null; services?: readonly FontService[] | null }): string | null {
   const option = describeFontValue(family, context.uploads, context.services);
-  if (option.source === 'system' || option.source === 'upload') return null;
-  if (option.source === 'service') {
-    const service = (context.services ?? []).find(candidate => candidate.families.some(name => sameName(name, family)));
-    return service ? fontServiceStylesheet(service) : null;
-  }
-  return googlePreviewUrl(option.family, { text: context.text, weights: option.source === 'catalog' ? previewWeights(option) : undefined });
+  return option.source === 'catalog' || option.source === 'custom' ? option.family : null;
 }
+
+// ── Samples in the font list ──────────────────────────────────────────────
+
+/** A file name for a catalog family; scripts/fonts/build-font-samples.mjs uses the same rule. */
+export const fontSampleSlug = (family: string) => family.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const fontSampleFamily = (family: string) => `Typeroll sample ${family}`;
+
+/** The font stack of a family's sample line in the list. Catalog families use a bundled file with only the sample's characters. */
+export function sampleFontStack(option: Pick<FontOption, 'family' | 'source' | 'category'>): string {
+  const stack = previewFontStack(option.family, option.category);
+  return option.source === 'catalog' ? `${cssString(fontSampleFamily(option.family))}, ${stack}` : stack;
+}
+
+/** The `@font-face` rule of a catalog family's bundled sample. */
+export const sampleFontFaceCss = (family: string) =>
+  `@font-face{font-family:${cssString(fontSampleFamily(family))};src:url("/font-samples/${fontSampleSlug(family)}.woff2") format("woff2");font-display:swap}`;
 
 const cssString = (value: string) => `'${value.replace(/[\\'\r\n<>;{}]/g, '')}'`;
 
@@ -302,49 +297,58 @@ export function siteFamiliesToLoad(fonts: SiteFonts | null | undefined): string[
 }
 
 export interface PreviewFontPlan {
-  /** Stylesheets to link: Google families and service stylesheets. */
+  /** Font service stylesheets to link. */
   stylesheets: string[];
+  /** Google families, which Typeroll serves. */
+  families: string[];
   /** Library files of the site's families, for `@font-face`. */
   uploads: LibraryFile[];
 }
 
 /**
  * What a preview of the whole site's typography loads: each explicit role
- * family from the Google stylesheet, the site's font services, or its
- * uploads. `text` limits Google's response to the sample characters.
+ * family from its uploads, the site's font services, or Typeroll's copy of
+ * Google's files.
  */
-export function sitePreviewFonts(fonts: SiteFonts | null | undefined, library: readonly LibraryFile[] | null | undefined, options: { text?: string } = {}): PreviewFontPlan {
-  const stylesheets: string[] = [];
-  const uploads: LibraryFile[] = [];
+export function sitePreviewFonts(fonts: SiteFonts | null | undefined, library: readonly LibraryFile[] | null | undefined): PreviewFontPlan {
+  const plan: PreviewFontPlan = { stylesheets: [], families: [], uploads: [] };
   for (const family of siteFamiliesToLoad(fonts)) {
     const files = (library ?? []).filter(file => sameName(file.family, family));
-    if (files.length) { uploads.push(...files); continue; }
-    const href = previewStylesheet(family, { uploads: library, services: fonts?.services, text: options.text });
-    if (href && !stylesheets.includes(href)) stylesheets.push(href);
+    if (files.length) { plan.uploads.push(...files); continue; }
+    const context = { uploads: library, services: fonts?.services };
+    // A service stylesheet loads once even when several roles use it.
+    const href = previewStylesheet(family, context);
+    if (href && !plan.stylesheets.includes(href)) plan.stylesheets.push(href);
+    const google = previewFamily(family, context);
+    if (google) plan.families.push(google);
   }
-  // A service stylesheet loads once even when several roles use it.
-  return { stylesheets, uploads };
+  return plan;
 }
 
 const attribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-/** `<link>` and `<style>` markup for a sandboxed preview document. */
-export function previewFontHead(plan: PreviewFontPlan, src: (file: LibraryFile) => string | null): string {
-  const links = plan.stylesheets.map(href => `<link rel="stylesheet" href="${attribute(href)}">`).join('');
+/** `<link>` and `<style>` markup for a sandboxed preview document. `href` returns a Google family's stylesheet from Typeroll, or null until it is known. */
+export function previewFontHead(plan: PreviewFontPlan, src: (file: LibraryFile) => string | null, href: (family: string) => string | null): string {
+  const hrefs = [...plan.families.map(href).filter((value): value is string => !!value), ...plan.stylesheets];
+  const links = hrefs.map(value => `<link rel="stylesheet" href="${attribute(value)}">`).join('');
   const faces = uploadFontFaceCss(plan.uploads, src);
   return `${links}${faces ? `<style>${faces.replace(/</g, '\\3c ')}</style>` : ''}`;
 }
 
 /**
- * Sources a sandboxed font preview may load: Google's stylesheet and files,
- * the font services' CDNs, and uploaded files as data URLs (a sandboxed frame
- * has no origin, so it cannot send the portal's sign-in cookie).
+ * Sources a sandboxed font preview may load: the stylesheets and files
+ * Typeroll serves for the linked Google families, the font services' CDNs,
+ * and uploaded files as data URLs (a sandboxed frame has no origin, so it
+ * cannot send the portal's sign-in cookie).
  */
-export const PREVIEW_FONT_CSP = [
-  "default-src 'none'",
-  "style-src 'unsafe-inline' https://fonts.googleapis.com https://use.typekit.net https://p.typekit.net https://fonts.bunny.net https://api.fontshare.com",
-  'font-src data: https://fonts.gstatic.com https://use.typekit.net https://fonts.bunny.net https://cdn.fontshare.com',
-].join('; ');
+export function previewFontCsp(fontHead: string): string {
+  const own = [...new Set([...fontHead.matchAll(/href="(https?:\/\/[^/"]+)\/api\/preview-fonts\//g)].map(match => ` ${match[1]}/api/preview-fonts/`))].join('');
+  return [
+    "default-src 'none'",
+    `style-src 'unsafe-inline' https://use.typekit.net https://p.typekit.net https://fonts.bunny.net https://api.fontshare.com${own}`,
+    `font-src data: https://use.typekit.net https://fonts.bunny.net https://cdn.fontshare.com${own}`,
+  ].join('; ');
+}
 
 // ── Font services ─────────────────────────────────────────────────────────
 

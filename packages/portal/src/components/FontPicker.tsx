@@ -10,9 +10,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { catalogFont, fontSampleText, isSystemFont, type CatalogFont, type FontService, type SiteFontFile, type SiteFontRole } from '@typeroll/shared';
 import {
   CATEGORY_LABEL, ROLE_LABEL, describeFontValue, describeWeights, effectiveRoleFamilies, flatOptions, fontPickerSections, moveActive,
-  previewFontStack, previewStylesheet, sampleCharacters, type FontOption, type FontPickerFilters, type SiteFonts,
+  previewFamily, previewFontStack, previewStylesheet, sampleFontStack, type FontOption, type FontPickerFilters, type SiteFonts,
 } from './font-picker-model';
-import { ensureStylesheet, ensureUploadFaces } from './font-preview';
+import { ensureSampleFace, ensureStylesheet, ensureUploadFaces, previewFamilyHref } from './font-preview';
 
 export interface FontPickerProps {
   siteId: string;
@@ -42,13 +42,23 @@ export interface FontPickerProps {
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as CatalogFont['category'][];
 const VISIBLE_WITHOUT_OBSERVER = 24;
 
+interface PreviewContext { siteId: string; uploads?: readonly SiteFontFile[] | null; services?: FontService[] }
+
 /** Load whatever a family's preview needs in the portal document. */
-export function loadFontPreview(family: string | undefined, context: { siteId: string; uploads?: readonly SiteFontFile[] | null; services?: FontService[]; text: string }) {
+export function loadFontPreview(family: string | undefined, context: PreviewContext) {
   if (!family || isSystemFont(family)) return;
-  // A name outside the catalog may be an upload: wait for the library before asking Google.
+  // A name outside the catalog may be an upload: wait for the library before taking it for Google's.
   if (context.uploads === null && !catalogFont(family) && !context.services?.some(service => service.families.some(name => name.toLowerCase() === family.trim().toLowerCase()))) return;
-  if (context.uploads?.some(file => file.family.toLowerCase() === family.trim().toLowerCase())) ensureUploadFaces(context.siteId, context.uploads!);
-  else ensureStylesheet(previewStylesheet(family, context));
+  if (context.uploads?.some(file => file.family.toLowerCase() === family.trim().toLowerCase())) { ensureUploadFaces(context.siteId, context.uploads!); return; }
+  ensureStylesheet(previewStylesheet(family, context));
+  const google = previewFamily(family, context);
+  if (google) void previewFamilyHref(context.siteId, google).then(ensureStylesheet);
+}
+
+/** Load a family's sample line in the list: bundled for the catalog, nothing for other names, which load when chosen. */
+function loadFontSample(option: FontOption | undefined, context: PreviewContext) {
+  if (option?.source === 'catalog') ensureSampleFace(option.family);
+  else if (option && option.source !== 'custom') loadFontPreview(option.family, context);
 }
 
 /** The chosen family next to the site's other roles. */
@@ -89,7 +99,6 @@ export default function FontPicker({
   const list = useRef<HTMLDivElement>(null);
   const hidden = useRef<HTMLInputElement>(null);
   const first = useRef(true);
-  const text = useMemo(() => sampleCharacters(language), [language]);
   const sample = fontSampleText(language);
 
   const sections = useMemo(() => fontPickerSections({ query, filters, uploads, services }), [query, filters, uploads, services]);
@@ -107,27 +116,28 @@ export default function FontPicker({
   // The families shown in the in-context sample.
   const contextFamilies = Object.values(effectiveRoleFamilies(siteFonts, renderVersion)).join('|');
   useEffect(() => {
-    for (const family of contextFamilies.split('|')) loadFontPreview(family || undefined, { siteId, uploads, services, text });
-  }, [contextFamilies, siteId, uploads, services, text]);
+    for (const family of contextFamilies.split('|')) loadFontPreview(family || undefined, { siteId, uploads, services });
+  }, [contextFamilies, siteId, uploads, services]);
 
-  // Load result previews only as they scroll into view.
+  // Load result samples only as they scroll into view.
   useEffect(() => {
     if (!open || !list.current) return;
     const elements = [...list.current.querySelectorAll<HTMLElement>('[data-family]')];
-    const context = { siteId, uploads, services, text };
+    const context = { siteId, uploads, services };
+    const load = (element: HTMLElement) => loadFontSample(options[elements.indexOf(element)], context);
     if (typeof IntersectionObserver === 'undefined') {
-      for (const element of elements.slice(0, VISIBLE_WITHOUT_OBSERVER)) loadFontPreview(element.dataset.family, context);
+      for (const element of elements.slice(0, VISIBLE_WITHOUT_OBSERVER)) load(element);
       return;
     }
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) if (entry.isIntersecting) {
-        loadFontPreview((entry.target as HTMLElement).dataset.family, context);
+        load(entry.target as HTMLElement);
         observer.unobserve(entry.target);
       }
     }, { root: list.current, rootMargin: '120px 0px' });
     for (const element of elements) observer.observe(element);
     return () => observer.disconnect();
-  }, [open, sections, siteId, uploads, services, text]);
+  }, [open, options, siteId, uploads, services]);
 
   useEffect(() => { if (open) search.current?.focus(); }, [open]);
   useEffect(() => {
@@ -228,7 +238,7 @@ export default function FontPicker({
                       onMouseDown={event => event.preventDefault()} onClick={() => choose(item.family)} onMouseEnter={() => setActive(itemIndex)}>
                       <span className="fp-option__name">{item.source === 'custom' ? `Use “${item.family}” from Google Fonts` : item.source === 'system' ? 'System font' : item.family}</span>
                       <span className="fp-option__meta">{describeWeights(item)}</span>
-                      <span className="fp-option__sample" style={{ fontFamily: previewFontStack(item.family, item.category) }}>{sample.heading}</span>
+                      <span className="fp-option__sample" style={{ fontFamily: sampleFontStack(item) }}>{sample.heading}</span>
                     </div>
                   );
                 })}

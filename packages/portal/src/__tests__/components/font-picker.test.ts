@@ -8,10 +8,12 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SiteFontFile, SiteSettings } from '@typeroll/shared';
 
-const loaded = vi.hoisted(() => ({ stylesheets: [] as string[], faces: [] as string[] }));
+const loaded = vi.hoisted(() => ({ stylesheets: [] as string[], faces: [] as string[], samples: [] as string[] }));
 vi.mock('../../components/font-preview', async original => ({
   ...await original<typeof import('../../components/font-preview')>(),
   ensureStylesheet: (href: string | null | undefined) => { if (href && !loaded.stylesheets.includes(href)) loaded.stylesheets.push(href); },
+  ensureSampleFace: (family: string) => { if (!loaded.samples.includes(family)) loaded.samples.push(family); },
+  previewFamilyHref: async (siteId: string, family: string) => `typeroll:${siteId}/${family}`,
   ensureUploadFaces: (siteId: string) => { if (!loaded.faces.includes(siteId)) loaded.faces.push(siteId); },
 }));
 
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', VisibleObserver);
   loaded.stylesheets.length = 0;
   loaded.faces.length = 0;
+  loaded.samples.length = 0;
   request = vi.fn(async () => reply(200, { fonts: [brand], used_by: {} }));
   vi.stubGlobal('fetch', request);
 });
@@ -90,9 +93,8 @@ describe('FontPicker', () => {
     expect(samples[0]).toContain('Flygande bäckasiner');
     expect(samples[1]).toContain('Body · Lora');
     expect(container.querySelector<HTMLInputElement>('input[type="hidden"][name="fonts.heading"]')!.value).toBe('Inter');
-    // The context loads both families with only the sample characters.
-    expect(loaded.stylesheets.some(href => href.startsWith('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&text='))).toBe(true);
-    expect(loaded.stylesheets.some(href => href.startsWith('https://fonts.googleapis.com/css2?family=Lora:'))).toBe(true);
+    // The context loads both families from Typeroll.
+    expect(loaded.stylesheets).toEqual(['typeroll:site-1/Inter', 'typeroll:site-1/Lora']);
   });
 
   it('opens a combobox with sections, searches and picks with the keyboard', async () => {
@@ -113,7 +115,9 @@ describe('FontPicker', () => {
     const options = [...container.querySelectorAll('[role="option"]')];
     expect(options[0]!.textContent).toContain('Playfair Display');
     expect(options[0]!.textContent).toContain('Serif');
-    expect(loaded.stylesheets.some(href => href.includes('family=Playfair+Display'))).toBe(true);
+    // The list shows the bundled sample; nothing is fetched until the family is chosen.
+    expect(loaded.samples).toContain('Playfair Display');
+    expect(loaded.stylesheets).not.toContain('typeroll:site-1/Playfair Display');
 
     await key(search, 'ArrowDown');
     expect(search.getAttribute('aria-activedescendant')).toBe(options[0]!.id);
@@ -266,13 +270,15 @@ describe('fonts in a sandboxed preview', () => {
     return createElement('output', null, useSandboxFontHead('site-sandbox', fonts, [brand]));
   }
 
-  it('links Google families and embeds uploaded files as data URLs', async () => {
+  it('links Google families from Typeroll and embeds uploaded files as data URLs', async () => {
     request.mockImplementation(async (url: string) => url.endsWith('/fonts/f1/file')
       ? { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([119, 79, 70, 50]).buffer }
+      : url.includes('/fonts/preview?family=Inter') ? reply(200, { stylesheet: '/api/preview-fonts/token/fonts.css' })
       : reply(404, {}));
     await mount(createElement(Head, { fonts: { heading: 'Brand Serif', body: 'Inter' } }), false);
     const head = container.querySelector('output')!.textContent!;
-    expect(head).toContain('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;display=swap">');
+    expect(head).toContain(`<link rel="stylesheet" href="${window.location.origin}/api/preview-fonts/token/fonts.css">`);
+    expect(head).not.toContain('google');
     expect(head).toContain(`src:url("data:font/woff2;base64,${btoa('wOF2')}") format("woff2");font-weight:400;font-style:normal`);
     expect(request).toHaveBeenCalledWith('/api/sites/site-sandbox/fonts/f1/file');
   });

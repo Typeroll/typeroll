@@ -14,7 +14,7 @@ import {
   styleContrastReport,
   validateSiteStyle,
 } from '@typeroll/shared';
-import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontStack, sampleCharacters, type SiteFonts } from './font-picker-model';
+import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontStack, type SiteFonts } from './font-picker-model';
 import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
 import { loadFontPreview } from './FontPicker';
 import { fontSampleText, type SiteFontFile } from '@typeroll/shared';
@@ -338,10 +338,9 @@ function FontRoleField({ value, inherited, disabled, onChange, context }: {
   const role = value ?? inherited;
   const families = context?.fonts ? effectiveRoleFamilies(context.fonts, context.renderVersion) : null;
   const family = role && role !== 'inherit' && families ? families[role] : undefined;
-  const text = useMemo(() => sampleCharacters(context?.language), [context?.language]);
   useEffect(() => {
-    if (context) loadFontPreview(family, { siteId: context.siteId, uploads: context.files, services: context.fonts?.services, text });
-  }, [context, family, text]);
+    if (context) loadFontPreview(family, { siteId: context.siteId, uploads: context.files, services: context.fonts?.services });
+  }, [context, family]);
   const inheritedLabel = inherited ? choices.find(choice => choice.value === inherited)?.label ?? inherited : null;
   return (
     <div className="field">

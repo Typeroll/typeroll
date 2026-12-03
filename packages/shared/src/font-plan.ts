@@ -199,19 +199,21 @@ export function searchFontCatalog(filters: FontSearchFilters = {}): CatalogFont[
     .map(entry => entry.font);
 }
 
+/** Sample text per language; the font picker's bundled samples contain the headings' characters. */
+export const FONT_SAMPLES: Readonly<Record<string, { heading: string; body: string }>> = {
+  sv: { heading: 'Flygande bäckasiner söka hwila', body: 'Flygande bäckasiner söka hwila på mjuka tuvor. Öppet måndag–fredag 09–17, ÅÄÖ åäö 0123456789.' },
+  nb: { heading: 'Vår sære Zulu fra badeøya', body: 'Vår sære Zulu fra badeøya spilte jo whist og quickstep i min taxi. ÆØÅ æøå 0123456789.' },
+  no: { heading: 'Vår sære Zulu fra badeøya', body: 'Vår sære Zulu fra badeøya spilte jo whist og quickstep i min taxi. ÆØÅ æøå 0123456789.' },
+  da: { heading: 'Høj bly gom vandt fræk sexquiz', body: 'Høj bly gom vandt fræk sexquiz på wc. Åbent mandag–fredag 9–17. ÆØÅ æøå 0123456789.' },
+  fi: { heading: 'Törkylempijävongahdus', body: 'Charles Darwin jammaili Åken hevixylofonilla Qatarin yöpub Zeligissä. ÄÖ äö 0123456789.' },
+  de: { heading: 'Zwölf Boxkämpfer jagen Viktor', body: 'Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich. ÄÖÜ äöüß 0123456789.' },
+  en: { heading: 'The quick brown fox jumps', body: 'The quick brown fox jumps over the lazy dog. Open Monday–Friday 9–5, 0123456789.' },
+};
+
 /** Sample text for font previews, in the site's language. */
 export function fontSampleText(language: string | undefined): { heading: string; body: string } {
-  const base = String(language ?? 'en').toLowerCase().split('-')[0];
-  const samples: Record<string, { heading: string; body: string }> = {
-    sv: { heading: 'Flygande bäckasiner söka hwila', body: 'Flygande bäckasiner söka hwila på mjuka tuvor. Öppet måndag–fredag 09–17, ÅÄÖ åäö 0123456789.' },
-    nb: { heading: 'Vår sære Zulu fra badeøya', body: 'Vår sære Zulu fra badeøya spilte jo whist og quickstep i min taxi. ÆØÅ æøå 0123456789.' },
-    no: { heading: 'Vår sære Zulu fra badeøya', body: 'Vår sære Zulu fra badeøya spilte jo whist og quickstep i min taxi. ÆØÅ æøå 0123456789.' },
-    da: { heading: 'Høj bly gom vandt fræk sexquiz', body: 'Høj bly gom vandt fræk sexquiz på wc. Åbent mandag–fredag 9–17. ÆØÅ æøå 0123456789.' },
-    fi: { heading: 'Törkylempijävongahdus', body: 'Charles Darwin jammaili Åken hevixylofonilla Qatarin yöpub Zeligissä. ÄÖ äö 0123456789.' },
-    de: { heading: 'Zwölf Boxkämpfer jagen Viktor', body: 'Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich. ÄÖÜ äöüß 0123456789.' },
-    en: { heading: 'The quick brown fox jumps', body: 'The quick brown fox jumps over the lazy dog. Open Monday–Friday 9–5, 0123456789.' },
-  };
-  return samples[base] ?? samples.en;
+  const base = String(language ?? 'en').toLowerCase().split('-')[0]!;
+  return FONT_SAMPLES[base] ?? FONT_SAMPLES.en!;
 }
 
 // ── Role families ─────────────────────────────────────────────────────────

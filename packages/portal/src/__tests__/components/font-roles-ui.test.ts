@@ -66,12 +66,13 @@ describe('a style’s font', () => {
 
 describe('the typography preview', () => {
   it('allows only font sources besides inline styles and puts the fonts after the policy', () => {
-    const head = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;display=swap">';
+    const head = '<link rel="stylesheet" href="https://portal.example/api/preview-fonts/token/fonts.css">';
     const html = typographyPreviewDocument(defaultSiteSettings, head);
     const policy = /content="([^"]+)"/.exec(html)![1]!;
     expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain('style-src \'unsafe-inline\' https://fonts.googleapis.com');
-    expect(policy).toContain('font-src data: https://fonts.gstatic.com');
+    expect(policy).toMatch(/style-src 'unsafe-inline' [^;]*https:\/\/portal\.example\/api\/preview-fonts\//);
+    expect(policy).toMatch(/font-src data: [^;]*https:\/\/portal\.example\/api\/preview-fonts\//);
+    expect(policy).not.toMatch(/google|gstatic/);
     expect(policy).not.toMatch(/script-src|img-src|connect-src/);
     expect(html.indexOf(head)).toBeGreaterThan(html.indexOf('Content-Security-Policy'));
     expect(html).not.toContain('<script');

@@ -39,7 +39,7 @@ const launchOrigin = new URL(page.launch_url).origin;
 Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 Astro.response.headers.set(
   'Content-Security-Policy',
-  `default-src 'self'; connect-src 'self' ${native ? new URL(native.script_url).origin + ' ' + new URL(native.api_base_url).origin : ''}; frame-src ${launchOrigin}; form-action ${launchOrigin}; script-src 'self' 'unsafe-inline' ${native ? 'blob:' : ''}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:`,
+  `default-src 'self'; connect-src 'self' ${native ? new URL(native.script_url).origin + ' ' + new URL(native.api_base_url).origin : ''}; frame-src ${launchOrigin}; form-action ${launchOrigin}; script-src 'self' 'unsafe-inline' ${native ? 'blob:' : ''}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:`,
 );
 const frameName = `tr-extension-${installationId}-${pageId}`;
 ---

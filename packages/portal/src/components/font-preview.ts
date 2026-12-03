@@ -1,10 +1,11 @@
 // Loading fonts for previews in the portal: the site's Fonts library (one
-// request per page), stylesheets linked once into the portal document, and
-// uploaded files as data URLs for sandboxed preview frames.
+// request per page), stylesheets linked once into the portal document, Google
+// families through Typeroll, and uploaded files as data URLs for sandboxed
+// preview frames. The browser never contacts Google.
 
 import { useEffect, useMemo, useState } from 'react';
 import type { SiteFontFile, SiteFontRole } from '@typeroll/shared';
-import { fontFileUrl, previewFontHead, sitePreviewFonts, uploadFontFaceCss, type SiteFonts } from './font-picker-model';
+import { fontFileUrl, previewFontHead, sampleFontFaceCss, sitePreviewFonts, uploadFontFaceCss, type SiteFonts } from './font-picker-model';
 
 export interface SiteFontLibrary { fonts: SiteFontFile[]; used_by: Record<string, SiteFontRole[]> }
 
@@ -58,6 +59,39 @@ export function ensureStylesheet(href: string | null | undefined) {
   document.head.append(link);
 }
 
+const familyHrefs = new Map<string, { href: Promise<string | null>; at: number }>();
+// The signed address works for at least an hour.
+const FAMILY_HREF_MS = 45 * 60 * 1000;
+
+/** Typeroll's stylesheet for a Google family, or null when it is not available. */
+export function previewFamilyHref(siteId: string, family: string): Promise<string | null> {
+  const key = `${siteId}\n${family.toLowerCase()}`;
+  const known = familyHrefs.get(key);
+  if (known && Date.now() - known.at < FAMILY_HREF_MS) return known.href;
+  const href = fetch(`/api/sites/${encodeURIComponent(siteId)}/fonts/preview?family=${encodeURIComponent(family)}`, { headers: { accept: 'application/json' } })
+    .then(async response => {
+      const path = response.ok ? (await response.json() as { stylesheet?: unknown }).stylesheet : null;
+      return typeof path === 'string' && path.startsWith('/api/preview-fonts/') ? new URL(path, window.location.origin).href : null;
+    })
+    .catch(() => null);
+  familyHrefs.set(key, { href, at: Date.now() });
+  // A failed request is tried again the next time the family is shown.
+  void href.then(value => { if (!value && familyHrefs.get(key)?.href === href) familyHrefs.delete(key); });
+  return href;
+}
+
+const sampled = new Set<string>();
+
+/** Declare a catalog family's bundled sample in the portal document once. */
+export function ensureSampleFace(family: string) {
+  if (typeof document === 'undefined' || sampled.has(family)) return;
+  sampled.add(family);
+  const style = document.createElement('style');
+  style.dataset.fontSample = family;
+  style.textContent = sampleFontFaceCss(family);
+  document.head.append(style);
+}
+
 /**
  * `@font-face` rules for the site's uploaded files in the portal document.
  * Browsers download a face only when text uses it, so declaring the whole
@@ -103,15 +137,15 @@ export async function fontFileDataUrls(siteId: string, files: readonly SiteFontF
 
 /**
  * `<link>` and `<style>` markup that loads the site's role families inside a
- * sandboxed preview frame: Google and service stylesheets by URL, uploaded
- * files as data URLs once they are fetched.
+ * sandboxed preview frame: Typeroll's stylesheets of Google families, service
+ * stylesheets by URL, and uploaded files as data URLs once they are fetched.
  */
 export function useSandboxFontHead(siteId: string | undefined, fonts: SiteFonts | null | undefined, files: readonly SiteFontFile[] | null): string {
   // Keyed by content, so callers may pass new objects on every render.
   const key = JSON.stringify([siteId, fonts ?? null, files?.map(file => [file.id, file.family, file.weight, file.style, file.file?.sha256]) ?? null]);
-  // With a site, wait for its library so an uploaded family is not asked of Google.
+  // With a site, wait for its library so an uploaded family is not taken for Google's.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const plan = useMemo(() => fonts && (!siteId || files) ? sitePreviewFonts(fonts, files) : { stylesheets: [], uploads: [] }, [key]);
+  const plan = useMemo(() => fonts && (!siteId || files) ? sitePreviewFonts(fonts, files) : { stylesheets: [], families: [], uploads: [] }, [key]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!siteId || !plan.uploads.length) return;
@@ -121,5 +155,15 @@ export function useSandboxFontHead(siteId: string | undefined, fonts: SiteFonts 
     });
     return () => { cancelled = true; };
   }, [siteId, plan]);
-  return useMemo(() => previewFontHead(plan, file => urls[file.id] ?? null), [plan, urls]);
+  const [hrefs, setHrefs] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    if (!siteId || !plan.families.length) return;
+    let cancelled = false;
+    Promise.all(plan.families.map(async family => [family, await previewFamilyHref(siteId, family)] as const)).then(entries => {
+      const next = Object.fromEntries(entries);
+      if (!cancelled) setHrefs(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    });
+    return () => { cancelled = true; };
+  }, [siteId, plan]);
+  return useMemo(() => previewFontHead(plan, file => urls[file.id] ?? null, family => hrefs[family] ?? null), [plan, urls, hrefs]);
 }
