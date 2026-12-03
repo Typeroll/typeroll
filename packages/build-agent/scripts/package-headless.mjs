@@ -45,6 +45,7 @@ export async function assemble(target, { source = pkg, runtime }) {
   await fs.cp(path.join(source, 'bin'), path.join(app, 'bin'), { recursive: true });
   await fs.cp(path.join(source, 'src/core'), path.join(app, 'src/core'), { recursive: true });
   await fs.cp(path.join(source, 'container/.context'), path.join(app, 'container/.context'), { recursive: true });
+  await fs.copyFile(path.resolve(pkg, '../../LICENSE'), path.join(target, 'LICENSE'));
   await fs.mkdir(path.join(target, 'runtime'));
   if (runtime) {
     await fs.copyFile(path.join(runtime, 'bin/node'), path.join(target, 'runtime/node'));
@@ -52,6 +53,9 @@ export async function assemble(target, { source = pkg, runtime }) {
     await fs.copyFile(path.join(runtime, 'LICENSE'), path.join(target, 'runtime/LICENSE'));
   }
 }
+
+/** The archive's owner, for GNU tar and the bsdtar of macOS. */
+export const archiveOwner = (platform = process.platform) => platform === 'darwin' ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root'] : ['--owner=0', '--group=0', '--numeric-owner'];
 
 async function main() {
   const { values } = parseArgs({ options: { arch: { type: 'string' } } });
@@ -72,7 +76,8 @@ async function main() {
     const inside = `node-v${NODE}-linux-${arch}`;
     execFileSync('tar', ['-xzf', archive, '-C', runtime, '--strip-components=1', `${inside}/bin/node`, `${inside}/LICENSE`]);
     await assemble(path.join(work, name), { runtime });
-    execFileSync('tar', ['-czf', path.join(dist, `${name}.tar.gz`), '-C', work, name], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    // Owned by root in the archive: unpacked with sudo, no other user of that computer owns a file.
+    execFileSync('tar', [...archiveOwner(), '-czf', path.join(dist, `${name}.tar.gz`), '-C', work, name], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
     console.log(`Packaged dist/${name}.tar.gz`);
   }
   await fs.rm(work, { recursive: true, force: true });

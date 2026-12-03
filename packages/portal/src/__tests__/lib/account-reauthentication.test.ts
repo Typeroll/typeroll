@@ -114,6 +114,13 @@ describe('confirming the password', () => {
     expect((await token(PASSWORD)).status).toBe(429);
   });
 
+  it('checks a password nowhere outside that budget', async () => {
+    const { browser } = await signedUp('closed@example.test');
+    for (const path of ['/api/auth/verify-password', '/api/auth/verify-password/', '/api/auth/verify-password?x=1']) expect((await browser.post(path, { password: PASSWORD })).status).toBe(404);
+    expect((await browser.post('/api/auth/delete-user', { password: PASSWORD })).status).toBe(404);
+    expect((await new Browser(auth.handler, '198.51.100.41').post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password' })).status).toBe(401);
+  });
+
   it('keeps the chosen build agent target when the password is asked for', async () => {
     const { userId } = await signedUp('target@example.test');
     session.mockResolvedValue(stale(userId));

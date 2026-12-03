@@ -10,6 +10,9 @@ export const UNIT_NAME = 'typeroll-build-agent.service';
 /** `run` ends with this (EX_CONFIG) when a person must sign in again; systemd then does not restart it. */
 export const EXIT_SIGN_IN = 78;
 
+/** How the container engine is found; a service does not inherit them from the shell. */
+const ENGINE_VARIABLES = ['DOCKER_HOST', 'DOCKER_CONTEXT', 'CONTAINER_HOST'];
+
 /** A quoted systemd value: specifiers and variables are literal. */
 export function unitQuote(value) {
   const text = String(value);
@@ -22,9 +25,10 @@ export function unitQuote(value) {
  * stops its containers itself and hands their steps back. No NoNewPrivileges:
  * rootless Podman needs newuidmap.
  */
-export function unitText({ node, script, home }) {
+export function unitText({ node, script, home, env = {} }) {
   // In ExecStart `$` starts a variable even in quotes; `$$` is a literal one.
-  const command = [node, script].map(value => unitQuote(value).replace(/\$/g, '$$$$')).join(' ');
+  // systemd undoes that only in arguments, not in the program's own path.
+  const command = `${unitQuote(node)} ${unitQuote(script).replace(/\$/g, '$$$$')}`;
   return `[Unit]
 Description=Typeroll Build Agent
 Documentation=https://typeroll.com
@@ -32,7 +36,7 @@ Documentation=https://typeroll.com
 [Service]
 Type=exec
 ExecStart=${command} run
-Environment=${unitQuote(`TYPEROLL_BUILD_AGENT_HOME=${home}`)}
+${[['TYPEROLL_BUILD_AGENT_HOME', home], ...ENGINE_VARIABLES.map(name => [name, env[name]])].filter(([, value]) => value).map(([name, value]) => `Environment=${unitQuote(`${name}=${value}`)}`).join('\n')}
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=${EXIT_SIGN_IN}
@@ -49,8 +53,8 @@ export const unitPath = ({ env = process.env, home = os.homedir() } = {}) => pat
 const firstLine = result => String(result.stderr || result.stdout || result.error || '').trim().split('\n')[0];
 
 export class LinuxService {
-  constructor({ exec = execCommand, disk = fs, platform = process.platform, uid = process.getuid?.(), user = os.userInfo().username, env = process.env, file = unitPath({ env }) } = {}) {
-    Object.assign(this, { exec, disk, platform, uid, user, env, file });
+  constructor({ exec = execCommand, disk = fs, platform = process.platform, uid = process.getuid?.(), user, env = process.env, file = unitPath({ env }), settleMs = 3000 } = {}) {
+    Object.assign(this, { exec, disk, platform, uid, user, env, file, settleMs });
   }
 
   #systemctl(...args) { return this.exec('systemctl', ['--user', ...args], { timeout: 60_000, env: this.env }); }
@@ -69,20 +73,27 @@ export class LinuxService {
   async install({ node, script, home }) {
     this.#check();
     await this.disk.mkdir(path.dirname(this.file), { recursive: true });
-    await this.disk.writeFile(this.file, unitText({ node, script, home }), { mode: 0o644 });
+    await this.disk.writeFile(this.file, unitText({ node, script, home, env: this.env }), { mode: 0o644 });
     await this.#ask('daemon-reload');
     await this.#ask('enable', UNIT_NAME);
     await this.#ask('restart', UNIT_NAME);
-    const linger = await this.exec('loginctl', ['enable-linger', this.user], { timeout: 30_000, env: this.env });
-    return { file: this.file, lingering: linger.code === 0, lingerCommand: `sudo loginctl enable-linger ${this.user}` };
+    // systemd reports a start before the agent could refuse to run (another agent running, no sign-in).
+    await new Promise(resolve => setTimeout(resolve, this.settleMs));
+    const state = await this.state();
+    if (state !== 'active') throw Error(`The service is installed but not running (${state}). See why with: journalctl --user -u typeroll-build-agent -n 20`);
+    const user = this.user ?? os.userInfo().username;
+    const linger = await this.exec('loginctl', ['enable-linger', user], { timeout: 30_000, env: this.env });
+    return { file: this.file, lingering: linger.code === 0, lingerCommand: `sudo loginctl enable-linger ${user}` };
   }
 
+  /** Stop and remove the unit. False when it is not installed; throws, and keeps it, when it could not be stopped. */
   async uninstall() {
     this.#check();
-    const stopped = await this.#systemctl('disable', '--now', UNIT_NAME);
+    try { await this.disk.access(this.file); } catch { return false; }
+    await this.#ask('disable', '--now', UNIT_NAME);
     await this.disk.rm(this.file, { force: true });
     await this.#ask('daemon-reload');
-    return { stopped: stopped.code === 0 };
+    return true;
   }
 
   /** `active`, `inactive`, `failed` …, or null when it is not installed here. */

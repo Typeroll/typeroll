@@ -329,6 +329,13 @@ the window; `src/core` is plain Node ESM with no Electron import).
   login | run | status | logout | service install | service uninstall` (see
   Headless on Linux); `TYPEROLL_BUILD_AGENT_HOME` overrides the
   configuration directory (the same folder as the app's userData).
+- Window: the portal's look (tokens of `packages/portal/src/styles/global.css`
+  and `AppLayout.astro`, light only, Geist and Fraunces bundled) with the logos
+  of `docs/brand`. The T-wheel press from typeroll.com runs exactly while
+  `workInProgress` (`renderer.js`) returns something: builds, sign-in approval,
+  setup, the image build, an engine check or an update. It lives outside
+  `#app`, which is redrawn every second, so it never restarts. App icons
+  (`build/icon*.png`) are the portal's `icon.svg` on a white tile.
 - Credentials: the app stores the registration encrypted with Electron
   `safeStorage` and refuses Linux's plain-text fallback (`basic_text`); the
   CLI stores it in a 0600 file in a 0700 directory. Writes go to a random
@@ -516,7 +523,8 @@ digest, so Organization engines are offered the usual update.
 ### Updates
 
 - Every app version is a GitHub release `build-agent-v<version>` of
-  Typeroll/typeroll (see Signing and release).
+  Typeroll/typeroll (see Signing and release). The app version is `0.1.0`;
+  bump `BUILD_AGENT_LATEST_VERSION` with it.
 - Who updates itself (`updatePolicy`, `src/core/updates.mjs`): only a copy
   the operating system verifies as Autopilot Sverige AB's release.
   - macOS: `codesign --verify --deep --strict` of the running bundle,
@@ -576,16 +584,17 @@ digest, so Organization engines are offered the usual update.
 - `service install` writes `~/.config/systemd/user/typeroll-build-agent.service`
   for this copy, enables and restarts it, and runs `loginctl enable-linger`;
   if that is refused it prints the command for an administrator. It refuses
-  root. The unit has `KillMode=mixed` (the agent stops its own containers) and
+  root, and fails when the service is not running three seconds later. The unit
+  keeps `DOCKER_HOST`, `DOCKER_CONTEXT` and `CONTAINER_HOST`. `service
+  uninstall` keeps the unit when it cannot stop it, and leaves lingering on. The unit has `KillMode=mixed` (the agent stops its own containers) and
   no `NoNewPrivileges` (rootless Podman needs newuidmap).
 - SIGTERM hands running steps back at once. `run` ends with 78 when there is
   no sign-in or the portal says it has ended; `RestartPreventExitStatus=78`
   keeps systemd from restarting it. Any other failure restarts after 30 s.
-- One `run` per configuration directory (`run.sock`, a socket).
+- One `run` per configuration directory (`run.sock`, a socket; on Windows a
+  pipe with a random name from `run-pipe`).
 - It never updates itself. Unpack the new version and run `service install`
   from it.
-
-- The app version is `0.1.0`; bump `BUILD_AGENT_LATEST_VERSION` with it.
 
 ### Setup assistant
 

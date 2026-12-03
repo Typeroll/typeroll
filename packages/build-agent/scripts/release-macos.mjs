@@ -56,13 +56,13 @@ export function notarizationMissing(env) {
 }
 
 /** The environment for dependencies and the context build: no credential. Install scripts do not run at all. */
-export const withoutCredentials = env => Object.fromEntries(Object.entries(env).filter(([name]) => !/^(APPLE_|CSC_|WIN_CSC_|OP_|GH_|GITHUB_|NPM_TOKEN|NODE_AUTH_TOKEN)|TOKEN|SECRET|PASSWORD/i.test(name)));
+export const withoutCredentials = env => Object.fromEntries(Object.entries(env).filter(([name]) => !/^(APPLE_|CSC_|WIN_CSC_|OP_|GH_|GITHUB_|NPM_TOKEN|NODE_AUTH_TOKEN)|TOKEN|SECRET|PASSWORD|API_?KEY/i.test(name)));
 
 /** Run a command; its trimmed output, or '' when the output goes to the terminal (execFileSync then returns null). */
 export const run = (binary, args, options = {}) => (execFileSync(binary, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...options }) ?? '').trim();
 
-/** The environment electron-builder packages in: signing and notarization only, no GitHub or 1Password access. */
-export const signingEnvironment = env => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !/^(OP_|GH_|GITHUB_|NPM_TOKEN|NODE_AUTH_TOKEN)/i.test(name))), CSC_NAME: env.CSC_NAME ?? SIGNING_IDENTITY, CSC_IDENTITY_AUTO_DISCOVERY: 'true' });
+/** The environment electron-builder packages in: of all credentials, only the ones that sign and notarize. */
+export const signingEnvironment = env => ({ ...withoutCredentials(env), ...Object.fromEntries(Object.entries(env).filter(([name]) => /^(APPLE_|CSC_)/.test(name))), CSC_NAME: env.CSC_NAME ?? SIGNING_IDENTITY, CSC_IDENTITY_AUTO_DISCOVERY: 'true' });
 
 async function main() {
   const { values } = parseArgs({ options: { version: { type: 'string' }, publish: { type: 'boolean' }, 'dry-run': { type: 'boolean' } } });

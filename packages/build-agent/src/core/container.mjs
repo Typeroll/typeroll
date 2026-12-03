@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -242,12 +242,28 @@ export function stepResources({ cpus = os.cpus().length, memory = os.totalmem(),
   return { cpus: perCpu, memoryBytes: perMemory, tmpBytes: perMemory };
 }
 
+/** The ranges the container always blocks (AGENT_BLOCKED_IPV4 and _IPV6 in the executor; a test compares them). */
+export const BLOCKED_RANGES = Object.freeze(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4',
+  '::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '2001::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
+// One list per family: in a shared one, `::ffff:0:0/96` would match every IPv4 address.
+const blocked = { 4: new BlockList(), 6: new BlockList() };
+for (const range of BLOCKED_RANGES) { const [address, prefix] = range.split('/'); blocked[isIP(address)].addSubnet(address, Number(prefix), `ipv${isIP(address)}`); }
+/** Public addresses passed to a container; a computer with more builds nothing rather than leave one open. */
+const MAX_HOST_ADDRESSES = 256;
+
 /**
  * This computer's own addresses, which build code must not reach. Private
- * ranges are always blocked; a server's public address is only known here.
+ * ranges are always blocked; a server's public address is only known here,
+ * also when it is on the loopback interface. The private ones follow as far as
+ * there is room: they only let a self-hosted portal on one of them be reached.
  */
 export function hostAddresses(interfaces = os.networkInterfaces()) {
-  return [...new Set(Object.values(interfaces).flat().filter(entry => entry && !entry.internal).map(entry => entry.address.split('%')[0]).filter(address => isIP(address)))].sort().slice(0, 64);
+  const entries = Object.values(interfaces).flat().filter(Boolean).map(entry => ({ address: entry.address.split('%')[0], internal: entry.internal })).filter(entry => isIP(entry.address))
+    .map(entry => ({ ...entry, open: !blocked[isIP(entry.address)].check(entry.address, `ipv${isIP(entry.address)}`) }));
+  const list = keep => [...new Set(entries.filter(keep).map(entry => entry.address))].sort();
+  const open = list(entry => entry.open);
+  if (open.length > MAX_HOST_ADDRESSES) throw Error(`This computer has ${open.length} public addresses; at most ${MAX_HOST_ADDRESSES} can be closed to builds, so none start.`);
+  return [...open, ...list(entry => !entry.open && !entry.internal)].slice(0, MAX_HOST_ADDRESSES);
 }
 
 /** The default number of slots: half the CPUs, at most two. */

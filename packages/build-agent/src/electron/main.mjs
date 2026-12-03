@@ -89,7 +89,9 @@ function publish() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 1120, height: 820, minWidth: 820, minHeight: 600, title: 'Typeroll Build Agent', backgroundColor: '#f6f7f9', show: !screenshot,
+    width: 1120, height: 820, minWidth: 820, minHeight: 600, title: 'Typeroll Build Agent', backgroundColor: '#fafaf9', show: !screenshot,
+    // macOS and Windows use the packaged application's icon.
+    ...(process.platform === 'linux' ? { icon: path.join(here, 'renderer/brand/icon.png') } : {}),
     webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

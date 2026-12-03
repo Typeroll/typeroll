@@ -136,8 +136,8 @@ test('the macOS release script never overwrites a release asset and publishes on
 test('the macOS release script runs commands whose output goes to the terminal, installs without scripts and packages without other credentials', async () => {
   assert.equal(run(process.execPath, ['-e', ''], { stdio: 'inherit' }), '', 'execFileSync returns null there');
   assert.equal(run(process.execPath, ['-e', 'console.log(" out ")']), 'out');
-  assert.deepEqual(signingEnvironment({ PATH: '/bin', APPLE_ID: 'a', CSC_NAME: 'identity', GH_TOKEN: 'b', OP_SERVICE_ACCOUNT_TOKEN: 'c', NPM_TOKEN: 'd' }),
-    { PATH: '/bin', APPLE_ID: 'a', CSC_NAME: 'identity', CSC_IDENTITY_AUTO_DISCOVERY: 'true' });
+  assert.deepEqual(signingEnvironment({ PATH: '/bin', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'p', CSC_NAME: 'identity', CLOUDFLARE_API_TOKEN: 'x', SOME_API_KEY: 'y', GH_TOKEN: 'b', OP_SERVICE_ACCOUNT_TOKEN: 'c', NPM_TOKEN: 'd' }),
+    { PATH: '/bin', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'p', CSC_NAME: 'identity', CSC_IDENTITY_AUTO_DISCOVERY: 'true' });
   const source = await read('../scripts/release-macos.mjs');
   assert.match(source, /run\('npm', \['ci', '--ignore-scripts'/);
   assert.match(source, /'scripts\/build\.mjs'\), '--release'\], \{ stdio: 'inherit', env: withoutCredentials\(process\.env\) \}/);

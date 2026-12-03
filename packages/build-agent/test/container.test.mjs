@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPABILITIES_LABEL, CONTEXT_LABEL, NETWORK_LABEL, PINNED_NODE_IMAGE_DIGEST, PLATFORM_LABEL, SANDBOX_PROBE, agentClaimCapabilities, agentNetworkName, bubblewrapSeccompProfile, bubblewrapSecurityArgs, clampConcurrency, defaultConcurrency, detectEngine, engineMissingMessage, ensureImage, ensureNetwork, hostPlatform, imageBuildArgs, networkCreateArgs, nodeImageReference, probeSandbox, runContainerStep, stepResources, stepRunArgs, hostAddresses } from '../src/core/container.mjs';
+import { CAPABILITIES_LABEL, CONTEXT_LABEL, NETWORK_LABEL, PINNED_NODE_IMAGE_DIGEST, PLATFORM_LABEL, SANDBOX_PROBE, agentClaimCapabilities, agentNetworkName, bubblewrapSeccompProfile, bubblewrapSecurityArgs, clampConcurrency, defaultConcurrency, detectEngine, engineMissingMessage, ensureImage, ensureNetwork, hostPlatform, imageBuildArgs, networkCreateArgs, nodeImageReference, probeSandbox, runContainerStep, stepResources, stepRunArgs, hostAddresses, BLOCKED_RANGES } from '../src/core/container.mjs';
 import { KNOWN_SANDBOXES } from '../src/core/agent.mjs';
 import { contextArchive } from '../src/core/tar.mjs';
 import { containerStepRunner } from '../src/core/runner.mjs';
@@ -63,7 +63,19 @@ test('steps run the image by the ID recorded at build, on the agent\'s own netwo
   assert.throws(() => stepRunArgs({ ...step, tmpBytes: 1024 }), /tmp size/);
   const own = hostAddresses({ lo: [{ address: '127.0.0.1', internal: true }], eth0: [{ address: '203.0.113.9', internal: false }, { address: 'fe80::1%eth0', internal: false }] });
   assert.deepEqual(own, ['203.0.113.9', 'fe80::1']);
+  // Many private addresses (a Kubernetes server) and a public one on the loopback interface.
+  const many = { dummy0: Array.from({ length: 400 }, (_, n) => ({ address: `10.96.${n >> 8}.${n & 255}`, internal: false })), lo: [{ address: '127.0.0.1', internal: true }, { address: '::1', internal: true }, { address: '198.51.100.7', internal: true }],
+    eth0: [{ address: '95.216.1.2', internal: false }, { address: '2a01:4f9::2', internal: false }] };
+  assert.deepEqual(hostAddresses(many).slice(0, 3), ['198.51.100.7', '2a01:4f9::2', '95.216.1.2']);
+  assert.equal(hostAddresses(many).length, 256);
+  assert.ok(!hostAddresses(many).some(address => ['127.0.0.1', '::1'].includes(address)));
+  assert.throws(() => hostAddresses({ eth0: Array.from({ length: 257 }, (_, n) => ({ address: `203.0.${n >> 8}.${n & 255}`, internal: false })) }), /257 public addresses/);
   assert.ok(stepRunArgs({ ...step, hostAddresses: own }).includes('TYPEROLL_BUILD_AGENT_HOST_ADDRESSES=203.0.113.9,fe80::1'));
+});
+
+test('the ranges the agent knows to be blocked are the executor\'s', async () => {
+  const executor = await import('../../portal/src/lib/builds/executor.mjs');
+  assert.deepEqual(BLOCKED_RANGES, [...executor.AGENT_BLOCKED_IPV4, ...executor.AGENT_BLOCKED_IPV6]);
 });
 
 test('the seccomp profile is Docker\'s default plus pivot_root and nothing else', async () => {

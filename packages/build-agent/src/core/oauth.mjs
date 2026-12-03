@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { createPkce, createState } from './pkce.mjs';
@@ -93,7 +94,13 @@ export async function exchangeCode(metadata, { code, clientId, redirectUri, veri
 }
 
 const sameSecret = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px system-ui;margin:4rem auto;max-width:32rem"><h1 style="font-size:1.4rem">${title}</h1><p>${text}</p></body>`;
+const logo = () => { try { return readFileSync(new URL('./typeroll-main.svg', import.meta.url), 'utf8').replace('<svg ', '<svg class="logo" '); } catch { return ''; } };
+/** What the browser shows when it returns from the portal, in the portal's look. Fixed texts only. */
+const page = (title, text) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fafaf9; color: #1c1917; font: 15px/1.5 Geist, system-ui, sans-serif }
+main { box-sizing: border-box; width: min(26rem, 90vw); padding: 2rem; background: #fff; border: 1px solid #e7e5e4; border-radius: .75rem; box-shadow: 0 1px 2px rgba(0, 0, 0, .04) }
+.logo { height: 26px; width: auto; color: #16161a } h1 { font: italic 500 1.75rem/1.2 Fraunces, ui-serif, Georgia, serif; margin: 1.5rem 0 .5rem } p { margin: 0; color: #78716c }
+</style><main>${logo()}<h1>${title}</h1><p>${text}</p></main></html>`;
 
 /**
  * A one-shot loopback listener on 127.0.0.1 and a random port (RFC 8252).

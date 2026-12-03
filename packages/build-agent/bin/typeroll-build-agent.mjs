@@ -62,6 +62,8 @@ try {
     if (service.credential) throw Error(`Already signed in to ${service.credential.portal}. Run logout first.`);
     const elsewhere = values['no-browser'] ?? (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
     const input = elsewhere ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+    // The terminal's Ctrl-C reaches readline, not the process.
+    input?.on('SIGINT', () => process.exit(130));
     const ended = input && new Promise(resolve => input.once('close', () => resolve(null)));
     // Echo is fine: the code in the address works once, only with this process's PKCE verifier.
     const readCallback = input ? problem => {
@@ -88,8 +90,7 @@ Paste it only here; never send it to anyone.
   } else if (command === 'service') {
     const unit = new LinuxService();
     if (positionals[1] === 'uninstall') {
-      await unit.uninstall();
-      console.log('Removed the service. The sign-in is kept; use logout to revoke it.');
+      console.log(await unit.uninstall() ? 'Removed the service. The sign-in is kept; use logout to revoke it. Lingering stays on; turn it off with: loginctl disable-linger' : 'The service is not installed.');
     } else {
       if (!await service.credentials.load()) throw Error('Not signed in. Run `typeroll-build-agent login` first.');
       const installed = await unit.install({ node: process.execPath, script: fileURLToPath(import.meta.url), home: dir });

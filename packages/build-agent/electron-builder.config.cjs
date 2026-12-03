@@ -39,6 +39,7 @@ module.exports = {
   npmRebuild: false,
   afterPack: './scripts/fuses.cjs',
   mac: {
+    icon: 'build/icon-mac.png',
     category: 'public.app-category.developer-tools',
     target: [{ target: 'dmg', arch: ['arm64', 'x64'] }, { target: 'zip', arch: ['arm64', 'x64'] }],
     hardenedRuntime: true,
@@ -52,6 +53,7 @@ module.exports = {
   },
   dmg: { sign: false },
   win: {
+    icon: 'build/icon.png',
     target: [{ target: 'nsis', arch: ['x64', 'arm64'] }],
     // electron-builder 26 keeps win.publisherName under signtoolOptions; it must match the certificate.
     signtoolOptions: { publisherName: [PUBLISHER] },
@@ -59,7 +61,7 @@ module.exports = {
   },
   nsis: { artifactName: 'Typeroll-Build-Agent-Setup-${version}.${ext}', oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
   // The package name is scoped, which is no valid executable or Debian package name.
-  linux: { target: ['AppImage', 'deb'], executableName: 'typeroll-build-agent', category: 'Development', maintainer: 'Typeroll contributors <hello@typeroll.com>', synopsis: 'Builds Typeroll CMS publications on this computer' },
+  linux: { icon: 'build/icon.png', target: ['AppImage', 'deb'], executableName: 'typeroll-build-agent', category: 'Development', maintainer: 'Typeroll contributors <hello@typeroll.com>', synopsis: 'Builds Typeroll CMS publications on this computer' },
   // electron-builder's defaults plus the sound and display libraries Electron loads at start.
   deb: { packageName: 'typeroll-build-agent', depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libasound2t64 | libasound2', 'libgbm1'] },
   // Generates app-update.yml and latest*.yml. The app reads the release named

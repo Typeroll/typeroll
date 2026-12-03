@@ -130,6 +130,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       freshAge: 5 * 60,
       cookieCache: { enabled: false },
     },
+    // Better Auth serves this route to browsers although the portal never uses it: it would check
+    // passwords outside the shared budget (password-attempts.ts).
+    disabledPaths: ['/verify-password'],
     rateLimit: {
       enabled: true,
       window: 60,
@@ -184,7 +187,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       before: createAuthMiddleware(async ctx => {
         if (ctx.path !== '/change-password') return;
         const current = await getSessionFromCtx(ctx);
-        if (!current) return;
+        // No session, or one that cannot be read: refused, never checked uncounted.
+        if (!current) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' });
         const attempt = await reservePasswordAttempt(store(), current.user.id).catch(() => null);
         if (!attempt) throw new APIError('SERVICE_UNAVAILABLE', { message: 'Your password cannot be checked right now. Please try again shortly.' });
         if (!attempt.allowed) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many attempts. Please wait and try again.' });

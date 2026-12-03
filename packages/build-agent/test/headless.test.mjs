@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { OAuthError, codeFromCallback, signIn } from '../src/core/oauth.mjs';
 import { FileCredentialStore } from '../src/core/credentials.mjs';
 import { EXIT_SIGN_IN, LinuxService, UNIT_NAME, unitPath, unitText } from '../src/core/linux-service.mjs';
-import { acquireRunLock } from '../src/core/run-lock.mjs';
-import { LAUNCHER, NODE_RUNTIMES, assemble, headlessName } from '../scripts/package-headless.mjs';
+import { acquireRunLock, pipeName } from '../src/core/run-lock.mjs';
+import { LAUNCHER, NODE_RUNTIMES, archiveOwner, assemble, headlessName } from '../scripts/package-headless.mjs';
 
 const cli = fileURLToPath(new URL('../bin/typeroll-build-agent.mjs', import.meta.url));
 // Short: the run lock is a socket in this directory.
@@ -75,6 +75,7 @@ test('sign-in without a browser also takes the loopback callback, and a refusal 
 
 test('the systemd unit starts this copy, hands builds back on stop and does not restart without a sign-in', () => {
   const unit = unitText({ node: '/opt/a b/node', script: '/opt/50%/$HOME/"q"/agent.mjs', home: '/home/me/.config/Typeroll Build Agent' });
+  assert.match(unitText({ node: '/opt/$a/node', script: '/s', home: '/h', env: { DOCKER_HOST: 'unix:///run/user/1000/docker.sock', OTHER: 'x' } }), /^ExecStart="\/opt\/\$a\/node" "\/s" run\nEnvironment="TYPEROLL_BUILD_AGENT_HOME=\/h"\nEnvironment="DOCKER_HOST=unix:\/\/\/run\/user\/1000\/docker\.sock"\nRestart/m);
   assert.match(unit, /^ExecStart="\/opt\/a b\/node" "\/opt\/50%%\/\$\$HOME\/\\"q\\"\/agent\.mjs" run$/m, 'paths are literal');
   assert.match(unit, /^Environment="TYPEROLL_BUILD_AGENT_HOME=\/home\/me\/\.config\/Typeroll Build Agent"$/m);
   assert.match(unit, new RegExp(`^RestartPreventExitStatus=${EXIT_SIGN_IN}$`, 'm'));
@@ -90,15 +91,21 @@ test('installing the service enables and starts it, and says when lingering need
   try {
     const file = path.join(dir, 'systemd/user', UNIT_NAME), calls = [];
     const exec = async (binary, args) => { calls.push([binary, ...args].join(' ')); return binary === 'loginctl' ? { code: 1, stderr: 'Access denied' } : { code: 0, stdout: 'active\n' }; };
-    const service = new LinuxService({ exec, platform: 'linux', uid: 1000, user: 'me', env: {}, file });
+    const service = new LinuxService({ exec, platform: 'linux', uid: 1000, user: 'me', env: {}, file, settleMs: 0 });
     assert.equal(await service.state(), null);
     const installed = await service.install({ node: '/n', script: '/s', home: '/h' });
-    assert.deepEqual(calls, ['systemctl --user daemon-reload', `systemctl --user enable ${UNIT_NAME}`, `systemctl --user restart ${UNIT_NAME}`, 'loginctl enable-linger me']);
+    assert.deepEqual(calls, ['systemctl --user daemon-reload', `systemctl --user enable ${UNIT_NAME}`, `systemctl --user restart ${UNIT_NAME}`, `systemctl --user is-active ${UNIT_NAME}`, 'loginctl enable-linger me']);
     assert.deepEqual(installed, { file, lingering: false, lingerCommand: 'sudo loginctl enable-linger me' });
     assert.match(await fs.readFile(file, 'utf8'), /^ExecStart="\/n" "\/s" run$/m);
     assert.equal(await service.state(), 'active');
-    await service.uninstall();
+    const stuck = new LinuxService({ exec: async (_binary, args) => ({ code: args.includes('disable') ? 1 : 0, stderr: 'Failed' }), platform: 'linux', uid: 1000, user: 'me', env: {}, file });
+    await assert.rejects(stuck.uninstall(), /disable --now/);
+    assert.equal(await service.state(), 'active', 'a unit that could not be stopped is kept');
+    assert.equal(await service.uninstall(), true);
     assert.equal(await service.state(), null);
+    assert.equal(await service.uninstall(), false);
+    const refused = new LinuxService({ exec: async (_binary, args) => args.includes('is-active') ? { code: 3, stdout: 'activating\n' } : { code: 0 }, platform: 'linux', uid: 1000, user: 'me', env: {}, file, settleMs: 0 });
+    await assert.rejects(refused.install({ node: '/n', script: '/s', home: '/h' }), /not running \(activating\)/);
     await assert.rejects(new LinuxService({ exec, platform: 'linux', uid: 0, user: 'root', env: {}, file }).install({ node: '/n', script: '/s', home: '/h' }), /not as root/);
     await assert.rejects(new LinuxService({ exec, platform: 'darwin', uid: 501, user: 'me', env: {}, file }).install({}), /for Linux/);
     const noBus = new LinuxService({ exec: async () => ({ code: 1, stderr: 'Failed to connect to bus: No medium found' }), platform: 'linux', uid: 1000, user: 'me', env: {}, file });
@@ -116,8 +123,16 @@ test('one agent runs per configuration directory, and a lock left behind is repl
     execFileSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path.join(dir, 'run.sock'))}, () => process.kill(process.pid, 'SIGKILL'))`], { stdio: 'ignore', timeout: 5000 });
   } catch (error) { if (error.signal !== 'SIGKILL') throw error; }
   try {
-    const again = await acquireRunLock(dir);
-    await again.release();
+    // Of several agents that find it at once, one gets it.
+    const tries = await Promise.allSettled(Array.from({ length: 5 }, () => acquireRunLock(dir)));
+    const held = tries.filter(entry => entry.status === 'fulfilled');
+    assert.equal(held.length, 1, tries.map(entry => entry.reason?.message).join());
+    await assert.rejects(acquireRunLock(dir), /already running/);
+    await held[0].value.release();
+    assert.deepEqual((await fs.readdir(dir)).filter(name => name !== 'run.sock'), [], 'nothing is left behind');
+    const pipe = await pipeName(dir);
+    assert.match(pipe, /^\\\\\.\\pipe\\typeroll-build-agent-[a-f0-9]{32}$/);
+    assert.equal(await pipeName(dir), pipe);
     await assert.rejects(acquireRunLock(path.join(dir, 'x'.repeat(120))), /too long/);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
@@ -196,6 +211,8 @@ test('the headless package has the launcher, the agent and its context, and no E
     await assemble(target, { source });
     const files = (await fs.readdir(target, { recursive: true })).map(name => name.split(path.sep).join('/'));
     for (const name of ['bin/typeroll-build-agent', 'app/bin/typeroll-build-agent.mjs', 'app/src/core/service.mjs', 'app/container/.context/image.json']) assert.ok(files.includes(name), name);
+    assert.ok(files.includes('LICENSE'));
+    assert.deepEqual(archiveOwner('linux'), ['--owner=0', '--group=0', '--numeric-owner']);
     assert.ok(!files.some(name => /electron|node_modules/.test(name)));
     for (const name of files.filter(name => name.endsWith('.mjs'))) assert.doesNotMatch(await fs.readFile(path.join(target, name), 'utf8'), /^import .*from '(?!node:|\.)/m, `${name} needs no packages`);
     if (process.platform !== 'win32') {
