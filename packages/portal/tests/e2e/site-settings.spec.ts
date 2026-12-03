@@ -43,7 +43,8 @@ for (const width of [375, 767, 768]) test(`settings navigation at ${width}px`, a
   await expect(page.getByRole('heading', { name: 'Colors', exact: true })).toBeHidden();
   await page.screenshot({ path: info.outputPath(`settings-access-${width}.png`), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.goBack();
+  // Not the load event: it waits for the previews' fonts from the internet.
+  await page.goBack({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Colors', exact: true })).toBeVisible();
 });
 
