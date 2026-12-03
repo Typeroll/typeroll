@@ -29,22 +29,35 @@ const listen = (server, address) => new Promise((resolve, reject) => {
   server.listen(address, () => { server.removeListener('error', reject); resolve(); });
 });
 
+// macOS answers EEXIST when two processes bind at the same moment.
+const inUse = error => ['EADDRINUSE', 'EEXIST'].includes(error.code);
+/** Socket names in order: run.sock, r1, r2 … */
+const nameOf = number => number === 0 ? 'run.sock' : `r${number}`;
+const numberOf = name => name === 'run.sock' ? 0 : /^r[1-9]\d{0,5}$/.test(name) ? Number(name.slice(1)) : -1;
+const sockets = async dir => (await fs.readdir(dir)).map(numberOf).filter(number => number >= 0).sort((a, b) => a - b);
+
 /**
- * Take over a socket whose process is gone. Another agent may do the same at
- * the same time, so the file is moved aside first and checked again: if it has
- * become that agent's own socket, it is put back.
+ * Try once. A socket whose process is gone is never taken over, because
+ * another agent may be taking it over too: the next number is bound instead,
+ * which only one process can do. Whoever binds then looks for any other live
+ * socket and gives up if there is one. The later of two binds always sees the
+ * earlier, so two agents never both hold the lock.
  */
-async function replaceStale(server, address) {
-  const aside = path.join(path.dirname(address), `s${randomBytes(3).toString('hex')}`);
-  await fs.rename(address, aside).catch(error => { if (error.code !== 'ENOENT') throw error; });
-  if (await answers(aside)) {
-    await fs.link(aside, address).catch(error => { if (error.code !== 'EEXIST') throw error; });
-    await fs.rm(aside, { force: true });
-    throw Error(RUNNING);
-  }
-  await fs.rm(aside, { force: true });
-  await listen(server, address).catch(error => { throw error.code === 'EADDRINUSE' ? Error(RUNNING) : error; });
+async function claim(dir, server) {
+  const alive = async number => answers(path.join(dir, nameOf(number)));
+  const before = await sockets(dir);
+  for (const number of before) if (await alive(number)) return 'held';
+  const mine = before.length ? before.at(-1) + 1 : 0;
+  try { await listen(server, path.join(dir, nameOf(mine))); }
+  catch (error) { if (inUse(error)) return 'contested'; throw error; }
+  const others = (await sockets(dir)).filter(number => number !== mine);
+  for (const number of others) if (await alive(number)) { await close(server); return 'contested'; }
+  // Only the holder removes what a killed process left.
+  for (const number of others) await fs.rm(path.join(dir, nameOf(number)), { force: true });
+  return 'mine';
 }
+
+const close = server => new Promise(resolve => server.close(resolve));
 
 /** Hold the lock until `release`, or refuse when another agent runs. */
 export async function acquireRunLock(dir, { platform = process.platform } = {}) {
@@ -52,14 +65,17 @@ export async function acquireRunLock(dir, { platform = process.platform } = {}) 
   // The operating system's limit for a socket path; Node would silently cut it.
   if (platform !== 'win32' && Buffer.byteLength(socket) > 103) throw Error(`The configuration directory path is too long: ${dir}. Set TYPEROLL_BUILD_AGENT_HOME to a shorter one.`);
   await privateDirectory(dir, { platform });
-  const address = platform === 'win32' ? await pipeName(dir) : socket;
-  const server = net.createServer(socket => socket.destroy());
-  try { await listen(server, address); }
-  catch (error) {
-    if (error.code !== 'EADDRINUSE') throw error;
-    if (platform === 'win32' || await answers(address)) throw Error(RUNNING);
-    await replaceStale(server, address);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const server = net.createServer(connection => connection.destroy());
+    let result;
+    if (platform === 'win32') {
+      // The system removes a named pipe with its process.
+      result = await listen(server, await pipeName(dir)).then(() => 'mine', error => { if (inUse(error)) return 'held'; throw error; });
+    } else result = await claim(dir, server);
+    if (result === 'mine') { server.unref(); return { release: () => close(server) }; }
+    if (result === 'held') break;
+    // Two agents may both have given up; a random wait lets one through.
+    await new Promise(resolve => setTimeout(resolve, 20 + Math.random() * 80));
   }
-  server.unref();
-  return { release: () => new Promise(resolve => server.close(resolve)) };
+  throw Error(RUNNING);
 }
