@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.84
+
+- Publish MCP 0.45.170: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
+- Stop a publication when a published page, global block or used template refers to a global block that does not exist, instead of leaving the place empty. A global block that exists as a draft is a warning. Dry runs and the publication plan say the same.
+- Name the missing content when a preview cannot be made, and answer 404 for an unknown block type.
+- Give images in signed previews and the editor canvas the same markup as in publications, so that a preview shows a wrong size or crop before the site is published.
+- Add render version 23: `{{page.x}}`, `{{item.x}}`, `{{props.x}}` and `{{content_type.x}}` also work among other text in text, long text, link and email fields. Sites change only when they upgrade.
+- Show email, date and date-time fields in the Page field list.
+- Add a Mailchimp form action.
+- Warn about an unknown icon and about a flow container whose background is not shown. Add the quote icon.
+- Warn in the launch report when many pages of one content type repeat a layout without a template.
+- Add a six-step migration to the starter: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and scripts for inventory, content model, prototype, import, comparison, CSS and handover. Each step saves its result, and the owner approves the content model and the prototype before the import goes on.
+- Let parallel calls in the starter's MCP helper wait for each other.
+
 ## 0.3.83
 
 - Publish MCP 0.45.169: the font guidance matches the new previews. Tool contracts are unchanged.
