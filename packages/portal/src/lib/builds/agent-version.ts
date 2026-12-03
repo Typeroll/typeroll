@@ -5,7 +5,7 @@
 
 export const BUILD_AGENT_VERSION_HEADER = 'typeroll-build-agent-version';
 export const BUILD_AGENT_MIN_VERSION = '0.1.0';
-export const BUILD_AGENT_LATEST_VERSION = '0.1.0';
+export const BUILD_AGENT_LATEST_VERSION = '0.1.1';
 
 const SEMVER = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-[0-9A-Za-z.-]{1,64})?$/;
 

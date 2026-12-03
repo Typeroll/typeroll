@@ -526,7 +526,7 @@ digest, so Organization engines are offered the usual update.
 ### Updates
 
 - Every app version is a GitHub release `build-agent-v<version>` of
-  Typeroll/typeroll (see Signing and release). The app version is `0.1.0`;
+  Typeroll/typeroll (see Signing and release). The app version is `0.1.1`;
   bump `BUILD_AGENT_LATEST_VERSION` with it.
 - Who updates itself (`updatePolicy`, `src/core/updates.mjs`): only a copy
   the operating system verifies as Autopilot Sverige AB's release.
