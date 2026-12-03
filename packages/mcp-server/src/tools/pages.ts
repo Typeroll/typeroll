@@ -129,6 +129,8 @@ export const pageTools: ToolDef[] = [
       'fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; ' +
       'the address is never changed silently. Only a title-derived slug is numbered (e.g. "tack" → "tack-2"), and the response then ' +
       'carries warnings: [{ code: "slug_adjusted", requested, slug, path, conflicting_page_id }]. ' +
+      'Warnings repeated_page_without_type and repeated_layout_without_template mean the page looks like one of a series ' +
+      '(articles, events, staff, products): decide on a content type and template before you create more. ' +
       'Homepage convention: pass slug="" (empty string) or omit slug and set title to "Home"; ' +
       'the server stores it under id "home" with slug "". ' +
       'Slug must be a single path segment (no slashes). For nested URLs like ' +
@@ -169,6 +171,7 @@ export const pageTools: ToolDef[] = [
       language: z.string().optional().describe('BCP-47 tag overriding the site default (e.g. "en" on an otherwise Swedish site).'),
       id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).optional().describe('Page id to use instead of one derived from the address; keeps references such as parent or filter values stable. A taken id fails with 409; it is never replaced.'),
       own_page: z.boolean().optional().describe('Default true. Set false for a record that only appears in lists: it gets no address and no page of its own. Only for content types with a URL pattern, never for ordinary pages.'),
+      date_published: z.string().optional().describe('Publication date as an ISO date or datetime, such as the original date of an imported article.'),
       sort_order: z.number().finite().optional().describe('Manual Page order; lower numbers come first in ascending lists. Content types and listings choose how to sort.'),
       template: z.string().nullable().optional().describe('Allowed Page template ID; null uses the content type default.'),
       image_sizes_default: z.string().optional().describe('Per-page default `sizes` for responsive images (e.g. "(max-width: 640px) 360px, 560px"). Overrides the site setting; a per-<img> `sizes` attr still wins. Set when this page\'s images render narrower than the generic default so the browser stops over-fetching.'),

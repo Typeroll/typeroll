@@ -119,6 +119,13 @@ describe('create_page slug conflicts', () => {
     expect(String(body.warnings![0].message)).toContain('tack-2');
   });
 
+  it('asks whether a series of pages should be structured content', async () => {
+    for (const name of ['one', 'two']) expect((await (await create({ title: name, slug: name, path: `/events/${name}` })).json() as CreateBody).warnings).toBeUndefined();
+    const third = await create({ title: 'three', slug: 'three', path: '/events/three', date_published: '2021-02-03' });
+    expect(third.status).toBe(201);
+    expect((await third.json() as CreateBody).warnings).toEqual([expect.objectContaining({ code: 'repeated_page_without_type' })]);
+  });
+
   it('keeps an explicit slug when only an unrelated page holds the derived id', async () => {
     // The page stored as "tack" moved to /thanks, so /tack itself is free.
     await seedPage('tack', { title: 'Thanks', slug: 'thanks' });
