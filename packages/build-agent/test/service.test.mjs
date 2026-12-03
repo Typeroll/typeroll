@@ -55,7 +55,7 @@ test('sign-in registers this computer, stores the credential and starts building
     assert.ok(!JSON.stringify(snapshot).includes('x'.repeat(40)), 'the window never sees the agent secret');
     assert.equal((await credentials.load()).agent_secret, 'x'.repeat(40));
     assert.equal(snapshot.settings.concurrency, 2, 'default: half the CPUs, at most two');
-    await new Promise(resolve => setTimeout(resolve, 20));
+    for (let turn = 0; turn < 400 && !heartbeats.length; turn++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.ok(requests.includes('POST /api/build-agents/agt_1/heartbeat'));
     assert.equal(heartbeats[0].container.sandbox, 'bubblewrap');
     await service.setConcurrency(3);

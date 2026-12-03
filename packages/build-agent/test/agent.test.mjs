@@ -118,7 +118,7 @@ test('the loops run until stop and end cleanly', async () => {
   const client = fakeClient();
   const subject = agent({ client, runner: fakeRunner(), sleep: (ms, signal) => new Promise(resolve => { const timer = setTimeout(resolve, 5); signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }); }) });
   subject.start();
-  await new Promise(resolve => setTimeout(resolve, 30));
+  for (let turn = 0; turn < 400 && !['claim', 'queue'].every(name => client.calls.some(([call]) => call === name)); turn++) await new Promise(resolve => setTimeout(resolve, 5));
   await subject.stop();
   assert.ok(client.calls.some(([name]) => name === 'claim'));
   assert.ok(client.calls.some(([name]) => name === 'queue'));

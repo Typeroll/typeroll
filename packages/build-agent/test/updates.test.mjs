@@ -25,7 +25,8 @@ function fakeUpdater({ offer } = {}) {
     quitAndInstall() { updater.installs++; } });
   return updater;
 }
-const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+/** Event loop turns, not milliseconds: a stalled CI machine runs a short timer before the updater's setImmediate. */
+const settle = async () => { for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve)); };
 
 test('a newer release downloads, waits for running builds, then installs', async () => {
   const updater = fakeUpdater({ offer: '0.2.0' }), statuses = [];
