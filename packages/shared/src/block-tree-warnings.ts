@@ -18,7 +18,9 @@ import { SLOT_BLOCK_TYPES } from './block-ids.js';
 import { STYLE_OVERRIDE_KEYS, type BlockType } from './types.js';
 import { blockFieldTypeWarnings } from './block-field-types.js';
 import { unknownItemFields, unknownTreeFields } from './block-unknown-fields.js';
+import { closestFieldNames } from './closest-names.js';
 import { buildCoreBlockRegistry } from './core-blocks.js';
+import { CORE_ICON_NAMES, isUnknownIconName } from './icons.js';
 
 let coreRegistry: Map<string, BlockType> | undefined;
 
@@ -30,7 +32,7 @@ export interface BlockTreeWarning {
    * `consent_embed_without_banner` needs the site's settings (consent-embed.ts);
    * the portal adds it to tree and single-block writes.
    */
-  code: 'ineffective_whole_card_link' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner';
+  code: 'ineffective_whole_card_link' | 'unknown_icon' | 'flow_container_background' | 'children_in_slot_block' | 'unknown_style_override' | 'heading_part_as_text' | 'field_type_mismatch' | 'unknown_field' | 'unknown_style' | 'style_target_mismatch' | 'part_style_contrast' | 'consent_embed_without_banner';
   /** The block's id where it has one; a tree may be written before ids exist. */
   block_id?: string;
   /** Path to the offending key, e.g. `blocks[0].style_overrides.class`. */
@@ -119,8 +121,24 @@ export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: Re
   const types = registry ?? (coreRegistry ??= buildCoreBlockRegistry());
   warnings.push(...unknownTreeFields(value, types, root));
   for (const [block, at] of typed) warnings.push(...unknownItemFields(block, types, { path: `${at}.data` }));
+  for (const [block, at] of typed) warnings.push(...unknownIconWarnings(block, types, at));
   warnings.push(...blockFieldTypeWarnings(value, types, root));
   return warnings;
+}
+
+/** Icon names the core set does not have: the place stays empty. */
+function unknownIconWarnings(block: { id?: unknown; type: string; data?: unknown }, types: ReadonlyMap<string, BlockType>, at: string): BlockTreeWarning[] {
+  const data = block.data && typeof block.data === 'object' ? block.data as Record<string, unknown> : {};
+  return (types.get(block.type)?.schema ?? []).flatMap(field => {
+    const value = data[field.name];
+    if (field.type !== 'icon' || !isUnknownIconName(value)) return [];
+    const suggestions = closestFieldNames(value, CORE_ICON_NAMES);
+    return [{
+      code: 'unknown_icon' as const, ...(typeof block.id === 'string' && block.id ? { block_id: block.id } : {}), block_type: block.type,
+      path: `${at}.data.${field.name}`, field: field.name, ...(suggestions.length ? { suggestions } : {}),
+      message: `There is no icon named "${value}", so nothing is shown.${suggestions.length ? ` Did you mean ${suggestions.join(', ')}?` : ' Use a name from the icon set, or an emoji.'}`,
+    }];
+  });
 }
 
 /** The text of a prose block that is just one short, classed label element. */
@@ -167,6 +185,10 @@ export function blockBehaviorWarnings(block: { id?: string; type?: string; data?
     value.whole_card_link === true && (String(value.action_label ?? '').trim() || String(value.download_url_field ?? '').trim() || value.title_link === false)
       ? [{ code: 'ineffective_whole_card_link', block_id: block.id, block_type: block.type, path: `${at}.whole_card_link`,
         message: 'The whole-card link needs a linked title and no download link. Up to render version 21 an action_label also turns it off; from render version 22 the action label links to the same page and the whole card stays linked. Remove download_url_field and enable title_link, upgrade the render version, or disable whole_card_link and keep separate links.' }] : [];
+  if (block.type === 'core/container' && data.layout === 'flow' && typeof data.background === 'string' && data.background.trim()) {
+    return [{ code: 'flow_container_background', block_id: block.id, block_type: block.type, path: `${path}.data.background`, field: 'background',
+      message: 'A container with layout "flow" does not show its background colour. Use layout "flex", a container style (style_id), or leave the background out.' }];
+  }
   if (block.type === 'core/post_card') return check(data, `${path}.data`);
   if ((block.type === 'core/page_list' || block.type === 'core/repeater') && (!data.item_block || data.item_block === 'core/post_card')) {
     return check((data.item_overrides ?? {}) as Record<string, unknown>, `${path}.data.item_overrides`);

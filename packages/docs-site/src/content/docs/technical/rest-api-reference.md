@@ -3003,6 +3003,7 @@ Shallow-merge update on a page, including its short breadcrumb label and excerpt
 | `blocks` | body | any[] | no | Block tree, only used when content_mode="blocks". A select value the write sets or changes outside the field's options (e.g. level 2 instead of "h2") is refused with 400 invalid_field_value; one a block already held is only warned about (field_type_mismatch). From Core 0.3.45, retitling core/heading or core/rich_heading preserves its existing anchor by default; supply anchor_id to change it, or null to request generated ids. Prose/HTML heading changes still warn heading_anchor_changed. |
 | `status` | body | "draft" \| "review" \| "unlisted" \| "published" | no |  |
 | `publish_at` | body | string \| null | no | Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND deploys the site. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit. |
+| `date_published` | body | string | no | Publication date as an ISO date or datetime, such as the original date of an imported article. Applies immediately, like status. |
 | `unpublish_at` | body | string \| null | no | Scheduled unpublish: ISO datetime at which status flips back to draft (+ deploy). Null clears. |
 | `kind` | body | "page" \| "article" | no |  |
 | `author` | body | string | no |  |

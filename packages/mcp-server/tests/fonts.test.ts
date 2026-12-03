@@ -3,6 +3,7 @@
 // its licence confirmation. All are classified like the settings they change.
 
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { TyperollClient } from '../src/client.js';
 import { fontTools } from '../src/tools/fonts.js';
 import { effectFor } from '../src/server.js';
@@ -48,6 +49,12 @@ describe('font tools', () => {
     const empty = await tool('set_site_fonts').handler({ version: 'redesign' } as never, { client, siteId });
     expect(empty.isError).toBe(true);
     expect(calls).toHaveLength(2);
+  });
+
+  it('accepts extra weights for one role without naming the others', () => {
+    const load = z.object(tool('set_site_fonts').inputSchema as z.ZodRawShape).shape.load!;
+    expect(load.safeParse({ body: { weights: [300] } }).success).toBe(true);
+    expect(load.safeParse({ banner: { weights: [300] } }).success).toBe(false);
   });
 
   it('uploads a file with its licence confirmation and reports refusals', async () => {

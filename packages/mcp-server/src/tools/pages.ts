@@ -199,6 +199,7 @@ export const pageTools: ToolDef[] = [
           publish_at: z.string().nullable().optional().describe(
             'Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND deploys the site. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit.',
           ),
+          date_published: z.string().optional().describe('Publication date as an ISO date or datetime, such as the original date of an imported article. Applies immediately, like status.'),
           unpublish_at: z.string().nullable().optional().describe(
             'Scheduled unpublish: ISO datetime at which status flips back to draft (+ deploy). Null clears.',
           ),

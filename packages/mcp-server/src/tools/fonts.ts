@@ -60,7 +60,7 @@ export const fontTools: ToolDef[] = [
       mono: clearableRole.describe('Code and preformatted text. Without it code uses the system monospace stack; null clears.'),
       display: clearableRole.describe('Large headings and heroes (render version 15). null uses the heading family.'),
       accent: clearableRole.describe('Eyebrows and quotes (render version 15). null uses the body family.'),
-      load: z.record(z.enum(['heading', 'body', 'mono', 'display', 'accent']), z.object({ weights: weights.optional(), italic: weights.optional() }).strict()).nullable().optional()
+      load: z.partialRecord(z.enum(['heading', 'body', 'mono', 'display', 'accent']), z.object({ weights: weights.optional(), italic: weights.optional() }).strict()).nullable().optional()
         .describe('Extra weights (and italic weights) to load per role beyond those in use, e.g. { "heading": { "weights": [800] } }. null clears.'),
       delivery: z.enum(['self_hosted', 'google']).nullable().optional().describe('Google Fonts delivery: self_hosted (default, files copied into the site) or google (Google Fonts CDN). Uploaded and service fonts are unaffected.'),
       services: z.array(service).max(4).nullable().optional()
