@@ -13,7 +13,7 @@ describe('agent-neutral workspace', () => {
   it('creates a small non-secret scaffold with on-demand recipes and no client lock-in', async () => {
     await runInit({ dir });
     // The migration skills have one text, placed where Claude Code and Codex look for skills.
-    const names = ['typeroll-migrate', 'typeroll-migrate-breakdance', 'typeroll-migrate-other', 'typeroll-migrate-wordpress'];
+    const names = ['typeroll-migrate', 'typeroll-migrate-sources'];
     for (const folder of ['.claude', '.agents']) expect((await fs.readdir(path.join(dir, folder, 'skills'))).sort()).toEqual(names);
     expect(await fs.readdir(path.join(dir, '.claude'))).toEqual(['skills']);
     for (const name of names) {

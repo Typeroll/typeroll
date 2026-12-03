@@ -50,11 +50,12 @@ saves `qa/migration/<step>.json`; page text stays in the ignored `sources/privat
 | Script | What it does | Writes to the CMS |
 | --- | --- | --- |
 | `migration.py status` | what is done, what comes next, whether the files are old | no |
-| `inventory.py` | addresses, redirects, types, fields, media, forms and videos of the old site | no |
-| `propose_model.py` | proposes content types, fields and templates | no |
+| `inventory.py` | reads every page of the old site in a browser (`read_pages.cjs`): addresses, redirects, content, lists, media, forms and videos | no |
+| `propose_model.py` | groups pages that look like a series and proposes content types | no |
+| `decide.py` | asks for the content type and template of every page and list | no |
+| `read_records.py` | tries the reading rules on the saved pages (`extract.cjs`) and reports lost text | no |
 | `migration.py approve` | records the owner's approval of the model or the prototype | no |
 | `import_content.py` | creates content types and drafts; only with `--apply` | drafts |
-| `dump_breakdance.cjs` | reads Breakdance pages for the import | no |
 | `verify_migration.py` | compares the published test site with the old one | no |
 | `css_report.py` | site CSS and deviations from the design, each with a reason | no |
 | `migration.py handover` | reads the launch report and writes handover.md | no |

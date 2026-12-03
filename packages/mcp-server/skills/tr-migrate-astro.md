@@ -17,7 +17,7 @@ All four combinations must preserve or meaningfully redirect every old public UR
 shared contract defines acceptance; this recipe only adds source-specific steps.
 
 **How to do it:** in a starter workspace use its skills `typeroll-migrate` and
-`typeroll-migrate-other`. This recipe holds what is special about Astro.
+`typeroll-migrate-sources`. This recipe holds what is special about Astro.
 
 Astro Content Collections are source data. In Typeroll, each source record
 becomes a Page, and each source schema becomes a Content type. Static Astro

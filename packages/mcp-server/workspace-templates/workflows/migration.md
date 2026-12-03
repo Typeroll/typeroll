@@ -9,7 +9,7 @@ Text: [preserve existing wording / renew against an agreed editorial brief].
 Design and images: [preserve / renew against an agreed design brief].
 Read AGENTS.md and use workflows/interview.md for missing decisions.
 Use the skill typeroll-migrate: inventory, model, prototype, import, compare, hand over.
-Read tr-migration-evidence, then the skill for the source. Show me the content
+Read tr-migration-evidence. Decide the content type and template of every page first. Show me the content
 model before anything is imported, and the prototype before everything is.
 Confirm the target and import readiness before writes. Inventory URLs, content,
 media, templates and integrations; record both choices and exceptions in brief/migration.md.
@@ -32,7 +32,7 @@ The managed importer stages cleaned HTML, media and shared references in Review.
 The external agent can then reconstruct those Pages; no manual editor conversion
 is required. An agent can also build block Pages directly from source material.
 Neither path includes a general HTML-to-blocks converter: the starter converts
-plain running text and Breakdance pages, and reports everything else. Read and preserve the
+plain running text, and reports everything else. Read and preserve the
 full source before switching modes, then save/read back and preview the rebuilt
 Page on the selected Version. Never publish an empty intermediate block Page.
 
@@ -43,9 +43,9 @@ and URL continuity contract. Planning choices are not migration API fields.
 
 ## Repeatable reconstruction and acceptance
 
-Read workflows/design.md and scripts/README.md. First check whether public
-WordPress REST + HTML covers the source; use the access table in
-typeroll-migrate-wordpress before asking for a helper plugin. Inventory both Pages and posts plus
+Read workflows/design.md and scripts/README.md. The pages as visitors see them are
+the source. Use the table in typeroll-migrate-sources before asking for an export
+or a helper plugin. Inventory both Pages and posts plus
 internal links and known old slugs. A sitemap alone is not complete.
 
 Crawl and copy slowly on your own computer: an ISP, router or DNS resolver can

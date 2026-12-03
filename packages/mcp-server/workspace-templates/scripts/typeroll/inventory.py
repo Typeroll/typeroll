@@ -1,14 +1,18 @@
 """Step 1: list everything on the old site. Reads public pages only.
 
-Saves qa/migration/inventory.json (addresses, types, fields, media, forms and
-videos) and the fetched pages under sources/private/migration/. Run it again to
-continue: pages already saved are not fetched twice (--refresh fetches again).
+Finds the addresses, then opens every page in a browser and reads what a visitor
+sees (read_pages.cjs), whatever the site is built with. Saves
+qa/migration/inventory.json (addresses, kinds, lists, media, forms and videos)
+and the pages under sources/private/migration/. Run it again to continue: pages
+already saved are not read twice (--refresh reads again).
 """
 import argparse
 import hashlib
 from html.parser import HTMLParser
 import json
 import re
+import subprocess
+from pathlib import Path
 import urllib.parse
 import xml.etree.ElementTree as ET
 import migration
@@ -21,17 +25,19 @@ STANDARD = {'id', 'date', 'date_gmt', 'guid', 'modified', 'modified_gmt', 'slug'
             'content', 'excerpt', 'author', 'featured_media', 'comment_status', 'ping_status', 'sticky', 'template',
             'format', 'meta', 'categories', 'tags', 'parent', 'menu_order', 'class_list', '_links', '_embedded',
             'yoast_head', 'yoast_head_json', 'acf'}
+# Structured data that every page of a site can carry says nothing about its kind.
+COMMON = {'WebPage', 'WebSite', 'Organization', 'BreadcrumbList', 'ImageObject', 'SearchAction', 'ListItem', 'CollectionPage', 'LocalBusiness',
+          'PostalAddress', 'ContactPoint', 'SiteNavigationElement', 'WPHeader', 'WPFooter', 'ItemList', 'ReadAction', 'EntryPoint'}
 VIDEO = re.compile(r'(?:youtube(?:-nocookie)?\.com|youtu\.be|vimeo\.com)', re.I)
 FILE = re.compile(r'\.(?:jpe?g|png|gif|webp|avif|svg|pdf|mp4|webm|mp3|zip|docx?|xlsx?|pptx?)$', re.I)
 
 
 class Page(HTMLParser):
-    """Links, media, forms and videos of one page."""
+    """Links, media, forms and main headings of one fetched page."""
 
     def __init__(self, base):
         super().__init__(convert_charrefs=True)
-        self.base, self.links, self.media, self.videos = base, set(), set(), set()
-        self.forms, self.h1, self.title, self._title = 0, 0, '', False
+        self.base, self.links, self.media, self.forms, self.h1 = base, set(), set(), 0, 0
 
     def handle_starttag(self, tag, attrs):
         data = dict(attrs)
@@ -43,22 +49,9 @@ class Page(HTMLParser):
         for value in (data.get('src'), data.get('data-src'), data.get('poster')):
             if value and tag in ('img', 'source', 'video', 'audio') and not value.startswith('data:'):
                 self.media.add(urllib.parse.urljoin(self.base, value))
-        if tag == 'iframe' and VIDEO.search(data.get('src') or data.get('data-src') or ''):
-            self.videos.add(urllib.parse.urljoin(self.base, data.get('src') or data.get('data-src')))
-        if tag in ('video', 'source') and re.search(r'\.(mp4|webm)(\?|$)', data.get('src') or '', re.I):
-            self.videos.add(urllib.parse.urljoin(self.base, data['src']))
         if tag == 'form' and 'search' not in (data.get('role') or '') + (data.get('class') or ''):
             self.forms += 1
         self.h1 += tag == 'h1'
-        self._title = tag == 'title' and not self.title
-
-    def handle_endtag(self, tag):
-        if tag == 'title':
-            self._title = False
-
-    def handle_data(self, data):
-        if self._title:
-            self.title += data
 
 
 def page_key(url):
@@ -144,19 +137,6 @@ def wordpress(base, get):
     return result
 
 
-def own_records():
-    """Records the agent wrote itself, for a source without a REST API."""
-    found = {}
-    for file in sorted((migration.private() / 'records').glob('*.json')):
-        rows = migration.read_json(file)
-        if not isinstance(rows, list) or any(not isinstance(row, dict) or 'id' not in row for row in rows):
-            raise migration.StepError(f'{file.name} must be a list of records, each with an id')
-        if len({row['id'] for row in rows}) != len(rows):
-            raise migration.StepError(f'{file.name} has two records with one id')
-        found[file.stem] = {'label': file.stem.replace('_', ' ').capitalize(), 'records': rows, 'complete': True}
-    return found
-
-
 def field_kind(values):
     """A field type that fits every value seen; text when in doubt."""
     values = [value for value in values if value not in (None, '', [], {}, False)] or values
@@ -195,19 +175,31 @@ def record_fields(records):
             for key, seen in sorted(values.items()) if any(map(filled, seen))]
 
 
-def builder(html):
-    for name, pattern in (('breakdance', r'\bbde-[a-z]'), ('elementor', r'\belementor-(?:element|widget)'), ('divi', r'\bet_pb_'),
-                          ('beaver', r'\bfl-(?:row|module)\b'), ('bricks', r'\bbrxe-'), ('oxygen', r'\bct-section\b'), ('wpbakery', r'\bvc_row\b')):
-        if re.search(pattern, html):
-            return name
-    return 'gutenberg' if re.search(r'\bwp-block-', html) else None
+def render(pages):
+    """Read pages in a browser. What could not be read has no file afterwards."""
+    plan = migration.private() / 'read-plan.json'
+    migration.write_json(plan, {'pages': pages, 'out': str(migration.private() / 'pages')})
+    subprocess.run(['node', str(Path(__file__).with_name('read_pages.cjs')), str(plan)], check=False)
 
 
-def build(base, limit, refresh, get=fetch):
+def seen(url):
+    return migration.read_json(migration.private() / 'pages' / f'{page_key(url)}.json')
+
+
+def kinds(data):
+    """What the page itself says it is, such as Article or Event."""
+    found = []
+    for item in data:
+        for kind in item['@type'] if isinstance(item['@type'], list) else [item['@type']]:
+            if isinstance(kind, str) and kind not in COMMON and kind not in found:
+                found.append(kind)
+    return found
+
+
+def build(base, limit, refresh, get=fetch, reader=render):
     store = migration.private() / 'html'
     store.mkdir(parents=True, exist_ok=True)
     wp = wordpress(base, get)
-    sources_of_types = own_records() if wp is None else wp
     queue, sources = [], {}
 
     def add(url, source):
@@ -221,7 +213,7 @@ def build(base, limit, refresh, get=fetch):
     for url in sitemap_urls(base, get):
         add(url, 'sitemap')
     types, owner = {}, {}
-    for slug, info in sources_of_types.items():
+    for slug, info in (wp or {}).items():
         for record in info['records']:
             if record.get('link'):
                 add(record['link'], 'rest')
@@ -230,42 +222,55 @@ def build(base, limit, refresh, get=fetch):
         migration.write_json(migration.private() / 'records' / f'{slug}.json', info['records'])
     rows, media, forms, videos, index = [], {}, [], [], 0
     while index < len(queue) and index < limit:
-        url = queue[index]
-        index += 1
-        file = store / f'{page_key(url)}.json'
-        saved = None if refresh else migration.read_json(file)
-        if saved is None:
-            status, location, body = get(url)
-            saved = {'url': url, 'status': status, 'location': urllib.parse.urljoin(url, location) if location else None,
-                     'html': body.decode('utf8', 'replace') if status == 200 else ''}
-            # A failed read is tried again next time instead of being kept.
-            if status:
-                migration.write_json(file, saved)
-        row = {'url': url, 'path': urllib.parse.urlsplit(url).path, 'status': saved['status'], 'found_in': sorted(sources[url])}
-        if saved['location']:
-            row['redirects_to'] = saved['location']
-            add(saved['location'], 'redirect')
-        if saved['html']:
-            page = Page(url)
-            page.feed(saved['html'])
-            row.update({'title': page.title.strip(), 'h1': page.h1, 'builder': builder(saved['html'])})
-            for link in page.links:
-                add(link, 'link')
-            for item in page.media:
-                media.setdefault(item.split('#')[0], []).append(row['path'])
-            if page.forms:
-                forms.append({'path': row['path'], 'forms': page.forms})
-            if page.videos:
-                videos.append({'path': row['path'], 'videos': sorted(page.videos)})
-        if url in owner:
-            row['type'], row['record'] = owner[url]
-        rows.append(row)
+        # Addresses first, then the pages among them; pages can show new addresses.
+        batch, waiting = queue[index:limit], []
+        index += len(batch)
+        for url in batch:
+            file = store / f'{page_key(url)}.json'
+            saved = None if refresh else migration.read_json(file)
+            if saved is None:
+                status, location, body = get(url)
+                saved = {'url': url, 'status': status, 'location': urllib.parse.urljoin(url, location) if location else None,
+                         'page': status == 200 and b'<' in body[:1000]}
+                # A failed read is tried again next time instead of being kept.
+                if status:
+                    migration.write_json(file, saved)
+            row = {'url': url, 'path': urllib.parse.urlsplit(url).path, 'status': saved['status'], 'page': saved['page']}
+            if saved['location']:
+                row['redirects_to'] = saved['location']
+                add(saved['location'], 'redirect')
+            if url in owner:
+                row['source_type'], row['record'] = owner[url]
+            rows.append(row)
+            if saved['page'] and (refresh or not (migration.private() / 'pages' / f'{page_key(url)}.json').is_file()):
+                waiting.append({'url': url, 'key': page_key(url)})
+        if waiting:
+            reader(waiting)
+        for row in rows[-len(batch):]:
+            page = seen(row['url']) if row['page'] else None
+            row['read'] = page is not None
+            if not page:
+                continue
+            row.update({'title': page['title'].strip(), 'h1': page['h1'], 'kinds': kinds(page['data']), 'shape': page['shape'],
+                        # The texts in a list may name people; they stay in the private copy.
+                        'lists': [{key: item[key] for key in ('selector', 'count', 'parts')} | {'links': sorted(filter(None, (normalize(link, base) for link in item['links'])))} for item in page['repeats']]})
+            for link in page['links']:
+                if FILE.search(urllib.parse.urlsplit(link).path):
+                    media.setdefault(link.split('#')[0], []).append(row['path'])
+                else:
+                    add(link, 'link')
+            for item in page['outline']:
+                if item['kind'] in ('image', 'picture') and item.get('src') and not item['src'].startswith('data:'):
+                    media.setdefault(item['src'].split('#')[0], []).append(row['path'])
+            if page['forms']:
+                forms.append({'path': row['path'], 'forms': page['forms']})
+            found = sorted({link for link in page['videos'] if VIDEO.search(link) or re.search(r'\.(mp4|webm)(\?|$)', link, re.I)})
+            if found:
+                videos.append({'path': row['path'], 'videos': found})
     for row in rows:
         row['found_in'] = sorted(sources[row['url']])
-    unread = [row['url'] for row in rows if row['status'] == 0 or row['status'] >= 500 or row['status'] in (401, 403, 429)]
+    unread = [row['url'] for row in rows if row['status'] == 0 or row['status'] >= 500 or row['status'] in (401, 403, 429) or row['page'] and not row['read']]
     notes = []
-    if not sources_of_types:
-        notes.append('No public WordPress REST API: write the records yourself (skill typeroll-migrate-other).')
     notes += [f'The list of {slug} is not complete.' for slug, info in types.items() if not info['complete']]
     if index < len(queue):
         notes.append(f'{len(queue) - index} addresses were not read. Run again with a higher --limit.')

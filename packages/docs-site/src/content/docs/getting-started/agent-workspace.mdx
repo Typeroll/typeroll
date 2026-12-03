@@ -215,8 +215,11 @@ yourself.
 The skill `typeroll-migrate` moves a website in six steps. It is in
 `.claude/skills/` for Claude Code and `.agents/skills/` for Codex, with the same text.
 
-1. **Inventory:** every address, type of content, file, form and video on the old site.
-2. **Model:** a proposal for content types, fields and templates. You approve it.
+1. **Inventory:** every page is opened in a browser, so it does not matter what the
+   old site is built with. Addresses, content, lists, files, forms and videos are saved.
+2. **Model:** for every page and list, your agent decides whether it is a record
+   (such as an article, event or person) or one of a kind, and which template it uses.
+   You approve the result before any page is made.
 3. **Prototype:** a few pages of each type. You approve them.
 4. **Import:** the rest, as drafts. It can be interrupted and run again, and it
    never replaces a page that was changed in the CMS.
@@ -225,7 +228,7 @@ The skill `typeroll-migrate` moves a website in six steps. It is in
 
 Results are saved in `qa/migration/`, and a step does not start until the one
 before it has passed. Page text from the old site stays in the ignored
-`sources/private/`. Plain running text and Breakdance pages are converted.
+`sources/private/`. Plain text, images, videos and buttons are converted.
 Everything else is listed for you or the agent to build with blocks. Nothing is
 published, and DNS is not changed. The scripts need Python 3 and, for the
 comparison, Node.js and Playwright.

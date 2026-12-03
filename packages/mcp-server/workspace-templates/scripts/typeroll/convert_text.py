@@ -1,8 +1,9 @@
 """Turn the body of an article into blocks: text, images and videos.
 
 This is not a general HTML-to-blocks converter. It takes plain running text.
-Anything else (forms, scripts, page-builder layout, shortcodes) is reported, so
-that the page is rebuilt by hand instead of losing something.
+Anything else (forms, columns, background pictures) is reported, so that the
+page is rebuilt by hand instead of losing something. The marks that begin with
+data-tr- come from read_pages.cjs and say how the part looked on the page.
 """
 import html
 from html.parser import HTMLParser
@@ -16,17 +17,14 @@ WRAPPERS = {'div', 'section', 'article', 'span', 'figure', 'picture', 'main', 'f
 BLOCK = {'p', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'hr'}
 VOID = {'br', 'hr', 'img', 'source', 'wbr'}
 DROP = {'style', 'script', 'noscript', 'svg', 'template'}
-BUILDER = re.compile(r'\b(?:bde-|elementor-|et_pb_|fl-module|brxe-|vc_row|wp-block-(?:columns|cover|group|media-text|buttons|gallery|query))')
-# An editor's [note] is text; a name with a hyphen, underscore or settings is a shortcode.
-SHORTCODE = re.compile(r'\[(?:/[a-z][\w-]*|[a-z]+[_-][\w-]*[^\]\n]*|[a-z]\w*\s[^\]\n]*=[^\]\n]*|(?:gallery|caption|embed|video|audio|playlist))/?\]')
 
 
 class Body(HTMLParser):
-    def __init__(self, image, link):
+    def __init__(self, image, link, heading=False):
         super().__init__(convert_charrefs=True)
-        self.image, self.link = image, link
+        self.image, self.link, self.heading, self.title = image, link, heading, None
         self.blocks, self.html, self.open, self.problems = [], [], [], []
-        self.skip, self.caption, self.last_image = 0, None, None
+        self.skip, self.caption, self.last_image, self.button = 0, None, None, None
 
     def problem(self, text):
         if text not in self.problems:
@@ -54,14 +52,25 @@ class Body(HTMLParser):
         if self.skip:
             self.skip += tag not in VOID
             return
+        if 'data-tr-hidden' in data or 'data-tr-chrome' in data:
+            self.skip = int(tag not in VOID)
+            return
         if tag in DROP:
             if tag == 'script':
                 self.problem('script')
             if tag != 'template':
                 self.skip = 1
             return
-        if BUILDER.search(data.get('class', '')):
-            self.problem('layout: ' + BUILDER.search(data['class']).group(0).rstrip('-'))
+        if 'data-tr-columns' in data:
+            self.problem('parts side by side')
+        if 'data-tr-bg' in data:
+            self.problem('background picture')
+        if tag == 'a' and 'data-tr-button' in data and data.get('href') and not self.button:
+            if any(name in self.open for name in ('table', 'li')):
+                self.problem('button inside a list or table')
+            self.split([name for name in self.open if name in ('p', 'blockquote', 'strong', 'em')])
+            self.button = {'type': 'core/button', 'data': {'label': '', 'href': self.link(data['href']), **({'new_tab': True} if data.get('target') == '_blank' else {})}}
+            return
         if tag == 'img':
             src = data.get('data-src') or data.get('data-lazy-src') or data.get('src', '')
             if any(name in self.open for name in ('a', 'table', 'li')):
@@ -86,10 +95,18 @@ class Body(HTMLParser):
         if tag == 'figcaption':
             self.caption = []
             return
+        if tag == 'h1' and self.heading and not self.button:
+            self.split([name for name in self.open if name in ('p', 'blockquote')])
+            self.heading, self.title = False, {'type': 'core/heading', 'data': {'text': '', 'level': 'h1'}}
+            return
+        if self.title:
+            return
         tag = RENAME.get(tag, tag)
         if tag in VOID:
             if tag in ('br', 'hr'):
                 self.html.append(f'<{tag}>')
+            return
+        if self.button:
             return
         if tag not in KEEP:
             if tag not in WRAPPERS:
@@ -117,8 +134,21 @@ class Body(HTMLParser):
                 self.problem('caption without an image')
             self.caption = None
             return
+        if tag == 'h1' and self.title:
+            self.title['data']['text'] = re.sub(r'\s+', ' ', self.title['data']['text']).strip()
+            if self.title['data']['text']:
+                self.blocks.append(self.title)
+            self.title = None
+            return
+        if tag == 'a' and self.button:
+            self.button['data']['label'] = re.sub(r'\s+', ' ', self.button['data']['label']).strip()
+            self.blocks.append(self.button)
+            self.button = None
+            return
         tag = RENAME.get(tag, tag)
         if tag in VOID or tag not in self.open:
+            return
+        if self.button or self.title:
             return
         while self.open:
             last = self.open.pop()
@@ -129,8 +159,10 @@ class Body(HTMLParser):
     def handle_data(self, text):
         if self.skip:
             return
-        if SHORTCODE.search(text) and not {'code', 'pre'} & set(self.open):
-            self.problem('shortcode ' + SHORTCODE.search(text).group(0).split()[0].strip('[]/'))
+        if self.button or self.title:
+            data = (self.button or self.title)['data']
+            data['label' if self.button else 'text'] += text
+            return
         if self.caption is not None:
             self.caption.append(text)
             return
@@ -144,9 +176,12 @@ def video(src):
     return {'type': 'core/video', 'data': {'source': 'vimeo', 'video_url': src.split('?')[0], 'click_to_load': True}}
 
 
-def convert(source, image=lambda url: url, link=lambda url: url):
-    """(blocks, problems). With problems the page needs a person or agent to rebuild it."""
-    body = Body(image, link)
+def convert(source, image=lambda url: url, link=lambda url: url, heading=False):
+    """(blocks, problems). With problems the page needs a person or agent to rebuild it.
+
+    heading=True keeps the first h1 as the page's main heading; without it the
+    template shows the title and every h1 becomes an h2."""
+    body = Body(image, link, heading)
     body.feed(source or '')
     body.close()
     while body.open:

@@ -25,53 +25,67 @@ from compare_text import Text
 WIDTHS = ('390', '1280')
 # Addresses that work only for a signed-in editor or for a short while.
 PRIVATE = re.compile(r'(?:/api/(?:v1/|media/|preview)|[?&](?:X-Amz-Signature|preview_token|token)=|localhost|127\.0\.0\.1)', re.I)
-SKIP_TAGS = {'script', 'style', 'noscript', 'svg', 'template', 'header', 'footer', 'nav', 'aside', 'form', 'iframe'}
+SKIP_TAGS = {'script', 'style', 'noscript', 'svg', 'template', 'nav', 'form', 'iframe'}
+# Part of the page's frame, except inside its main content.
+FRAME = {'header', 'footer'}
 
 
 class Content(Text):
-    """The words of the content: no menu, no footer, no forms."""
+    """The words of a published page: no menu, no site header or footer, no forms."""
 
     def __init__(self):
         super().__init__()
-        self.stack, self.in_main, self.main_words = [], 0, []
+        self.in_main, self.frame = 0, []
 
     def handle_starttag(self, tag, attrs):
-        if tag in SKIP_TAGS:
-            self.skip += 1
-        if tag == 'main' or dict(attrs).get('role') == 'main':
-            self.stack.append(tag)
+        if tag == 'main':
             self.in_main += 1
+        if tag in FRAME:
+            self.frame.append(not self.in_main)
+        if tag in SKIP_TAGS or tag in FRAME and not self.in_main:
+            self.skip += 1
         self.words.append(' ')
-        if self.in_main:
-            self.main_words.append(' ')
 
     def handle_endtag(self, tag):
-        if tag in SKIP_TAGS:
+        if tag == 'main':
+            self.in_main = max(0, self.in_main - 1)
+        if tag in SKIP_TAGS or tag in FRAME and self.frame and self.frame.pop():
             self.skip = max(0, self.skip - 1)
-        if self.stack and self.stack[-1] == tag == 'main':
-            self.stack.pop()
-            self.in_main -= 1
         self.words.append(' ')
-        if self.in_main:
-            self.main_words.append(' ')
 
-    def handle_data(self, value):
-        if not self.skip:
-            self.words.append(value)
-            if self.in_main:
-                self.main_words.append(value)
+
+class Seen(Text):
+    """The words of a saved page as the visitor saw them: marks say what was hidden or frame."""
+    VOID = {'area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'source', 'track', 'wbr'}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.VOID:
+            self.words.append(' ')
+        elif self.skip or tag in SKIP_TAGS or any(name in ('data-tr-hidden', 'data-tr-chrome') for name, _ in attrs):
+            self.skip += 1
+        self.words.append(' ')
+
+    def handle_endtag(self, tag):
+        if self.skip and tag not in self.VOID:
+            self.skip -= 1
+        self.words.append(' ')
+
+
+def seen_words(source):
+    parser = Seen()
+    parser.feed(source)
+    return re.findall(r'\w+', ''.join(parser.words).lower())
 
 
 def words(source):
     parser = Content()
     parser.feed(source)
-    found = ''.join(parser.main_words) if ''.join(parser.main_words).strip() else ''.join(parser.words)
-    return re.findall(r'\w+', found.lower())
+    return re.findall(r'\w+', ''.join(parser.words).lower())
 
 
 def text_difference(before, after):
     """Phrases that disappeared or were added, and the share that is the same."""
-    old, new = words(before), words(after)
+    old, new = seen_words(before), words(after)
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
     gone, added = [], []
     for kind, a, b, c, d in matcher.get_opcodes():
@@ -92,11 +106,11 @@ def video_id(url):
     return found.group(1) if found else urllib.parse.urlsplit(url).path.rsplit('/', 1)[-1]
 
 
-def check_page(row, source, target, old):
+def check_page(row, source, target, old, kind=None):
     """Everything about one old address, without a browser."""
     url = target + row['path']
     answer = probe(url, expected_page=False)
-    item = {'path': row['path'], 'type': row.get('type'), 'problems': [], 'notes': []}
+    item = {'path': row['path'], 'type': kind, 'problems': [], 'notes': []}
     if not answer.get('ok'):
         item['problems'].append(f"answers {answer.get('status') or answer.get('error')}")
         return item, None
@@ -106,6 +120,8 @@ def check_page(row, source, target, old):
         return item, None
     if answer['hops']:
         item['redirects_to'] = urllib.parse.urlsplit(final).path
+    if kind == 'skip':
+        return item, None
     if row['status'] in (301, 302, 307, 308):
         if not answer['hops']:
             item['notes'].append('was a redirect, is now a page')
@@ -128,14 +144,12 @@ def check_page(row, source, target, old):
         item['problems'].append(f'{len(private)} addresses visitors cannot open')
     if re.search(r'\{\{\s*(?:page|item|props|content_type)\.', after):
         item['problems'].append('shows an unresolved field')
-    before_page = inventory_step.Page(row['url'])
-    before_page.feed(old)
     # A video can wait for a click, so the published page is searched as text.
-    lost = [video for video in sorted(before_page.videos) if video_id(video) not in after]
+    lost = [video for video in sorted(old['videos']) if video_id(video) not in after]
     if lost:
         item['problems'].append(f'{len(lost)} videos missing, such as {lost[0]}')
-    if not item.get('redirects_to'):
-        difference = text_difference(old, after)
+    if not item.get('redirects_to') and old['html']:
+        difference = text_difference(old['html'], after)
         item['text'] = {'words': difference['words'], 'kept': difference['kept']}
         if difference['missing']:
             item['problems'].append(f"text missing ({difference['words'] - difference['kept']} words)")
@@ -143,7 +157,7 @@ def check_page(row, source, target, old):
         if difference['added']:
             item['notes'].append('text added')
             item['added_text'] = difference['added']
-    if before_page.forms > page.forms:
+    if old['forms'] > page.forms:
         item['notes'].append('fewer forms than before')
     parser = check_assets.Assets(final)
     parser.feed(after)
@@ -187,13 +201,12 @@ def verify(target, browser=True):
     inventory = migration.result('inventory')
     source = inventory['source']
     model = migration.result('model')
-    skipped = {entry['source_type'] for entry in model['types'] if entry.get('skip')}
-    rows = [row for row in inventory['urls'] if row['status'] in (200, 301, 302, 307, 308) and row.get('type') not in skipped]
+    rows = [row for row in inventory['urls'] if row['status'] in (200, 301, 302, 307, 308)]
     workers = pacing.profile()['concurrency']
 
     def one(row):
-        saved = migration.read_json(migration.private() / 'html' / f"{inventory_step.page_key(row['url'])}.json", {})
-        return check_page(row, source, target, saved.get('html') or '')
+        old = inventory_step.seen(row['url']) or {'html': '', 'videos': [], 'forms': 0}
+        return check_page(row, source, target, old, (model['pages'].get(row['path']) or {}).get('type'))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, rows))

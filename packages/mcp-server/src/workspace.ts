@@ -97,8 +97,8 @@ Public documentation: https://typeroll.com/docs/llms.txt
 
 Use the skill typeroll-migrate: six steps with saved results, where the owner
 approves the content model before anything is imported and the prototype before
-everything is. Its source skills are typeroll-migrate-wordpress,
-typeroll-migrate-breakdance and typeroll-migrate-other. They are in
+everything is. Decide the content type and template of every page before you
+create any. typeroll-migrate-sources covers APIs and exports. They are in
 .claude/skills and .agents/skills with the same text. Read tr-migration-evidence
 first; tr-migrate-wp, tr-import-url, tr-migrate-astro and tr-migrate-multisite hold the platform's rules per source.
 Record text_intent and design_intent separately as preserve or renew

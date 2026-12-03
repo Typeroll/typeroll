@@ -18,10 +18,10 @@ shared contract defines acceptance; this recipe only adds source-specific steps.
 
 **How to do it:** the starter workspace has the recipe. Its skill
 `typeroll-migrate` runs six steps with saved results and two owner approvals,
-`typeroll-migrate-wordpress` says how to read WordPress, and
-`typeroll-migrate-breakdance` reads that page builder. Create or update the
+working from what visitors see, whatever the site is built with, and
+`typeroll-migrate-sources` covers public lists and exports. Create or update the
 workspace with `npx @typeroll/mcp-server init . --update`. Without a workspace,
-follow the same order by hand: inventory, content model the owner approves,
+follow the same order by hand: inventory, a content type and template decided for every page, content model the owner approves,
 prototype the owner approves, import as drafts, compare, hand over. This
 recipe holds what the platform requires either way.
 
