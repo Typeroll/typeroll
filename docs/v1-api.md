@@ -77,6 +77,7 @@ by this endpoint. Schema retirement does not perform physical data deletion.
   renderer cannot consume that shape.
 - Content type PATCH accepts its writable definition fields at the top level.
 - Page custom values live in `fields`. Common metadata stays at the top level.
+- `own_page: false` (create, update, batch; not ordinary pages) makes a record that only appears in lists: no address, page or sitemap entry. It is left out of reads while unset (true). On main, a save of a record in a list with `live_updates` is public within about a minute without a publication.
 - `POST /pages/{pageId}/content-type` takes `content_type` and an optional complete
   `fields` replacement. Save/discard its working copy first. A revision preserves
   the old values; Page identity, body, status and the existing URL are retained.

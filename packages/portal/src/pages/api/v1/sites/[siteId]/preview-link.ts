@@ -47,7 +47,7 @@ export const POST: APIRoute = async ({ request, params }) => {
       ?? ((page.content_type ?? 'page') === 'page' ? DEFAULT_CONTENT_TYPE : null);
     if (!type) return apiError('Content type not found', 404);
     const path = contentPagePath(page, type);
-    if (path === null) return apiError('This content type has no public URL. Preview the page in the editor.', 400);
+    if (path === null) return apiError(page.own_page === false ? 'This record has no page of its own. Preview a page with a list that shows it.' : 'This content type has no public URL. Preview the page in the editor.', 400);
     targetSlug = path.replace(/^\/+/, '');
   }
   if (!targetSlug || targetSlug === 'home') targetSlug = '';

@@ -1866,6 +1866,7 @@ function MetaPanel({
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
         {contentType ? <>
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
+          {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
           {contentType.fields.map(field =>
             <FieldInput key={field.name} siteId={siteId} triState field={field} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
           {contentType.template && <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/templates/${contentType.template}`}>Edit default template</a>}
@@ -1889,6 +1890,17 @@ function MetaPanel({
       </details>
     </div>
   );
+}
+
+/** Whether the record has a page of its own or only appears in lists. */
+function OwnPageField({ value, onChange }: { value: boolean | undefined; onChange: (value: boolean) => void }) {
+  return <div style={{ marginBottom: '1rem' }}>
+    <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', color: '#d4d4d8', fontSize: '.85rem' }}>
+      <input type="checkbox" checked={value !== false} onChange={e => onChange(e.target.checked)} />
+      Has its own page
+    </label>
+    <p style={{ margin: '.25rem 0 0', color: '#a1a1aa', fontSize: '.8rem' }}>Turn off to show this only in lists. With its own page, the link works once the site is published.</p>
+  </div>;
 }
 
 /** Classes worth targeting from custom CSS: named styles and classes set on blocks. */

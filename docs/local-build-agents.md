@@ -526,7 +526,7 @@ digest, so Organization engines are offered the usual update.
 ### Updates
 
 - Every app version is a GitHub release `build-agent-v<version>` of
-  Typeroll/typeroll (see Signing and release). The app version is `0.1.0`;
+  Typeroll/typeroll (see Signing and release). The app version is `0.1.1`;
   bump `BUILD_AGENT_LATEST_VERSION` with it.
 - Who updates itself (`updatePolicy`, `src/core/updates.mjs`): only a copy
   the operating system verifies as Autopilot Sverige AB's release.
@@ -594,8 +594,9 @@ digest, so Organization engines are offered the usual update.
 - SIGTERM hands running steps back at once. `run` ends with 78 when there is
   no sign-in or the portal says it has ended; `RestartPreventExitStatus=78`
   keeps systemd from restarting it. Any other failure restarts after 30 s.
-- One `run` per configuration directory (`run.sock`, a socket; on Windows a
-  pipe with a random name from `run-pipe`).
+- One `run` per configuration directory (`run.sock`, a socket, or `r1`,
+  `r2` … after one that a killed process left; on Windows a pipe with a random
+  name from `run-pipe`).
 - It never updates itself. Unpack the new version and run `service install`
   from it.
 

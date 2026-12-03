@@ -1,7 +1,7 @@
 import { pageFooterSpacingWarnings } from './footer-spacing-warnings';
 import type { FooterSpacingWarning } from '@typeroll/shared';
 import { customCssWriteError } from './custom-css-write';
-import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, type ContentType, type Page, type Media } from '@typeroll/shared';
+import { paths, slugify, escapeHtml, pageAuthorityFields, ensureBlockIds, contentPagePath, DEFAULT_CONTENT_TYPE, MAIN_VERSION_ID, type ContentType, type Page, type Media } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
 import { pageContentType, routePageExcerpt, validatePageFields, validatePagePresentation } from './page-fields';
@@ -14,11 +14,12 @@ import { sanitizeBody } from './sanitize';
 import { buildMediaLookup, transformBodyForSeo } from './seo-transform';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
 import { markSiteDirty } from './auto-deploy';
+import { liveListRecordsChanged } from './live-lists';
 import { mediaReferenceIssue } from './media/write-readiness';
 
 const CREATE_FIELDS = ['path', 'parent', 'sort_order', 'template', 'kind', 'author', 'language',
   'breadcrumb_label', 'excerpt', 'seo_title', 'seo_description', 'og_title', 'og_description', 'og_image', 'seo_image_alt', 'canonical_url', 'append_seo_suffix', 'footer_spacing',
-  'noindex', 'nofollow', 'alternates', 'lastmod_override', 'json_ld', 'schema_type', 'service', 'image_sizes_default',
+  'noindex', 'nofollow', 'own_page', 'alternates', 'lastmod_override', 'json_ld', 'schema_type', 'service', 'image_sizes_default',
   'custom_css', 'date_published', 'publish_at', 'unpublish_at'] as const;
 
 /** Returned when a title-derived slug had to change because its address was taken. */
@@ -58,7 +59,7 @@ async function occupiedAddresses(ctx: WcCtx, pages: Page[], types: Map<string, C
   const byId = new Map(pages.map(page => [page.id, page]));
   for (const draft of await listWorkingCopies(ctx)) {
     const page = draft.kind === 'page' ? byId.get(draft.target_id) : undefined;
-    if (page && draft.fields && ['slug', 'path', 'fields'].some(key => key in draft.fields)) claim(overlayWorkingCopy(page, draft));
+    if (page && draft.fields && ['slug', 'path', 'fields', 'own_page'].some(key => key in draft.fields)) claim(overlayWorkingCopy(page, draft));
   }
   return owners;
 }
@@ -180,5 +181,6 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);
   const retired = url && isLivePageStatus(page.status) ? await retireRedirectsShadowingUrl(ctx.orgId, ctx.siteId, ctx.versionId, url) : [];
   await markSiteDirty(ctx.orgId, ctx.siteId, ctx.versionId);
+  if (ctx.versionId === MAIN_VERSION_ID && type.id !== 'page') await liveListRecordsChanged(ctx.orgId, ctx.siteId, [type.id]).catch(() => {});
   return { page, ...(layout_warnings.length ? { layout_warnings } : {}), retired_redirects: retired.map(redirect => ({ from_path: redirect.from_path, to_path: redirect.to_path })), ...(warnings.length ? { warnings } : {}) };
 }

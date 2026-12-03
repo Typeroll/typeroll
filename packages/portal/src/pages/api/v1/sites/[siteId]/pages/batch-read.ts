@@ -38,6 +38,7 @@ function project(p: Page): Record<string, unknown> {
     seo_description: p.seo_description,
     noindex: p.noindex,
     nofollow: p.nofollow,
+    own_page: p.own_page,
     json_ld: p.json_ld,
     date_updated: p.date_updated,
   };

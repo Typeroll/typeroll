@@ -1,7 +1,7 @@
 {
   "name": "@typeroll/build-agent",
   "productName": "Typeroll Build Agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Typeroll Build Agent: builds an Organization's Typeroll CMS publications on your own computer, in a Linux container.",
   "license": "MIT",

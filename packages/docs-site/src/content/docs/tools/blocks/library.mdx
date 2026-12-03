@@ -33,6 +33,7 @@ The AI agent calls `list_block_types` first to see the built-in and custom types
   - `core/accordion`: when every item's title ends with a question mark and has an
     answer, the page publishes `FAQPage` structured data from the accordion; see
     [FAQ from accordions](../../../technical/seo-and-indexing/#faq-from-accordions).
+- `core/share_buttons` — see [Share buttons](#share-buttons) below
 - `core/search` — see [Site search](#site-search) below
 - `core/html` — the raw-HTML escape hatch for one-offs no block covers. Output is sanitised the same way HTML-mode pages are, so it isn't a script vector.
 
@@ -467,6 +468,22 @@ In a shared Page template, use **Source: Related** and name a Page reference
 field from the Content type. Each Page then supplies its own selection, while
 the template owns the card layout. Use **Backlinks** to list pages referring to
 the current Page. `core/post_card` provides the image, title and link presentation.
+
+### Filters, dates and live lists
+
+`core/page_list` and `core/repeater` can let visitors filter (`visitor_filters`),
+show only upcoming or past records (`date_condition`), hide their section when
+empty (`hide_section_when_empty`) and update without a publication
+(`live_updates`). See [Lists, filters and events](../../../guides/lists/).
+
+### Share buttons
+
+`core/share_buttons` links to Facebook, X, LinkedIn and email, and copies the
+page's address. They are plain links: no vendor script is loaded and nothing is
+sent until a visitor follows one. Turn each off with `facebook`, `x`, `linkedin`,
+`email` or `copy`: `false`. `display` is `icon`, `icon_text` or `text`; `label`
+is a text before the buttons. The address is the page's canonical URL, also in a
+shared header or footer. Parts: `heading` and `button`.
 
 ### Item-compatible kernels
 

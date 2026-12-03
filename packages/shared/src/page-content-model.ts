@@ -5,7 +5,7 @@ export const PAGE_BUILTIN_FIELDS = new Set([
   'content_mode', 'html_content', 'status', 'breadcrumb_label', 'seo_title', 'append_seo_suffix', 'footer_spacing', 'seo_description', 'og_title', 'og_description', 'og_image',
   'seo_image_alt', 'canonical_url', 'noindex', 'nofollow', 'alternates', 'lastmod_override', 'json_ld', 'kind', 'schema_type',
   'service', 'author', 'language', 'image_sizes_default', 'old_wp_url', 'ai_generated', 'date_published',
-  'date_updated', 'publish_at', 'unpublish_at', 'custom_css',
+  'date_updated', 'publish_at', 'unpublish_at', 'custom_css', 'own_page',
 ]);
 
 /** Common metadata that a content type can expose to a scoped editor. */
@@ -52,9 +52,14 @@ export function pageContentValues(page: Page): Record<string, unknown> {
   return { ...page.fields, ...publicPage, ...(excerpt !== null ? { excerpt } : {}), fields: page.fields ?? {}, body: page.html_content ?? '' };
 }
 
-/** The content type owns routing; an explicit path is a per-page override. */
+/** Whether a record has a page of its own. Ordinary pages always have one. */
+export function hasOwnPage(page: Pick<Page, 'own_page'>, type: Pick<ContentType, 'id' | 'route_template'>): boolean {
+  return Boolean(type.route_template) && (page.own_page !== false || type.id === DEFAULT_CONTENT_TYPE.id);
+}
+
+/** The content type owns routing; an explicit path is a per-page override. Null for a record without its own page. */
 export function contentPagePath(page: Page, type: ContentType): string | null {
-  if (!type.route_template) return null;
+  if (!hasOwnPage(page, type)) return null;
   if (page.path) return page.path;
   const values = pageContentValues(page);
   let missing = false;

@@ -123,7 +123,17 @@ test('one agent runs per configuration directory, and a lock left behind is repl
     execFileSync(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path.join(dir, 'run.sock'))}, () => process.kill(process.pid, 'SIGKILL'))`], { stdio: 'ignore', timeout: 5000 });
   } catch (error) { if (error.signal !== 'SIGKILL') throw error; }
   try {
-    // Of several agents that find it at once, one gets it.
+    // Of several agents that find it at once, one gets it. Repeated, because a lost race shows only sometimes.
+    for (let round = 0; round < 20; round++) {
+      const racing = path.join(dir, `race${round}`);
+      await fs.mkdir(racing, { mode: 0o700 });
+      await fs.link(path.join(dir, 'run.sock'), path.join(racing, 'run.sock'));
+      const results = await Promise.allSettled(Array.from({ length: 5 }, () => acquireRunLock(racing)));
+      const winners = results.filter(entry => entry.status === 'fulfilled');
+      assert.equal(winners.length, 1, results.map(entry => entry.reason?.message).join());
+      await winners[0].value.release();
+      await fs.rm(racing, { recursive: true, force: true });
+    }
     const tries = await Promise.allSettled(Array.from({ length: 5 }, () => acquireRunLock(dir)));
     const held = tries.filter(entry => entry.status === 'fulfilled');
     assert.equal(held.length, 1, tries.map(entry => entry.reason?.message).join());

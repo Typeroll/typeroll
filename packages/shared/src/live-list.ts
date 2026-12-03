@@ -1,0 +1,209 @@
+// Lists that update without a publication. The published page shows the list
+// as of its publication and the browser then reads the newest items from a
+// public file (`<live base>/_list-<key>.json`) that the portal writes when a
+// record is saved (portal lib/live-lists.ts).
+//
+// The items arrive as rendered markup, so they look like the published ones.
+// They are cleaned again in the browser: a live file may never run script.
+import type { FieldDefinition } from './types.js';
+import { liveBaseUrlOf } from './site-field-blocks.js';
+
+export const MAX_LIVE_ITEMS = 100;
+export const LIVE_LIST_PREFIX = '_list-';
+
+export const LIST_LIVE_FIELD: FieldDefinition = {
+  name: 'live_updates', type: 'boolean', label: 'Update without publishing', default: false,
+  help: 'Saved records show on the website within about a minute. A record with its own page enters the list when the site is published. Needs a media host, a content type, and a list without pages, groups or a carousel.',
+};
+
+type Values = Record<string, unknown>;
+const isOn = (value: unknown) => value === true || value === 'true';
+
+/** Whether a list's settings let it update without a publication. */
+export function isLiveList(data: Values): boolean {
+  return isOn(data.live_updates) && data.source_type === 'pages' && typeof data.content_type === 'string' && data.content_type !== '' && data.content_type !== 'page'
+    && !(typeof data.paginate === 'number' && data.paginate > 0) && !String(data.group_by ?? '').trim()
+    && data.exclude_current !== true && data.layout !== 'carousel' && data.layout !== 'marquee';
+}
+
+/** Why a list that asks for live updates does not get them, for editors and agents. */
+export function liveListProblem(data: Values): string | null {
+  if (!isOn(data.live_updates) || isLiveList(data)) return null;
+  return 'Update without publishing needs a list of one content type (not ordinary pages) without pagination, groups, a carousel or "Exclude current Page". The list changes at the next publication.';
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Values).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => [key, canonical(entry)]));
+  return value;
+}
+
+/** Markup that also depends on the page it is on cannot come from a file that many pages share. */
+export function dependsOnPage(template: unknown): boolean {
+  return /\{\{[^}]*\bpage\b/.test(typeof template === 'string' ? template : JSON.stringify(template ?? ''));
+}
+
+/** A stable name for what a list shows: its settings, item template and page language. Not a secret. */
+export function liveListKey(data: Values, template: unknown, language: unknown): string {
+  return textHash(JSON.stringify(canonical([data, template ?? null, String(language ?? '')])));
+}
+
+/** Tells a page whether it already shows what the file holds. What only the clock changes is left out. */
+export function liveListHash(items: string[], choices: LiveListFile['choices']): string {
+  return textHash(JSON.stringify([items.map(item => item.replace(/^(\s*<[^>]*?)\shidden(?:="")?(?=[\s>])/, '$1')), choices]));
+}
+
+function textHash(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0');
+}
+
+export interface LiveListFile {
+  format: 1;
+  key: string;
+  updated_at: string;
+  /** Of the items as rendered, before they were cleaned. */
+  hash: string;
+  items: string[];
+  /** Per visitor filter, the choices of these items as [value, label]. */
+  choices: Array<Array<[string, string]>>;
+}
+
+export interface RenderedLiveList { key: string; hash: string; items: string[]; choices: LiveListFile['choices'] }
+
+/** The address of a list's live file, or null where the site has no live files. */
+export function liveListAddress(base: unknown, key: string): string | null {
+  const url = liveBaseUrlOf(base);
+  return url ? `${url}/${LIVE_LIST_PREFIX}${key}.json` : null;
+}
+
+/** Plain ES5. Cleans one item's markup: no script, no handlers, no foreign documents, safe addresses only. */
+export const LIVE_LIST_SANITIZE_SOURCE = String.raw`function (html) {
+  var TAGS = ' a abbr address article aside b blockquote br button caption code dd del details div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img ins label li mark ol p picture s section small source span strong sub summary sup table tbody td tfoot th thead time tr u ul svg g path circle ellipse rect line polyline polygon ';
+  var DROP = ' script style template noscript iframe frame frameset object embed applet math link meta base form input select textarea option video audio canvas foreignobject use animate set title head ';
+  var ATTRS = ' id class role hidden title lang dir datetime alt width height loading decoding sizes media type target rel colspan rowspan scope open viewbox fill stroke stroke-width stroke-linecap stroke-linejoin fill-rule clip-rule opacity transform d cx cy r rx ry x y x1 y1 x2 y2 points xmlns focusable ';
+  var doc = new DOMParser().parseFromString('<!DOCTYPE html><html><head></head><body>' + String(html) + '</body></html>', 'text/html');
+  function url(value, image) {
+    var v = String(value).replace(/^[\u0000- ]+|[\u0000- ]+$/g, '');
+    if (!v || /[\u0000- \u007f\\]/.test(v)) return '';
+    var scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(v);
+    if (!scheme) return v.indexOf('//') === 0 ? '' : v;
+    var name = scheme[1].toLowerCase();
+    return name === 'http' || name === 'https' || (!image && (name === 'mailto' || name === 'tel')) ? v : '';
+  }
+  function srcset(value) {
+    var parts = String(value).split(/,\s+/), out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var match = /^\s*(\S+)(\s+\d+(?:\.\d+)?[wx])?\s*$/.exec(parts[i]), safe = match && url(match[1], true);
+      if (safe) out.push(safe + (match[2] || ''));
+    }
+    return out.join(', ');
+  }
+  function walk(node, depth) {
+    var child = node.firstChild;
+    while (child) {
+      var next = child.nextSibling;
+      if (child.nodeType !== 1) { if (child.nodeType !== 3) node.removeChild(child); child = next; continue; }
+      var name = String(child.localName).toLowerCase();
+      if (depth > 60 || DROP.indexOf(' ' + name + ' ') >= 0) { node.removeChild(child); child = next; continue; }
+      if (TAGS.indexOf(' ' + name + ' ') < 0) {
+        next = child.firstChild || next;
+        while (child.firstChild) node.insertBefore(child.firstChild, child);
+        node.removeChild(child); child = next; continue;
+      }
+      var attrs = [], i;
+      for (i = 0; i < child.attributes.length; i++) attrs.push(child.attributes[i].name);
+      for (i = 0; i < attrs.length; i++) {
+        var attr = attrs[i], key = attr.toLowerCase(), value = child.getAttribute(attr), keep = null;
+        if (key === 'href') keep = name === 'a' ? url(value, false) : '';
+        else if (key === 'src') keep = name === 'img' ? url(value, true) : '';
+        else if (key === 'srcset') keep = name === 'img' || name === 'source' ? srcset(value) : '';
+        else if (key === 'style') keep = /url\s*\(|expression|@import|\\/i.test(value) ? '' : value;
+        else if (key === 'type' && name === 'button') keep = 'button';
+        else if (key === 'target') keep = value === '_blank' || value === '_self' ? value : '';
+        else if (/^aria-[a-z]+$/.test(key)) keep = value;
+        else if (/^data-[a-z0-9-]+$/.test(key) && key.indexOf('data-tr-extension') !== 0 && key !== 'data-tr-form') keep = value;
+        else if (ATTRS.indexOf(' ' + key + ' ') >= 0) keep = value;
+        if (keep === null || (keep === '' && (key === 'href' || key === 'src' || key === 'srcset' || key === 'style' || key === 'target'))) child.removeAttribute(attr);
+        else if (keep !== value) child.setAttribute(attr, keep);
+      }
+      if (name === 'a' && child.getAttribute('target') === '_blank' && !/(^|\s)noopener(\s|$)/.test(child.getAttribute('rel') || '')) child.setAttribute('rel', 'noopener');
+      walk(child, depth + 1);
+      child = next;
+    }
+  }
+  walk(doc.body, 0);
+  return doc.body;
+}`;
+
+/**
+ * Replaces the items of live lists with those in their files. The published
+ * items stay when the file is missing, unreadable or already shown.
+ */
+export const LIVE_LIST_RUNTIME = String.raw`(function () {
+  var sanitize = ${LIVE_LIST_SANITIZE_SOURCE};
+  var hiddenSince = 0;
+  function each(nodes, run) { for (var i = 0; i < nodes.length; i++) run(nodes[i], i); }
+  function strings(value) { return value instanceof Array && value.every(function (entry) { return typeof entry === 'string'; }); }
+  function valid(file, key) {
+    return file && file.format === 1 && file.key === key && typeof file.hash === 'string' && strings(file.items) && file.items.length <= ${MAX_LIVE_ITEMS}
+      && file.choices instanceof Array && file.choices.every(function (list) { return list instanceof Array && list.every(function (choice) { return strings(choice) && choice.length === 2; }); });
+  }
+  function choices(root, lists) {
+    each(lists, function (list, index) {
+      var select = root.querySelector('select[data-tr-filter="' + index + '"]'), button = root.querySelector('button[data-tr-filter="' + index + '"]');
+      var first = select ? select.options[0] : button, parent = select || (button && button.parentNode);
+      if (!first || !parent) return;
+      var chosen = select ? select.value : '';
+      while (parent.lastChild && parent.lastChild !== first) parent.removeChild(parent.lastChild);
+      each(list, function (choice) {
+        var node = first.cloneNode(false);
+        node.textContent = choice[1];
+        if (select) { node.value = choice[0]; node.removeAttribute('selected'); }
+        else { node.setAttribute('data-value', choice[0]); node.setAttribute('aria-pressed', 'false'); }
+        parent.appendChild(node);
+      });
+      if (select) select.value = chosen;
+    });
+  }
+  function apply(root, file) {
+    if (root.getAttribute('data-tr-live-hash') === file.hash) return;
+    var list = root.querySelector('[data-block="repeater"]');
+    if (!list || list.parentNode !== root) return;
+    var fragment = document.createDocumentFragment();
+    each(file.items, function (html) {
+      var body = sanitize(html);
+      while (body.firstChild) fragment.appendChild(document.adoptNode(body.firstChild));
+    });
+    list.textContent = '';
+    list.appendChild(fragment);
+    choices(root, file.choices);
+    root.setAttribute('data-tr-live-hash', file.hash);
+    document.dispatchEvent(new CustomEvent('typeroll:list-updated'));
+  }
+  function load() {
+    var groups = Object.create(null);
+    each(document.querySelectorAll('[data-tr-live]'), function (root) { var src = root.getAttribute('data-tr-live'); (groups[src] = groups[src] || []).push(root); });
+    Object.keys(groups).forEach(function (src) {
+      var key = (/_list-([0-9a-f]{16})\.json$/.exec(src) || [])[1];
+      fetch(src, { credentials: 'omit' }).then(function (response) {
+        if (!response.ok) throw new Error('unavailable');
+        return response.json();
+      }).then(function (file) {
+        if (valid(file, key)) each(groups[src], function (root) { try { apply(root, file); } catch (error) { /* the published items stay */ } });
+      })['catch'](function () { /* the published items stay */ });
+    });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') hiddenSince = Date.now();
+    else if (hiddenSince && Date.now() - hiddenSince > 600000) { hiddenSince = 0; load(); }
+  });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load); else load();
+})();`;

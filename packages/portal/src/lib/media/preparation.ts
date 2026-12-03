@@ -168,6 +168,8 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
         // imports whose original dimensions were not recorded at upload time.
         const { hydratePreparedWidths } = await import('../publishing/media-storage');
         await hydratePreparedWidths(item.org, item.site, prepared);
+        const { liveListMediaReady } = await import('../live-lists');
+        await liveListMediaReady(item.org, item.site, prepared.map(media => media.id)).catch(() => {});
         // Files uploaded while this round ran wait for a quiet window too;
         // without new uploads the job finishes on the next poll.
         const finishedAt = Date.now();

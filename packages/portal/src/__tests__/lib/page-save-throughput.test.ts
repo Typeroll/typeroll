@@ -44,7 +44,10 @@ it('saves a structured image field without work proportional to the page body', 
   // Previous implementation: 50 transport calls, including repeated template
   // reads and redirect scans. This is a network-round-trip budget, not a
   // wall-clock assertion on a machine running unrelated tests.
-  expect(saveCalls.length).toBeLessThanOrEqual(12);
+  // Whether the site has live lists is read after the answer (runMaintenance), once.
+  const onPath = saveCalls.filter(call => !call.path.endsWith('/live_files/lists'));
+  expect(onPath.length).toBeLessThanOrEqual(12);
+  expect(saveCalls.length - onPath.length).toBeLessThanOrEqual(1);
   expect(saveCalls.some(call => call.path.includes('/page_templates/'))).toBe(false);
   expect(saveCalls.some(call => call.path.includes('/redirects'))).toBe(false);
   const page = await store.getDoc<Page>(pagePath);
@@ -59,7 +62,7 @@ it('saves a structured image field without work proportional to the page body', 
   calls.length = 0;
   await applyContentWrite(ctx, { kind: 'page', id: 'example' }, { fields: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`field_${i}`, `Value ${i}`])) }, { save: true, updatedBy: 'test' });
   expect(calls.filter(call => call.method === 'commit')).toHaveLength(2);
-  expect(calls.length).toBeLessThanOrEqual(12);
+  expect(calls.filter(call => !call.path.endsWith('/live_files/lists')).length).toBeLessThanOrEqual(12);
 
   // A structured field can also be part of a route: that change must still
   // create the same redirect as a slug edit, despite the fast field path.

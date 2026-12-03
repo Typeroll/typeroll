@@ -8,6 +8,8 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType } from './types.js';
+import { LIST_LIVE_FIELD } from './live-list.js';
+import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -94,6 +96,9 @@ const repeater: BlockType = {
     // CHROME
     { name: 'show_pagination', type: 'boolean', label: 'Show pagination' },
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
+    ...LIST_FILTER_FIELDS,
+    ...LIST_DATE_FIELDS,
+    LIST_LIVE_FIELD,
   ],
   // The renderer special-cases `container: 'repeater'` and wraps the
   // items in a div with data-block="repeater". The template here is a
@@ -463,6 +468,9 @@ const collectionList: BlockType = {
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
     { name: 'gap', type: 'select', label: 'Gap', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
+    ...LIST_FILTER_FIELDS,
+    ...LIST_DATE_FIELDS,
+    LIST_LIVE_FIELD,
   ],
   origin: 'core',
   created_at: ISO_EPOCH,

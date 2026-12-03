@@ -2,6 +2,7 @@
 // so cards in a grid and images in a column load a fitting variant instead of
 // the generic 800px default.
 import { describe, expect, it } from 'vitest';
+import type { Block } from '../types';
 import { buildCoreBlockRegistry } from '../core-blocks';
 import { columnSlotSizes, gridItemSizes, renderBlocks, repeaterItemSizes, withImageSizes } from '../render-blocks';
 
@@ -121,5 +122,35 @@ describe('auto with a layout estimate', () => {
     const [, card] = transformBodyForSeo(html, lookup).split('<p>x</p>');
     expect(card).toContain('<source type="image/avif" srcset="https://m.example/c.png.w320.avif 320w, https://m.example/c.png.w1024.avif 1024w" sizes="auto, (max-width: 900px) 100vw, 34vw" />');
     expect(card).toMatch(/<img [^>]*sizes="\(max-width: 900px\) 100vw, 34vw"/);
+  });
+});
+
+describe('images that take their width from the file', () => {
+  // sizes="auto" with width:auto is a circle that browsers resolve to 0 × 0.
+  const published = async (blocks: Block[]) => {
+    const { buildMediaLookup, transformBodyForSeo } = await import('../seo-transform');
+    const media = (id: string) => ({ id, cdn_url: `https://m.example/${id}.png`, width: 800, height: 533,
+      variants: [320, 640].flatMap(width => (['avif', 'webp'] as const).map(format => ({ width, format, cdn_url: `https://m.example/${id}.png.w${width}.${format}` }))) });
+    const html = renderBlocks([{ id: 'first', type: 'core/image', data: { src: 'https://m.example/first.png', alt: '' } }, ...blocks], { registry });
+    return transformBodyForSeo(html, buildMediaLookup([media('first'), media('a')] as never)).split('first.png" ').at(-1)!;
+  };
+  const image = (id: string, data: Record<string, unknown> = {}): Block => ({ id, type: 'core/image', data: { src: 'https://m.example/a.png', alt: 'A', ...data } });
+
+  it('keep the layout estimate without auto in a never_upscale image and a logo', async () => {
+    for (const block of [
+      image('n', { never_upscale: true }),
+      { id: 'r', type: 'core/repeater', data: { item_block: 'core/image', layout: 'grid', cols: 3, items: [{ src: 'https://m.example/a.png', alt: 'A', never_upscale: true }] } },
+      { id: 'l', type: 'core/logo_cloud', data: { items: [{ src: 'https://m.example/a.png', alt: 'A', link: '/a' }] } },
+    ] as Block[]) {
+      const html = await published([block]);
+      expect(html).toMatch(/<source type="image\/avif" srcset="[^"]+" sizes="\(max-width/);
+      expect(html).toContain('loading="lazy"');
+      expect(html).not.toContain('sizes="auto');
+    }
+  });
+  it('leave auto on the images before and after them', async () => {
+    const html = await published([image('b'), image('n', { never_upscale: true }), image('c')]);
+    const sizes = [...html.matchAll(/<source type="image\/avif"[^>]*\ssizes="([^"]*)"/g)].map(match => match[1]!.startsWith('auto'));
+    expect(sizes).toEqual([true, false, true]);
   });
 });

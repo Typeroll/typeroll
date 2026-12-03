@@ -2977,6 +2977,7 @@ Create a new page. Defaults to blocks mode (same as the portal UI's "New page" b
 | `author` | body | string | no |  |
 | `language` | body | string | no | BCP-47 tag overriding the site default (e.g. "en" on an otherwise Swedish site). |
 | `id` | body | string | no | Page id to use instead of one derived from the address; keeps references such as parent or filter values stable. A taken id fails with 409; it is never replaced. |
+| `own_page` | body | boolean | no | Default true. Set false for a record that only appears in lists: it gets no address and no page of its own. Only for content types with a URL pattern, never for ordinary pages. |
 | `sort_order` | body | number | no | Manual Page order; lower numbers come first in ascending lists. Content types and listings choose how to sort. |
 | `template` | body | string \| null | no | Allowed Page template ID; null uses the content type default. |
 | `image_sizes_default` | body | string | no | Per-page default `sizes` for responsive images (e.g. "(max-width: 640px) 360px, 560px"). Overrides the site setting; a per-&lt;img&gt; `sizes` attr still wins. Set when this page's images render narrower than the generic default so the browser stops over-fetching. |
@@ -3020,6 +3021,7 @@ Shallow-merge update on a page, including its short breadcrumb label and excerpt
 | `path` | body | string | no | Explicit URL path for nested pages (e.g. "/erbjudanden/sommar-2026"). Takes precedence over slug for routing; changing it auto-creates a 301 from the old URL on save. |
 | `noindex` | body | boolean | no |  |
 | `nofollow` | body | boolean | no |  |
+| `own_page` | body | boolean | no | Set false for a record that only appears in lists: it has no address and no page of its own. Turning it on again needs a publication before the link works. Not for ordinary pages. |
 | `alternates` | body | object[] \| null | no | Cross-domain hreflang cluster: the equivalents of THIS page on sister language sites, as [{ hreflang, href }]. One Typeroll site owns one domain, so a multi-language family (example.se / example.de / example.co.uk) is several sites and the mapping can't be derived — declare it here. List only the OTHER variants; the renderer injects this page's self-reference automatically. hreflang is a BCP-47 tag ("sv", "en-GB") or "x-default"; href must be an absolute http(s) URL. Invalid entries are rejected at write time with the reason, so a half-written cluster never ships. Every page in a cluster must link every other one — write all sides. Pass null to clear the cluster. |
 | `lastmod_override` | body | string | no | Override the sitemap &lt;lastmod&gt;. Empty string suppresses lastmod for this page entirely. |
 | `image_sizes_default` | body | string | no | Per-page default `sizes` for responsive images (e.g. "(max-width: 640px) 360px, 560px"). Overrides the site setting; a per-&lt;img&gt; `sizes` attr still wins. Set when this page's images render narrower than the generic default so the browser stops over-fetching the larger variant. |

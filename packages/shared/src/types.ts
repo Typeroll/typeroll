@@ -782,6 +782,12 @@ export interface Page {
   parent?: string | null;
   sort_order?: number | null;
   template?: string;
+  /**
+   * Set false for a record that only appears in lists: it has no address and
+   * no page of its own, as if its content type had no URL pattern. Default:
+   * the record has its own page. Ordinary pages always have one.
+   */
+  own_page?: boolean;
 
   content_mode: ContentMode;
   blocks?: Block[];

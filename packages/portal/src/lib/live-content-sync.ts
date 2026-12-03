@@ -7,6 +7,7 @@ import { MAIN_VERSION_ID, paths, type Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { listSnippets, publishSnippetLive } from './snippet-write';
 import { publishLiveSiteFields } from './live-site-fields';
+import { refreshLiveLists } from './live-lists';
 import { vstore } from './version-store';
 
 export async function republishSiteLiveFiles(orgId: string, siteId: string): Promise<{ published: number; failed: number }> {
@@ -16,6 +17,7 @@ export async function republishSiteLiveFiles(orgId: string, siteId: string): Pro
   const fields = await vstore.siteFields(orgId, siteId, MAIN_VERSION_ID);
   const live = await publishLiveSiteFields({ orgId, siteId, versionId: MAIN_VERSION_ID }, fields, null);
   if (live && !('removed' in live)) count(live);
+  await refreshLiveLists(orgId, siteId, { rewrite: true });
   return { published, failed };
 }
 

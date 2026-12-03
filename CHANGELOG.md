@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.81
+
+- Publish MCP 0.45.168 with `own_page` on page tools; existing tool contracts remain compatible.
+- Let visitors filter lists of records with menus or buttons (`visitor_filters`), with the choice in the page address and an event for site scripts. Lists are complete without JavaScript.
+- Show upcoming or past records by a date field (`date_condition`), checked in the visitor's browser, and hide the whole section when the list is empty (`hide_section_when_empty`).
+- Let a record do without its own page (`own_page: false`): no address, page, link or sitemap entry.
+- Update lists without a publication (`live_updates`): a record saved on main reaches the live list through a public file beside the live snippets, rendered with the published design and cleaned again in the browser. Records with their own page enter at the next publication. Publications warn about a list that cannot be live.
+- Add the Share buttons block (`core/share_buttons`): plain links and Copy link, no vendor scripts.
+- Give filter buttons a style field (`filter_button_style_id`).
+- Fix two build agents starting with the same sign-in at the same moment after a killed one (Build Agent 0.1.1).
+- Fix published images that collapsed to nothing when their width is automatic, such as logos, and background images that did not cover their block.
+
 ## 0.3.80
 
 - Publish MCP 0.45.167 with the build agent management tools; existing tool contracts remain compatible.

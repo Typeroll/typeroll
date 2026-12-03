@@ -168,6 +168,7 @@ export const pageTools: ToolDef[] = [
       author: z.string().optional(),
       language: z.string().optional().describe('BCP-47 tag overriding the site default (e.g. "en" on an otherwise Swedish site).'),
       id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).optional().describe('Page id to use instead of one derived from the address; keeps references such as parent or filter values stable. A taken id fails with 409; it is never replaced.'),
+      own_page: z.boolean().optional().describe('Default true. Set false for a record that only appears in lists: it gets no address and no page of its own. Only for content types with a URL pattern, never for ordinary pages.'),
       sort_order: z.number().finite().optional().describe('Manual Page order; lower numbers come first in ascending lists. Content types and listings choose how to sort.'),
       template: z.string().nullable().optional().describe('Allowed Page template ID; null uses the content type default.'),
       image_sizes_default: z.string().optional().describe('Per-page default `sizes` for responsive images (e.g. "(max-width: 640px) 360px, 560px"). Overrides the site setting; a per-<img> `sizes` attr still wins. Set when this page\'s images render narrower than the generic default so the browser stops over-fetching.'),
@@ -218,6 +219,7 @@ export const pageTools: ToolDef[] = [
           path: z.string().optional().describe('Explicit URL path for nested pages (e.g. "/erbjudanden/sommar-2026"). Takes precedence over slug for routing; changing it auto-creates a 301 from the old URL on save.'),
           noindex: z.boolean().optional(),
           nofollow: z.boolean().optional(),
+          own_page: z.boolean().optional().describe('Set false for a record that only appears in lists: it has no address and no page of its own. Turning it on again needs a publication before the link works. Not for ordinary pages.'),
           alternates: z
             .array(z.object({ hreflang: z.string(), href: z.string() }))
             .nullable()
@@ -354,6 +356,7 @@ export const pageTools: ToolDef[] = [
         canonical_url: undefined,  // intentionally NOT copied — point of canonical is to differ
         noindex: src.noindex,
         nofollow: src.nofollow,
+        own_page: src.own_page,
         kind: src.kind,
         author: src.author,
         json_ld: undefined,  // structured data is usually page-specific; force re-author

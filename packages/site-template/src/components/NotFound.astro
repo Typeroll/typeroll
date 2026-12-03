@@ -2,7 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Header from './Header.astro';
 import Footer from './Footer.astro';
-import { buildSiteFields, getLiveBaseUrl, getAllPages, getBuildYear, getBlockRegistry, getExtensionsPublic, getPartials, getSiteSettings, urlFor } from '../lib/content';
+import { buildSiteFields, getLiveBaseUrl, getAllPages, getBuildYear, getBlockRegistry, getExtensionsPublic, getPartials, getSiteSettings, isMainVersion, urlFor } from '../lib/content';
 import { collectBlockAssets, globalBlockSourceFromPartials, hasExtensionBlockTypes, notFoundText, platformLayer, resolveBreakpointWidths, resolveRenderVersion, settingsForLanguage, siteContext } from '@typeroll/shared';
 import type { Block, LanguageSection, Page, RenderContext } from '@typeroll/shared';
 
@@ -78,7 +78,7 @@ const homeHref = section ? urlFor({ slug: '', path: homePath }, settings.trailin
 const notFoundLayered = resolveRenderVersion(settings.render_version) >= 16;
 const renderCtx: RenderContext = {
   page: page as unknown as Record<string, unknown>,
-  site: { ...siteContext(settings as unknown as Record<string, unknown>, getBuildYear()), fields: siteFields.values, live_base_url: liveBaseUrl },
+  site: { ...siteContext(settings as unknown as Record<string, unknown>, getBuildYear()), fields: siteFields.values, live_base_url: liveBaseUrl, live_lists: isMainVersion() },
 };
 ---
 <BaseLayout page={page} settings={settings} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs}>

@@ -36,7 +36,7 @@ const ALLOWED_FIELDS: Array<keyof Page> = [
   'og_title', 'og_description', 'og_image',
   'seo_image_alt',
   'canonical_url', 'footer_spacing',
-  'noindex', 'nofollow',
+  'noindex', 'nofollow', 'own_page',
   'lastmod_override',
   'json_ld',
   'schema_type',

@@ -70,6 +70,7 @@ function project(p: Page, hasUnsaved: boolean): Record<string, unknown> {
     canonical_url: p.canonical_url,
     noindex: p.noindex,
     nofollow: p.nofollow,
+    own_page: p.own_page,
     alternates: p.alternates,
     json_ld: p.json_ld,
     template: p.template,

@@ -1161,7 +1161,7 @@ const logoItem: BlockType = {
   container: false,
   item_compatible: true,
   parts: [
-    { name: 'logo', label: 'Logo image', selector: '.block-logo-link > img', target: 'image' },
+    { name: 'logo', label: 'Logo image', selector: '.block-logo-link img', target: 'image' },
   ],
   schema: [
     { name: 'src', type: 'image', label: 'Logo image', required: true },

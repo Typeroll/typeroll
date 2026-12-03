@@ -297,7 +297,8 @@ export const BACKGROUND_MEDIA_CSS = `
 /* White text over the darkened media, unless the block sets its own text color. */
 [data-bg-media]:not([data-bg-own-fg]) { color:#fff; --color-text:#fff; --color-text-light:rgb(255 255 255 / .82); }
 [data-bg-media] > .tr-bg-media { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; border-radius:inherit; margin:0; max-inline-size:none; }
-.tr-bg-media > :is(img, video) { position:absolute; inset:0; inline-size:100%; block-size:100%; max-inline-size:none; object-fit:cover; object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+/* A published image with smaller files is wrapped in a <picture>. */
+.tr-bg-media > :is(img, video), .tr-bg-media > picture > img { position:absolute; inset:0; inline-size:100%; block-size:100%; max-inline-size:none; object-fit:cover; object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 .tr-bg-media > video { opacity:0; transition:opacity .4s ease; }
 .tr-bg-media > video[data-playing] { opacity:1; }
 .tr-bg-media::after { content:""; position:absolute; inset:0; background:var(--bg-overlay-color, #000); opacity:var(--bg-overlay, .4); }
