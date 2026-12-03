@@ -21,21 +21,39 @@ and a proven replacement for the body-rewrite protection are still required.
 The one proven replacement is Typeroll's own Configuration Rule
 (`http_config_settings` phase, `set_config` with exactly
 `response_body_buffering: "none"`, `ref` `typeroll_compression_<16 hex>` from
-the Site id) for the exact live website host. Cloudflare then neither changes
+SHA-256 of the Organization id, a NUL byte and the Site id) for the exact live
+website host. Site ids are unique only within an Organization and a zone can
+hold several Organizations' hosts. Core 0.3.79 derived the ref from the Site id
+alone: a rule with that old ref is the Site's own only when its expression is
+exactly the Site's current or previously frozen host set, and is then moved to
+the new ref and hosts with one journaled PATCH. Any other rule with the old ref
+belongs to someone else and is never modified. Cloudflare then neither changes
 nor buffers response bodies on that host while gzip/Brotli still apply. The
 coordinator ensures the rule while freezing a `main` publication whose host is
 already the active website host, in an automatic-DNS zone of a connection that
 grants `config-settings.read`/`config-settings.write`, and reads it back. Only
 an exact read-back (one owned rule, no other enabled rule in the phase setting
-`response_body_buffering`) freezes `transport_compression: { hosts, zone_id,
+`response_body_buffering` to anything but `none`) freezes `transport_compression: { hosts, zone_id,
 rule_ref }`, which is part of the publication identity. `_headers` then appends,
 after every other rule, `https://<host>/*` with a revalidating `Cache-Control`
 and `https://<host>/_astro/*` and `https://<host>/_assets/*` with the immutable
-policy, each detaching the earlier policy, all without `no-transform`. The
-order matters: Pages applies matching rules in file order. pages.dev, Version,
+policy, each detaching the earlier policy, all without `no-transform`. Last come
+`https://<host>/*.<ext>` rules, lower- and upper-case, for binary formats
+(every non-SVG media library extension, fonts, PDF and downloads) that only add
+`Cache-Control: no-transform`; Pages joins it to the policy before, so images,
+video, audio, fonts and PDFs keep their exact bytes and only text is compressed.
+The order matters: Pages applies matching rules in file order. If the file would
+exceed Pages' 100-rule limit, the host rules are left out and the host keeps
+`no-transform`. pages.dev, Version,
 previous, redirect and media hosts, domain preparations and every failure keep
-`no-transform`; the rule is never created by a recurring job. Decoded-body
-verification of candidate and current public files is unchanged.
+`no-transform`; the rule is never created by a recurring job. Right before the
+deployment goes live (the direct-upload finalization of an engine build, or the
+Git push of a Pages Git build), the coordinator reads the rule once more. If it
+no longer reads back exactly, the job records `transport_compression.state:
+"degraded"` with `code: "rule_changed"`; the publication is not blocked because
+its headers were already frozen. Losing the publication lease during these steps
+stops the attempt like any other step: the report is written only by the lease
+holder. Decoded-body verification of candidate and current public files is unchanged.
 Cache, security,
 publication and optional noindex headers share one global rule: Cloudflare's
 uploader discards earlier rules when a pattern occurs more than once. Separate

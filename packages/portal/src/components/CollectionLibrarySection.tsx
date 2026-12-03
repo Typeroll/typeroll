@@ -8,7 +8,7 @@ import {
   COLLECTION_KIND_LABELS, canInsertIntoPage, collectionApi, collectionPageHref, filterEntries, groupEntries, insertedLine, publisherOf,
   type CollectionEntryView, type CollectionInsertResult, type SaveKind,
 } from './collection-model';
-import { packageApiError } from './package-import-model';
+import { packageApiError, postWithScriptConsent } from './package-import-model';
 
 export interface EditorCollection {
   /** The entries, or null while loading or when the collection is not available. */
@@ -49,11 +49,11 @@ export function useEditorCollection(siteId: string): EditorCollection {
       return entry;
     },
     async insertIntoPage(entryId, pageId, afterBlockId) {
-      const response = await fetch(`${api}/${encodeURIComponent(entryId)}/insert`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ target: 'page', page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) }),
-      });
-      const body = await response.json().catch(() => null) as CollectionInsertResult | null;
+      // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
+      const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entryId)}/insert`,
+        { target: 'page', page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) });
+      const response = sent.response;
+      const body = sent.body as CollectionInsertResult | null;
       if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting').message);
       return body;
     },

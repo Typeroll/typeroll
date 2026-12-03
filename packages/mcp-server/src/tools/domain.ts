@@ -180,7 +180,7 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'set_site_hosting_group',
-    description: 'Select the Hosting Group for an unpublished site. Requires site admin permission and previous_group_id from read_site_hosting_group. Published sites or active builds require a hosting migration and are rejected.',
+    description: 'Select the Hosting Group for an unpublished site. Requires site admin permission in the organization that owns the site (a share, however privileged, is refused) and previous_group_id from read_site_hosting_group. Published sites or active builds require a hosting migration and are rejected.',
     inputSchema: { hosting_group_id: z.string(), previous_group_id: z.string() },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.put(siteId, 'publishing/hosting-group', args))),
   },

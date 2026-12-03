@@ -422,6 +422,11 @@ export async function saveSiteDomains(orgId: string, siteId: string, input: Reco
     throw error;
   }
   await settleDomainHostClaims(orgId, siteId, claims, previous, saved);
+  // A website host the site no longer holds keeps no static redirect overflow. Best effort and bounded.
+  const held = siteDomainHosts(saved).exclusive;
+  if ([...siteDomainHosts(previous).exclusive].some(host => !held.has(host))) {
+    await (await import('./bulk-redirects')).pruneBulkRedirectsAfter(orgId, 'host_released');
+  }
   return saved;
 }
 

@@ -8,10 +8,23 @@ export const CONTEXT_LABEL = 'com.typeroll.build-agent.context';
 export const PLATFORM_LABEL = 'com.typeroll.build-agent.platform';
 export const CAPABILITIES_LABEL = 'com.typeroll.build-agent.claim-capabilities';
 export const STEP_LABEL = 'com.typeroll.build-agent.step';
-/** The official Node image the agent image starts from; pin a digest with TYPEROLL_NODE_IMAGE_DIGEST. */
+export const NETWORK_LABEL = 'com.typeroll.build-agent.network';
+/** The official Node image the agent image starts from. */
 export const NODE_IMAGE = 'node:22.23.5-bookworm-slim';
-export const NODE_IMAGE_DIGEST = process.env.TYPEROLL_NODE_IMAGE_DIGEST ?? '';
+/**
+ * Its multi-platform index digest (linux/amd64 and linux/arm64), checked with
+ * `docker buildx imagetools inspect node:22.23.5-bookworm-slim` on 2026-12-02.
+ * Change it together with NODE_IMAGE and the Dockerfile's NODE_IMAGE default.
+ */
+export const PINNED_NODE_IMAGE_DIGEST = 'sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb';
+export const NODE_IMAGE_DIGEST = process.env.TYPEROLL_NODE_IMAGE_DIGEST || PINNED_NODE_IMAGE_DIGEST;
 export const ENGINES = ['docker', 'podman'];
+/** The seccomp profile for bubblewrap steps, next to the image context (see bubblewrapSeccompProfile). */
+export const SECCOMP_PROFILE_FILE = 'seccomp-bubblewrap.json';
+/** Where the profile is copied inside the app-managed Lima VM, whose Docker CLI cannot read the Mac's files. */
+export const LIMA_SECCOMP_PATH = '/etc/typeroll-build-agent/seccomp-bubblewrap.json';
+/** Image references a step may run: the image ID recorded when it was built (Docker `sha256:…`, Podman bare hex). */
+export const IMAGE_ID = /^(?:sha256:)?[a-f0-9]{64}$/;
 
 /** Tagged with the app version, which the image always equals. */
 export const imageTag = appVersion => `${IMAGE_NAME}:${appVersion}`;
@@ -29,36 +42,70 @@ export function hostPlatform(arch) {
 }
 
 /**
- * Security options that let bubblewrap create its namespaces inside the step
- * container: no seccomp or AppArmor profile, unmasked /proc paths, and only
- * SYS_ADMIN, NET_ADMIN (bubblewrap configures the sandbox's loopback) and
- * SETFCAP (Linux 5.12+ requires it to map the container's root into the
- * sandbox's user namespace). Every other capability is dropped; the root file
- * system stays read-only.
+ * Docker's default seccomp profile (container/seccomp-default.json, verbatim
+ * from moby/profiles) plus `pivot_root` for containers that hold
+ * CAP_SYS_ADMIN: bubblewrap pivots into its new root, and the default profile
+ * refuses that call even with the capability. Nothing else is added.
  */
-export function bubblewrapSecurityArgs(engine) {
-  return ['--cap-drop', 'ALL', '--cap-add', 'SYS_ADMIN', '--cap-add', 'NET_ADMIN', '--cap-add', 'SETFCAP',
-    '--security-opt', 'seccomp=unconfined', '--security-opt', 'apparmor=unconfined',
-    '--security-opt', engine === 'podman' ? 'unmask=ALL' : 'systempaths=unconfined', '--security-opt', 'no-new-privileges'];
+export function bubblewrapSeccompProfile(defaultProfile) {
+  const profile = structuredClone(defaultProfile);
+  const rule = profile.syscalls.find(entry => entry.action === 'SCMP_ACT_ALLOW' && entry.names?.includes('unshare') && JSON.stringify(entry.includes) === JSON.stringify({ caps: ['CAP_SYS_ADMIN'] }));
+  if (profile.defaultAction !== 'SCMP_ACT_ERRNO' || !rule) throw Error('Unexpected default seccomp profile');
+  if (!rule.names.includes('pivot_root')) rule.names = [...rule.names, 'pivot_root'].sort();
+  return profile;
+}
+
+/**
+ * Security options that let bubblewrap create its namespaces inside the step
+ * container: the engine's default seccomp rules plus pivot_root (a profile
+ * file, see bubblewrapSeccompProfile), and only SYS_ADMIN, NET_ADMIN
+ * (bubblewrap configures the sandbox's loopback, and the root supervisor
+ * installs the step's network rules), SETFCAP (Linux 5.12+ requires it to map
+ * the container's root into the sandbox's user namespace), and SETUID, SETGID
+ * and DAC_OVERRIDE (the supervisor runs the static uploader as the
+ * unprivileged build user and removes what it wrote). Build code itself runs
+ * with no capability in bubblewrap. /proc paths
+ * stay masked: the executor then builds without a private /proc. AppArmor is
+ * unconfined because Docker's docker-default profile denies every mount,
+ * including bubblewrap's (`Failed to make / slave: Permission denied`). Every
+ * other capability is dropped; the root file system stays read-only.
+ */
+export function bubblewrapSecurityArgs(engine, seccompProfile) {
+  if (typeof seccompProfile !== 'string' || !seccompProfile || seccompProfile === 'unconfined') throw new TypeError('bubblewrap steps need the seccomp profile');
+  return ['--cap-drop', 'ALL', '--cap-add', 'SYS_ADMIN', '--cap-add', 'NET_ADMIN', '--cap-add', 'SETFCAP', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'DAC_OVERRIDE',
+    '--security-opt', `seccomp=${seccompProfile}`, '--security-opt', 'apparmor=unconfined', '--security-opt', 'no-new-privileges'];
 }
 
 /** The `container` sandbox mode: the engine's default profiles, and only what the root supervisor needs to hand files to the build user. */
 export const CONTAINER_MODE_SECURITY_ARGS = ['--cap-drop', 'ALL', ...['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID', 'KILL'].flatMap(cap => ['--cap-add', cap]),
   '--security-opt', 'no-new-privileges'];
 
-/** The executor sandbox options for bubblewrap's probe; the executor itself falls back per mount where needed. */
-export const SANDBOX_PROBE = ['--unshare-all', '--unshare-user', '--die-with-parent', '--new-session', '--uid', '1000', '--gid', '1000', '--cap-drop', 'ALL', '--ro-bind', '/', '/', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '/bin/true'];
+/**
+ * bubblewrap's probe: the namespaces and mounts every step needs, with the
+ * mounts the executor falls back to (no private /proc, four device nodes),
+ * which a masked /proc and a restricted /dev still allow.
+ */
+export const SANDBOX_PROBE = ['--unshare-all', '--unshare-user', '--die-with-parent', '--new-session', '--uid', '1000', '--gid', '1000', '--cap-drop', 'ALL', '--ro-bind', '/', '/',
+  '--dir', '/proc', '--dir', '/dev', '--dev-bind', '/dev/null', '/dev/null', '--dev-bind', '/dev/urandom', '/dev/urandom', '--dir', '/tmp', '/bin/true'];
+/** The step's network rules need nftables in the container's network namespace. */
+export const NETWORK_RULES_PROBE = ['--file', '-'];
+export const NETWORK_RULES_PROBE_INPUT = 'table inet typeroll_agent_probe {\n  chain output {\n    type filter hook output priority 0; policy accept;\n    ip daddr 10.0.0.0/8 reject\n  }\n}\n';
 
 /**
  * Whether bubblewrap starts in a step container with bubblewrapSecurityArgs
- * on this engine. 'bubblewrap' when it does, otherwise 'container' and the
- * reason, which the window shows.
+ * on this engine, and whether its supervisor can install the step's network
+ * rules there. 'bubblewrap' when both work; 'container' (and the reason, which
+ * the window shows) when bubblewrap cannot start; 'unavailable' when
+ * bubblewrap starts but network rules cannot be installed: steps would build
+ * without the rules that keep them off private networks, so none start.
  */
-export async function probeSandbox({ engine, tag, platform, exec = engineExec }) {
-  const result = await exec(engine, ['run', '--rm', '--pull', 'never', '--platform', platform, '--network', 'none', '--read-only', '-v', '/tmp',
-    ...bubblewrapSecurityArgs(engine), '--entrypoint', '/usr/bin/bwrap', tag, ...SANDBOX_PROBE], { timeout: 60_000 });
-  if (result.code === 0) return { sandbox: 'bubblewrap' };
-  return { sandbox: 'container', reason: firstLine(result.stderr) || result.error || `exit ${result.code}` };
+export async function probeSandbox({ engine, image, platform, seccompProfile, exec = engineExec }) {
+  const common = ['run', '--rm', '--pull', 'never', '--platform', platform, '--network', 'none', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m', ...bubblewrapSecurityArgs(engine, seccompProfile)];
+  const result = await exec(engine, [...common, '--entrypoint', '/usr/bin/bwrap', image, ...SANDBOX_PROBE], { timeout: 60_000 });
+  if (result.code !== 0) return { sandbox: 'container', reason: firstLine(result.stderr) || result.error || `exit ${result.code}` };
+  const rules = await exec(engine, ['run', '--rm', '-i', ...common.slice(2), '--entrypoint', '/usr/sbin/nft', image, ...NETWORK_RULES_PROBE], { timeout: 60_000, input: NETWORK_RULES_PROBE_INPUT });
+  if (rules.code !== 0) return { sandbox: 'unavailable', reason: `network rules cannot be installed: ${firstLine(rules.stderr) || rules.error || `exit ${rules.code}`}` };
+  return { sandbox: 'bubblewrap' };
 }
 
 /**
@@ -70,6 +117,51 @@ export function agentClaimCapabilities(capabilities) {
   return rest;
 }
 export const nodeImageReference = (digest = NODE_IMAGE_DIGEST) => digest ? `${NODE_IMAGE}@${digest}` : NODE_IMAGE;
+
+/** The network every step of one agent joins: its own, never the engine's default bridge. */
+export const agentNetworkName = agentId => {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(String(agentId ?? ''))) throw new TypeError('Invalid agent id');
+  return `typeroll-agent-${agentId}`;
+};
+
+/**
+ * The options that keep containers on one network from reaching each other.
+ * Docker turns inter-container traffic off for the bridge; Podman cannot, so
+ * each Podman step gets a network of its own (see runContainerStep) and
+ * `isolate` keeps it from other networks.
+ */
+export function networkCreateArgs(engine, name) {
+  if (engine === 'podman') return ['network', 'create', '--driver', 'bridge', '--label', `${NETWORK_LABEL}=1`, '--opt', 'isolate=true', name];
+  return ['network', 'create', '--driver', 'bridge', '--label', `${NETWORK_LABEL}=1`, '--opt', 'com.docker.network.bridge.enable_icc=false', name];
+}
+
+/** Whether an existing network (`network inspect` JSON) is one this agent created, with inter-container traffic off. */
+export function networkIsolated(engine, inspected) {
+  const value = Array.isArray(inspected) ? inspected[0] : inspected;
+  if (!value || typeof value !== 'object') return false;
+  const labels = value.Labels ?? value.labels ?? {}, options = value.Options ?? value.options ?? {};
+  if (labels[NETWORK_LABEL] !== '1' || (value.Driver ?? value.driver) !== 'bridge') return false;
+  return engine === 'podman' ? options.isolate === 'true' : options['com.docker.network.bridge.enable_icc'] === 'false';
+}
+
+/**
+ * Make sure the agent's network exists with inter-container traffic off. A
+ * network of that name without it (created by hand, or by an older agent) is
+ * replaced; if it cannot be removed, no step starts.
+ */
+export async function ensureNetwork({ engine, name, exec = engineExec }) {
+  const inspect = await exec(engine, ['network', 'inspect', '--format', '{{json .}}', name], { timeout: 20_000 });
+  if (inspect.code === 0) {
+    let parsed = null;
+    try { parsed = JSON.parse(inspect.stdout); } catch { /* Replaced below. */ }
+    if (networkIsolated(engine, parsed)) return name;
+    const removed = await exec(engine, ['network', 'rm', name], { timeout: 20_000 });
+    if (removed.code !== 0) throw Error(`The network ${name} allows containers to reach each other and could not be replaced: ${firstLine(removed.stderr)}`);
+  }
+  const created = await exec(engine, networkCreateArgs(engine, name), { timeout: 30_000 });
+  if (created.code !== 0) throw Error(`Could not create the network ${name}: ${firstLine(created.stderr)}`);
+  return name;
+}
 
 /**
  * A runtime the setup assistant installed for this app (a Lima VM's `docker`
@@ -87,6 +179,8 @@ export function engineEnvironment(env = process.env, platform = process.platform
   return { ...env, ...(managedRuntime?.env ?? {}), PATH: managedRuntime ? `${managedRuntime.bin}${separator}${search}` : search };
 }
 const engineExec = (binary, args, options = {}) => execCommand(binary, args, { env: engineEnvironment(), ...options });
+/** Run an engine command with the agent's engine environment (managed runtime first on PATH). */
+export const engineCommand = engineExec;
 
 /** Common install locations, since a GUI app on macOS does not inherit the shell's PATH. */
 export function engineSearchPath(env = process.env, platform = process.platform) {
@@ -103,7 +197,14 @@ export function engineSearchPath(env = process.env, platform = process.platform)
  * run a VM with less than the host).
  * @param {{ exec?: typeof execCommand, preferred?: string, env?: NodeJS.ProcessEnv }} [options]
  */
-export async function detectEngine({ exec = engineExec, preferred, env = engineEnvironment() } = {}) {
+/** What to install when no engine was found, for this platform. */
+export function engineMissingMessage(platform = process.platform) {
+  if (platform === 'linux') return 'Install Podman (or Docker Engine) to build on this computer.';
+  if (platform === 'win32') return 'Install Podman or Docker Desktop to build on this computer.';
+  return 'Install Docker Desktop, Podman or Colima to build on this computer.';
+}
+
+export async function detectEngine({ exec = engineExec, preferred, env = engineEnvironment(), platform: hostOs = process.platform } = {}) {
   const candidates = preferred ? [preferred, ...ENGINES.filter(name => name !== preferred)] : ENGINES;
   let found = null;
   for (const engine of candidates) {
@@ -125,7 +226,7 @@ export async function detectEngine({ exec = engineExec, preferred, env = engineE
     if (!platform) return { ok: false, engine, installed: true, running: true, version, arch, error: `Unsupported ${engine} architecture ${arch}` };
     return { ok: true, engine, installed: true, running: true, version, cpus, memory, arch, platform, rootless };
   }
-  return found ?? { ok: false, engine: null, installed: false, running: false, error: 'Install Docker Desktop, Podman or Colima to build on this computer.' };
+  return found ?? { ok: false, engine: null, installed: false, running: false, error: engineMissingMessage(hostOs) };
 }
 
 const firstLine = text => String(text ?? '').split('\n').map(line => line.trim()).find(Boolean)?.slice(0, 300) ?? '';
@@ -138,8 +239,9 @@ export function stepResources({ cpus = os.cpus().length, memory = os.totalmem(),
   const slots = Math.max(1, concurrency);
   const perCpu = Math.max(1, Math.min(4, Math.floor((cpus / slots) * 10) / 10));
   const gib = 1024 ** 3;
-  const perMemory = Math.max(gib, Math.min(6 * gib, Math.floor((memory * 0.85) / slots / (64 * 1024 ** 2)) * 64 * 1024 ** 2));
-  return { cpus: perCpu, memoryBytes: perMemory };
+  // /tmp, where the build's work directory lives, is a tmpfs counted in this limit (see stepRunArgs).
+  const perMemory = Math.max(gib, Math.min(8 * gib, Math.floor((memory * 0.85) / slots / (64 * 1024 ** 2)) * 64 * 1024 ** 2));
+  return { cpus: perCpu, memoryBytes: perMemory, tmpBytes: perMemory };
 }
 
 /** The default number of slots: half the CPUs, at most two. */
@@ -149,26 +251,32 @@ export const clampConcurrency = value => Math.max(1, Math.min(8, Math.round(Numb
 /**
  * The `run` arguments for one claimed step. The claimed job travels on
  * stdin, never in arguments or the environment. The container gets no host
- * mount: only an anonymous volume at /tmp that `--rm` deletes, a read-only
- * root, the capabilities its root supervisor needs to hand files to the
- * unprivileged build user, and CPU, memory and process limits.
+ * mount: only a size-limited tmpfs at /tmp (its contents count toward the
+ * memory limit, so a build cannot fill the engine's disk), a read-only root,
+ * the agent's own network (inter-container traffic off), the capabilities its
+ * root supervisor needs, and CPU, memory and process limits. The image is the
+ * ID recorded when it was built, never a tag that could have been moved.
  * `sandbox` is what the startup probe found: 'bubblewrap' starts the container
  * so the executor's own sandbox works; 'container' keeps the engine's default
  * profiles and tells the executor to use the container as the boundary.
- * @param {{ engine?: string, sandbox: 'bubblewrap' | 'container', image: string, name: string, origin: string, orgId: string, revision: string, task: string, cpus: number, memoryBytes: number, pidsLimit?: number, platform: string }} step
+ * @param {{ engine?: string, sandbox: 'bubblewrap' | 'container', image: string, name: string, network: string, seccompProfile?: string, origin: string, orgId: string, revision: string, task: string, cpus: number, memoryBytes: number, tmpBytes?: number, pidsLimit?: number, platform: string }} step
  */
-export function stepRunArgs({ engine = 'docker', sandbox, image, name, origin, orgId, revision, task, cpus, memoryBytes, pidsLimit = 4096, platform }) {
+export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, seccompProfile, origin, orgId, revision, task, cpus, memoryBytes, tmpBytes = memoryBytes, pidsLimit = 4096, platform }) {
   if (!['bubblewrap', 'container'].includes(sandbox)) throw new TypeError('Unknown sandbox mode');
   if (!['linux/amd64', 'linux/arm64'].includes(platform)) throw new TypeError('Unsupported platform');
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw new TypeError('Invalid container name');
+  if (!IMAGE_ID.test(String(image ?? ''))) throw new TypeError('Steps run the image by its ID');
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(String(network ?? '')) || ['host', 'bridge', 'default', 'none', 'podman'].includes(network)) throw new TypeError('Steps run on the agent\'s own network');
   const origin_ = new URL(origin);
   if (origin_.protocol !== 'https:' || origin_.pathname !== '/' || origin_.search || origin_.username) throw new TypeError('Build coordinator must be an https origin');
-  const memory = String(Math.floor(memoryBytes));
+  const memory = String(Math.floor(memoryBytes)), tmp = Math.floor(tmpBytes);
+  if (!Number.isSafeInteger(tmp) || tmp < 64 * 1024 ** 2) throw new TypeError('Invalid /tmp size');
   return ['run', '--rm', '-i', '--init', '--pull', 'never', '--platform', platform, '--name', name,
-    '--label', `${STEP_LABEL}=${task}`,
+    '--label', `${STEP_LABEL}=${task}`, '--network', network,
     '--cpus', String(cpus), '--memory', memory, '--memory-swap', memory, '--pids-limit', String(pidsLimit),
-    '--read-only', '-v', '/tmp',
-    ...(sandbox === 'bubblewrap' ? bubblewrapSecurityArgs(engine) : CONTAINER_MODE_SECURITY_ARGS),
+    // exec: the build runs installed tools (esbuild and other native binaries) from its work directory under /tmp.
+    '--read-only', '--tmpfs', `/tmp:rw,exec,nosuid,nodev,mode=1777,size=${tmp}`,
+    ...(sandbox === 'bubblewrap' ? bubblewrapSecurityArgs(engine, seccompProfile) : CONTAINER_MODE_SECURITY_ARGS),
     '-e', 'TYPEROLL_BUILD_AGENT_CONTAINER=1', ...(sandbox === 'container' ? ['-e', 'TYPEROLL_BUILD_AGENT_SANDBOX=container'] : []),
     '-e', `TYPEROLL_ORIGIN=${origin_.origin}`, '-e', `TYPEROLL_ORG_ID=${orgId}`, '-e', `TYPEROLL_REVISION=${revision}`,
     image];
@@ -179,11 +287,15 @@ export function imageBuildArgs({ tag, contextDir, contextSha, capabilities, plat
     '--label', `${CONTEXT_LABEL}=${contextSha}`, '--label', `${PLATFORM_LABEL}=${platform}`, '--label', `${CAPABILITIES_LABEL}=${JSON.stringify(capabilities)}`, contextDir];
 }
 
-/** The image's labels, or null when it is not there. */
+/** The image's ID and labels, or null when it is not there. */
 export async function imageLabels(engine, tag, exec = engineExec) {
-  const result = await exec(engine, ['image', 'inspect', '--format', '{{json .Config.Labels}}', tag], { timeout: 20_000 });
+  const result = await exec(engine, ['image', 'inspect', '--format', '{{.Id}} {{json .Config.Labels}}', tag], { timeout: 20_000 });
   if (result.code !== 0) return null;
-  try { return JSON.parse(result.stdout) ?? {}; } catch { return {}; }
+  const text = String(result.stdout ?? '').trim(), space = text.indexOf(' ');
+  const id = space > 0 ? text.slice(0, space) : '';
+  let labels = {};
+  try { labels = JSON.parse(text.slice(space + 1)) ?? {}; } catch { /* No labels. */ }
+  return { id: IMAGE_ID.test(id) ? id : null, labels };
 }
 
 /**
@@ -194,7 +306,7 @@ export async function imageLabels(engine, tag, exec = engineExec) {
  */
 export async function ensureImage({ engine, image, platform, exec = engineExec, onLog = () => {}, buildTimeout = 30 * 60_000 }) {
   const tag = imageTag(image.app_version);
-  let labels = await imageLabels(engine, tag, exec);
+  let inspected = await imageLabels(engine, tag, exec), labels = inspected?.labels;
   if (labels?.[CONTEXT_LABEL] !== image.context_sha256 || labels?.[PLATFORM_LABEL] !== platform) {
     onLog(`Building ${tag} for ${platform} (first start, new version or another engine)`);
     // Pull the base image explicitly: `build --pull=false` then never contacts a registry for an image already present.
@@ -203,27 +315,41 @@ export async function ensureImage({ engine, image, platform, exec = engineExec, 
     if (pull.code !== 0) throw Error(`Could not download ${nodeImage}: ${firstLine(pull.stderr)}`);
     const built = await exec(engine, imageBuildArgs({ tag, contextDir: image.context_dir, contextSha: image.context_sha256, capabilities: image.capabilities, platform, nodeImage }), { timeout: buildTimeout });
     if (built.code !== 0) throw Error(`Could not build ${tag}: ${firstLine(built.stderr.split('\n').reverse().join('\n'))}`);
-    labels = await imageLabels(engine, tag, exec);
+    inspected = await imageLabels(engine, tag, exec); labels = inspected?.labels;
+    if (labels?.[CONTEXT_LABEL] !== image.context_sha256 || labels?.[PLATFORM_LABEL] !== platform) throw Error(`${tag} is not the image just built`);
   }
   let capabilities;
   try { capabilities = JSON.parse(labels?.[CAPABILITIES_LABEL] ?? ''); } catch { /* Checked below. */ }
   if (!capabilities || capabilities.protocol !== 1) throw Error(`${tag} does not declare its claim capabilities`);
-  return { tag, capabilities };
+  if (!inspected?.id) throw Error(`${tag} has no image ID`);
+  // Steps run this ID, so moving the tag afterwards changes nothing they run.
+  return { tag, id: inspected.id, capabilities };
 }
 
 /**
  * Start one claimed step in its container and report what it prints.
- * @param {{ engine: string, args: string[], job: object, name: string, onLine: (line: string, stream: 'stdout' | 'stderr') => void, spawnImpl?: typeof spawn, exec?: typeof execCommand }} options
+ * `prepare` runs first (the step's network); a failure there ends the step
+ * without starting a container. `cleanup` runs after the container ends.
+ * @param {{ engine: string, args: string[], job: object, name: string, onLine: (line: string, stream: 'stdout' | 'stderr') => void, prepare?: () => Promise<void>, cleanup?: () => Promise<void>, spawnImpl?: typeof spawn, exec?: typeof execCommand }} options
  * @returns {{ done: Promise<{ code: number | null, signal: string | null }>, stop: () => Promise<void> }}
  */
-export function runContainerStep({ engine, args, job, name, onLine, spawnImpl = spawn, exec = engineExec, env = engineEnvironment() }) {
-  const child = spawnImpl(engine, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  for (const stream of ['stdout', 'stderr']) createInterface({ input: child[stream] }).on('line', line => onLine(line, stream));
-  const done = new Promise(resolve => {
-    child.once('error', error => { onLine(`TYPEROLL_AGENT_ERROR ${error.code ?? error.message}`, 'stderr'); resolve({ code: null, signal: null }); });
-    child.once('close', (code, signal) => resolve({ code, signal }));
-  });
-  child.stdin.on('error', () => {});
-  child.stdin.end(JSON.stringify(job));
-  return { done, stop: async () => { await exec(engine, ['kill', name], { env, timeout: 30_000 }); } };
+export function runContainerStep({ engine, args, job, name, onLine, prepare = async () => {}, cleanup = async () => {}, spawnImpl = spawn, exec = engineExec, env = engineEnvironment() }) {
+  let stopped = false;
+  const done = (async () => {
+    try {
+      try { await prepare(); }
+      catch (error) { onLine(`TYPEROLL_AGENT_ERROR ${firstLine(error?.message ?? error)}`, 'stderr'); return { code: null, signal: null }; }
+      if (stopped) return { code: null, signal: 'SIGKILL' };
+      const child = spawnImpl(engine, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      for (const stream of ['stdout', 'stderr']) createInterface({ input: child[stream] }).on('line', line => onLine(line, stream));
+      const result = new Promise(resolve => {
+        child.once('error', error => { onLine(`TYPEROLL_AGENT_ERROR ${error.code ?? error.message}`, 'stderr'); resolve({ code: null, signal: null }); });
+        child.once('close', (code, signal) => resolve({ code, signal }));
+      });
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify(job));
+      return await result;
+    } finally { await cleanup().catch(() => {}); }
+  })();
+  return { done, stop: async () => { stopped = true; await exec(engine, ['kill', name], { env, timeout: 30_000 }); } };
 }

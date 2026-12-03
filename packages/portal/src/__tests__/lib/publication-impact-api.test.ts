@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ guard: vi.fn(), preview: vi.fn(), targets: vi.fn() }));
-vi.mock('../../lib/api-auth', () => ({ requireApiKey: mocks.guard, apiResponse: (_: unknown, value: unknown) => Response.json(value), apiError: (error: string, status: number) => Response.json({ error }, { status }) }));
+vi.mock('../../lib/api-auth', () => ({ requireApiKey: mocks.guard, isApiSiteOwner: async () => true, apiResponse: (_: unknown, value: unknown) => Response.json(value), apiError: (error: string, status: number) => Response.json({ error }, { status }) }));
 vi.mock('../../lib/publishing/impact-preview', () => ({ previewPublicationImpact: mocks.preview }));
 vi.mock('../../lib/publishing/publication-targets', () => ({ publicationTargets: mocks.targets }));
 import { GET } from '../../pages/api/v1/sites/[siteId]/publishing/impact';

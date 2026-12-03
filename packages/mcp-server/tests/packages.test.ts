@@ -48,6 +48,17 @@ describe('package tools', () => {
     expect(JSON.stringify(out.content)).toContain('font_licence_required');
   });
 
+  it('sends allow_scripts and teaches that scripts need the user\'s confirmation', async () => {
+    const { client, siteId, calls } = setup();
+    await tool('import_package').handler({ data_base64: 'UEsDBA==', options: { design: 'content', allow_scripts: true } } as never, { client, siteId });
+    expect(calls[0]!.body).toEqual({ data_base64: 'UEsDBA==', options: { design: 'content', allow_scripts: true } });
+    const schema = tool('import_package').inputSchema.options as unknown as { safeParse(value: unknown): { success: boolean } };
+    expect(schema.safeParse({ design: 'content', allow_scripts: true }).success).toBe(true);
+    for (const name of ['inspect_package', 'import_package']) {
+      for (const needle of ['plan.scripts', 'allow_scripts', 'package_scripts_confirmation_required']) expect(tool(name).description).toContain(needle);
+    }
+  });
+
   it('teaches that styles are created, not mapped, and how fonts and licences travel', () => {
     const inspect = tool('inspect_package').description, exported = tool('export_package').description;
     for (const needle of ['never mapped', 'Hero (imported)', 'font_licence_confirmed', 'Adobe', 'full']) expect(inspect).toContain(needle);

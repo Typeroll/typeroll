@@ -7,9 +7,11 @@ import { getStore } from '../../lib/datastore';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 import {
-  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, prepareTransportCompression, transportCompressionHosts,
-  transportRuleExpression, transportRuleRef,
+  TRANSPORT_RULE_DESCRIPTION, ensureTransportCompressionRule, journaledTransportProvider, legacyTransportRuleRef, prepareTransportCompression, recheckTransportCompression,
+  transportCompressionHosts, transportRuleExpression, transportRuleRef,
 } from '../../lib/publishing/transport-compression';
+import { ConnectionError } from '../../lib/publishing/connections';
+import { createHash } from 'node:crypto';
 import { CLOUDFLARE_ONBOARDING_OPTIONAL_SCOPES, CLOUDFLARE_TRANSPORT_SCOPES, enabledCloudflareOptionalScopes } from '../../lib/publishing/cloudflare-config';
 import { cloudflarePermissionReport } from '../../lib/publishing/cloudflare-capabilities';
 
@@ -18,7 +20,7 @@ vi.mock('../../lib/publishing/hosting-dns', () => ({ hostingDns: async () => ({ 
 
 const ZONE = 'zone1';
 const ENTRYPOINT = `/zones/${ZONE}/rulesets/phases/http_config_settings/entrypoint`;
-const REF = transportRuleRef('site');
+const REF = transportRuleRef('org', 'site');
 const OWN = { ref: REF, description: TRANSPORT_RULE_DESCRIPTION, expression: '(http.host in {"www.example.com"})', action: 'set_config', action_parameters: { response_body_buffering: 'none' }, enabled: true };
 const FOREIGN = [
   { id: 'f1', ref: 'customer_rocket', expression: 'true', action: 'set_config', action_parameters: { rocket_loader: true }, enabled: true },
@@ -52,7 +54,7 @@ function zone(rules: any[] | null, options: { deny?: boolean; failWrites?: numbe
   });
   return { client, writes, current: () => ruleset };
 }
-const input = { zoneId: ZONE, siteId: 'site', hosts: ['www.example.com'] };
+const input = { zoneId: ZONE, orgId: 'org', siteId: 'site', hosts: ['www.example.com'] };
 
 describe('ensureTransportCompressionRule', () => {
   it('creates the phase entrypoint with only Typeroll’s rule and returns the read-back proof', async () => {
@@ -130,13 +132,91 @@ describe('ensureTransportCompressionRule', () => {
   });
 });
 
+describe('rule ownership across Organizations', () => {
+  beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
+  const LEGACY = legacyTransportRuleRef('site');
+  const JOB = 'organizations/org/sites/site/deploys/job';
+  const journaled = (client: any, beforeWrite?: () => Promise<void>, siteId = 'site') =>
+    journaledTransportProvider(client, { jobPath: JOB, zoneId: ZONE, orgId: 'org', siteId, publicationHost: 'www.example.com', beforeWrite });
+
+  it('derives the ref from the Organization and the Site', () => {
+    expect(REF).toBe(`typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`);
+    expect(transportRuleRef('other-org', 'site')).not.toBe(REF);
+    expect(transportRuleRef('other-org', 'site')).toMatch(/^typeroll_compression_[a-f0-9]{16}$/);
+    expect(LEGACY).toBe(`typeroll_compression_${createHash('sha256').update('site').digest('hex').slice(0, 16)}`);
+    expect(LEGACY).not.toBe(REF);
+  });
+
+  it('moves its own Site-only ref rule to the current ref in one journaled write', async () => {
+    const cf = zone([FOREIGN[0], { ...OWN, id: 'legacy', ref: LEGACY }, FOREIGN[1]]);
+    const result = await ensureTransportCompressionRule(journaled(cf.client), input);
+    expect(cf.writes).toEqual([{ method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: OWN }]);
+    expect(cf.current()!.rules.map(rule => [rule.id, rule.ref])).toEqual([['f1', 'customer_rocket'], ['legacy', REF], ['f2', 'customer_ssl']]);
+    expect(result.proof).toMatchObject({ rule_id: 'legacy', ref: REF });
+    const journal = await getStore().listDocs<any>(`${JOB}/transport_compression_writes`);
+    expect(journal).toEqual([expect.objectContaining({ state: 'submitted', method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, rule: OWN })]);
+  });
+
+  it('moves a Site-only ref rule that still names the previously frozen hosts', async () => {
+    const cf = zone([{ ...OWN, id: 'legacy', ref: LEGACY, expression: '(http.host in {"old.example.com"})' }]);
+    const result = await ensureTransportCompressionRule(cf.client, { ...input, previousHosts: ['old.example.com'] });
+    expect(cf.writes).toEqual([{ method: 'PATCH', route: `/zones/${ZONE}/rulesets/rs1/rules/legacy`, body: OWN }]);
+    expect(result.proof).toMatchObject({ rule_id: 'legacy', ref: REF, hosts: ['www.example.com'] });
+  });
+
+  it('never modifies a Site-only ref rule for other hosts: another Organization’s Site may have the same id', async () => {
+    const theirs = { ...OWN, id: 'theirs', ref: LEGACY, expression: '(http.host in {"shop.other-org.com"})' };
+    const cf = zone([theirs]);
+    const result = await ensureTransportCompressionRule(journaled(cf.client), { ...input, previousHosts: ['old.example.com'] });
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }]);
+    expect(cf.current()!.rules[0]).toEqual(theirs);
+    expect(result.proof).toMatchObject({ rule_id: 'r1', ref: REF });
+    // Another Organization's own rule (its current ref) for the same Site id is just as foreign.
+    const other = { ...OWN, id: 'other', ref: transportRuleRef('other-org', 'site'), expression: '(http.host in {"shop.other-org.com"})' };
+    const shared = zone([other]);
+    expect((await ensureTransportCompressionRule(shared.client, input)).proof).toMatchObject({ rule_id: 'r1' });
+    expect(shared.current()!.rules[0]).toEqual(other);
+  });
+
+  it('accepts another enabled rule that also sets response body buffering to none', async () => {
+    const agreeing = { id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'none' }, enabled: true };
+    const cf = zone([agreeing]);
+    const result = await ensureTransportCompressionRule(cf.client, input);
+    expect(result.proof).toMatchObject({ rule_id: 'r1' });
+    expect(cf.writes).toEqual([{ method: 'POST', route: `/zones/${ZONE}/rulesets/rs1/rules`, body: OWN }]);
+    expect(cf.current()!.rules[0]).toEqual(agreeing);
+  });
+});
+
+describe('lease and write-scope errors', () => {
+  beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
+  const JOB = 'organizations/org/sites/site/deploys/job';
+
+  it('rethrows a lost lease instead of reporting it, and writes nothing', async () => {
+    for (const lost of [new ConnectionError('Publication ownership changed.', 409, 'publication_lease_lost'), new Error('lease check failed')]) {
+      const cf = zone(FOREIGN);
+      const writer = journaledTransportProvider(cf.client, { jobPath: JOB, zoneId: ZONE, orgId: 'org', siteId: 'site', publicationHost: 'www.example.com', beforeWrite: async () => { throw lost; } });
+      await expect(ensureTransportCompressionRule(writer, input)).rejects.toBe(lost);
+      expect(cf.writes).toEqual([]);
+    }
+    expect(await getStore().listDocs(`${JOB}/transport_compression_writes`)).toEqual([]);
+  });
+
+  it('rethrows a write outside the Site’s own rule', async () => {
+    const cf = zone(FOREIGN);
+    const writer = journaledTransportProvider(cf.client, { jobPath: JOB, zoneId: ZONE, orgId: 'org', siteId: 'another-site', publicationHost: 'www.example.com' });
+    await expect(ensureTransportCompressionRule(writer, input)).rejects.toMatchObject({ code: 'transport_rule_write_mismatch' });
+    expect(cf.writes).toEqual([]);
+  });
+});
+
 describe('journaledTransportProvider', () => {
   beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
 
   it('journals its own rule writes after the lease check and refuses any other write', async () => {
     const cf = zone(FOREIGN);
     const lease = vi.fn(async () => {});
-    const writer = journaledTransportProvider(cf.client, { jobPath: 'organizations/org/sites/site/deploys/job', zoneId: ZONE, siteId: 'site', publicationHost: 'www.example.com', beforeWrite: lease });
+    const writer = journaledTransportProvider(cf.client, { jobPath: 'organizations/org/sites/site/deploys/job', zoneId: ZONE, orgId: 'org', siteId: 'site', publicationHost: 'www.example.com', beforeWrite: lease });
     await ensureTransportCompressionRule(writer, input);
     expect(lease).toHaveBeenCalledTimes(1);
     const journal = await getStore().listDocs<any>('organizations/org/sites/site/deploys/job/transport_compression_writes');
@@ -205,6 +285,14 @@ describe('prepareTransportCompression', () => {
     expect(result).toMatchObject({ frozen: null, report: { state: 'permission_required', zone_id: ZONE } });
   });
 
+  it('rethrows a lost lease from the rule write instead of recording a report', async () => {
+    await connect(`${BASE} config-settings.read config-settings.write`);
+    const cf = zoneProvider(null);
+    const lost = new ConnectionError('Publication ownership changed.', 409, 'publication_lease_lost');
+    await expect(prepareTransportCompression({ ...ctx, beforeWrite: async () => { throw lost; } })).rejects.toBe(lost);
+    expect(cf.writes).toEqual([]);
+  });
+
   it('reports a refused rule as unavailable and never throws', async () => {
     await connect(`${BASE} config-settings.read config-settings.write`);
     zoneProvider([{ id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]);
@@ -257,5 +345,46 @@ describe('transport compression scopes and capability', () => {
     report = await cloudflarePermissionReport('org', 'default');
     expect(report.capabilities.find(item => item.capability === 'transport_compression')).toMatchObject({ status: 'available', missing_scopes: [] });
     expect(report.permission_update.required).toBe(false);
+  });
+});
+
+describe('recheckTransportCompression', () => {
+  const report = { state: 'enabled' as const, code: 'rule_verified' as const, message: 'verified', hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF, checked_at: '2026-12-01T00:00:00.000Z' };
+  const recheck = (...value: any[]) => recheckTransportCompression({ orgId: 'org', groupId: 'default', report: value.length ? value[0] : report });
+  beforeEach(() => { dns.provider.mockReset(); });
+
+  it('reads the rule once and records nothing while it still matches', async () => {
+    const cf = zone([...FOREIGN, { ...OWN, id: 'own' }, { id: 'n', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'none' }, enabled: true }]);
+    dns.provider.mockImplementation(cf.client);
+    expect(await recheck()).toBeNull();
+    expect(dns.provider).toHaveBeenCalledTimes(1);
+    expect(dns.provider).toHaveBeenCalledWith(ENTRYPOINT, { missing: true });
+  });
+
+  it.each([
+    ['removed', [...FOREIGN]],
+    ['disabled', [{ ...OWN, id: 'own', enabled: false }]],
+    ['other hosts', [{ ...OWN, id: 'own', expression: '(http.host in {"other.example.com"})' }]],
+    ['other settings', [{ ...OWN, id: 'own', action_parameters: { response_body_buffering: 'none', rocket_loader: true } }]],
+    ['duplicated', [{ ...OWN, id: 'a' }, { ...OWN, id: 'b' }]],
+    ['overridden', [{ ...OWN, id: 'own' }, { id: 'c', ref: 'customer', expression: 'true', action: 'set_config', action_parameters: { response_body_buffering: 'standard' }, enabled: true }]],
+    ['entrypoint deleted', null],
+  ])('returns a degraded report when the rule was %s', async (_case, rules) => {
+    dns.provider.mockImplementation(zone(rules as any).client);
+    const degraded = await recheck();
+    expect(degraded).toMatchObject({ state: 'degraded', code: 'rule_changed', hosts: ['www.example.com'], zone_id: ZONE, rule_ref: REF, checked_at: expect.any(String) });
+    expect(degraded!.message).toContain(REF);
+    expect(degraded!.checked_at).not.toBe(report.checked_at);
+  });
+
+  it('changes nothing when Cloudflare cannot answer or the publication froze no rule', async () => {
+    dns.provider.mockRejectedValue(new ProviderError('Cloudflare', 500, []));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await recheck()).toBeNull();
+    dns.provider.mockReset();
+    for (const value of [null, undefined, { ...report, state: 'permission_required' }, { ...report, state: 'degraded', code: 'rule_changed' }, { ...report, zone_id: undefined }]) {
+      expect(await recheck(value)).toBeNull();
+    }
+    expect(dns.provider).not.toHaveBeenCalled();
   });
 });

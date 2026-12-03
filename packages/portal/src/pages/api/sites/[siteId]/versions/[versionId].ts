@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
+import { pruneBulkRedirectsAfter } from '../../../../../lib/publishing/bulk-redirects';
 import { paths, MAIN_VERSION_ID } from '@typeroll/shared';
 
 /** Delete a branch. Main can never be deleted. */
@@ -25,5 +26,7 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   // history — so nothing survives as an orphan. If a new branch is later
   // created with a name that slugs to the same id, it starts clean.
   await store.deleteTree(docPath);
+  // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
+  await pruneBulkRedirectsAfter(owner_org_id, 'version_deleted');
   return json({ ok: true });
 };

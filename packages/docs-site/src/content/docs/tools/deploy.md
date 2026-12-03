@@ -197,6 +197,11 @@ the records that changed after the baseline was published, each with a time:
 A baseline published before Core 0.3.36 has no recorded paths and says
 `details_unavailable: "baseline_predates_details"`.
 
+`changed_by` is only for callers acting for the organization that owns the
+site. A site shared with another organization, or a credential minted through
+that share, gets each change without `changed_by`; the Publish menu then shows
+the changes without who made them.
+
 `build_engine` compares the Node.js version the organization's build engine
 runs (`node_version`) with the one this Typeroll builds with
 (`required_node_version`). `blocks_publication: true` means a publication is
@@ -218,8 +223,14 @@ One read-only answer before publishing (Core 0.3.36; REST `GET
 - `steps`: what is left, in order, each with the tool that does it;
 - `estimate`: `typical_minutes` from the site's last successful publications
   and `longer_because`;
+- `builds_ahead`: the organization's other builds that run first;
 - `targets`, `production`, `build_engine` and `impact`, the full
   `get_publication_impact` comparison.
+
+A caller outside the organization that owns the site, such as an organization
+the site is shared with, sees only this site's builds in `builds_ahead` and no
+`changed_by` in `impact`: the owner's other sites, actors and API keys are not
+theirs. The `other_builds_running` note still counts the builds that go first.
 
 It starts nothing: an engine update and the publication stay explicit calls.
 The portal's Publish menu shows the same blockers, notes and estimate.

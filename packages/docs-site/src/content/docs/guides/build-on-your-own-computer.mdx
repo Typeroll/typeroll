@@ -31,8 +31,10 @@ own Site.
   must show a verified Cloudflare or GitHub Actions engine. See
   [Cloudflare hosting and builds](../../publishing/cloudflare/#set-up-once-per-organization).
 - The **Typeroll Build Agent** app for macOS, Windows or Linux on the computer
-  that builds. It updates itself; a version the Typeroll server no longer
-  accepts builds nothing until it has updated.
+  that builds. The signed macOS and Windows apps update themselves; on Linux,
+  and for any copy that is not the signed release, the app shows when a new
+  version is available and links to its download page. A version the Typeroll
+  server no longer accepts builds nothing until it has been updated.
 - A container engine on that computer. The app builds every publication inside
   a Linux container, and its setup assistant finds what is installed and shows
   every command before it runs anything:
@@ -68,7 +70,9 @@ own Site.
    - **An Organization** where you are owner or admin. The agent builds every
      Site that the Organization has enabled for local builds.
    - **One Site** that you administer. The agent builds only that Site, and
-     only while the Site is enabled for local builds.
+     only while the Site is enabled for local builds. Unless you are an
+     Organization owner or admin, this needs an Organization that uses member
+     roles and a role with administrator rights to its Sites.
 4. Select **Allow building on this computer**. The browser returns to the app,
    which registers the agent and starts waiting for work.
 
@@ -78,6 +82,10 @@ not, select **Cancel**.
 The approval creates a personal connection named **Build agent:** followed by
 the computer's name. It appears in **Account → AI connections**. One approval
 registers one agent; to set up another computer, sign in from its app.
+
+The computer's sign-in lasts 90 days. Then the app asks you to sign in again,
+which approves the computer anew. The **Build agents** card shows when each
+computer's sign-in expires.
 
 What the agent receives:
 
@@ -165,7 +173,9 @@ A step an agent has already started is never cancelled for the fallback. If
 the agent stops answering while it builds, Typeroll recovers the step as it does
 for any build engine that stops answering. When you stop the agent or quit the
 app while it is building, it gives the step back: the step is queued again at
-once, for another agent or the cloud engine.
+once, for another agent or the cloud engine. Giving a step back does not count
+as a failed attempt and does not restart the fallback time. When agents give
+the same step back a second time, only the cloud engine builds it.
 
 Builds an agent runs are not counted as running on the cloud provider account,
 so they do not delay other Sites' cloud builds.
@@ -178,7 +188,7 @@ Organization owners and admins see every agent of the Organization in the
 - its name and state: **online**, **busy** or **offline**
 - platform (macOS, Windows or Linux) and number of slots
 - scope: the whole Organization or one Site
-- when it was last seen
+- when it was last seen and when its sign-in expires
 - what it is building now
 - **Revoke**, which disconnects the agent and revokes its sign-in
 
@@ -201,7 +211,8 @@ An agent is also revoked when:
   connections**, or the sign-in expires;
 - the person who approved it leaves the Organization or loses the role the
   approval needed (owner or admin for an Organization agent, Site administrator
-  for a Site agent).
+  for a Site agent); or
+- its sign-in is 90 days old. The app then asks to sign in again.
 
 A revoked agent stops at its next request and takes no new builds. A build it
 had already started cannot be finished by it; Typeroll recovers that step as it
@@ -221,13 +232,25 @@ on the cloud engine shows the cloud engine again.
   your own computer. The sign-in returns only to the app on the same computer
   (a loopback address), never to a website.
 - Every build runs in its own Linux container, without access to your files
-  outside the build's own working area.
+  outside the build's own working area. With the sandbox, build code reaches
+  only the public internet: not this computer's own services, your local
+  network or the container engine's gateway.
 - Keep the computer trustworthy and updated. Typeroll publishes what the agent
   builds, so anyone who controls the computer could change what is published.
   Revoke the agent if the computer is lost or shared with people who should not
   publish.
 - Every approved computer can build, and so publish, the Sites its agent may
   build. Approve agents only on computers your Organization trusts.
+- A computer never changes what the cloud engine builds with. Agents do not
+  read or write the Organization's shared dependency cache, the cloud engine
+  ignores render and asset caches that agents saved, and revoking an agent
+  removes the caches it saved.
+- Revoking an agent stops its next request. Short-lived transfer permissions
+  that a build had already received stay valid until they expire (at most a
+  few hours for media), but nothing that agent builds is published after it
+  is revoked.
+- An agent can hold a step back from the cloud engine only until the fallback
+  time ends, even if it says it is ready and then does not build.
 
 ## Cloud and self-hosting
 

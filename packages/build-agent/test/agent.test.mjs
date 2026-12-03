@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { BuildAgent, jobRevision, jobSecrets } from '../src/core/agent.mjs';
 import { CAPABILITIES, fakeClient, fakeRunner, job, revokedError, tick } from './helpers.mjs';
 
-const agent = (options = {}) => new BuildAgent({ capabilities: CAPABILITIES, container: { ok: true, engine: 'docker', version: '29.5.2' }, concurrency: 2, sleep: () => new Promise(() => {}), ...options });
+const agent = (options = {}) => new BuildAgent({ capabilities: CAPABILITIES, container: { ok: true, engine: 'docker', version: '29.5.2', sandbox: 'bubblewrap' }, concurrency: 2, sleep: () => new Promise(() => {}), ...options });
 
 test('claims fill the slots and no more', async () => {
   const client = fakeClient({ claims: [job('a'), job('b'), job('c')] }), runner = fakeRunner();
@@ -49,7 +49,7 @@ test('heartbeats describe slots, the container and active builds with stage and 
   runner.started[0].onLine('Preparing media 50/100');
   await subject.heartbeatOnce();
   const payload = client.calls.filter(([name]) => name === 'heartbeat').at(-1)[1];
-  assert.deepEqual(payload, { state: 'ready', slots_total: 2, slots_free: 1, container: { ok: true, engine: 'docker', version: '29.5.2' },
+  assert.deepEqual(payload, { state: 'ready', slots_total: 2, slots_free: 1, container: { ok: true, engine: 'docker', version: '29.5.2', sandbox: 'bubblewrap' },
     active: [{ task: job('a').key, site_id: 'site_x', kind: 'publication', stage: 'media', progress: 0.395 }] });
   assert.deepEqual(subject.snapshot().active[0].log, ['Preparing media 50/100']);
 });
@@ -193,4 +193,51 @@ test('update_required from a heartbeat or a 426 claim stops claiming; the queue 
   await subject.heartbeatOnce();
   assert.equal(events.length, 2);
   assert.equal(subject.canClaim(), false);
+});
+
+test('no step is claimed or started while the sandbox is unknown or unavailable', async () => {
+  for (const sandbox of [undefined, 'unavailable', 'unconfined']) {
+    const client = fakeClient({ claims: [job('a')] });
+    const subject = agent({ client, runner: fakeRunner(), container: { ok: true, engine: 'docker', version: '29.5.2', ...(sandbox ? { sandbox } : {}) } });
+    assert.equal(subject.canClaim(), false, String(sandbox));
+    assert.equal(subject.heartbeatPayload().state, 'unavailable');
+    assert.equal(subject.heartbeatPayload().container.ok, false);
+    assert.equal(await subject.claimOnce(), 'skipped');
+    assert.equal(client.calls.filter(([name]) => name === 'claim').length, 0);
+  }
+});
+
+test('a claimed step that cannot start is handed back at once', async () => {
+  const client = fakeClient({ claims: [job('a')] });
+  const runner = { start() { throw Error('The build sandbox is not known yet; no step starts.'); } };
+  const subject = agent({ client, runner });
+  assert.equal(await subject.claimOnce(), 'error');
+  assert.deepEqual(client.released.map(entry => entry.key), [job('a').key]);
+  assert.equal(subject.active.size, 0);
+});
+
+test('a revoked agent says why, by the coordinator\'s reason', async () => {
+  const { REVOKED_MESSAGES } = await import('../src/core/agent.mjs');
+  for (const reason of ['expired', 'revoked', 'grant_revoked', 'role_removed']) {
+    const client = fakeClient({ heartbeat: { revoked: true, reason } });
+    const subject = agent({ client, runner: fakeRunner() });
+    const reasons = []; subject.on('revoked', value => reasons.push(value));
+    await subject.heartbeatOnce();
+    assert.equal(subject.lastError, REVOKED_MESSAGES[reason]);
+    assert.deepEqual(reasons, [reason]);
+    assert.equal(subject.snapshot().revoked_reason, reason);
+  }
+  assert.match(REVOKED_MESSAGES.expired, /expired after 90 days.*[Ss]ign in again/);
+  const { PortalError } = await import('../src/core/api.mjs');
+  const subject = agent({ client: fakeClient({ claims: [new PortalError(401, 'revoked', 'build_agent_revoked', { reason: 'role_removed' })] }), runner: fakeRunner() });
+  await subject.claimOnce();
+  assert.equal(subject.lastError, REVOKED_MESSAGES.role_removed);
+});
+
+test('a 403 cache refusal never revokes the agent', async () => {
+  const { PortalError } = await import('../src/core/api.mjs');
+  const subject = agent({ client: fakeClient({ claims: [new PortalError(403, 'Agents never write the dependency cache.', 'build_agent_cache_write_refused')] }), runner: fakeRunner() });
+  assert.equal(await subject.claimOnce(), 'error');
+  assert.equal(subject.revoked, false);
+  assert.equal(subject.canClaim(), true);
 });

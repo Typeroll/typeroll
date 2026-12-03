@@ -132,14 +132,15 @@ describe('signed-in MCP consent', () => {
     expect((await exchange(refreshBody)).status).toBe(400);
     expect(await verifyApiToken(verified.apiKey)).toBeNull();
   });
-  it('accepts the token just rotated only within a short window and returns the same successor', async () => {
+  it('accepts the token just rotated only within ten seconds and returns the same successor', async () => {
     const { advanceRefreshChain, startRefreshChain } = await import('../../lib/mcp-tokens');
     const token = (jti: string) => ({ apiKey: 'key', audience: 'resource', kind: 'refresh' as const, clientId: 'client', jti, exp: Math.floor(Date.now() / 1000) + 3600 });
     const now = Date.now();
     await startRefreshChain('prefix', 'client', 'first');
     expect(await advanceRefreshChain(token('first'), 'prefix', 'second', now)).toBe('second');
-    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 60_000)).toBe('second');
-    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 60_001)).toBeNull();
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 5_000)).toBe('second');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 10_000)).toBe('second');
+    expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 11_000)).toBeNull();
     expect(await advanceRefreshChain(token('other'), 'prefix', 'unused', now)).toBeNull();
     expect(await advanceRefreshChain(token('second'), 'prefix', 'third', now + 1000)).toBe('third');
     expect(await advanceRefreshChain(token('first'), 'prefix', 'unused', now + 1000)).toBeNull();

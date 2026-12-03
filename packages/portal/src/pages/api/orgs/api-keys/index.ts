@@ -2,10 +2,14 @@
 // keys created here have null site_id and the lookup index resolves them
 // to the full owned + shared-in site list at auth time. The public-API
 // equivalent is /api/v1/organization/api-keys.
+//
+// Minting a key needs a sign-in from the last ten minutes, like a personal
+// API token: the key outlives the session that creates it.
 
 import type { APIRoute } from 'astro';
 import { requireOrganizationOwnerOrAdmin, json } from '../../../../lib/access';
 import { apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../lib/api-keys';
+import { hasRecentSignIn, REAUTHENTICATION_REQUIRED } from '../../../../lib/recent-sign-in';
 
 /** Organization owners and admins only, whether or not the organization
  *  enforces member roles. An org-scoped key acts as admin over every owned
@@ -25,6 +29,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const guard = await requireOrganizationOwnerOrAdmin(cookies, ORG_API_KEY_REFUSAL);
   if (!guard.ok) return guard.response;
   const session = guard.value;
+  if (!hasRecentSignIn(session)) {
+    const response = json({ error: 'Sign in again to create an API key.', code: REAUTHENTICATION_REQUIRED }, 403);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  }
 
   const parsed = parseApiKeyName(await request.json().catch(() => ({})));
   if ('error' in parsed) return json({ error: parsed.error }, 400);

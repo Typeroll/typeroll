@@ -7,9 +7,10 @@ vi.mock('../../lib/api-auth', () => ({ requireApiKey: async () => ({ ok: true, v
 vi.mock('../../lib/datastore', () => ({ getStore: () => ({ getDoc: async () => mocks.installation }) }));
 vi.mock('../../lib/extensions/native-admin', () => ({ approvedNativeAdmin: async () => mocks.approved }));
 vi.mock('../../lib/extensions/resolution', () => ({ resolveExtensionVersion: async () => ({ version: { version: '2.0.0', manifest: { admin: { pages: [{ id: 'settings', native: { api_base_url: 'https://apps.example.org/v1' } }] } } } }) }));
-vi.mock('../../lib/extensions/auth', () => ({ signDelegatedExtensionToken: mocks.signed, extensionIssuer: () => 'https://cms.example.org' }));
+vi.mock('../../lib/extensions/auth', async importOriginal => ({ ...await importOriginal<object>(), signDelegatedExtensionToken: mocks.signed, extensionIssuer: () => 'https://cms.example.org' }));
 vi.mock('../../lib/extensions/admin-request', async importOriginal => ({ ...await importOriginal<object>(), requestApprovedAdmin: mocks.request }));
-import { adminDestination } from '../../lib/extensions/admin-request';
+import { createHash } from 'node:crypto';
+import { adminDestination, adminRequestBody } from '../../lib/extensions/admin-request';
 import { POST } from '../../pages/api/v1/sites/[siteId]/extensions/[installationId]/admin-request';
 const call = (input: object = {}) => POST({ params: { siteId: 'site', installationId: 'install' }, request: new Request('https://cms.example.org/api', { method: 'POST', body: JSON.stringify({ page_id: 'settings', path: '/admin/preferences', method: 'GET', ...input }) }) } as never);
 describe('approved app administration through API', () => {
@@ -20,6 +21,22 @@ describe('approved app administration through API', () => {
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(mocks.request.mock.calls[0]?.[0]?.toString()).toBe('https://apps.example.org/v1/admin/preferences?page_id=profile-1');
     expect(mocks.signed).toHaveBeenCalledWith(expect.objectContaining({ sub: 'api-key:synthetic', installation_id: 'install', permission: 'admin' }));
+  });
+  it('binds a GET proof to its method, path with query and the empty body', async () => {
+    expect((await call({ query: { page_id: 'profile-1', q: 'a b' } })).status).toBe(200);
+    expect(mocks.signed).toHaveBeenCalledTimes(1);
+    expect(mocks.signed).toHaveBeenCalledWith(expect.objectContaining({ token_use: 'portal_admin', method: 'GET',
+      path: '/v1/admin/preferences?page_id=profile-1&q=a+b',
+      body_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' }));
+    expect(mocks.request.mock.calls[0]?.[0]?.toString()).toBe('https://apps.example.org/v1/admin/preferences?page_id=profile-1&q=a+b');
+  });
+  it('binds a POST proof to the SHA-256 of the exact body bytes it forwards', async () => {
+    expect((await call({ method: 'POST', body: { b: 1, a: 'å' } })).status).toBe(200);
+    const forwarded = mocks.request.mock.calls[0]?.[1];
+    expect(forwarded.bodyJson).toBe('{"b":1,"a":"å"}');
+    expect(adminRequestBody(forwarded)).toBe(forwarded.bodyJson);
+    expect(mocks.signed).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', path: '/v1/admin/preferences',
+      body_sha256: createHash('sha256').update(Buffer.from('{"b":1,"a":"å"}', 'utf8')).digest('hex') }));
   });
   it('denies nonadmins, installation delegation, disabled apps and unapproved releases', async () => {
     mocks.ctx.permission = 'write'; expect((await call()).status).toBe(403);

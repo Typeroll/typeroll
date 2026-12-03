@@ -4,14 +4,29 @@ import { validVersion } from './versions.mjs';
 /** Sent on every agent request; the coordinator refuses claims from versions below its minimum (426). */
 export const VERSION_HEADER = 'Typeroll-Build-Agent-Version';
 
+/** Why the coordinator revoked an agent (`reason` of a revoked heartbeat, `details.reason` of 401 build_agent_revoked). */
+export const REVOKED_REASONS = ['revoked', 'grant_revoked', 'role_removed', 'expired'];
+export const revokedReason = value => REVOKED_REASONS.includes(value) ? value : 'revoked';
+
+/**
+ * 403 answers that refuse one action of a step and say nothing about the
+ * agent's own credential. The agent never asks for a dependency cache upload,
+ * but a 403 for it must never read as a revocation.
+ */
+export const NON_REVOKING_REFUSALS = new Set(['build_agent_cache_write_refused']);
+
 /** A refusal or failure from the portal. `revoked` means this agent may no longer act. */
 export class PortalError extends Error {
   constructor(status, message, code, details) {
     super(message); this.status = status; this.code = code ?? `http_${status}`; this.details = details;
-    this.revoked = status === 401 || status === 403;
+    this.revoked = status === 401 || (status === 403 && !NON_REVOKING_REFUSALS.has(this.code));
+    this.reason = this.revoked ? revokedReason(details?.reason) : undefined;
     this.updateRequired = status === 426 || this.code === 'build_agent_update_required';
   }
 }
+
+/** An ISO 8601 time the portal named (the agent secret's expiry), or null. */
+export const isoTime = value => typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : null;
 
 const AGENT_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 const SECRET = /^[a-zA-Z0-9_-]{16,512}$/;
@@ -42,7 +57,7 @@ export async function registerAgent({ portal, accessToken, name, platform, arch,
   const body = await portalJson(response, 'Registering this computer');
   if (!AGENT_ID.test(body?.agent_id ?? '') || !SECRET.test(body?.agent_secret ?? '') || !AGENT_ID.test(body?.org_id ?? '') || (body.site_id !== undefined && body.site_id !== null && !AGENT_ID.test(body.site_id)))
     throw new PortalError(502, 'The portal answered the registration with an unexpected response.', 'invalid_registration_response');
-  return { agent_id: body.agent_id, org_id: body.org_id, site_id: body.site_id ?? null, agent_secret: body.agent_secret, org_name: body.org_name, site_name: body.site_name };
+  return { agent_id: body.agent_id, org_id: body.org_id, site_id: body.site_id ?? null, agent_secret: body.agent_secret, org_name: body.org_name, site_name: body.site_name, expires_at: isoTime(body.expires_at) };
 }
 
 /** The coordinator's version gate, from a heartbeat or a 426 claim answer. */
@@ -55,7 +70,8 @@ export function versionGate(body) {
 export function heartbeatSettings(body) {
   const sites = body?.enabled_sites === 'all' ? 'all' : Array.isArray(body?.enabled_sites) ? body.enabled_sites.filter(site => typeof site === 'string') : [];
   const bounded = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
-  return { enabled_sites: sites, fallback_ms: bounded(body?.fallback_ms, 0, 3_600_000, 60_000), poll_ms: bounded(body?.poll_ms, 1000, 60_000, 5000), revoked: body?.revoked === true, ...versionGate(body) };
+  const revoked = body?.revoked === true;
+  return { enabled_sites: sites, fallback_ms: bounded(body?.fallback_ms, 0, 3_600_000, 60_000), poll_ms: bounded(body?.poll_ms, 1000, 60_000, 5000), revoked, ...(revoked ? { reason: revokedReason(body?.reason) } : {}), ...versionGate(body) };
 }
 
 /** The agent's own calls. Build steps use their job's lease token, never this credential. */

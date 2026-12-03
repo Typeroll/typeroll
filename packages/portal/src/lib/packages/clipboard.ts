@@ -42,6 +42,7 @@ import { parsePagePosition, placePackageBlocks, type PagePosition, type PlaceCtx
 import type { PackageImportReport, PreparedImport } from './package-import';
 import { isRecord } from './package-common';
 import { memoryFiles, PackageError, packageIntegrity, sha256Hex, type PackageFiles } from './package-zip';
+import { listAllPackageScripts, type PackageScript } from './package-scripts';
 
 /** This portal's origin, as copied clipboards name it. */
 export function portalOrigin(request: Request, env: NodeJS.ProcessEnv = process.env): string {
@@ -74,6 +75,8 @@ export interface CopyResult {
   clipboard_html: string;
   count: { top: number; total: number };
   warnings: string[];
+  /** JavaScript in the copied blocks and the block types they bring: pasting it needs allow_scripts: true. */
+  scripts: PackageScript[];
 }
 
 /** Check a copy request body: { page_id, block_ids }. */
@@ -121,7 +124,8 @@ export async function copyBlocks(ctx: CopyCtx, input: { page_id: string; block_i
   if (new TextEncoder().encode(text).byteLength > BLOCK_CLIPBOARD_MAX_BYTES) {
     throw new PackageError(`The copied blocks hold more than ${BLOCK_CLIPBOARD_MAX_BYTES / 1024 / 1024} MB of content; copy fewer at a time`, 413, 'clipboard_too_large');
   }
-  return { clipboard, clipboard_text: text, clipboard_html: blockClipboardHtml(clipboard), count: blockClipboardCount(clipboard), warnings: built.warnings };
+  const scripts = listAllPackageScripts(built.manifest, await vstore.blockTypes(ctx.orgId, ctx.siteId, ctx.versionId));
+  return { clipboard, clipboard_text: text, clipboard_html: blockClipboardHtml(clipboard), count: blockClipboardCount(clipboard), warnings: built.warnings, scripts };
 }
 
 // ── Paste ─────────────────────────────────────────────────────────────────
@@ -131,7 +135,11 @@ export type SourceAccess = (siteId: string) => Promise<{ orgId: string } | null>
 
 export interface PasteCtx extends PlaceCtx { portal: string }
 
-export interface PasteRequest extends PagePosition { clipboard: BlockClipboard }
+export interface PasteRequest extends PagePosition {
+  clipboard: BlockClipboard;
+  /** The person confirmed the JavaScript the blocks add (package_scripts_confirmation_required lists it). */
+  allow_scripts?: boolean;
+}
 
 export interface PasteResult {
   report: PackageImportReport;
@@ -143,7 +151,7 @@ export interface PasteResult {
   message: string;
 }
 
-const PASTE_KEYS = ['clipboard', 'page_id', 'after_block_id', 'position', 'parent_id', 'slot_index'];
+const PASTE_KEYS = ['clipboard', 'page_id', 'after_block_id', 'position', 'parent_id', 'slot_index', 'allow_scripts'];
 
 /** Check a paste request body. `clipboard` is the clipboard text or its parsed object. */
 export function parsePasteRequest(body: unknown): PasteRequest {
@@ -151,10 +159,11 @@ export function parsePasteRequest(body: unknown): PasteRequest {
   const unknown = Object.keys(body).filter(key => !PASTE_KEYS.includes(key));
   if (unknown.length) throw new PackageError(`Unknown fields: ${unknown.join(', ')}. Accepted: ${PASTE_KEYS.join(', ')}`, 400, 'clipboard_paste_invalid');
   if (typeof body.page_id !== 'string' || !body.page_id) throw new PackageError('page_id is required', 400, 'clipboard_paste_invalid');
+  if (body.allow_scripts !== undefined && typeof body.allow_scripts !== 'boolean') throw new PackageError('allow_scripts must be true or false', 400, 'clipboard_paste_invalid');
   if (body.clipboard === undefined || body.clipboard === null || body.clipboard === '') throw new PackageError('clipboard is required: the text copy_blocks returned (clipboard_text) or its clipboard object', 400, 'clipboard_invalid');
   let clipboard: BlockClipboard;
   try { clipboard = parseBlockClipboard(body.clipboard); } catch (error) { rethrowClipboard(error); }
-  return { clipboard, page_id: body.page_id, ...parsePagePosition(body, 'clipboard_paste_invalid') };
+  return { clipboard, page_id: body.page_id, ...parsePagePosition(body, 'clipboard_paste_invalid'), ...(body.allow_scripts !== undefined ? { allow_scripts: body.allow_scripts as boolean } : {}) };
 }
 
 const PRIVATE_ADDRESS = /(?:https?:\/\/[^"\s<>()\\]*?)?\/api\/sites\/([a-zA-Z0-9_%.-]+)\/media\/([a-zA-Z0-9_%.-]+)\/content/g;
@@ -335,7 +344,7 @@ export async function pasteBlocks(ctx: PasteCtx, request: PasteRequest, deps: { 
   const known = new Set<string>([...buildCoreBlockRegistry().keys(), ...(await vstore.blockTypes(ctx.orgId, ctx.siteId, ctx.versionId)).map(type => type.id)]);
   let prepared: PreparedImport | null = null;
   const result = await placePackageBlocks(ctx, read, read.manifest.contents.blocks ?? [], request, {
-    code: 'clipboard_paste_invalid', media: io,
+    code: 'clipboard_paste_invalid', media: io, ...(request.allow_scripts !== undefined ? { allowScripts: request.allow_scripts } : {}),
     prepare: (plan) => {
       prepared = plan;
       for (const entry of plan.plan.block_types) known.add(entry.to);

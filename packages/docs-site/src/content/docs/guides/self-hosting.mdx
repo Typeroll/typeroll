@@ -445,11 +445,28 @@ sibling of the portal on the same cookie domain.
    write APIs on a preview host must return 404. Expired and revoked tickets must
    fail. Test before sharing links with users.
 
-The origin label is derived from the Organization, Site and Version. Signed
+The origin label is derived from the Organization, Site and Version, and from
+what the origin serves: the editor canvas, which runs no site scripts, and
+standalone previews and shared links, which do, always get different origins.
+Both allow framing only by the portal. Signed
 links authorize reads; preview hosts never establish a portal session. The
 iframe and response sandbox keep forms/scripts enabled but block top navigation
 and workers. Editor messages require the expected frame, exact origin and canvas
 identifier. Site HTML never receives portal cookies.
+
+Previews of different Sites run site scripts on sibling hosts under the same
+preview domain. Browsers let sibling hosts share cookies set for the parent
+domain unless that domain is a public suffix, so submit the preview domain to
+the private section of the [Public Suffix List](https://publicsuffix.org/) and
+wait for browsers to ship it before relying on cookie isolation between Sites'
+previews. Until then, treat cookies on preview hosts as visible to every
+previewed Site.
+
+A signed preview link is a bearer link with a bounded lifetime (at most 24
+hours). Removing a member does not end the links that member already created;
+they keep working until they expire. When that matters, revoke the link.
+Revoking a Site share or an API key ends every link minted for the affected
+Sites at once.
 
 Other runtime integrations can set `PREVIEW_ORIGIN_TEMPLATE` directly and route
 that wildcard to the portal. A fixed suffix in the first label, such as

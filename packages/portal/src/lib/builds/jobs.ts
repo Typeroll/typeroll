@@ -41,7 +41,8 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const supportsMediaBatches = files['scripts/media.mjs']?.includes('export async function prepareMediaBatch(');
   const mediaTotal = kind === 'static_verification' ? JSON.parse(files['verification.json']).checks.length : supportsMediaBatches ? (publication?.media_manifest?.entries?.length ?? 0) + (publication?.retained_media_manifests ?? []).reduce((sum: number, manifest: any) => sum + manifest.entries.length, 0) : 0;
   const scope = publication && kind === 'publication' ? mediaPreparationScope(publication) : null;
-  const reuse = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const proven = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const reuse = proven && await mediaReuseHeld(identity.org_id, identity.site_id) ? 0 : proven;
   const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
   const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
@@ -57,6 +58,43 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   try { await dispatchPendingBuild(identity.org_id, queued.key, config); }
   catch (error) { await new OrganizationBuildQueue().cancel(identity.org_id, queued.key); throw error; }
   return queued;
+}
+
+/**
+ * A publication may skip media preparation when a verified earlier
+ * publication proves it (media_preparation_scope.reused). That proof cannot
+ * see a prepared file removed since then: materialization then fails
+ * ("Prepared media is unavailable"), and every redeploy would reuse the same
+ * proof and fail the same way. So a Site whose reusing build failed in the
+ * media stage is held to full preparation until a publication that prepared
+ * everything completes. The hold lives in Core, so it also works with engines
+ * and frozen renderers that predate it. Tasks are ordered by when they were
+ * queued, so a late-read old failure cannot undo a newer full preparation.
+ */
+export const mediaReuseHoldPath = (org: string, site: string) => `organizations/${org}/media_preparation_holds/${site}`;
+export interface MediaReuseHold { held: boolean; failed_task: string | null; failed_queued_at: number; cleared_queued_at: number }
+
+/** Unreadable state never grants reuse: a full preparation is always correct, only slower. */
+async function mediaReuseHeld(org: string, site: string) {
+  try { return (await getStore().getDoc<MediaReuseHold>(mediaReuseHoldPath(org, site)))?.held === true; }
+  catch { return true; }
+}
+
+async function recordMediaReuseOutcome(org: string, key: string, task: BuildTask) {
+  const failedReuse = task.status === 'failed' && (task.media_reused ?? 0) > 0 && /^media_/.test(task.error_code ?? '');
+  const fullPreparation = task.status === 'completed' && (task.media_reused ?? 0) === 0 && (task.media_total ?? 0) > 0;
+  if ((!failedReuse && !fullPreparation) || !task.identity?.site_id) return;
+  const store = getStore(), path = mediaReuseHoldPath(org, task.identity.site_id), queuedAt = task.created_at ?? 0;
+  const hold = await store.getDoc<MediaReuseHold>(path);
+  if (failedReuse) {
+    if (hold && (hold.cleared_queued_at > queuedAt || (hold.held && hold.failed_queued_at >= queuedAt))) return;
+    await store.setDoc(path, { held: true, failed_task: key, failed_queued_at: queuedAt, cleared_queued_at: hold?.cleared_queued_at ?? 0 } satisfies MediaReuseHold);
+    return;
+  }
+  if (!hold?.held || queuedAt < hold.failed_queued_at) return;
+  // Static verification counts its checks in media_total; only a publication prepares media.
+  if ((await store.getDoc<BuildInput>(buildInputPath(org, key)))?.kind !== 'publication') return;
+  await store.setDoc(path, { ...hold, held: false, cleared_queued_at: queuedAt } satisfies MediaReuseHold);
 }
 
 /** Whether a runner claimed another step of this organization since `since` (it served that step instead). */
@@ -259,6 +297,8 @@ export async function completedBuild(org: string, key: string) {
   let task = await getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`);
   if (!task) throw new ConnectionError('The frozen build was not found.', 409);
   if (queuedBuildExpired(task)) { await expireQueuedBuild(getStore(), org, key); task = (await getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`))!; }
+  // Best effort: it must never replace the build's own outcome or failure message.
+  await recordMediaReuseOutcome(org, key, task).catch(error => console.warn(`[builds] media preparation hold for ${key} not recorded: ${error instanceof Error ? error.message : String(error)}`));
   if (['failed', 'cancelled'].includes(task.status)) {
     if (task.seo_report && !task.seo_report.passed) {
       const issue = task.seo_report.errors[0];

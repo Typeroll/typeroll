@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { decodeWindowsOutput, detectEnvironment, hasSubordinateIds, linuxDistribution } from '../src/core/setup/detect.mjs';
 import { DOCKER_DESKTOP_LICENSE, sandboxExplanation, setupPlan } from '../src/core/setup/plan.mjs';
-import { PINNED, displayCommand, downloadVerified, elevatedWslInstall, limaCommands, limaDockerWrapper, linuxInstallCommand, managedPaths, pkexec, subordinateIdsCommand } from '../src/core/setup/runtimes.mjs';
+import { LIMA_HOST_BLOCK_SCRIPT, LIMA_PORT_FORWARDS, PINNED, displayCommand, displayCommands, downloadVerified, elevatedWslInstall, limaCommands, limaDockerWrapper, limaInstallCommand, linuxInstallCommands, managedPaths, nextFreeSubordinateRange, pkexec, subordinateIdsCommand, windowsPodmanCommands } from '../src/core/setup/runtimes.mjs';
 import { SetupAssistant } from '../src/core/setup/assistant.mjs';
 
 /** A computer described by command answers; anything unlisted is "not installed". */
@@ -21,7 +21,7 @@ test('detection never prompts: only non-interactive commands', async () => {
   for (const platform of ['darwin', 'win32', 'linux']) {
     const computer = machine({});
     await detectOn(platform, computer);
-    assert.ok(computer.calls.every(call => !/^sudo (?!-n true$)/.test(call) && !call.startsWith('pkexec ') || call === 'pkexec --version'), `${platform}: ${computer.calls.join(', ')}`);
+    assert.ok(computer.calls.every(call => !/^sudo (?!-n true$)/.test(call) && !/^(\/usr\/bin\/)?pkexec /.test(call) || call === '/usr/bin/pkexec --version'), `${platform}: ${computer.calls.join(', ')}`);
     assert.ok(!computer.calls.some(call => /RunAs|Start-Process/.test(call)));
   }
 });
@@ -77,14 +77,13 @@ test('Windows: admin enables WSL 2 through UAC after a click; non-admins get a m
 
 test('Linux: sudo users get the exact package command, others a message; docker group is flagged root-equivalent', async () => {
   const ubuntu = 'ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04 LTS"\n';
-  const sudoer = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada sudo' }, 'pkexec --version': { stdout: 'pkexec version 124' } }, { '/etc/os-release': ubuntu }), {});
-  assert.deepEqual([sudoer.admin.is_admin, sudoer.admin.passwordless_sudo, sudoer.distribution.package_manager], [true, false, 'apt']);
+  const sudoer = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada sudo' }, '/usr/bin/pkexec --version': { stdout: 'pkexec version 124' } }, { '/etc/os-release': ubuntu }), {});
+  assert.deepEqual([sudoer.admin.is_admin, sudoer.admin.passwordless_sudo, sudoer.admin.pkexec, sudoer.distribution.package_manager], [true, false, true, 'apt']);
   const plan = setupPlan(sudoer);
   assert.equal(plan.recommended, 'linux:install-podman');
-  assert.equal(plan.paths[0].steps[0].command, 'sudo apt-get install -y podman uidmap slirp4netns passt');
-  assert.deepEqual(pkexec(linuxInstallCommand('apt')), ['pkexec', ['apt-get', 'install', '-y', 'podman', 'uidmap', 'slirp4netns', 'passt']]);
+  assert.equal(plan.paths[0].steps[0].command, 'sudo apt-get update && sudo apt-get install -y podman uidmap slirp4netns passt', 'apt refreshes its package lists first');
   for (const [manager, command] of [['dnf', 'dnf install -y podman passt'], ['zypper', 'zypper --non-interactive install podman passt'], ['pacman', 'pacman -S --needed --noconfirm podman passt']])
-    assert.equal(displayCommand(linuxInstallCommand(manager)), command);
+    assert.equal(displayCommands(linuxInstallCommands(manager)), command);
 
   const user = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada docker' }, 'docker --version': { stdout: 'Docker version 27.0.1' }, 'docker info': { code: 1 } }, { '/etc/os-release': 'ID=fedora\n' }));
   assert.equal(user.admin.can_elevate, false);
@@ -92,20 +91,60 @@ test('Linux: sudo users get the exact package command, others a message; docker 
   const userPlan = setupPlan(user);
   assert.equal(userPlan.recommended, 'linux:ask-admin');
   assert.match(userPlan.paths.find(entry => entry.id === 'linux:ask-admin').notes[0], /sudo dnf install -y podman passt/);
+  const missing = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada' } }, {}));
+  assert.equal(missing.engines.length, 0);
+});
+
+test('Linux: pkexec and every tool run by absolute path; several commands share one prompt', () => {
+  assert.deepEqual(pkexec(linuxInstallCommands('dnf')), ['/usr/bin/pkexec', ['/usr/bin/dnf', 'install', '-y', 'podman', 'passt']]);
+  assert.deepEqual(pkexec(linuxInstallCommands('apt')), ['/usr/bin/pkexec', ['/bin/sh', '-c', '/usr/bin/apt-get update && /usr/bin/apt-get install -y podman uidmap slirp4netns passt']]);
+  assert.deepEqual(pkexec([subordinateIdsCommand('ada')]), ['/usr/bin/pkexec', ['/usr/sbin/usermod', '--add-subuids', '100000-165535', '--add-subgids', '100000-165535', 'ada']]);
+  assert.throws(() => pkexec([['bash', ['-c', 'id']]]), TypeError, 'only known tools');
 });
 
 test('Linux: installed Podman without subordinate ids is prepared before use', async () => {
   const env = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada wheel' }, 'podman --version': { stdout: 'podman version 5.6.0' }, 'newuidmap --help': { code: 1 } },
     { '/etc/os-release': 'ID=fedora', '/etc/subuid': 'someone:100000:65536\n', '/etc/subgid': '' }));
-  assert.deepEqual(env.rootless, { subuid: false, subgid: false, newuidmap: false, ready: false });
+  assert.deepEqual(env.rootless, { subuid: false, subgid: false, newuidmap: false, ready: false, files: { subuid: 'someone:100000:65536\n', subgid: '' } });
   const plan = setupPlan(env);
-  assert.equal(plan.paths.find(entry => entry.id === 'linux:subids').steps[0].command, 'sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 ada');
+  // someone already has 100000-165535 in /etc/subuid: the next free range is used; /etc/subgid is empty.
+  assert.equal(plan.paths.find(entry => entry.id === 'linux:subids').steps[0].command, 'sudo usermod --add-subuids 165536-231071 --add-subgids 100000-165535 ada');
   assert.deepEqual(subordinateIdsCommand('ada'), ['usermod', ['--add-subuids', '100000-165535', '--add-subgids', '100000-165535', 'ada']]);
   assert.equal(hasSubordinateIds('ada:100000:65536', 'ada', 1000), true);
   assert.equal(hasSubordinateIds('1000:100000:65536', 'ada', 1000), true);
   assert.equal(hasSubordinateIds('ada:100000:0', 'ada', 1000), false);
   assert.equal(linuxDistribution('ID=opensuse-tumbleweed\nID_LIKE="opensuse suse"').package_manager, 'zypper');
   assert.equal(linuxDistribution('ID=gentoo').package_manager, null);
+});
+
+test('subordinate id ranges never overlap an existing range', () => {
+  assert.deepEqual(nextFreeSubordinateRange(''), { start: 100000, end: 165535 });
+  assert.deepEqual(nextFreeSubordinateRange('a:100000:65536\nb:165536:65536\n'), { start: 231072, end: 296607 });
+  assert.deepEqual(nextFreeSubordinateRange('a:300000:65536\n'), { start: 100000, end: 165535 }, 'a gap that fits is used');
+  assert.deepEqual(nextFreeSubordinateRange('a:150000:10\n'), { start: 165536, end: 231071 }, 'an odd range ends the candidate; the next block in the usual layout follows');
+  assert.deepEqual(nextFreeSubordinateRange('a:120000:100000\nbroken line\nb:x:y\n'), { start: 231072, end: 296607 });
+  for (const content of ['a:100000:65536\nb:165536:65536\n', 'a:150000:10\n', 'a:120000:100000\n']) {
+    const { start, end } = nextFreeSubordinateRange(content);
+    for (const line of content.trim().split('\n')) { const [, from, size] = line.split(':').map(Number); assert.ok(end < from || start >= from + size, `${start}-${end} overlaps ${line}`); }
+  }
+});
+
+test('Linux: without sudo the administrator gets the exact usermod command', async () => {
+  const env = await detectOn('linux', machine({ 'id -Gn': { stdout: 'ada' }, 'podman --version': { stdout: 'podman version 5.6.0' } },
+    { '/etc/os-release': 'ID=debian', '/etc/subuid': 'bob:100000:65536\n', '/etc/subgid': 'bob:100000:65536\n' }));
+  const entry = setupPlan(env).paths.find(candidate => candidate.id === 'linux:ask-admin-subids');
+  assert.equal(entry.steps[0].command, 'sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 ada');
+  assert.equal(entry.notes[0], 'Please add subordinate user and group ids for ada so it can run rootless Podman: sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 ada');
+  const odd = setupPlan({ ...env, user: 'ada; rm -rf /' }).paths.find(candidate => candidate.id === 'linux:ask-admin-subids');
+  assert.equal(odd.steps[0].command, undefined, 'an account name usermod would not accept is never put in a command');
+});
+
+test('Windows: archive paths reach PowerShell as environment variables, never inside the command', () => {
+  const data = "C:\\Users\\o'brien\\AppData\\Roaming\\Typeroll Build Agent";
+  const commands = windowsPodmanCommands(data);
+  assert.equal(commands.extract[1].at(-1), 'Expand-Archive -LiteralPath $env:TYPEROLL_ARCHIVE -DestinationPath $env:TYPEROLL_DESTINATION -Force');
+  assert.ok(!commands.extract[1].join(' ').includes("o'brien"));
+  assert.ok(commands.extractEnv.TYPEROLL_ARCHIVE.endsWith('podman.zip') && commands.extractEnv.TYPEROLL_DESTINATION.includes("o'brien"));
 });
 
 test('every download is pinned by https URL, size and SHA-256', () => {
@@ -138,10 +177,24 @@ test('the managed macOS runtime lives only in the app data directory', () => {
   const data = '/Users/ada/Library/Application Support/Typeroll Build Agent';
   const lima = limaCommands(data);
   assert.equal(lima.env.LIMA_HOME, `${data}/runtime/lima-home`);
-  assert.deepEqual(lima.create, [`${data}/runtime/lima/bin/limactl`, ['create', '--tty=false', '--name=typeroll', '--vm-type=vz', '--cpus=4', '--memory=6', '--disk=60', 'template:docker-rootful']]);
+  assert.deepEqual(lima.create.slice(0, 1), [`${data}/runtime/lima/bin/limactl`]);
+  assert.deepEqual(lima.create[1].filter(arg => !arg.startsWith('--set=')), ['create', '--tty=false', '--name=typeroll', '--vm-type=vz', '--cpus=4', '--memory=6', '--disk=60', '--mount-none', 'template:docker-rootful']);
   assert.deepEqual(lima.extract, ['/usr/bin/tar', ['-xzf', `${data}/runtime/downloads/lima.tar.gz`, '-C', `${data}/runtime/lima`]]);
   for (const value of [lima.limactl, lima.env.LIMA_HOME, managedPaths(data).bin]) assert.ok(value.startsWith(data) && !value.startsWith('/usr/local'));
-  assert.match(limaDockerWrapper(data), /LIMA_HOME=".*lima-home"\nexec ".*limactl" shell --workdir \/ typeroll sudo docker "\$@"/);
+  // Single-quoted for sh: a $ or backtick in the path never expands.
+  assert.equal(limaDockerWrapper(data), `#!/bin/sh\n# Generated by the Typeroll Build Agent: Docker inside its own Lima VM.\nLIMA_HOME='${data}/runtime/lima-home'\nexport LIMA_HOME\nexec '${data}/runtime/lima/bin/limactl' shell --workdir / typeroll sudo docker "$@"\n`);
+  assert.match(limaDockerWrapper('/Users/x/$(touch y)`id`'), /LIMA_HOME='\/Users\/x\/\$\(touch y\)`id`\/runtime\/lima-home'/);
+  assert.doesNotMatch(limaDockerWrapper(data), /"\/Users/, 'never JSON-quoted');
+  assert.deepEqual(limaInstallCommand('/l/limactl', '/etc/typeroll-build-agent/seccomp-bubblewrap.json'), ['/l/limactl', ['shell', '--workdir', '/', 'typeroll', 'sudo', 'install', '-D', '-m', '0644', '/dev/stdin', '/etc/typeroll-build-agent/seccomp-bubblewrap.json']]);
+});
+
+test('the managed VM mounts nothing, forwards no port or socket, and blocks its containers from the Mac', () => {
+  const set = limaCommands('/data').create[1].find(arg => arg.startsWith('--set='));
+  assert.ok(set.startsWith(`--set=.portForwards = ${JSON.stringify(LIMA_PORT_FORWARDS)} | .provision += [`), 'the whole forward list is replaced (the template\'s Docker socket forward too)');
+  assert.ok(LIMA_PORT_FORWARDS.length && LIMA_PORT_FORWARDS.every(rule => rule.ignore === true && rule.guestPortRange[0] === 1 && rule.guestPortRange[1] === 65535 && !rule.guestSocket && !rule.hostSocket));
+  assert.ok(limaCommands('/data').create[1].includes('--mount-none'));
+  assert.match(LIMA_HOST_BLOCK_SCRIPT, /iptables -I DOCKER-USER -d 192\.168\.5\.2\/32 -j REJECT/);
+  assert.match(LIMA_HOST_BLOCK_SCRIPT, /ExecStartPost=\/etc\/typeroll-build-agent\/block-host\.sh/, 'again after every Docker start');
 });
 
 test('sandbox results are explained', () => {

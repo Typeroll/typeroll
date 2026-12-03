@@ -119,7 +119,10 @@ describe('build_agent OAuth scope', () => {
     expect((await consent({ client_id: clientId, build_agent_target: 'site:org:site' })).status).toBe(403);
     expect((await consent({ client_id: clientId, build_agent_target: 'org:elsewhere' })).status).toBe(403);
     expect((await consent({ client_id: clientId, build_agent_target: 'nonsense' })).status).toBe(400);
+    // Without role enforcement every member is treated as a Site admin elsewhere, but never for a build agent.
     await getStore().updateDoc(paths.org('org'), { roles_enforced: false });
+    expect((await consent({ client_id: clientId, build_agent_target: 'site:org:site' })).status).toBe(403);
+    await getStore().setDoc(`${paths.members('org')}/person`, { role: 'admin' });
     const site = await consent({ client_id: clientId, build_agent_target: 'site:org:site' });
     expect(site.status).toBe(302);
     const body = await (await exchange(new URL(site.headers.get('location')!).searchParams.get('code')!, clientId)).json();

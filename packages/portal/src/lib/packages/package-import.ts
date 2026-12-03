@@ -51,6 +51,7 @@ import { addSiteFont, fontSettingsWarnings, FontLibraryError, inspectFontBytes, 
 import { appInstallations, isRecord, packageBlockTypeOf, rewriteBlockTypeDefinition, rewriteStyleParts } from './package-common';
 import { defaultPackageMediaIO, findMediaBySha, mediaAcceptable, type PackageMediaIO } from './package-media';
 import { PackageError, readSitePackageZip, type PackageFileSource, type PackageFiles, type PackageInput } from './package-zip';
+import { assertPackageScriptsAllowed, listPackageScripts, type PackageScript } from './package-scripts';
 
 // ── Options ───────────────────────────────────────────────────────────────
 
@@ -62,9 +63,11 @@ export interface PackageImportRequest {
   only?: string[];
   /** The importer confirmed the licence of the package's font files allows use on this site. */
   font_licence_confirmed?: boolean;
+  /** The importer reviewed the JavaScript the package adds (plan.scripts) and allows it on this site. */
+  allow_scripts?: boolean;
 }
 
-const OPTION_KEYS = ['design', 'fonts', 'only', 'font_licence_confirmed'];
+const OPTION_KEYS = ['design', 'fonts', 'only', 'font_licence_confirmed', 'allow_scripts'];
 
 /** Check import options from a request. Absent options import the content and the styles it uses. */
 export function parseImportOptions(input: unknown): PackageImportRequest {
@@ -76,6 +79,7 @@ export function parseImportOptions(input: unknown): PackageImportRequest {
   if (design !== 'content' && design !== 'styles' && design !== 'full') throw new PackageError('options.design must be "content", "styles" or "full"', 400, 'package_options_invalid');
   if (input.fonts !== undefined && typeof input.fonts !== 'boolean') throw new PackageError('options.fonts must be true or false', 400, 'package_options_invalid');
   if (input.font_licence_confirmed !== undefined && typeof input.font_licence_confirmed !== 'boolean') throw new PackageError('options.font_licence_confirmed must be true or false', 400, 'package_options_invalid');
+  if (input.allow_scripts !== undefined && typeof input.allow_scripts !== 'boolean') throw new PackageError('options.allow_scripts must be true or false', 400, 'package_options_invalid');
   if (input.only !== undefined && (!Array.isArray(input.only) || input.only.length > 5000 || input.only.some(entry => typeof entry !== 'string' || !/^[a-z_]+\.[^\s]{1,100}$/.test(entry)))) {
     throw new PackageError('options.only must be a list of entries such as "block_templates.hero"', 400, 'package_options_invalid');
   }
@@ -84,6 +88,7 @@ export function parseImportOptions(input: unknown): PackageImportRequest {
     ...(input.fonts !== undefined ? { fonts: input.fonts as boolean } : {}),
     ...(input.only !== undefined ? { only: input.only as string[] } : {}),
     ...(input.font_licence_confirmed !== undefined ? { font_licence_confirmed: input.font_licence_confirmed as boolean } : {}),
+    ...(input.allow_scripts !== undefined ? { allow_scripts: input.allow_scripts as boolean } : {}),
   };
 }
 
@@ -135,8 +140,13 @@ export interface PreparedImport {
   warnings: string[];
   /** Problems that block the import; empty when it can run. */
   errors: string[];
-  /** `admin`: design permission (an administrator or builder); the name is kept for API compatibility. */
-  needs: { admin: boolean; design: boolean; font_licence: boolean };
+  /**
+   * `admin`: design permission (an administrator or builder); the name is kept for API compatibility.
+   * `scripts`: the import adds JavaScript (`scripts`), which import routes accept only with options.allow_scripts.
+   */
+  needs: { admin: boolean; design: boolean; font_licence: boolean; scripts: boolean };
+  /** The executable code the import would write (package-scripts.ts). */
+  scripts: PackageScript[];
   media: PlannedMedia[];
   pages: PlannedPage[];
   /** The validated block type documents to write, by planned id. */
@@ -287,6 +297,8 @@ export async function preparePackageImport(ctx: ImportTargetCtx, read: PackageFi
   extraContent?: unknown;
   /** The language of the templates' text; default the site's language (a page insert passes the page's). */
   language?: string;
+  /** Blocks of the package the caller places in a page itself (a paste or a page insert): their scripts are listed too. */
+  placed?: Block[];
 } = {}): Promise<PreparedImport> {
   const { manifest: sourcePkg, files } = read;
   const { orgId, siteId, versionId } = ctx;
@@ -511,9 +523,11 @@ export async function preparePackageImport(ctx: ImportTargetCtx, read: PackageFi
 
   if (pkg.media.length > PACKAGE_LIMITS.media) errors.push(`The package has more than ${PACKAGE_LIMITS.media} media files`);
   const design = options.design === 'full' || plan.fonts.length > 0 || createdGroups.length > 0;
-  const needs = { admin: design, design, font_licence: plan.fonts.length > 0 };
+  const scripts = listPackageScripts({ pkg, plan, pages: plannedPages, blockTypes, registry, ...(deps.placed ? { placed: deps.placed } : {}) });
+  if (scripts.length) warnings.push(`The package adds JavaScript that runs in visitors' browsers (${scripts.length} script${scripts.length === 1 ? '' : 's'}, listed in plan.scripts). Import it only if you trust where it came from.`);
+  const needs = { admin: design, design, font_licence: plan.fonts.length > 0, scripts: scripts.length > 0 };
   return {
-    pkg, files, options, plan, signature, warnings: [...new Set(warnings)], errors: [...new Set(errors)], needs, media, pages: plannedPages,
+    pkg, files, options, plan, signature, warnings: [...new Set(warnings)], errors: [...new Set(errors)], needs, scripts, media, pages: plannedPages,
     blockTypes, styles, designPatch: patch && Object.keys(patch).length ? patch : null, pageTemplateMap,
     siteFieldGroups: createdGroups, existingGroups: siteFields.groups ?? [], templateLanguages,
   };
@@ -543,6 +557,7 @@ export function serializablePlan(prepared: PreparedImport) {
     fonts: plan.fonts.map(({ family, weight, style, bytes, licence_note }) => ({ family, weight, style, bytes, ...(licence_note ? { licence_note } : {}) })),
     media: prepared.media,
     template_languages: prepared.templateLanguages,
+    scripts: prepared.scripts,
     maps: { styles: object(plan.maps.styles), block_types: object(plan.maps.blockTypes), global_blocks: object(plan.maps.globalBlocks), pages: object(plan.maps.pages), menus: object(plan.maps.menus) },
   };
 }
@@ -643,6 +658,9 @@ export async function importSitePackageIntoVersion(ctx: ImportCtx, prepared: Pre
   onImported?: (convert: (blocks: Block[]) => Block[], replace: <T>(value: T) => T) => void;
 } = {}): Promise<PackageImportReport> {
   assertImportAllowed(prepared, ctx);
+  // Every import path ends here (a package, a new site, a collection insert, a paste): JavaScript the
+  // import adds needs the caller's explicit allow_scripts (package-scripts.ts), whoever the caller is.
+  assertPackageScriptsAllowed(prepared.scripts, prepared.options.allow_scripts);
   const io = deps.media ?? defaultPackageMediaIO;
   const { pkg, plan, files } = prepared;
   const { orgId, siteId, versionId } = ctx;

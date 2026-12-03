@@ -1,10 +1,11 @@
 // POST /api/sites/{siteId}/packages/import   — import a package into the site
 //      multipart/form-data: file (the .typeroll), options (JSON:
-//      { design: "content" | "styles" | "full", fonts?, only?, font_licence_confirmed? })
+//      { design: "content" | "styles" | "full", fonts?, only?, font_licence_confirmed?, allow_scripts? })
 //      → { report }
 //
 // Needs write permission; design (an administrator or builder) when
-// options.design is "full", or when the import adds fonts or settings pages. Fonts need font_licence_confirmed.
+// options.design is "full", or when the import adds fonts or settings pages. Fonts need font_licence_confirmed;
+// JavaScript the package adds (plan.scripts) needs allow_scripts (package_scripts_confirmation_required).
 // A write that fails part-way answers code "package_import_partial" with
 // details.report listing what was written.
 

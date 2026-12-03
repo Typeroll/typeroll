@@ -96,6 +96,11 @@ inserted into (see [Colours and fonts](../packages/#colours-and-fonts)).
   images they use are added to the site, no template is. Save the page to
   publish the change.
 
+An entry that adds JavaScript to the site is refused with 400
+`package_scripts_confirmation_required` (`details.scripts`) until the request
+says `allow_scripts: true`. `read_collection_entry` lists it in `scripts`; the
+portal shows it and asks. Allow it only if you trust where the entry came from.
+
 Styles are **created on insert, never mapped**. Every style the entry uses is
 created on the site. A style is reused only when the site has one with the same
 id and the same definition; a differing one is created under a new id

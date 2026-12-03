@@ -87,12 +87,13 @@ export async function detectEnvironment({ platform = process.platform, arch = pr
   const groups = text(await run('id', ['-Gn'])).split(/\s+/).filter(Boolean);
   const passwordless = ok(await run('sudo', ['-n', 'true']));
   const sudoGroup = groups.find(group => ['sudo', 'wheel', 'admin'].includes(group)) ?? null;
-  const admin = { is_admin: passwordless || Boolean(sudoGroup), passwordless_sudo: passwordless, can_elevate: passwordless || Boolean(sudoGroup), pkexec: ok(await run('pkexec', ['--version'])),
+  const admin = { is_admin: passwordless || Boolean(sudoGroup), passwordless_sudo: passwordless, can_elevate: passwordless || Boolean(sudoGroup), pkexec: ok(await run('/usr/bin/pkexec', ['--version'])),
     how: passwordless ? 'sudo without a password' : sudoGroup ? `member of ${sudoGroup}` : 'no sudo rights' };
   const distribution = linuxDistribution(await readFile('/etc/os-release'));
   const docker_group = groups.includes('docker');
   if (ok(dockerCli) || await exists('/var/run/docker.sock')) add({ name: 'dockerd', label: 'Docker Engine', version: version(text(dockerCli)), running: dockerRunning, root_equivalent_group: docker_group });
-  const subuid = hasSubordinateIds(await readFile('/etc/subuid'), user, uid), subgid = hasSubordinateIds(await readFile('/etc/subgid'), user, uid);
+  const subuidFile = await readFile('/etc/subuid'), subgidFile = await readFile('/etc/subgid');
+  const subuid = hasSubordinateIds(subuidFile, user, uid), subgid = hasSubordinateIds(subgidFile, user, uid);
   const newuidmap = ok(await run('newuidmap', ['--help'])) || await exists('/usr/bin/newuidmap');
   let podmanRootless = null;
   if (ok(podmanCli)) {
@@ -101,5 +102,6 @@ export async function detectEnvironment({ platform = process.platform, arch = pr
     add({ name: 'podman', label: 'Podman', version: version(text(podmanCli)), running: Boolean(info), rootless: podmanRootless });
   }
   return { platform, arch, admin, engines, distribution, docker: { cli: ok(dockerCli), running: dockerRunning, context: dockerContext, docker_group, server_version: dockerServer?.ServerVersion ?? null },
-    rootless: { subuid, subgid, newuidmap, ready: subuid && subgid && newuidmap }, home, user, managed };
+    // The files themselves pick the next free subordinate ranges (setup/runtimes.mjs).
+    rootless: { subuid, subgid, newuidmap, ready: subuid && subgid && newuidmap, files: { subuid: subuidFile ?? '', subgid: subgidFile ?? '' } }, home, user, managed };
 }

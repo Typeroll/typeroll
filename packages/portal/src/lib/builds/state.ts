@@ -4,7 +4,20 @@ import { equalToken } from './queue';
 import { sha256, BUILD_RUNTIME, LEGACY_BUILD_RUNTIME, type BuildIdentity } from './contract.mjs';
 
 export const renderCachePath = (identity: Pick<BuildIdentity, 'org_id' | 'site_id' | 'version_id'>) => `organizations/${identity.org_id}/build_render_caches/${sha256(`${identity.site_id}\0${identity.version_id}`)}`;
-export interface RenderCachePointer { key: string; lease: string; sha256: string; account: string; created_at: number; diagnostics?: NonNullable<ReturnType<typeof import('./contract.mjs').renderReport>>['cache'] }
+export interface RenderCachePointer { key: string; lease: string; sha256: string; account: string; created_at: number; diagnostics?: NonNullable<ReturnType<typeof import('./contract.mjs').renderReport>>['cache'];
+  /**
+   * Set when a local build agent wrote the pointer. Cloud engine claims ignore
+   * such pointers (as if missing); agents may use any. `writer_agent_id`
+   * repeats the id as a top-level field so revocation can find the pointers
+   * with one equality query.
+   */
+  writer?: CachePointerWriter; writer_agent_id?: string }
+export interface CachePointerWriter { type: 'agent'; agent_id: string }
+/** Whether a claim may use this render or asset cache pointer: engines never use one an agent wrote. */
+export const cachePointerUsable = (pointer: Pick<RenderCachePointer, 'writer' | 'writer_agent_id'>, claimedByAgent: boolean) =>
+  claimedByAgent || (!pointer.writer && !pointer.writer_agent_id);
+/** The collections whose pointers a build agent may write. */
+export const agentWrittenCachePaths = (org: string) => [`organizations/${org}/build_render_caches`, `organizations/${org}/build_asset_caches`];
 
 export const assetCachePath = (identity: BuildIdentity) => `organizations/${identity.org_id}/build_asset_caches/${sha256(`${identity.site_id}\0${identity.version_id}`)}`;
 export interface AssetCachePointer extends RenderCachePointer { identity: BuildIdentity }

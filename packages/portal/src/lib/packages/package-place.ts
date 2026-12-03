@@ -80,13 +80,16 @@ export async function placePackageBlocks(ctx: PlaceCtx, read: PackageFiles, plac
   code: PackageErrorCode;
   media?: PackageMediaIO;
   prepare?: (prepared: PreparedImport) => void;
+  /** The caller confirmed the JavaScript the blocks and package add (package-scripts.ts). */
+  allowScripts?: boolean;
 }): Promise<PlaceResult> {
   const site = { orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId };
   // Pasted or inserted blocks add to the page: refused while a handover locks the structure.
   if (await structureLockApplies({ ...site, canDesign: ctx.permission === 'admin' || ctx.design === true })) throw new PackageError(STRUCTURE_LOCKED_MESSAGE, 403, 'structure_locked');
   const { draft, at } = await resolvePagePosition(site, target, options.code);
   // Templates' sample text in the page's language (else the site's).
-  const prepared = await preparePackageImport(site, read, { design: 'content' }, { ...(draft.page.language ? { language: draft.page.language } : {}) });
+  const prepared = await preparePackageImport(site, read, { design: 'content', ...(options.allowScripts !== undefined ? { allow_scripts: options.allowScripts } : {}) },
+    { ...(draft.page.language ? { language: draft.page.language } : {}), placed: place });
   prepared.warnings = prepared.warnings.filter(warning => !warning.startsWith('Copied blocks are pasted'));
   options.prepare?.(prepared);
   let convert: ((blocks: Block[]) => Block[]) | null = null;

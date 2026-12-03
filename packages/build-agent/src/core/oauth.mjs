@@ -24,27 +24,39 @@ export function portalOrigin(input = DEFAULT_PORTAL) {
   return url.origin;
 }
 
-/** An endpoint the metadata names must use HTTPS (or loopback HTTP for a local portal). */
-function endpoint(value, name) {
+/**
+ * An endpoint the metadata names: on the portal's own origin, so a changed or
+ * spoofed metadata document cannot send the code, the verifier or the token
+ * anywhere else.
+ */
+function endpoint(value, name, origin) {
   let url;
   try { url = new URL(value); } catch { throw new OAuthError('invalid_authorization_server', `The portal did not name a valid ${name}.`); }
   if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopbackHost(url.hostname))) || url.username || url.password || url.hash)
     throw new OAuthError('invalid_authorization_server', `The portal's ${name} must use HTTPS.`);
+  if (url.origin !== origin) throw new OAuthError('invalid_authorization_server', `The portal's ${name} is on another site (${url.origin}).`);
   return url.href;
 }
 
-/** RFC 8414 metadata of the portal's authorization server. */
+/** RFC 8414 metadata of the portal's authorization server: its issuer is the portal origin and every endpoint is on it. */
 export async function discoverAuthorizationServer(portal, fetchImpl = fetch) {
-  const response = await fetchImpl(`${portalOrigin(portal)}/.well-known/oauth-authorization-server`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
+  const origin = portalOrigin(portal);
+  const response = await fetchImpl(`${origin}/.well-known/oauth-authorization-server`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new OAuthError('authorization_server_unavailable', `The portal did not describe its sign-in (HTTP ${response.status}).`);
   const metadata = await response.json();
+  // RFC 8414 section 3.3: the issuer must be the URL the metadata was requested for.
+  let issuer = null;
+  try { issuer = new URL(metadata?.issuer); } catch { /* Checked below. */ }
+  if (!issuer || issuer.origin !== origin || (issuer.pathname !== '/' && issuer.pathname !== '') || issuer.search || issuer.hash)
+    throw new OAuthError('invalid_authorization_server', `The portal's sign-in does not belong to ${origin}.`);
   if (!metadata?.registration_endpoint) throw new OAuthError('registration_unsupported', 'The portal does not allow apps to register for sign-in.');
   if (Array.isArray(metadata.code_challenge_methods_supported) && !metadata.code_challenge_methods_supported.includes('S256'))
     throw new OAuthError('pkce_unsupported', 'The portal does not support PKCE (S256).');
   return {
-    authorization_endpoint: endpoint(metadata.authorization_endpoint, 'authorization endpoint'),
-    token_endpoint: endpoint(metadata.token_endpoint, 'token endpoint'),
-    registration_endpoint: endpoint(metadata.registration_endpoint, 'registration endpoint'),
+    issuer: origin,
+    authorization_endpoint: endpoint(metadata.authorization_endpoint, 'authorization endpoint', origin),
+    token_endpoint: endpoint(metadata.token_endpoint, 'token endpoint', origin),
+    registration_endpoint: endpoint(metadata.registration_endpoint, 'registration endpoint', origin),
   };
 }
 

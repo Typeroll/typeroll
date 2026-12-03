@@ -33,6 +33,7 @@ import { useBlockDnd, type CanvasGeometry, type DropTarget } from './block-dnd';
 import { createBlockHistory } from './block-history';
 import ReviewChanges from './ReviewChanges';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
+import { acceptedCanvasEdit } from '../lib/editor-canvas-edit';
 import {
   Monitor, Tablet, Smartphone, ChevronRight, ChevronDown,
   Trash2, Copy, GripVertical, Plus, Square, Columns, Type, Heading, Image as ImageIcon, MousePointerClick,
@@ -818,8 +819,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           hoverIdRef.current = id;
           postCanvasCommand({ action: 'highlight', selected_id: selectedIdRef.current, hover_id: id });
         }
-      } else if (data.type === 'edit' && typeof data.block_id === 'string' && typeof data.field === 'string' && typeof data.value === 'string' && data.value.length <= 100_000) {
-        if (findBlock(draftRef.current.blocks ?? [], data.block_id)) void inlineCommitRef.current(data.block_id, { [data.field]: data.value });
+      } else if (data.type === 'edit') {
+        // Only a field the renderer marked inline-editable for this block.
+        const edit = acceptedCanvasEdit(data, (id) => findBlock(draftRef.current.blocks ?? [], id)?.block, registryRef.current);
+        if (edit) void inlineCommitRef.current(edit.blockId, edit.data);
       } else if (data.type === 'scroll' && typeof data.scroll_y === 'number' && Number.isFinite(data.scroll_y)) {
         canvasScrollRef.current = data.scroll_y;
       } else if (data.type === 'ready') {

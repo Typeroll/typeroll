@@ -321,8 +321,11 @@ See [Connect your accounts](../../guides/customer-publishing/).
   that Organization. A caller that reaches the Site through a share sees only
   the Site's selected group.
 - `set_site_hosting_group` takes `hosting_group_id` and the
-  `previous_group_id` from `read_site_hosting_group`. A published Site, or one
-  with an active build, needs a hosting migration instead and is rejected.
+  `previous_group_id` from `read_site_hosting_group`. It needs site admin
+  permission in the Organization that owns the Site; a caller that reaches the
+  Site through a share is refused with 403, however privileged the share. A
+  published Site, or one with an active build, needs a hosting migration
+  instead and is rejected.
 
 ## Build engines
 
@@ -395,7 +398,9 @@ Organization owner or admin.
   `name`, `platform`, `arch`, `app_version`, `concurrency`, `scope`
   (Organization or one Site),
   `status` (`online`, `busy`, `offline` or `revoked`), `last_heartbeat_at`,
-  free slots, container engine and `current_work`. No secrets are returned.
+  free slots, container engine, `current_work`, `expires_at` (the agent's
+  sign-in lasts 90 days) and, once revoked, `revoked_reason` (`revoked`,
+  `grant_revoked`, `role_removed` or `expired`). No secrets are returned.
 - `revoke_organization_build_agent` takes `agent_id` and returns
   `{ revoked: true, agent }`. It also revokes the agent's sign-in; the agent
   stops at its next request.

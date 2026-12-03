@@ -7,6 +7,7 @@
 
 import type { APIRoute } from 'astro';
 import { previewPublicationImpact } from '../../../../lib/publishing/impact-preview';
+import { impactForViewer } from '../../../../lib/publishing/publication-plan';
 import { requireSiteAccess, json } from '../../../../lib/access';
 import { vstore } from '../../../../lib/version-store';
 import { getStore } from '../../../../lib/datastore';
@@ -39,7 +40,8 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const last = version?.last_deployed_at ?? null;
   const cutoff = version?.last_deployed_content_at ?? last;
   let impact;
-  try { impact = await previewPublicationImpact(orgId, site.id, versionId); }
+  // changed_by names the owner organization's actors: a site shared in gets the changes without it.
+  try { impact = impactForViewer(await previewPublicationImpact(orgId, site.id, versionId), guard.value.is_owner); }
   catch { return json({ error: 'Saved content could not be compared with the verified publication. Check content and template validity before deploying.' }, 409); }
   if (impact.comparison === 'verified_snapshot') return json({ last_deployed_at: last, never_deployed: !last, total: impact.total, changes: impact.changes, impact });
   const changedSince = (stamp?: string) => !!stamp && (!cutoff || stamp > cutoff);

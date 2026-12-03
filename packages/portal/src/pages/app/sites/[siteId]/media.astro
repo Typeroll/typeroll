@@ -24,5 +24,5 @@ media.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
     </div>
   </div>
 
-  <MediaLibrary client:load siteId={siteId} initialItems={media} />
+  <MediaLibrary client:load siteId={siteId} initialItems={media} canPublishFiles={ctx.permission === 'admin'} />
 </AppLayout>

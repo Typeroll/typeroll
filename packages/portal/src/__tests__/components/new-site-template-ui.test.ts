@@ -154,6 +154,29 @@ describe('NewSiteFromTemplate', () => {
     expect(button('Create site from this').disabled).toBe(true);
   });
 
+  it('lists the source\'s JavaScript and creates the site only once it is allowed', async () => {
+    const scripts = [{ section: 'block_types' as const, id: 'countdown', kind: 'block_type_script' as const, path: '/script', bytes: 1200 }];
+    request.mockImplementation(async (url: string) => String(url).endsWith('/preview')
+      ? reply(200, sitePreview({ warnings: [], scripts, needs: { font_licence: false, fonts: [], scripts: true } }))
+      : reply(201, { id: 'client-b', started_from: { kind: 'site', warnings: [] } }));
+    await mount({ sites: [{ id: 'client-a', name: 'Client A' }, { id: 'client-c', name: 'Client C' }], navigate: vi.fn() });
+    await type(container.querySelector<HTMLInputElement>('input[id$="-name"]')!, 'Client B');
+    await select(container.querySelector<HTMLSelectElement>('select')!, 'client-a');
+    expect(container.textContent).toContain('Block type countdown: its script');
+    expect(button('Create site from this').disabled).toBe(true);
+    const allow = () => radio('allow its JavaScript');
+    await click(allow());
+    expect(button('Create site from this').disabled).toBe(false);
+    // Another source is another decision.
+    await select(container.querySelector<HTMLSelectElement>('select')!, 'client-c');
+    expect(allow().checked).toBe(false);
+    expect(button('Create site from this').disabled).toBe(true);
+    await click(allow());
+    await click(button('Create site from this'));
+    await settle();
+    expect(jsonBody(calls('/api/sites/create')[0])).toMatchObject({ options: { design: 'full', allow_scripts: true } });
+  });
+
   it('shows a refusal from the API', async () => {
     request.mockImplementation(async (url: string) => String(url).endsWith('/preview') ? reply(200, sitePreview({ warnings: [] }))
       : reply(422, { error: 'The new site could not be created from the site "Client A". The half-created site was removed again.', code: 'site_create_failed' }));

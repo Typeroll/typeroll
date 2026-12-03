@@ -168,6 +168,14 @@ original check time; publishing does not extend its lifetime. Removed URLs
 are not carried into the new receipt. Explicit full media verification still
 checks every current file. A reused receipt is prior evidence, not a claim
 that every unchanged public URL was downloaded again for this publication.
+Deleting media, removing published copies or purging a Site's media retires
+that Site's receipts, so the next publication checks every file again instead
+of trusting a check made before the removal.
+
+The delivery check sends at most six requests at once, counting originals,
+share-copy receipts and share copies together. A request's time limit starts
+only when it is sent, so a large library is not reported as unreachable because
+its checks waited their turn.
 
 Build diagnostics distinguish dependency-cache hits, reused media metadata,
 locally reused files and warm/cold candidate verification. A first publication,
@@ -235,12 +243,20 @@ version does this for the Site's active custom website host:
    (Cloudflare → your domain → Rules → Configuration Rules), named
    _Typeroll: stream static HTML of this site without body rewriting_. It
    matches exactly the website host and sets **Response body buffering** to
-   **None**. Typeroll adds or updates only this rule; it never changes,
-   reorders or deletes your other rules.
+   **None**. Its ref is derived from your Organization and the Site, so Sites
+   of different Organizations in one zone never share it. Typeroll adds or
+   updates only this rule; it never changes, reorders or deletes your other
+   rules. A rule created by Core 0.3.79 for exactly this Site's hosts is taken
+   over in place with one update.
 2. Typeroll reads the rule back. Only when it is exactly as written does the
-   publication drop `no-transform` for that host. Pages then serves its HTML
-   with gzip or Brotli. Hashed assets under `/_astro/` and `/_assets/` keep their
-   one-year immutable caching on that host.
+   publication drop `no-transform` for that host's text responses. Pages then
+   serves HTML, CSS, JavaScript, SVG and other text with gzip or Brotli. Hashed
+   assets under `/_astro/` and `/_assets/` keep their one-year immutable caching
+   on that host. Images, video, audio, fonts, PDFs and downloads keep
+   `no-transform`, so their bytes stay exactly as published.
+3. Right before the new deployment goes live, Typeroll reads the rule once
+   more. If it changed in the meantime, the publication still goes live and its
+   job reports `degraded` with code `rule_changed`.
 
 What changes on that host: Cloudflare neither changes nor reads HTML response
 bodies there. Features that rewrite or inspect response bodies do not apply,
@@ -256,17 +272,18 @@ Version addresses, previous website addresses, redirect hosts, a domain while it
 is being prepared or switched (it gets compression with the first publication
 after it is live), and external DNS. It also stays when the permission is
 missing, when another Configuration Rule in the zone sets response body
-buffering, when Typeroll's rule exists twice or reads back differently, or when
-Cloudflare does not answer. None of these fail or delay a publication.
+buffering to anything but **None**, when Typeroll's rule exists twice or reads
+back differently, or when Cloudflare does not answer. None of these fail or delay a publication.
 Verification still compares the decoded bytes of every checked file.
 
 The deployment history, the API and MCP (`get_deploy_status`) report the result
 in `job.transport_compression`: `enabled`, `permission_required` (with the
-**Approve update** step), `unavailable` or `not_applicable`, with a reason
-`code`. Typeroll checks the rule with each publication of the live version and
-recreates it while the connection has the permission. If you delete or change
-it while a compressed publication is live, Cloudflare's body features can change
-that host's HTML again until the next publication.
+**Approve update** step), `unavailable`, `not_applicable` or `degraded` (code
+`rule_changed`: the rule changed between the check and the deployment going
+live), with a reason `code`. Typeroll checks the rule with each publication of
+the live version and recreates it while the connection has the permission. If
+you delete or change it while a compressed publication is live, Cloudflare's
+body features can change that host's HTML again until the next publication.
 
 ## Warm publication work from Core 0.3.73
 

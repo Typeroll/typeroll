@@ -2123,7 +2123,7 @@ export interface DeployJob {
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.
    */
-  transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable'; code: string; message: string;
+  transport_compression?: { state: 'enabled' | 'permission_required' | 'unavailable' | 'not_applicable' | 'degraded'; code: string; message: string;
     hosts?: string[]; zone_id?: string; rule_ref?: string; next_step?: string | null; action?: 'approve_update' | null; checked_at: string };
   /** True when the build deliberately skipped its hosting upload. */
   dry_run?: boolean;

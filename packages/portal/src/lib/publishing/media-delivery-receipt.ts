@@ -1,9 +1,22 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { getStore } from '../datastore';
 /** Receipts expire on publication, never through a background monitor. */
 export const MEDIA_DELIVERY_RECEIPT_TTL_MS = 24 * 60 * 60_000;
 export interface VerifiedMediaCheck { url: string; sha256: string; verified_at: number }
 export interface MediaDeliveryReceipt { format: 1; context: string; checks: VerifiedMediaCheck[] }
-export const mediaDeliveryReceiptPath = (org: string, prefix: string) => `organizations/${org}/media_delivery_receipts/${createHash('sha256').update(prefix).digest('hex')}`;
+const prefixId = (prefix: string) => createHash('sha256').update(prefix).digest('hex');
+export const mediaDeliveryReceiptPath = (org: string, prefix: string) => `organizations/${org}/media_delivery_receipts/${prefixId(prefix)}`;
+/**
+ * Removing published media changes what a media host serves. Each removal
+ * writes a new generation for the Site's media prefix, and the generation is
+ * part of a receipt's context, so a receipt written before (or during) a
+ * removal never vouches for files after it.
+ */
+export interface MediaRemovalGeneration { generation: string; removed_at: number }
+export const mediaRemovalGenerationPath = (org: string, prefix: string) => `organizations/${org}/media_delivery_removals/${prefixId(prefix)}`;
+export async function invalidateMediaDeliveryReceipts(org: string, prefix: string) {
+  await getStore().setDoc(mediaRemovalGenerationPath(org, prefix), { generation: randomUUID(), removed_at: Date.now() } satisfies MediaRemovalGeneration);
+}
 export function reusableMediaChecks(receipt: MediaDeliveryReceipt | null | undefined, context: string, now = Date.now()) {
   const checks = new Map<string, VerifiedMediaCheck>();
   if (receipt?.format !== 1 || receipt.context !== context || !Array.isArray(receipt.checks) || receipt.checks.length > 40000) return checks;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { APPROVED_ADVISORIES, BUILD_ONLY_WORKSPACES, SHIPPED_WORKSPACES, auditArguments, dependencyFingerprint, evaluateAudit } from './audit-dependencies.mjs';
+import { APPROVED_ADVISORIES, BUILD_ONLY_WORKSPACES, SHIPPED_APP_PACKAGES, SHIPPED_WORKSPACES, auditArguments, dependencyFingerprint, evaluateAudit, shippedAudit, shippedLockPaths } from './audit-dependencies.mjs';
 
 const approvedUrl = 'https://example.test/approved';
 const approvals = new Map([[approvedUrl, { expires: '2027-01-01', rationale: 'Test-only approval.' }]]);
@@ -138,4 +138,34 @@ test('peer cycles require an approved concrete advisory and retain other failure
   assert.equal(evaluateAudit(auditWith(graph), { approvals, now }).ok, true);
   assert.equal(evaluateAudit(auditWith({ first: { severity: 'moderate', via: ['first'] } }), { approvals, now }).ok, false);
   assert.equal(evaluateAudit(auditWith({ ...graph, leaf: { severity: 'moderate', via: [{ url: 'https://example.test/unapproved' }] } }), { approvals, now }).ok, false);
+});
+
+test('the desktop app\'s shipped packages are its runtime tree and Electron, not its build tools', () => {
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const paths = shippedLockPaths(lock, SHIPPED_APP_PACKAGES['@typeroll/build-agent']);
+  for (const shipped of ['node_modules/electron', 'node_modules/electron-updater', 'node_modules/builder-util-runtime']) assert.ok(paths.has(shipped), shipped);
+  for (const tool of ['node_modules/electron-builder', 'node_modules/@electron/fuses', 'node_modules/vite', 'node_modules/@electron/get', 'node_modules/app-builder-lib']) assert.ok(!paths.has(tool), tool);
+  // A nested copy is resolved where npm installed it for its dependent.
+  const nested = { packages: { 'packages/app': { dependencies: { a: '1' } }, 'node_modules/a': { dependencies: { b: '1' } }, 'node_modules/a/node_modules/b': {}, 'node_modules/b': {} } };
+  assert.deepEqual([...shippedLockPaths(nested, { path: 'packages/app' })].sort(), ['node_modules/a', 'node_modules/a/node_modules/b']);
+});
+
+test('an advisory in a shipped app package blocks; one only in its build tools does not', () => {
+  const paths = new Set(['node_modules/electron-updater', 'node_modules/electron-updater/node_modules/semver', 'node_modules/electron']);
+  const report = auditWith({
+    'electron-updater': { severity: 'moderate', via: ['semver'], nodes: ['node_modules/electron-updater'] },
+    semver: { severity: 'moderate', via: [{ url: 'https://example.test/semver' }], nodes: ['node_modules/electron-updater/node_modules/semver', 'node_modules/semver'] },
+    tar: { severity: 'high', via: [{ url: 'https://example.test/tar' }], nodes: ['node_modules/tar'] },
+    minimatch: { severity: 'moderate', via: [{ url: 'https://example.test/minimatch' }], nodes: ['node_modules/minimatch'] },
+  });
+  const shipped = shippedAudit(report, paths);
+  assert.deepEqual(Object.keys(shipped.vulnerabilities).sort(), ['electron-updater', 'semver']);
+  assert.equal(shipped.metadata.vulnerabilities.total, 2);
+  const result = evaluateAudit(shipped, { approvals: new Map(), now, lock: { packages: {} } });
+  assert.equal(result.ok, false);
+  assert.ok(result.failures.every(failure => !/tar|minimatch/.test(failure)));
+  assert.equal(evaluateAudit(shippedAudit(auditWith({ tar: report.vulnerabilities.tar }), paths), { approvals: new Map(), now, lock: { packages: {} } }).ok, true);
+  // An entry without nodes is matched by name, failing closed.
+  const unnamed = shippedAudit(auditWith({ electron: { severity: 'low', via: [{ url: 'https://example.test/electron' }] } }), paths);
+  assert.deepEqual(Object.keys(unnamed.vulnerabilities), ['electron']);
 });

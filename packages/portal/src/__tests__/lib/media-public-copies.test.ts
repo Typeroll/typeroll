@@ -625,3 +625,51 @@ it('finds Unicode paths, nested names and earlier assigned names without crossin
  expect(identityBases(mediaIdentity(item), scope)).toContain(`${PREFIX}/Höstlöv.jpg`);
  expect(keyForUrl(`https://${ORG_HOST}/media/another/H%C3%B6stl%C3%B6v.jpg`, scope)).toEqual({ refused: 'foreign_prefix' });
 });
+
+describe('media delivery receipts after a removal', () => {
+  // A receipt lets the next publication skip byte checks of files the media
+  // host served before; a removal changes what it serves.
+  async function generation() {
+    const { getStore } = await import('../../lib/datastore');
+    const { mediaRemovalGenerationPath } = await import('../../lib/publishing/media-delivery-receipt');
+    return (await getStore().getDoc<{ generation: string }>(mediaRemovalGenerationPath(ORG, PREFIX)))?.generation ?? null;
+  }
+  /** The generation seen when the first object is removed, and afterwards. */
+  async function around(run: () => Promise<unknown>) {
+    let during: string | null | undefined;
+    fake.beforeRemove = async () => { during ??= await generation(); };
+    await run();
+    return { during, after: await generation() };
+  }
+
+  it('retires the Site receipts before and after deleting a media item', async () => {
+    const store = await setup();
+    await store.setDoc(`${paths.media(ORG, SITE)}/photo`, record());
+    const { deleteMediaItem } = await import('../../lib/media-deletion');
+    const { during, after } = await around(() => deleteMediaItem(ORG, SITE, 'photo'));
+    expect(during).toEqual(expect.any(String));
+    expect(after).toEqual(expect.any(String));
+    expect(after).not.toBe(during);
+  });
+
+  it('retires them when removing published copies, but not on a dry run', async () => {
+    await setup();
+    const { removePublishedMediaCopies } = await import('../../lib/media-deletion');
+    const url = `https://${ORG_HOST}/${BYSTANDERS[0]}`;
+    await removePublishedMediaCopies(ORG, SITE, { urls: [url], dry_run: true });
+    expect(await generation()).toBeNull();
+    const { during, after } = await around(() => removePublishedMediaCopies(ORG, SITE, { urls: [url] }));
+    expect(fake.public.has(BYSTANDERS[0]!)).toBe(false);
+    expect(during).toEqual(expect.any(String));
+    expect(after).not.toBe(during);
+  });
+
+  it('retires them when purging the Site media', async () => {
+    const store = await setup();
+    await store.setDoc(`${paths.media(ORG, SITE)}/photo`, record());
+    const { purgeSiteMedia } = await import('../../lib/media-deletion');
+    const { during, after } = await around(() => purgeSiteMedia(ORG, SITE));
+    expect(during).toEqual(expect.any(String));
+    expect(after).not.toBe(during);
+  });
+});

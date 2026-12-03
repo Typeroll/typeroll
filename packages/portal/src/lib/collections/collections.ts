@@ -33,6 +33,7 @@ import { vstore } from '../version-store';
 import { listBlockTemplates } from '../block-templates-store';
 import { blockTemplateDesignFindings, type TemplateDesignFinding } from '../design-token-audit';
 import { prepareSitePackageExport, type PackageExportSelection } from '../packages/package-export';
+import { listAllPackageScripts } from '../packages/package-scripts';
 import { importSitePackageIntoVersion, localizePackage, preparePackageImport, trustedPackageKeys, type PackageImportReport, type PreparedImport, type TemplateLanguage } from '../packages/package-import';
 import { placePackageBlocks } from '../packages/package-place';
 import { PackageError, packageIntegrityOf, readSitePackageZip, type PackageFileSource, type PackageFiles, type PackageInput } from '../packages/package-zip';
@@ -127,9 +128,12 @@ export async function listCollection(orgId: string, options: { renderVersion?: n
   return [...own, ...builtinCollectionEntries({ renderVersion: options.renderVersion })].map(entry => collectionEntrySummary(entry, options.previewBase));
 }
 
-/** An entry with its package, as the read routes answer it. */
+/**
+ * An entry with its package, as the read routes answer it, and the JavaScript
+ * it carries (`scripts`): inserting an entry with scripts needs allow_scripts.
+ */
 export function collectionEntryDetail(entry: CollectionEntry, previewBase: string) {
-  return { ...collectionEntrySummary(entry, previewBase), package: entry.package };
+  return { ...collectionEntrySummary(entry, previewBase), package: entry.package, scripts: listAllPackageScripts(entry.package) };
 }
 
 // ── Writing ───────────────────────────────────────────────────────────────
@@ -441,22 +445,25 @@ export interface InsertCtx {
   actor: string;
 }
 
+/** `allow_scripts`: the person confirmed the JavaScript the entry adds (the entry's `scripts`). */
 export type InsertTarget =
-  | { target: 'library' }
-  | { target: 'page'; page_id: string; after_block_id?: string; position?: number; parent_id?: string | null; slot_index?: number };
+  | { target: 'library'; allow_scripts?: boolean }
+  | { target: 'page'; page_id: string; after_block_id?: string; position?: number; parent_id?: string | null; slot_index?: number; allow_scripts?: boolean };
 
 /** Check an insert request body. */
 export function parseInsertTarget(body: unknown): InsertTarget {
   const input = (body && typeof body === 'object' && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const target = input.target ?? 'library';
+  if (input.allow_scripts !== undefined && typeof input.allow_scripts !== 'boolean') throw new CollectionError('allow_scripts must be true or false', 400, 'collection_insert_invalid');
+  const allow = input.allow_scripts !== undefined ? { allow_scripts: input.allow_scripts as boolean } : {};
   if (target === 'library') {
-    const unknown = Object.keys(input).filter(key => key !== 'target');
+    const unknown = Object.keys(input).filter(key => key !== 'target' && key !== 'allow_scripts');
     if (unknown.length) throw new CollectionError(`Unknown fields for target "library": ${unknown.join(', ')}`, 400, 'collection_insert_invalid');
-    return { target: 'library' };
+    return { target: 'library', ...allow };
   }
   if (target !== 'page') throw new CollectionError('target must be "library" or "page"', 400, 'collection_insert_invalid');
-  const unknown = Object.keys(input).filter(key => !['target', 'page_id', 'after_block_id', 'position', 'parent_id', 'slot_index'].includes(key));
-  if (unknown.length) throw new CollectionError(`Unknown fields: ${unknown.join(', ')}. Accepted: target, page_id, after_block_id, position, parent_id, slot_index`, 400, 'collection_insert_invalid');
+  const unknown = Object.keys(input).filter(key => !['target', 'page_id', 'after_block_id', 'position', 'parent_id', 'slot_index', 'allow_scripts'].includes(key));
+  if (unknown.length) throw new CollectionError(`Unknown fields: ${unknown.join(', ')}. Accepted: target, page_id, after_block_id, position, parent_id, slot_index, allow_scripts`, 400, 'collection_insert_invalid');
   if (typeof input.page_id !== 'string' || !input.page_id) throw new CollectionError('page_id is required for target "page"', 400, 'collection_insert_invalid');
   if (input.after_block_id !== undefined && (typeof input.after_block_id !== 'string' || !input.after_block_id)) throw new CollectionError('after_block_id must be a block id', 400, 'collection_insert_invalid');
   if (input.after_block_id !== undefined && (input.position !== undefined || input.parent_id !== undefined || input.slot_index !== undefined)) throw new CollectionError('Send after_block_id or a position, not both', 400, 'collection_insert_invalid');
@@ -468,6 +475,7 @@ export function parseInsertTarget(body: unknown): InsertTarget {
     ...(input.position !== undefined ? { position: input.position as number } : {}),
     ...(input.parent_id !== undefined ? { parent_id: input.parent_id as string | null } : {}),
     ...(input.slot_index !== undefined ? { slot_index: input.slot_index as number } : {}),
+    ...allow,
   };
 }
 
@@ -549,10 +557,10 @@ export async function insertFromCollection(ctx: InsertCtx, entry: CollectionEntr
     // The blocks come the way copied blocks are pasted (package-place.ts);
     // the page and position are checked before anything is written.
     const files = await entryFiles(ctx.orgId, entry, deps);
-    return placePackageBlocks(ctx, { manifest: pkg, files }, place, target, { code: 'collection_insert_invalid', media: deps.media, prepare: (prepared) => { dropUnsigned(prepared); if (templateLanguages.length) prepared.templateLanguages = templateLanguages; } });
+    return placePackageBlocks(ctx, { manifest: pkg, files }, place, target, { code: 'collection_insert_invalid', media: deps.media, ...(target.allow_scripts !== undefined ? { allowScripts: target.allow_scripts } : {}), prepare: (prepared) => { dropUnsigned(prepared); if (templateLanguages.length) prepared.templateLanguages = templateLanguages; } });
   }
   const files = await entryFiles(ctx.orgId, entry, deps);
-  const prepared = await preparePackageImport(site, { manifest: pkg, files }, { design: 'content', ...(only ? { only } : {}) });
+  const prepared = await preparePackageImport(site, { manifest: pkg, files }, { design: 'content', ...(only ? { only } : {}), ...(target.allow_scripts !== undefined ? { allow_scripts: target.allow_scripts } : {}) });
   dropUnsigned(prepared);
   const report = await importSitePackageIntoVersion({ ...site, permission: ctx.permission, design: ctx.design, actor: ctx.actor }, prepared, { media: deps.media });
   return { report };

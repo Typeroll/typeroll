@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
   NEW_SITE_DESIGN_MODES, START_KINDS, choiceReady, createBlockers, createRequest, createdNotes, packageApiError, previewRequest,
-  startContents, startOptions, startPublisher, startSignature,
+  startContents, startOptions, startPublisher, startScriptLines, startSignature,
   type CreatedSite, type PackageApiError, type SourcePackage, type SourceSite, type StartChoice, type StartKind, type StartPreview,
 } from './new-site-template-model';
 import { ACCEPTED_PACKAGE_FILES, formatBytes } from './package-import-model';
@@ -32,6 +32,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
   const [choice, setChoice] = useState<StartChoice>({ kind: sites.length ? 'site' : packages?.length ? 'collection_entry' : 'package' });
   const [design, setDesign] = useState<PackageDesignMode>('full');
   const [fontLicence, setFontLicence] = useState(false);
+  const [allowScripts, setAllowScripts] = useState(false);
   const [preview, setPreview] = useState<StartPreview | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<PackageApiError | null>(null);
@@ -39,7 +40,8 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
   const request = useRef(0);
 
   const needsFontLicence = !!preview?.needs.font_licence;
-  const options = startOptions({ design, needsFontLicence, fontLicenceConfirmed: fontLicence });
+  const needsScripts = !!preview?.needs.scripts;
+  const options = startOptions({ design, needsFontLicence, fontLicenceConfirmed: fontLicence, allowScripts: needsScripts && allowScripts });
   // The preview only depends on the source and the look (fonts travel with the whole look).
   const previewKey = JSON.stringify([choice.kind, choice.siteId, choice.entryId, choice.file?.name, choice.file?.size, design]);
 
@@ -48,6 +50,8 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
     const id = ++request.current;
     setPhase('previewing');
     setError(null);
+    // Another source may carry other scripts: allow them again.
+    setAllowScripts(false);
     const { url, init } = previewRequest(choice, { design });
     fetch(url, init).then(async response => {
       const body = await response.json().catch(() => null) as StartPreview | null;
@@ -64,7 +68,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey]);
 
-  const blockers = createBlockers({ name, choice, preview });
+  const blockers = createBlockers({ name, choice, preview, scriptsAllowed: allowScripts });
   const busy = phase === 'creating' || phase === 'previewing';
 
   async function create() {
@@ -88,6 +92,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
   function choose(kind: StartKind) {
     setChoice({ kind });
     setFontLicence(false);
+    setAllowScripts(false);
   }
 
   if (phase === 'done' && created) {
@@ -202,6 +207,17 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
           <input type="checkbox" checked={fontLicence} onChange={event => setFontLicence(event.target.checked)} />
           <span>The licence of its font files ({preview!.needs.fonts.join(', ')}) lets me use them on the new site. <span className="muted text-sm">Without this, the site starts without the font files.</span></span>
         </label>
+      )}
+
+      {needsScripts && (
+        <div className="stack">
+          <p className="text-sm" style={{ margin: 0 }}><strong>The source adds JavaScript</strong> that runs in your visitors’ browsers:</p>
+          <ul className="text-sm">{startScriptLines(preview).map(line => <li key={line}>{line}</li>)}</ul>
+          <label className="ns-check">
+            <input type="checkbox" checked={allowScripts} onChange={event => setAllowScripts(event.target.checked)} />
+            <span>I trust where it came from and allow its JavaScript on the new site. <span className="muted text-sm">Code can do anything a script on your site can, such as read what visitors type.</span></span>
+          </label>
+        </div>
       )}
 
       {error && (

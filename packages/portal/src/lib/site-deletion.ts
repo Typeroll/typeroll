@@ -50,6 +50,7 @@ import { siteLifecycleState, servedCustomDomain, isGeneratedSiteAddress } from '
 import { generatedCloudflareNames } from './publishing/cloudflare-account-claims';
 import { isHostedSite, retireHostedSite, siteHostingAvailable } from './publishing/site-hosting';
 import { ConnectionError } from './publishing/connections';
+import { pruneBulkRedirectsAfter } from './publishing/bulk-redirects';
 
 /** Store operations one call may spend before answering 202 with what remains. */
 export const SITE_DELETION_OPERATION_BUDGET = 400;
@@ -210,6 +211,10 @@ function externalResources(orgId: string, site: Site & { id: string }, tree: str
         kind: 'pages_project',
         name: site.publishing_migration?.project ?? (typeof site.hosting_config?.pages_project === 'string' ? site.hosting_config.pages_project : generated.pages_project!),
         message: 'The Cloudflare Pages project in your hosting account keeps serving the last publication at its pages.dev address and the site\'s generated address. Delete the project in Cloudflare to take the website down.',
+      });
+      also_removed.push({
+        kind: 'bulk_redirect_overflow',
+        message: 'If the site published static redirect overflow (redirects beyond the Pages limit), Typeroll removes its own entries from the Organization\'s managed Bulk Redirect list, so the generated address stops answering them. Your other rules are not changed.',
       });
       untouched.push({
         kind: 'build_engine',
@@ -520,6 +525,10 @@ export async function deleteSite(input: {
 
   // 5. The site document last.
   await store.deleteDoc(sitePath);
+  // 6. Typeroll's own overflow entries for the site leave the Organization's
+  //    managed redirect list. Best effort and bounded: a later publication of
+  //    any site in that hosting account finishes what this cannot.
+  await pruneBulkRedirectsAfter(orgId, 'site_deleted');
   audit.deleted_documents = total;
   audit.status = 'succeeded';
   audit.finished_at = audit.updated_at = new Date().toISOString();

@@ -184,6 +184,18 @@ it('limits how often a submitted address receives the autoresponder, never the s
   expect(recipients.filter((to) => to === 'admin@site.com')).toHaveLength(5);
   expect(recipients.filter((to) => to.toLowerCase() === 'victim@example.com')).toHaveLength(3);
 });
+it('counts differently written forms of one submitted address against one autoresponder budget', async () => {
+  await setup(); await seedFormWithEmailAction(); await seedConnector();
+  sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  for (const email of ['A@x.com', ' a@X.com', 'a@x.com ', 'A@X.COM', '\ta@x.Com']) {
+    expect((await callSubmit(submitReq(await signedToken(), { email, message: 'hello' }))).status).toBe(200);
+  }
+  vi.mocked(console.warn).mockRestore();
+  const recipients = sendMock.mock.calls.map((c) => (c[1] as { to: string }).to);
+  expect(recipients.filter((to) => to === 'admin@site.com')).toHaveLength(5);
+  expect(recipients.filter((to) => to.trim().toLowerCase() === 'a@x.com')).toHaveLength(3);
+});
 it('separates submitted recipient addresses from configured ones', async () => {
   const { visitorChosenRecipients } = await import('../../lib/forms/actions');
   expect(visitorChosenRecipients({ to: '{{email}}, Owner@Site.com' }, { to: 'a@x.com, b@y.com, owner@site.com' })).toEqual(['a@x.com', 'b@y.com']);

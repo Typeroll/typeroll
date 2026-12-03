@@ -8,6 +8,7 @@
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
+import { pruneBulkRedirectsAfter } from '../../../../../../lib/publishing/bulk-redirects';
 import { paths, MAIN_VERSION_ID } from '@typeroll/shared';
 import type { SiteVersion } from '@typeroll/shared';
 
@@ -45,5 +46,7 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   const doc = await getStore().getDoc<SiteVersion>(paths.version(ctx.orgId, ctx.siteId, versionId));
   if (!doc) return apiError('Not found', 404);
   await getStore().deleteTree(paths.version(ctx.orgId, ctx.siteId, versionId));
+  // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
+  await pruneBulkRedirectsAfter(ctx.orgId, 'version_deleted');
   return apiResponse(ctx, { ok: true });
 };

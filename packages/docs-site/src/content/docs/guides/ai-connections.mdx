@@ -91,11 +91,12 @@ reviews changes. Saving a draft and publishing a site are separate actions.
 Open **Account → AI connections → Revoke connection**. Revocation stops its
 access and refresh tokens. Other connections and manual API keys remain active.
 A connection does not expire: it lasts until it is revoked, or until the
-person loses access to Typeroll. Resetting your password, or changing it with
-**sign out other sessions**, ends every connection approved before the change.
+person loses access to Typeroll. Resetting or changing your password ends
+every connection approved before the change, also when you keep your other
+browser sessions signed in.
 Each refresh token works once. A client that retries the refresh token it has
-just used, within a minute, receives the same new token; presenting an older
-refresh token revokes the connection. Site contexts
+just used, within ten seconds, receives the same new token; presenting it later,
+or presenting an older refresh token, revokes the connection. Site contexts
 expire after 24 hours, at which point the assistant selects the site again.
 Older organization-scoped connections are still revoked from **API keys**.
 

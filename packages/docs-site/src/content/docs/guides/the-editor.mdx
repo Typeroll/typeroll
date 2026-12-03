@@ -38,6 +38,8 @@ self-hosters configure it as described in [Self-hosting](/docs/guides/self-hosti
 The site receives an automatic preview address for its Organization, Site and
 Version. You do not move the site's domain, change its DNS, or publish a static
 build to use it. Expiring preview links remain read-only and can include drafts.
+The editor canvas and shared preview links use different preview addresses, so
+site scripts that run in a shared preview can never reach the editor.
 Treat a shared preview link as private.
 
 A real preview origin lets providers that accept network origins embed their
@@ -119,7 +121,9 @@ the right column, generated from the block's own schema.
 
 **Double-click text directly on the canvas** to edit it in place. Enter or
 clicking away commits; Escape cancels. This works on plain-text fields — headings,
-labels, button text — and is the fastest way to fix a typo.
+labels, button text — and is the fastest way to fix a typo. The editor saves an
+inline edit only to a plain-text field the canvas marked as editable; HTML,
+script and link fields change only through the block's form.
 
 **Use the Structure tree** for anything about arrangement rather than content:
 reorder by dragging, duplicate, delete, or double-click a row to rename the block

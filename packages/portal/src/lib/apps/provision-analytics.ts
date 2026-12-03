@@ -12,7 +12,7 @@ import {
   accountRef, analyticsAccessNextStep, analyticsAccessSettingsUrl, analyticsHostForSite, AnalyticsSetupError, ANALYTICS_SETTINGS_URL, describeAccount, hasScope,
   resolveAnalyticsAccount, type AnalyticsAccount,
 } from './analytics-account';
-import { UNPROXIED_SITE_LIMIT, webAnalyticsApi, WebAnalyticsProviderError, type WebAnalyticsSite, type WebAnalyticsSiteInfo } from './web-analytics-api';
+import { UNPROXIED_SITE_LIMIT, webAnalyticsApi, webAnalyticsSiteCovers, WebAnalyticsProviderError, type WebAnalyticsSite, type WebAnalyticsSiteInfo } from './web-analytics-api';
 
 export interface AnalyticsReconciliation {
   /** Config values to merge into the saved app config. */
@@ -86,10 +86,11 @@ type ProblemAccount = Pick<AnalyticsAccount, 'owner' | 'account_id' | 'account_n
 /**
  * Why Cloudflare does not measure this site with this Web Analytics site, or null when it does: the site is turned
  * off in Cloudflare (it then ignores the beacon), or it is labelled with another host than the one the site publishes
- * to. A site whose host Cloudflare does not report, or a site without an address yet, is not called a mismatch.
+ * to. A site whose host Cloudflare does not report, or a site without an address yet, is not called a mismatch, nor
+ * is a host that a `*.` wildcard or the site's zone covers (see webAnalyticsSiteCovers).
  */
 export function webAnalyticsSiteProblem(
-  info: Pick<WebAnalyticsSiteInfo, 'site_tag' | 'enabled' | 'hosts'>,
+  info: Pick<WebAnalyticsSiteInfo, 'site_tag' | 'enabled' | 'hosts'> & { zone?: string | null },
   expectedHost: string | null,
   account: ProblemAccount,
 ): AnalyticsSetupError | null {
@@ -102,7 +103,7 @@ export function webAnalyticsSiteProblem(
       ref);
   }
   const expected = expectedHost?.toLowerCase() ?? '';
-  if (expected && info.hosts.length && !info.hosts.includes(expected)) {
+  if (expected && (info.hosts.length || info.zone) && !webAnalyticsSiteCovers(info, expected)) {
     return new AnalyticsSetupError('analytics_site_host_mismatch',
       `The Web Analytics site ${info.site_tag} in ${where} is set up for ${info.hosts.join(', ')}, not for ${expected}, the address this site publishes to.`,
       `Clear beacon_token and site_tag and enable Analytics again (update_app with config {"beacon_token": "", "site_tag": ""} and enabled: true) to create a Web Analytics site for ${expected}, then redeploy the site. To keep a site you created yourself, paste the token of a Web Analytics site for ${expected} instead.`,

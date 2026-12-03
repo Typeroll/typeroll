@@ -1,9 +1,10 @@
 // POST /api/v1/sites/{siteId}/packages/import   — import a package into the site
 //      JSON: { data_base64 | source_url, options } → { report }
 //
-// options: { design: "content" | "styles" | "full", fonts?, only?, font_licence_confirmed? }.
+// options: { design: "content" | "styles" | "full", fonts?, only?, font_licence_confirmed?, allow_scripts? }.
 // Needs write permission; design (an administrator or builder) when
-// options.design is "full", or when the import adds fonts or settings pages. Fonts need font_licence_confirmed.
+// options.design is "full", or when the import adds fonts or settings pages. Fonts need font_licence_confirmed;
+// JavaScript the package adds (plan.scripts) needs allow_scripts (package_scripts_confirmation_required).
 
 import type { APIRoute } from 'astro';
 import { apiCanDesign, apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';

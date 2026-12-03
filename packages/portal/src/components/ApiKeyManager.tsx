@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
+import { REAUTHENTICATION_REQUIRED, reauthenticationPath } from '../lib/recent-sign-in';
 
 interface ApiKeySummary {
   id: string;
@@ -32,6 +33,7 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
   const [newKeyMeta, setNewKeyMeta] = useState<ApiKeySummary | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reauthenticate, setReauthenticate] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
   async function createKey(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setReauthenticate(false);
     const trimmed = name.trim();
     if (!trimmed) return;
     try {
@@ -49,8 +52,12 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: trimmed }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Create failed (${res.status})`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // A key outlives the session: creating one needs a recent sign-in.
+        setReauthenticate(data.code === REAUTHENTICATION_REQUIRED);
+        throw new Error(data.error ?? `Create failed (${res.status})`);
+      }
       setNewToken(data.token);
       setNewKeyMeta(data.key);
       setKeys((existing) => [data.key, ...existing]);
@@ -69,6 +76,7 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
       const revokedAt = new Date().toISOString();
       setKeys((existing) => existing.map((k) => (k.id === prefix ? { ...k, revoked_at: revokedAt } : k)));
     } catch (e) {
+      setReauthenticate(false);
       setError(e instanceof Error ? e.message : 'Revoke failed');
     }
   }
@@ -140,7 +148,12 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
           </form>
         )}
 
-        {error && <p className="text-sm" style={{ color: 'var(--color-danger)' }}>{error}</p>}
+        {error && (
+          <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>
+            {error}
+            {reauthenticate && <> <a href={reauthenticationPath(window.location.pathname)}>Sign in again</a></>}
+          </p>
+        )}
 
         {keys.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>

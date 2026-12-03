@@ -21,7 +21,7 @@ import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
-import { storeAdapter, storeRateLimitStorage } from './store-adapter';
+import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { isProductionRuntime } from '../local-e2e';
 
 import { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX } from './constants';
@@ -29,6 +29,7 @@ import { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX } from 
 export { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX };
 const SESSION_LIFETIME_S = 14 * 24 * 60 * 60;
 const MIN_SECRET_LENGTH = 32;
+const EXISTING_SIGNUP_NOTICE_WINDOW_MS = 60 * 60 * 1000;
 
 export interface PortalAuthConfig {
   secret: string;
@@ -71,8 +72,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         disabled: { type: 'boolean', required: false, defaultValue: false, input: false },
         // Delegated credentials (personal API tokens, MCP/OAuth connections)
         // granted before this moment stop working; set when an operator
-        // revokes them, on a password reset and on a password change that
-        // signs out other sessions.
+        // revokes them, on a password reset and on every password change.
         credentialsValidAfter: { type: 'date', required: false, input: false, returned: false },
       },
     },
@@ -88,7 +88,10 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // only "Check your email" (lib/auth.ts), so earlier accounts keep access.
       autoSignIn: false,
       requireEmailVerification: false,
-      onExistingUserSignUp: async ({ user }) => { await sendAccountMail(existingAccountSignUpMail(user.email, `${origin}/login`)); },
+      onExistingUserSignUp: async ({ user }) => {
+        if (!await mayNotifyExistingSignUp(store, user.email)) return;
+        await sendAccountMail(existingAccountSignUpMail(user.email, `${origin}/login`));
+      },
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
       password: { hash: hashPassword, verify: verifyAccountPassword },
@@ -178,11 +181,13 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // An imported Firebase hash is replaced with the default algorithm on
       // the first successful sign-in; nobody has to reset a password.
       after: createAuthMiddleware(async ctx => {
-        // A password change that signs out other sessions also ends delegated
-        // credentials. The new session belongs to the person, not to a grant.
+        // A password change always ends delegated credentials (personal API
+        // tokens, MCP connections), which may have been granted by whoever
+        // knew the old password. Other browser sessions follow
+        // revokeOtherSessions. The new session belongs to the person.
         if (ctx.path === '/change-password') {
-          const userId = ctx.context.newSession?.user.id;
-          if (userId && (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true) await revokeDelegatedCredentials(store, userId);
+          const userId = changedPasswordUserId(ctx.context.returned);
+          if (userId) await revokeDelegatedCredentials(store, userId);
           return;
         }
         if (ctx.path !== '/sign-in/email') return;
@@ -224,6 +229,28 @@ export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: ()
   await adapter.deleteUserSessions(userId);
   await revokeDelegatedCredentials(store, userId);
   return true;
+}
+
+/**
+ * At most one "someone tried to sign up" notice per address and hour, so
+ * repeated sign-ups cannot flood the owner's inbox. Counted like
+ * limitAuthRequest (auth-request.ts), but in this instance's store. The
+ * sign-up answer is the same either way; a storage failure sends nothing.
+ */
+async function mayNotifyExistingSignUp(store: () => ReadWriteStore, email: string): Promise<boolean> {
+  try {
+    const key = `existing-signup:${email.trim().toLowerCase()}`;
+    return (await consumeRateLimit(store(), 'auth_rate_limits', key, 1, EXISTING_SIGNUP_NOTICE_WINDOW_MS)).allowed;
+  } catch {
+    return false;
+  }
+}
+
+/** The account whose password changed: only a successful change answers with its user. */
+function changedPasswordUserId(returned: unknown): string | undefined {
+  if (!returned || typeof returned !== 'object' || returned instanceof Error) return undefined;
+  const id = (returned as { user?: { id?: unknown } }).user?.id;
+  return typeof id === 'string' && id ? id : undefined;
 }
 
 /**

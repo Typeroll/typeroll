@@ -42,6 +42,17 @@ export interface InspectPlan {
   design: Record<string, unknown> | null;
   fonts: Array<{ family: string; weight: number | [number, number]; style: 'normal' | 'italic' }>;
   media: string[];
+  /** JavaScript the import adds (block type scripts and code fields such as an Embed block's JavaScript). */
+  scripts?: PackageScriptEntry[];
+}
+
+export interface PackageScriptEntry {
+  section: 'block_types' | 'block_templates' | 'page_templates' | 'global_blocks' | 'pages' | 'placed_blocks';
+  id: string;
+  kind: 'block_type_script' | 'block_field';
+  path: string;
+  block_type?: string;
+  bytes: number;
 }
 
 export interface InspectResult {
@@ -49,7 +60,7 @@ export interface InspectResult {
   signature: { status: PackageSignatureStatus; publisher?: string };
   plan: InspectPlan;
   warnings: string[];
-  needs: { admin: boolean; font_licence: boolean };
+  needs: { admin: boolean; font_licence: boolean; scripts?: boolean };
 }
 
 export interface ImportReport {
@@ -80,6 +91,7 @@ export interface PackageImportOptions {
   fonts?: boolean;
   only?: string[];
   font_licence_confirmed?: boolean;
+  allow_scripts?: boolean;
 }
 
 // ── The file ──────────────────────────────────────────────────────────────
@@ -114,12 +126,60 @@ export const DESIGN_MODES: ReadonlyArray<{ value: PackageDesignMode; label: stri
 export const WHOLE_LOOK_ADMIN_NOTE = 'Only an administrator or builder can import the whole look, because it changes the site’s colours, typography and fonts.';
 
 /** The options sent to inspect and import. Fonts travel only with the whole look. */
-export function importOptions(state: { design: PackageDesignMode; includeFonts: boolean; only?: string[]; fontLicenceConfirmed?: boolean }): PackageImportOptions {
+export function importOptions(state: { design: PackageDesignMode; includeFonts: boolean; only?: string[]; fontLicenceConfirmed?: boolean; allowScripts?: boolean }): PackageImportOptions {
   const options: PackageImportOptions = { design: state.design };
   if (state.design === 'full') options.fonts = state.includeFonts;
   if (state.only) options.only = state.only;
   if (state.fontLicenceConfirmed) options.font_licence_confirmed = true;
+  if (state.allowScripts) options.allow_scripts = true;
   return options;
+}
+
+const SCRIPT_SECTION_LABELS: Record<PackageScriptEntry['section'], string> = {
+  block_types: 'Block type', block_templates: 'Block template', page_templates: 'Page template', global_blocks: 'Global block', pages: 'Page', placed_blocks: 'Placed blocks',
+};
+
+/** "Block type countdown: its script (1.2 KB)", "Block template hero: JavaScript of a core/embed block (40 B)". */
+export function scriptsConfirmText(scripts: readonly PackageScriptEntry[]): string {
+  const lines = scriptLines({ scripts: [...scripts] });
+  return `This adds JavaScript that runs in your visitors’ browsers:\n\n${lines.slice(0, 10).map(line => `• ${line}`).join('\n')}${lines.length > 10 ? `\n…and ${lines.length - 10} more` : ''}\n\nAllow it only if you trust where it came from. Allow and continue?`;
+}
+
+/** The scripts of a package_scripts_confirmation_required refusal, or null for any other answer. */
+export function scriptsRefusal(body: unknown): PackageScriptEntry[] | null {
+  const record = body && typeof body === 'object' ? body as { code?: unknown; details?: { scripts?: unknown } } : null;
+  if (record?.code !== 'package_scripts_confirmation_required') return null;
+  return Array.isArray(record.details?.scripts) ? record.details!.scripts as PackageScriptEntry[] : [];
+}
+
+/**
+ * POST a JSON body; when the answer is package_scripts_confirmation_required,
+ * show the scripts and, if the person allows them, send it again with
+ * allow_scripts: true. For the collection insert and paste, which have no
+ * separate preview step in the editor.
+ */
+export async function postWithScriptConsent(url: string, body: Record<string, unknown>, options: {
+  fetchImpl?: typeof fetch;
+  confirm?: (text: string) => boolean;
+} = {}): Promise<{ response: Response; body: unknown }> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const send = async (payload: Record<string, unknown>) => {
+    const response = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    return { response, body: await response.json().catch(() => null) as unknown };
+  };
+  const first = await send(body);
+  const scripts = first.response.ok ? null : scriptsRefusal(first.body);
+  if (!scripts) return first;
+  const ask = options.confirm ?? ((text: string) => typeof window !== 'undefined' && window.confirm(text));
+  if (!ask(scriptsConfirmText(scripts))) return first;
+  return send({ ...body, allow_scripts: true });
+}
+
+/** Lines for a list of scripts. */
+export function scriptLines(plan: Pick<InspectPlan, 'scripts'>): string[] {
+  return (plan.scripts ?? []).map(script => `${script.section === 'placed_blocks' ? 'Pasted or inserted blocks' : `${SCRIPT_SECTION_LABELS[script.section] ?? script.section} ${script.id}`}: ${script.kind === 'block_type_script'
+    ? (script.path === '/script' ? 'its script' : `a script for newer render versions (${script.path})`)
+    : `JavaScript of ${script.block_type ? `a ${script.block_type} block` : 'a block'}`} (${formatBytes(script.bytes)})`);
 }
 
 // ── Signature ─────────────────────────────────────────────────────────────
@@ -275,11 +335,12 @@ export function onlyFromSelection(entries: readonly ChoosableEntry[], chosen: Re
 // ── What stops the import ─────────────────────────────────────────────────
 
 /** Reasons the Import button is disabled; empty when it can run. */
-export function importBlockers(input: { result: InspectResult; isAdmin: boolean; fontLicenceConfirmed: boolean; only?: string[] }): string[] {
+export function importBlockers(input: { result: InspectResult; isAdmin: boolean; fontLicenceConfirmed: boolean; scriptsAllowed?: boolean; only?: string[] }): string[] {
   const reasons: string[] = [];
   if (signatureNotice(input.result.signature).blocks) reasons.push('The signature is invalid, so the package can’t be imported.');
   if (input.result.needs.admin && !input.isAdmin) reasons.push('This import changes the site’s look; only an administrator or builder can import it.');
   if (input.result.needs.font_licence && !input.fontLicenceConfirmed) reasons.push('Confirm the font licence first.');
+  if (input.result.needs.scripts && !input.scriptsAllowed) reasons.push('Review the package’s JavaScript and allow it first.');
   if (input.only && input.only.length === 0) reasons.push('Choose at least one entry.');
   return reasons;
 }

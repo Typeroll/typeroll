@@ -72,6 +72,22 @@ describe('portal sign-in', () => {
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'taken@example.test', password: 'another horse battery' })).status).toBe(401);
   });
 
+  it('mails the owner of an existing address at most once an hour, with an unchanged answer', async () => {
+    await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'busy@example.test', password: 'correct horse battery', name: 'Owner' });
+    mail = [];
+    const first = await new Browser(auth.handler, '198.51.100.30').post('/api/auth/sign-up/email', { email: 'busy@example.test', password: 'another horse battery', name: 'Someone' });
+    const second = await new Browser(auth.handler, '198.51.100.31').post('/api/auth/sign-up/email', { email: 'BUSY@Example.TEST', password: 'another horse battery', name: 'Someone' });
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const shape = (body: { token: unknown; user: Record<string, unknown> }) => ({
+      token: body.token,
+      user: Object.fromEntries(Object.entries(body.user).map(([key, value]) => [key, key === 'id' || key.endsWith('At') ? typeof value : value])),
+    });
+    expect(shape(await second.json())).toEqual(shape(await first.json()));
+    expect(second.headers.getSetCookie()).toEqual([]);
+    expect(mail.map(message => message.to)).toEqual(['busy@example.test']);
+  });
+
   it('refuses passwords shorter than 12 characters', async () => {
     const response = await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'a@example.test', password: 'short pass', name: 'A' });
     expect(response.status).toBe(400);

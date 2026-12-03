@@ -172,3 +172,47 @@ it('reads a large preview image set in bounded owner RPC batches and sees metada
     expect(updated).not.toContain('variant=');
   } finally { setRuntimeStore(null); }
 });
+
+describe('rewritePreviewFileLinks attribute safety', () => {
+  const anchors = async (html: string) => {
+    const { parseFragment } = await import('parse5');
+    const found: Array<Record<string, string>> = [];
+    const walk = (node: { nodeName: string; attrs?: Array<{ name: string; value: string }>; childNodes?: unknown[] }) => {
+      if (node.nodeName === 'a') found.push(Object.fromEntries(node.attrs!.map(attr => [attr.name, attr.value])));
+      for (const child of node.childNodes ?? []) walk(child as never);
+    };
+    walk(parseFragment(html) as never);
+    return found;
+  };
+
+  it('never turns an href inside another attribute value into live attributes', async () => {
+    const title = "x href='/doc.pdf' onmouseover=alert(1) y";
+    const media = [{ id: 'doc', mime_type: 'application/pdf', cdn_url: 'https://portal.test/api/sites/mysite/media/doc/content', public_path: '/doc.pdf' }] as Media[];
+    const source = `<a title="${title}" href="/about">About</a>`;
+    // The real href is not a PDF: the anchor stays exactly as authored.
+    const kept = rewritePreviewFileLinks(source, media, '', 'https://live.test');
+    expect(kept).toBe(source);
+    const [about] = await anchors(kept);
+    expect(about).toEqual({ title, href: '/about' });
+
+    // The real href is a PDF: only that href is rewritten and the title stays a value.
+    const pdf = rewritePreviewFileLinks(`<a title="${title}" href="/doc.pdf" data-note="a&quot;b">Doc</a>`, media);
+    const [link] = await anchors(pdf);
+    expect(Object.keys(link!).filter(name => name.startsWith('on'))).toEqual([]);
+    expect(link!.title).toBe(title);
+    expect(link!.href).toBe('https://portal.test/api/sites/mysite/media/doc/content');
+    expect(link!['data-note']).toBe('a"b');
+    expect(link!['data-preview-file-link']).toBe('1');
+    expect(link!.target).toBe('_blank');
+  });
+
+  it('ignores anchor markup inside script text and escapes rewritten values', async () => {
+    const script = `<script>var s = "<a href='/doc.pdf'>";</script>`;
+    const html = `${script}<a href="https://files.test/a.pdf?x=1&amp;y=&quot;2#p">File</a>`;
+    const out = rewritePreviewFileLinks(html, []);
+    expect(out.startsWith(script)).toBe(true);
+    const [link] = await anchors(out);
+    expect(link!.href).toBe('https://files.test/a.pdf?x=1&y="2#p');
+    expect(Object.keys(link!).sort()).toEqual(['data-preview-file-link', 'href', 'rel', 'target']);
+  });
+});

@@ -75,7 +75,7 @@ import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-
 import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBatch, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
 import { freezeShareMediaFallback } from './share-media-plan';
-import { prepareTransportCompression, type TransportCompressionReport } from './transport-compression';
+import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
 
 interface GitPublication extends CustomerVerification {
   bulk_redirects?: BulkPlanReference;
@@ -223,6 +223,17 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (issue && observation.retry === 'requested') console.info(JSON.stringify({ event: 'pages_domain_validation_retried', site_id: args.siteId, job_id: args.jobId, host, status: observation.status }));
     if (issue?.status === 'blocked' || issue?.status === 'missing') throw new ConnectionError(`${issue.message} The website host was not marked live.`, 409, 'pages_domain_not_active', { pages_domain: observation });
     return issue;
+  };
+  /**
+   * Read the verified Configuration Rule once more right before this publication's deployment goes live. A changed
+   * rule is recorded as `degraded` on the job and never stops the publication: its headers were frozen already.
+   */
+  const recheckCompression = async (groupId: string) => {
+    if (job.transport_compression?.state !== 'enabled') return;
+    const degraded = await measurePublicationStep('compression_prepare', () => recheckTransportCompression({ orgId: args.orgId, groupId, report: job.transport_compression }));
+    if (!degraded) return;
+    await assertLease();
+    await store.updateDoc(jobPath, { transport_compression: degraded });
   };
   const releaseBuildAccess = async () => {
     for (const environment of ['production', 'preview']) await store.compareAndUpdateDoc<any>(`${paths.site(args.orgId, args.siteId)}/publishing_build_slots/${environment}`, value => value.job_id === args.jobId, { job_id: null });
@@ -549,9 +560,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         orgId: args.orgId, siteId: args.siteId, groupId: group.id, versionId: args.versionId, host, fallbackHost,
         activeHost: activePublicationDomains(savedDomains, site?.publishing_migration?.website_host).desired.website_host ?? null,
         preparingDomain: preparingDomain || job.publication_intent === 'domain_prepare', dnsMode: domains.dns_mode,
+        previousHosts: Array.isArray(prior?.transport_compression?.hosts) ? prior.transport_compression.hosts : null,
         dryRun: args.dryRun === true, jobPath, beforeWrite: assertLease,
       }));
       if (compression.frozen) frozen.transport_compression = compression.frozen;
+      // A report is part of this publication: only its lease holder records it.
+      await assertLease();
       await store.updateDoc(jobPath, { transport_compression: compression.report });
       const selectedProvider = await measurePublicationStep('engine_prepare', () => selectedBuildProvider(args.orgId));
       const engine = await measurePublicationStep('engine_prepare', () => readEngineConfiguration(args.orgId, selectedProvider));
@@ -754,6 +768,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         await setPagesBuildMediaAccess(cloudflare, projectRoot, environment, access);
       }
       await store.updateDoc(jobPath, { phase: 'publishing to GitHub' });
+      // A Pages Git build deploys this push to the live site without another step.
+      if (!publication.build_engine_revision) await recheckCompression(group.id);
       await assertLease();
       const pushed = await measurePublicationStep('git_publish', () => publishTree(github, { owner: publication!.owner, repo: publication!.repo, branch: publication!.branch, files, message: `Publish ${args.versionId} ${publication!.publication_id.slice(0, 12)}` }));
       publication = { ...publication, commit: pushed.commit, project_prepared: true };
@@ -899,6 +915,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           return await waitForPublicationCondition(jobPath, 'preparing static redirect overflow');
         }
         if (!deployment) {
+          await recheckCompression(group.id);
           await assertLease();
           deployment = await measurePublicationStep('deployment_finalize', () => finalizeDirectUpload(cloudflare, { account: publication!.account_id, project: publication!.project, branch: publication!.branch, commit: publication!.commit! }, result.direct!, { recover: finalizeMayHaveStarted }));
         }

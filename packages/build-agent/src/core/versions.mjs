@@ -15,3 +15,6 @@ export function compareVersions(a, b) {
 }
 
 export const isNewer = (candidate, current) => validVersion(candidate) && validVersion(current) && compareVersions(candidate, current) > 0;
+
+/** A release the app may move to: MAJOR.MINOR.PATCH only, never a prerelease. */
+export const stableVersion = value => typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value);

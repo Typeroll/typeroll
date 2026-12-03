@@ -1,8 +1,9 @@
 import type { APIRoute } from 'astro';
-import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
+import { requireApiKey, apiResponse, apiError, isApiSiteOwner } from '../../../../../../lib/api-auth';
 import { previewPublicationImpact } from '../../../../../../lib/publishing/impact-preview';
 import { publicationTargets } from '../../../../../../lib/publishing/publication-targets';
 import { buildEngineRuntime } from '../../../../../../lib/builds/selection';
+import { impactForViewer } from '../../../../../../lib/publishing/publication-plan';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -12,6 +13,8 @@ export const GET: APIRoute = async ({ request, params }) => {
   const targets = await publicationTargets(orgId, siteId, versionId);
   // The engine's Node.js against this Typeroll's: a new Core can require a newer one.
   const buildEngine = await buildEngineRuntime(orgId).catch(() => null);
-  try { return apiResponse(guard.value, { version_id: versionId, ...targets, ...await previewPublicationImpact(orgId, siteId, versionId), ...(buildEngine ? { build_engine: buildEngine } : {}) }); }
+  // changed_by names the owner organization's actors: only the owning organization sees it.
+  const owner = await isApiSiteOwner(guard.value);
+  try { return apiResponse(guard.value, { version_id: versionId, ...targets, ...impactForViewer(await previewPublicationImpact(orgId, siteId, versionId), owner), ...(buildEngine ? { build_engine: buildEngine } : {}) }); }
   catch { return apiError('Saved content could not be compared with the verified publication. Check content and template validity before deploying.', 409); }
 };

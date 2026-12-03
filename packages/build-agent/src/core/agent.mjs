@@ -12,6 +12,18 @@ const sleeper = (ms, signal) => new Promise(resolve => {
 /** The engine revision a claimed job's lease calls must echo. */
 export const jobRevision = job => typeof job?.revision === 'string' ? job.revision : typeof job?.engine_revision === 'string' ? job.engine_revision : '';
 
+/** What the window says when the coordinator revoked this agent, by `reason`. */
+export const REVOKED_MESSAGES = {
+  expired: "This computer's sign-in expired after 90 days. Sign in again to keep building.",
+  revoked: 'An Organization owner or admin removed this computer. Sign in again to keep building.',
+  grant_revoked: "This computer's sign-in was revoked or has ended. Sign in again to keep building.",
+  role_removed: 'The person who connected this computer no longer has the role it needs in the Organization. Someone with that role must sign in again.',
+};
+export const revokedMessage = reason => REVOKED_MESSAGES[reason] ?? REVOKED_MESSAGES.revoked;
+
+/** The sandbox modes a step may run in; anything else (still probing, probe failed) builds nothing. */
+export const KNOWN_SANDBOXES = new Set(['bubblewrap', 'container']);
+
 /** The credentials inside a claimed job, removed from anything the agent shows. */
 export const jobSecrets = job => secretStrings([job?.token, job?.media_access, job?.source_url, job?.render_cache?.url, job?.asset_cache?.url, job?.dependency_cache?.url]);
 
@@ -50,12 +62,15 @@ export class BuildAgent extends EventEmitter {
 
   /** The state the coordinator sees. */
   get state() {
-    if (this.stopping || this.revoked || !this.container.ok || this.version.update_required) return 'unavailable';
+    if (this.stopping || this.revoked || !this.containerReady || this.version.update_required) return 'unavailable';
     if (this.paused) return 'paused';
     return this.slotsFree === 0 ? 'busy' : 'ready';
   }
 
-  canClaim() { return !this.stopping && !this.revoked && !this.version.update_required && !this.paused && this.container.ok && this.slotsFree > 0 && this.hasEligibleSites; }
+  /** The container engine works and its sandbox is known: a step never starts while the probe is unfinished or failed. */
+  get containerReady() { return Boolean(this.container.ok) && KNOWN_SANDBOXES.has(this.container.sandbox); }
+
+  canClaim() { return !this.stopping && !this.revoked && !this.version.update_required && !this.paused && this.containerReady && this.slotsFree > 0 && this.hasEligibleSites; }
 
   #setVersion(gate) {
     const before = this.version;
@@ -69,7 +84,7 @@ export class BuildAgent extends EventEmitter {
     return {
       state: this.state, slots_total: this.concurrency, slots_free: this.slotsFree,
       // The coordinator requires an engine name; 'none' when no engine was found.
-      container: { ok: Boolean(this.container.ok), engine: this.container.engine || 'none', ...(this.container.version ? { version: this.container.version } : {}),
+      container: { ok: this.containerReady, engine: this.container.engine || 'none', ...(this.container.version ? { version: this.container.version } : {}),
         ...(this.container.sandbox ? { sandbox: this.container.sandbox } : {}) },
       active: [...this.active.values()].map(build => ({ task: build.task, site_id: build.site_id, kind: build.kind, stage: build.stage, ...(build.progress !== undefined ? { progress: build.progress } : {}) })),
     };
@@ -78,17 +93,17 @@ export class BuildAgent extends EventEmitter {
   #changed() { this.emit('change', this.snapshot()); }
 
   #refuse(error) {
-    if (error instanceof PortalError && error.revoked) { this.#revoke(); return; }
+    if (error instanceof PortalError && error.revoked) { this.#revoke(error.reason); return; }
     this.lastError = error?.message ?? String(error);
     this.connected = !(error instanceof TypeError || error?.name === 'TimeoutError');
   }
 
-  #revoke() {
+  #revoke(reason = 'revoked') {
     if (this.revoked) return;
-    this.revoked = true;
-    this.lastError = 'This computer was removed from the Organization or its sign-in was revoked. Sign in again to keep building.';
-    this.log('agent revoked; no new builds will be claimed');
-    this.emit('revoked');
+    this.revoked = true; this.revokedReason = reason;
+    this.lastError = revokedMessage(reason);
+    this.log(`agent revoked (${reason}); no new builds will be claimed`);
+    this.emit('revoked', reason);
   }
 
   async heartbeatOnce() {
@@ -98,7 +113,7 @@ export class BuildAgent extends EventEmitter {
       this.lastHeartbeatAt = this.now(); this.connected = true;
       if (this.lastError && !this.revoked) this.lastError = null;
       this.#setVersion(settings);
-      if (settings.revoked) this.#revoke();
+      if (settings.revoked) this.#revoke(settings.reason);
     } catch (error) { this.#refuse(error); }
     this.#changed();
   }
@@ -135,8 +150,16 @@ export class BuildAgent extends EventEmitter {
       await this.client.release(job, jobRevision(job)).catch(() => {});
       return 'error';
     }
-    if (this.stopping || this.revoked) { await this.client.release(job, jobRevision(job)).catch(() => {}); return 'skipped'; }
-    this.#start(job);
+    if (this.stopping || this.revoked || !this.containerReady) { await this.client.release(job, jobRevision(job)).catch(() => {}); return 'skipped'; }
+    try { this.#start(job); }
+    catch (error) {
+      // The step could not start (for example, the sandbox became unknown meanwhile): give it back at once.
+      this.active.delete(job.key);
+      this.log(`could not start ${job.key.slice(0, 12)}: ${error.message}; returning it`);
+      await this.client.release(job, jobRevision(job)).catch(() => {});
+      this.#changed();
+      return 'error';
+    }
     return 'claimed';
   }
 
@@ -248,7 +271,7 @@ export class BuildAgent extends EventEmitter {
     const now = this.now();
     return {
       state: this.revoked ? 'revoked' : this.stopped ? 'stopped' : this.stopping ? 'stopping' : this.state,
-      paused: this.paused, revoked: this.revoked, connected: this.connected, last_error: this.lastError, last_heartbeat_at: this.lastHeartbeatAt, version: this.version,
+      paused: this.paused, revoked: this.revoked, revoked_reason: this.revokedReason ?? null, connected: this.connected, last_error: this.lastError, last_heartbeat_at: this.lastHeartbeatAt, version: this.version,
       slots_total: this.concurrency, slots_free: this.slotsFree, container: this.container, settings: this.settings,
       active: [...this.active.values()].map(build => ({ task: build.task, site_id: build.site_id, kind: build.kind, stage: build.stage, progress: build.progress,
         started_at: build.started_at, elapsed_ms: now - build.started_at, log: build.log.tail(40) })),

@@ -2,9 +2,11 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { BuildAgent } from './agent.mjs';
+import { BuildAgent, KNOWN_SANDBOXES, revokedMessage } from './agent.mjs';
 import { AgentClient, registerAgent } from './api.mjs';
-import { agentClaimCapabilities, clampConcurrency, defaultConcurrency, detectEngine, ensureImage, probeSandbox, setManagedRuntime } from './container.mjs';
+import { LIMA_SECCOMP_PATH, SECCOMP_PROFILE_FILE, agentClaimCapabilities, agentNetworkName, clampConcurrency, defaultConcurrency, detectEngine, ensureImage, probeSandbox, setManagedRuntime } from './container.mjs';
+import { execCommand } from './process.mjs';
+import { limaInstallCommand } from './setup/runtimes.mjs';
 import { sandboxExplanation } from './setup/plan.mjs';
 import { DEFAULT_PORTAL, signIn } from './oauth.mjs';
 import { containerStepRunner } from './runner.mjs';
@@ -29,7 +31,26 @@ export function approvedScope(token) {
 const publicCredential = credential => credential && {
   portal: credential.portal, agent_id: credential.agent_id, org_id: credential.org_id, org_name: credential.org_name ?? null,
   site_id: credential.site_id ?? null, site_name: credential.site_name ?? null, scope_type: credential.scope_type, name: credential.name,
+  expires_at: credential.expires_at ?? null,
 };
+
+/**
+ * Where the engine reads the bubblewrap seccomp profile. The Docker CLI reads
+ * the file itself, so a local CLI gets the bundled file; the app-managed Lima
+ * VM runs its CLI inside the VM, which mounts nothing from the Mac, so the
+ * profile is copied in first.
+ */
+export async function prepareSeccompProfile({ contextDir, runtime, exec = execCommand, disk = fs }) {
+  const local = path.join(contextDir, SECCOMP_PROFILE_FILE);
+  const profile = await disk.readFile(local, 'utf8');
+  if (JSON.parse(profile)?.defaultAction !== 'SCMP_ACT_ERRNO') throw Error('The bundled seccomp profile is invalid; reinstall the app.');
+  if (runtime?.kind !== 'lima') return local;
+  if (!runtime.limactl) throw Error('The Typeroll runtime is incomplete; run its setup again.');
+  const [binary, args] = limaInstallCommand(runtime.limactl, LIMA_SECCOMP_PATH);
+  const copied = await exec(binary, args, { input: profile, timeout: 60_000, env: { ...process.env, ...runtime.env } });
+  if (copied.code !== 0) throw Error(`Could not copy the seccomp profile into the Typeroll runtime: ${String(copied.stderr || copied.error || '').trim().split('\n')[0]}`);
+  return LIMA_SECCOMP_PATH;
+}
 
 /**
  * Everything the window and the CLI share: sign-in, the container engine and
@@ -42,7 +63,7 @@ export class AgentService extends EventEmitter {
   constructor({ credentials, settings, contextDir, appVersion, openBrowser, fetchImpl = fetch, exec, spawnImpl, log = () => {}, platform = process.platform, arch = process.arch, hostname = os.hostname(), cpus = os.cpus().length }) {
     super();
     Object.assign(this, { credentials, settingsStore: settings, contextDir, appVersion, openBrowser, fetchImpl, exec, spawnImpl, logger: log, platform, arch, hostname, cpus });
-    this.credential = null; this.settings = {}; this.engine = { ok: false, state: 'checking' }; this.image = { state: 'unknown' }; this.sandbox = null;
+    this.credential = null; this.settings = {}; this.engine = { ok: false, state: 'checking' }; this.image = { state: 'unknown' }; this.sandbox = null; this.seccompProfile = null;
     this.agent = null; this.signingIn = null; this.error = null; this.messages = [];
   }
 
@@ -90,16 +111,21 @@ export class AgentService extends EventEmitter {
         const context = await loadImageContext(this.contextDir);
         // The image version is the app version: an updated app builds its own image on start.
         if (context.app_version !== this.appVersion) throw Error(`The bundled build image is for version ${context.app_version}, not ${this.appVersion}; run \`npm run build\` in packages/build-agent.`);
+        // Nothing starts while the image is rebuilt and the sandbox probed again: the sandbox is unknown until then.
         this.image = { state: 'building', tag: `typeroll-build-agent:${context.app_version}` }; this.sandbox = null; this.#changed();
+        await this.agent?.setContainer(this.containerStatus());
         const exec = this.exec ? { exec: this.exec } : {};
         const ready = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, ...exec, onLog: message => this.log(message) });
-        this.image = { state: 'ready', tag: ready.tag, capabilities: agentClaimCapabilities(ready.capabilities), platform: engine.platform, engine: engine.engine };
+        this.image = { state: 'ready', tag: ready.tag, id: ready.id, capabilities: agentClaimCapabilities(ready.capabilities), platform: engine.platform, engine: engine.engine };
+        this.seccompProfile = await prepareSeccompProfile({ contextDir: this.contextDir, runtime: this.settings.runtime, ...exec });
         // Bubblewrap where the engine allows it in a step container; otherwise the explicit container mode.
-        this.sandbox = await probeSandbox({ engine: engine.engine, tag: ready.tag, platform: engine.platform, ...exec });
-        this.sandbox.explanation = this.sandbox.sandbox === 'bubblewrap' ? null : sandboxExplanation({ engine: engine.engine, rootless: engine.rootless, reason: this.sandbox.reason });
+        this.sandbox = await probeSandbox({ engine: engine.engine, image: ready.id, platform: engine.platform, seccompProfile: this.seccompProfile, ...exec });
+        this.sandbox.explanation = this.sandbox.sandbox === 'bubblewrap' ? null : this.sandbox.sandbox === 'unavailable' ? `No builds start: ${this.sandbox.reason}.`
+          : sandboxExplanation({ engine: engine.engine, rootless: engine.rootless, reason: this.sandbox.reason });
         this.log(this.sandbox.sandbox === 'bubblewrap' ? 'Build sandbox: bubblewrap inside the container, as on cloud engines'
-          : `Build sandbox: container only; bubblewrap cannot start here (${this.sandbox.reason}). Build code can reach the network in every step.`);
-      } catch (error) { this.image = { state: 'error', error: error.message }; this.log(error.message); }
+          : this.sandbox.sandbox === 'unavailable' ? `Build sandbox unavailable: ${this.sandbox.reason}. No builds start.`
+            : `Build sandbox: container only; bubblewrap cannot start here (${this.sandbox.reason}). Build code can reach the network in every step.`);
+      } catch (error) { this.image = { state: 'error', error: error.message }; this.sandbox = null; this.log(error.message); }
     }
     if (this.agent && this.image.capabilities) this.agent.capabilities = this.image.capabilities;
     await this.agent?.setContainer(this.containerStatus());
@@ -107,8 +133,12 @@ export class AgentService extends EventEmitter {
     return this.engine;
   }
 
+  /** The sandbox steps run in, only when the probe found one they may use. */
+  get knownSandbox() { return KNOWN_SANDBOXES.has(this.sandbox?.sandbox) ? this.sandbox.sandbox : undefined; }
+
   containerStatus() {
-    return { ok: Boolean(this.engine.ok && this.image.state === 'ready' && this.sandbox), engine: this.engine.engine ?? null, version: this.engine.version, ...(this.sandbox ? { sandbox: this.sandbox.sandbox } : {}) };
+    const sandbox = this.knownSandbox;
+    return { ok: Boolean(this.engine.ok && this.image.state === 'ready' && this.image.id && sandbox), engine: this.engine.engine ?? null, version: this.engine.version, ...(sandbox ? { sandbox } : {}) };
   }
 
   /**
@@ -137,12 +167,13 @@ export class AgentService extends EventEmitter {
     if (this.agent || !this.credential) return;
     const credential = this.credential;
     const client = new AgentClient({ portal: credential.portal, agentId: credential.agent_id, orgId: credential.org_id, secret: credential.agent_secret, appVersion: this.appVersion, fetchImpl: this.fetchImpl });
-    const runner = containerStepRunner({ engine: () => this.engine, image: () => this.image.tag, sandbox: () => this.sandbox?.sandbox ?? 'container', origin: credential.portal, orgId: credential.org_id, concurrency: () => this.concurrency,
+    const runner = containerStepRunner({ engine: () => this.engine, image: () => this.image.id, sandbox: () => this.knownSandbox, seccompProfile: () => this.seccompProfile,
+      network: agentNetworkName(credential.agent_id), origin: credential.portal, orgId: credential.org_id, concurrency: () => this.concurrency,
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}), ...(this.exec ? { exec: this.exec } : {}) });
     // The image declares the executor's capabilities; claims wait for it while the image is missing.
     this.agent = new BuildAgent({ client, runner, capabilities: this.image.capabilities ?? { protocol: 1 }, concurrency: this.concurrency, container: this.containerStatus(), log: message => this.log(message) });
     this.agent.on('change', () => this.#changed());
-    this.agent.on('revoked', () => this.log('This computer can no longer build for the Organization. Sign in again.'));
+    this.agent.on('revoked', reason => this.log(revokedMessage(reason)));
     this.agent.on('version', gate => { this.versionGate = gate; this.emit('version', gate); });
     this.agent.on('update-required', gate => this.emit('update-required', gate));
     if (this.settings.paused) this.agent.paused = true;

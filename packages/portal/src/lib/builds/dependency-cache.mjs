@@ -19,6 +19,14 @@ const validPath = name => typeof name === 'string' && name.startsWith('node_modu
 const validWorkspaces = values => Array.isArray(values) && values.every(value => typeof value === 'string' &&
   /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(value) && value.split('/').every(part => !['.', '..', 'node_modules', '.git'].includes(part)));
 const linkTarget = entry => path.posix.normalize(path.posix.join(path.posix.dirname(entry.path), entry.target));
+// A link may climb only with leading `..` segments, from directories no link can replace
+// (no entry sits below a link), so its lexical target is also where it physically points.
+// A `..` after a name could climb out of another link's target and leave the work directory.
+const plainLinkTarget = target => {
+  const parts = target.split('/'); let climb = 0;
+  while (parts[climb] === '..') climb++;
+  return climb < parts.length && parts.slice(climb).every(part => part && part !== '.' && part !== '..');
+};
 function validate(entries, workspaces) {
   if (!Array.isArray(entries) || entries.length > 50000) throw Error('dependency_cache_invalid');
   const names = new Map(); let bytes = 0;
@@ -26,7 +34,7 @@ function validate(entries, workspaces) {
     if (!validPath(entry.path) || names.has(entry.path) || !['file', 'link', 'directory'].includes(entry.kind)) throw Error('dependency_cache_invalid');
     names.set(entry.path, entry);
     if (entry.kind === 'link') {
-      if (typeof entry.target !== 'string' || entry.target.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(entry.target)) throw Error('dependency_cache_link');
+      if (typeof entry.target !== 'string' || entry.target.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(entry.target) || !plainLinkTarget(entry.target)) throw Error('dependency_cache_link');
       const target = linkTarget(entry);
       if (!validPath(target) && !workspaces.some(prefix => target === prefix || target.startsWith(prefix + '/'))) throw Error('dependency_cache_link');
     } else if (entry.kind === 'file') {

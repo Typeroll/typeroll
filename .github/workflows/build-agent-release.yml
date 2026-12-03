@@ -1,8 +1,15 @@
-# Builds the Typeroll Build Agent for macOS, Windows and Linux and publishes
-# the installers and update files to the GitHub release build-agent-v<version>.
-# Run manually with the version in packages/build-agent/package.json. Signs
-# when the signing secrets exist; otherwise the artifacts are unsigned (macOS
-# automatic updates then fail, so sign macOS release builds).
+# Builds the Typeroll Build Agent for Windows and Linux and creates the draft
+# GitHub release build-agent-v<version> with their installers. macOS is built,
+# signed and notarized on the Mac mini and added to the same draft by
+# packages/build-agent/scripts/release-macos.mjs, which then publishes it
+# (docs/local-build-agents.md, Signing and release).
+#
+# Runs only from main. The signing secrets live in the protected environment
+# `build-agent-release` (required reviewers; only main may deploy to it); each
+# job gets only its own platform's secrets. The Windows build fails without
+# them: an unsigned Windows build must never be offered as an update. Linux
+# builds are unsigned and never update themselves, so no latest-linux.yml is
+# published. An existing release or tag is never changed.
 name: Build agent release
 
 on:
@@ -16,25 +23,47 @@ on:
 permissions: {}
 
 concurrency:
-  group: build-agent-release-${{ inputs.version }}
+  group: build-agent-release
   cancel-in-progress: false
 
 jobs:
-  package:
-    name: Package (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  preflight:
+    name: Check the version and that build-agent-v${{ inputs.version }} does not exist
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - os: macos-latest
-            target: --mac
-          - os: windows-latest
-            target: --win
-          - os: ubuntu-latest
-            target: --linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "The version must be MAJOR.MINOR.PATCH, not $VERSION" >&2; exit 1; fi
+          actual=$(node -p "require('./packages/build-agent/package.json').version")
+          if [ "$actual" != "$VERSION" ]; then echo "packages/build-agent/package.json is $actual, not $VERSION" >&2; exit 1; fi
+      - name: Refuse an existing release or tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          tag="build-agent-v$VERSION"
+          if gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then echo "The release $tag already exists; it is never replaced." >&2; exit 1; fi
+          if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "The tag $tag already exists; it is never moved." >&2; exit 1; fi
+
+  windows:
+    name: Package (Windows, signed)
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: build-agent-release
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,56 +72,82 @@ jobs:
         with:
           node-version: 22.23.5
           cache: npm
-      - name: Check the version
+      - name: Require the Windows signing secrets
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          actual=$(node -p "require('./packages/build-agent/package.json').version")
-          if [ "$actual" != "$VERSION" ]; then echo "packages/build-agent/package.json is $actual, not $VERSION" >&2; exit 1; fi
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test --workspace=@typeroll/build-agent
-      - run: npm run build --workspace=@typeroll/build-agent
-      - name: Package
-        shell: bash
-        working-directory: packages/build-agent
-        env:
-          CSC_LINK: ${{ secrets.BUILD_AGENT_MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.BUILD_AGENT_MAC_CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_CONTENT: ${{ secrets.BUILD_AGENT_APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.BUILD_AGENT_APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.BUILD_AGENT_APPLE_API_ISSUER }}
           WIN_CSC_LINK: ${{ secrets.BUILD_AGENT_WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.BUILD_AGENT_WIN_CSC_KEY_PASSWORD }}
         run: |
-          # Signing is skipped when a secret is absent; empty variables would make electron-builder try.
-          for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD APPLE_API_KEY_ID APPLE_API_ISSUER; do
-            if [ -z "${!name}" ]; then unset "$name"; fi
-          done
-          if [ -n "$APPLE_API_KEY_CONTENT" ]; then
-            printf '%s' "$APPLE_API_KEY_CONTENT" > "$RUNNER_TEMP/apple-api-key.p8"
-            export APPLE_API_KEY="$RUNNER_TEMP/apple-api-key.p8"
+          if [ -z "$WIN_CSC_LINK" ] || [ -z "$WIN_CSC_KEY_PASSWORD" ]; then
+            echo "BUILD_AGENT_WIN_CSC_LINK and BUILD_AGENT_WIN_CSC_KEY_PASSWORD are required in the build-agent-release environment; an unsigned Windows build is never released." >&2
+            exit 1
           fi
-          unset APPLE_API_KEY_CONTENT
-          if [ -z "${CSC_LINK:-}" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
-          npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test --workspace=@typeroll/build-agent
+      - run: node packages/build-agent/scripts/build.mjs --release
+      - name: Package and sign
+        shell: bash
+        working-directory: packages/build-agent
+        env:
+          WIN_CSC_LINK: ${{ secrets.BUILD_AGENT_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.BUILD_AGENT_WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --config electron-builder.config.cjs --win --publish never
+      - name: Verify the installer's signature
+        shell: pwsh
+        working-directory: packages/build-agent/dist
+        run: |
+          $installers = Get-ChildItem -Filter *.exe
+          if (-not $installers) { throw 'No installer was built.' }
+          foreach ($file in $installers) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )CN="?Autopilot Sverige AB"?(,|$)') { throw "$($file.Name) is not signed by Autopilot Sverige AB ($($signature.Status))." }
+          }
+          if (-not (Select-String -Path latest.yml -Pattern '^path: ' -Quiet)) { throw 'latest.yml is missing.' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-agent-${{ matrix.os }}
+          name: build-agent-windows
           if-no-files-found: error
           path: |
-            packages/build-agent/dist/*.dmg
-            packages/build-agent/dist/*.zip
             packages/build-agent/dist/*.exe
+            packages/build-agent/dist/*.exe.blockmap
+            packages/build-agent/dist/latest.yml
+
+  linux:
+    name: Package (Linux, unsigned)
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test --workspace=@typeroll/build-agent
+      - run: node packages/build-agent/scripts/build.mjs --release
+      - name: Package
+        working-directory: packages/build-agent
+        run: npx electron-builder --config electron-builder.config.cjs --linux --publish never
+      # Only the installers: Linux never updates itself, so no latest-linux.yml or blockmap is published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-agent-linux
+          if-no-files-found: error
+          path: |
             packages/build-agent/dist/*.AppImage
             packages/build-agent/dist/*.deb
-            packages/build-agent/dist/*.blockmap
-            packages/build-agent/dist/latest*.yml
 
   publish:
-    name: Publish build-agent-v${{ inputs.version }}
-    needs: package
+    name: Create the draft release build-agent-v${{ inputs.version }}
+    needs: [preflight, windows, linux]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: build-agent-release
     permissions:
       contents: write
     steps:
@@ -101,7 +156,8 @@ jobs:
           path: artifacts
           pattern: build-agent-*
           merge-multiple: true
-      - name: Create the release (never marked latest) and upload
+      - name: Create the draft release (never marked latest); macOS is added and published from the Mac mini
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -109,8 +165,9 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           tag="build-agent-v$VERSION"
-          if ! gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$REPOSITORY" --target "$SHA" --title "Typeroll Build Agent $VERSION" \
-              --notes "Typeroll Build Agent $VERSION. Installers for macOS, Windows and Linux; installed agents update themselves." --latest=false
-          fi
-          gh release upload "$tag" --repo "$REPOSITORY" --clobber artifacts/*
+          shopt -s nullglob
+          for file in artifacts/latest-linux*.yml artifacts/latest-mac*.yml; do echo "Refusing to publish $file" >&2; exit 1; done
+          if gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then echo "The release $tag already exists; it is never replaced." >&2; exit 1; fi
+          if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "The tag $tag already exists; it is never moved." >&2; exit 1; fi
+          gh release create "$tag" artifacts/* --repo "$REPOSITORY" --draft --target "$SHA" --title "Typeroll Build Agent $VERSION" \
+            --notes "Typeroll Build Agent $VERSION. Installers for macOS, Windows and Linux. Signed macOS and Windows copies update themselves; Linux copies show this page." --latest=false

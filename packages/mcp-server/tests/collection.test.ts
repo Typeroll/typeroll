@@ -40,6 +40,15 @@ describe('collection tools', () => {
     expect(tool('insert_from_collection').description).toContain('never mapped');
   });
 
+  it('sends allow_scripts top-level when inserting', async () => {
+    const { client, siteId, calls } = setup();
+    await tool('insert_from_collection').handler({ entry_id: 'hero-1a2b3c4d', target: 'library', allow_scripts: true } as never, { client, siteId });
+    expect(calls[0]!.body).toEqual({ target: 'library', allow_scripts: true });
+    expect(tool('insert_from_collection').inputSchema).toHaveProperty('allow_scripts');
+    for (const needle of ['package_scripts_confirmation_required', 'never set allow_scripts']) expect(tool('insert_from_collection').description).toContain(needle);
+    expect(tool('read_collection_entry').description).toContain('scripts');
+  });
+
   it('maps member tools and classifies them', async () => {
     const { client, calls } = setup();
     await tool('list_organization_members').handler({} as never, { client, siteId: '' });

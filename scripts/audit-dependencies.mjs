@@ -117,9 +117,73 @@ export function evaluateAudit(audit, options = {}) {
 // published sites. The documentation site is a build-time tool: its own
 // dependencies are audited and reported, but do not block a release.
 export const SHIPPED_WORKSPACES = ['@typeroll/portal', '@typeroll/shared', '@typeroll/mcp-server', '@typeroll/site-template'];
-// The build agent's npm dependencies are Electron and electron-builder, used to
-// package the desktop app; none of their packages ship inside it.
+// Workspaces audited in full but blocking only on what they ship (SHIPPED_APP_PACKAGES);
+// their build tools are reported like the documentation site's.
 export const BUILD_ONLY_WORKSPACES = ['@typeroll/docs-site', '@typeroll/build-agent'];
+/**
+ * What the desktop build agent ships: its production dependency tree
+ * (electron-updater and everything it requires, packed into the app) and the
+ * Electron runtime itself, a devDependency only because electron-builder
+ * requires it there. electron-builder, @electron/fuses, vite and Electron's
+ * own download helpers run only when the app is built.
+ */
+export const SHIPPED_APP_PACKAGES = { '@typeroll/build-agent': { path: 'packages/build-agent', runtime: ['electron'] } };
+
+/** Where npm installed `name` for the package at `from` (lockfile v3 paths): the nearest node_modules up the tree. */
+export function resolveLockPath(lock, from, name) {
+  const packages = lock.packages ?? {};
+  for (let base = from; ; base = base.includes('/node_modules/') ? base.slice(0, base.lastIndexOf('/node_modules/')) : '') {
+    const candidate = `${base ? `${base}/` : ''}node_modules/${name}`;
+    if (packages[candidate]) return candidate;
+    if (!base) return null;
+  }
+}
+
+/** Lockfile paths of a workspace's production dependency closure plus the named runtime packages (not their dependencies). */
+export function shippedLockPaths(lock, { path: workspace, runtime = [] }) {
+  const packages = lock.packages ?? {}, root = packages[workspace];
+  if (!root) throw Error(`${workspace} is not in package-lock.json`);
+  const found = new Set(), pending = [];
+  const add = (from, name, optional = false) => {
+    const resolved = resolveLockPath(lock, from, name);
+    if (!resolved) { if (optional) return; throw Error(`${name} (required by ${from || 'the root'}) is not in package-lock.json`); }
+    if (!found.has(resolved)) { found.add(resolved); pending.push(resolved); }
+  };
+  for (const name of Object.keys(root.dependencies ?? {})) add(workspace, name);
+  while (pending.length) {
+    const current = pending.pop(), entry = packages[current];
+    for (const name of Object.keys(entry.dependencies ?? {})) add(current, name);
+    for (const name of Object.keys(entry.optionalDependencies ?? {})) add(current, name, true);
+    for (const name of Object.keys(entry.peerDependencies ?? {})) if (!entry.peerDependenciesMeta?.[name]?.optional) add(current, name, true);
+  }
+  for (const name of runtime) {
+    const resolved = resolveLockPath(lock, workspace, name);
+    if (!resolved) throw Error(`${name} is not in package-lock.json`);
+    found.add(resolved);
+  }
+  return found;
+}
+
+/**
+ * The part of an npm audit report that concerns shipped packages: entries
+ * installed at a shipped lockfile path (by `nodes`; by name when npm gives no
+ * nodes, which fails closed), and every entry their advisory chains name, with
+ * totals recounted so reportFailures still checks the report is complete.
+ */
+export function shippedAudit(audit, paths) {
+  if (!isObject(audit?.vulnerabilities)) return audit;
+  const names = new Set([...paths].map(item => item.slice(item.lastIndexOf('node_modules/') + 'node_modules/'.length)));
+  const kept = new Set(), queue = [];
+  for (const [name, entry] of Object.entries(audit.vulnerabilities)) {
+    const nodes = Array.isArray(entry?.nodes) ? entry.nodes : null;
+    if (nodes ? nodes.some(node => paths.has(node)) : names.has(name)) { kept.add(name); queue.push(name); }
+  }
+  while (queue.length) for (const via of audit.vulnerabilities[queue.pop()]?.via ?? []) if (typeof via === 'string' && !kept.has(via)) { kept.add(via); queue.push(via); }
+  const vulnerabilities = Object.fromEntries([...kept].filter(name => audit.vulnerabilities[name]).map(name => [name, audit.vulnerabilities[name]]));
+  const totals = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+  for (const entry of Object.values(vulnerabilities)) { if (entry?.severity in totals) totals[entry.severity] += 1; totals.total += 1; }
+  return { ...audit, vulnerabilities, metadata: { ...audit.metadata, vulnerabilities: totals } };
+}
 
 export function auditArguments(workspaces, { includeRoot }) {
   return ['audit', '--json', ...(includeRoot ? ['--include-workspace-root'] : []), ...workspaces.map((name) => `--workspace=${name}`)];
@@ -149,15 +213,20 @@ function readAudit(args) {
 
 function run() {
   const evaluation = evaluateAudit(readAudit(auditArguments(SHIPPED_WORKSPACES, { includeRoot: true })));
-  const buildOnly = evaluateAudit(readAudit(auditArguments(BUILD_ONLY_WORKSPACES, { includeRoot: false })));
+  const buildOnlyAudit = readAudit(auditArguments(BUILD_ONLY_WORKSPACES, { includeRoot: false }));
+  const buildOnly = evaluateAudit(buildOnlyAudit);
   if (!buildOnly.ok) {
-    console.warn(`Build-only dependencies (${BUILD_ONLY_WORKSPACES.join(', ')}) have advisories; they do not ship and do not block a release:`);
+    console.warn(`Build-time dependencies (${BUILD_ONLY_WORKSPACES.join(', ')}) have advisories; they do not ship and do not block a release:`);
     for (const failure of buildOnly.failures) console.warn(`- ${failure}`);
   }
+  // What the desktop app ships blocks a release like the Core workspaces do.
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const shippedApp = Object.entries(SHIPPED_APP_PACKAGES).map(([name, spec]) => [name, evaluateAudit(shippedAudit(buildOnlyAudit, shippedLockPaths(lock, spec)), { lock })]);
+  const failures = [...evaluation.failures, ...shippedApp.flatMap(([name, result]) => result.failures.map(failure => `${name} (shipped): ${failure}`))];
 
-  if (!evaluation.ok) {
+  if (failures.length) {
     console.error('Dependency security audit failed:');
-    for (const failure of evaluation.failures) console.error(`- ${failure}`);
+    for (const failure of failures) console.error(`- ${failure}`);
     process.exit(1);
   }
 

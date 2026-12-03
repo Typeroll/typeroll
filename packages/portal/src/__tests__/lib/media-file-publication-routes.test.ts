@@ -15,13 +15,28 @@ it('refuses unauthenticated and read-only API callers',async()=>{
   vi.mocked(requireApiKey).mockResolvedValue({ok:true,value:{permission:'read'}} as any);
   expect((await apiPost(context())).status).toBe(403);expect(publishMediaFile).not.toHaveBeenCalled();
 });
-it('API publication uses the authorized owner organization and site',async()=>{
+it('API publication refuses editor-level callers and app installation credentials',async()=>{
   vi.mocked(requireApiKey).mockResolvedValue({ok:true,value:{permission:'write',orgId:'owner',siteId:'resolved-site'}} as any);
+  expect((await apiPost(context())).status).toBe(403);
+  // An installation holding deploy:request acts with admin permission; it is still refused.
+  vi.mocked(requireApiKey).mockResolvedValue({ok:true,value:{permission:'admin',orgId:'owner',siteId:'resolved-site',extensionIdentity:{installationId:'inst',scopes:['media:write','deploy:request'],scope:'media:write'}}} as any);
+  expect((await apiPost(context())).status).toBe(403);
+  expect(publishMediaFile).not.toHaveBeenCalled();
+});
+it('API publication uses the authorized owner organization and site',async()=>{
+  vi.mocked(requireApiKey).mockResolvedValue({ok:true,value:{permission:'admin',orgId:'owner',siteId:'resolved-site'}} as any);
   expect((await apiPost(context())).status).toBe(200);
   expect(publishMediaFile).toHaveBeenCalledWith('owner','resolved-site','pdf');
 });
-it('cookie publication requires write permission and the correct Origin',async()=>{
-  vi.mocked(requireSiteAccess).mockResolvedValue({ok:true,value:{owner_org_id:'owner',site:{id:'resolved-site'}}} as any);
+it('cookie publication refuses an editor-level member',async()=>{
+  vi.mocked(requireSiteAccess).mockResolvedValue({ok:true,value:{permission:'write',owner_org_id:'owner',site:{id:'resolved-site'}}} as any);
+  // A permissive permission mock: the route itself must ask for admin.
+  vi.mocked(requirePermission).mockImplementation(((_ctx:unknown,required:string)=>required==='admin'?{ok:false,response:new Response(null,{status:403})}:{ok:true}) as any);
+  expect((await cookiePost(context())).status).toBe(403);
+  expect(publishMediaFile).not.toHaveBeenCalled();
+});
+it('cookie publication requires admin permission and the correct Origin',async()=>{
+  vi.mocked(requireSiteAccess).mockResolvedValue({ok:true,value:{permission:'admin',owner_org_id:'owner',site:{id:'resolved-site'}}} as any);
   vi.mocked(requirePermission).mockReturnValue({ok:false,response:new Response(null,{status:403})});
   expect((await cookiePost(context())).status).toBe(403);
   vi.mocked(requirePermission).mockReturnValue({ok:true} as any);

@@ -37,6 +37,8 @@ import { isRecord } from './package-common';
 import { decodeBase64, fetchPackageSource, inlinePackageTooLarge, MAX_INLINE_PACKAGE_BYTES, type PackageStaging } from './package-requests';
 import type { PackageMediaIO } from './package-media';
 import { memoryFiles, PackageError, readSitePackageZip, type PackageFiles, type PackageInput } from './package-zip';
+import { assertPackageScriptsAllowed, listAllPackageScripts, type PackageScript } from './package-scripts';
+import { listBlockTemplates } from '../block-templates-store';
 
 // ── Request ───────────────────────────────────────────────────────────────
 
@@ -57,9 +59,11 @@ export interface NewSiteImportOptions {
   fonts?: boolean;
   /** The creator confirmed the licence of the font files allows use on the new site. */
   font_licence_confirmed?: boolean;
+  /** The creator reviewed the JavaScript the source adds (the preview's `scripts`) and allows it on the new site. */
+  allow_scripts?: boolean;
 }
 
-const OPTION_KEYS = ['design', 'fonts', 'font_licence_confirmed'];
+const OPTION_KEYS = ['design', 'fonts', 'font_licence_confirmed', 'allow_scripts'];
 const invalid = (message: string) => new PackageError(message, 400, 'site_source_invalid');
 
 /** Import options of a new site; absent options take the whole look. */
@@ -72,13 +76,14 @@ export function parseNewSiteImportOptions(input: unknown): NewSiteImportOptions 
   if (unknown.length) throw invalid(`Unknown options: ${unknown.join(', ')}. Accepted: ${OPTION_KEYS.join(', ')}`);
   const design = value.design ?? 'full';
   if (design !== 'full' && design !== 'styles' && design !== 'content') throw invalid('options.design must be "full", "styles" or "content"');
-  for (const key of ['fonts', 'font_licence_confirmed'] as const) {
+  for (const key of ['fonts', 'font_licence_confirmed', 'allow_scripts'] as const) {
     if (value[key] !== undefined && typeof value[key] !== 'boolean') throw invalid(`options.${key} must be true or false`);
   }
   return {
     design,
     ...(value.fonts !== undefined ? { fonts: value.fonts as boolean } : {}),
     ...(value.font_licence_confirmed !== undefined ? { font_licence_confirmed: value.font_licence_confirmed as boolean } : {}),
+    ...(value.allow_scripts !== undefined ? { allow_scripts: value.allow_scripts as boolean } : {}),
   };
 }
 
@@ -369,13 +374,22 @@ export async function previewSiteSource(orgId: string, siteId: string, versionId
   ]);
   const settings = (settingsDoc ?? {}) as SiteSettings;
   const families = options.design === 'full' && options.fonts !== false ? [...new Set(fonts.map(font => font.family))] : [];
+  // The same block types and block trees the copy's package and pages carry.
+  const [blockTypes, pageTemplates, blockTemplates] = await Promise.all([
+    vstore.blockTypes(orgId, siteId, versionId), vstore.pageTemplates(orgId, siteId, versionId), listBlockTemplates({ orgId, siteId }),
+  ]);
+  const own = blockTypes.filter(type => type.id && !type.extension);
+  const scripts = listAllPackageScripts({ contents: {
+    block_types: own as never, pages: pages as never, global_blocks: partials as never, page_templates: pageTemplates as never, block_templates: blockTemplates as never,
+  } }, blockTypes);
   return {
     source: { name: site.name || siteId, site_id: siteId },
     package: null,
     counts: { pages: pages.length, global_blocks: partials.length, menus: menus.length, media: media.length, demo_media: media.filter(item => item.demo).length, fonts: families.length },
     signature: { status: 'unsigned' as PackageSignatureStatus },
     language: settings.language ?? null,
-    needs: { font_licence: families.length > 0, fonts: families },
+    needs: { font_licence: families.length > 0, fonts: families, scripts: scripts.length > 0 },
+    scripts,
     warnings: [...siteCopySettings(settings, options.design).notes, ...appWarnings(installations)],
     errors: [] as string[],
   };
@@ -413,10 +427,16 @@ export async function loadNewSiteSource(orgId: string, from: NewSiteFrom & { ver
   return siteSource(orgId, from.site_id, from.version_id ?? 'main', options, deps);
 }
 
+/** The JavaScript a new site would get from the source: its package and, for a site copy, the copied pages. */
+export function newSiteSourceScripts(source: NewSiteSource): PackageScript[] {
+  const pkg = source.read.manifest;
+  return [...listAllPackageScripts(pkg), ...(source.copy?.pages.length ? listAllPackageScripts({ contents: { pages: source.copy.pages as never } }, (pkg.contents.block_types ?? []) as never) : [])];
+}
+
 /**
  * Refuse a source a new site cannot start from, before the site is created:
- * not a whole site, a broken signature, or font files without the creator's
- * licence confirmation.
+ * not a whole site, a broken signature, font files without the creator's
+ * licence confirmation, or JavaScript without the creator's allow_scripts.
  */
 export function assertNewSiteSource(source: NewSiteSource, options: NewSiteImportOptions): void {
   const pkg = source.read.manifest;
@@ -430,6 +450,7 @@ export function assertNewSiteSource(source: NewSiteSource, options: NewSiteImpor
   if (fonts.length && options.font_licence_confirmed !== true) {
     throw new PackageError(`The ${source.kind === 'site' ? 'site' : 'package'} carries font files (${[...new Set(fonts.map(font => font.family))].join(', ')}). Confirm that their licence allows use on the new site (options.font_licence_confirmed: true), or start without them (options.fonts: false).`, 400, 'font_licence_required');
   }
+  assertPackageScriptsAllowed(newSiteSourceScripts(source), options.allow_scripts);
 }
 
 /** What a preview shows before a site is created from the source. */
@@ -438,7 +459,8 @@ export function newSiteSourcePreview(source: NewSiteSource, options: NewSiteImpo
   const c = pkg.contents;
   const fonts = [...new Set((pkg.fonts ?? []).map(font => font.family))];
   const problems: string[] = [];
-  try { assertNewSiteSource(source, { ...options, font_licence_confirmed: true }); } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
+  try { assertNewSiteSource(source, { ...options, font_licence_confirmed: true, allow_scripts: true }); } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
+  const scripts = newSiteSourceScripts(source);
   return {
     source: source.label,
     counts: {
@@ -458,7 +480,8 @@ export function newSiteSourcePreview(source: NewSiteSource, options: NewSiteImpo
     },
     signature: source.signature,
     language: source.language ?? null,
-    needs: { font_licence: fonts.length > 0, fonts },
+    needs: { font_licence: fonts.length > 0, fonts, scripts: scripts.length > 0 },
+    scripts,
     warnings: source.warnings,
     errors: problems,
   };

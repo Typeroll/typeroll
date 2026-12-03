@@ -1,6 +1,6 @@
 // Which ways to a working container engine this computer has, in the order
 // the assistant recommends them, with every command shown exactly as it runs.
-import { WSL_INSTALL_COMMAND, displayCommand, linuxInstallCommand, pinFor, subordinateIdsCommand } from './runtimes.mjs';
+import { WSL_INSTALL_COMMAND, displayCommand, displayCommands, linuxInstallCommands, pinFor, subordinateIdsCommand, validLinuxUser } from './runtimes.mjs';
 
 /** Stated neutrally; the assistant recommends the managed runtime or Podman. */
 export const DOCKER_DESKTOP_LICENSE = 'Docker Desktop is free for personal use, education, non-commercial open source projects and small businesses (fewer than 250 employees and less than USD 10 million in annual revenue); other organizations need a paid Docker subscription.';
@@ -56,22 +56,27 @@ export function setupPlan(env) {
 
   if (env.platform === 'linux') {
     const podman = env.engines.find(engine => engine.name === 'podman');
-    const install = env.distribution?.package_manager ? linuxInstallCommand(env.distribution.package_manager) : null;
+    const install = env.distribution?.package_manager ? linuxInstallCommands(env.distribution.package_manager) : null;
+    const installText = install ? displayCommands(install, { sudo: true }) : null;
     if (podman && !env.rootless?.ready && !podman.running) {
-      const command = subordinateIdsCommand(env.user ?? '$USER');
-      paths.push({ id: env.admin.can_elevate ? 'linux:subids' : 'linux:ask-admin-subids', title: 'Prepare rootless Podman', needs_admin: true, available: true,
-        summary: 'Rootless Podman needs subordinate user and group ids for your account.',
-        steps: [{ id: 'subids', title: env.admin.can_elevate ? 'Add subordinate ids (asks for your password)' : 'Message for your administrator', command: displayCommand(command, { sudo: true }), elevated: true }] });
+      const user = validLinuxUser(env.user) ? env.user : null;
+      const command = user ? displayCommand(subordinateIdsCommand(user, env.rootless?.files), { sudo: true }) : null;
+      const canRun = env.admin.can_elevate && Boolean(user);
+      paths.push({ id: canRun ? 'linux:subids' : 'linux:ask-admin-subids', title: 'Prepare rootless Podman', needs_admin: true, available: true,
+        summary: 'Rootless Podman needs subordinate user and group ids for your account, in ranges no other account uses.',
+        steps: [{ id: 'subids', title: canRun ? 'Add subordinate ids (asks for your password)' : 'Message for your administrator', ...(command ? { command } : {}), elevated: true }],
+        ...(canRun ? {} : { notes: [command ? `Please add subordinate user and group ids for ${user} so it can run rootless Podman: ${command}`
+          : 'Please add subordinate user and group ids (usermod --add-subuids and --add-subgids, in ranges no other account uses) for this account so it can run rootless Podman.'] }) });
     }
     if (!podman) {
       if (env.admin.can_elevate && install) paths.push({ id: 'linux:install-podman', title: 'Install Podman', needs_admin: true, available: true,
         summary: `Installs Podman from ${env.distribution.name ?? 'your distribution'}'s packages and runs it rootless under your account. Your password is asked after you click${env.admin.pkexec ? '' : ' (in a terminal)'}.`,
-        steps: [{ id: 'install', title: 'Install the packages', command: displayCommand(install, { sudo: true }), elevated: true }, { id: 'probe', title: 'Check build isolation' }],
+        steps: [{ id: 'install', title: 'Install the packages', command: installText, elevated: true }, { id: 'probe', title: 'Check build isolation' }],
         notes: [DOCKER_GROUP_WARNING + ' Rootless Podman avoids that.'] });
       else paths.push({ id: 'linux:ask-admin', title: 'Ask your administrator to install Podman', needs_admin: true, available: true,
         summary: install ? 'Your account cannot install packages. Send this to your administrator:' : 'Install Podman with your distribution\'s package manager, or ask your administrator.',
-        steps: [{ id: 'message', title: 'Message for your administrator', ...(install ? { command: displayCommand(install, { sudo: true }) } : {}) }],
-        notes: [`Please install rootless Podman for ${env.user ?? 'this user'}${install ? `: ${displayCommand(install, { sudo: true })}` : ''}.`] });
+        steps: [{ id: 'message', title: 'Message for your administrator', ...(installText ? { command: installText } : {}) }],
+        notes: [`Please install rootless Podman for ${env.user ?? 'this user'}${installText ? `: ${installText}` : ''}.`] });
     }
   }
 

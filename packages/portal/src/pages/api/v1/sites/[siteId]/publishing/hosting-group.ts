@@ -20,6 +20,8 @@ export const PUT: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
   if (!guard.ok) return guard.response;
   if (guard.value.permission !== 'admin') return apiError('Domain management requires admin permission on the site.', 403);
+  // The Hosting Groups belong to the owner organization; a share, however privileged, may not move the site between them.
+  if (!await isApiSiteOwner(guard.value)) return apiError('Only the owning organization can change the site’s Hosting Group.', 403, guard.value);
   try { return apiResponse(guard.value, await assignHostingGroup(guard.value.orgId, guard.value.siteId, await publishingJsonBody(request))); }
   catch (error) { return connectionFailure(error); }
 };

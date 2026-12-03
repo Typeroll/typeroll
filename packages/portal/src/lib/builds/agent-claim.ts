@@ -3,7 +3,7 @@ import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { OrganizationBuildQueue } from './queue';
 import { readEngineConfiguration, assertEngineConnections, selectionPath, type BuildSelection } from './state';
-import { authenticateBuildAgent, agentClaimFilter, limitAgent } from './agents';
+import { authenticateBuildAgent, agentClaimFilter, agentRevokedReason, limitAgent } from './agents';
 import { agentUpdateRequired, agentVersionReport } from './agent-version';
 import type { BuildIdentity } from './contract.mjs';
 
@@ -16,7 +16,7 @@ import type { BuildIdentity } from './contract.mjs';
  */
 export async function authorizeAgentClaim(org: string, credential: string, input: Record<string, unknown>, version: string | null = null) {
   const auth = await authenticateBuildAgent(credential, { org, checkGrant: true });
-  if (auth.revoked) throw new ConnectionError('This build agent was revoked. Sign in again from the app to register it.', 401, 'build_agent_revoked');
+  if (auth.revoked) throw new ConnectionError('This build agent was revoked. Sign in again from the app to register it.', 401, 'build_agent_revoked', { reason: agentRevokedReason(auth.agent) });
   // An outdated agent builds nothing; the cloud engine takes its steps after the fallback.
   if (agentUpdateRequired(version)) throw new ConnectionError('Update the Typeroll Build Agent app before it builds again.', 426, 'build_agent_update_required', agentVersionReport(version));
   await limitAgent(org, auth.id, 'claim');

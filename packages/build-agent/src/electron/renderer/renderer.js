@@ -53,12 +53,22 @@ function signInView() {
         : el('button', { class: 'primary', disabled: busy, onclick: () => act(async () => { const result = await window.agent.signIn(form); if (!result.ok) snapshot.error = result.error; }) }, 'Sign in with browser')));
 }
 
+/** When this computer's sign-in ends (the agent secret expires 90 days after registration). */
+function expiryText(iso) {
+  const at = Date.parse(iso ?? '');
+  if (!Number.isFinite(at)) return null;
+  const days = Math.ceil((at - Date.now()) / 86_400_000);
+  const date = new Date(at).toLocaleDateString();
+  return days <= 0 ? `Expired on ${date}` : `${date} (in ${days} day${days === 1 ? '' : 's'})`;
+}
+
 function accountCard() {
-  const c = snapshot.credential, sites = snapshot.agent?.settings?.enabled_sites;
+  const c = snapshot.credential, sites = snapshot.agent?.settings?.enabled_sites, expires = expiryText(c.expires_at);
   return el('section', { class: 'card' }, el('h2', {}, 'Signed in'),
     el('div', { class: 'big' }, c.org_name ?? c.org_id),
     el('div', { class: 'muted' }, c.site_id ? `Site: ${c.site_name ?? c.site_id}` : sites === 'all' ? 'All Sites enabled for local builds' : Array.isArray(sites) ? `${sites.length} Site(s) enabled for local builds` : 'Organization'),
-    el('dl', { class: 'kv' }, el('dt', {}, 'Computer'), el('dd', {}, c.name), el('dt', {}, 'Portal'), el('dd', {}, c.portal.replace(/^https:\/\//, ''))),
+    el('dl', { class: 'kv' }, el('dt', {}, 'Computer'), el('dd', {}, c.name), el('dt', {}, 'Portal'), el('dd', {}, c.portal.replace(/^https:\/\//, '')),
+      expires ? [el('dt', {}, 'Sign-in expires'), el('dd', {}, expires)] : null),
     el('div', { class: 'row' }, el('button', { onclick: () => window.agent.openPortal() }, 'Open portal'), el('button', { disabled: busy, onclick: () => act(() => window.agent.signOut()) }, 'Sign out')));
 }
 
@@ -70,7 +80,7 @@ function engineCard() {
     el('div', { class: 'big' }, el('span', { class: `dot ${ok ? 'ok' : e.ok ? 'warn' : 'bad'}` }), label),
     el('div', { class: 'muted' }, e.ok ? [`${e.cpus ?? '?'} CPUs`, gib(e.memory), 'running'].filter(Boolean).join(' · ') : e.error ?? ''),
     el('dl', { class: 'kv' }, el('dt', {}, 'Image'), el('dd', {}, image.state === 'ready' ? `${image.tag} · ${image.platform ?? ''} · ready` : image.state === 'building' ? `Building ${image.tag ?? ''}…` : image.state === 'error' ? image.error : '—'),
-      el('dt', {}, 'Sandbox'), el('dd', {}, snapshot.sandbox ? (snapshot.sandbox.sandbox === 'bubblewrap' ? 'Bubblewrap' : 'Container only') : '—')),
+      el('dt', {}, 'Sandbox'), el('dd', {}, snapshot.sandbox ? (snapshot.sandbox.sandbox === 'bubblewrap' ? 'Bubblewrap' : snapshot.sandbox.sandbox === 'unavailable' ? 'Unavailable' : 'Container only') : '—')),
     snapshot.sandbox?.explanation ? el('p', { class: 'muted' }, snapshot.sandbox.explanation) : null,
     el('div', { class: 'row' }, el('button', { disabled: busy, onclick: () => act(() => window.agent.refreshEngine()) }, 'Check again'),
       el('button', { class: ok ? '' : 'primary', onclick: () => { screen = 'setup'; window.agent.setupDetect(); render(); } }, ok ? 'Setup assistant' : 'Set up a container engine')));
@@ -157,7 +167,10 @@ function sandboxNotice() {
   const sandbox = snapshot.sandbox;
   if (!sandbox) return null;
   if (sandbox.sandbox === 'bubblewrap') return el('div', { class: 'sandbox ok' }, el('strong', {}, 'Sandboxed builds'),
-    ' · Each build step runs in bubblewrap inside the container, as on Typeroll Cloud. Rendering has no network access.');
+    ' · Each build step runs in bubblewrap inside the container, as on Typeroll Cloud. Rendering has no network access; other steps reach only the public internet.');
+  if (sandbox.sandbox === 'unavailable') return el('div', { class: 'sandbox warn' }, el('strong', {}, 'No builds start'),
+    ` · ${sandbox.explanation ?? sandbox.reason ?? 'The build sandbox could not be prepared.'} `,
+    el('a', { href: '#', onclick: event => { event.preventDefault(); screen = 'setup'; window.agent.setupDetect(); render(); } }, 'Open the setup assistant'));
   return el('div', { class: 'sandbox warn' }, el('strong', {}, 'Container-only isolation'),
     ` · ${sandbox.explanation ?? `Bubblewrap cannot start in this container engine${sandbox.reason ? ` (${sandbox.reason})` : ''}.`} Builds run in the container alone, and build code can reach the network in every step, rendering included. `,
     el('a', { href: '#', onclick: event => { event.preventDefault(); screen = 'setup'; window.agent.setupDetect(); render(); } }, 'Open the setup assistant'));
@@ -167,6 +180,7 @@ const UPDATE = {
   disabled: state => state.reason ?? 'Automatic updates are off',
   idle: () => '', checking: () => 'Checking for updates…',
   up_to_date: () => 'Up to date',
+  available: state => `Version ${state.version} is available: download it`,
   downloading: state => `Downloading ${state.version ?? 'update'}${state.progress ? ` · ${Math.round(state.progress * 100)}%` : ''}`,
   downloaded: state => `${state.version} downloaded`,
   waiting_for_builds: state => `Installing ${state.version} after running builds finish`,
@@ -180,7 +194,17 @@ function updateNotice() {
   if (!gate?.update_required) return null;
   return el('div', { class: 'sandbox warn' }, el('strong', {}, 'Update required'),
     ` · Version ${snapshot.app_version} is below the minimum ${gate.min_version ?? ''} this Typeroll server accepts, so this computer builds nothing until it updates.`,
-    update && UPDATE[update.status] ? ` ${UPDATE[update.status](update)}.` : '');
+    update && UPDATE[update.status] ? ` ${UPDATE[update.status](update)}.` : '',
+    update?.status === 'available' ? [' ', el('a', { href: '#', onclick: event => { event.preventDefault(); window.agent.openRelease(); } }, 'Open the release page')] : null);
+}
+
+/** A newer release this copy will not install itself (Linux, or a copy that is not the signed release). */
+function availableNotice() {
+  const update = snapshot.update;
+  if (update?.status !== 'available' || snapshot.version_gate?.update_required) return null;
+  return el('div', { class: 'sandbox' }, el('strong', {}, `Version ${update.version} is available`),
+    ` · ${update.notice ?? 'Download it from the release page.'} `,
+    el('a', { href: '#', onclick: event => { event.preventDefault(); window.agent.openRelease(); } }, 'Open the release page'));
 }
 
 function activeBuilds() {
@@ -216,13 +240,13 @@ function render() {
   const update = snapshot.update, updateText = update && UPDATE[update.status] ? UPDATE[update.status](update) : '';
   const updateEl = document.getElementById('update');
   updateEl.textContent = updateText; updateEl.className = `muted update ${update?.status ?? ''}`;
-  updateEl.title = update?.status === 'up_to_date' || update?.status === 'error' ? 'Click to check again' : '';
-  updateEl.onclick = update?.status === 'up_to_date' || update?.status === 'error' ? () => window.agent.checkUpdates() : null;
+  updateEl.title = update?.status === 'available' ? `${update.notice ?? ''} Opens the release page.`.trim() : update?.status === 'up_to_date' || update?.status === 'error' ? 'Click to check again' : '';
+  updateEl.onclick = update?.status === 'available' ? () => window.agent.openRelease() : update?.status === 'up_to_date' || update?.status === 'error' ? () => window.agent.checkUpdates() : null;
   const error = snapshot.error ?? snapshot.agent?.last_error ?? (snapshot.engine.ok ? null : snapshot.signed_in ? snapshot.engine.error : null);
   const banner = document.getElementById('banner'); banner.hidden = !error; banner.textContent = error ?? '';
   const focused = document.activeElement?.id;
   if (screen === 'setup') { app.replaceChildren(...setupScreen()); return; }
-  app.replaceChildren(...(snapshot.signed_in ? [updateNotice(), sandboxNotice(), el('div', { class: 'cards' }, accountCard(), engineCard(), slotsCard()), activeBuilds(), queueTable()].filter(Boolean)
+  app.replaceChildren(...(snapshot.signed_in ? [updateNotice(), availableNotice(), sandboxNotice(), el('div', { class: 'cards' }, accountCard(), engineCard(), slotsCard()), activeBuilds(), queueTable()].filter(Boolean)
     : [signInView(), el('div', { class: 'signin', style: 'margin-top:-12px' }, engineCard())]));
   if (focused) document.getElementById(focused)?.focus();
 }

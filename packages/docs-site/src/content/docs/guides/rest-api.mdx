@@ -29,10 +29,12 @@ token only once, so store it in a password manager or secret store. Writes made
 with a personal token are recorded with your user id.
 
 Creating a token needs a sign-in from the last ten minutes. Otherwise the
-portal asks you to sign in again first. Resetting your password, or changing it
-with **sign out other sessions**, ends every personal API token and AI
-connection created before the change. The organization and read-only limits of
-a token also apply when an AI tool uses it to select a site over MCP.
+portal asks you to sign in again first. The same applies to creating an
+organization or site API key. Resetting or changing your password ends every
+personal API token and AI connection created before the change, whether or not
+you also choose **sign out other sessions**; that choice decides only whether
+your other browser sessions stay signed in. The organization and read-only
+limits of a token also apply when an AI tool uses it to select a site over MCP.
 
 For unattended automation in one organization, prefer an organization API key:
 it is tied to that organization by the key itself, needs no extra header and

@@ -45,6 +45,8 @@ export interface BuildTask {
   /** Set when a build agent's attempt failed or vanished: the step was given back once and only the cloud engine may take it. */
   cloud_only?: boolean;
   agent_failure_retried?: boolean;
+  /** How often agents gave this step back (release). The second release makes it cloud-only. */
+  agent_releases?: number;
   /** The build method and versions that claimed this attempt (see runner-usage.ts). */
   runner_usage?: import('./runner-usage').RunnerUsage;
 }
@@ -234,15 +236,26 @@ export class OrganizationBuildQueue {
   }
   /**
    * A local build agent gives back a step it holds (its computer stops or
-   * sleeps): the step is queued again at once, with the same frozen identity
-   * and the attempt it used, instead of waiting for the lease to expire.
+   * sleeps): the step is queued again at once, with the same frozen identity,
+   * instead of waiting for the lease to expire. The release gives back the
+   * attempt the claim used and keeps the step's original queue time, so the
+   * agent hold (`queued_at + fallback_ms`) is not restarted; the stored
+   * deadline gives back only the time it waited before the claim, so the
+   * running time still counts. The second release by agents makes the step
+   * cloud-only, so agents cannot pass it between them indefinitely.
    */
   async release(org: string, key: string, lease: string, token: string) {
-    const won = await this.store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${pathPart(key)}`, current =>
+    const path = `${buildTasksPath(org)}/${pathPart(key)}`;
+    const task = await this.authorize(org, key, lease, token);
+    const now = this.clock(), since = queuedSince(task), releases = (task.agent_releases ?? 0) + 1;
+    const won = await this.store.compareAndUpdateDoc<BuildTask>(path, current =>
       current.status === 'running' && current.identity.org_id === org && current.lease_id === lease && current.runner?.type === 'agent' &&
-      current.deadline > this.clock() && current.lease_until > this.clock() && equalToken(token, current.token_hash),
-      { status: 'queued', queued_at: this.clock(), token_hash: null, lease_id: null, lease_until: 0, runner: null, dependency_cache_lease: null } as Partial<BuildTask>);
+      current.deadline > now && current.lease_until > now && equalToken(token, current.token_hash) &&
+      current.attempt === task.attempt && current.deadline === task.deadline && queuedSince(current) === since && (current.agent_releases ?? 0) === releases - 1,
+      { status: 'queued', attempt: Math.max(0, task.attempt - 1), ...(Number.isFinite(since) ? { deadline: task.deadline - Math.max(0, now - since) } : {}),
+        token_hash: null, lease_id: null, lease_until: 0, runner: null, dependency_cache_lease: null, agent_releases: releases, ...(releases >= 2 ? { cloud_only: true } : {}) } as Partial<BuildTask>);
     if (!won) throw rejected();
+    return { agent_releases: releases, cloud_only: releases >= 2 || task.cloud_only === true };
   }
   /** Cancel a step no runner holds, so an abandoned round never takes a runner. */
   async cancelQueued(org: string, key: string) {

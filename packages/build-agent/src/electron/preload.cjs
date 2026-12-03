@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld('agent', {
   setupCancel: () => ipcRenderer.invoke('setup:cancel'),
   copy: value => ipcRenderer.invoke('setup:copy', value),
   openPortal: () => ipcRenderer.invoke('agent:open-portal'),
+  openRelease: () => ipcRenderer.invoke('agent:open-release'),
   onChange: listener => { ipcRenderer.on('agent:change', (_event, snapshot) => listener(snapshot)); },
 });

@@ -24,11 +24,13 @@ interface Props {
   selectable?: boolean;
   /** Called when an item is selected (used by MediaPicker). */
   onSelect?: (item: Media) => void;
+  /** Publishing a PDF is a Site admin action, like a deploy; the route enforces it too. */
+  canPublishFiles?: boolean;
 }
 
 const MAX_CONCURRENT_UPLOADS = 4;
 
-export default function MediaLibrary({ siteId, initialItems, selectable, onSelect }: Props) {
+export default function MediaLibrary({ siteId, initialItems, selectable, onSelect, canPublishFiles = false }: Props) {
   const [items, setItems] = useState<Media[]>(initialItems);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -317,6 +319,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         <MediaDetail
           siteId={siteId}
           item={activeItem}
+          canPublishFiles={canPublishFiles}
           onClose={() => setActiveId(null)}
           onUpdated={(next) => setItems((cur) => cur.map((m) => (m.id === next.id ? next : m)))}
           onDeleted={() => {

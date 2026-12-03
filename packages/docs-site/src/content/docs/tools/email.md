@@ -59,9 +59,12 @@ The day resets at midnight UTC. Provider limits still apply. Transactional
 mail, such as confirmations and user-requested edit links, uses its separate
 allowance and does not consume this campaign budget.
 
-Organization tools require a current **owner**, through a personal connection
-or an Organization API key issued by a current owner. Site keys and keys issued
-by an administrator cannot manage shared credentials or grants.
+Organization tools require a current **owner**. Reading the settings works
+through a personal connection or an Organization API key issued by a current
+owner. Changing the account or grants, sending a test and disconnecting require
+the owner's own personal connection (MCP or personal API token); Organization
+API keys are refused with `403 owner_authority_required`. Site keys and keys
+issued by an administrator cannot manage shared credentials or grants.
 
 | Tool                                 | REST                                |
 | ------------------------------------ | ----------------------------------- |
@@ -129,7 +132,11 @@ or a missing required field returns `400`. An SMTP `port` must be 26, 465, 587,
 open it), and `host` must resolve to a public address; private, loopback and
 `.local`/`.internal` hosts are refused when saving and sending. Secrets are encrypted at rest and are
 write-only: omit a secret field (or send the masked value `••••••••`) to keep the
-stored one. A server without `INTEGRATIONS_SECRET_KEY` refuses the write with
+stored one. The stored secret is kept only while the provider `type` and every
+other `config` field (for SMTP: `host`, `port`, `secure` and `user`) are
+unchanged. Changing any of them without entering the secret again returns `400`
+with code `email_secret_required`, so a stored password can never be sent to a
+different server or account. The same applies to the Organization account. A server without `INTEGRATIONS_SECRET_KEY` refuses the write with
 `503`; on Typeroll Cloud this is configured for you, and on a self-hosted
 install you set it as a Worker secret (see
 [Self-hosting](../../guides/self-hosting/)).
@@ -137,7 +144,10 @@ install you set it as a Worker secret (see
 ### `send_test_email`
 
 Sends a test message through the stored provider: `send_test_email to="you@example.com"`.
-Save the provider first. A provider error is returned as `502` with its message.
+Save the provider first. `to` must be exactly one address; a list, a display
+name or a line break returns `400` with code `invalid_test_recipient`. Each test
+counts against the Site's daily transactional mail allowance and returns `429`
+when it is used up. A provider error is returned as `502` with its message.
 
 ### `delete_email_settings`
 

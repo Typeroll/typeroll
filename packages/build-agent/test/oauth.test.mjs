@@ -66,7 +66,7 @@ test('signIn discovers, registers the exact callback, opens the browser and exch
   const fetchImpl = async (url, init = {}) => {
     calls.push({ url: String(url), init });
     if (String(url) === 'https://portal.example.com/.well-known/oauth-authorization-server')
-      return json({ authorization_endpoint: 'https://portal.example.com/api/mcp/oauth/authorize', token_endpoint: 'https://portal.example.com/api/mcp/oauth/token', registration_endpoint: 'https://portal.example.com/api/mcp/oauth/register', code_challenge_methods_supported: ['S256'] });
+      return json({ issuer: 'https://portal.example.com', authorization_endpoint: 'https://portal.example.com/api/mcp/oauth/authorize', token_endpoint: 'https://portal.example.com/api/mcp/oauth/token', registration_endpoint: 'https://portal.example.com/api/mcp/oauth/register', code_challenge_methods_supported: ['S256'] });
     if (String(url).endsWith('/register')) {
       const body = JSON.parse(init.body);
       registeredRedirect = body.redirect_uris[0];
@@ -99,6 +99,16 @@ test('signIn discovers, registers the exact callback, opens the browser and exch
 });
 
 test('a portal without PKCE S256 or registration is refused', async () => {
-  const fetchImpl = async () => new Response(JSON.stringify({ authorization_endpoint: 'https://p.example/a', token_endpoint: 'https://p.example/t', registration_endpoint: 'https://p.example/r', code_challenge_methods_supported: ['plain'] }));
+  const fetchImpl = async () => new Response(JSON.stringify({ issuer: 'https://p.example', authorization_endpoint: 'https://p.example/a', token_endpoint: 'https://p.example/t', registration_endpoint: 'https://p.example/r', code_challenge_methods_supported: ['plain'] }));
   await assert.rejects(signIn({ portal: 'https://p.example', fetchImpl, openBrowser: () => {} }), error => error.code === 'pkce_unsupported');
+});
+
+test('the authorization server must be the portal itself: its issuer and every endpoint on the portal origin', async () => {
+  const { discoverAuthorizationServer } = await import('../src/core/oauth.mjs');
+  const metadata = { issuer: 'https://portal.example.com', authorization_endpoint: 'https://portal.example.com/a', token_endpoint: 'https://portal.example.com/t', registration_endpoint: 'https://portal.example.com/r', code_challenge_methods_supported: ['S256'] };
+  const serve = body => async () => new Response(JSON.stringify(body));
+  assert.equal((await discoverAuthorizationServer('https://portal.example.com', serve(metadata))).token_endpoint, 'https://portal.example.com/t');
+  for (const [field, value] of [['issuer', 'https://evil.example'], ['issuer', undefined], ['issuer', 'https://portal.example.com/tenant'], ['token_endpoint', 'https://evil.example/t'],
+    ['authorization_endpoint', 'https://portal.example.com.evil.example/a'], ['registration_endpoint', 'https://portal.example.com:8443/r']])
+    await assert.rejects(discoverAuthorizationServer('https://portal.example.com', serve({ ...metadata, [field]: value })), error => error.code === 'invalid_authorization_server', `${field}=${value}`);
 });

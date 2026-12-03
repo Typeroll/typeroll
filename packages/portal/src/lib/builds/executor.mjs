@@ -5,6 +5,9 @@ import { packDependencies, restoreDependencies, MAX_DEPENDENCY_CACHE_BYTES } fro
 import { readCachedSandbox, cacheSandbox } from './sandbox-cache.mjs';
 import { verifyCandidateBatch } from './static-verifier.mjs';
 import fs from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
+import dns from 'node:dns/promises';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -519,11 +522,27 @@ export const CLAIM_CAPABILITIES = Object.freeze({ protocol: 1, media_batch_acces
  * so nothing below that depends on it changes how they build.
  */
 export const AGENT_CONTAINER_ENV = 'TYPEROLL_BUILD_AGENT_CONTAINER';
-export const inAgentContainer = (env = process.env) => env[AGENT_CONTAINER_ENV] === '1';
+/** A file the agent image creates as root; the variable alone never turns on agent behaviour. */
+export const AGENT_IMAGE_MARKER = '/opt/typeroll-runner/.agent-image';
+/** Mode bits a trusted root-owned file or directory never has: setuid, setgid, group or other write. */
+export const UNTRUSTED_MODE_BITS = 0o6022;
+
+/** Whether the agent image's root-owned marker (and its directory) is present and not writable by anyone else. */
+export function agentImageMarker(stat = lstatSync) {
+  try {
+    const directory = stat(path.dirname(AGENT_IMAGE_MARKER)), marker = stat(AGENT_IMAGE_MARKER);
+    return directory.isDirectory() && !directory.isSymbolicLink() && directory.uid === 0 && (directory.mode & UNTRUSTED_MODE_BITS) === 0
+      && marker.isFile() && !marker.isSymbolicLink() && marker.uid === 0 && (marker.mode & UNTRUSTED_MODE_BITS) === 0;
+  } catch { return false; }
+}
+let markerPresent;
+const imageMarker = () => markerPresent ??= agentImageMarker();
+/** The agent container: the agent's variable and the image's root-owned marker. Cloud engines have neither. */
+export const inAgentContainer = (env = process.env, marker = imageMarker) => env[AGENT_CONTAINER_ENV] === '1' && marker();
 
 /** One machine-readable progress line for the agent's window; cloud engines print nothing. */
-export function agentStage(stage, progress, env = process.env, log = message => console.log(message)) {
-  if (!inAgentContainer(env)) return;
+export function agentStage(stage, progress, env = process.env, log = message => console.log(message), marker = imageMarker) {
+  if (!inAgentContainer(env, marker)) return;
   const fraction = Number.isFinite(progress) ? Math.round(Math.max(0, Math.min(1, progress)) * 1000) / 1000 : undefined;
   log('TYPEROLL_STAGE ' + JSON.stringify(fraction === undefined ? { stage } : { stage, progress: fraction }));
 }
@@ -547,12 +566,174 @@ export const AGENT_SANDBOX_ENV = 'TYPEROLL_BUILD_AGENT_SANDBOX';
  * each build step as an unprivileged user), and never for a lost lease.
  * Everywhere else a refused sandbox stops the build.
  */
-export function containerSandboxFallback(error, { env = process.env, uid = process.getuid?.() } = {}) {
-  return inAgentContainer(env) && env[AGENT_SANDBOX_ENV] === 'container' && uid === 0 && error?.message !== 'build_lease_lost';
+export function containerSandboxFallback(error, { env = process.env, uid = process.getuid?.(), marker = imageMarker } = {}) {
+  return inAgentContainer(env, marker) && env[AGENT_SANDBOX_ENV] === 'container' && uid === 0 && error?.message !== 'build_lease_lost';
 }
 
 /** The agent image installs the runtime for the host; it emulates nothing, so arm64 hosts run arm64. */
-export const agentRuntimeArch = (arch = process.arch, env = process.env) => arch === 'x64' || (inAgentContainer(env) && arch === 'arm64');
+export const agentRuntimeArch = (arch = process.arch, env = process.env, marker = imageMarker) => arch === 'x64' || (inAgentContainer(env, marker) && arch === 'arm64');
+
+/**
+ * In the agent container, bubblewrap also stops build code from creating
+ * nested user namespaces where the engine allows it. It does so by writing
+ * /proc/sys/user/max_user_namespaces, which engines keep read-only unless
+ * /proc is unmasked, so a refusal only drops this option.
+ */
+export const AGENT_USERNS_FEATURE = Object.freeze({ name: 'userns', preferred: ['--disable-userns'], fallback: [],
+  refused: /bwrap: (?:cannot open \/proc\/sys\/user\/max_user_namespaces|Unknown option --disable-userns)/, note: 'keeps /proc/sys read-only; build code may create nested user namespaces' });
+
+/** The sandbox options a build probes: the shared ones, and --disable-userns in the agent container. */
+export const agentSandboxFeatures = (privateTmp, env = process.env, marker = imageMarker) => inAgentContainer(env, marker) ? [...sandboxFeatures(privateTmp), AGENT_USERNS_FEATURE] : sandboxFeatures(privateTmp);
+
+/** How the static uploader runs: as the build user with a home of its own in the agent container; as the supervisor elsewhere. */
+export const uploaderRunAs = (temp, env = process.env, marker = imageMarker) => inAgentContainer(env, marker)
+  ? { user: CONTAINER_BUILD_USER, home: path.join(temp, 'uploader') } : { user: undefined, home: temp };
+
+/**
+ * A step in the explicit `container` sandbox mode: everything the supervisor
+ * wrote becomes the build user's, the step runs as that user with the
+ * sandbox's clean environment, and nothing it started outlives it.
+ * @param {(binary: string, args: string[], timeout?: number, environment?: Record<string, string>, cwd?: string, user?: { uid: number, gid: number }) => Promise<void>} command
+ */
+export function containerModeStep(command, { work, temp, stop = stopBuildUserProcesses }) {
+  return async (args, _network = false, env = {}) => {
+    await command('chown', ['-R', '-h', `${CONTAINER_BUILD_USER.uid}:${CONTAINER_BUILD_USER.gid}`, work], 120000, {}, temp);
+    try { return await command('/runtime/bin/node', args, undefined, containerStepEnvironment(env), '/work', CONTAINER_BUILD_USER); }
+    finally { await stop(); }
+  };
+}
+
+/** Destinations build code in an agent container never reaches: private, shared, link-local and loopback ranges. */
+export const AGENT_BLOCKED_IPV4 = Object.freeze(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16']);
+export const AGENT_BLOCKED_IPV6 = Object.freeze(['::1/128', 'fc00::/7', 'fe80::/10']);
+/** Names container engines give the computer running them; their addresses are blocked too, whatever range they are in. */
+export const AGENT_HOST_NAMES = Object.freeze(['host.docker.internal', 'gateway.docker.internal', 'host.containers.internal', 'host.lima.internal']);
+export const AGENT_NFT = '/usr/sbin/nft';
+
+/** IPv4 default gateways from /proc/net/route (little-endian hex). */
+export function defaultGateways(routeTable) {
+  const gateways = [];
+  for (const line of String(routeTable ?? '').split('\n').slice(1)) {
+    const [, destination, gateway] = line.trim().split(/\s+/);
+    if (destination !== '00000000' || !/^[0-9A-Fa-f]{8}$/.test(gateway ?? '') || gateway === '00000000') continue;
+    const bytes = gateway.match(/../g).map(pair => parseInt(pair, 16)).reverse();
+    gateways.push(bytes.join('.'));
+  }
+  return [...new Set(gateways)];
+}
+
+/** The resolvers /etc/resolv.conf names. */
+export const resolvConfNameservers = text => [...new Set(String(text ?? '').split('\n').map(line => /^\s*nameserver\s+(\S+)\s*$/.exec(line)?.[1]).filter(address => address && isIP(address)))];
+
+/**
+ * The nftables rules the agent container's root supervisor installs in the
+ * step container's network namespace before any build code runs. Build code
+ * in bubblewrap shares that namespace in its network steps (dependencies,
+ * media, extension assets) but holds no capability over it, so it cannot
+ * change them. Loopback and DNS to the configured resolvers stay open; private
+ * ranges, the gateway and the engine's host addresses are rejected; the
+ * public internet is allowed. Every address is checked, so nothing from a
+ * file or a resolver can change the rule text.
+ */
+export function agentNetworkRules({ gateways = [], hosts = [], nameservers = [] } = {}) {
+  const family = address => isIP(address) === 4 ? 'ip' : isIP(address) === 6 ? 'ip6' : null;
+  const lines = ['table inet typeroll_agent {}', 'delete table inet typeroll_agent', 'table inet typeroll_agent {', '  chain output {', '    type filter hook output priority 0; policy accept;', '    oifname "lo" accept'];
+  for (const address of new Set(nameservers)) if (family(address)) for (const protocol of ['udp', 'tcp']) lines.push(`    ${family(address)} daddr ${address} ${protocol} dport 53 accept`);
+  for (const range of AGENT_BLOCKED_IPV4) lines.push(`    ip daddr ${range} reject`);
+  for (const range of AGENT_BLOCKED_IPV6) lines.push(`    ip6 daddr ${range} reject`);
+  for (const address of new Set([...gateways, ...hosts])) if (family(address)) lines.push(`    ${family(address)} daddr ${address} reject`);
+  lines.push('  }', '}');
+  return lines.join('\n') + '\n';
+}
+
+const settle = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms).unref?.())]);
+
+/** Install agentNetworkRules in this container, or refuse to build. */
+export async function installAgentNetworkRules(run, file, { readFile = fs.readFile, writeFile = fs.writeFile, lookup = dns.lookup } = {}) {
+  const gateways = defaultGateways(await readFile('/proc/net/route', 'utf8').catch(() => ''));
+  const nameservers = resolvConfNameservers(await readFile('/etc/resolv.conf', 'utf8').catch(() => ''));
+  const hosts = [];
+  for (const name of AGENT_HOST_NAMES) {
+    const found = await settle(lookup(name, { all: true }).catch(() => []), 3000);
+    for (const entry of Array.isArray(found) ? found : []) if (isIP(entry?.address ?? '')) hosts.push(entry.address);
+  }
+  const rules = agentNetworkRules({ gateways, hosts, nameservers });
+  await writeFile(file, rules, { mode: 0o600, flag: 'wx' });
+  // nft applies the file as one transaction: on success every rule is in place, on failure none is.
+  try { await run(AGENT_NFT, ['-f', file]); }
+  catch (error) { const refused = Error('build_agent_network_rules_failed'); refused.output = error?.output; throw refused; }
+  return { gateways, hosts: [...new Set(hosts)], nameservers };
+}
+
+/** Processes of the container's build user (real, effective or saved uid), other than zombies. */
+export async function buildUserProcesses(uid = 1000, disk = fs) {
+  const found = [];
+  for (const entry of await disk.readdir('/proc').catch(() => [])) {
+    if (!/^\d+$/.test(entry)) continue;
+    const status = await disk.readFile(`/proc/${entry}/status`, 'utf8').catch(() => '');
+    const uids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status)?.slice(1).map(Number) ?? [];
+    if (uids.includes(uid) && !/^State:\s+Z/m.test(status)) found.push(Number(entry));
+  }
+  return found;
+}
+
+/**
+ * Container mode: end every process of the build user after each step, so
+ * nothing a build started keeps running while the supervisor reads or moves
+ * its output. A process of that user sends SIGKILL to every process it may
+ * signal (all of the build user's); this repeats until none is left.
+ */
+export async function stopBuildUserProcesses({ list = () => buildUserProcesses(CONTAINER_BUILD_USER.uid), run = runStep, attempts = 10 } = {}) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (!(await list()).length) return;
+    try {
+      await run('/runtime/bin/node', ['-e', "try { process.kill(-1, 'SIGKILL'); } catch {}"],
+        { cwd: '/', env: { PATH: '/runtime/bin:/usr/bin:/bin' }, timeout: 10000, signal: new AbortController().signal, user: CONTAINER_BUILD_USER });
+    } catch { /* Checked again above. */ }
+  }
+  if ((await list()).length) throw Error('build_agent_step_processes_remain');
+}
+
+/**
+ * Before the uploader reads a chunk in the agent container: every entry is a
+ * real directory or a regular file with one link (no symlink, device, socket
+ * or hard link that could point outside the output), and readable by the
+ * build user the uploader runs as. Nothing else runs meanwhile (the sandbox
+ * steps have ended and container mode stops the build user's processes), so
+ * what was checked is what the uploader reads.
+ */
+export async function prepareAgentUploadChunk(directory, disk = fs) {
+  const walk = async (dir, stat) => {
+    await disk.chmod(dir, (stat.mode & 0o777) | 0o555);
+    for (const entry of await disk.readdir(dir)) {
+      const target = path.join(dir, entry), child = await disk.lstat(target);
+      if (child.isDirectory()) await walk(target, child);
+      else if (!child.isFile() || child.nlink !== 1) throw Error('build_agent_upload_link_refused');
+      else await disk.chmod(target, (child.mode & 0o777) | 0o444);
+    }
+  };
+  const root = await disk.lstat(directory);
+  if (!root.isDirectory()) throw Error('build_agent_upload_link_refused');
+  await walk(directory, root);
+}
+
+/** Before moving output into a chunk: each name's directories and the file itself are not links. */
+export async function assertAgentUploadNames(root, names, disk = fs) {
+  for (const name of names) {
+    const parts = name.split('/');
+    for (let index = 1; index <= parts.length; index++) {
+      const stat = await disk.lstat(path.join(root, ...parts.slice(0, index)));
+      if (index < parts.length ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) throw Error('build_agent_upload_link_refused');
+    }
+  }
+}
+
+/** The uploader's manifest, written by the build user: a regular file, never a link to something the supervisor can read. */
+export async function readAgentUploaderManifest(file, disk = fs, limit = 64 * 1024 * 1024) {
+  const stat = await disk.lstat(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) throw Error('build_agent_upload_manifest_invalid');
+  return disk.readFile(file, 'utf8');
+}
 
 /**
  * In the agent image, bubblewrap is the image's own Debian package, installed
@@ -562,7 +743,7 @@ export const agentRuntimeArch = (arch = process.arch, env = process.env) => arch
 export async function agentSandboxBinary(disk = fs) {
   for (const name of ['/usr', '/usr/bin', '/usr/bin/bwrap']) {
     const stat = await disk.lstat(name);
-    if (stat.uid !== 0 || (stat.mode & 0o022) !== 0 || stat.isSymbolicLink() || (name === '/usr/bin/bwrap' ? !stat.isFile() : !stat.isDirectory())) throw Error('sandbox_binary_untrusted');
+    if (stat.uid !== 0 || (stat.mode & UNTRUSTED_MODE_BITS) !== 0 || stat.isSymbolicLink() || (name === '/usr/bin/bwrap' ? !stat.isFile() : !stat.isDirectory())) throw Error('sandbox_binary_untrusted');
   }
   return '/usr/bin/bwrap';
 }
@@ -753,7 +934,7 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       '--remount-ro', '/', '--clearenv', '--setenv', 'PATH', '/runtime/bin:/usr/bin:/bin', '--setenv', 'HOME', '/tmp',
       '--setenv', 'ASTRO_TELEMETRY_DISABLED', '1', '--setenv', 'NODE_OPTIONS', '--max-old-space-size=768'];
     let mounts;
-    try { mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), sandboxFeatures(privateTmp)); }
+    try { mounts = await sandboxMounts(args => command(binary, [...head, ...args, ...tail, '/runtime/bin/node', '-e', ''], 30000), agentSandboxFeatures(privateTmp)); }
     catch (error) {
       if (!containerSandboxFallback(error)) throw error;
       const refusal = String(error?.output ?? '').split('\n').find(line => line.startsWith('bwrap:')) ?? error?.message ?? 'unknown';
@@ -763,14 +944,16 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       await fs.chmod(temp, 0o711);
     }
     if (inAgentContainer()) console.log(`TYPEROLL_SANDBOX ${JSON.stringify({ mode: mounts ? 'bubblewrap' : 'container' })}`);
+    // Bubblewrap in the agent container: no network step may reach private addresses, the gateway or the host.
+    if (inAgentContainer() && mounts) {
+      const installed = await installAgentNetworkRules((binary, args) => command(binary, args, 30000, {}, temp), path.join(temp, 'network-rules.nft'));
+      console.log(`TYPEROLL_BUILD_LOG network: private ranges, ${installed.gateways.length} gateway(s) and ${installed.hosts.length} host address(es) blocked for build steps`);
+    }
     const base = mounts && [...head, ...mounts, ...tail];
     const run = mounts ? (args, network = false, env = {}) => command(binary, [...base, ...(network ? ['--share-net'] : []),
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), '/runtime/bin/node', ...args])
-      // Container mode: everything the supervisor wrote becomes the build user's before each step.
-      : async (args, _network = false, env = {}) => {
-        await command('chown', ['-R', '-h', `${CONTAINER_BUILD_USER.uid}:${CONTAINER_BUILD_USER.gid}`, work], 120000, {}, temp);
-        return command('/runtime/bin/node', args, undefined, containerStepEnvironment(env), '/work', CONTAINER_BUILD_USER);
-      };
+      // Container mode: everything the supervisor wrote becomes the build user's before each step, and nothing of the step outlives it.
+      : containerModeStep(command, { work, temp });
     if (job.kind === 'qualification') {
       stage = 'uploader';
       await options.uploader?.ready();
@@ -906,8 +1089,12 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
       validation = await readSeoReport(work, job.identity.publication_id);
       if (!validation.passed || validation.artifact_tree_sha256 !== outputDigest({ ...description.files, ...reused.files })) throw Error('publication_validation_failed');
       if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
-      const manifestPath = path.join(temp, 'pages-manifest.json');
-      const logPath = path.join(temp, 'wrangler.log'); await fs.symlink('/dev/null', logPath);
+      // In the agent container the uploader runs as the build user, never as the root supervisor: it cannot read the
+      // supervisor's memory, environment or files. Its home is a sticky directory like /tmp; it reads each chunk as other.
+      const { user: uploaderUser, home: uploaderHome } = uploaderRunAs(temp);
+      if (uploaderUser) { await fs.mkdir(uploaderHome); await fs.chmod(uploaderHome, 0o1777); await fs.chmod(temp, 0o711); }
+      const manifestPath = path.join(uploaderHome, 'pages-manifest.json');
+      const logPath = path.join(uploaderHome, 'wrangler.log'); await fs.symlink('/dev/null', logPath);
       // A large output is uploaded in bounded runs, each with a fresh grant and
       // its own time limit, then deployed once. Pages stores assets by content
       // hash, so a repeated run skips everything an earlier one already sent.
@@ -917,15 +1104,20 @@ export async function executeBuild(config, runnerToken, fetchImpl = fetch, claim
         if (index) { grant = await request('direct-upload', job.token, attempt); secretValues(grant, secrets); }
         if (typeof grant.jwt !== 'string' || grant.jwt.length > 16384) throw Error('invalid_pages_upload_grant');
         if (chunks.length > 1) console.log(`TYPEROLL_UPLOAD_CHUNK ${index + 1}/${chunks.length} files=${names.length} bytes=${names.reduce((total, name) => total + description.files[name].size, 0)}`);
+        if (uploaderUser) await assertAgentUploadNames(dist, names);
         await withUploadChunk(dist, path.join(temp, `upload-${index}`), names, async directory => {
+          if (uploaderUser) await prepareAgentUploadChunk(directory);
           await fs.rm(manifestPath, { force: true });
           // The official uploader runs outside the untrusted source sandbox. It has
           // an asset-only JWT, never the organization's Cloudflare API credential.
           // Wrangler also requires its generic token variable at the authentication gate.
-          await command(process.execPath, [fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js', import.meta.url)),
-            'pages', 'project', 'upload', directory, '--output-manifest-path', manifestPath], 300000,
-            { CF_PAGES_UPLOAD_JWT: grant.jwt, CLOUDFLARE_API_TOKEN: grant.jwt, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: logPath }, temp);
-          Object.assign(manifest, JSON.parse(await fs.readFile(manifestPath, 'utf8')));
+          try {
+            await command(process.execPath, [fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js', import.meta.url)),
+              'pages', 'project', 'upload', directory, '--output-manifest-path', manifestPath], 300000,
+              { CF_PAGES_UPLOAD_JWT: grant.jwt, CLOUDFLARE_API_TOKEN: grant.jwt, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: logPath, ...(uploaderUser ? { HOME: uploaderHome } : {}) },
+              uploaderHome, uploaderUser);
+          } finally { if (uploaderUser) await stopBuildUserProcesses(); }
+          Object.assign(manifest, JSON.parse(uploaderUser ? await readAgentUploaderManifest(manifestPath) : await fs.readFile(manifestPath, 'utf8')));
         });
       }
       const receipt = mergeDirectReceipt(description, manifest, reused, grant.target);

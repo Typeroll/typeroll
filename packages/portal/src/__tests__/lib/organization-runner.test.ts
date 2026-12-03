@@ -11,6 +11,7 @@ import { encodeSource, encodeArtifact, sha256, outputDigest, BUILD_PROTOCOL, BUI
 import { freezeBuildMedia } from '../../lib/builds/media-source';
 import { siteHostingGroup } from '../../lib/publishing/hosting-groups';
 import { qualificationFiles } from '../../lib/builds/qualification';
+import { CLOUDFLARE_ENGINE_SOURCE } from '../../lib/builds/setup';
 const storage = vi.hoisted(() => ({ objects: new Map<string, Buffer>(), grants: vi.fn(async (key: string, write = false) => `https://storage.invalid/${key}?write=${write}`) }));
 vi.mock('../../lib/builds/storage', () => ({ buildStorage: async (_org: string, fn: any) => fn({ account: 'a'.repeat(32), read: async (key: string) => { const bytes = storage.objects.get(key); if (!bytes) throw Error('missing'); return bytes; },
   // Small chunks exercise the incremental artifact reader across file boundaries.
@@ -438,11 +439,12 @@ it('grants a media slice that spans retained and current manifests with each ent
   expect(vi.mocked(customerBuildMediaAccess).mock.calls[1][4]).toEqual([]);
 });
 
-async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true } = {}) {
+const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 3;\nexport async function prepareMediaBatch(materialize = false) {}';
+async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, mediaScript = CURRENT_MEDIA_SCRIPT } = {}) {
   const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
   const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
   const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };
-  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': 'export async function prepareMediaBatch(materialize = false) {}' });
+  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': mediaScript });
   const queued = await new OrganizationBuildQueue().enqueue({ ...identity, ...(kind === 'media_preparation' ? { job_id: 'media-request' } : {}), source_sha256: sha256(source) }, revision, 230);
   if (kind === 'media_preparation') {
     await getStore().setDoc(paths.site(org, 'site'), { name: 'Site' });
@@ -450,7 +452,7 @@ async function sparseMediaFixture({ kind = 'publication', batched = true, advert
   }
   storage.objects.set('sparse-source', source);
   await getStore().setDoc(buildInputPath(org, queued.key), { source_key: 'sparse-source', kind, media_batched: batched, storage_account_id: 'a'.repeat(32) });
-  await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken) });
+  await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken), ...(engineSource ? { engine_source_sha256: engineSource } : {}) });
   await getStore().setDoc(paths.deploy(org, 'site', 'job'), { status: 'running', version_id: 'main' });
   const { customerBuildMediaAccess } = await import('../../lib/publishing/r2-build-credentials');
   vi.mocked(customerBuildMediaAccess).mockReset();
@@ -474,6 +476,18 @@ it('preserves ordinary full100 grants for an older engine that does not advertis
   const f = await sparseMediaFixture({ advertise: false }); expect(f.claim.media_access_subset).toBeUndefined();
   expect((await request('media-access', f.claim.token, f.attempt)).status).toBe(200);
   expect(f.grant.mock.calls[0][2].entries).toHaveLength(20); expect(f.grant.mock.calls[0][4]![0].entries).toHaveLength(80);
+});
+
+// An engine still on older generated code (for example Core 0.3.74, whose keys use the
+// fixed v2 recipe) would omit entries the frozen v3 source cannot reuse, failing every retry.
+it.each([['an older engine source', 'f'.repeat(64)], ['an engine with no recorded source', null]])('keeps full grants for %s building a current frozen source', async (_name, engineSource) => {
+  const f = await sparseMediaFixture({ engineSource }); expect(f.claim.media_access_subset).toBeUndefined();
+  expect((await request('media-access', f.claim.token, f.attempt)).status).toBe(200);
+  expect(f.grant.mock.calls[0][2].entries).toHaveLength(20); expect(f.grant.mock.calls[0][4]![0].entries).toHaveLength(80);
+});
+
+it.each([['declares no key format', 'export async function prepareMediaBatch(materialize = false) {}'], ['declares another key format', CURRENT_MEDIA_SCRIPT.replace('= 3;', '= 4;')]])('keeps full grants for a current engine when the frozen source %s', async (_name, mediaScript) => {
+  const f = await sparseMediaFixture({ mediaScript }); expect(f.claim.media_access_subset).toBeUndefined();
 });
 
 it('does not negotiate sparse access for non-batched snapshots or private media preparation', async () => {

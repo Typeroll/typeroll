@@ -12,6 +12,7 @@ export function adminDestination(base: string, input: AdminRequest): URL {
       typeof input.path !== 'string' || !/^\/[a-zA-Z0-9_/-]+$/.test(input.path) || input.path.includes('//'))
     throw new Error('Supply a page, GET or POST, and an unencoded relative app path');
   if (input.method === 'GET' && (input.body !== undefined || input.bodyJson !== undefined)) throw new Error('GET cannot contain a body');
+  if (input.bodyJson !== undefined && typeof input.bodyJson !== 'string') throw new Error('Supply the body as JSON');
   const url = parsePublicHttpsUrl(base, 'Approved app API');
   if (url.search) throw new Error('Approved app API cannot contain query parameters');
   url.pathname = `${url.pathname.replace(/\/$/, '')}${input.path}`;
@@ -26,10 +27,14 @@ export function adminDestination(base: string, input: AdminRequest): URL {
   }
   return url;
 }
+/** The exact body text `requestApprovedAdmin` sends for this input, so a proof can hash the same bytes. */
+export function adminRequestBody(input: AdminRequest): string | undefined {
+  return input.bodyJson ?? (input.body === undefined ? undefined : JSON.stringify(input.body));
+}
 export async function requestApprovedAdmin(url: URL, input: AdminRequest, token: string, issuer: string,
   limits = { requestBytes: 262144, responseBytes: 262144 }) {
   await assertPublicDestination(url);
-  const body = input.bodyJson ?? (input.body === undefined ? undefined : JSON.stringify(input.body));
+  const body = adminRequestBody(input);
   if (body && Buffer.byteLength(body) > limits.requestBytes) throw new Error(`App request exceeds ${limits.requestBytes / 1024} KiB`);
   // The connection is pinned to the validated address; the streamed limit below keeps its own message.
   const response = await safeFetch(url, { method: input.method, body, redirect: 'manual', signal: AbortSignal.timeout(15_000),

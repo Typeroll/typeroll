@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execCommand } from '../process.mjs';
 import { detectEnvironment } from './detect.mjs';
 import { sandboxExplanation, setupPlan } from './plan.mjs';
-import { LIMA_INSTANCE, downloadVerified, elevatedWslInstall, limaCommands, limaDockerWrapper, linuxInstallCommand, managedPaths, pinFor, pkexec, subordinateIdsCommand, windowsPodmanCommands } from './runtimes.mjs';
+import { LIMA_INSTANCE, downloadVerified, elevatedWslInstall, limaCommands, limaDockerWrapper, linuxInstallCommands, managedPaths, pinFor, pkexec, subordinateIdsCommand, validLinuxUser, windowsPodmanCommands } from './runtimes.mjs';
 
 const ENGINE_OF = { 'docker-desktop': 'docker', orbstack: 'docker', colima: 'docker', 'rancher-desktop': 'docker', dockerd: 'docker', podman: 'podman' };
 
@@ -121,9 +121,11 @@ export class SetupAssistant extends EventEmitter {
         return this.#set({ status: 'needs_restart', notice: 'Restart Windows to finish turning on WSL 2. This app continues the setup after the restart.' });
       }
       if (id === 'linux:install-podman' || id === 'linux:subids') {
-        const command = id === 'linux:subids' ? subordinateIdsCommand(os.userInfo().username) : linuxInstallCommand(this.state.environment.distribution.package_manager);
+        const user = os.userInfo().username;
+        if (id === 'linux:subids' && !validLinuxUser(user)) throw Error('This account name cannot be passed to usermod; ask your administrator to add subordinate ids.');
+        const commands = id === 'linux:subids' ? [subordinateIdsCommand(user, this.state.environment.rootless?.files)] : linuxInstallCommands(this.state.environment.distribution.package_manager);
         if (!this.state.environment.admin.pkexec) return this.#set({ status: 'manual', notice: 'Run the command shown in a terminal, then select Check again.' });
-        await this.#step(id === 'linux:subids' ? 'subids' : 'install', () => this.#command(pkexec(command)));
+        await this.#step(id === 'linux:subids' ? 'subids' : 'install', () => this.#command(pkexec(commands)));
         await this.detect();
         return id === 'linux:install-podman' ? await this.#useEngine('podman') : this.state;
       }
@@ -155,7 +157,7 @@ export class SetupAssistant extends EventEmitter {
       const status = await this.managedStatus();
       if (!status?.installed) await this.#step('create', () => this.#command(lima.create, { env }));
       if (!status?.running) await this.#step('start', () => this.#command(lima.start, { env }));
-      return this.#useEngine('docker', { bin: paths.bin, env: lima.env });
+      return this.#useEngine('docker', { kind: 'lima', bin: paths.bin, env: lima.env, limactl: lima.limactl });
     }
     if (this.platform === 'win32') {
       const commands = windowsPodmanCommands(this.dataDir);
@@ -164,12 +166,12 @@ export class SetupAssistant extends EventEmitter {
         const pin = pinFor('podman', 'win32', this.arch);
         await this.#step('download', () => downloadVerified(pin, path.join(paths.downloads, 'podman.zip'), { fetchImpl: this.fetchImpl, signal: this.abort.signal, disk: this.disk,
           onProgress: progress => this.#set({ progress }) }));
-        await this.#step('extract', async () => { await this.disk.mkdir(paths.podman, { recursive: true }); await this.#command(commands.extract); });
+        await this.#step('extract', async () => { await this.disk.mkdir(paths.podman, { recursive: true }); await this.#command(commands.extract, { env: { ...process.env, ...commands.extractEnv } }); });
         podman = await findFile(paths.podman, 'podman.exe');
         if (!podman) throw Error('podman.exe is missing from the verified download.');
       }
       await this.#step('create', () => this.#command([podman, ['machine', 'init', '--rootful', '--now', LIMA_INSTANCE]]));
-      return this.#useEngine('podman', { bin: path.dirname(podman), env: commands.env });
+      return this.#useEngine('podman', { kind: 'podman-machine', bin: path.dirname(podman), env: commands.env });
     }
     throw Error(`No managed runtime for ${this.platform}.`);
   }

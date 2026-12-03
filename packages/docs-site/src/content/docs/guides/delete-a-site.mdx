@@ -92,6 +92,14 @@ mode) is also taken off that service: its platform address and stored
 publications are removed and the website stops answering. The inventory lists
 this under `also_removed`.
 
+For a site published through your own Cloudflare account, `also_removed` lists
+`bulk_redirect_overflow`: if the site published redirects beyond the Pages
+limit, Typeroll removes its own entries from the Organization's managed Bulk
+Redirect list once the site is deleted, so the generated address stops
+answering them. This cleanup is best effort and never blocks the deletion; the
+next publication in that hosting account finishes it. Your own lists and rules
+are not changed. See [static overflow](../../tools/redirects/#static-overflow-core-0346-and-later).
+
 ## Through an AI agent
 
 Ask your agent to delete the site. It calls `get_site_deletion_inventory`,

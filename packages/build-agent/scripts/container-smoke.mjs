@@ -9,15 +9,22 @@
 //   1. a static verification job end to end;
 //   2. a publication job end to end in the probed sandbox, checking that the
 //      render step has no network while the media step has;
-//   3. the explicit `container` sandbox mode in the same image.
+//   3. the explicit `container` sandbox mode in the same image;
+//   4. in bubblewrap mode, on an agent network with internet access: the
+//      step's network rules keep build code from the host, the gateway and
+//      private ranges while public DNS and HTTPS work, and the static uploader
+//      runs as the build user.
+// The fake coordinator's network uses 203.0.113.0/24 (TEST-NET-3): private
+// ranges are exactly what the step's network rules reject.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CONTAINER_MODE_SECURITY_ARGS, detectEngine, ensureImage, probeSandbox, runContainerStep, stepRunArgs } from '../src/core/container.mjs';
+import { CONTAINER_MODE_SECURITY_ARGS, SECCOMP_PROFILE_FILE, detectEngine, ensureImage, ensureNetwork, probeSandbox, runContainerStep, stepRunArgs } from '../src/core/container.mjs';
 import { loadImageContext } from '../src/core/service.mjs';
 import { parseExecutorLine } from '../src/core/progress.mjs';
 import { smokeSite } from './smoke/site.mjs';
@@ -27,13 +34,15 @@ const { encodeSource, BUILD_PROTOCOL, BUILD_RUNTIME } = await import(pathToFileU
 const engine = await detectEngine();
 if (!engine.ok) { console.log(`SKIP: ${engine.error}`); process.exit(0); }
 const context = await loadImageContext(path.resolve(here, '../container/.context'));
-const { tag } = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, onLog: console.log });
-const { sandbox, reason } = await probeSandbox({ engine: engine.engine, tag, platform: engine.platform });
-console.log(`engine ${engine.engine} ${engine.version} ${engine.platform}; image ${tag}; sandbox probe: ${sandbox}${reason ? ` (${reason})` : ''}`);
+const seccompProfile = path.join(context.context_dir, SECCOMP_PROFILE_FILE);
+const { tag, id: imageId } = await ensureImage({ engine: engine.engine, image: context, platform: engine.platform, onLog: console.log });
+const { sandbox, reason } = await probeSandbox({ engine: engine.engine, image: imageId, platform: engine.platform, seccompProfile });
+console.log(`engine ${engine.engine} ${engine.version} ${engine.platform}; image ${tag} (${imageId.slice(0, 19)}); sandbox probe: ${sandbox}${reason ? ` (${reason})` : ''}`);
+if (sandbox === 'unavailable') throw Error(`The sandbox is unavailable here: ${reason}`);
 const run = (...args) => execFileSync(engine.engine, args, { encoding: 'utf8' }).trim();
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'typeroll-agent-smoke-'));
-const id = randomBytes(4).toString('hex'), network = `typeroll-smoke-${id}`, server = `typeroll-smoke-coordinator-${id}`, smokeImage = `typeroll-build-agent-smoke:${id}`;
+const id = randomBytes(4).toString('hex'), network = `typeroll-smoke-${id}`, server = `typeroll-smoke-coordinator-${id}`, smokeImage = `typeroll-build-agent-smoke:${id}`, agentNetwork = `typeroll-agent-smoke-${id}`;
 const revision = 'rev-smoke', storage = 'smoketest.r2.cloudflarestorage.com';
 try {
   // Test-only TLS: a throwaway CA trusted by the step through NODE_EXTRA_CA_CERTS.
@@ -58,14 +67,15 @@ try {
   const publishJob = jobFor('publish', 'publication', publicationSource, 'd'.repeat(64), { media_total: 0, media_access_batched: false, direct_upload: false });
   await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ revision, storage, candidate: 'candidate.smoke.pages.dev', page,
     jobs: [['verify', verifyJob, verificationSource], ['publish', publishJob, publicationSource]].map(([name, job, source]) => ({ name, token: job.token, key: job.key, lease_id: job.lease_id, source_base64: source.toString('base64') })) }));
-  for (const file of ['coordinator.mjs', 'sandbox-probe.mjs']) await fs.copyFile(path.join(here, 'smoke', file), path.join(dir, file));
+  for (const file of ['coordinator.mjs', 'sandbox-probe.mjs', 'network-probe.mjs']) await fs.copyFile(path.join(here, 'smoke', file), path.join(dir, file));
   await fs.chmod(dir, 0o755);
   for (const file of await fs.readdir(dir)) await fs.chmod(path.join(dir, file), 0o644);
   // No host mounts (Colima and Docker Desktop share only some host folders): a throwaway image adds /smoke to the agent image.
   await fs.writeFile(path.join(dir, 'Dockerfile'), `FROM ${tag}\nCOPY . /smoke/\n`);
   run('build', '--platform', engine.platform, '--pull=false', '-q', '-t', smokeImage, dir);
+  const smokeImageId = run('image', 'inspect', '--format', '{{.Id}}', smokeImage);
 
-  run('network', 'create', '--internal', network);
+  run('network', 'create', '--internal', '--subnet', '203.0.113.0/24', network);
   run('run', '-d', '--rm', '--name', server, '--platform', engine.platform, '--network', network, ...names.flatMap(name => ['--network-alias', name]),
     '--entrypoint', 'node', smokeImage, '/smoke/coordinator.mjs');
   for (let i = 0; i < 50 && !run('logs', server).includes('SMOKE_READY'); i++) await new Promise(resolve => setTimeout(resolve, 200));
@@ -73,8 +83,8 @@ try {
   /** One step container with the agent's own arguments, plus the internal network and the test CA. */
   const runStep = async (job, mode) => {
     const name = `typeroll-step-smoke-${job.kind}-${id}`;
-    const args = stepRunArgs({ engine: engine.engine, sandbox: mode, platform: engine.platform, image: smokeImage, name, origin: 'https://coordinator.typeroll.test', orgId: 'org_smoke', revision, task: job.key, cpus: 2, memoryBytes: 2 * 1024 ** 3 });
-    args.splice(args.length - 1, 0, '--network', network, '-e', 'NODE_EXTRA_CA_CERTS=/smoke/ca.pem');
+    const args = stepRunArgs({ engine: engine.engine, sandbox: mode, platform: engine.platform, image: smokeImageId, name, network, seccompProfile, origin: 'https://coordinator.typeroll.test', orgId: 'org_smoke', revision, task: job.key, cpus: 2, memoryBytes: 2 * 1024 ** 3 });
+    args.splice(args.length - 1, 0, '-e', 'NODE_EXTRA_CA_CERTS=/smoke/ca.pem');
     const lines = [], started = Date.now();
     const { code } = await runContainerStep({ engine: engine.engine, args, job, name, onLine: line => lines.push(line) }).done;
     console.log(lines.map(line => `  ${job.kind}| ${line}`).join('\n'));
@@ -107,6 +117,7 @@ try {
   const reach = JSON.parse(networkLine.slice('SMOKE_NETWORK '.length));
   assert.equal(reach.media, 'connected', 'the media step has the network it needs');
   if (sandbox === 'bubblewrap') {
+    assert.ok(published.lines.some(line => line.startsWith('TYPEROLL_BUILD_LOG network: private ranges')), 'the executor installed the network rules before the build ran');
     assert.notEqual(reach.render, 'connected', 'the render step has no network');
     assert.notEqual(reach.render_by_address, 'connected', 'the render step cannot reach the coordinator by address either');
     console.log(`PASS publication end to end in bubblewrap in ${published.ms} ms; render step network: ${reach.render}, by address ${reach.render_by_address}; media step network: ${reach.media}; build uid ${reach.uid}`);
@@ -123,7 +134,36 @@ try {
   assert.deepEqual(fallback.step.env, ['ASTRO_TELEMETRY_DISABLED', 'HOME', 'NODE_OPTIONS', 'PATH', 'TYPEROLL_BUILD_MEDIA_ACCESS']);
   assert.equal(probe([]).fallback, false, 'without the agent choosing it, a refused bubblewrap stops the build');
   console.log('PASS container mode only when the agent chooses it: steps run as uid 1000 with a clean environment');
+
+  // 4. The step's network rules on a real agent network (inter-container traffic off, internet on).
+  if (sandbox === 'bubblewrap') {
+    await ensureNetwork({ engine: engine.engine, name: agentNetwork });
+    // A service on this computer's loopback: host.docker.internal reaches it through Docker Desktop, Colima or Lima.
+    const listener = net.createServer(socket => socket.end('host\n'));
+    await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+    try {
+      const args = stepRunArgs({ engine: engine.engine, sandbox: 'bubblewrap', platform: engine.platform, image: smokeImageId, name: `typeroll-step-smoke-network-${id}`, network: agentNetwork, seccompProfile,
+        origin: 'https://coordinator.typeroll.test', orgId: 'org_smoke', revision, task: 'network', cpus: 1, memoryBytes: 1024 ** 3 });
+      args.splice(args.length - 1, 0, '-e', `SMOKE_HOST_PORT=${listener.address().port}`, '--entrypoint', 'node');
+      const output = execFileSync(engine.engine, [...args, '/smoke/network-probe.mjs'], { encoding: 'utf8', input: '' });
+      const result = JSON.parse(output.split('\n').find(line => line.startsWith('SMOKE_NETWORK_PROBE ')).slice('SMOKE_NETWORK_PROBE '.length));
+      console.log(`  network| ${JSON.stringify(result)}`);
+      const { before, after } = result;
+      assert.equal(after.uid, 1000, 'the probe ran as the sandbox build user');
+      assert.ok(['host', 'gateway'].some(name => before[name] === 'connected'), 'a positive control: without the rules the container reaches this computer or the gateway');
+      for (const name of ['host', 'gateway', 'private_10', 'private_172', 'private_192', 'cgnat', 'link_local']) {
+        assert.notEqual(after[name], 'connected', `build code cannot reach ${name}`);
+        assert.equal(after[name], 'connect:ECONNREFUSED', `${name} is rejected by the rules at once, not merely unroutable`);
+      }
+      if (before.public_https.startsWith('status:')) {
+        assert.equal(after.public_dns, 'resolved', 'public DNS works');
+        assert.match(after.public_https, /^status:\d+$/, 'public HTTPS works');
+      } else console.log(`NOTE no internet from this engine (${before.public_https}); public reachability not checked`);
+      assert.deepEqual(result.uploader, { uid: 1000, wrangler: 'started' }, 'the static uploader runs as the build user');
+      console.log(`PASS network rules: host ${after.host}, gateway ${after.gateway}, 10/8 ${after.private_10}, 169.254/16 ${after.link_local}; public DNS ${after.public_dns}, HTTPS ${after.public_https}; uploader uid ${result.uploader.uid}`);
+    } finally { listener.close(); }
+  }
 } finally {
-  for (const args of [['rm', '-f', server], ['network', 'rm', network], ['image', 'rm', smokeImage]]) { try { execFileSync(engine.engine, args, { stdio: 'ignore' }); } catch { /* Gone. */ } }
+  for (const args of [['rm', '-f', server], ['network', 'rm', network], ['network', 'rm', agentNetwork], ['image', 'rm', smokeImage]]) { try { execFileSync(engine.engine, args, { stdio: 'ignore' }); } catch { /* Gone. */ } }
   await fs.rm(dir, { recursive: true, force: true });
 }

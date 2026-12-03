@@ -10,7 +10,7 @@ import { accountAllowsDelegatedAccess } from '../identity/account-standing';
 import { revokePersonalConnection, type ApiKeyLookupEntry } from '../api-keys';
 import { equalToken, buildTasksPath, type BuildTask } from './queue';
 import { sha256 } from './contract.mjs';
-import { buildInputPath, selectionPath, type BuildInput, type BuildSelection } from './state';
+import { buildInputPath, selectionPath, agentWrittenCachePaths, type BuildInput, type BuildSelection, type RenderCachePointer } from './state';
 import { normalizeLocalBuilds, siteUsesLocalBuilds, type LocalBuildSettings } from './local-builds';
 
 /** An agent is online this long after its last heartbeat. */
@@ -20,6 +20,8 @@ export const AGENT_POLL_MS = 5_000;
 /** How often an agent sends a heartbeat. */
 export const AGENT_HEARTBEAT_MS = 10_000;
 export const AGENT_MAX_CONCURRENCY = 8;
+/** An agent's secret is valid this long after registration; then the app signs in again. */
+export const AGENT_SECRET_TTL_MS = 90 * 24 * 60 * 60_000;
 /** The steps an agent builds. Qualification stays with the cloud engine it verifies. */
 export const AGENT_KINDS: ReadonlySet<string> = new Set(['publication', 'static_verification', 'media_preparation']);
 
@@ -40,10 +42,12 @@ export interface BuildAgent {
   /** User id of the person who approved the agent. */
   created_by: string; created_at: string;
   secret_hash: string;
+  /** When the secret stops working (AGENT_SECRET_TTL_MS after registration). */
+  expires_at?: string;
   /** The personal OAuth connection the agent was registered with; revoking it revokes the agent. */
   connection_prefix: string;
   revoked_at: string | null;
-  revoked_reason?: 'revoked' | 'grant_revoked' | 'role_removed' | null;
+  revoked_reason?: 'revoked' | 'grant_revoked' | 'role_removed' | 'expired' | null;
   revoked_by?: string | null;
   /** Milliseconds since the epoch. */
   last_heartbeat_at: number | null;
@@ -79,16 +83,30 @@ export async function readLocalBuilds(org: string): Promise<LocalBuildSettings> 
 }
 
 /**
+ * Whether a member who is not an Organization owner or admin administers the
+ * Organization's Sites through a real role. Like requireOrganizationOwnerOrAdmin,
+ * this never inherits the legacy "every member is admin" behaviour of an
+ * Organization without role enforcement: the Organization must enforce roles
+ * and the member's role must carry the Site `admin` permission.
+ */
+async function siteAdministratorByRole(org: string, userId: string): Promise<boolean> {
+  const access = await resolveOwnerOrgAccess(org, userId);
+  // resolveOwnerOrgAccess names a role only when the Organization enforces roles.
+  return access.role !== undefined && access.permission === 'admin';
+}
+
+/**
  * Whether this person may approve, and keep, a build agent for the
  * Organization (an owner or admin) or for one of its Sites (an administrator
- * of that Site). A Site agent builds only a Site its Organization owns.
+ * of that Site through an enforced role). A Site agent builds only a Site its
+ * Organization owns.
  */
 export async function mayApproveBuildAgent(userId: string, org: string, siteId: string | null): Promise<boolean> {
   const membership = await organizationMembership(userId, org);
   if (!membership) return false;
   if (['owner', 'admin'].includes(membership.role)) return siteId === null || !!await getStore().getDoc(paths.site(org, siteId));
   if (siteId === null || !await getStore().getDoc(paths.site(org, siteId))) return false;
-  return (await resolveOwnerOrgAccess(org, userId)).permission === 'admin';
+  return siteAdministratorByRole(org, userId);
 }
 
 /**
@@ -99,7 +117,7 @@ export async function buildAgentTargets(userId: string, organizations: Array<{ i
   const store = getStore();
   return (await Promise.all(organizations.map(async org => {
     const admin = ['owner', 'admin'].includes(org.role);
-    const siteAdmin = admin || (await resolveOwnerOrgAccess(org.id, userId)).permission === 'admin';
+    const siteAdmin = admin || await siteAdministratorByRole(org.id, userId);
     const sites = siteAdmin ? (await store.listDocs<{ name?: string; lifecycle?: unknown }>(paths.sites(org.id), { limit: 200 }))
       .filter(site => !isArchivedSite(site as never)).map(site => ({ id: site.id, name: site.name || site.id })).sort((a, b) => a.name.localeCompare(b.name)) : [];
     return { id: org.id, name: org.name, organization: admin, sites };
@@ -125,7 +143,7 @@ export function agentOnline(agent: Pick<BuildAgent, 'revoked_at' | 'last_heartbe
 /** Online, reporting a working container and a free slot. */
 export function agentReady(agent: BuildAgent, now = Date.now()) {
   const state = agent.last_state;
-  return agentOnline(agent, now) && !agent.update_required && !!state && ['ready', 'busy'].includes(state.state) && state.container.ok && state.slots_free > 0;
+  return agentOnline(agent, now) && now < agentExpiresAt(agent) && !agent.update_required && !!state && ['ready', 'busy'].includes(state.state) && state.container.ok && state.slots_free > 0;
 }
 
 // ─── Registration ──────────────────────────────────────────────────────────
@@ -173,7 +191,7 @@ export async function registerBuildAgent(grant: { userId: string; prefix: string
   const store = getStore();
   if (!await store.createDocIfMissing(grantPath(grant.prefix), { org_id: org, agent_id: id, created_at: new Date(now).toISOString() }))
     throw new ConnectionError('This sign-in already registered a build agent. Sign in again from the app to register another.', 409, 'build_agent_grant_used');
-  const agent: BuildAgent = { ...input, created_by: grant.userId, created_at: new Date(now).toISOString(), secret_hash: sha256(secret), connection_prefix: grant.prefix,
+  const agent: BuildAgent = { ...input, created_by: grant.userId, created_at: new Date(now).toISOString(), secret_hash: sha256(secret), expires_at: new Date(now + AGENT_SECRET_TTL_MS).toISOString(), connection_prefix: grant.prefix,
     revoked_at: null, revoked_reason: null, revoked_by: null, last_heartbeat_at: null, last_state: null };
   await store.setDoc(buildAgentPath(org, id), agent);
   await store.setDoc(indexPath(id), { org_id: org });
@@ -181,7 +199,13 @@ export async function registerBuildAgent(grant: { userId: string; prefix: string
   const [orgDoc, siteDoc] = await Promise.all([store.getDoc<{ name?: string }>(paths.org(org)), input.scope.site_id ? store.getDoc<{ name?: string }>(paths.site(org, input.scope.site_id)) : null]);
   return { agent_id: id, org_id: org, ...(input.scope.site_id ? { site_id: input.scope.site_id } : {}), agent_secret: secret,
     scope: input.scope, org_name: orgDoc?.name ?? org, ...(input.scope.site_id ? { site_name: siteDoc?.name ?? input.scope.site_id } : {}),
-    poll_ms: AGENT_POLL_MS, heartbeat_ms: AGENT_HEARTBEAT_MS };
+    poll_ms: AGENT_POLL_MS, heartbeat_ms: AGENT_HEARTBEAT_MS, expires_at: agent.expires_at };
+}
+
+/** When an agent's secret expires. Agents registered before expiry existed count from their registration. */
+export function agentExpiresAt(agent: Pick<BuildAgent, 'expires_at' | 'created_at'>): number {
+  const stored = Date.parse(agent.expires_at ?? '');
+  return Number.isFinite(stored) ? stored : Date.parse(agent.created_at) + AGENT_SECRET_TTL_MS;
 }
 
 // ─── Authentication ────────────────────────────────────────────────────────
@@ -214,21 +238,51 @@ export async function authenticateBuildAgent(header: string | null | undefined, 
   const agent = await store.getDoc<BuildAgent>(buildAgentPath(org, credential.agentId));
   if (!agent || !equalToken(credential.secret, agent.secret_hash)) throw authFailure();
   if (agent.revoked_at) return { org, id: credential.agentId, agent, revoked: true };
-  if (options.checkGrant) {
-    const problem = await grantProblem(org, agent);
-    if (problem) {
-      const revoked = await revokeAgentRecord(org, credential.agentId, problem, null);
-      return { org, id: credential.agentId, agent: revoked ?? agent, revoked: true };
-    }
+  // An expired secret answers like a revoked agent, so the app asks to sign in again.
+  const problem = !(Date.now() < agentExpiresAt(agent)) ? 'expired' as const : options.checkGrant ? await grantProblem(org, agent) : null;
+  if (problem) {
+    await revokeAgentRecord(org, credential.agentId, problem, null);
+    const current = await store.getDoc<BuildAgent>(buildAgentPath(org, credential.agentId));
+    return { org, id: credential.agentId, agent: current?.revoked_at ? current : { ...agent, revoked_at: new Date().toISOString(), revoked_reason: problem }, revoked: true };
   }
   return { org, id: credential.agentId, agent, revoked: false };
 }
 
+/** Why an authenticated agent is revoked, for its heartbeat and claim answers. */
+export const agentRevokedReason = (agent: Pick<BuildAgent, 'revoked_reason'>) => agent.revoked_reason ?? 'revoked';
+
 async function revokeAgentRecord(org: string, id: string, reason: NonNullable<BuildAgent['revoked_reason']>, by: string | null) {
   const revoked = await getStore().compareAndUpdateDoc<BuildAgent>(buildAgentPath(org, id), current => !current.revoked_at,
     { revoked_at: new Date().toISOString(), revoked_reason: reason, revoked_by: by });
-  if (revoked) console.info(JSON.stringify({ event: 'build_agent_revoked', org_id: org, agent_id: id, reason }));
+  if (revoked) {
+    console.info(JSON.stringify({ event: 'build_agent_revoked', org_id: org, agent_id: id, reason }));
+    await removeAgentCachePointers(org, id);
+  }
   return revoked;
+}
+
+/**
+ * Remove the render and asset cache pointers a revoked agent wrote, so no
+ * other agent builds on its output (cloud engines ignore agent pointers
+ * anyway). Bounded: at most 100 per collection, found by the top-level
+ * `writer_agent_id`; a pointer replaced meanwhile by another build is kept.
+ * Best effort: losing a cache pointer only costs a full build.
+ */
+export async function removeAgentCachePointers(org: string, id: string) {
+  const store = getStore();
+  let removed = 0;
+  for (const collection of agentWrittenCachePaths(org)) {
+    try {
+      const pointers = await store.listDocs<RenderCachePointer>(collection, { filters: [{ field: 'writer_agent_id', op: '==', value: id }], limit: 100 });
+      for (const pointer of pointers) {
+        const path = `${collection}/${pointer.id}`;
+        const current = await store.getDoc<RenderCachePointer>(path);
+        if (current?.writer_agent_id === id && current.key === pointer.key && current.lease === pointer.lease) { await store.deleteDoc(path); removed++; }
+      }
+    } catch { console.warn(JSON.stringify({ event: 'build_agent_cache_cleanup_failed', org_id: org, agent_id: id })); }
+  }
+  if (removed) console.info(JSON.stringify({ event: 'build_agent_cache_pointers_removed', org_id: org, agent_id: id, removed }));
+  return removed;
 }
 
 /** Revoke an agent and the sign-in it was registered with. Its claimed steps keep their leases until they expire. */
@@ -244,7 +298,8 @@ export async function revokeBuildAgent(org: string, id: string, by: string | nul
 /** Lease calls of a step an agent claimed stop once that agent is revoked. */
 export async function assertBuildAgentActive(org: string, id: string) {
   const agent = AGENT_ID.test(id) ? await getStore().getDoc<BuildAgent>(buildAgentPath(org, id)) : null;
-  if (!agent || agent.revoked_at) throw new ConnectionError('This build agent was revoked.', 409, 'build_agent_revoked');
+  if (!agent || agent.revoked_at || !(Date.now() < agentExpiresAt(agent)))
+    throw new ConnectionError('This build agent was revoked.', 409, 'build_agent_revoked', { reason: agent?.revoked_at ? agentRevokedReason(agent) : agent ? 'expired' : 'revoked' });
 }
 
 export async function limitAgent(org: string, id: string, action: 'heartbeat' | 'queue' | 'claim') {
@@ -287,12 +342,13 @@ function heartbeatState(body: Record<string, unknown>): BuildAgentState {
 export async function agentHeartbeat(auth: AuthenticatedAgent, body: Record<string, unknown>, now = Date.now(), version: string | null = null) {
   const settings = await readLocalBuilds(auth.org);
   const versions = agentVersionReport(version);
-  if (auth.revoked) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true, ...versions };
+  if (auth.revoked) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true, reason: agentRevokedReason(auth.agent), ...versions };
   await limitAgent(auth.org, auth.id, 'heartbeat');
   const state = heartbeatState(body);
   const saved = await getStore().compareAndUpdateDoc<BuildAgent>(buildAgentPath(auth.org, auth.id), current => !current.revoked_at,
     { last_heartbeat_at: now, last_state: state, concurrency: state.slots_total, ...(version ? { app_version: version } : {}), update_required: versions.update_required });
-  if (!saved) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true, ...versions };
+  if (!saved) return { enabled_sites: [] as string[], fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: true,
+    reason: agentRevokedReason((await getStore().getDoc<BuildAgent>(buildAgentPath(auth.org, auth.id))) ?? auth.agent), ...versions };
   return { enabled_sites: agentSites(auth.agent, settings), fallback_ms: settings.fallback_ms, poll_ms: AGENT_POLL_MS, revoked: false, ...versions };
 }
 
@@ -380,6 +436,7 @@ async function describeBuildAgent(org: string, id: string, agent: BuildAgent, no
   return { id, name: agent.name, platform: agent.platform, arch: agent.arch, app_version: agent.app_version, update_required: agent.update_required === true, concurrency: agent.concurrency,
     scope: { type: agent.scope.type, ...(agent.scope.site_id ? { site_id: agent.scope.site_id, site_name: await siteName(agent.scope.site_id) } : {}) },
     created_by: agent.created_by, ...(member?.email ? { created_by_email: member.email } : {}), created_at: agent.created_at,
+    expires_at: new Date(agentExpiresAt(agent)).toISOString(),
     status, online, reported_state: online ? state?.state ?? null : null,
     last_heartbeat_at: iso(agent.last_heartbeat_at),
     slots_total: state?.slots_total ?? agent.concurrency, slots_free: online ? state?.slots_free ?? 0 : 0,

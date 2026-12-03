@@ -121,3 +121,14 @@ it('shows what blocks the deploy, how long it takes and which settings changed b
   expect(container.textContent).toContain('was published by its developer and is used automatically');
   expect(container.textContent).toContain('the earlier deploy did not record which settings');
 });
+
+it('shows a compression rule that changed before go-live in deployment history', async () => {
+  const job = { id: 'degraded', status: 'succeeded', environment: 'production', started_at: '2026-11-28T13:00:00Z',
+    transport_compression: { state: 'degraded', code: 'rule_changed', hosts: ['www.example.com'], checked_at: '2026-11-28T13:01:00Z',
+      message: 'Typeroll\'s Configuration Rule changed in Cloudflare after this publication verified it.' } };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ jobs: [job] })));
+  const container = await mount(createElement(DeployHistory, { siteId: 'synthetic' }));
+  const note = container.querySelector('[data-transport-compression="degraded"]');
+  expect(note?.textContent).toContain('Compression rule changed before going live');
+  expect(note?.textContent).toContain('changed in Cloudflare after this publication verified it');
+});

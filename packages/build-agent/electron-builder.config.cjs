@@ -1,20 +1,29 @@
 // Packaging for macOS (dmg + zip, arm64 + x64), Windows (nsis) and Linux (AppImage, deb).
-// The zip, nsis, AppImage and deb artifacts and the latest*.yml files are what
-// automatic updates download; .github/workflows/build-agent-release.yml uploads
-// them to the GitHub release `build-agent-v<version>` of Typeroll/typeroll.
+// The macOS zip and latest-mac.yml and the Windows nsis and latest.yml are what
+// signed copies update from. .github/workflows/build-agent-release.yml builds
+// Windows (signed) and Linux (no latest-linux.yml: Linux never updates itself)
+// into a draft GitHub release `build-agent-v<version>` of Typeroll/typeroll;
+// scripts/release-macos.mjs adds the signed, notarized macOS build on the Mac
+// mini and publishes it (docs/local-build-agents.md, Signing and release).
 //
 // Unsigned development artifacts build without certificates. Release builds
-// sign when these are set (never commit them; keep them in the release
-// environment's secret store):
-//   macOS:   CSC_LINK + CSC_KEY_PASSWORD (Developer ID Application .p12),
-//            and for notarization APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER
-//            (or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID)
-//   Windows: WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD (or CSC_LINK on a Windows runner)
-// macOS installs updates only into a signed app: unsigned builds run, but
-// their automatic updates fail and they keep their current version.
+// sign when these are set (never commit them):
+//   macOS:   the Developer ID Application identity in the Mac mini's signing
+//            keychain (CSC_NAME), and for notarization APPLE_ID +
+//            APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID (or APPLE_API_KEY +
+//            APPLE_API_KEY_ID + APPLE_API_ISSUER)
+//   Windows: WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD, from the protected GitHub
+//            environment build-agent-release
+// Only a signed release updates itself (src/core/updates.mjs updatePolicy): a
+// notarized macOS app, or a Windows app signed by PUBLISHER. Unsigned builds
+// run and point to the release page for new versions; Linux never updates
+// itself.
 // The container build context from `npm run build` ships as a resource.
-const signing = Boolean(process.env.CSC_LINK || process.env.WIN_CSC_LINK);
+// Electron fuses are flipped in afterPack (scripts/fuses.cjs), before signing.
+const signing = Boolean(process.env.CSC_LINK || process.env.WIN_CSC_LINK || process.env.CSC_NAME);
 const notarize = Boolean(process.env.APPLE_API_KEY || process.env.APPLE_ID);
+/** The signing certificate's subject CN; electron-updater installs a Windows update only if it is signed by this publisher. */
+const PUBLISHER = 'Autopilot Sverige AB';
 
 module.exports = {
   appId: 'com.typeroll.build-agent',
@@ -26,17 +35,26 @@ module.exports = {
   extraResources: [{ from: 'container/.context', to: 'container', filter: ['**/*'] }],
   asar: true,
   npmRebuild: false,
+  afterPack: './scripts/fuses.cjs',
   mac: {
     category: 'public.app-category.developer-tools',
     target: [{ target: 'dmg', arch: ['arm64', 'x64'] }, { target: 'zip', arch: ['arm64', 'x64'] }],
     hardenedRuntime: true,
     gatekeeperAssess: false,
+    // Minimal hardened-runtime entitlements (JIT only), for the app and its helpers.
+    entitlements: 'build/entitlements.mac.plist',
+    entitlementsInherit: 'build/entitlements.mac.plist',
     // null skips signing entirely when no certificate is configured.
     identity: signing ? undefined : null,
     notarize,
   },
   dmg: { sign: false },
-  win: { target: [{ target: 'nsis', arch: ['x64', 'arm64'] }] },
+  win: {
+    target: [{ target: 'nsis', arch: ['x64', 'arm64'] }],
+    // electron-builder 26 keeps win.publisherName under signtoolOptions; it must match the certificate.
+    signtoolOptions: { publisherName: [PUBLISHER] },
+    verifyUpdateCodeSignature: true,
+  },
   nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
   linux: { target: ['AppImage', 'deb'], category: 'Development', maintainer: 'Typeroll contributors <hello@typeroll.com>', synopsis: 'Builds Typeroll CMS publications on this computer' },
   deb: { depends: [] },
@@ -44,5 +62,7 @@ module.exports = {
   // build-agent-v<version> itself (see src/core/updates.mjs), because this
   // repository's "latest" release is Core's; the workflow uploads with
   // `gh release` so the release is never marked latest.
-  publish: { provider: 'github', owner: 'Typeroll', repo: 'typeroll', releaseType: 'release' },
+  // publisherName is written to app-update.yml whatever signs the build, so electron-updater always checks an
+  // installer's Authenticode publisher; an unsigned build never updates itself at all.
+  publish: { provider: 'github', owner: 'Typeroll', repo: 'typeroll', releaseType: 'release', publisherName: [PUBLISHER] },
 };

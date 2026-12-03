@@ -49,7 +49,11 @@ token, and again in the [launch readiness report](../../guides/launch-checklist/
 - The site is labelled with another host than the one the site publishes to:
   `analytics_site_host_mismatch`, for example after the site moved to a new
   domain. Clear `beacon_token` and `site_tag` and enable Analytics again to
-  create a site for the current host, then redeploy.
+  create a site for the current host, then redeploy. A site that Cloudflare
+  reports for a zone (its ruleset's zone) measures every host in that zone,
+  so a site for `example.com` matches a Site on `www.example.com`. A
+  `*.example.com` host matches every subdomain of `example.com`, but not
+  `example.com` itself. Neither is reported as a mismatch.
 
 Apps and agents that rely on Analytics check that the module is enabled and
 that its `setup.status` is `ready`, not only that a token is saved.
@@ -149,9 +153,12 @@ the Organization that created or first linked it.
 `update_app` answers `200` with `setup.status: "ready"` when the beacon is set
 up. When no beacon could be set up, Analytics is still saved as enabled and the
 call answers `409` with a `code`, a message and `details.next_step`
-(`details.saved` is `true`). A Web Analytics site that Cloudflare has turned off
-also answers `409` (`analytics_site_disabled`), with its token saved. Fix the
-cause and enable Analytics again; the call is safe to repeat. A pasted token that cannot be used is refused with `409` and
+(`details.saved` is `true`). Fix the cause and enable Analytics again; the
+call is safe to repeat. From Core 0.3.80, a Web Analytics site that Cloudflare
+has turned off answers `200` with its token saved and `setup.status:
+"action_required"`, `setup.code: "analytics_site_disabled"` (Core 0.3.79
+answered `409`). Saving again keeps answering `200` until the site is enabled
+in Cloudflare; then enable Analytics again and `setup.status` is `ready`. A pasted token that cannot be used is refused with `409` and
 `details.saved: false`. `read_app` and the module card show the same `setup`.
 
 | `code`                                       | Meaning and next step                                                                                                                                                                               |

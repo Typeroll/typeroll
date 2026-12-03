@@ -11,7 +11,7 @@ afterEach(async () => { if (root) await act(async () => root.unmount()); documen
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const agent = (overrides: Record<string, unknown> = {}) => ({
   id: 'ba' + 'a'.repeat(24), name: 'Studio Mac', platform: 'macos', arch: 'arm64', app_version: '0.1.0', concurrency: 2,
-  scope: { type: 'organization' }, created_by: 'user-1', created_by_email: 'ada@example.com', created_at: '2026-12-01T10:00:00Z',
+  scope: { type: 'organization' }, created_by: 'user-1', created_by_email: 'ada@example.com', created_at: '2026-12-01T10:00:00Z', expires_at: '2027-03-01T10:00:00Z',
   status: 'busy', online: true, reported_state: 'busy', last_heartbeat_at: new Date(NOW - 5000).toISOString(), slots_total: 2, slots_free: 1,
   container: { ok: true, engine: 'docker', version: '27.0' },
   current_work: [{ task: 'f'.repeat(64), site_id: 'shop', site_name: 'Shop', kind: 'publication', stage: 'render', progress: 0.42 }],
@@ -255,4 +255,15 @@ it('labels an active build that a build agent runs', async () => {
   expect(items[0]).toContain('main · Build agent: Studio Mac · Building');
   expect(items[0]).not.toContain('Cloudflare');
   expect(items[1]).toContain('main · Cloudflare · Building');
+});
+
+it('shows when each computer has to sign in again', async () => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.stubGlobal('fetch', route({ agents: () => ({ agents: [agent(), agent({ id: 'ba' + 'd'.repeat(24), name: 'Late laptop', expires_at: new Date(NOW - 1000).toISOString() }),
+    agent({ id: 'ba' + 'e'.repeat(24), name: 'Expired', status: 'revoked', online: false, current_work: [], revoked_at: new Date(NOW).toISOString(), revoked_reason: 'expired' })],
+    local_builds: { enabled: true, sites: 'all', fallback_ms: 60000 }, online_window_ms: 30000 }) }));
+  const container = await mount();
+  expect(container.querySelector('[data-agent="ba' + 'a'.repeat(24) + '"]')?.textContent).toContain('Expires in 89 days');
+  expect(container.querySelector('[data-agent="ba' + 'd'.repeat(24) + '"]')?.textContent).toContain('Expired · sign in again from the app');
+  expect(container.querySelector('[data-agent="ba' + 'e'.repeat(24) + '"]')?.textContent).toContain('Its sign-in expired after 90 days');
 });

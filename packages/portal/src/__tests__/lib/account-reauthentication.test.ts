@@ -1,6 +1,6 @@
 // Personal API tokens and MCP connections outlive the session that creates
-// them: creating one needs a recent sign-in, and a password reset or a
-// password change that signs out other sessions ends those already granted.
+// them: creating one needs a recent sign-in, and a password reset or any
+// password change ends those already granted.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import { setRuntimeStore, type ReadWriteStore } from '../../lib/datastore';
@@ -114,15 +114,39 @@ describe('ending delegated credentials', () => {
     expect(await verifyApiToken(after.token)).toMatchObject({ personalUserId: userId });
   });
 
-  it('a password change that signs out other sessions ends them too and keeps this session', async () => {
+  it('a password change ends personal tokens and MCP connections even when other sessions stay signed in', async () => {
     const { browser, userId } = await signedUp('change@example.test');
-    const kept = await createPersonalConnection(userId, 'Script', 'api_token');
+    const other = new Browser(auth.handler, '198.51.100.40');
+    expect((await other.post('/api/auth/sign-in/email', { email: 'change@example.test', password: PASSWORD })).status).toBe(200);
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    const connection = await createPersonalConnection(userId, 'MCP: client.test');
     await tick();
-    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password' })).status).toBe(200);
-    expect(await verifyApiToken(kept.token)).not.toBeNull();
-    expect((await browser.post('/api/auth/change-password', { currentPassword: 'another long password', newPassword: 'a third long password', revokeOtherSessions: true })).status).toBe(200);
-    expect(await verifyApiToken(kept.token)).toBeNull();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password', revokeOtherSessions: false })).status).toBe(200);
+    expect(await verifyApiToken(token.token)).toBeNull();
+    expect(await verifyApiToken(connection.token)).toBeNull();
+    // Other browser sessions follow revokeOtherSessions.
+    expect(await (await other.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
     expect(await (await browser.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
+  });
+
+  it('a password change that signs out other sessions ends them too and keeps this session', async () => {
+    const { browser, userId } = await signedUp('change-all@example.test');
+    const other = new Browser(auth.handler, '198.51.100.41');
+    expect((await other.post('/api/auth/sign-in/email', { email: 'change-all@example.test', password: PASSWORD })).status).toBe(200);
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    await tick();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password', revokeOtherSessions: true })).status).toBe(200);
+    expect(await verifyApiToken(token.token)).toBeNull();
+    expect(await (await other.request('/api/auth/get-session')).json()).toBeNull();
+    expect(await (await browser.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
+  });
+
+  it('a refused password change ends nothing', async () => {
+    const { browser, userId } = await signedUp('wrong@example.test');
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    await tick();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: 'not the password at all', newPassword: 'another long password' })).status).toBe(400);
+    expect(await verifyApiToken(token.token)).toMatchObject({ personalUserId: userId });
   });
 });
 

@@ -104,10 +104,12 @@ describe('registration', () => {
     await expect(register({ user: 'editor-person' })).rejects.toMatchObject({ status: 403, code: 'build_agent_forbidden' });
     await expect(register({ user: 'editor-person', site: 'site' })).rejects.toMatchObject({ status: 403 });
     await expect(register({ user: 'stranger', site: 'site' })).rejects.toMatchObject({ status: 403 });
-    // Without role enforcement every member administers the Organization's Sites, but only owners and admins approve Organization agents.
+    // Without role enforcement every member administers the Organization's Sites elsewhere, but a build
+    // agent needs an owner or admin, or a role with the Site admin permission in an Organization that enforces roles.
     await getStore().updateDoc(paths.org(org), { roles_enforced: false });
-    expect(await register({ user: 'editor-person', site: 'site' })).toMatchObject({ scope: { type: 'site', site_id: 'site' }, site_name: 'Main Site' });
+    await expect(register({ user: 'editor-person', site: 'site' })).rejects.toMatchObject({ status: 403, code: 'build_agent_forbidden' });
     await expect(register({ user: 'editor-person' })).rejects.toMatchObject({ status: 403 });
+    expect(await register({ site: 'site' })).toMatchObject({ scope: { type: 'site', site_id: 'site' }, site_name: 'Main Site' });
   });
 
   it('lets the approval decide the scope and refuses another Site or bad input', async () => {
@@ -244,7 +246,8 @@ describe('claims', () => {
     await agents.revokeBuildAgent(org, agent.agent_id, 'owner-person');
     expect(await (await runner('heartbeat', `Bearer ${claimed.token}`, { key: own, lease_id: claimed.lease_id, revision: claimed.revision })).json()).toMatchObject({ code: 'build_agent_revoked' });
     expect(await (await runner('release', `Bearer ${claimed.token}`, { key: own, lease_id: claimed.lease_id, revision: claimed.revision, reason: 'agent_stopped' })).json()).toEqual({ ok: true, released: true });
-    expect(await task(own)).toMatchObject({ status: 'queued', lease_id: null, token_hash: null, runner: null, attempt: 1 });
+    // The release gives the attempt back.
+    expect(await task(own)).toMatchObject({ status: 'queued', lease_id: null, token_hash: null, runner: null, attempt: 0, agent_releases: 1 });
   });
 
   it('lets a Site agent build only its own Site while it is enabled', async () => {

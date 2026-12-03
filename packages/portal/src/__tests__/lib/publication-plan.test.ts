@@ -33,7 +33,7 @@ it('blocks on the engine and lists every step left, in order', async () => {
   mocks.targets.mockResolvedValue({ production: true, live_domains: ['https://www.example.se'], targets: ['https://www.example.se'] });
   mocks.unsaved.mockResolvedValue([{ kind: 'page', id: 'draft', updated_at: '2026-11-16T10:00:00Z' }]);
   mocks.activity.mockResolvedValue({ active_jobs: [{ job_id: 'other-job', site_id: 'other', kind: 'publication', status: 'running' }], awaiting_approval: [] });
-  const plan = await publicationPlan('org', 'site', 'main');
+  const plan = await publicationPlan('org', 'site', 'main', { owner: true });
   expect(plan).toMatchObject({ verdict: 'blocked', build_engine: { node_version: '22.23.1', required_node_version: '22.23.5' }, unsaved: 1, builds_ahead: [{ job_id: 'other-job' }],
     blockers: [{ code: 'build_engine_update_required', message: expect.stringContaining('22.23.1') }] });
   expect(plan.steps.map(step => step.code)).toEqual(['unsaved_content', 'build_engine_update_required', 'review_configuration', 'confirm_live_domains', 'publish']);
@@ -58,4 +58,31 @@ it('blocks while the site is already being published and when content cannot be 
   expect(plan.blockers.map(blocker => blocker.code)).toEqual(['content_comparison_failed', 'publication_running']);
   expect(plan.builds_ahead).toEqual([]);
   expect(JSON.stringify(plan)).not.toContain('private source');
+});
+
+const sharedCase = async () => {
+  mocks.activity.mockResolvedValue({ active_jobs: [
+    { job_id: 'other-site-job', site_id: 'other', kind: 'publication', status: 'running' },
+    { job_id: 'own-preparation', site_id: 'site', kind: 'media_preparation', status: 'queued' },
+  ], awaiting_approval: [] });
+  const changedBy = [{ source: 'api', at: '2026-11-16T10:00:00Z', action: 'PUT', route: '/api/v1/sites/site/extensions/x', actor_id: 'owner-user', summary: 'PUT through an API key (tr_abc).' }];
+  mocks.impact.mockResolvedValue(impact('site_wide', [{ kind: 'configuration', id: 'extensions', action: 'changed', fields: ['value'], details: [{ path: 'installations[x].version' }], changed_by: changedBy }]));
+};
+
+it('shows the owner organization every build ahead and who changed the configuration', async () => {
+  await sharedCase();
+  const plan = await publicationPlan('org', 'site', 'main', { owner: true });
+  expect(plan.builds_ahead.map(job => job.job_id)).toEqual(['other-site-job', 'own-preparation']);
+  expect(plan.impact!.changes[0]).toMatchObject({ changed_by: [{ actor_id: 'owner-user' }] });
+  expect(plan.steps.find(step => step.code === 'review_configuration')!.message).toContain('changed_by');
+});
+
+it.each([['a caller that is not the owner organization', { owner: false }], ['a caller whose ownership is not stated', undefined]])('shows %s only this site’s builds and no configuration actors', async (_name, viewer) => {
+  await sharedCase();
+  const plan = await publicationPlan('org', 'site', 'main', viewer);
+  expect(plan.builds_ahead).toEqual([{ job_id: 'own-preparation', site_id: 'site', kind: 'media_preparation', status: 'queued' }]);
+  expect(plan.impact!.changes[0]).toMatchObject({ id: 'extensions', details: [{ path: 'installations[x].version' }] });
+  expect(plan.impact!.changes[0]).not.toHaveProperty('changed_by');
+  const serialized = JSON.stringify(plan);
+  for (const leaked of ['other-site-job', 'owner-user', 'tr_abc', 'changed_by']) expect(serialized).not.toContain(leaked);
 });

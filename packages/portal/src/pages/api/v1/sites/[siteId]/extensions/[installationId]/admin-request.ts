@@ -5,8 +5,8 @@ import { requireApiKey, apiError, apiResponse } from '../../../../../../../lib/a
 import { getStore } from '../../../../../../../lib/datastore';
 import { approvedNativeAdmin } from '../../../../../../../lib/extensions/native-admin';
 import { resolveExtensionVersion } from '../../../../../../../lib/extensions/resolution';
-import { extensionIssuer, signDelegatedExtensionToken } from '../../../../../../../lib/extensions/auth';
-import { adminDestination, requestApprovedAdmin, type AdminRequest } from '../../../../../../../lib/extensions/admin-request';
+import { adminProofBinding, extensionIssuer, signDelegatedExtensionToken } from '../../../../../../../lib/extensions/auth';
+import { adminDestination, adminRequestBody, requestApprovedAdmin, type AdminRequest } from '../../../../../../../lib/extensions/admin-request';
 
 /** The app's own admin API, with the same approved release and identity as the portal. */
 export const POST: APIRoute = async ({ request, params }) => {
@@ -24,11 +24,14 @@ export const POST: APIRoute = async ({ request, params }) => {
   let url: URL;
   try { url = adminDestination(page.native.api_base_url, input!); }
   catch (error) { return apiError(error instanceof Error ? error.message : 'Invalid app request', 400); }
+  // Serialize once: the proof covers exactly the bytes that are forwarded.
+  const appRequest: AdminRequest = { ...input!, bodyJson: adminRequestBody(input!) };
   const signed = signDelegatedExtensionToken({ token_use: 'portal_admin', page_id: page.id, version: version.version,
     aud: installation.extension_id, sub: `api-key:${ctx.keyPrefix}`, org_id: ctx.orgId, site_id: ctx.siteId,
-    developer_org_id: installation.developer_org_id, ...contractClaim(installation), installation_id: installation.id, permission: ctx.permission, scopes: effectiveExtensionScopes(installation.granted_scopes, ctx.permission) });
+    developer_org_id: installation.developer_org_id, ...contractClaim(installation), installation_id: installation.id, permission: ctx.permission, scopes: effectiveExtensionScopes(installation.granted_scopes, ctx.permission),
+    ...adminProofBinding(appRequest.method, url, appRequest.bodyJson) });
   try {
-    const result = await requestApprovedAdmin(url, input!, signed.token, extensionIssuer());
+    const result = await requestApprovedAdmin(url, appRequest, signed.token, extensionIssuer());
     const response = apiResponse(ctx, result.data, result.status);
     response.headers.set('Cache-Control', 'private, no-store'); return response;
   } catch { return apiError('The approved app endpoint could not complete this request. Read its status before retrying a write.', 502); }

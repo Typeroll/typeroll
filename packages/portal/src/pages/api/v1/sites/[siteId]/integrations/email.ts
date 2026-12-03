@@ -5,7 +5,9 @@
 // The outgoing email connector that form notifications send through, exactly
 // as in the portal's Settings → Email & notifications: admin permission, the provider's field
 // schema for validation, secrets encrypted and only ever returned masked
-// ({ set: true }). Omit a secret, or send the mask, to keep the stored one.
+// ({ set: true }). Omit a secret, or send the mask, to keep the stored one
+// while the provider type and all non-secret fields stay the same; changing
+// any of them without the secret answers 400 email_secret_required.
 // The test send is POST ./email/test.
 
 import type { APIRoute } from 'astro';
@@ -45,7 +47,7 @@ export const PUT: APIRoute = async ({ request, params }) => {
       config_keys: body?.config && typeof body.config === 'object' ? Object.keys(body.config) : [],
     });
   } catch (error) {
-    if (error instanceof EmailSettingsError) return apiError(error.message, error.status, ctx);
+    if (error instanceof EmailSettingsError) return apiError(error.message, error.status, ctx, error.code ? { code: error.code } : undefined);
     throw error;
   }
 };

@@ -36,6 +36,11 @@ it.each([
   [{ path: 'node_modules/../escaped', kind: 'file', size: 0, mode: 420 }],
   [{ path: 'node_modules/link', kind: 'link', target: '../../outside' }],
   [{ path: 'node_modules/a', kind: 'link', target: 'b' }, { path: 'node_modules/a/write', kind: 'file', size: 0, mode: 420 }, { path: 'node_modules/b', kind: 'file', size: 0, mode: 420 }],
+  // Lexically node_modules/node_modules/q, but node_modules/a/b/c/l points at node_modules/x, so
+  // climbing four levels from it physically leaves the work directory.
+  [...['a', 'a/b', 'a/b/c', 'x', 'node_modules', 'node_modules/q'].map(name => ({ path: `node_modules/${name}`, kind: 'directory' })),
+    { path: 'node_modules/a/b/c/l', kind: 'link', target: '../../../x' },
+    { path: 'node_modules/m', kind: 'link', target: 'a/b/c/l/../../../../node_modules/q' }],
 ].map(entries => [entries]))('rejects unsafe archives before creating any files', async entries => {
   const from = await root(), to = await root(); await fs.mkdir(path.join(from, 'node_modules'));
   const baseline = gunzipSync(await packDependencies(from, 'scope')), headerLength = baseline.readUInt32BE(DEPENDENCY_CACHE_MAGIC.length);

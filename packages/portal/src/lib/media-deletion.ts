@@ -37,6 +37,7 @@ import { paths, type Media } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { storageClient } from './publishing/media-storage';
 import { ConnectionError } from './publishing/connections';
+import { invalidateMediaDeliveryReceipts } from './publishing/media-delivery-receipt';
 import {
   applyCopyRemoval, copyScope, emptySubject, existingClaims, findCopies, findMediaReferences, identityBases, identityUrls, keyForUrl, MAX_PENDING_KEYS,
   mediaIdentity, mediaRemovalPath, plannedKeys, plannedUrls, privateCopiesSummary, publicCopiesSummary, referenceWarnings, removalIncomplete, removeCopies,
@@ -122,6 +123,19 @@ export interface MediaDeletionResult {
   failed: Array<{ key: string; source: MediaObject['source']; reason: string }>;
   /** Objects another existing record still points at (the same bytes stored once); left in place. */
   kept: Array<{ key: string; source: MediaObject['source']; referenced_by: string }>;
+}
+
+/**
+ * A media delivery receipt lets a publication skip byte checks of files a
+ * media host served before. A removal changes what it serves, so the Site's
+ * receipts are invalidated before anything is removed (a removal that stops
+ * midway still counts) and again afterwards, so a publication that verified
+ * during the removal cannot leave a receipt that vouches for removed files.
+ * The second write is best effort: the first already retired every earlier receipt.
+ */
+async function invalidateReceiptsAfterRemoval(orgId: string, prefix: string) {
+  try { await invalidateMediaDeliveryReceipts(orgId, prefix); }
+  catch (error) { console.warn(`[media-deletion] media delivery receipts for ${prefix} were not invalidated again after a removal: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
 /** Delete one object, resolving the client for wherever it lives. */
@@ -312,10 +326,12 @@ async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: str
   const now = new Date().toISOString();
   const tombstone = await planTombstone(orgId, siteId, { media_id: mediaId, state: 'pending', identity, created_at: now, updated_at: now,
     attempts: 0, unpurged_urls: [], deleted_by: options.actor ?? null }, plan);
+  await invalidateMediaDeliveryReceipts(orgId, scope.prefix);
   await store.deleteDoc(docPath);
 
   const privateObjects = await deleteMediaObjects(orgId, record, { claims });
   const copies = await applyCopyRemoval(orgId, siteId, plan, { dryRun: false });
+  await invalidateReceiptsAfterRemoval(orgId, scope.prefix);
   const saved = await updateTombstone(orgId, siteId, tombstone, copies, privateObjects);
   const references = await referencesOrNote(orgId, siteId, { urls: [...identityUrls(identity), ...copies.urls], mediaIds: [mediaId] });
   const publicCopies = publicCopiesSummary(copies);
@@ -410,12 +426,14 @@ export async function purgeSiteMedia(orgId: string, siteId: string, options: { l
   const noClaims = existingClaims([], scope, new Set());
   const failedPrivate = new Map<string, MediaDeletionResult['failed']>();
   let objectsDeleted = 0;
+  await invalidateMediaDeliveryReceipts(orgId, scope.prefix);
   for (const media of records) {
     const outcome = await deleteMediaObjects(orgId, media);
     objectsDeleted += outcome.deleted;
     if (outcome.failed.length > 0) failedPrivate.set(media.id, outcome.failed);
   }
   const copies = await removeCopies(orgId, siteId, { scope, subjects: records.map(media => identitySubject(mediaIdentity(media), scope)), claims: noClaims, dryRun: false });
+  await invalidateReceiptsAfterRemoval(orgId, scope.prefix);
   const warnings = [...copies.cache.unavailable.map(entry => entry.message)];
   const stray = unrecognizedWarning(copies);
   if (stray) warnings.push(stray);
@@ -594,6 +612,7 @@ export async function removePublishedMediaCopies(orgId: string, siteId: string, 
       planned.set(id, await planTombstone(orgId, siteId, base, plan));
     }
   }
+  if (!dryRun) await invalidateMediaDeliveryReceipts(orgId, scope.prefix);
   const copies = await applyCopyRemoval(orgId, siteId, plan, { dryRun, alwaysPurge });
 
   // Private objects a tombstone still points at (the record's own storage keys).
@@ -602,6 +621,7 @@ export async function removePublishedMediaCopies(orgId: string, siteId: string, 
     privateObjects[id] = dryRun ? { would_remove: mediaObjects(tombstone.identity as Media).filter(object => !claims.private_keys.has(object.key)).map(object => object.key) }
       : await deleteMediaObjects(orgId, tombstone.identity as Media, { claims });
   }
+  if (!dryRun) await invalidateReceiptsAfterRemoval(orgId, scope.prefix);
 
   for (const [url, key] of explicit) {
     const object = copies.objects.find(candidate => candidate.bucket === 'public' && candidate.key === key);

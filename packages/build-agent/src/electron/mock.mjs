@@ -14,7 +14,8 @@ export function mockSnapshot(now = Date.now()) {
   const minutes = n => now - n * 60_000;
   return {
     app_version: '0.1.0', signed_in: true, signing_in: null, error: null,
-    credential: { portal: 'https://app.typeroll.com', agent_id: 'agt_7f3k2m', org_id: 'org_north', org_name: 'Northwind Studio', site_id: null, site_name: null, scope_type: 'organization', name: 'Studio Mac mini' },
+    credential: { portal: 'https://app.typeroll.com', agent_id: 'agt_7f3k2m', org_id: 'org_north', org_name: 'Northwind Studio', site_id: null, site_name: null, scope_type: 'organization', name: 'Studio Mac mini',
+      expires_at: new Date(now + 83 * 86_400_000).toISOString() },
     engine: { ok: true, state: 'running', engine: 'docker', version: '29.5.2', cpus: 8, memory: 16 * 1024 ** 3, arch: 'aarch64' },
     image: { state: 'ready', tag: 'typeroll-build-agent:0.1.0', platform: 'linux/arm64' },
     sandbox: { sandbox: 'bubblewrap' },
@@ -40,7 +41,9 @@ export function mockSnapshot(now = Date.now()) {
     },
     messages: [{ at: minutes(6), message: 'completed e2d1b0c4f8a7' }],
     version_gate: { min_version: '0.1.0', latest_version: '0.2.0', update_required: false },
-    update: { status: 'waiting_for_builds', current: '0.1.0', version: '0.2.0' },
+    update: process.platform === 'linux' || process.argv.includes('--mock-unsigned')
+      ? { status: 'available', current: '0.1.0', version: '0.2.0', url: 'https://github.com/Typeroll/typeroll/releases/tag/build-agent-v0.2.0', notice: 'This copy is not signed. It cannot update itself; download new versions from the release page.' }
+      : { status: 'waiting_for_builds', current: '0.1.0', version: '0.2.0' },
   };
 }
 
@@ -59,6 +62,7 @@ export class MockService extends EventEmitter {
   async resume() { this.#set({ agent: { ...this.state.agent, paused: false, state: 'busy' }, settings: { ...this.state.settings, paused: false } }); }
   async setConcurrency(value) { const n = Math.max(1, Math.min(8, Number(value) || 1)); this.#set({ agent: { ...this.state.agent, slots_total: n }, settings: { ...this.state.settings, concurrency: n } }); }
   async refreshEngine() {}
+  log() {}
   async stopAgent() {}
   get agent() { return null; }
 }

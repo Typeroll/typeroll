@@ -12,7 +12,7 @@ import { privateJson, publishingJsonBody, connectionFailure } from '../publishin
 import { customerBuildMediaAccess } from '../publishing/r2-build-credentials';
 import { rateLimit } from '../rate-limit';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, equalToken, type BuildTask, type BuildClaim } from './queue';
-import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
+import { authorizeEngine, assertEngineConnections, readEngineConfiguration, buildInputPath, engineConfigurationPath, renderCachePath, assetCachePath, dependencyCachePath, cachePointerUsable, type CachePointerWriter, type DependencyCacheLease, type DependencyCachePointer, type AssetCachePointer, type RenderCachePointer, type BuildInput, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { readBuildMedia } from './media-source';
 import { inspectArtifact, retainNamed } from './artifact-stream';
@@ -28,6 +28,28 @@ import { runnerUsage, logRunnerUsage } from './runner-usage';
 import { assertBuildAgentActive, buildAgentPath, type BuildAgent } from './agents';
 import { wakeCompletedPublication } from './publication-wakeup';
 import { restorePreviousEngine } from './engine-restore';
+import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
+import { GITHUB_ENGINE_SOURCE } from './github-source';
+import currentMediaSource from '../../../../../scripts/fixtures/static-publication/media.mjs?raw';
+
+/** The prepared-entry key format a frozen media script declares (PREPARED_ENTRY_KEY_FORMAT), or null. */
+export function preparedEntryKeyFormat(mediaSource: unknown): number | null {
+  const declared = typeof mediaSource === 'string' ? /^export const PREPARED_ENTRY_KEY_FORMAT = (\d{1,6});$/m.exec(mediaSource)?.[1] : undefined;
+  return declared ? Number(declared) : null;
+}
+const CURRENT_PREPARED_ENTRY_KEY_FORMAT = preparedEntryKeyFormat(currentMediaSource);
+/**
+ * An engine narrows a media grant to the entries its own bundled media-prepared.mjs
+ * cannot reuse, and the frozen source then prepares whatever its copy cannot reuse.
+ * Narrowing is safe only when both use the same key format: a cloud engine running
+ * exactly this Core's generated source, building a source that declares this Core's
+ * format. Local build agents bundle their own executor, so they keep full grants.
+ */
+function engineSharesKeyFormat(engine: EngineConfiguration, agent: unknown) {
+  if (agent || CURRENT_PREPARED_ENTRY_KEY_FORMAT === null) return false;
+  const current = (engine.provider ?? 'cloudflare') === 'github' ? GITHUB_ENGINE_SOURCE : CLOUDFLARE_ENGINE_SOURCE;
+  return engine.engine_source_sha256 === current;
+}
 
 /** These endpoints never use browser cookies or organization API keys. */
 export async function runnerRequest(request: Request, org: string, action: string) {
@@ -70,6 +92,9 @@ export async function runnerRequest(request: Request, org: string, action: strin
     const task = await queue.authorize(org, key, lease, token) as BuildTask & DependencyCacheLease;
     // A revoked agent stops at its next call; giving its step back is still allowed.
     if (task.runner?.type === 'agent' && action !== 'release') await assertBuildAgentActive(org, task.runner.agent_id ?? '');
+    // A local build agent never writes the Organization's shared dependency cache, and
+    // the render and asset cache pointers it writes name it (cloud engines ignore them).
+    const agentWriter: CachePointerWriter | null = task.runner?.type === 'agent' ? { type: 'agent', agent_id: task.runner.agent_id ?? '' } : null;
     const metadata = await store.getDoc<BuildInput>(buildInputPath(org, key));
     const provider = metadata?.provider ?? 'cloudflare';
     const engine = await readEngineConfiguration(org, provider);
@@ -80,6 +105,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
     if (metadata.kind !== 'publication' && (input.dependency_cache_format !== undefined || input.dependency_cache_scope !== undefined || input.dependency_cache_sha256 !== undefined))
       throw new ConnectionError('This task has no publication dependency cache.', 409);
     const cacheScope = () => {
+      if (agentWriter) throw new ConnectionError('A build agent cannot write the shared dependency cache.', 403, 'build_agent_cache_write_refused');
       const binding = task.dependency_cache_lease?.lease_id === lease ? task.dependency_cache_lease : null;
       if (input.dependency_cache_format === 3) {
         if (!binding || binding.format !== 3 || binding.scope !== metadata.dependency_cache_install_scope || input.dependency_cache_scope !== binding.scope)
@@ -89,14 +115,17 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (binding || !/^[a-f0-9]{64}$/.test(metadata.dependency_cache_scope ?? '')) throw new ConnectionError('This lease has no legacy dependency cache.', 409);
       return metadata.dependency_cache_scope!;
     };
-    const dependencyScope = action === 'complete' && metadata.kind === 'publication' &&
+    // An agent's dependency cache fields are ignored: its install never becomes the shared cache.
+    const dependencyScope = action === 'complete' && metadata.kind === 'publication' && !agentWriter &&
       (input.dependency_cache_format !== undefined || typeof input.dependency_cache_sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.dependency_cache_sha256)) ? cacheScope() : null;
     if (action === 'heartbeat') { await queue.heartbeat(org, key, lease, token); return privateJson({ ok: true }); }
     if (action === 'release') {
       // Only a local build agent gives a step back; engines keep failing or completing it.
       if (task.runner?.type !== 'agent') throw new ConnectionError('Only a build agent can release a step.', 409, 'build_release_unsupported');
-      await queue.release(org, key, lease, token);
-      console.info(JSON.stringify({ event: 'build_agent_released', org_id: org, task: key, agent_id: task.runner.agent_id, kind: metadata.kind }));
+      const released = await queue.release(org, key, lease, token);
+      // The job names who builds it now: nobody until the next claim records its runner.
+      if (metadata.kind === 'publication') await recordJobRunner(task.identity, null);
+      console.info(JSON.stringify({ event: 'build_agent_released', org_id: org, task: key, agent_id: task.runner.agent_id, kind: metadata.kind, releases: released.agent_releases, cloud_only: released.cloud_only === true }));
       return privateJson({ ok: true, released: true });
     }
     if (action === 'verification-checkpoint') {
@@ -153,6 +182,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       return privateJson({ jwt: grant.jwt, target: { account: publication.account_id, project: publication.project } });
     }
     if (action === 'dependency-cache-upload') {
+      if (agentWriter) throw new ConnectionError('A build agent cannot write the shared dependency cache.', 403, 'build_agent_cache_write_refused');
       if (metadata.kind !== 'publication') throw new ConnectionError('This task has no dependency cache.', 409);
       cacheScope();
       return await buildStorage(org, async storage => {
@@ -257,7 +287,9 @@ export async function runnerRequest(request: Request, org: string, action: strin
           throw new ConnectionError('Build verification returned a different artifact.', 409);
       }
     });
-    await queue.complete(org, key, lease, token, { sha256: String(input.sha256), key: artifactKey, keep_warm: metadata.kind === 'publication' && input.keep_warm === true,
+    // Warm verification would let the agent's runner claim the cloud verification step outside the agent controls.
+    const keepWarm = metadata.kind === 'publication' && input.keep_warm === true && !agentWriter;
+    await queue.complete(org, key, lease, token, { sha256: String(input.sha256), key: artifactKey, keep_warm: keepWarm,
       ...(metadata.kind === 'publication' ? { render_report: renderReport(input.render_report), build_report: buildReport(input.build_report), seo_report: { ...validation!, artifact_sha256: String(input.sha256) } } : {}) });
     if (metadata.kind === 'static_verification') {
       const report = input.verification_report as Record<string, unknown> | undefined;
@@ -279,7 +311,8 @@ export async function runnerRequest(request: Request, org: string, action: strin
       } catch { console.warn('[dependency-cache] optional pointer could not be saved'); }
     }
     if (metadata.kind === 'publication' && cacheableAssets) {
-      const pointer: AssetCachePointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at };
+      const pointer: AssetCachePointer = { key, lease, sha256: String(input.sha256), identity: task.identity, account: metadata.storage_account_id, created_at: task.created_at,
+        ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}) };
       try {
         const path = assetCachePath(task.identity);
         await store.createDocIfMissing(path, pointer);
@@ -291,6 +324,7 @@ export async function runnerRequest(request: Request, org: string, action: strin
       // A late older build cannot replace a newer baseline. Objects expire under
       // the existing task lifecycle; integrity is verified by the next executor.
       const pointer: RenderCachePointer = { key, lease, sha256: input.render_cache_sha256, account: metadata.storage_account_id, created_at: task.created_at,
+        ...(agentWriter ? { writer: agentWriter, writer_agent_id: agentWriter.agent_id } : {}),
         ...(renderReport(input.render_report)?.cache ? { diagnostics: renderReport(input.render_report)!.cache } : {}) };
       try {
         const cachePath = renderCachePath(task.identity);
@@ -307,14 +341,14 @@ export async function runnerRequest(request: Request, org: string, action: strin
       if (activated) await store.updateDoc(enginePath(org, provider), { revision: randomUUID(), state: 'ready', enabled: true, checked_at: new Date().toISOString(),
         issue: null } satisfies Partial<BuildEngine>);
     }
-    if (metadata.kind === 'publication' && input.keep_warm === true) {
+    if (keepWarm) {
       await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${key}`, current => current.status === 'completed' && current.warm_token_hash === task.token_hash,
         { warm_until: Date.now() + 15000, warm_deadline: Date.now() + 180000 });
     }
     logRunnerUsage('completed', org, { kind: metadata.kind, site_id: task.identity.site_id, attempt: task.attempt, claimed_at: task.claimed_at }, task.runner_usage);
     try { await wakeCompletedPublication(org, key, metadata.kind); }
     catch { console.warn('[build completion] immediate publication continuation unavailable; durable completion work remains indexed'); }
-    return privateJson({ ok: true, ...(metadata.kind === 'publication' && input.keep_warm === true ? { warm_verification: true } : {}) });
+    return privateJson({ ok: true, ...(keepWarm ? { warm_verification: true } : {}) });
   } catch (error) { return connectionFailure(error, { route: 'build_runner', org_id: org, action }); }
 }
 
@@ -338,7 +372,9 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
   // Kept on the step so its completion is attributed to the same method and versions.
   await store.compareAndUpdateDoc<BuildTask>(`${buildTasksPath(org)}/${claim.key}`, current => current.lease_id === claim.lease_id, { runner_usage: usage });
   logRunnerUsage('claimed', org, { kind: metadata.kind, site_id: task.identity.site_id, attempt: task.attempt }, usage);
-  const installScope = metadata.kind === 'publication' && input.dependency_cache === true && input.dependency_cache_format === 3 &&
+  // An agent neither restores nor binds the Organization's shared dependency cache: its install
+  // (another OS or architecture) must never replace or read a cloud engine's cache.
+  const installScope = !agent && metadata.kind === 'publication' && input.dependency_cache === true && input.dependency_cache_format === 3 &&
     /^[a-f0-9]{64}$/.test(metadata.dependency_cache_install_scope ?? '') ? metadata.dependency_cache_install_scope : undefined;
   if (installScope) {
     const bound = await store.compareAndUpdateDoc<BuildTask & DependencyCacheLease>(`${buildTasksPath(org)}/${claim.key}`,
@@ -369,7 +405,8 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
     if (metadata.kind === 'publication' && input.render_cache === true) {
       try {
         const cached = await store.getDoc<RenderCachePointer>(renderCachePath(claim.identity));
-        if (cached) {
+        // A pointer an agent wrote is missing for a cloud engine.
+        if (cached && cachePointerUsable(cached, !!agent)) {
           if (cached.account !== storage.account) renderCacheState = 'account_changed';
           else if (!/^[a-f0-9]{64}$/.test(cached.key) || !/^[a-f0-9]{64}$/.test(cached.sha256) || !/^[a-f0-9-]{36}$/.test(cached.lease)) renderCacheState = 'pointer_invalid';
           else { renderCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/render-cache.json`), sha256: cached.sha256 }; renderCacheState = 'available'; }
@@ -379,13 +416,13 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
     if (metadata.kind === 'publication' && input.asset_cache === true) {
       try {
         const cached = await store.getDoc<AssetCachePointer>(assetCachePath(claim.identity));
-        if (cached?.account === storage.account && /^[a-f0-9]{64}$/.test(cached.key) && /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease) &&
+        if (cached?.account === storage.account && cachePointerUsable(cached, !!agent) && /^[a-f0-9]{64}$/.test(cached.key) && /^[a-f0-9]{64}$/.test(cached.sha256) && /^[a-f0-9-]{36}$/.test(cached.lease) &&
             ['org_id', 'site_id', 'version_id'].every(key => cached.identity?.[key as keyof typeof cached.identity] === claim.identity[key as keyof typeof claim.identity]))
           assetCache = { url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/artifact.json`), sha256: cached.sha256, identity: cached.identity };
       } catch { /* Expired or unavailable receipts fall back to ordinary downloads. */ }
     }
     const dependencyScope = installScope ?? metadata.dependency_cache_scope;
-    if (metadata.kind === 'publication' && input.dependency_cache === true && /^[a-f0-9]{64}$/.test(dependencyScope ?? '')) {
+    if (!agent && metadata.kind === 'publication' && input.dependency_cache === true && /^[a-f0-9]{64}$/.test(dependencyScope ?? '')) {
       try {
         const cached = await store.getDoc<DependencyCachePointer>(dependencyCachePath(org, dependencyScope!));
         if (cached?.account === storage.account && cached.scope === dependencyScope && /^[a-f0-9]{64}$/.test(cached.key) &&
@@ -393,9 +430,16 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           dependencyCache = { scope: cached.scope, sha256: cached.sha256, url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/dependencies.bin`) };
       } catch { /* Optional; npm ci is the authoritative fallback. */ }
     }
+    let mediaAccessSubset = false;
+    if (input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true && engineSharesKeyFormat(engine, agent)) {
+      try {
+        const source = decodeSource(await storage.read(metadata.source_key, MAX_SOURCE_BYTES), claim.identity.source_sha256);
+        mediaAccessSubset = preparedEntryKeyFormat(source['scripts/media.mjs']) === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
+      } catch { /* Optional: full grants remain the original protocol. */ }
+    }
     return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key),
       storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
-      ...(input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true ? { media_access_subset: true } : {}),
+      ...(mediaAccessSubset ? { media_access_subset: true } : {}),
       ...(input.render_cache === true && metadata.kind === 'publication' ? { render_cache_supported: true, render_cache: renderCache, render_cache_state: renderCacheState } : {}),
       ...(assetCache ? { asset_cache: assetCache } : {}),
       ...(dependencyCache ? { dependency_cache: dependencyCache } : {}),

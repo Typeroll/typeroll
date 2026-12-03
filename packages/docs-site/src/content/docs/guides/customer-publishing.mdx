@@ -12,7 +12,12 @@ media participate in that scope. The first build establishing this evidence,
 or a changed scope, still prepares normally. Materialization and publication
 verification continue checking the selected files; preparation reuse is not a
 claim that a file remains publicly reachable. The build API reports
-`prepared_reused` separately from completed preparation.
+`prepared_reused` separately from completed preparation. If a build that
+skipped preparation fails while materializing media, for example because a
+prepared file was removed, the Site's next publication prepares again instead
+of reusing the same proof. Reuse resumes after a publication that prepared
+everything completes. Typeroll keeps track of this itself, so it also works
+with older organization build engines.
 :::
 
 This workflow applies to Typeroll Cloud and self-hosted installations with
@@ -875,6 +880,9 @@ publication: an extension release used automatically, an installation or app
 change, an audit event or an API write, with times and actor ids. The first
 publication after upgrading records the paths, so until then a configuration
 change says `details_unavailable`.
+For a caller outside the organization that owns the site, the plan, the
+impact comparison and the Publish menu leave `changed_by` out, and the plan
+lists only this site's builds in `builds_ahead`.
 
 ### Automatic engine updates
 

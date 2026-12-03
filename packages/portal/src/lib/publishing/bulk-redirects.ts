@@ -2,26 +2,49 @@
 // contents, then one owned rule switches them. Build engines never receive
 // credentials for either operation.
 import { randomUUID } from 'node:crypto';
-import { pagesBulkRedirects, pagesRedirectsFile, type PagesPathRedirect } from '@typeroll/shared';
+import { pagesBulkRedirects, pagesRedirectsFile, paths, type PagesPathRedirect } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { ConnectionError } from './connections';
+import { ConnectionError, connectionPath } from './connections';
 import { cloudflarePermissionReport } from './cloudflare-capabilities';
 import { digest, ProviderError, type ProviderClient } from './providers.mjs';
 import { findPublishingZone } from './domain-provider';
+import { siteDomainConfigPath, siteDomainHosts, type DomainConfiguration } from './domain-config';
+import { generatedCloudflareNames } from './cloudflare-account-claims';
 import { mapPublicationParts } from './parallel';
 import { createSafeFetch } from '../net/safe-fetch';
 
 const PHASE = 'http_request_redirect';
 type Slot = 'a' | 'b';
 interface Item { comment: string; redirect: { source_url: string; target_url: string; status_code: number; include_subdomains: false; subpath_matching: false; preserve_path_suffix: false; preserve_query_string: false } }
-interface Pending { job: string; publication: string; base: Slot | null; slot: Slot; hash: string; operation?: string; prepared?: boolean }
+/** `format: 2` stages own items by Site and Version and drops the listed stale
+ * `owner host` pairs. A pending operation without it was written by an older
+ * coordinator and is reconstructed with that coordinator's per-host ownership.
+ */
+interface Pending { job: string; publication: string; base: Slot | null; slot: Slot; hash: string; operation?: string; prepared?: boolean; format?: 2; prune?: string[] }
 interface State { lease: string | null; until: number; pending?: Pending | null; owners?: Record<string, string> }
 export interface BulkRedirectContext { org: string; account: string; site: string; version: string; host: string; publication: string; job: string }
+/** A rollback journal entry names the host it was served on; older journals omit it. */
+type JournalRedirect = PagesPathRedirect & { host?: string };
 const statePath = (org: string, account: string) => `organizations/${org}/publishing/bulk_redirects_${account}`;
 const identity = (ctx: BulkRedirectContext) => `typeroll_redirects_${digest(ctx.org).slice(0, 16)}`;
 const description = (ctx: BulkRedirectContext) => `Typeroll static redirect overflow: ${ctx.org}`;
-const owner = (ctx: BulkRedirectContext) => `typeroll:${digest(JSON.stringify([ctx.org, ctx.site, ctx.version, ctx.host])).slice(0, 32)}`;
-const owned = (ctx: BulkRedirectContext, item: Item) => item.comment.startsWith(owner(ctx) + ':');
+// Items belong to a Site's Version, not to the host they were published on: a
+// publication replaces all of its owner's items, so a host the Version moved
+// away from keeps no stale sources. Items written before this carry an owner
+// digest that also covers their host; their own source host recomputes it.
+const ownerKey = (org: string, site: string, version: string) => `typeroll:${digest(JSON.stringify([org, site, version])).slice(0, 32)}`;
+const legacyOwnerKey = (org: string, site: string, version: string, host: string) => `typeroll:${digest(JSON.stringify([org, site, version, host])).slice(0, 32)}`;
+const owner = (ctx: BulkRedirectContext) => ownerKey(ctx.org, ctx.site, ctx.version);
+const commentOwner = (item: Item) => item.comment.slice(0, item.comment.lastIndexOf(':'));
+const sourceHost = (item: Item) => item.redirect.source_url.split('/')[0]!.toLowerCase();
+const owned = (ctx: BulkRedirectContext, item: Item) => {
+  const key = commentOwner(item);
+  return key === owner(ctx) || key === legacyOwnerKey(ctx.org, ctx.site, ctx.version, sourceHost(item));
+};
+/** The ownership an older coordinator used when it staged a pending operation. */
+const legacyOwned = (ctx: BulkRedirectContext, item: Item) => commentOwner(item) === legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host);
+const pruneKey = (item: Item) => `${commentOwner(item)} ${sourceHost(item)}`;
+const publicationSuffix = (publication: string) => `:${digest(publication).slice(0, 16)}`;
 const hashItems = (items: Item[]) => digest(JSON.stringify([...items].sort((a, b) => a.redirect.source_url.localeCompare(b.redirect.source_url))));
 const sameMappings = (left: Item[], right: Item[]) => {
   const mappings = (items: Item[]) => JSON.stringify(items.map(item => item.redirect).sort((a, b) => a.source_url.localeCompare(b.source_url)));
@@ -70,11 +93,72 @@ export function bulkRedirectItems(ctx: BulkRedirectContext, rules: PagesPathRedi
       if (decodeURIComponent(new URL(rule.from_path, `https://${ctx.host}`).pathname) !== decodeURIComponent(rule.from_path)) throw new Error('normalized path differs');
     } catch { throw new ConnectionError('An overflow source contains an invalid encoding or dot segment. Correct that source without broadening its redirect coverage.', 409, 'bulk_redirect_source_invalid'); }
   }
-  return rules.map(rule => ({ comment: `${owner(ctx)}:${digest(ctx.publication).slice(0, 16)}`, redirect: {
+  return rules.map(rule => ({ comment: `${owner(ctx)}${publicationSuffix(ctx.publication)}`, redirect: {
     source_url: ctx.host + canonicalSourcePath(new URL(rule.from_path, `https://${ctx.host}`).pathname),
     target_url: new URL(rule.to_path, `https://${ctx.host}`).href, status_code: rule.status_code,
     include_subdomains: false, subpath_matching: false, preserve_path_suffix: false, preserve_query_string: false,
   } }));
+}
+
+/** A rollback restores each source on the host it was journaled from. */
+function journalItems(ctx: BulkRedirectContext, rules: JournalRedirect[]): Item[] {
+  const hosts = [...new Set(rules.map(rule => rule.host ?? ctx.host))];
+  return hosts.flatMap(host => bulkRedirectItems({ ...ctx, host }, rules.filter(rule => (rule.host ?? ctx.host) === host)
+    .map(({ from_path, to_path, status_code }) => ({ from_path, to_path, status_code }))));
+}
+
+/**
+ * Whether an item of another owner is still backed by the Organization: its
+ * Site exists and is not being deleted, its Version exists, and that Site still
+ * holds the source host in its domain settings or as its generated address.
+ * Archived Sites keep their items: archiving is reversible and their generated
+ * address keeps serving the last publication. Returns null when ownership
+ * cannot be read, or omits the publishing owner itself, so nothing is pruned
+ * on missing data.
+ */
+async function retainedOwnership(org: string, publishing?: string): Promise<((item: Item) => boolean) | null> {
+  try {
+    const store = getStore();
+    type Owner = { site: string; version: string; held: Set<string>; generated: string };
+    const owners = new Map<string, Owner>();
+    for (const site of await store.listDocs<{ lifecycle?: { deletion?: unknown }; publishing_migration?: { website_host?: string } }>(paths.sites(org))) {
+      if (site.lifecycle?.deletion) continue;
+      const [versions, domains] = await Promise.all([
+        store.listDocs(paths.versions(org, site.id)),
+        store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, site.id)),
+      ]);
+      const held = new Set<string>();
+      if (domains) {
+        const hosts = siteDomainHosts(domains);
+        for (const host of hosts.exclusive) held.add(host);
+        for (const entry of hosts.media) held.add(entry.host);
+      }
+      if (site.publishing_migration?.website_host) held.add(site.publishing_migration.website_host);
+      const label = generatedCloudflareNames(org, site.id).site_label!;
+      for (const version of new Set(['main', ...versions.map(item => item.id)])) {
+        owners.set(ownerKey(org, site.id, version), { site: site.id, version, held,
+          generated: `${version === 'main' ? '' : `v-${digest(version).slice(0, 8)}-`}${label}.` });
+      }
+    }
+    if (publishing && !owners.has(publishing)) throw new Error('The publishing Site or Version is missing from the ownership read');
+    const legacy = new Map<string, Map<string, Owner>>();
+    const legacyFor = (host: string) => {
+      let index = legacy.get(host);
+      if (!index) {
+        index = new Map([...owners.values()].map(entry => [legacyOwnerKey(org, entry.site, entry.version, host), entry]));
+        legacy.set(host, index);
+      }
+      return index;
+    };
+    return (item: Item) => {
+      const host = sourceHost(item), key = commentOwner(item);
+      const entry = owners.get(key) ?? legacyFor(host).get(key);
+      return Boolean(entry && (entry.held.has(host) || host.startsWith(entry.generated)));
+    };
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'bulk_redirect_ownership_unreadable', org_id: org, message: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
 }
 
 /** These fresh reads have no dependency; drain both before releasing the account lease or writing. */
@@ -144,15 +228,29 @@ async function listItems(provider: ProviderClient, root: string, list: any): Pro
   return items;
 }
 
+/** Items of the base list that a staged operation carries over unchanged. */
+function keepFor(ctx: BulkRedirectContext, pending: Pick<Pending, 'format' | 'prune'>, pruneOnly: boolean): (item: Item) => boolean {
+  if (pending.format !== 2) return item => !legacyOwned(ctx, item);
+  const prune = new Set(pending.prune ?? []);
+  return item => (pruneOnly || !owned(ctx, item)) && !prune.has(pruneKey(item));
+}
+
 /** Stage before Pages replaces the site; activate only after candidate verification.
  * Pending operations survive process loss. A different site waits for the same
  * account operation, so it cannot erase entries staged by its neighbour.
  */
-export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], provider: ProviderClient, activate = false, rollback?: { publication: string; before: PagesPathRedirect[] }): Promise<boolean> {
+export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: PagesPathRedirect[], provider: ProviderClient, activate = false, rollback?: { publication: string; before: JournalRedirect[] }): Promise<boolean> {
+  return stageBulkRedirects(ctx, rules, provider, activate, rollback, false);
+}
+
+/** `pruneOnly` writes no items of its own: it only drops items whose Site,
+ * Version or host the Organization no longer holds, and keeps no rollback journal.
+ */
+async function stageBulkRedirects(ctx: BulkRedirectContext, rules: JournalRedirect[], provider: ProviderClient, activate: boolean, rollback: { publication: string; before: JournalRedirect[] } | undefined, pruneOnly: boolean): Promise<boolean> {
   if (!/^[a-f0-9]{32}$/.test(ctx.account) || !/^[a-zA-Z0-9_-]+$/.test(ctx.org)) throw new Error('Invalid Bulk Redirect account identity');
   const store = getStore(), stateKey = statePath(ctx.org, ctx.account), existing = await store.getDoc<State>(stateKey);
   if (!rules.length && !existing) return true;
-  const items = bulkRedirectItems(ctx, rules), lease = randomUUID();
+  const items = pruneOnly ? [] : rollback ? journalItems(ctx, rules) : bulkRedirectItems(ctx, rules), lease = randomUUID();
   await store.createDocIfMissing(stateKey, { lease: null, until: 0 });
   const locked = await store.compareAndUpdateDoc<State>(stateKey, state => state.until < Date.now(), { lease, until: Date.now() + 120000 });
   if (!locked) return false;
@@ -166,6 +264,7 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
     return provider(route, options);
   };
   const recordOwner = async () => {
+    if (pruneOnly) return;
     const owners = { ...state.owners, [owner(ctx)]: ctx.publication };
     if (!await store.compareAndUpdateDoc<State>(stateKey, current => current.lease === lease && current.until > Date.now(), { owners })) throw new ConnectionError('Bulk Redirect ownership changed.', 409, 'bulk_redirect_conflict');
     state.owners = owners;
@@ -191,31 +290,38 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
     }
     if (!state.pending) {
       const previous = await listItems(call, root, active ? listFor(active) : null);
-      const previousOwned = previous.filter(item => owned(ctx, item));
+      const previousOwned = pruneOnly ? [] : previous.filter(item => owned(ctx, item));
       if (rollback) {
-        // A newer publication on this hostname owns its own comment identity.
-        // Restoring the old job must never replace that later publication.
-        const expected = `${owner(ctx)}:${digest(rollback.publication).slice(0, 16)}`;
-        if (sameMappings(previousOwned, bulkRedirectItems(ctx, rollback.before))) return true;
-        const recorded = state.owners?.[owner(ctx)];
+        // A newer publication of this Site's Version owns its own comment
+        // identity. Restoring the old job must never replace that publication.
+        if (sameMappings(previousOwned, journalItems(ctx, rollback.before))) return true;
+        const recorded = state.owners?.[owner(ctx)] ?? state.owners?.[legacyOwnerKey(ctx.org, ctx.site, ctx.version, ctx.host)];
         if (recorded && recorded !== rollback.publication && recorded !== ctx.publication) throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
-        if (previousOwned.length && previousOwned.some(item => item.comment !== expected && item.comment !== items[0]?.comment)) {
+        if (previousOwned.some(item => !item.comment.endsWith(publicationSuffix(rollback.publication)) && !item.comment.endsWith(publicationSuffix(ctx.publication)))) {
           throw new ConnectionError('A newer publication owns these Bulk Redirects. They were not rolled back.', 409, 'bulk_redirect_rollback_conflict');
         }
-      } else {
+      } else if (!pruneOnly) {
         const journal = `${ctx.job}/bulk_redirect_rollback/state`;
         if (!await store.getDoc(journal)) {
-          const before = previousOwned.map(item => ({ from_path: new URL('https://' + item.redirect.source_url).pathname, to_path: item.redirect.target_url, status_code: item.redirect.status_code as 301 | 302 }));
+          // Each entry keeps its host: this publication replaces its Version's
+          // items on every host, and a rollback restores them where they were.
+          const before: JournalRedirect[] = previousOwned.map(item => ({ from_path: new URL('https://' + item.redirect.source_url).pathname, to_path: item.redirect.target_url, status_code: item.redirect.status_code as 301 | 302, host: sourceHost(item) }));
           await store.createDocIfMissing(journal, { plan: await saveBulkPlan(journal, before), restored: false });
         }
       }
+      // Other owners' items stay unless the Organization no longer backs them:
+      // a deleted Site or Version, or a host its Site released. Ownership that
+      // cannot be read prunes nothing.
+      const others = previous.filter(item => !owned(ctx, item));
+      const retained = others.length ? await retainedOwnership(ctx.org, pruneOnly ? undefined : owner(ctx)) : null;
+      const prune = retained ? [...new Set(others.filter(item => !retained(item)).map(pruneKey))].sort() : [];
       // Publication comments are provenance, not redirect behavior. Recheck the
       // actual owned list before reusing its exact mappings, retain its bytes
       // and record the new owner under the same lease instead of rewriting an
       // account-wide list for a page-only edit. The owner ledger also prevents
       // an old rollback from treating an inherited comment as current authority.
-      if (sameMappings(previousOwned, items)) { if (activate) await recordOwner(); return true; }
-      const desired = [...previous.filter(item => !owned(ctx, item)), ...items];
+      if (!prune.length && sameMappings(previousOwned, items)) { if (activate) await recordOwner(); return true; }
+      const desired = [...previous.filter(keepFor(ctx, { format: 2, prune }, pruneOnly)), ...items];
       if (hashItems(previous) === hashItems(desired)) { if (activate) await recordOwner(); return true; }
       const sources = desired.map(item => item.redirect.source_url);
       if (new Set(sources).size !== sources.length) throw new ConnectionError('Another published Site already owns an overflow source URL.', 409, 'bulk_redirect_conflict');
@@ -226,7 +332,7 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
       }
       // Reconstruct desired content from the unchanged active list on retry;
       // the pending owner excludes any other Typeroll list modification.
-      await save({ job: ctx.job, publication: ctx.publication, base: active, slot, hash: hashItems(desired) });
+      await save({ job: ctx.job, publication: ctx.publication, base: active, slot, hash: hashItems(desired), format: 2, ...(prune.length ? { prune } : {}) });
     }
     const pending = state.pending!;
     const target = listFor(pending.slot);
@@ -242,7 +348,7 @@ export async function prepareBulkRedirects(ctx: BulkRedirectContext, rules: Page
       if (hashItems(current) !== pending.hash) {
         if (pending.operation) throw new ConnectionError('Cloudflare returned different staged Bulk Redirect contents.', 409, 'bulk_redirect_conflict');
         const previous = await listItems(call, root, pending.base ? listFor(pending.base) : null);
-        const desired = [...previous.filter(item => !owned(ctx, item)), ...items];
+        const desired = [...previous.filter(keepFor(ctx, pending, pruneOnly)), ...items];
         if (hashItems(desired) !== pending.hash) throw new ConnectionError('The frozen Bulk Redirect plan changed.', 409, 'bulk_redirect_conflict');
         const operation = await call(`${root}/rules/lists/${target.id}/items`, { method: 'PUT', body: desired });
         if (!/^[a-f0-9]{32}$/.test(operation?.operation_id ?? '')) throw new Error('Missing Bulk Redirect operation identity');
@@ -295,6 +401,64 @@ export async function releaseStagedBulkRedirects(ctx: BulkRedirectContext): Prom
   return Boolean(await store.compareAndUpdateDoc<State>(key, current => current.until < Date.now() &&
     current.pending?.job === ctx.job && current.pending.publication === ctx.publication && current.pending.prepared === true,
     { pending: null }));
+}
+
+const PRUNE_JOB = (org: string) => `organizations/${org}/publishing/bulk_redirect_prune`;
+
+/**
+ * Drop the Organization's managed items that no Site, Version or held host
+ * backs any more, in every hosting account that has a managed list. Customer
+ * rules and lists are never touched, and a list edited outside Typeroll still
+ * stops with bulk_redirect_conflict. Returns true once every account is
+ * settled; a false result leaves a checkpoint that the next attempt, or the
+ * next publication in that account, finishes. Every publication prunes too.
+ */
+export async function pruneBulkRedirects(org: string, options: { clientFor?: (group: string) => Promise<ProviderClient>; passes?: number; delayMs?: number } = {}): Promise<boolean> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(org)) throw new Error('Invalid Bulk Redirect account identity');
+  const store = getStore(), prefix = 'bulk_redirects_';
+  const accounts = (await store.listDocs(`organizations/${org}/publishing`)).map(doc => doc.id)
+    .filter(id => id.startsWith(prefix)).map(id => id.slice(prefix.length)).filter(account => /^[a-f0-9]{32}$/.test(account));
+  if (!accounts.length) return true;
+  const groups = ['default', ...(await store.listDocs(`${paths.org(org)}/hosting_groups`)).map(doc => doc.id).filter(id => id !== 'default')];
+  const groupFor = new Map<string, string>();
+  for (const group of groups) {
+    const connection = await store.getDoc<{ status?: string; cloudflare?: { account_id?: string } }>(connectionPath(org, 'cloudflare', group));
+    const account = connection?.status === 'connected' ? connection.cloudflare?.account_id : undefined;
+    if (account && !groupFor.has(account)) groupFor.set(account, group);
+  }
+  const clientFor = options.clientFor ?? (async (group: string) => (await import('./cloudflare-oauth')).cloudflareClient(org, fetch, undefined, group));
+  let settled = true;
+  for (const account of accounts) {
+    const group = groupFor.get(account);
+    // No connected account to act through: the next publication there prunes.
+    if (!group) { settled = false; continue; }
+    const provider = await clientFor(group);
+    const ctx: BulkRedirectContext = { org, account, site: '', version: '', host: '', publication: 'prune', job: PRUNE_JOB(org) };
+    let done = false;
+    for (let pass = 0; pass < (options.passes ?? 3) && !done; pass++) {
+      if (pass) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? 1000));
+      done = await stageBulkRedirects(ctx, [], provider, true, undefined, true);
+    }
+    settled &&= done;
+  }
+  return settled;
+}
+
+/**
+ * Bounded, best-effort pruning after a Site is deleted, a Version is deleted
+ * or a Site releases a host. It never fails or holds up that operation.
+ */
+export async function pruneBulkRedirectsAfter(org: string, reason: 'site_deleted' | 'version_deleted' | 'host_released', timeoutMs = 15000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), timeoutMs); });
+    const result = await Promise.race([pruneBulkRedirects(org), timeout]);
+    if (result !== true) console.warn(JSON.stringify({ event: 'bulk_redirect_prune_deferred', org_id: org, reason, result: result === 'timeout' ? 'timeout' : 'pending' }));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'bulk_redirect_prune_failed', org_id: org, reason, message: error instanceof Error ? error.message : String(error) }));
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** Restore only this publication's sources after its DNS rollback. Other

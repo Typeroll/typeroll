@@ -11,6 +11,16 @@ const ESTIMATE_SAMPLE = 5;
 
 export interface PublicationPlanStep { code: string; message: string; tool?: string }
 
+/**
+ * A publication comparison as its caller may see it. `changed_by` names the
+ * owner organization's actors, API key prefixes and routes, so a caller
+ * outside it (a share recipient, an Extension credential) gets each change
+ * without it. Used by the plan and both impact routes.
+ */
+export function impactForViewer<T extends { changes: Array<{ changed_by?: unknown }> }>(impact: T, owner: boolean): T {
+  return owner ? impact : { ...impact, changes: impact.changes.map(({ changed_by: _changedBy, ...change }) => change) };
+}
+
 /** Median minutes of the site's last successful publications, or null without history. */
 async function typicalDuration(orgId: string, siteId: string, versionId: string) {
   const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }], limit: 50 });
@@ -29,8 +39,14 @@ async function typicalDuration(orgId: string, siteId: string, versionId: string)
  * (`notes`), what else the organization is building, how long it usually
  * takes, and the steps left in order. It changes nothing: starting an engine
  * update or the publication stays a separate, explicit call.
+ *
+ * `owner` is whether the caller acts for the organization that owns the site
+ * (access.ts is_owner, api-auth.ts isApiSiteOwner). Anyone else, such as an
+ * organization the site is shared with, sees only this site's builds in
+ * `builds_ahead` and no `changed_by`: other sites' jobs and the owner's actors,
+ * API key prefixes and routes are not theirs. Absent means not the owner.
  */
-export async function publicationPlan(orgId: string, siteId: string, versionId: string) {
+export async function publicationPlan(orgId: string, siteId: string, versionId: string, { owner = false }: { owner?: boolean } = {}) {
   const [targets, outlook, unsaved, activity, duration, impact] = await Promise.all([
     publicationTargets(orgId, siteId, versionId), publicationBuildOutlook(orgId, siteId, versionId), unsavedPublicationTargets(orgId, siteId, versionId),
     buildActivity(orgId), typicalDuration(orgId, siteId, versionId),
@@ -53,7 +69,9 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
       : { code: blocker.code, message: blocker.message });
   }
   if (impact.ok && impact.value.changes.some(change => change.kind === 'configuration')) {
-    steps.push({ code: 'review_configuration', message: 'Review the configuration changes and who made them (impact.changes[].details and changed_by) with the site owner.', tool: 'get_publication_impact' });
+    steps.push({ code: 'review_configuration', message: owner
+      ? 'Review the configuration changes and who made them (impact.changes[].details and changed_by) with the site owner.'
+      : 'Review the configuration changes (impact.changes[].details) with the site owner.', tool: 'get_publication_impact' });
   }
   if (targets.production) steps.push({ code: 'confirm_live_domains', message: `The publication replaces the live site at ${targets.live_domains.join(', ')}: get the owner's approval and send confirm_live_domains: true.` });
   steps.push({ code: 'publish', message: 'Start the publication and follow it until it leaves queued/running.', tool: 'trigger_deploy' });
@@ -62,9 +80,9 @@ export async function publicationPlan(orgId: string, siteId: string, versionId: 
   return {
     version_id: versionId, verdict, ...targets, blockers, notes, steps,
     unsaved: unsaved.length,
-    builds_ahead: otherBuilds.map(job => ({ job_id: job.job_id, site_id: job.site_id, kind: job.kind, status: job.status })),
+    builds_ahead: otherBuilds.filter(job => owner || job.site_id === siteId).map(job => ({ job_id: job.job_id, site_id: job.site_id, kind: job.kind, status: job.status })),
     estimate: duration ? { ...duration, longer_because: notes.filter(note => ['build_engine_update_first', 'build_engine_update_running', 'media_preparation_running', 'media_preparation_stopped', 'other_builds_running'].includes(note.code)).map(note => note.code) } : null,
     build_engine: outlook.build_engine,
-    impact: impact.ok ? impact.value : null,
+    impact: impact.ok ? impactForViewer(impact.value, owner) : null,
   };
 }

@@ -1,13 +1,35 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
-import { pagesRedirectsFile, type PagesPathRedirect } from '@typeroll/shared';
-import { ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
+import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
+import { pagesRedirectsFile, paths, type PagesPathRedirect } from '@typeroll/shared';
+import { siteDomainConfigPath } from '../../lib/publishing/domain-config';
+import { digest, ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
+import { generatedCloudflareNames } from '../../lib/publishing/cloudflare-account-claims';
+import { getSiteDomains, saveSiteDomains } from '../../lib/publishing/domain-config';
+
+const cloudflare = vi.hoisted(() => ({ client: null as null | ((group: string) => Promise<unknown>) }));
+vi.mock('../../lib/publishing/cloudflare-oauth', async importOriginal => ({
+  ...await importOriginal<typeof import('../../lib/publishing/cloudflare-oauth')>(),
+  cloudflareClient: async (_org: string, _fetch: unknown, _revision: unknown, group: string) => {
+    if (!cloudflare.client) throw Error('No Cloudflare client in this test');
+    return cloudflare.client(group);
+  },
+}));
 
 const ctx: BulkRedirectContext = { org: 'org', account: 'a'.repeat(32), site: 'one', version: 'main', host: 'www.example.test', publication: 'p1', job: 'organizations/org/sites/one/deploys/job1' };
 const rules = [{ from_path: '/old/', to_path: '/new/?fixed=1#part', status_code: 302 as const }];
-beforeEach(async () => { makeTmpFixtures(); await resetDatastore(); });
+// Items of other owners stay only while the Organization still backs them.
+async function seedSite(site: string, host: string | null, versions: string[] = []) {
+  await getStore().setDoc(paths.site(ctx.org, site), { name: site });
+  for (const version of versions) await getStore().setDoc(paths.version(ctx.org, site, version), { name: version, kind: 'branch' });
+  if (host) await getStore().setDoc(siteDomainConfigPath(ctx.org, site), { revision: 'r', desired: { website_host: host, media_host: null, media_path_prefix: '' },
+    active: { website_host: host, media_host: null, media_path_prefix: '' }, media_aliases: [], dns_mode: 'automatic', state: 'live' });
+}
+beforeEach(async () => {
+  makeTmpFixtures(); await resetDatastore(); cloudflare.client = null;
+  await seedSite('one', 'www.example.test'); await seedSite('two', 'second.example.test'); await seedSite('other', 'other.example.test');
+});
 
 function provider() {
   const state = { lists: [] as any[], rules: [] as any[], items: {} as Record<string, any[]>, operations: {} as Record<string, any>, writes: [] as string[], next: 1, pending: false, reject: false, uncertain: false, pageSize: 500, itemReads: [] as Array<{ start: number; perPage: number }> };
@@ -337,4 +359,151 @@ it('normalizes unreserved source bytes while keeping spaces and reserved slashes
   expect(p.state.items[id].map(item => item.redirect.source_url)).toEqual([
     'www.example.test/asciiA', 'www.example.test/space%20path', 'www.example.test/encoded%2Fpath',
   ]);
+});
+
+const listName = `typeroll_redirects_${digest(ctx.org).slice(0, 16)}`;
+const legacyComment = (site: string, version: string, host: string, publication: string) =>
+  `typeroll:${digest(JSON.stringify([ctx.org, site, version, host])).slice(0, 32)}:${digest(publication).slice(0, 16)}`;
+const managedItem = (comment: string, host: string, path = '/old/', target = `https://${host}/new/`) => ({ comment, redirect: {
+  source_url: host + path, target_url: target, status_code: 301, include_subdomains: false, subpath_matching: false, preserve_path_suffix: false, preserve_query_string: false } });
+/** An active list as an older coordinator left it. */
+function seedActiveList(p: ReturnType<typeof provider>, items: any[]) {
+  p.state.lists.push({ id: 'la', name: `${listName}_a`, description: `Typeroll static redirect overflow: ${ctx.org}`, kind: 'redirect' });
+  p.state.items.la = items;
+  p.state.rules.push({ id: 'owned', ref: listName, action: 'redirect', enabled: true, expression: `http.request.full_uri in $${listName}_a`,
+    action_parameters: { from_list: { name: `${listName}_a`, key: 'http.request.full_uri' } } });
+}
+const activeSources = (p: ReturnType<typeof provider>) => {
+  const active = p.state.rules.find(rule => rule.ref === listName).action_parameters.from_list.name;
+  return (p.state.items[p.state.lists.find(list => list.name === active).id] ?? []).map((item: any) => item.redirect.source_url).sort();
+};
+
+it('drops a Version\'s items from a host it moved away from', async () => {
+  const p = provider(); await finish(p);
+  await finish(p, { ...ctx, host: 'moved.example.test', publication: 'moved', job: ctx.job + '-moved' });
+  expect(activeSources(p)).toEqual(['moved.example.test/old/']);
+});
+
+it('recognizes items written under the per-host owner key and migrates them on the next change', async () => {
+  const p = provider();
+  seedActiveList(p, [managedItem(legacyComment('one', 'main', ctx.host, 'p0'), ctx.host, '/old/', 'https://www.example.test/new/?fixed=1#part'),
+    managedItem(legacyComment('two', 'main', 'second.example.test', 'p0'), 'second.example.test')]);
+  p.state.items.la[0].redirect.status_code = 302;
+  // Same mappings on the same host: the old item is this owner's and is kept byte for byte.
+  await finish(p);
+  expect(p.state.writes).toEqual([]);
+  // The Version moves: its old item goes, another Site's old item stays.
+  await finish(p, { ...ctx, host: 'moved.example.test', publication: 'moved', job: ctx.job + '-moved' });
+  expect(activeSources(p)).toEqual(['moved.example.test/old/', 'second.example.test/old/']);
+});
+
+it('prunes items of deleted Sites and Versions and of released hosts on the next publication', async () => {
+  const p = provider(), label = generatedCloudflareNames(ctx.org, 'one').site_label;
+  await seedSite('three', 'third.example.test'); await seedSite('one', 'www.example.test', ['preview']);
+  const preview = { ...ctx, version: 'preview', host: `v-${digest('preview').slice(0, 8)}-${label}.sites.example.test`, publication: 'pv', job: ctx.job + '-pv' };
+  const generated = { ...ctx, site: 'other', host: `${generatedCloudflareNames(ctx.org, 'other').site_label}.sites.example.test`, publication: 'gen', job: ctx.job + '-gen' };
+  for (const context of [preview, generated, { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' },
+    { ...ctx, site: 'three', host: 'third.example.test', publication: 'three', job: ctx.job + '-three' }]) await finish(p, context);
+  await finish(p);
+  expect(activeSources(p)).toHaveLength(5);
+  await getStore().deleteTree(paths.version(ctx.org, 'one', 'preview'));
+  await getStore().deleteTree(paths.site(ctx.org, 'two'));
+  await getStore().setDoc(siteDomainConfigPath(ctx.org, 'three'), { revision: 'r2', desired: { website_host: null, media_host: null, media_path_prefix: '' },
+    active: null, media_aliases: [], dns_mode: 'automatic', state: 'unconfigured' });
+  await finish(p, { ...ctx, publication: 'p2', job: ctx.job + '-p2' }, [{ ...rules[0]!, to_path: '/changed/' }]);
+  // The generated address of an existing Site is held without domain settings.
+  expect(activeSources(p)).toEqual([generated.host + '/old/', 'www.example.test/old/']);
+});
+
+it('keeps items of an archived Site and prunes nothing when ownership cannot be read', async () => {
+  const p = provider();
+  await finish(p, { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' });
+  await getStore().updateDoc(paths.site(ctx.org, 'two'), { lifecycle: { status: 'archived', archived_at: '2026-01-01', archived_by: 'u' } });
+  await finish(p);
+  expect(activeSources(p)).toEqual(['second.example.test/old/', 'www.example.test/old/']);
+  await getStore().setDoc(siteDomainConfigPath(ctx.org, 'two'), { revision: 'r2', desired: { website_host: null, media_host: null, media_path_prefix: '' },
+    active: null, media_aliases: [], dns_mode: 'automatic', state: 'unconfigured' });
+  const store = getStore(), listDocs = store.listDocs.bind(store);
+  const failing = vi.spyOn(store, 'listDocs').mockImplementation(async (path: string, options?: any) => {
+    if (path === paths.sites(ctx.org)) throw Error('store unavailable');
+    return listDocs(path, options);
+  });
+  try { await finish(p, { ...ctx, publication: 'p2', job: ctx.job + '-p2' }, [{ ...rules[0]!, to_path: '/changed/' }]); }
+  finally { failing.mockRestore(); }
+  expect(activeSources(p)).toEqual(['second.example.test/old/', 'www.example.test/old/']);
+  // A read that does not even contain the publishing Site is not evidence that the others are gone.
+  const empty = vi.spyOn(store, 'listDocs').mockImplementation(async (path: string, options?: any) => path === paths.sites(ctx.org) ? [] : listDocs(path, options));
+  try { await finish(p, { ...ctx, publication: 'p3', job: ctx.job + '-p3' }); }
+  finally { empty.mockRestore(); }
+  expect(activeSources(p)).toEqual(['second.example.test/old/', 'www.example.test/old/']);
+});
+
+it('resumes a staged operation of an older coordinator with its per-host ownership', async () => {
+  const p = provider();
+  const old = managedItem(legacyComment('one', 'main', 'legacy.example.test', 'p0'), 'legacy.example.test');
+  const current = managedItem(legacyComment('one', 'main', ctx.host, 'p0'), ctx.host);
+  seedActiveList(p, [old, current]);
+  p.state.lists.push({ id: 'lb', name: `${listName}_b`, description: `Typeroll static redirect overflow: ${ctx.org}`, kind: 'redirect' });
+  const staged = [old, ...bulkRedirectItems(ctx, rules)];
+  const hash = digest(JSON.stringify([...staged].sort((a, b) => a.redirect.source_url.localeCompare(b.redirect.source_url))));
+  await getStore().setDoc(`organizations/${ctx.org}/publishing/bulk_redirects_${ctx.account}`, { lease: null, until: 0,
+    pending: { job: ctx.job, publication: ctx.publication, base: 'a', slot: 'b', hash } });
+  await finish(p);
+  expect(activeSources(p)).toEqual(['legacy.example.test/old/', 'www.example.test/old/']);
+});
+
+it('rolls a moved Version back onto the host its items were journaled from', async () => {
+  const p = provider(); await finish(p);
+  const moved = { ...ctx, host: 'moved.example.test', publication: 'moved', job: ctx.job + '-moved' };
+  await finish(p, moved);
+  expect(activeSources(p)).toEqual(['moved.example.test/old/']);
+  for (let i = 0; i < 5; i++) if (await rollbackBulkRedirects(moved, p.client)) break;
+  expect(activeSources(p)).toEqual(['www.example.test/old/']);
+});
+
+it('prunes on demand through the connected account and keeps the conflict guard for edited lists', async () => {
+  const p = provider();
+  await finish(p, { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' });
+  await finish(p);
+  await getStore().setDoc(`organizations/${ctx.org}/publishing_connections/cloudflare`, { status: 'connected', revision: 'r', cloudflare: { account_id: ctx.account } });
+  await getStore().deleteTree(paths.site(ctx.org, 'two'));
+  const clients: string[] = [];
+  expect(await pruneBulkRedirects(ctx.org, { clientFor: async group => { clients.push(group); return p.client; }, delayMs: 0 })).toBe(true);
+  expect(clients).toEqual(['default']);
+  expect(activeSources(p)).toEqual(['www.example.test/old/']);
+  const writes = p.state.writes.length;
+  expect(await pruneBulkRedirects(ctx.org, { clientFor: async () => p.client, delayMs: 0 })).toBe(true);
+  expect(p.state.writes).toHaveLength(writes);
+  const active = p.state.rules[0].action_parameters.from_list.name;
+  p.state.items[p.state.lists.find(list => list.name === active).id].push(managedItem('customer rule', 'customer.example.test'));
+  await expect(pruneBulkRedirects(ctx.org, { clientFor: async () => p.client, delayMs: 0 })).rejects.toMatchObject({ code: 'bulk_redirect_conflict' });
+  expect(p.state.writes).toHaveLength(writes);
+});
+
+it('prunes a host released from saved domain settings through the connected account', async () => {
+  const p = provider();
+  const four = { ...ctx, site: 'four', host: 'fourth.example.test', publication: 'four', job: ctx.job + '-four' };
+  await getStore().setDoc(paths.site(ctx.org, 'four'), { name: 'four' });
+  await getStore().setDoc(siteDomainConfigPath(ctx.org, 'four'), { revision: 'r', desired: { website_host: four.host, media_host: null, media_path_prefix: '' },
+    active: null, media_aliases: [], dns_mode: 'automatic', state: 'declared' });
+  await finish(p, four); await finish(p);
+  await getStore().setDoc(`organizations/${ctx.org}/publishing_connections/cloudflare`, { status: 'connected', revision: 'r', cloudflare: { account_id: ctx.account } });
+  cloudflare.client = async () => p.client;
+  await saveSiteDomains(ctx.org, 'four', { revision: (await getSiteDomains(ctx.org, 'four')).revision, dns_mode: 'automatic', website_host: null });
+  expect(activeSources(p)).toEqual(['www.example.test/old/']);
+});
+
+it('never fails or outlasts its bound when pruning after a user operation', async () => {
+  const p = provider(); await finish(p);
+  await getStore().setDoc(`organizations/${ctx.org}/publishing_connections/cloudflare`, { status: 'connected', revision: 'r', cloudflare: { account_id: ctx.account } });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    cloudflare.client = async () => { throw Error('Cloudflare unavailable'); };
+    await expect(pruneBulkRedirectsAfter(ctx.org, 'site_deleted')).resolves.toBeUndefined();
+    cloudflare.client = () => new Promise(() => {});
+    const started = Date.now();
+    await expect(pruneBulkRedirectsAfter(ctx.org, 'version_deleted', 50)).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(warn.mock.calls.map(call => JSON.parse(String(call[0])).event)).toEqual(['bulk_redirect_prune_failed', 'bulk_redirect_prune_deferred']);
+  } finally { warn.mockRestore(); }
 });

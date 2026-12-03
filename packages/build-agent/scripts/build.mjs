@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { NODE_IMAGE, NODE_IMAGE_DIGEST, SECCOMP_PROFILE_FILE, bubblewrapSeccompProfile } from '../src/core/container.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.resolve(here, '..');
@@ -33,12 +34,23 @@ export async function runnerFiles() {
 export const contextDigest = files => createHash('sha256').update(JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))
   .map(([name, content]) => [name, createHash('sha256').update(content).digest('hex')]))).digest('hex');
 
-export async function generateContext(target = CONTEXT_DIR) {
+/**
+ * A release image must start from the pinned Node index digest, and the
+ * Dockerfile's own default must name the same one, so a hand build cannot
+ * drift either.
+ */
+export function assertReleaseImage(image, dockerfile) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(image.node_image_digest ?? '')) throw Error('Release builds need the Node base image digest (TYPEROLL_NODE_IMAGE_DIGEST or the pinned default).');
+  const fallback = /^ARG NODE_IMAGE=(\S+)$/m.exec(dockerfile)?.[1];
+  if (fallback !== `${NODE_IMAGE}@${image.node_image_digest}`) throw Error(`The Dockerfile's NODE_IMAGE default (${fallback ?? 'missing'}) is not ${NODE_IMAGE}@${image.node_image_digest}.`);
+}
+
+export async function generateContext(target = CONTEXT_DIR, { release = false } = {}) {
   const files = await runnerFiles();
   const { CLAIM_CAPABILITIES } = await import(pathToFileURL(path.join(portal, 'src/lib/builds/executor.mjs')).href);
   const { BUILD_RUNTIME } = await import(pathToFileURL(path.join(portal, 'src/lib/builds/contract.mjs')).href);
-  const release = await fs.readFile(path.join(repo, 'packages/shared/src/release.ts'), 'utf8');
-  const coreVersion = release.match(/export const CORE_VERSION = '([^']+)'/)?.[1];
+  const releaseSource = await fs.readFile(path.join(repo, 'packages/shared/src/release.ts'), 'utf8');
+  const coreVersion = releaseSource.match(/export const CORE_VERSION = '([^']+)'/)?.[1];
   if (!coreVersion || !CLAIM_CAPABILITIES || !files['executor.mjs']?.includes('--claimed-job-stdin')) throw Error('Core sources are missing what the agent image needs');
   const dockerfile = await fs.readFile(path.join(pkg, 'container/Dockerfile'), 'utf8');
   // The app version is part of the digest, so an updated app always builds its own image.
@@ -49,13 +61,16 @@ export async function generateContext(target = CONTEXT_DIR) {
   await fs.writeFile(path.join(target, 'Dockerfile'), dockerfile);
   const appVersion = JSON.parse(await fs.readFile(path.join(pkg, 'package.json'), 'utf8')).version;
   const image = { app_version: appVersion, core_version: coreVersion, node_version: BUILD_RUNTIME, context_sha256: digest, capabilities: CLAIM_CAPABILITIES,
-    node_image_digest: process.env.TYPEROLL_NODE_IMAGE_DIGEST ?? '' };
+    node_image_digest: NODE_IMAGE_DIGEST };
+  if (release) assertReleaseImage(image, dockerfile);
   await fs.writeFile(path.join(target, 'image.json'), JSON.stringify(image, null, 2) + '\n');
+  // Read by the engine when a bubblewrap step starts; not part of the image.
+  const seccomp = bubblewrapSeccompProfile(JSON.parse(await fs.readFile(path.join(pkg, 'container/seccomp-default.json'), 'utf8')));
+  await fs.writeFile(path.join(target, SECCOMP_PROFILE_FILE), JSON.stringify(seccomp, null, 2) + '\n');
   return { target, image, files: Object.keys(files) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { target, image, files } = await generateContext();
-  console.log(`Container context for typeroll-build-agent:${image.app_version} (Core ${image.core_version}, ${image.context_sha256.slice(0, 12)}) in ${path.relative(process.cwd(), target) || '.'}: ${files.length} runner files`);
-  if (!image.node_image_digest) console.log('Note: the Node base image is not pinned by digest; set TYPEROLL_NODE_IMAGE_DIGEST for release builds.');
+  const { target, image, files } = await generateContext(CONTEXT_DIR, { release: process.argv.includes('--release') });
+  console.log(`Container context for typeroll-build-agent:${image.app_version} (Core ${image.core_version}, ${image.context_sha256.slice(0, 12)}, ${NODE_IMAGE}@${image.node_image_digest}) in ${path.relative(process.cwd(), target) || '.'}: ${files.length} runner files`);
 }

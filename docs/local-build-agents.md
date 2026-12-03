@@ -67,8 +67,12 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
 2. The consent screen ("Build on this computer?") requires a recent sign-in
    like MCP approvals and lets the person choose the target: an Organization
    where they are owner or admin, or one Site they administer (Organization
-   owner/admin, or the Site's `admin` permission through the Organization's
-   roles). Approval checks the role again on the server.
+   owner/admin, or a member whose role carries the Site `admin` permission in
+   an Organization that enforces roles, `roles_enforced`). Without role
+   enforcement only owners and admins approve agents: like
+   `requireOrganizationOwnerOrAdmin`, a build agent never inherits the legacy
+   "every member is admin" behaviour. Approval checks the role again on the
+   server, and so does every heartbeat and claim.
 3. The approval creates a personal connection named `Build agent: <host>`
    limited to that Organization and read-only (visible and revocable in
    Account → AI connections). The token endpoint returns one access token
@@ -88,13 +92,19 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
    approval always registers that Site's agent; an Organization approval
    registers an Organization agent, or a Site agent for one of its Sites when
    asked. `201` response: `{ agent_id, org_id, site_id?, agent_secret, scope:
-   { type, site_id }, org_name, site_name?, poll_ms, heartbeat_ms }`. The
+   { type, site_id }, org_name, site_name?, poll_ms, heartbeat_ms,
+   expires_at }`. The
    secret is shown once and stored hashed. One sign-in registers one agent
    (`409 build_agent_grant_used`); registration is limited to 10 per person
    per hour.
 6. All further agent calls send `Authorization: Agent <agent_id>.<secret>`
    (`agent_id` is `ba` + 24 hex characters, the secret 43 base64url
    characters; compared in constant time).
+7. The secret expires 90 days after registration (`expires_at`, ISO 8601).
+   After that the agent answers like a revoked one with the reason
+   `expired` (see Revocation), and the app asks the person to sign in again,
+   which registers a new agent. An agent stored without `expires_at` expires
+   90 days after its `created_at`.
 
 ### Revocation
 
@@ -105,13 +115,20 @@ An agent is revoked when:
 - its sign-in (personal connection) is revoked, expires, or the person's
   account no longer allows delegated access; or
 - the person who approved it leaves the Organization or loses the role the
-  approval needed (checked at every heartbeat and claim).
+  approval needed (checked at every heartbeat and claim); or
+- its secret expires (`expires_at`, 90 days after registration).
 
-A revoked agent's heartbeat answers `200 { revoked: true, enabled_sites: [],
-… }`; its claims and queue reads answer `401 build_agent_revoked`. Lease calls
-for a step it already claimed answer `409 build_agent_revoked`, except
+The agent's `revoked_reason` is `revoked`, `grant_revoked`, `role_removed` or
+`expired`. A revoked agent's heartbeat answers `200 { revoked: true, reason,
+enabled_sites: [], … }`; its claims and queue reads answer `401
+build_agent_revoked` with `details.reason`. Lease calls for a step it already
+claimed answer `409 build_agent_revoked` (also with `details.reason`), except
 `release`; the step then follows the existing lease recovery when its lease
-expires.
+expires. An expired agent is never counted as ready, even within 30 s of its
+last heartbeat.
+
+Revocation also deletes the render and asset cache pointers the agent wrote
+(see Caches and warm verification), so no other agent builds on its output.
 
 ## Agent API
 
@@ -121,7 +138,9 @@ expires.
   active: [{ task, site_id, kind, stage, progress? }] }` where `progress` is a
   fraction from 0 to 1 and `container.sandbox` says how build code is isolated
   (see Client notes); response `{ enabled_sites: "all" | string[], fallback_ms,
-  poll_ms, revoked: boolean, min_version, latest_version, update_required }`.
+  poll_ms, revoked: boolean, reason?, min_version, latest_version,
+  update_required }` (`reason` only with `revoked: true`: `revoked`,
+  `grant_revoked`, `role_removed` or `expired`).
   An agent is online for 30 s after a heartbeat; send one at least every
   10 s. `slots_total` becomes the agent's `concurrency`. Limit: 20 per minute.
 - `GET /api/build-agents/{agent_id}/queue`: `{ queue: [{ task, site_id,
@@ -143,8 +162,18 @@ expires.
 - `POST /api/builds/runner/{org}/release` with the lease token and
   `{ revision, key, lease_id, reason? }`: an agent gives back a step it holds
   (for example when the app quits). The step is queued again at once with the
-  same identity and attempt; the coordinator then keeps it for another agent
-  or dispatches the cloud engine. Engines get `409 build_release_unsupported`.
+  same identity. The release gives back the attempt the claim used
+  (`attempt` becomes `max(0, attempt - 1)`), keeps the step's original
+  `queued_at`, so the agent hold still ends `fallback_ms` after the step was
+  first queued, and keeps the working time the step had left (the time it ran
+  still counts). The coordinator then keeps it for another agent until that
+  hold ends, or dispatches the cloud engine. The second release of a step by
+  agents (`agent_releases: 2`) makes it `cloud_only`: agents never take it
+  again and the cloud engine may claim it at once. The publication job's
+  `runner` is reset to null on release. The 6-hour queue cap
+  (`QUEUED_BUILD_LIMIT_MS`) also counts from the original `queued_at`, so a
+  long media step released late must be claimed again soon. Engines get `409
+  build_release_unsupported`.
 
 ### Version gate
 
@@ -174,8 +203,10 @@ expires.
   type, site_id?, site_name? }, created_by, created_by_email?, created_at,
   status: "online" | "busy" | "offline" | "revoked", online, reported_state,
   last_heartbeat_at, slots_total, slots_free, container, current_work: [{ task,
-  site_id, site_name, kind, stage, progress? }], revoked_at, revoked_reason? }`.
-  No secrets.
+  site_id, site_name, kind, stage, progress? }], expires_at, revoked_at,
+  revoked_reason? }` (`revoked_reason`: `revoked`, `grant_revoked`,
+  `role_removed` or `expired`). The Build agents card shows "Expires in N
+  days" for an agent that is not revoked. No secrets.
 - The portal uses `/api/orgs/publishing/build-agents` (GET) and
   `/api/orgs/publishing/build-agents/{agent_id}` (DELETE) with the session.
 - MCP: `list_organization_build_agents`, `revoke_organization_build_agent`.
@@ -209,13 +240,59 @@ expires.
   (`execution_backend`).
 - Engine claims and their responses are unchanged.
 
+## Caches and warm verification
+
+The Organization's caches are shared with its cloud engine, so a local
+computer, which the Organization trusts less than its engine, must not be able
+to change what the cloud engine builds with.
+
+- Shared dependency cache: an agent never restores, binds or writes it. An
+  agent claim gets no `dependency_cache`, `dependency_cache_format` or
+  `dependency_cache_scope` and binds no `dependency_cache_lease`, whatever
+  capabilities it sends. `dependency-cache-upload` for a step an agent holds
+  answers `403 build_agent_cache_write_refused`. On `complete`, an agent's
+  `dependency_cache_*` fields (install-graph and legacy) are ignored and no
+  dependency cache pointer is written.
+- Render and asset cache pointers that an agent's completion writes record
+  `writer: { type: "agent", agent_id }` and the same id as the top-level
+  `writer_agent_id`. A cloud engine claim ignores such a pointer, as if it were
+  missing (`render_cache_state: "pointer_missing"`, no `asset_cache`); an agent
+  may use any pointer. An agent pointer replaces the cloud engine's pointer
+  for the same Site and version, so the next cloud build of that Site renders
+  in full.
+- When an agent is revoked (any reason), the coordinator deletes the render
+  and asset cache pointers it wrote, found by `writer_agent_id` (at most 100
+  per collection per revocation; best effort). A pointer another build
+  replaced meanwhile is kept. Pointers that cleanup misses stay harmless to
+  cloud engines through the rule above.
+- Warm verification: an agent's `complete` never keeps its runner warm. A
+  `keep_warm` request is ignored and the answer has no `warm_verification`, so
+  the static verification step is queued and claimed through the normal agent
+  or cloud path. `warm-claim` for a publication an agent built returns null.
+
+## Residual risks (accepted)
+
+- Grants issued before revocation stay valid until they expire. Revoking an
+  agent stops its next request, but transfer grants it already received are
+  signed URLs and tokens the coordinator cannot recall: build storage grants
+  (source, artifact, render cache) for 15 minutes, media access grants for up
+  to 6 hours, and a Cloudflare Pages upload token for its provider lifetime.
+  They are scoped to that step's attempt, and nothing an agent uploads is
+  published unless its lease completes, which revocation refuses.
+- An agent's ready state is self-reported. An agent that reports `ready` with
+  a free slot but never claims keeps eligible steps held, but at most for
+  `fallback_ms` after each step was queued (a release does not restart that
+  hold); then the cloud engine is dispatched as without agents.
+
 ## Container
 
 The image `typeroll-build-agent:<app-version>` contains the pinned Node
-runtime, bubblewrap and the generated runner files, built for the host's own
-architecture. The agent starts one container per claimed step with the
-claimed job on stdin, CPU/memory limits, no host mounts other than a per-step
-work volume, and the network the executor needs.
+runtime, bubblewrap, nftables and the generated runner files, built for the
+host's own architecture. The agent starts one container per claimed step, by
+the image ID recorded when it built the image (never the tag), with the
+claimed job on stdin, CPU/memory/pid limits, no host mount or volume (`/tmp`
+is a tmpfs limited to the step's memory share and counted in its memory
+limit), a read-only root, and the agent's own network.
 
 ## Client notes
 
@@ -231,17 +308,41 @@ the window; `src/core` is plain Node ESM with no Electron import).
   configuration directory (the same folder as the app's userData).
 - Credentials: the app stores the registration encrypted with Electron
   `safeStorage` and refuses Linux's plain-text fallback (`basic_text`); the
-  CLI stores it in a 0600 file in a 0700 directory. Sign-out is local only.
+  CLI stores it in a 0600 file in a 0700 directory. Writes go to a random
+  `.<name>.<hex>.tmp` created with `wx`, then renamed; the directory must be a
+  real directory owned by this user (it is tightened to 0700 if looser), and
+  a credential file that is a link, another user's or readable by others is
+  refused. On Windows the directory's ACL is set once per process to this
+  user's SID and SYSTEM (`icacls … /inheritance:r /grant:r`, no shell). The
+  registration keeps `expires_at`; the window shows "Sign-in expires" and the
+  CLI's `status` prints it. Sign-out is local only.
+- One app per configuration directory (`requestSingleInstanceLock`); a second
+  start focuses the first window. Every IPC handler first checks that the
+  sender is the app window's top frame showing the bundled renderer page
+  (`event.senderFrame`, `src/electron/ipc-trust.mjs`).
+- Sign-in requires the authorization server's `issuer` to be the portal
+  origin and every endpoint (authorize, token, registration) to be on that
+  origin.
 - Sign-in sends no `resource` parameter (optional). The registered scope comes
   from the token's `site_id`: a Site approval registers that Site's agent,
   anything else an Organization agent, whatever was chosen in the app.
 - Cadence: a heartbeat at least every 10 s and on every state change; queue
   reads every `max(5 s, poll_ms)`; claims every `poll_ms` when idle, at once
   while a slot is free after a claim or a finished build, `retry_after_ms`
-  (1–10 s) while `pending`, and `2 × poll_ms` after 429 or errors. 401/403 on
-  any agent call, or `revoked: true`, stops claiming; running steps keep their
-  own leases. The heartbeat sends `container.engine: "none"` when no engine
-  was found.
+  (1–10 s) while `pending`, and `2 × poll_ms` after 429 or errors. 401 or 403
+  on any agent call, or `revoked: true`, stops claiming; running steps keep
+  their own leases. A 403 `build_agent_cache_write_refused` is never read as a
+  revocation (the agent does not ask for that upload). The window and log say
+  why from `reason` (heartbeat) or `details.reason` (401): `expired` "This
+  computer's sign-in expired after 90 days. Sign in again to keep building.",
+  `revoked` (removed by an owner or admin), `grant_revoked` (sign-in revoked
+  or ended) or `role_removed` (the approver lost the role). The heartbeat
+  sends `container.engine: "none"` when no engine was found.
+- Claims wait until the sandbox is known: `container.ok` is false, and
+  nothing is claimed or started, while the image is (re)built, the probe has
+  not finished, or the probe found the sandbox unavailable. A step whose
+  container cannot start (unknown sandbox, network error) is released at
+  once.
 - Quitting stops claiming and lets running steps finish; pause only stops
   claiming. A forced quit or sign-out stops the containers and calls `release`
   with the lease token and the step's stage.
@@ -256,26 +357,71 @@ the window; `src/core` is plain Node ESM with no Electron import).
 - The image is built for the engine's own architecture (`linux/arm64` on
   Apple Silicon and ARM Linux, `linux/amd64` elsewhere), never emulated:
   bubblewrap cannot create namespaces under QEMU emulation.
-- At start the agent probes bubblewrap in the image with the step flags. If
-  it starts, every step container runs with `--cap-drop ALL --cap-add
-  SYS_ADMIN --cap-add NET_ADMIN --cap-add SETFCAP --security-opt
-  seccomp=unconfined --security-opt apparmor=unconfined --security-opt
-  systempaths=unconfined` (Podman: `unmask=ALL`) `--security-opt
-  no-new-privileges`, a read-only root, an anonymous `/tmp` volume, no host
-  mounts and CPU/memory/pid limits, and the executor uses its normal
-  bubblewrap sandbox: no network in the render step. SETFCAP is needed
-  because Linux 5.12+ requires it to map the container's root into the
-  sandbox's user namespace (`bwrap: setting up uid map: Operation not
-  permitted` without it). The cost: the step container runs without seccomp
-  and AppArmor profiles and with SYS_ADMIN, so the container boundary itself
-  is weaker than Docker's default, while build code runs in bubblewrap.
-- If the probe fails (rootless engines, restricted kernels), the agent runs
-  steps with the engine's default profiles and only CHOWN, DAC_OVERRIDE,
-  FOWNER, SETUID, SETGID and KILL, and sets `TYPEROLL_BUILD_AGENT_SANDBOX=container`:
-  the executor's explicit `container` mode (build steps as uid 1000 with a
-  clean environment; no per-step network isolation).
+- At start the agent probes the image (by ID): bubblewrap with the step's
+  security options and the mounts the executor falls back to (no private
+  `/proc`, four device nodes), then `nft -f -` loading a small rule set. Both
+  work: `bubblewrap`. Bubblewrap fails: `container`. Bubblewrap works but the
+  rules cannot be installed: `unavailable`, and no step starts (the window
+  says why).
+- Bubblewrap steps run with `--cap-drop ALL --cap-add SYS_ADMIN --cap-add
+  NET_ADMIN --cap-add SETFCAP --cap-add SETUID --cap-add SETGID --cap-add
+  DAC_OVERRIDE --security-opt seccomp=<profile> --security-opt
+  apparmor=unconfined --security-opt no-new-privileges`, a read-only root,
+  the size-limited `/tmp` tmpfs, no host mounts and CPU/memory/pid limits.
+  - Seccomp: `container/seccomp-default.json` is Docker's default profile
+    verbatim (moby/profiles `seccomp/default.json` at `4b8214f`, tag
+    `seccomp/v0.3.0`, SHA-256 `6416b477…3053f6`, checked by a test);
+    `npm run build` writes `seccomp-bubblewrap.json` next to the context: the
+    same profile plus `pivot_root` for containers holding CAP_SYS_ADMIN, which
+    bubblewrap needs (`bwrap: pivot_root: Operation not permitted` under the
+    default profile). The Docker CLI reads the file itself; the app-managed
+    Lima VM gets a copy at `/etc/typeroll-build-agent/seccomp-bubblewrap.json`
+    (`limactl shell … sudo install`) because its CLI runs in the VM. With
+    Podman's remote client (Windows machine) the profile path handling is
+    unverified.
+  - `/proc` stays masked (no `systempaths=unconfined` / `unmask=ALL`): the
+    executor's existing fallbacks build without a private `/proc`
+    (`SANDBOX_NO_PROC`) and, where `/dev` is refused, with four device nodes.
+  - AppArmor stays unconfined because Docker's `docker-default` profile denies
+    every mount, bubblewrap's included (`bwrap: Failed to make / slave:
+    Permission denied`); there is no narrower built-in profile.
+  - SETFCAP: Linux 5.12+ requires it to map the container's root into the
+    sandbox's user namespace. SETUID/SETGID/DAC_OVERRIDE: the supervisor runs
+    the static uploader as uid 1000 and removes what it wrote. Build code in
+    bubblewrap holds no capability.
+  - `--disable-userns` (bubblewrap 0.8.0) is tried in the agent container and
+    dropped with a log line where `/proc/sys` is read-only, which is the case
+    on Docker with masked paths (`bwrap: cannot open
+    /proc/sys/user/max_user_namespaces: Read-only file system`): build code
+    may then create nested user namespaces (residual risk).
+- Network: each agent has its own bridge network `typeroll-agent-<agent_id>`
+  (label `com.typeroll.build-agent.network=1`) with inter-container traffic
+  off (`com.docker.network.bridge.enable_icc=false`); an existing network of
+  that name without it is replaced. Podman cannot turn that off, so each
+  Podman step gets its own network (`isolate=true`), removed afterwards.
+- In bubblewrap mode the root supervisor installs nftables rules (`table inet
+  typeroll_agent`, one `nft -f` transaction) in the step container's network
+  namespace before any build code runs: loopback and DNS (port 53) to the
+  resolvers in `/etc/resolv.conf` stay open; `0.0.0.0/8`, `10.0.0.0/8`,
+  `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
+  `192.168.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`, the default gateway and the
+  addresses of `host.docker.internal`, `gateway.docker.internal`,
+  `host.containers.internal` and `host.lima.internal` are rejected; the public
+  internet is allowed. Build code shares that namespace in its network steps
+  but holds no capability over it. If the rules cannot be installed the build
+  fails with `build_agent_network_rules_failed`.
+- If the bubblewrap probe fails (rootless engines, restricted kernels), the
+  agent runs steps with the engine's default profiles and only CHOWN,
+  DAC_OVERRIDE, FOWNER, SETUID, SETGID and KILL, and sets
+  `TYPEROLL_BUILD_AGENT_SANDBOX=container`: the executor's explicit
+  `container` mode (build steps as uid 1000 with a clean environment; no
+  per-step network isolation and no network rules). After every step the
+  supervisor ends all of uid 1000's processes (a uid-1000 process sends
+  SIGKILL to every process it may signal, repeated until `/proc` shows none;
+  otherwise `build_agent_step_processes_remain`).
 - The heartbeat reports `container.sandbox`; the window shows it above
-  everything else, as a warning for `container`, with the reason.
+  everything else, as a warning for `container` and `unavailable`, with the
+  reason.
 
 ### Image
 
@@ -290,26 +436,53 @@ the window; `src/core` is plain Node ESM with no Electron import).
   `dependency_cache_format`, plus `provider: "agent"`. The executor in the
   agent container neither restores nor stores the shared dependency cache: its
   scope key names neither the OS nor the architecture, and an agent's arm64
-  Debian `node_modules` must never replace a cloud engine's cache.
-- Base image `node:22.23.5-bookworm-slim`, pinned with
-  `TYPEROLL_NODE_IMAGE_DIGEST` (empty by default). Index digest on
-  2026-12-02: `sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  Debian `node_modules` must never replace a cloud engine's cache. The
+  coordinator enforces this whatever an agent sends (see Caches and warm
+  verification).
+- Base image `node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`,
+  the multi-platform index digest (linux/amd64 and linux/arm64/v8, checked
+  with `docker buildx imagetools inspect` on 2026-12-02), committed as
+  `PINNED_NODE_IMAGE_DIGEST` (`src/core/container.mjs`) and as the
+  Dockerfile's `NODE_IMAGE` default. `TYPEROLL_NODE_IMAGE_DIGEST` overrides
+  it. `node scripts/build.mjs --release` (used by `npm run package`, the
+  release workflow and `release-macos.mjs`) fails unless the digest is a
+  `sha256:` digest and the Dockerfile default names the same one.
+- The image creates the root-owned marker `/opt/typeroll-runner/.agent-image`
+  (0644); see Executor changes.
 - Per step: the engine's CPUs and 85 % of its memory shared by the slots,
-  1–4 CPUs and 1–6 GiB. Default slots `min(2, cpus / 2)`, at least 1.
+  1–4 CPUs and 1–8 GiB; `/tmp` (the build's work directory) is a tmpfs of the
+  same size inside that memory limit, so a large build is killed for memory
+  rather than filling the engine's disk. Default slots `min(2, cpus / 2)`, at
+  least 1.
 
 ### Executor changes (`packages/portal/src/lib/builds/executor.mjs`)
 
 All inert unless `TYPEROLL_BUILD_AGENT_CONTAINER=1`, which only the agent
-sets; cloud engines are unchanged. Changing the file changes the engine
-source digest, so Organization engines are offered the usual update.
+sets, and the root-owned marker `/opt/typeroll-runner/.agent-image` exists
+(a regular file in a root-owned directory, neither with setuid, setgid,
+group- or other-write bits: `mode & 0o6022 === 0`); cloud engines have
+neither and are unchanged. Changing the file changes the engine source
+digest, so Organization engines are offered the usual update.
 
 - `node executor.mjs --claimed-job-stdin`: reads the claimed job from stdin
   and calls `executeBuild(config, undefined, fetch, job)`; refuses to run
   without the flag (`build_agent_container_required`).
 - In the agent container: arm64 is accepted besides x64; bubblewrap is the
   image's root-owned `/usr/bin/bwrap` (Debian package; no pinned amd64
-  download); `/lib64` is bound only if present; no shared dependency cache;
-  `TYPEROLL_SANDBOX {"mode"}` is printed after the sandbox probe.
+  download; refused if it or `/usr`, `/usr/bin` has any `0o6022` bit);
+  `/lib64` is bound only if present; no shared dependency cache;
+  `--disable-userns` where it works; `TYPEROLL_SANDBOX {"mode"}` is printed
+  after the sandbox probe; the network rules are installed before any build
+  code runs (bubblewrap mode); container mode ends every uid-1000 process
+  after each step.
+- The static uploader (wrangler) runs as uid 1000 in a sticky home
+  (`<temp>/uploader`, 1777), never as the root supervisor. Before a chunk is
+  moved, every path component of each name must be a real directory or a
+  regular file with one link; after the move the chunk is walked again
+  (symlinks, devices and hard links refused with
+  `build_agent_upload_link_refused`) and made readable to the uploader; its
+  manifest must be a regular single-link file. All uid-1000 processes are
+  ended after each upload run.
 - `TYPEROLL_STAGE {"stage", "progress"?}` at every stage change and media or
   verification checkpoint; `CLAIM_CAPABILITIES` is exported; `runStep`
   accepts `user: { uid, gid }`.
@@ -320,27 +493,47 @@ source digest, so Organization engines are offered the usual update.
 ### Updates
 
 - Every app version is a GitHub release `build-agent-v<version>` of
-  Typeroll/typeroll, built by `.github/workflows/build-agent-release.yml`
-  (manual, `version` input; signs when the secrets exist; uploads with
-  `gh release … --latest=false` so Core stays the repository's latest
-  release).
-- The app (electron-updater) checks at start, every 4 hours and whenever a
-  heartbeat names a newer `latest_version`. It takes the version from the
-  coordinator's `latest_version`, or the newest `build-agent-v*` release when
-  none was given, and reads that release through a generic feed URL: the
-  GitHub provider follows the repository's single "latest" release, which is
-  Core's. Downloads run in the background; then the agent stops claiming,
-  running builds finish, and it restarts into the new version, which builds
-  its own image. If installing fails (an unsigned macOS app cannot update
-  itself), the agent resumes building on its current version and the window
-  says why. Development builds and `TYPEROLL_BUILD_AGENT_UPDATES=off` never
-  update.
+  Typeroll/typeroll (see Signing and release).
+- Who updates itself (`updatePolicy`, `src/core/updates.mjs`): only a copy
+  the operating system verifies as Autopilot Sverige AB's release.
+  - macOS: `codesign --verify --deep --strict` of the running bundle,
+    `Authority=Developer ID Application: Autopilot Sverige AB (3P6C9JLJ62)`
+    and `TeamIdentifier=3P6C9JLJ62`, and `spctl --assess` reporting
+    `source=Notarized Developer ID`. Squirrel.Mac then accepts only updates
+    signed by the same team.
+  - Windows: `Get-AuthenticodeSignature` of the running executable is `Valid`
+    with the certificate's CN `Autopilot Sverige AB` (path passed in an
+    environment variable, never in the command text), and the bundled
+    `app-update.yml` has `publisherName: [Autopilot Sverige AB]`
+    (electron-builder `publish.publisherName` and
+    `win.signtoolOptions.publisherName`), so electron-updater verifies every
+    downloaded installer's publisher.
+  - Linux never updates itself (the deb would be installed through pkexec,
+    and the AppImage is unsigned): no electron-updater, no `latest-linux.yml`.
+  - Any other copy (unsigned, ad-hoc, not notarized) is in `notify` mode:
+    it checks the version and shows "Version X is available" with a button
+    that opens only that version's release page; it never downloads.
+- In `auto` mode (electron-updater) the app checks at start, every 4 hours and
+  whenever a heartbeat names a newer `latest_version`. It takes the
+  coordinator's `latest_version` if that is a stable `MAJOR.MINOR.PATCH`,
+  otherwise the newest GitHub release whose tag is exactly
+  `build-agent-v<MAJOR.MINOR.PATCH>` and that is neither a draft nor a
+  prerelease (both flags must be `false`); prerelease versions are ignored
+  everywhere. It reads that release through a generic feed URL (the GitHub
+  provider follows the repository's single "latest" release, which is
+  Core's). If the named version's feed answers 404 (not published yet, or no
+  file for this platform), it falls back to the newest published release
+  when that is newer than the running one. Downloads run in the background;
+  then the agent stops claiming, running builds finish, and it restarts into
+  the new version, which builds its own image. If installing fails, the
+  agent resumes building on its current version and the window says why.
+  Development builds and `TYPEROLL_BUILD_AGENT_UPDATES=off` never update.
 - `update_required` (heartbeat) or `426 build_agent_update_required` (claim)
   stops claiming at once; heartbeats and the queue continue, and claiming
   resumes if a later heartbeat accepts the version. The headless CLI never
   replaces itself: it prints the exact upgrade command (`git … checkout
-  build-agent-v<latest> && npm ci` in a Core checkout, otherwise the release
-  page).
+  build-agent-v<latest> && npm ci` in a Core checkout, the path single-quoted
+  for the shell, otherwise the release page).
 - The app version is `0.1.0`; bump `BUILD_AGENT_LATEST_VERSION` with it.
 
 ### Setup assistant
@@ -362,38 +555,73 @@ source digest, so Organization engines are offered the usual update.
   root-equivalent.
 - macOS managed runtime: pinned Lima 2.3.0 (SHA-256 per architecture in
   `setup/runtimes.mjs`) into the app's data directory, `LIMA_HOME` there too,
-  `limactl create --vm-type=vz template:docker-rootful` under the person's
-  account, and a `docker` wrapper (`limactl shell … sudo docker`) that only the
-  agent has on its PATH. No administrator password and nothing outside the
-  app's folder. The VM's Linux image is verified by Lima's template digests;
-  Docker inside the VM comes from Docker's signed apt repository.
+  `limactl create --vm-type=vz --mount-none --set=<edits>
+  template:docker-rootful` under the person's account, and a `docker` wrapper
+  (`limactl shell … sudo docker`, paths single-quoted) that only the agent has
+  on its PATH. The edits replace every port forward with rules that ignore
+  all guest ports (Lima otherwise forwards every listening guest port to the
+  Mac's 127.0.0.1, and the template forwards the Docker socket) and add a
+  provision script that rejects container traffic to 192.168.5.2 (the Mac,
+  whose loopback services Lima's user-mode network reaches) in Docker's
+  `DOCKER-USER` chain, again after every Docker start (systemd
+  `ExecStartPost`). No host folder is mounted. The edit expression was
+  validated with `limactl template yq` (Lima 2.2.0); the VM itself has not
+  been created here. No administrator password and nothing outside the app's
+  folder. The VM's Linux image is verified by Lima's template digests; Docker
+  inside the VM comes from Docker's signed apt repository.
 - Windows: administrators enable WSL 2 with `wsl.exe --install
   --no-distribution` through UAC after their click, restart, and setup resumes
   (state in `setup.json`); others get the command for IT. Then per-user
   Podman: the pinned Podman 6.2.1 remote client zip (checksum-verified) in
   the app's data directory and `podman machine init --rootful --now
   typeroll`, used through `CONTAINER_CONNECTION=typeroll-root`.
-- Linux: the exact package command (apt/dnf/zypper/pacman: podman, passt,
-  plus uidmap and slirp4netns on apt) runs through pkexec after the click, or
-  is shown to run in a terminal; subordinate ids with `usermod
-  --add-subuids/--add-subgids`; without sudo, a message for the
-  administrator.
+- Linux: the exact package commands (apt: `apt-get update` then `apt-get
+  install -y podman uidmap slirp4netns passt`; dnf/zypper/pacman: podman,
+  passt) run through `/usr/bin/pkexec` with absolute tool paths
+  (`/usr/bin/apt-get`, …; several commands in one prompt through `/bin/sh -c`
+  with a fixed, quoted script) after the click, or are shown to run in a
+  terminal; subordinate ids with `/usr/sbin/usermod --add-subuids
+  <start>-<end> --add-subgids <start>-<end> <user>`, each range the next free
+  65536-id block in `/etc/subuid` and `/etc/subgid` (never overlapping an
+  existing range; only for account names usermod accepts); without sudo, a
+  message for the administrator with that exact command. Without an engine
+  the window says "Install Podman (or Docker Engine) to build on this
+  computer."
+- Windows: the Podman archive path and destination reach PowerShell's
+  `Expand-Archive` as environment variables, never inside the command text.
 - After setup the agent rebuilds the image, probes the sandbox and shows
   bubblewrap or container-only isolation with the reason (for example,
   rootless Podman cannot grant SYS_ADMIN).
 
 ### Verified on this Mac (Colima, Docker 29.5.2, Apple Silicon)
 
-- 82 offline unit tests (`npm test`).
-- Native linux/arm64 image build; the probe chose bubblewrap; `npm run
-  smoke:container` against a fake coordinator, storage and Pages candidate on
-  an internal network: a static verification and a publication end to end in
-  bubblewrap (render step: DNS `EAI_AGAIN`, direct connect `ENETUNREACH`;
-  media step connected), and the explicit container mode only when chosen.
+- Offline unit tests (`npm test`).
+- Native linux/arm64 image build; the probe chose bubblewrap with the
+  hardened options (custom seccomp profile, masked `/proc`, AppArmor
+  unconfined); `npm run smoke:container` against a fake coordinator, storage
+  and Pages candidate on an internal network (203.0.113.0/24): a static
+  verification and a publication end to end in bubblewrap (render step: DNS
+  `EAI_AGAIN`, direct connect `ENETUNREACH`; media step connected; `/proc` and
+  `--disable-userns` fallbacks logged), the explicit container mode only when
+  chosen, and on an agent network with internet access: before the rules the
+  container reached the Mac's loopback through `host.docker.internal`, the
+  VM's sshd through the gateway and a LAN address (192.168.1.1); after them
+  build code in bubblewrap got `ECONNREFUSED` for the host, the gateway,
+  10/8, 172.16/12, 192.168/16, 100.64/10 and 169.254/16, while public DNS and
+  HTTPS worked; the uploader ran as uid 1000.
+- `electron-builder --mac dir --arm64` (unsigned): the six fuses read back as
+  set (`npx @electron/fuses read`), `ElectronAsarIntegrity` is in Info.plist,
+  `app.asar` holds only electron-updater's tree; the app starts (mock window
+  and a real start that probed the sandbox), a second start exits at once,
+  and the update notice says the copy is not signed. Hardened runtime with an
+  ad-hoc signature: without `allow-jit` Electron crashes; with only
+  `allow-jit` it runs (`allow-unsigned-executable-memory` is not needed).
+  Ad-hoc signatures have no Team ID, so library validation could only be
+  exercised with a Developer ID signature.
 - Not verified: a real site's build, Podman, Docker Desktop, OrbStack, Lima
   (the managed runtime never ran here), Windows and Linux hosts, WSL setup,
-  signed or notarized packages and a real update, the release workflow
-  (never run), sign-in against a real portal.
+  Developer ID signing, notarization and a real update, the release workflow
+  and `release-macos.mjs` (never run), sign-in against a real portal.
 
 ## Failures and usage logging
 
@@ -413,13 +641,43 @@ source digest, so Organization engines are offered the usual update.
 
 ## Signing and release
 
-- macOS: the Developer ID Application identity of Autopilot Sverige AB
-  (team `3P6C9JLJ62`) in the Mac mini's dedicated signing keychain, unlocked
-  through the existing signing wrapper; notarization uses the app-specific
-  password from the release credential profile. macOS release builds are made
-  on that Mac, never in GitHub Actions.
-- Windows: Azure Trusted Signing (Artifact Signing) through electron-builder's
-  `azureSignOptions`, once the Organization validation and certificate profile
-  exist. Until then Windows builds are unsigned and must not be offered as
-  automatic updates.
-- Linux: AppImage and deb, unsigned.
+- Releases come only from `main`. `.github/workflows/build-agent-release.yml`
+  (manual, `version` input) refuses a version other than
+  `packages/build-agent/package.json` and an existing release or tag
+  `build-agent-v<version>` (it never replaces assets: no `--clobber`), builds
+  Windows (signed) and Linux (unsigned) and creates a **draft** release with
+  their files, never marked latest. Linux uploads only the AppImage and deb
+  (no `latest-linux.yml`). There is no macOS job.
+- The Windows job and the publish job run in the GitHub environment
+  `build-agent-release`. Configure it with required reviewers (release
+  owners) and deployment branches limited to `main`; its secrets
+  `BUILD_AGENT_WIN_CSC_LINK` and `BUILD_AGENT_WIN_CSC_KEY_PASSWORD` reach only
+  the Windows job. The Windows job fails without them and checks the
+  installer's Authenticode signature (`Valid`, CN Autopilot Sverige AB)
+  before uploading. Switching to Azure Trusted Signing (`azureSignOptions`,
+  same `publisherName`) changes only that job.
+- macOS: on the Mac mini, through the signing wrapper (Developer ID
+  Application identity of Autopilot Sverige AB, team `3P6C9JLJ62`, in the
+  dedicated signing keychain; notarization with the app-specific password
+  from the release credential profile), at the commit the draft targets:
+  `node packages/build-agent/scripts/release-macos.mjs --version <x.y.z>
+  [--dry-run] [--publish]`. It refuses a dirty checkout, another commit, a
+  missing or already published release, missing notarization credentials and
+  any macOS file name already on the release; builds with `--release`; checks
+  every built `.app` with the same signature and notarization test the app
+  uses (`macSignature`); uploads the dmg, zip, blockmaps and `latest-mac.yml`
+  without overwriting; and with `--publish` publishes the draft (never
+  latest), which makes the version available on every platform at once.
+  macOS release builds are never made in GitHub Actions.
+- Packaging flips Electron fuses in `afterPack` (`scripts/fuses.cjs`):
+  RunAsNode off, EnableNodeOptionsEnvironmentVariable off,
+  EnableNodeCliInspectArguments off, OnlyLoadAppFromAsar on,
+  EnableEmbeddedAsarIntegrityValidation on, EnableCookieEncryption on. The
+  macOS hardened runtime gets only `com.apple.security.cs.allow-jit`
+  (`build/entitlements.mac.plist`, also for helpers); no
+  `disable-library-validation`.
+- Dependency audit (`scripts/audit-dependencies.mjs`): what the app ships
+  (the production tree of `packages/build-agent`, electron-updater and its
+  dependencies, plus Electron itself) blocks a release like Core's
+  workspaces; electron-builder, @electron/fuses, vite and Electron's download
+  helpers are build-time and only reported.

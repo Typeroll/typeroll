@@ -7,17 +7,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSystemBrowser } from '../core/browser.mjs';
 import { EncryptedCredentialStore, SettingsStore } from '../core/credentials.mjs';
+import os from 'node:os';
 import { AgentService } from '../core/service.mjs';
-import { UpdateController } from '../core/updates.mjs';
+import { RELEASE_TAG, UpdateController, releasePageUrl, runningAppSignature, updatePolicy } from '../core/updates.mjs';
 import { SetupAssistant } from '../core/setup/assistant.mjs';
 import { SettingsStore as Settings } from '../core/credentials.mjs';
+import { guardHandlers } from './ipc-trust.mjs';
 import { MockService } from './mock.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await fs.readFile(path.join(here, '../../package.json'), 'utf8'));
 const mock = process.argv.includes('--mock') || process.env.TYPEROLL_AGENT_MOCK === '1';
 const screenshot = process.argv.find(arg => arg.startsWith('--screenshot='))?.slice('--screenshot='.length);
+const rendererFile = path.join(here, 'renderer/index.html');
 if (process.env.TYPEROLL_BUILD_AGENT_HOME) app.setPath('userData', path.resolve(process.env.TYPEROLL_BUILD_AGENT_HOME));
+// Mocked windows (screenshots) never share the real app's data, lock or sign-in.
+else if (mock) app.setPath('userData', await fs.mkdtemp(path.join(os.tmpdir(), 'typeroll-build-agent-mock-')));
+
+// One app per configuration directory: two would claim with the same credential and fight over the same containers.
+if (!app.requestSingleInstanceLock()) app.exit(0);
 
 /** Electron safeStorage, refusing Linux's plain-text fallback. */
 const cipher = {
@@ -38,19 +46,22 @@ function createSetup() {
 }
 
 /**
- * Automatic updates from this version's GitHub releases (electron-updater).
- * macOS installs only into a signed app; an unsigned build reports the error
- * and keeps building on its current version.
+ * Updates from this version's GitHub releases. Only a release the operating
+ * system verifies as Autopilot Sverige AB's updates itself (electron-updater):
+ * a notarized macOS app, or a Windows app with a valid Authenticode signature
+ * whose app-update.yml names that publisher. Linux and any other copy are
+ * told about a newer release and where to download it (updatePolicy).
  */
-function createUpdates() {
-  const { autoUpdater } = electronUpdater;
-  const disabledReason = !app.isPackaged ? 'Development build: update by rebuilding.' : process.env.TYPEROLL_BUILD_AGENT_UPDATES === 'off' ? 'Turned off with TYPEROLL_BUILD_AGENT_UPDATES=off.' : null;
-  if (!disabledReason) {
-    autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
-    autoUpdater.logger = { info: message => console.log(message), warn: message => console.warn(message), error: message => console.error(message), debug: () => {} };
-  }
-  const controller = new UpdateController({ currentVersion: pkg.version, updater: autoUpdater, disabledReason,
+async function createUpdates() {
+  const policy = await updatePolicy({ platform: process.platform, packaged: app.isPackaged, signature: runningAppSignature() });
+  let updater;
+  if (policy.mode === 'auto') {
+    updater = electronUpdater.autoUpdater;
+    updater.autoDownload = true;
+    updater.autoInstallOnAppQuit = true;
+    updater.logger = { info: message => console.log(message), warn: message => console.warn(message), error: message => console.error(message), debug: () => {} };
+  } else if (policy.reason) service.log(`Automatic updates: ${policy.reason}`);
+  const controller = new UpdateController({ currentVersion: pkg.version, updater, mode: policy.mode, ...(policy.mode === 'disabled' ? { disabledReason: policy.reason } : { notice: policy.reason }),
     serverLatest: () => service.versionGate?.latest_version ?? null, isBuilding: () => Boolean(service.agent?.active.size),
     drain: () => service.drain(), resume: () => service.startAgent(), log: message => service.log(message) });
   controller.on('change', state => { if (state.status === 'installing') quitting = true; service.setUpdateState(state); });
@@ -84,7 +95,7 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.on('closed', () => { window = null; });
-  window.loadFile(path.join(here, 'renderer/index.html'));
+  window.loadFile(rendererFile);
   if (screenshot) window.webContents.once('did-finish-load', () => setTimeout(async () => {
     // The whole page, beyond the visible window, through the DevTools protocol.
     const debug = window.webContents.debugger; debug.attach('1.3');
@@ -128,15 +139,25 @@ const handlers = {
     const portal = service.snapshot().credential?.portal ?? service.snapshot().settings.portal;
     if (/^https:\/\//.test(portal)) shell.openExternal(portal);
   },
+  // Only the release page of the version the update check found, never a URL from the renderer.
+  'agent:open-release': () => {
+    const version = service.snapshot().update?.version;
+    const url = releasePageUrl(version);
+    if (url && RELEASE_TAG.test(`build-agent-v${version}`)) shell.openExternal(url);
+  },
 };
+
+app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
 
 app.whenReady().then(async () => {
   service = createService();
   service.on('change', publish);
-  for (const [channel, handler] of Object.entries(handlers)) ipcMain.handle(channel, handler);
+  // Every call must come from this app's own window, its top frame on the bundled page.
+  for (const [channel, handler] of Object.entries(guardHandlers(handlers, () => ({ webContentsId: window?.webContents.id, rendererFile }))))
+    ipcMain.handle(channel, handler);
   createWindow();
   if (!mock) {
-    updates = createUpdates();
+    updates = await createUpdates();
     setup = createSetup();
     service.init().catch(error => console.error(error)).finally(() => {
       updates.start();
