@@ -33,6 +33,16 @@ function duration(job: DeployJob): string {
   return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
 
+/** Which runner built the job: a local build agent or the Organization's cloud build engine. */
+function runnerLine(job: DeployJob): string | null {
+  if (job.status === 'queued') return null;
+  const verb = job.status === 'running' ? 'Building on' : 'Built on';
+  if (job.runner?.type === 'agent') return `${verb} ${job.runner.name ?? 'a build agent'} (build agent)`;
+  if (job.execution_backend === 'organization_cloudflare') return `${verb} Cloudflare`;
+  if (job.execution_backend === 'organization_github') return `${verb} GitHub Actions`;
+  return null;
+}
+
 const STATUS_COLOR: Record<string, string> = {
   succeeded: 'var(--color-success)',
   failed: 'var(--color-danger)',
@@ -89,15 +99,18 @@ export default function DeployHistory({ siteId }: Props) {
               {j.finished_at && ` · ${duration(j)}`}
               {j.triggered_by && ` · ${j.triggered_by}`}
             </div>
+            {runnerLine(j) && <div className="muted text-sm" data-runner={j.runner?.type ?? j.execution_backend}>{runnerLine(j)}</div>}
             {j.error && (
               <div className="text-sm" style={{ color: 'var(--color-danger)', marginTop: 2 }}>
                 {j.error}
               </div>
             )}
             {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
-            {j.transport_compression && (['enabled', 'unavailable'].includes(j.transport_compression.state) || j.transport_compression.action === 'approve_update') && (
+            {j.transport_compression && (['enabled', 'unavailable', 'degraded'].includes(j.transport_compression.state) || j.transport_compression.action === 'approve_update') && (
               <div className="muted text-sm" style={{ marginTop: 2 }} data-transport-compression={j.transport_compression.state}>
-                {j.transport_compression.state === 'enabled' ? `Compressed HTML on ${j.transport_compression.hosts?.join(', ')}` : `HTML sent uncompressed: ${j.transport_compression.message}`}
+                {j.transport_compression.state === 'enabled' ? `Compressed HTML on ${j.transport_compression.hosts?.join(', ')}`
+                  : j.transport_compression.state === 'degraded' ? `Compression rule changed before going live: ${j.transport_compression.message}`
+                  : `HTML sent uncompressed: ${j.transport_compression.message}`}
               </div>
             )}
             {j.warnings?.map((warning) => (

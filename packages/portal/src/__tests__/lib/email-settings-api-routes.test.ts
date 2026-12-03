@@ -143,6 +143,38 @@ describe('v1 email connector', () => {
     expect((await failed.json()).error).toBe('Rejected sender');
   });
 
+  it.each([
+    ['a comma-separated list', 'me@example.com,other@example.com'],
+    ['a semicolon-separated list', 'me@example.com; other@example.com'],
+    ['two space-separated addresses', 'me@example.com other@example.com'],
+    ['a header injection', 'me@example.com\r\nBcc: other@example.com'],
+    ['a trailing line feed', 'me@example.com\n'],
+    ['a display-name address', 'Me <me@example.com>'],
+    ['an array of addresses', ['me@example.com', 'other@example.com']],
+    ['something that is not an address', 'not-an-address'],
+  ])('refuses %s as the test recipient', async (_case, to) => {
+    await v1Email('PUT', smtp);
+    const res = await v1Test({ to });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('invalid_test_recipient');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('counts each test email against the daily transactional mail quota', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    const { DAILY_TRANSACTIONAL_SITE_LIMIT } = await import('../../lib/email/delivery');
+    const quotaPath = `${paths.site(ORG, SITE)}/mail_quotas/${new Date().toISOString().slice(0, 10)}`;
+    await v1Email('PUT', smtp);
+    send.mockResolvedValue({ ok: true, id: 'msg-1' });
+    expect((await v1Test({ to: 'me@example.com' })).status).toBe(200);
+    expect((await getStore().getDoc<{ total: number }>(quotaPath))?.total).toBe(1);
+    await getStore().setDoc(quotaPath, { total: DAILY_TRANSACTIONAL_SITE_LIMIT, installations: {} });
+    const limited = await v1Test({ to: 'me@example.com' });
+    expect(limited.status).toBe(429);
+    expect((await limited.json()).error).toBe('Daily transactional mail limit reached');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['write', 'read'])('refuses %s permission on every operation', async (permission) => {
     auth.permission = permission;
     expect((await v1Email('GET')).status).toBe(403);

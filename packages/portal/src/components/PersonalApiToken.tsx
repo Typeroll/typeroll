@@ -1,9 +1,10 @@
 // Create a personal API token for scripts. The token is shown once. Optional
 // limits narrow it to some organizations, to reads, or to a period. Creating
-// one needs a recent sign-in; otherwise the form links to signing in again.
+// one after an older sign-in asks for the password in the same form.
 
 import { useState } from 'react';
-import { REAUTHENTICATION_REQUIRED, reauthenticationPath } from '../lib/recent-sign-in';
+import PasswordConfirmation from './PasswordConfirmation';
+import { asksForPassword } from '../lib/recent-sign-in';
 
 interface Props { organizations: Array<{ id: string; name: string }> }
 
@@ -16,25 +17,28 @@ export default function PersonalApiToken({ organizations }: Props) {
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reauthenticate, setReauthenticate] = useState(false);
+  const [askPassword, setAskPassword] = useState(false);
+  const [password, setPassword] = useState('');
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setReauthenticate(false);
     try {
       const res = await fetch('/api/account/api-tokens', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, read_only: readOnly, expires_in_days: expiry ? Number(expiry) : null, ...(limitOrgs ? { organization_ids: orgIds } : {}) }),
+        body: JSON.stringify({ name, read_only: readOnly, expires_in_days: expiry ? Number(expiry) : null, ...(limitOrgs ? { organization_ids: orgIds } : {}), ...(askPassword ? { password } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? `Could not create the token (${res.status})`);
-        setReauthenticate(data.code === REAUTHENTICATION_REQUIRED);
+        if (asksForPassword(data.code)) setAskPassword(true);
+        setPassword('');
         return;
       }
       setToken(data.token);
+      setAskPassword(false);
+      setPassword('');
       setName('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the token');
@@ -89,7 +93,6 @@ export default function PersonalApiToken({ organizations }: Props) {
       {error && (
         <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>
           {error}
-          {reauthenticate && <> <a href={reauthenticationPath(window.location.pathname)}>Sign in again</a></>}
         </p>
       )}
       {token && (
@@ -98,6 +101,7 @@ export default function PersonalApiToken({ organizations }: Props) {
           <code style={{ overflowWrap: 'anywhere' }}>{token}</code>
         </div>
       )}
+      {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
       <div className="row"><button type="submit" className="btn" disabled={busy || (limitOrgs && !orgIds.length)}>Create token</button></div>
     </form>
   );

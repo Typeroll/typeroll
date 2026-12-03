@@ -2,7 +2,7 @@ import type { AstroCookies } from 'astro';
 import { paths, type Member, type SiteApiKey } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { json, requireFullSession } from '../access';
-import { apiError, apiResponse, requireAnyApiKey, withApiIdentity } from '../api-auth';
+import { apiError, apiResponse, requireAnyApiKey, requireApiOwnerAuthority, withApiIdentity } from '../api-auth';
 import { organizationMembership } from '../organization-session';
 import { publishingJsonBody } from '../publishing/http';
 import { ConnectionError } from '../publishing/connections';
@@ -20,6 +20,10 @@ export async function organizationEmailApiOwner(request: Request) {
   if (!guard.ok) return guard;
   const ctx = guard.value;
   if (ctx.tokenSiteId !== null || ctx.extensionIdentity || request.method !== 'GET' && ctx.permission !== 'admin') return { ok: false as const, response: apiError(REFUSAL, 403) };
+  // Changing, testing or disconnecting the shared account needs a person who is
+  // an owner now, through a personal token or MCP connection. Organization API
+  // keys carry no person: whoever holds one could redirect the stored secret.
+  if (request.method !== 'GET') return requireApiOwnerAuthority(ctx, 'manage its email account and site access');
   let owner = false;
   if (ctx.personalUserId) owner = (await organizationMembership(ctx.personalUserId, ctx.tokenOrgId))?.role === 'owner';
   else {
@@ -33,7 +37,8 @@ export async function organizationEmailApiOwner(request: Request) {
 }
 const failure = (error: unknown) => {
   const known = error instanceof OrganizationEmailError || error instanceof ConnectionError;
-  const response = json({ error: known ? error.message : 'Organization email settings could not be confirmed' }, known ? error.status : 503);
+  const code = error instanceof OrganizationEmailError ? error.code : undefined;
+  const response = json({ error: known ? error.message : 'Organization email settings could not be confirmed', ...(code ? { code } : {}) }, known ? error.status : 503);
   response.headers.set('Cache-Control', 'no-store'); return response;
 };
 async function operation(orgId: string, actor: string, request: Request) {

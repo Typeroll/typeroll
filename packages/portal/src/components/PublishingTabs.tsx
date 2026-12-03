@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { PublishingStateIcon, PublishingTabContext, publishingTabFor, type PublishingState, type PublishingTab } from './PublishingCard';
 import PublishingConnections from './PublishingConnections';
 import PublishingBuilds from './PublishingBuilds';
+import BuildAgents from './BuildAgents';
 import HostingGroups from './HostingGroups';
 import PublishingDomains from './PublishingDomains';
 import OrganizationAnalytics from './OrganizationAnalytics';
@@ -94,7 +95,7 @@ export default function PublishingTabs({ initialTab = 'github', refreshAfterClou
     <div role="tabpanel" id="publishing-panel-connections" aria-labelledby={`publishing-tab-${active}`} hidden={!CONNECTION_TABS.includes(active)}>
       <PublishingConnections />
     </div>
-    <div {...panel('builds')}><PublishingBuilds refreshAfterCloudflareReturn={refreshAfterCloudflareReturn} /></div>
+    <div {...panel('builds')}><PublishingBuilds refreshAfterCloudflareReturn={refreshAfterCloudflareReturn} /><BuildAgents /></div>
     <div {...panel('hosting')}><HostingGroups /></div>
     <div {...panel('domains')}><PublishingDomains /></div>
     <div {...panel('analytics')}><div style={{ maxWidth: 760 }}><OrganizationAnalytics /></div></div>

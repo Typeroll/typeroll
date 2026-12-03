@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
 import { isSecretCryptoConfigured } from '../secret-crypto';
 import { readOrganizationAccess } from '../organization-access';
-import { buildConnector, maskConnector } from './connector-config';
+import { buildConnector, EmailConnectorInputError, maskConnector } from './connector-config';
 import { providerDescriptors, sendViaConnector } from './index';
 import { resolveSmtpHost, SmtpConfigError } from './providers/smtp';
 import { organizationEmailPath, emailSettingsRevision } from './configuration';
 
 export class OrganizationEmailError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  constructor(message: string, readonly status = 400, readonly code?: string) { super(message); }
 }
 export async function organizationEmailSummary(orgId: string) {
   const store = getStore(), saved = await store.getDoc<OrganizationEmailSettings>(organizationEmailPath(orgId));
@@ -39,7 +39,7 @@ export async function saveOrganizationEmail(orgId: string, actor: string, body: 
     if ((await readOrganizationAccess(orgId)).own_smtp && body.type !== 'smtp') throw new OrganizationEmailError('With free Cloud access, use the organization’s own SMTP account');
     if (!body.config || typeof body.config !== 'object' || Array.isArray(body.config)) throw new OrganizationEmailError('Use an object for provider settings');
     const built = buildConnector(String(body.type), String(body.from ?? ''), body.reply_to != null ? String(body.reply_to) : undefined, body.config as Record<string, unknown>, connector);
-    if (typeof built === 'string') throw new OrganizationEmailError(built);
+    if (built instanceof EmailConnectorInputError) throw new OrganizationEmailError(built.message, 400, built.code);
     if (built.type === 'smtp') try { await resolveSmtpHost(String(built.config.host ?? '')); }
       catch (error) { throw new OrganizationEmailError(error instanceof SmtpConfigError ? error.message : 'SMTP host is not allowed'); }
     connector = built;

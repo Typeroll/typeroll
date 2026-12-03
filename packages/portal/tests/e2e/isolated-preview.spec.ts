@@ -52,7 +52,10 @@ test('isolated origin keeps the actual editor and shared preview working without
     const minted = await page.request.post('/api/sites/default/preview-link', { headers: { Origin: PORTAL_ORIGIN }, data: { path: id } });
     expect(minted.status()).toBe(200);
     const link = await minted.json();
-    expect(new URL(link.url).origin).toBe(origin);
+    // Shared links run site scripts, so they never share the editor canvas origin.
+    const viewOrigin = new URL(link.url).origin;
+    expect(viewOrigin).not.toBe(origin);
+    expect(new URL(viewOrigin).hostname).toMatch(/^[a-f0-9]{32}\.localhost$/);
     await page.goto(link.url + '&consent=necessary');
     await expect(page.frameLocator('#preview').getByRole('heading', { name: 'Original heading' })).toBeVisible();
     await page.screenshot({ path: '/tmp/typeroll-isolated-portal-preview.png', fullPage: true });

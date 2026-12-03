@@ -1,6 +1,6 @@
 // Personal API tokens and MCP connections outlive the session that creates
-// them: creating one needs a recent sign-in, and a password reset or a
-// password change that signs out other sessions ends those already granted.
+// them: creating one after an older sign-in needs the person's password, and a
+// password reset or any password change ends those already granted.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'node:crypto';
 import { setRuntimeStore, type ReadWriteStore } from '../../lib/datastore';
@@ -63,35 +63,110 @@ describe('recent sign-in', () => {
     expect(hasRecentSignIn({ authSource: 'e2e' }, now)).toBe(true);
   });
 
-  it('asks for a new sign-in before creating a personal API token', async () => {
-    const request = () => new Request(`${ORIGIN}/api/account/api-tokens`, { method: 'POST', headers: { Origin: ORIGIN }, body: JSON.stringify({ name: 'Script' }) });
-    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
-    const stale = await createToken({ request: request(), cookies: {} } as never) as Response;
-    expect(stale.status).toBe(403);
-    expect(await stale.json()).toMatchObject({ code: 'reauthentication_required' });
-    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() });
-    const fresh = await createToken({ request: request(), cookies: {} } as never) as Response;
-    expect(fresh.status).toBe(201);
+});
+
+describe('confirming the password', () => {
+  const stale = (userId: string) => ({ userId, email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
+  const token = (password?: string) => createToken({ request: new Request(`${ORIGIN}/api/account/api-tokens`, { method: 'POST', headers: { Origin: ORIGIN },
+    body: JSON.stringify({ name: 'Script', ...(password !== undefined ? { password } : {}) }) }), cookies: {} } as never) as Promise<Response>;
+  const callback = 'https://client.test/callback', loopback = 'http://127.0.0.1:5555/callback';
+  const approve = (decision: string, password?: string) => complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN },
+    body: new URLSearchParams({ decision, client_id: signClientId([callback]), redirect_uri: callback, state: 'opaque', code_challenge_method: 'S256',
+      code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), ...(password !== undefined ? { password } : {}) }) }) } as never) as Promise<Response>;
+
+  it('creates a personal API token after an older sign-in only with the right password', async () => {
+    const { userId } = await signedUp('token@example.test');
+    session.mockResolvedValue(stale(userId));
+    const missing = await token();
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({ code: 'password_required' });
+    const wrong = await token('not the password at all');
+    expect(wrong.status).toBe(403);
+    expect(await wrong.json()).toMatchObject({ code: 'password_incorrect' });
+    expect((await token(PASSWORD)).status).toBe(201);
+    // Right after signing in nothing is asked.
+    session.mockResolvedValue({ ...stale(userId), signedInAtMs: Date.now() });
+    expect((await token()).status).toBe(201);
   });
 
-  it('sends an old sign-in back through the sign-in page before approving an MCP connection', async () => {
-    const callback = 'https://client.test/callback';
-    const form = (decision: string) => new URLSearchParams({ decision, client_id: signClientId([callback]), redirect_uri: callback,
-      code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), code_challenge_method: 'S256', state: 'opaque' });
-    const approve = (decision: string) => complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN }, body: form(decision) }) } as never) as Promise<Response>;
-    session.mockResolvedValue({ userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
-    const stale = await approve('allow');
-    expect(stale.status).toBe(303);
-    const location = new URL(stale.headers.get('location')!, ORIGIN);
-    expect(location.pathname).toBe('/login');
-    expect(location.searchParams.get('reauth')).toBe('1');
-    const next = new URL(location.searchParams.get('next')!, ORIGIN);
-    expect(next.pathname).toBe('/mcp/consent');
-    expect(next.searchParams.get('state')).toBe('opaque');
-    expect(next.searchParams.get('decision')).toBeNull();
-    // Cancelling never needs a new sign-in.
-    const denied = await approve('deny');
-    expect(new URL(denied.headers.get('location')!).searchParams.get('error')).toBe('access_denied');
+  it('limits password attempts, also for the right password', async () => {
+    const { userId } = await signedUp('guess@example.test');
+    session.mockResolvedValue(stale(userId));
+    for (let attempt = 0; attempt < 5; attempt++) expect((await token(`wrong password ${attempt}`)).status).toBe(403);
+    expect((await token(PASSWORD)).status).toBe(429);
+  });
+
+  it('does not count right passwords', async () => {
+    const { userId } = await signedUp('often@example.test');
+    session.mockResolvedValue(stale(userId));
+    for (let attempt = 0; attempt < 7; attempt++) expect((await token(PASSWORD)).status).toBe(201);
+  });
+
+  it('counts wrong passwords together with those of a password change', async () => {
+    const { browser, userId } = await signedUp('both@example.test');
+    session.mockResolvedValue(stale(userId));
+    const change = (currentPassword: string) => browser.post('/api/auth/change-password', { currentPassword, newPassword: 'another long password', revokeOtherSessions: false });
+    for (let attempt = 0; attempt < 2; attempt++) expect((await change(`wrong password ${attempt}`)).status).toBe(400);
+    for (let attempt = 0; attempt < 3; attempt++) expect((await token(`wrong password ${attempt}`)).status).toBe(403);
+    // A new address, so Better Auth's own limit per address cannot be what refuses.
+    browser.ip = '198.51.100.77';
+    expect((await change(PASSWORD)).status).toBe(429);
+    expect((await token(PASSWORD)).status).toBe(429);
+  });
+
+  it('checks a password nowhere outside that budget', async () => {
+    const { browser } = await signedUp('closed@example.test');
+    for (const path of ['/api/auth/verify-password', '/api/auth/verify-password/', '/api/auth/verify-password?x=1']) expect((await browser.post(path, { password: PASSWORD })).status).toBe(404);
+    expect((await browser.post('/api/auth/delete-user', { password: PASSWORD })).status).toBe(404);
+    expect((await new Browser(auth.handler, '198.51.100.41').post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password' })).status).toBe(401);
+  });
+
+  it('keeps the chosen build agent target when the password is asked for', async () => {
+    const { userId } = await signedUp('target@example.test');
+    session.mockResolvedValue(stale(userId));
+    const ask = async (target: string) => {
+      const response = await complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN },
+        body: new URLSearchParams({ decision: 'allow', client_id: signClientId([loopback]), redirect_uri: loopback, state: 'opaque', code_challenge_method: 'S256', scope: 'build_agent',
+          code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), password: 'not the password at all', build_agent_target: target }) }) } as never) as Response;
+      expect(response.status).toBe(303);
+      return new URL(response.headers.get('location')!, ORIGIN).searchParams.get('build_agent_target');
+    };
+    expect(await ask('site:org:one-site')).toBe('site:org:one-site');
+    expect(await ask('site:org:"><script>')).toBeNull();
+  });
+
+  it('never asks an account without a password, nor makes it sign in again', async () => {
+    const { userId } = await signedUp('github@example.test');
+    const context = await auth.$context;
+    for (const account of await context.internalAdapter.findAccounts(userId)) await context.internalAdapter.deleteAccount(account.id);
+    await context.internalAdapter.linkAccount({ userId, providerId: 'github', accountId: '1234' });
+    session.mockResolvedValue(stale(userId));
+    expect((await token()).status).toBe(201);
+    expect(new URL((await approve('allow')).headers.get('location')!).searchParams.get('code')).toBeTruthy();
+  });
+
+  it('refuses when accounts cannot be read', async () => {
+    session.mockResolvedValue(stale('person'));
+    vi.stubEnv('AUTH_SECRET', '');
+    expect((await token(PASSWORD)).status).toBe(503);
+  });
+
+  it('approves an MCP connection on the consent page with the password, without signing in again', async () => {
+    const { userId } = await signedUp('mcp@example.test');
+    session.mockResolvedValue(stale(userId));
+    for (const [password, code] of [[undefined, 'password_required'], ['not the password at all', 'password_incorrect']] as const) {
+      const refused = await approve('allow', password);
+      expect(refused.status).toBe(303);
+      const location = new URL(refused.headers.get('location')!, ORIGIN);
+      expect(location.pathname).toBe('/mcp/consent');
+      expect(location.searchParams.get('confirm')).toBe(code);
+      expect(location.searchParams.get('state')).toBe('opaque');
+      expect(location.search).not.toContain('not+the+password');
+      expect(location.searchParams.has('password')).toBe(false);
+    }
+    expect(new URL((await approve('allow', PASSWORD)).headers.get('location')!).searchParams.get('code')).toBeTruthy();
+    // Cancelling never needs a password.
+    expect(new URL((await approve('deny')).headers.get('location')!).searchParams.get('error')).toBe('access_denied');
   });
 });
 
@@ -114,15 +189,39 @@ describe('ending delegated credentials', () => {
     expect(await verifyApiToken(after.token)).toMatchObject({ personalUserId: userId });
   });
 
-  it('a password change that signs out other sessions ends them too and keeps this session', async () => {
+  it('a password change ends personal tokens and MCP connections even when other sessions stay signed in', async () => {
     const { browser, userId } = await signedUp('change@example.test');
-    const kept = await createPersonalConnection(userId, 'Script', 'api_token');
+    const other = new Browser(auth.handler, '198.51.100.40');
+    expect((await other.post('/api/auth/sign-in/email', { email: 'change@example.test', password: PASSWORD })).status).toBe(200);
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    const connection = await createPersonalConnection(userId, 'MCP: client.test');
     await tick();
-    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password' })).status).toBe(200);
-    expect(await verifyApiToken(kept.token)).not.toBeNull();
-    expect((await browser.post('/api/auth/change-password', { currentPassword: 'another long password', newPassword: 'a third long password', revokeOtherSessions: true })).status).toBe(200);
-    expect(await verifyApiToken(kept.token)).toBeNull();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password', revokeOtherSessions: false })).status).toBe(200);
+    expect(await verifyApiToken(token.token)).toBeNull();
+    expect(await verifyApiToken(connection.token)).toBeNull();
+    // Other browser sessions follow revokeOtherSessions.
+    expect(await (await other.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
     expect(await (await browser.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
+  });
+
+  it('a password change that signs out other sessions ends them too and keeps this session', async () => {
+    const { browser, userId } = await signedUp('change-all@example.test');
+    const other = new Browser(auth.handler, '198.51.100.41');
+    expect((await other.post('/api/auth/sign-in/email', { email: 'change-all@example.test', password: PASSWORD })).status).toBe(200);
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    await tick();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: PASSWORD, newPassword: 'another long password', revokeOtherSessions: true })).status).toBe(200);
+    expect(await verifyApiToken(token.token)).toBeNull();
+    expect(await (await other.request('/api/auth/get-session')).json()).toBeNull();
+    expect(await (await browser.request('/api/auth/get-session')).json()).toMatchObject({ user: { id: userId } });
+  });
+
+  it('a refused password change ends nothing', async () => {
+    const { browser, userId } = await signedUp('wrong@example.test');
+    const token = await createPersonalConnection(userId, 'Script', 'api_token');
+    await tick();
+    expect((await browser.post('/api/auth/change-password', { currentPassword: 'not the password at all', newPassword: 'another long password' })).status).toBe(400);
+    expect(await verifyApiToken(token.token)).toMatchObject({ personalUserId: userId });
   });
 });
 

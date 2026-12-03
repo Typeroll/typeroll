@@ -1,5 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { buildPagesHeaders, publicationPagesHeaders, withGlobalHeaders } from '../../lib/deploy/pages-headers';
+import { NO_TRANSFORM_EXTENSIONS, PAGES_HEADER_RULE_LIMIT, buildPagesHeaders, pagesHeaderRuleCount, publicationPagesHeaders, withGlobalHeaders } from '../../lib/deploy/pages-headers';
+import { MEDIA_EXTENSIONS, SVG_MEDIA_TYPE } from '../../lib/media/file-types';
+
+/**
+ * The headers Cloudflare Pages sends for `url`, modeled on its documented `_headers` behavior: every matching rule
+ * applies in file order, a `*` splat matches any characters and a `:name` placeholder one host label or path segment,
+ * a repeated header is joined with ", ", and `! Name` detaches what earlier matching rules set.
+ */
+function effectiveHeaders(file: string, url: string): Record<string, string> {
+  const target = new URL(url);
+  const headers: Record<string, string> = {};
+  let matching = false;
+  for (const line of file.split('\n')) {
+    if (!line.trim()) continue;
+    if (!/^\s/.test(line)) {
+      const absolute = line.startsWith('https://');
+      const pattern = absolute ? line.slice('https://'.length) : line;
+      const subject = absolute ? `${target.host}${target.pathname}` : target.pathname;
+      const source = pattern.split(/(\*|:[a-z]+)/).map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^./]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('');
+      matching = new RegExp(`^${source}$`).test(subject);
+      continue;
+    }
+    if (!matching) continue;
+    const value = line.trim();
+    if (value.startsWith('! ')) { delete headers[value.slice(2).toLowerCase()]; continue; }
+    const at = value.indexOf(':');
+    const name = value.slice(0, at).toLowerCase(), text = value.slice(at + 1).trim();
+    headers[name] = headers[name] ? `${headers[name]}, ${text}` : text;
+  }
+  return headers;
+}
 
 describe('buildPagesHeaders', () => {
   it('serves fixed icons as images with revalidation and immutable hashed copies', () => {
@@ -93,7 +123,8 @@ describe('publicationPagesHeaders', () => {
     expect(headers.slice(GOLDEN.length)).toBe(
       '\nhttps://www.example.com/*\n  ! Cache-Control\n  Cache-Control: public, no-cache, max-age=0, must-revalidate\n' +
       '\nhttps://www.example.com/_astro/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n' +
-      '\nhttps://www.example.com/_assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n');
+      '\nhttps://www.example.com/_assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n' +
+      NO_TRANSFORM_EXTENSIONS.flatMap(extension => [extension, extension.toUpperCase()]).map(spelling => `\nhttps://www.example.com/*.${spelling}\n  Cache-Control: no-transform\n`).join(''));
     const patterns = rules(headers).map(rule => rule.split('\n')[0]);
     // Pages applies matching rules in file order: the host page rule must come after the global
     // rules and before the host asset rules, or assets would end up with the mutable policy.
@@ -110,6 +141,45 @@ describe('publicationPagesHeaders', () => {
     for (const rule of rules(headers).filter(rule => !rule.startsWith('https://www.example.com/'))) {
       for (const line of rule.split('\n').filter(line => line.includes('Cache-Control:'))) expect(line).toContain('no-transform');
     }
+  });
+
+  it('drops no-transform only for text responses on the website host', () => {
+    const headers = publicationPagesHeaders({ ...base, transport_compression: { hosts: ['www.example.com'] } });
+    const cache = (url: string) => effectiveHeaders(headers, url)['cache-control'];
+    const MUTABLE = 'public, no-cache, max-age=0, must-revalidate', IMMUTABLE = 'public, max-age=31536000, immutable';
+    // Text: pages, stylesheets, scripts, feeds and SVG are sent compressed.
+    for (const path of ['/', '/about/', '/blog/post/', '/sitemap.xml', '/robots.txt', '/index.md', '/media/logo.svg']) expect(cache(`https://www.example.com${path}`)).toBe(MUTABLE);
+    for (const path of ['/_astro/site.Ab12.css', '/_astro/page.Cd34.js', '/_assets/apps/x/0123456789abcdef/events.css']) expect(cache(`https://www.example.com${path}`)).toBe(IMMUTABLE);
+    // Binary media keep exactly the policy they had before compression: no Cloudflare feature may change their bytes.
+    for (const path of ['/media/photo.jpg', '/media/IMG_0001.JPG', '/media/2024/01/clip.mp4', '/files/terms.pdf', '/favicon.ico', '/media/song.mp3', '/media/a.webp'])
+      expect(cache(`https://www.example.com${path}`)).toBe(`${MUTABLE}, no-transform`);
+    for (const path of ['/_astro/hero.Ef56.avif', '/_astro/photo.Gh78.webp', '/_assets/fonts/inter-latin.woff2', '/_assets/fonts/serif.ttf', '/_assets/icons/icon-192.png'])
+      expect(cache(`https://www.example.com${path}`)).toBe(`${IMMUTABLE}, no-transform`);
+    // Every other host keeps no-transform on everything, byte-identical to a publication without compression.
+    for (const url of ['https://abc.typeroll-x.pages.dev/', 'https://old.example.com/about/', 'https://site.sites.example.net/_astro/site.css', 'https://abc.typeroll-x.pages.dev/media/photo.jpg']) {
+      expect(cache(url)).toBe(effectiveHeaders(GOLDEN, url)['cache-control']);
+      expect(cache(url)).toMatch(/no-transform$/);
+    }
+    // The other headers of the website host are unchanged.
+    const page = effectiveHeaders(headers, 'https://www.example.com/'), golden = effectiveHeaders(GOLDEN, 'https://www.example.com/');
+    expect({ ...page, 'cache-control': undefined }).toEqual({ ...golden, 'cache-control': undefined });
+    expect(effectiveHeaders(headers, 'https://www.example.com/media/logo.svg')['content-security-policy']).toContain('sandbox');
+  });
+
+  it('keeps every binary media type of the library and stays within the Pages rule limit', () => {
+    const library = new Set(Object.entries(MEDIA_EXTENSIONS).filter(([type]) => type !== SVG_MEDIA_TYPE).flatMap(([, extensions]) => extensions));
+    for (const extension of library) expect(NO_TRANSFORM_EXTENSIONS).toContain(extension);
+    expect(NO_TRANSFORM_EXTENSIONS).not.toContain('svg');
+    const headers = publicationPagesHeaders({ ...base, transport_compression: { hosts: ['www.example.com'] } });
+    expect(pagesHeaderRuleCount(headers)).toBeLessThanOrEqual(PAGES_HEADER_RULE_LIMIT);
+    expect(headers.split('\n').every(line => line.length <= 2000)).toBe(true);
+    const patterns = headers.split('\n').filter(line => line && !/^\s/.test(line));
+    expect(patterns.every(pattern => (pattern.match(/\*/g) ?? []).length <= 1)).toBe(true);
+    // A file that would pass the limit keeps no-transform on the website host instead of losing rules.
+    const many = Array.from({ length: 40 }, (_, index) => `old${index}.example.com`);
+    const crowded = publicationPagesHeaders({ ...base, previous_website_hosts: many, transport_compression: { hosts: ['www.example.com'] } });
+    expect(crowded).toBe(publicationPagesHeaders({ ...base, previous_website_hosts: many }));
+    expect(effectiveHeaders(crowded, 'https://www.example.com/')['cache-control']).toMatch(/no-transform$/);
   });
 
   it.each([

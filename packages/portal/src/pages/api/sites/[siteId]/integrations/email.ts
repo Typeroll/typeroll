@@ -21,7 +21,7 @@ import {
 } from '../../../../../lib/email/site-email-settings';
 
 function failure(error: unknown): Response {
-  if (error instanceof EmailSettingsError) return json({ error: error.message }, error.status);
+  if (error instanceof EmailSettingsError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
   throw error;
 }
 

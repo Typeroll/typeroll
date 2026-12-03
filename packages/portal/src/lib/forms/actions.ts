@@ -39,17 +39,20 @@ const MAX_VISITOR_RECIPIENTS = 3;
 export const VISITOR_RECIPIENT_DAILY_LIMIT = 100;
 const VISITOR_RECIPIENT_QUOTA_SENDER = 'core:forms:submitted-recipients';
 
+/** One spelling per mailbox for counting: `A@x.com` and ` a@X.com` share a budget. */
+const normalizedAddress = (address: string) => address.trim().toLowerCase();
+
 /**
  * Addresses in a built message that came from submitted values rather than
- * from the action's own configuration (lower-cased, de-duplicated).
+ * from the action's own configuration (normalized, de-duplicated).
  */
 export function visitorChosenRecipients(config: Partial<EmailActionConfig>, message: Pick<EmailMessage, 'to' | 'cc' | 'bcc'>): string[] {
   const out = new Set<string>();
   const pairs: Array<[string | undefined, string | undefined]> = [[config.to, message.to], [config.cc, message.cc], [config.bcc, message.bcc]];
   for (const [template, resolved] of pairs) {
     if (typeof template !== 'string' || !template.includes('{{') || !resolved) continue;
-    const configured = new Set(template.replace(/\{\{\{?[^}]*\}?\}\}/g, ',').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
-    for (const address of resolved.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+    const configured = new Set(template.replace(/\{\{\{?[^}]*\}?\}\}/g, ',').split(',').map(normalizedAddress).filter(Boolean));
+    for (const address of resolved.split(',').map(normalizedAddress).filter(Boolean)) {
       if (!configured.has(address)) out.add(address);
     }
   }
@@ -58,9 +61,12 @@ export function visitorChosenRecipients(config: Partial<EmailActionConfig>, mess
 
 /** Whether an email to these visitor-chosen recipients may go out now; counts it against each address's budget. */
 async function visitorRecipientsAllowed(orgId: string, siteId: string, recipients: string[]): Promise<boolean> {
-  if (recipients.length > MAX_VISITOR_RECIPIENTS) return false;
+  // Key on the normalized address whatever the caller passed, de-duplicated,
+  // so one mailbox never gets a second budget from a different spelling.
+  const addresses = [...new Set(recipients.map(normalizedAddress).filter(Boolean))];
+  if (addresses.length > MAX_VISITOR_RECIPIENTS) return false;
   let allowed = true;
-  for (const address of recipients) {
+  for (const address of addresses) {
     const result = await rateLimit(`forms-email-recipient:${orgId}:${siteId}:${address}`, VISITOR_RECIPIENT_LIMIT, VISITOR_RECIPIENT_WINDOW_MS, { scope: paths.site(orgId, siteId) });
     if (!result.allowed) allowed = false;
   }

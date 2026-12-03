@@ -16,7 +16,7 @@ export const emailTools: ToolDef[] = [
   {
     name: 'set_email_settings',
     description:
-      "Connect or change the site's outgoing email provider, like Settings → Email & notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one. Then call send_test_email. Admin permission required.",
+      "Connect or change the site's outgoing email provider, like Settings → Email & notifications in the portal. Read get_email_settings first for the provider field schema. Examples: postmark config { server_token, message_stream? }; smtp config { host, port?, secure?, user?, password? }. Secrets are encrypted server-side and never returned; omit a secret (or send the masked value) to keep the stored one, which works only while the provider type and every other config field are unchanged. Changing any of them without the secret fails with 400 email_secret_required: ask the user to enter it in the portal. Then call send_test_email. Admin permission required.",
     inputSchema: {
       type: z.string().min(1).optional().describe('Provider type when configuring this site’s own account.'),
       from: z.string().min(1).optional().describe('Sender when configuring this site’s own account.'),
@@ -35,24 +35,24 @@ export const emailTools: ToolDef[] = [
   },
   {
     name: 'get_organization_email_settings', noSite: true,
-    description: 'Read the selected Organization’s shared email account with secrets masked, its exact revision and the owned Sites allowed to use it. Only a current Organization owner, through a personal connection or an owner-issued organization API key, can manage this account. Site keys are refused.',
+    description: 'Read the selected Organization’s shared email account with secrets masked, its exact revision and the owned Sites allowed to use it. Only a current Organization owner can read it, through a personal connection or an owner-issued organization API key; changes, tests and disconnection need the owner’s personal connection. Site keys are refused.',
     inputSchema: {}, handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/email'))),
   },
   {
     name: 'set_organization_email_settings', noSite: true,
-    description: 'Configure the Organization’s shared email account or its explicit Site grants. Read get_organization_email_settings first and pass its expected_revision. Prefer entering secrets in the portal; never repeat a secret. Omitted fields preserve the account or grants; a new account allows no Sites by default. Sites must still select the organization account themselves and retain their own campaign budgets. Owner authority is required.',
+    description: 'Configure the Organization’s shared email account or its explicit Site grants. Read get_organization_email_settings first and pass its expected_revision. Prefer entering secrets in the portal; never repeat a secret. Omitted fields preserve the account or grants; a new account allows no Sites by default. A stored secret is kept only while the provider type and every other config field are unchanged; otherwise the call fails with 400 email_secret_required. Sites must still select the organization account themselves and retain their own campaign budgets. Requires a current owner’s personal connection; organization API keys are refused.',
     inputSchema: { expected_revision: z.string().regex(/^[a-f0-9]{64}$/), type: z.string().optional(), from: z.string().optional(), reply_to: z.string().optional(), config: z.record(z.string(), z.unknown()).optional(), allowed_site_ids: z.array(z.string()).max(1000).optional() },
     handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPut('organization/email', args))),
   },
   {
     name: 'remove_organization_email_settings', noSite: true,
-    description: 'Disconnect the Organization’s shared mail account and withdraw all Site grants. Sites using it stop sending through that account; they do not silently fall back to another account. Requires the current expected_revision, Organization owner authority and the user’s approval for this disconnection.',
+    description: 'Disconnect the Organization’s shared mail account and withdraw all Site grants. Sites using it stop sending through that account; they do not silently fall back to another account. Requires the current expected_revision, a current owner’s personal connection (organization API keys are refused) and the user’s approval for this disconnection.',
     inputSchema: { expected_revision: z.string().regex(/^[a-f0-9]{64}$/) },
     handler: withErrorBoundary(async (args, { client }) => ok(await client.rootDelete('organization/email', args))),
   },
   {
     name: 'send_organization_test_email', noSite: true,
-    description: 'Send one test through the stored Organization mail account, only when the user requested this test and recipient. Requires Organization owner authority. It does not start a campaign or grant Site access.',
+    description: 'Send one test through the stored Organization mail account, only when the user requested this test and recipient. Requires a current owner’s personal connection; organization API keys are refused. It does not start a campaign or grant Site access.',
     inputSchema: { to: z.string().min(3) },
     handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPost('organization/email', args))),
   },
@@ -65,7 +65,7 @@ export const emailTools: ToolDef[] = [
   {
     name: 'send_test_email',
     description:
-      'Send a test email through the stored email connector to check it works, like "Send test" in the portal. Save the connector with set_email_settings first. Admin permission required.',
+      'Send a test email through the stored email connector to check it works, like "Send test" in the portal. Save the connector with set_email_settings first. `to` must be exactly one address (400 invalid_test_recipient otherwise); each test counts against the site\'s daily transactional mail limit (429 when reached). Admin permission required.',
     inputSchema: {
       to: z.string().min(3).describe('Recipient address for the test message.'),
     },

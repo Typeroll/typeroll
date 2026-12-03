@@ -11,6 +11,8 @@ interface Props {
   onClose: () => void;
   onUpdated: (next: Media) => void;
   onDeleted: () => void;
+  /** Publishing a PDF is a Site admin action, like a deploy; the route enforces it too. */
+  canPublishFiles?: boolean;
 }
 
 type Status = 'idle' | 'saving' | 'saved' | 'error';
@@ -22,7 +24,7 @@ function bytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function MediaDetail({ siteId, item, onClose, onUpdated, onDeleted }: Props) {
+export default function MediaDetail({ siteId, item, onClose, onUpdated, onDeleted, canPublishFiles = false }: Props) {
   const [draft, setDraft] = useState<Media>(item);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -199,10 +201,11 @@ export default function MediaDetail({ siteId, item, onClose, onUpdated, onDelete
               <p className="mdetail__hint">Anyone with this link can open the file without signing in. This link stays available until the file is deleted.</p>
             </> : <>
               <p className="mdetail__hint">{!ready ? 'No verified file is available for preview or selection.' : item.file_publication?.state === 'pending' ? 'The copy may already be public. Retry publication to verify its address before sharing it.' : 'Preview is available to signed-in site members. It is not a public sharing link.'}</p>
-              {kind === 'pdf' && <>
+              {kind === 'pdf' && canPublishFiles && <>
                 <button type="button" className="btn" onClick={publishFile} disabled={publishing || busy || !ready || status === 'saving'}>{publishing ? 'Publishing and verifying…' : 'Publish PDF'}</button>
                 <p className="mdetail__hint">Makes this PDF public on your organization’s media domain. No website build or image preparation is needed.</p>
               </>}
+              {kind === 'pdf' && !canPublishFiles && ready && <p className="mdetail__hint">A Site administrator can publish this PDF.</p>}
               {kind !== 'pdf' && ready && <p className="mdetail__hint">Publish a page that uses this file to make it public.</p>}
             </>}
             {publicationError && <p role="alert" className="mdetail__hint">{publicationError}</p>}

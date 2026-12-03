@@ -13,6 +13,7 @@
 // meaning.
 
 import { looksLikeBlockClipboard, type Block } from '@typeroll/shared';
+import { postWithScriptConsent } from './package-import-model';
 
 export interface CopyResponse {
   clipboard_text: string;
@@ -76,13 +77,13 @@ export async function copyBlocksToClipboard(siteId: string, pageId: string, bloc
 }
 
 /** Paste copied blocks after a block (or at the end of the page). */
-export async function pasteClipboardText(siteId: string, pageId: string, text: string, afterBlockId?: string | null): Promise<PasteResponse> {
-  const response = await fetch(`${clipboardApi(siteId)}/paste`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ clipboard: text, page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) }),
-  });
-  if (!response.ok) throw await failure(response, 'Pasting');
-  return await response.json() as PasteResponse;
+export async function pasteClipboardText(siteId: string, pageId: string, text: string, afterBlockId?: string | null,
+  options: { fetchImpl?: typeof fetch; confirm?: (text: string) => boolean } = {}): Promise<PasteResponse> {
+  // Blocks with JavaScript are pasted only once the person allows it (package_scripts_confirmation_required).
+  const { response, body } = await postWithScriptConsent(`${clipboardApi(siteId)}/paste`,
+    { clipboard: text, page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) }, options);
+  if (!response.ok) throw new Error((body as { error?: string } | null)?.error || `Pasting failed (${response.status})`);
+  return body as PasteResponse;
 }
 
 /** "Copied 1 block", "Cut 2 blocks". */

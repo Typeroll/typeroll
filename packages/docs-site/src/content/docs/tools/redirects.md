@@ -166,6 +166,22 @@ lists and rules are not replaced. List contents are checked before the Pages
 deployment, then activated after candidate verification. Domain rollback restores
 only that publication's mappings and preserves other Sites and later publications.
 
+Typeroll owns its list entries per Site and Version, not per website address.
+Each publication replaces all of its Version's entries, so an address the Version
+moved away from keeps no old overflow. Each publication also removes Typeroll
+entries whose Site has been deleted, whose Version has been deleted, or whose
+address the Site no longer holds in its domain settings or as its generated
+address. An archived Site keeps its entries: archiving is reversible and its
+generated address keeps serving the last publication. Deleting a Site or a
+Version, or saving domain settings that release an address, also starts this
+cleanup immediately. That cleanup is bounded and best effort: it never blocks
+the deletion or the saved settings, and the next publication in that hosting
+account finishes it. If ownership cannot be read, nothing is removed. A list
+that contains an entry Typeroll did not write still stops with
+`bulk_redirect_conflict`, and customer-owned lists and rules are never changed.
+Entries written by earlier Core releases are recognized and replaced on the
+next change.
+
 Bulk rules apply at the proxied website address, not at an immutable
 `pages.dev` candidate. Typeroll verifies their status and destination on the
 website address before reporting the publication as succeeded. The website

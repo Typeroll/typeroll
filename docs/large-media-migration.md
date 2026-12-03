@@ -57,6 +57,13 @@ Object grants and final local materialization are issued in slices of at most 10
 media entries. This prevents large libraries from putting every signed object URL
 into a single claim response or grant document. Engines negotiate this capability
 with the frozen renderer; older templates retain their original access path.
+When a publication's media is already prepared, an engine may ask for a narrower
+grant that omits the entries it can reuse. Core allows that only when a cloud
+engine runs exactly this Core's generated source and the frozen `scripts/media.mjs`
+declares the same `PREPARED_ENTRY_KEY_FORMAT`; an older engine, a local build
+agent or an older frozen renderer keeps the full slice, because each side would
+otherwise decide reuse with a different key and the build would need an object
+outside its grant.
 Direct uploads follow the Cloudflare Pages limits of 20,000 files and 25 MiB per
 file, with no total size limit (512 MiB before Core 0.2.150). Large outputs are
 uploaded in runs of at most 256 MiB and 4,000 files and deployed once; legacy

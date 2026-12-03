@@ -32,5 +32,5 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     renderVersion: body.render_version as number | undefined,
     previewEpoch: site.preview_epoch,
   });
-  return json({ url: `${isolatedPreviewOrigin({ org_id: owner_org_id, site_id: site.id, version_id: versionId }) ?? ''}/preview/${site.id}/${path}?t=${encodeURIComponent(token)}`, expires_at: expiresAt });
+  return json({ url: `${isolatedPreviewOrigin({ org_id: owner_org_id, site_id: site.id, version_id: versionId }, 'view') ?? ''}/preview/${site.id}/${path}?t=${encodeURIComponent(token)}`, expires_at: expiresAt });
 };

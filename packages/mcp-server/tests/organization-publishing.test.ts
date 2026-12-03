@@ -8,6 +8,7 @@ const organizationTools = [
   'check_organization_github_permissions', 'diagnose_organization_github_connection', 'diagnose_organization_cloudflare_connection',
   'setup_organization_build_engine', 'select_organization_build_provider', 'cancel_organization_build', 'set_organization_build_auto_update',
   'read_organization_build_engine', 'check_organization_build_access',
+  'set_organization_local_builds', 'list_organization_build_agents', 'set_organization_build_agent_active', 'revoke_organization_build_agent',
   'list_hosting_groups', 'save_hosting_group', 'connect_hosting_group',
   'list_organization_publishing_domains', 'configure_organization_publishing_domains',
   'read_organization_media_migration', 'retry_organization_media_migration',

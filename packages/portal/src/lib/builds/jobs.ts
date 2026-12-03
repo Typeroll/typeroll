@@ -16,6 +16,7 @@ import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type B
 import { buildStorage } from './storage';
 import { freezeBuildMedia } from './media-source';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
+import { readyAgentFor } from './agents';
 
 export async function enqueueBuild(config: EngineConfiguration, identity: Omit<BuildIdentity, 'source_sha256' | 'protocol' | 'node_version'>, files: Record<string, string>, kind: BuildInput['kind'] = 'publication', options: { requeueFailed?: boolean; directUpload?: boolean; warmParent?: string } = {}) {
   if (kind === 'publication' && !files['packages/site-template/src/lib/publication-validation.mjs'])
@@ -40,7 +41,8 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const supportsMediaBatches = files['scripts/media.mjs']?.includes('export async function prepareMediaBatch(');
   const mediaTotal = kind === 'static_verification' ? JSON.parse(files['verification.json']).checks.length : supportsMediaBatches ? (publication?.media_manifest?.entries?.length ?? 0) + (publication?.retained_media_manifests ?? []).reduce((sum: number, manifest: any) => sum + manifest.entries.length, 0) : 0;
   const scope = publication && kind === 'publication' ? mediaPreparationScope(publication) : null;
-  const reuse = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const proven = scope && publication.media_preparation_scope?.reused === true && publication.media_preparation_scope.scope === scope.scope && publication.media_preparation_scope.recipe === scope.recipe && scope.total === mediaTotal ? mediaTotal : 0;
+  const reuse = proven && await mediaReuseHeld(identity.org_id, identity.site_id) ? 0 : proven;
   const dependencyScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME) : null;
   const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
@@ -58,11 +60,49 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   return queued;
 }
 
+/**
+ * A publication may skip media preparation when a verified earlier
+ * publication proves it (media_preparation_scope.reused). That proof cannot
+ * see a prepared file removed since then: materialization then fails
+ * ("Prepared media is unavailable"), and every redeploy would reuse the same
+ * proof and fail the same way. So a Site whose reusing build failed in the
+ * media stage is held to full preparation until a publication that prepared
+ * everything completes. The hold lives in Core, so it also works with engines
+ * and frozen renderers that predate it. Tasks are ordered by when they were
+ * queued, so a late-read old failure cannot undo a newer full preparation.
+ */
+export const mediaReuseHoldPath = (org: string, site: string) => `organizations/${org}/media_preparation_holds/${site}`;
+export interface MediaReuseHold { held: boolean; failed_task: string | null; failed_queued_at: number; cleared_queued_at: number }
+
+/** Unreadable state never grants reuse: a full preparation is always correct, only slower. */
+async function mediaReuseHeld(org: string, site: string) {
+  try { return (await getStore().getDoc<MediaReuseHold>(mediaReuseHoldPath(org, site)))?.held === true; }
+  catch { return true; }
+}
+
+async function recordMediaReuseOutcome(org: string, key: string, task: BuildTask) {
+  const failedReuse = task.status === 'failed' && (task.media_reused ?? 0) > 0 && /^media_/.test(task.error_code ?? '');
+  const fullPreparation = task.status === 'completed' && (task.media_reused ?? 0) === 0 && (task.media_total ?? 0) > 0;
+  if ((!failedReuse && !fullPreparation) || !task.identity?.site_id) return;
+  const store = getStore(), path = mediaReuseHoldPath(org, task.identity.site_id), queuedAt = task.created_at ?? 0;
+  const hold = await store.getDoc<MediaReuseHold>(path);
+  if (failedReuse) {
+    if (hold && (hold.cleared_queued_at > queuedAt || (hold.held && hold.failed_queued_at >= queuedAt))) return;
+    await store.setDoc(path, { held: true, failed_task: key, failed_queued_at: queuedAt, cleared_queued_at: hold?.cleared_queued_at ?? 0 } satisfies MediaReuseHold);
+    return;
+  }
+  if (!hold?.held || queuedAt < hold.failed_queued_at) return;
+  // Static verification counts its checks in media_total; only a publication prepares media.
+  if ((await store.getDoc<BuildInput>(buildInputPath(org, key)))?.kind !== 'publication') return;
+  await store.setDoc(path, { ...hold, held: false, cleared_queued_at: queuedAt } satisfies MediaReuseHold);
+}
+
 /** Whether a runner claimed another step of this organization since `since` (it served that step instead). */
 export async function runnerServedAnotherStep(org: string, key: string, since: number) {
   if (!Number.isFinite(since) || since <= 0) return false;
-  const claimed = await getStore().listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'claimed_at', op: '>=', value: since }], limit: 5 });
-  return claimed.some(task => task.id !== key);
+  const claimed = await getStore().listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'claimed_at', op: '>=', value: since }], limit: 10 });
+  // A local build agent's claim says nothing about the provider runner this dispatch started.
+  return claimed.some(task => task.id !== key && task.runner?.type !== 'agent');
 }
 
 /** Explicit dispatch is serialized separately from claims; retries never change the frozen source. */
@@ -83,6 +123,7 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
     throw new ConnectionError('The verification runner did not start before the queue deadline. Retry verification without rebuilding.', 409, 'build_queue_timeout');
   }
   if (buildDeadline(task) <= Date.now() || task.attempt >= buildAttemptLimit(task)) throw new ConnectionError('The shared build timed out. Retry the publication.', 409, 'shared_build_timeout');
+  if (await holdForBuildAgent(org, key, task, input)) return;
   if (config.provider === 'github') return dispatchPendingGithubBuild(org, key, config, task, input);
   const client = await cloudflareClient(org);
   if (input.dispatch_uncertain) {
@@ -111,7 +152,7 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   // starts and exhaust their retry limit before they have had a turn.
   const now = Date.now();
   const waiting = describeBuildQueue({ id: key, task, input },
-    (await readQueueEntries(org)).filter(entry => !queuedBuildExpired(entry.task, now)), now);
+    (await readQueueEntries(org)).filter(entry => !queuedBuildExpired(entry.task, now) && !heldForAgent(entry.input, now)), now);
   if (waiting && (waiting.ahead > 0 || waiting.running_kinds.length > 0)) return;
   // The first dispatch can use a runner started ahead of this step. It is the
   // dispatch from then on: provider status, stopped-and-redispatch and the
@@ -142,6 +183,33 @@ export async function dispatchPendingBuild(org: string, key: string, config: Eng
   } catch { /* Preserve uncertainty until provider history or a claimed task establishes the outcome. */ }
 }
 
+const heldForAgent = (input: BuildInput | null, now: number) => (input?.agent_hold_until ?? 0) > now;
+
+/**
+ * Keep a queued step for a local build agent instead of dispatching the cloud
+ * engine: while its Site is enabled for local builds, an agent that may build
+ * it is online with a free slot, no cloud dispatch is outstanding, and less
+ * than `fallback_ms` passed since the step was queued. The hold is recorded
+ * on the step's input (agent_hold_until), which keeps engine runners from
+ * claiming it and lets the publication recheck exactly when it ends; the
+ * existing continuation then dispatches the cloud engine. Returns false, and
+ * releases an earlier hold, when the cloud engine should be dispatched now.
+ * An agent's claim never changes dispatch_attempt.
+ */
+async function holdForBuildAgent(org: string, key: string, task: BuildTask, input: BuildInput, now = Date.now()): Promise<boolean> {
+  const queuedAt = task.queued_at ?? task.created_at;
+  const outstanding = !!input.dispatch_id || !!input.dispatch_uncertain;
+  const settings = task.status === 'queued' && !task.cloud_only && !outstanding && Number.isFinite(queuedAt) ? await readyAgentFor(org, task.identity.site_id, input.kind, now) : null;
+  const until = settings ? queuedAt + settings.fallback_ms : 0;
+  const store = getStore(), path = buildInputPath(org, key);
+  if (settings && now < until) {
+    if (input.agent_hold_until !== until) await store.compareAndUpdateDoc<BuildInput>(path, current => !current.dispatch_id && !current.dispatch_uncertain, { agent_hold_until: until });
+    return true;
+  }
+  if ((input.agent_hold_until ?? 0) > now) { await store.updateDoc(path, { agent_hold_until: 0 }); input.agent_hold_until = 0; }
+  return false;
+}
+
 /**
  * A runner started ahead of a step is adopted only this long after it was
  * started. It started no earlier than that, so it still asks for work for at
@@ -168,10 +236,12 @@ const supportsPrewarm = (config: EngineConfiguration | null | undefined): config
  * organization and claims only its steps; it receives no source until it
  * claims a frozen step.
  */
-export async function prewarmBuildRunner(org: string, config?: EngineConfiguration | null): Promise<{ started: boolean; reason?: string; build_uuid?: string }> {
+export async function prewarmBuildRunner(org: string, config?: EngineConfiguration | null, siteId?: string): Promise<{ started: boolean; reason?: string; build_uuid?: string }> {
   try {
     const engine = config === undefined ? await readEngineConfiguration(org) : config;
     if (!supportsPrewarm(engine)) return { started: false, reason: 'engine_unsupported' };
+    // A started runner would claim the step before a local agent could.
+    if (siteId && await readyAgentFor(org, siteId, 'publication')) return { started: false, reason: 'build_agent_ready' };
     const store = getStore(), path = buildRunnerPrewarmPath(org);
     const active = await store.listDocs<BuildTask>(buildTasksPath(org), { filters: [{ field: 'status', op: 'in', value: ['queued', 'running'] }], limit: 1 });
     if (active.length) return { started: false, reason: 'runner_busy' };
@@ -227,6 +297,8 @@ export async function completedBuild(org: string, key: string) {
   let task = await getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`);
   if (!task) throw new ConnectionError('The frozen build was not found.', 409);
   if (queuedBuildExpired(task)) { await expireQueuedBuild(getStore(), org, key); task = (await getStore().getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`))!; }
+  // Best effort: it must never replace the build's own outcome or failure message.
+  await recordMediaReuseOutcome(org, key, task).catch(error => console.warn(`[builds] media preparation hold for ${key} not recorded: ${error instanceof Error ? error.message : String(error)}`));
   if (['failed', 'cancelled'].includes(task.status)) {
     if (task.seo_report && !task.seo_report.passed) {
       const issue = task.seo_report.errors[0];

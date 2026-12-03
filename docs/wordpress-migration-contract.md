@@ -122,6 +122,16 @@ menu; one an edited menu fills stays there and is logged. A menu id that
 already exists is preserved, so a rerun changes nothing. Unreadable menus are
 logged and never fail the migration.
 
+## Redirects
+
+Redirects imported from the helper plugin and generated from the slug map pass
+`validateRedirectPattern` and the `_redirects` line check
+(`isPagesRedirectLineSafe`) before they are stored. An invalid rule is skipped,
+logged as a warning with its JSON-escaped paths and counted in
+`redirects_skipped_invalid`; it never fails the migration. `pagesRedirectsFile`
+independently leaves out any stored rule whose path contains whitespace or a
+control character, so no writer can add a line to `_redirects`.
+
 ## Evidence
 
 Run focused workflow, taxonomy, media preservation and launch-report tests; the

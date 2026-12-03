@@ -96,6 +96,21 @@ export function buildPagesHeaders(baseDomain?: string): string {
   return lines.join('\n');
 }
 
+/**
+ * Binary formats a publication can serve from its website host: media library types (portal lib/media/file-types.ts,
+ * except text-based SVG), theme and app fonts, and downloads. Only text gains from transport compression, and these
+ * keep `no-transform` so no Cloudflare feature (Polish, Mirage and similar) can change their verified bytes. Pages
+ * matches case-sensitively, so the upper-case spelling of each is listed too.
+ */
+export const NO_TRANSFORM_EXTENSIONS: readonly string[] = Object.freeze([
+  'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'apng', 'gif', 'webp', 'avif', 'ico', 'bmp', 'tif', 'tiff', 'heic', 'heif', 'jxl',
+  'mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'oga',
+  'woff', 'woff2', 'ttf', 'otf', 'eot',
+  'pdf', 'bin',
+]);
+/** Cloudflare Pages honors at most this many rules in a `_headers` file. */
+export const PAGES_HEADER_RULE_LIMIT = 100;
+
 const PLAIN_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MUTABLE_CACHE = 'public, no-cache, max-age=0, must-revalidate';
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
@@ -128,7 +143,9 @@ export interface PublicationHeadersInput {
  * The `_headers` file of a publication. Without `transport_compression` the output is byte-identical to earlier
  * Core releases. With it, rules for each listed host follow every other rule: Pages applies matching rules in file
  * order, and each `! Cache-Control` detaches the policy of earlier rules, so the host `/*` rule replaces the
- * global policy and the host asset rules, after it, replace that again for hashed assets.
+ * global policy and the host asset rules, after it, replace that again for hashed assets. The host's binary
+ * extension rules come last and only append `no-transform`, which Pages joins to the policy before it, so only text
+ * responses lose it. A file that would exceed the Pages rule limit keeps `no-transform` on every host instead.
  */
 export function publicationPagesHeaders(input: PublicationHeadersInput): string {
   let headers = withGlobalHeaders(buildPagesHeaders(), input.global);
@@ -138,9 +155,18 @@ export function publicationPagesHeaders(input: PublicationHeadersInput): string 
     if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host) || host === input.website_host) throw new Error('Invalid previous website host');
     headers += `\nhttps://${host}/*\n  X-Robots-Tag: noindex, nofollow\n`;
   }
+  let compression = '';
   for (const host of transportCompressionHeaderHosts(input.transport_compression, input.website_host, input.previous_website_hosts)) {
-    headers += `\nhttps://${host}/*\n  ! Cache-Control\n  Cache-Control: ${MUTABLE_CACHE}\n`;
-    for (const assets of ['_astro', '_assets']) headers += `\nhttps://${host}/${assets}/*\n  ! Cache-Control\n  Cache-Control: ${IMMUTABLE_CACHE}\n`;
+    compression += `\nhttps://${host}/*\n  ! Cache-Control\n  Cache-Control: ${MUTABLE_CACHE}\n`;
+    for (const assets of ['_astro', '_assets']) compression += `\nhttps://${host}/${assets}/*\n  ! Cache-Control\n  Cache-Control: ${IMMUTABLE_CACHE}\n`;
+    for (const extension of NO_TRANSFORM_EXTENSIONS) {
+      for (const spelling of [extension, extension.toUpperCase()]) compression += `\nhttps://${host}/*.${spelling}\n  Cache-Control: no-transform\n`;
+    }
   }
-  return headers;
+  return pagesHeaderRuleCount(headers + compression) <= PAGES_HEADER_RULE_LIMIT ? headers + compression : headers;
+}
+
+/** The number of rules (path or URL patterns) in a `_headers` file. */
+export function pagesHeaderRuleCount(headers: string): number {
+  return headers.split('\n').filter(line => line.trim() && !/^\s/.test(line) && !line.startsWith('#')).length;
 }

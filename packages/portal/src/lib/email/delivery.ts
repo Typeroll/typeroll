@@ -5,7 +5,7 @@ import { getStore } from '../datastore';
 import { sendViaConnector } from './index';
 import type { EmailMessage, SendResult } from './types';
 import { EMAIL_BODY_FORMATS, linkedTextToHtml, linkedTextToPlain, type EmailBodyFormat } from './linked-text';
-import { queueOptoutPath, queueRecipientDigest } from './optouts';
+import { DEFAULT_DELIVERY_GROUP, queueOptoutPath, queueRecipientDigest } from './optouts';
 import { readSiteEmailConfiguration } from './configuration';
 
 export type DeliveryStatus = 'dispatching' | 'accepted' | 'delivered' | 'failed' | 'unknown' | 'bounced' | 'complained';
@@ -66,7 +66,11 @@ export async function sendApplicationEmail(scope: MailScope,
   const path = receiptPath(scope, id);
   const fingerprint = hash(JSON.stringify([input.to.trim().toLowerCase(), input.subject, input.text, ...(input.calendar ? [input.calendar] : []), ...(dependencies.forwarding ? [dependencies.forwarding] : []), ...(linked ? ['format:linked_text'] : []), ...(bulk ? ['category:bulk', dependencies.deliveryGroup ?? null] : [])]));
   const recipient = hash(`${scope.orgId}\0${scope.siteId}\0${input.to.trim().toLowerCase()}`);
-  const groupOptout = dependencies.deliveryGroup ? queueOptoutPath(scope, queueRecipientDigest(scope, dependencies.deliveryGroup, input.to)) : null;
+  // Bulk mail always checks an opt-out, in the default group when it names
+  // none. Transactional mail checks one only when it names a group. The
+  // fingerprint keeps the group as given, so existing receipts stay idempotent.
+  const optoutGroup = dependencies.deliveryGroup ?? (bulk ? DEFAULT_DELIVERY_GROUP : undefined);
+  const groupOptout = optoutGroup ? queueOptoutPath(scope, queueRecipientDigest(scope, optoutGroup, input.to)) : null;
   const now = new Date().toISOString();
   const receipt: DeliveryReceipt = { ...scope, id, fingerprint, category: bulk ? 'bulk' : 'transactional', recipient_digest: recipient, provider: connector.type,
     status: 'dispatching', attempts: 0, created_at: now, updated_at: now, events: [] };

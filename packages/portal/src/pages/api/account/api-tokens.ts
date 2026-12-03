@@ -7,14 +7,15 @@
 // request and is shown only once. REST calls name their organization with the
 // Typeroll-Organization header. Optional limits narrow it to some
 // organizations, to reads, or to a period; at most 20 can be active. Creating
-// one needs a sign-in from the last ten minutes.
+// one needs a sign-in from the last ten minutes or the person's password
+// (`password`).
 
 import type { APIRoute } from 'astro';
 import { getSession } from '../../../lib/auth';
 import { requireAuthOrigin, limitAuthRequest, readAuthBody } from '../../../lib/auth-request';
 import { createPersonalConnection, listPersonalConnections } from '../../../lib/api-keys';
 import { personalOrganizations } from '../../../lib/personal-site-access';
-import { hasRecentSignIn, REAUTHENTICATION_REQUIRED } from '../../../lib/recent-sign-in';
+import { confirmPassword } from '../../../lib/password-confirmation';
 
 const MAX_ACTIVE_TOKENS = 20;
 const EXPIRY_DAYS = new Set([30, 90, 365]);
@@ -25,12 +26,13 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   if (origin) return origin;
   const session = await getSession(cookies);
   if (!session) return reply({ error: 'Sign in again.' }, 401);
-  if (!hasRecentSignIn(session)) return reply({ error: 'Sign in again to create a token.', code: REAUTHENTICATION_REQUIRED }, 403);
   const limited = await limitAuthRequest(`api-token:${session.userId}`, 10, 600_000);
   if (limited) return limited;
-  let input: { name?: unknown; organization_ids?: unknown; read_only?: unknown; expires_in_days?: unknown };
+  let input: { name?: unknown; organization_ids?: unknown; read_only?: unknown; expires_in_days?: unknown; password?: unknown };
   try { input = JSON.parse(await readAuthBody(request)) ?? {}; }
   catch { return reply({ error: 'Send { "name": "…" }.' }, 400); }
+  const refused = await confirmPassword(session, input.password);
+  if (refused) return refused;
   const name = String(input.name ?? '').trim();
   if (!name || name.length > 80) return reply({ error: 'Name the token (1–80 characters), for example the script or computer that uses it.' }, 400);
   if (input.read_only !== undefined && typeof input.read_only !== 'boolean') return reply({ error: 'read_only must be true or false.' }, 400);

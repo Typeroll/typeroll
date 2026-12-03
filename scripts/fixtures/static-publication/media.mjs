@@ -13,6 +13,15 @@ import { shareFallbackPlan } from './share-fallback.mjs';
 import { isShareImageEntry, needsShareDerivative, shareVariantWidth, renderShareImage, renderShareDerivative } from './share-images.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+/**
+ * The formula preparedEntryKey and preparedMediaReuse (media-prepared.mjs) use
+ * to name and reuse prepared entries. An engine narrows its media grant with its
+ * own bundled copy of them, so the coordinator negotiates narrowed grants only
+ * when this frozen source declares the format its own engine code has. Bump it
+ * whenever either function changes. 3: the recipe comes from mediaRecipe(manifest)
+ * (Core 0.3.75). Sources without this line get full grants.
+ */
+export const PREPARED_ENTRY_KEY_FORMAT = 3;
 // Only this module can pass a whole-publication proof into its bounded slices.
 const verifiedRemoteShareFallback = Symbol('verifiedRemoteShareFallback');
 const cache = 'public, max-age=31536000, immutable';

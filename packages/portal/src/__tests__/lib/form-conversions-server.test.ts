@@ -24,13 +24,14 @@ let ip = 0;
 const metaCalls: Array<{ url: string; body: Record<string, any> }> = [];
 const replies: string[] = [];
 
-async function setup(extra: Record<string, unknown> = {}) {
+async function setup(extra: Record<string, unknown> = {}, renderVersion = 20) {
   makeTmpFixtures();
   await resetDatastore();
   process.env.FORMS_HMAC_SECRET = 'f'.repeat(48);
   const { getStore } = await import('../../lib/datastore');
   const { encryptSecret } = await import('../../lib/secret-crypto');
   await getStore().setDoc(paths.site(ORG, SITE), { name: 'S', language: 'sv', created_at: new Date().toISOString() });
+  await getStore().setDoc(paths.settings(ORG, SITE), { render_version: renderVersion });
   await getStore().setDoc(`${paths.forms(ORG, SITE)}/lunch`, FORM);
   await getStore().setDoc(paths.apps(ORG, SITE), { apps: { integrations: { enabled: true, config: {
     meta_pixel__pixel_id: PIXEL,
@@ -185,15 +186,30 @@ describe('form conversions, browser and Conversions API', () => {
     expect(await getStore().listDocs(paths.submissions(ORG, SITE))).toEqual([]);
   });
 
-  it('sends nothing from the server below render version 20 unless conversions are turned on', async () => {
-    const token = await setup();
+  async function postDirect(token: string, rv: string) {
     const { POST } = await import('../../pages/api/forms/submit');
     const fd = new FormData();
-    fd.set('_token', token); fd.set('_protocol', '1'); fd.set('_rv', '19'); fd.set('email', 'a@example.test');
+    fd.set('_token', token); fd.set('_protocol', '1'); fd.set('_rv', rv); fd.set('email', 'a@example.test');
     fd.set('_tr_consent', 'all'); fd.set('_tr_fbp', 'fb.1.1700000000000.987654');
     const res = await POST({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': `10.40.0.${++ip}`, accept: 'application/json' }, body: fd }) } as never) as Response;
-    const out = await res.json() as Record<string, unknown>;
-    expect(out.done).toBe(true);
+    return await res.json() as Record<string, unknown>;
+  }
+
+  it('sends nothing from the server below render version 20 unless conversions are turned on', async () => {
+    const token = await setup({}, 19);
+    expect((await postDirect(token, '19')).done).toBe(true);
     expect(metaCalls).toEqual([]);
+  });
+
+  it('decides the server send by the site\'s stored render version, not the posted _rv', async () => {
+    // A visitor cannot turn the server send on by claiming a newer page.
+    let token = await setup({}, 19);
+    expect((await postDirect(token, '20')).done).toBe(true);
+    expect((await postDirect(token, '999')).done).toBe(true);
+    expect(metaCalls).toEqual([]);
+    // Nor off, on a site whose stored version sends.
+    token = await setup({}, 20);
+    expect((await postDirect(token, '1')).done).toBe(true);
+    expect(metaCalls).toHaveLength(1);
   });
 });

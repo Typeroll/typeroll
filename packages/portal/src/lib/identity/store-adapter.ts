@@ -244,6 +244,16 @@ export async function consumeRateLimit(store: ReadWriteStore, collectionPath: st
   throw new Error('Rate limit storage is contended');
 }
 
+/** Give one use of the current window back. Nothing happens once the window is over. */
+export async function returnRateLimit(store: ReadWriteStore, collectionPath: string, key: string, now = Date.now()): Promise<void> {
+  const path = `${collectionPath}/${createHash('sha256').update(key).digest('hex')}`;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await store.getDoc<{ count: number; reset_at: number }>(path);
+    if (!current || current.reset_at <= now || current.count <= 0) return;
+    if (await store.compareAndReplaceDoc(path, current, { ...current, count: current.count - 1 })) return;
+  }
+}
+
 // ─── where-clause evaluation ──────────────────────────────────────────────
 
 function idClause(id: string): CleanedWhere {

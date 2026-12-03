@@ -37,7 +37,8 @@ const workingCopy = await readWorkingCopy(
 // Navigable preview — clicking links inside the iframe stays in preview
 // mode and sees drafts/edits across the whole site, not just this page.
 const contentType = page.content_type ? await vstore.contentType(orgId, siteId, versionId, page.content_type) : null;
-const previewOrigin = isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, version_id: versionId });
+// The editor accepts canvas messages only from the canvas-purpose origin.
+const previewOrigin = isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, version_id: versionId }, 'canvas');
 const previewUrl = pagePreviewUrl(siteId, page);
 
 // The editor's status indicator compares each page's date_updated to the

@@ -483,7 +483,8 @@ connect groups with an organization key. POST `action: "connect"` with
 `api_token` to use existing provider access instead of OAuth. Use `action:
 "disconnect"` with the group ID and revision to disconnect hosting. Tokens never
 appear in responses. Default's media/DNS connection stays in organization
-Publishing. Site admins use `/api/v1/sites/{siteId}/publishing/hosting-group`
-with `hosting_group_id` and `previous_group_id` to select an unpublished site's
-group. Equivalent MCP tools are `list_hosting_groups`, `save_hosting_group`,
+Publishing. Site admins of the owning organization use
+`/api/v1/sites/{siteId}/publishing/hosting-group` with `hosting_group_id` and
+`previous_group_id` to select an unpublished site's group; a share recipient
+is refused, however privileged the share. Equivalent MCP tools are `list_hosting_groups`, `save_hosting_group`,
 `connect_hosting_group`, `read_site_hosting_group`, and `set_site_hosting_group`.

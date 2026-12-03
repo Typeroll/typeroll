@@ -8,10 +8,28 @@ export type PagesPathRedirect = Pick<Redirect, 'from_path' | 'to_path' | 'status
 import { BULK_MARKER } from './pages-redirect-overflow.mjs';
 export { pagesBulkRedirects } from './pages-redirect-overflow.mjs';
 
+/** Whitespace (including Unicode line and paragraph separators) or a control character. */
+const UNSAFE_REDIRECT_FIELD = /[\s\x00-\x1f\x7f-\x9f]/;
+
+/**
+ * Whether a rule can be written as one `_redirects` line. The file is
+ * space- and newline-delimited, so a path with whitespace or a control
+ * character would split into other fields or extra rules (`/a\n/admin /x 200`).
+ * Every writer validates its rules; this is the backstop for stored data that
+ * predates a check or bypassed one.
+ */
+export function isPagesRedirectLineSafe(rule: Pick<Redirect, 'from_path' | 'to_path' | 'status_code'>): boolean {
+  return typeof rule.from_path === 'string' && typeof rule.to_path === 'string'
+    && rule.from_path.length > 0 && rule.to_path.length > 0
+    && !UNSAFE_REDIRECT_FIELD.test(rule.from_path) && !UNSAFE_REDIRECT_FIELD.test(rule.to_path)
+    && Number.isInteger(rule.status_code) && rule.status_code >= 100 && rule.status_code <= 999;
+}
+
 function redirectLines(redirects: Pick<Redirect, 'from_path' | 'to_path' | 'status_code'>[], settings: { trailing_slash?: TrailingSlashPolicy }) {
   // Query-string rules cannot be expressed in `_redirects`; the publication
-  // embeds them in the matching HTML document instead.
-  const pathRules = redirects.filter(rule => !isQueryRedirect(rule.from_path));
+  // embeds them in the matching HTML document instead. A rule that cannot be
+  // one line is left out rather than allowed to write another rule.
+  const pathRules = redirects.filter(rule => isPagesRedirectLineSafe(rule) && !isQueryRedirect(rule.from_path));
   return expandRedirectsForTrailingSlashPolicy(pathRules, settings.trailing_slash ?? 'always')
     .map(rule => `${rule.from_path} ${rule.to_path} ${rule.status_code}`);
 }

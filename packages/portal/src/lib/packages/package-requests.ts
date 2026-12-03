@@ -8,7 +8,7 @@
 // package_too_large by its Content-Length, or as soon as more bytes arrive
 // than it may have.
 
-import { PACKAGE_LIMITS } from '@typeroll/shared';
+import { PACKAGE_LIMITS, type SharePermission } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
 import { FontLibraryError } from '../fonts/font-library';
 import { createSafeFetch, OutboundRequestError } from '../net/safe-fetch';
@@ -98,12 +98,13 @@ const options = (raw: unknown): unknown => {
 };
 
 /**
- * A multipart request that may carry a package file in `field`: its text
- * fields, and the file written to private storage as it arrives. A second
- * file in `field`, a file over the package limit or a body over the limit is
- * refused, and what was written is removed.
+ * A multipart request that may carry a package file in `field`: the text
+ * fields named in `textFields` (others are dropped), and the file written to
+ * private storage as it arrives. A second file in `field`, a file over the
+ * package limit, a body over the limit or with too many parts is refused, and
+ * what was written is removed.
  */
-export async function packageMultipart(request: Request, staging: PackageStaging, field: string): Promise<{ fields: Record<string, string>; package: ReceivedPackage | null }> {
+export async function packageMultipart(request: Request, staging: PackageStaging, field: string, textFields: readonly string[]): Promise<{ fields: Record<string, string>; package: ReceivedPackage | null }> {
   const invalid = () => new PackageError(`Send the package as multipart/form-data with the field "${field}"`, 400, 'package_invalid');
   const maxBody = PACKAGE_LIMITS.zip_bytes + MULTIPART_OVERHEAD_BYTES;
   const declared = Number(request.headers.get('content-length') ?? '');
@@ -125,6 +126,7 @@ export async function packageMultipart(request: Request, staging: PackageStaging
   }));
   try {
     const fields = await readMultipart(body, boundary, {
+      fields: textFields,
       maxTextBytes: MULTIPART_OVERHEAD_BYTES,
       tooLarge: () => packageFileTooLarge(),
       async file(name) {
@@ -151,7 +153,7 @@ export async function packageMultipart(request: Request, staging: PackageStaging
 
 /** The `file` (or `field`) and `options` (JSON) fields of a multipart upload. */
 export async function packageUpload(request: Request, staging: PackageStaging, field = 'file'): Promise<ReceivedPackage & { options: unknown }> {
-  const { fields, package: received } = await packageMultipart(request, staging, field);
+  const { fields, package: received } = await packageMultipart(request, staging, field, ['options']);
   if (!received) throw new PackageError(`Send the package as the multipart field "${field}"`, 400, 'package_invalid');
   try {
     return { ...received, options: options(fields.options) };
@@ -230,7 +232,25 @@ export function decodeBase64(raw: string): Uint8Array {
 /** A package received in memory (data_base64). */
 export const inlinePackage = inMemory;
 
-/** Stage writers that keep the file in memory: for tests, which have no private storage. */
+/** Refusal of a package over MAX_INLINE_PACKAGE_BYTES from a caller who may only read the site. */
+export const readOnlyPackageTooLarge = () => new PackageError(
+  `With read permission a package may be at most ${MAX_INLINE_PACKAGE_BYTES / 1024 / 1024} MB to inspect; inspecting a larger one needs write permission`,
+  413, 'package_too_large',
+);
+
+/**
+ * Where an inspected package is held. Only a caller who may write to the site
+ * stages files in the organization's private storage, as import does; a
+ * read-only caller's package is kept in memory, at most
+ * MAX_INLINE_PACKAGE_BYTES (the data_base64 limit), and nothing is persisted.
+ */
+export function inspectStaging(orgId: string, permission: SharePermission): PackageStaging {
+  if (permission !== 'read') return orgId;
+  const memory = memoryStaging();
+  return ({ maxBytes }) => memory({ maxBytes: Math.min(maxBytes, MAX_INLINE_PACKAGE_BYTES), tooLarge: readOnlyPackageTooLarge });
+}
+
+/** Stage writers that keep the file in memory: for tests, which have no private storage, and read-only inspection (inspectStaging). */
 export function memoryStaging(): PackageStaging & ((options: { maxBytes: number; tooLarge: () => Error }) => Promise<PackageUploadWriter>) {
   return async ({ maxBytes, tooLarge }) => {
     const chunks: Uint8Array[] = [];

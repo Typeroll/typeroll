@@ -490,15 +490,15 @@ describe('the Web Analytics site must be enabled in Cloudflare', () => {
         : call.url.endsWith('/rum/site_info/denied') ? forbidden() : undefined);
     const api = webAnalyticsApi('token', ORG_ACCOUNT, cf.fetchImpl);
 
-    expect(await api.readSite(ORG_TAG)).toEqual({ site_tag: ORG_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], enabled: false });
+    expect(await api.readSite(ORG_TAG)).toEqual({ site_tag: ORG_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], zone: 'www.shop.example', enabled: false });
     expect(cf.calls[0]).toMatchObject({ method: 'GET', url: `https://api.cloudflare.com/client/v4/accounts/${ORG_ACCOUNT}/rum/site_info/${ORG_TAG}` });
-    expect(await api.readSite(OTHER_TAG)).toEqual({ site_tag: OTHER_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], enabled: true });
+    expect(await api.readSite(OTHER_TAG)).toEqual({ site_tag: OTHER_TAG, host: 'www.shop.example', hosts: ['www.shop.example'], zone: null, enabled: true });
     expect(await api.readSite('f'.repeat(32))).toBeNull();
     expect(await api.readSite('../list')).toBeNull();
     await expect(api.readSite('denied')).rejects.toMatchObject({ kind: 'access', status: 403, codes: [10000] });
   });
 
-  it('does not report a site Cloudflare has turned off as ready, keeps its token, answers 409 and is ready again once enabled', async () => {
+  it('does not report a site Cloudflare has turned off as ready, keeps its token, does not fail the save and is ready again once enabled', async () => {
     await customerSite();
     await oauthConnection(ANALYTICS_SCOPES);
     const cf = cloudflare(call => call.method === 'POST' && call.url.endsWith(`/accounts/${ORG_ACCOUNT}/rum/site_info`)
@@ -510,12 +510,86 @@ describe('the Web Analytics site must be enabled in Cloudflare', () => {
     expect(result.setup).toMatchObject({ status: 'action_required', code: 'analytics_site_disabled', account: { owner: 'organization', account_id: ORG_ACCOUNT } });
     expect(result.setup?.message).toContain('turned off, so it ignores the beacon');
     expect(result.setup?.next_step).toContain('Analytics & Logs → Web Analytics');
+    // Saved, and fixed only in Cloudflare: the save itself succeeds (no 409 on every save until then).
     const { incompleteSetupError } = await import('../../lib/apps/manage');
-    expect(incompleteSetupError('analytics', result.state, result.setup)).toMatchObject({ status: 409, code: 'analytics_site_disabled' });
+    expect(incompleteSetupError('analytics', result.state, result.setup)).toBeNull();
 
     // Enabled again in Cloudflare: enabling Analytics again re-reads the saved site and is ready.
     const enabled = cloudflare(call => call.url.endsWith(`/rum/site_info/${ORG_TAG}`) ? ok(site(ORG_TAG, ORG_TOKEN, 'www.shop.example')) : undefined);
     expect((await save({}, enabled.fetchImpl)).setup).toMatchObject({ status: 'ready' });
+  });
+
+  it('answers 200 with the action_required setup over the API while Cloudflare has the site turned off', async () => {
+    await customerSite();
+    await oauthConnection(ANALYTICS_SCOPES);
+    const cf = cloudflare(call => call.method === 'POST' && call.url.endsWith(`/accounts/${ORG_ACCOUNT}/rum/site_info`)
+      ? ok(turnedOff(ORG_TAG, ORG_TOKEN, call.body.host))
+      : call.url.endsWith(`/rum/site_info/${ORG_TAG}`) ? ok(turnedOff(ORG_TAG, ORG_TOKEN, 'www.shop.example')) : undefined);
+    vi.stubGlobal('fetch', cf.fetchImpl);
+    const { createApiKey } = await import('../../lib/api-keys');
+    const token = (await createApiKey({ orgId: ORG, siteId: null, name: 'test', createdBy: 'test@example.com' })).token;
+    const { PUT } = await import('../../pages/api/v1/sites/[siteId]/apps/[appId]');
+    const put = () => (PUT as APIRoute)({
+      request: new Request(`http://localhost/api/v1/sites/${SITE}/apps/analytics`, {
+        method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }),
+      }),
+      params: { siteId: SITE, appId: 'analytics' },
+    } as never) as Promise<Response>;
+
+    // The first save creates the site, and every later save re-reads it: none of them fails while it stays off.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await put();
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true, setup: { status: 'action_required', code: 'analytics_site_disabled' },
+        state: { enabled: true, config: { beacon_token: ORG_TOKEN, site_tag: ORG_TAG }, setup: { code: 'analytics_site_disabled' } },
+      });
+    }
+    expect((await appsDoc())?.apps?.analytics).toMatchObject({ enabled: true, setup: { status: 'action_required', code: 'analytics_site_disabled' } });
+  });
+
+  it('treats a site for the zone apex as measuring a subdomain of that zone', async () => {
+    await customerSite();
+    await oauthConnection(BASE_SCOPES);
+    // Cloudflare reports a zone-level site by its ruleset's zone_name; the Site publishes to www. of that zone.
+    const apex = { site_tag: ORG_TAG, site_token: ORG_TOKEN, rules: [], ruleset: { id: 'rs', enabled: true, zone_name: 'shop.example' } };
+    const cf = cloudflare(call => call.url.includes('/rum/site_info/list') ? ok([apex], { result_info: { total_pages: 1 } })
+      : call.url.endsWith(`/rum/site_info/${ORG_TAG}`) ? ok(apex) : undefined);
+
+    const result = await save({ beacon_token: ORG_TOKEN }, cf.fetchImpl);
+    expect(result.setup).toMatchObject({ status: 'ready' });
+
+    const { checkAnalyticsSite } = await import('../../lib/apps/analytics-site-check');
+    const siteDoc = await (await store()).getDoc<Site>(paths.site(ORG, SITE));
+    expect(await checkAnalyticsSite({ orgId: ORG, siteId: SITE, site: siteDoc, apps: await appsDoc(), fetchImpl: cf.fetchImpl }))
+      .toMatchObject({ status: 'ok' });
+
+    // Another zone is still a mismatch.
+    const other = { ...apex, ruleset: { ...apex.ruleset, zone_name: 'shop.example.net' } };
+    const otherCf = cloudflare(call => call.url.endsWith(`/rum/site_info/${ORG_TAG}`) ? ok(other) : undefined);
+    expect(await checkAnalyticsSite({ orgId: ORG, siteId: SITE, site: siteDoc, apps: await appsDoc(), fetchImpl: otherCf.fetchImpl }))
+      .toMatchObject({ status: 'problem', code: 'analytics_site_host_mismatch' });
+  });
+
+  it('matches wildcard hosts by their zone, not their apex or a look-alike', async () => {
+    const { webAnalyticsSiteCovers } = await import('../../lib/apps/web-analytics-api');
+    const wildcard = { hosts: ['*.shop.example'], zone: null };
+    expect(webAnalyticsSiteCovers(wildcard, 'www.shop.example')).toBe(true);
+    expect(webAnalyticsSiteCovers(wildcard, 'a.b.shop.example')).toBe(true);
+    expect(webAnalyticsSiteCovers(wildcard, 'WWW.Shop.Example.')).toBe(true);
+    expect(webAnalyticsSiteCovers(wildcard, 'shop.example')).toBe(false);
+    expect(webAnalyticsSiteCovers(wildcard, 'www.badshop.example')).toBe(false);
+    expect(webAnalyticsSiteCovers({ hosts: ['shop.example'], zone: 'shop.example' }, 'www.shop.example')).toBe(true);
+    expect(webAnalyticsSiteCovers({ hosts: ['shop.example'], zone: null }, 'www.shop.example')).toBe(false);
+    expect(webAnalyticsSiteCovers({ hosts: [], zone: 'shop.example' }, 'notshop.example')).toBe(false);
+
+    // A pasted token for a site whose rule names *.shop.example is ready for www.shop.example.
+    await customerSite();
+    await oauthConnection(BASE_SCOPES);
+    const cf = cloudflare(call => call.url.includes('/rum/site_info/list')
+      ? ok([{ site_tag: ORG_TAG, site_token: ORG_TOKEN, rules: [{ host: '*.shop.example' }], ruleset: { id: 'rs', enabled: true } }], { result_info: { total_pages: 1 } })
+      : undefined);
+    expect((await save({ beacon_token: ORG_TOKEN }, cf.fetchImpl)).setup).toMatchObject({ status: 'ready' });
   });
 
   it('flags a site labelled with another host than the one the site publishes to', async () => {

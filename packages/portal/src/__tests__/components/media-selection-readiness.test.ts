@@ -66,3 +66,14 @@ it('also refuses unavailable files in the selectable library', async () => {
   expect(buttons.map(button => button.disabled)).toEqual([false, true, true]);
   await act(async () => { buttons[1].click(); buttons[2].click(); }); expect(select).not.toHaveBeenCalled();
 });
+
+it('offers Publish PDF to Site administrators only; the route enforces admin as well', async () => {
+  const pdf = { ...item('ready'), filename: 'doc.pdf', mime_type: 'application/pdf' } as unknown as Media;
+  const props = { siteId: 'site', item: pdf, onClose: vi.fn(), onUpdated: vi.fn(), onDeleted: vi.fn() };
+  const editor = await render(createElement(MediaDetail, props));
+  expect([...editor.querySelectorAll('button')].some(button => button.textContent === 'Publish PDF')).toBe(false);
+  expect(editor.textContent).toContain('A Site administrator can publish this PDF.');
+  await act(async () => root.unmount()); document.body.innerHTML = '';
+  const admin = await render(createElement(MediaDetail, { ...props, canPublishFiles: true }));
+  expect([...admin.querySelectorAll('button')].some(button => button.textContent === 'Publish PDF')).toBe(true);
+});

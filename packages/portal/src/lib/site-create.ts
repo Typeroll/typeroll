@@ -317,6 +317,7 @@ async function createSiteFromSource(input: CreateSiteInput, from: NonNullable<Cr
       design: options.design,
       ...(options.fonts !== undefined ? { fonts: options.fonts } : {}),
       ...(options.font_licence_confirmed !== undefined ? { font_licence_confirmed: options.font_licence_confirmed } : {}),
+      ...(options.allow_scripts !== undefined ? { allow_scripts: options.allow_scripts } : {}),
     }, { extraContent: copy });
     // A copy's other pages keep their ids, so menus keep their items for them.
     for (const page of copy?.pages ?? []) prepared.plan.maps.pages.set(page.id, page.id);

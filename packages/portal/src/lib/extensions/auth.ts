@@ -165,9 +165,38 @@ export interface DelegatedExtensionClaims {
   developer_org_id: string;
   permission: SharePermission;
   scopes: ExtensionScope[];
+  /**
+   * Request binding of a `portal_admin` proof: the uppercase HTTP method, the
+   * path plus query exactly as the app receives it, and the hex SHA-256 of
+   * the exact request body bytes (of the empty string without a body). A
+   * proof is minted for one request only.
+   */
+  method?: string;
+  path?: string;
+  body_sha256?: string;
   jti: string;
   iat: number;
   exp: number;
+}
+
+/** Binding claims for a `portal_admin` proof that covers exactly one app request. */
+export interface AdminProofBinding {
+  method: string;
+  path: string;
+  body_sha256: string;
+}
+
+/** Path plus query of an app request URL, as the app receives it. */
+export function adminRequestTarget(url: URL): string {
+  return `${url.pathname}${url.search}`;
+}
+
+export function adminProofBinding(method: string, url: URL, body: string | Uint8Array | undefined): AdminProofBinding {
+  return {
+    method: method.toUpperCase(),
+    path: adminRequestTarget(url),
+    body_sha256: crypto.createHash('sha256').update(body ?? '').digest('hex'),
+  };
 }
 
 export interface PublicExtensionClaims {

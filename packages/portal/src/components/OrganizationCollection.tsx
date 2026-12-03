@@ -13,7 +13,7 @@ import {
   knownCategories, libraryActionLabel, publisherOf, renamedStyles, saveBody, saveChoices, sourceLine, summaryLine,
   type CollectionEntryView, type CollectionInsertResult, type EntryFields, type InsertTarget, type SaveChoice, type SourceFilter,
 } from './collection-model';
-import { ACCEPTED_PACKAGE_FILES, packageApiError, packageFileProblem, reportCounts, reportSections, type PackageApiError } from './package-import-model';
+import { ACCEPTED_PACKAGE_FILES, packageApiError, packageFileProblem, postWithScriptConsent, reportCounts, reportSections, type PackageApiError } from './package-import-model';
 import type { Exportable } from './package-export-model';
 
 interface PageChoice { id: string; title: string; url?: string; content_type?: string }
@@ -99,8 +99,10 @@ export default function OrganizationCollection({ siteId, canEdit, available = tr
     begin(`insert:${entry.id}`);
     setDone(null);
     try {
-      const response = await fetch(`${api}/${encodeURIComponent(entry.id)}/insert`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(insertBody(target)) });
-      const body = await readJson(response) as CollectionInsertResult | null;
+      // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
+      const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entry.id)}/insert`, insertBody(target) as Record<string, unknown>);
+      const response = sent.response;
+      const body = sent.body as CollectionInsertResult | null;
       if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'Inserting')); return; }
       const pageTitle = target.target === 'page' ? pages?.find(page => page.id === target.page_id)?.title : undefined;
       setDone({ entry, target, result: body, pageTitle });

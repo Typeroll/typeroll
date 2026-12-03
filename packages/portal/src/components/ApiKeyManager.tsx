@@ -8,6 +8,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
+import PasswordConfirmation from './PasswordConfirmation';
+import { asksForPassword } from '../lib/recent-sign-in';
 
 interface ApiKeySummary {
   id: string;
@@ -32,6 +34,8 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
   const [newKeyMeta, setNewKeyMeta] = useState<ApiKeySummary | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [askPassword, setAskPassword] = useState(false);
+  const [password, setPassword] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -47,15 +51,22 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
       const res = await fetch(`/api/sites/${siteId}/api-keys`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify({ name: trimmed, ...(askPassword ? { password } : {}) }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Create failed (${res.status})`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // A key outlives the session: after an older sign-in the server asks for the password.
+        if (asksForPassword(data.code)) setAskPassword(true);
+        setPassword('');
+        throw new Error(data.error ?? `Create failed (${res.status})`);
+      }
       setNewToken(data.token);
       setNewKeyMeta(data.key);
       setKeys((existing) => [data.key, ...existing]);
       setName('');
       setCreating(false);
+      setAskPassword(false);
+      setPassword('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Create failed');
     }
@@ -124,7 +135,9 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
         </div>
 
         {creating && (
-          <form className="row" onSubmit={createKey} style={{ gap: '0.5rem' }}>
+          <form className="stack" onSubmit={createKey}>
+            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
+            <div className="row" style={{ gap: '0.5rem' }}>
             <input
               ref={inputRef}
               value={name}
@@ -134,13 +147,18 @@ export default function ApiKeyManager({ siteId, initialKeys }: Props) {
               style={{ flex: 1 }}
             />
             <button type="submit" className="btn">Create</button>
-            <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); }}>
+            <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); setAskPassword(false); setPassword(''); }}>
               Cancel
             </button>
+            </div>
           </form>
         )}
 
-        {error && <p className="text-sm" style={{ color: 'var(--color-danger)' }}>{error}</p>}
+        {error && (
+          <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>
+            {error}
+          </p>
+        )}
 
         {keys.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>

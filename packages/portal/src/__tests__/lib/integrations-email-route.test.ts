@@ -107,3 +107,65 @@ describe('integrations/email admin route', () => {
     expect(res.status).toBe(503);
   });
 });
+
+describe('integrations/email secret reuse', () => {
+  const smtp = { host: 'smtp.x.com', port: 587, secure: false, user: 'u' };
+  async function storedEmail() {
+    const { getStore } = await import('../../lib/datastore');
+    return (await getStore().getDoc<SiteIntegrations>(paths.integrations(ORG, SITE)))!.email!;
+  }
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '203.0.113.25', family: 4 }] as never);
+    await setup();
+    expect((await callPut({ type: 'smtp', from: 'a@b.com', config: { ...smtp, password: 'pw1' } })).status).toBe(200);
+  });
+
+  it.each([
+    ['host', { host: 'relay.attacker.test' }],
+    ['port', { port: 2525 }],
+    ['user', { user: 'other' }],
+    ['security mode', { port: 465, secure: true }],
+  ])('refuses to reuse the stored password when the %s changes', async (_field, change) => {
+    const res = await callPut({ type: 'smtp', from: 'a@b.com', config: { ...smtp, ...change, password: '••••••••' } });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('email_secret_required');
+    const { decryptSecret } = await import('../../lib/secret-crypto');
+    const email = await storedEmail();
+    expect(email.config.host).toBe('smtp.x.com');
+    expect(decryptSecret(email.config.password_enc as string)).toBe('pw1');
+  });
+
+  it('refuses a provider change without the new provider secret', async () => {
+    const res = await callPut({ type: 'postmark', from: 'a@b.com', config: {} });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('email_secret_required');
+  });
+
+  it('keeps the stored password when the connection fields are unchanged', async () => {
+    expect((await callPut({ type: 'smtp', from: 'New <a@b.com>', config: smtp })).status).toBe(200);
+    const { decryptSecret } = await import('../../lib/secret-crypto');
+    expect(decryptSecret((await storedEmail()).config.password_enc as string)).toBe('pw1');
+  });
+
+  it('accepts changed connection fields with a new password', async () => {
+    expect((await callPut({ type: 'smtp', from: 'a@b.com', config: { ...smtp, host: 'relay.x.com', password: 'pw2' } })).status).toBe(200);
+    const { decryptSecret } = await import('../../lib/secret-crypto');
+    const email = await storedEmail();
+    expect(email.config.host).toBe('relay.x.com');
+    expect(decryptSecret(email.config.password_enc as string)).toBe('pw2');
+  });
+
+  it('returns the same code through the v1 API', async () => {
+    const { createApiKey } = await import('../../lib/api-keys');
+    const { token } = await createApiKey({ orgId: ORG, siteId: null, name: 'Synthetic automation', createdBy: 'owner@example.test' });
+    const mod = await import('../../pages/api/v1/sites/[siteId]/integrations/email');
+    const req = new Request(`http://localhost/api/v1/sites/${SITE}/integrations/email`, {
+      method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ type: 'smtp', from: 'a@b.com', config: { ...smtp, host: 'relay.attacker.test' } }),
+    });
+    const res = await mod.PUT({ request: req, params: { siteId: SITE } } as any) as Response;
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('email_secret_required');
+  });
+});

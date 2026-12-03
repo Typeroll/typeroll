@@ -7,7 +7,7 @@ import { useId, useRef, useState } from 'react';
 import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
   ACCEPTED_PACKAGE_FILES, DESIGN_MODES, KIND_LABELS, WHOLE_LOOK_ADMIN_NOTE,
-  choosableEntries, countLines, designLines, fontLine, formatBytes, importBlockers, importOptions, onlyFromSelection,
+  choosableEntries, countLines, designLines, fontLine, formatBytes, importBlockers, importOptions, onlyFromSelection, scriptLines,
   packageApiError, packageFileProblem, packageFormData, planGroups, publisherLine, reportCounts, reportSections, signatureNotice,
   type ChoosableEntry, type ImportReport, type InspectResult, type PackageApiError,
 } from './package-import-model';
@@ -38,6 +38,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
   const [design, setDesign] = useState<PackageDesignMode>('content');
   const [includeFonts, setIncludeFonts] = useState(true);
   const [fontLicence, setFontLicence] = useState(false);
+  const [allowScripts, setAllowScripts] = useState(false);
   const [error, setError] = useState<PackageApiError | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -87,6 +88,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
     setReport(null);
     setError(null);
     setFontLicence(false);
+    setAllowScripts(false);
     setShowEntries(false);
     const problem = packageFileProblem(next);
     if (problem || !next) { setFile(null); setResult(null); setPhase('idle'); setError({ message: problem ?? 'Choose a .typeroll file.', details: [] }); return; }
@@ -100,6 +102,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
     if (!file || mode === design) return;
     setDesign(mode);
     setFontLicence(false);
+    setAllowScripts(false);
     void inspect({ file, design: mode, includeFonts, only: planOnly });
   }
 
@@ -107,6 +110,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
     if (!file) return;
     setIncludeFonts(value);
     setFontLicence(false);
+    setAllowScripts(false);
     void inspect({ file, design, includeFonts: value, only: planOnly });
   }
 
@@ -123,7 +127,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
     setPhase('importing');
     setError(null);
     try {
-      const options = importOptions({ design, includeFonts, only, fontLicenceConfirmed: result.needs.font_licence && fontLicence });
+      const options = importOptions({ design, includeFonts, only, fontLicenceConfirmed: result.needs.font_licence && fontLicence, allowScripts: result.needs.scripts === true && allowScripts });
       const response = await fetch(`${api}/import`, { method: 'POST', body: packageFormData(file, options) });
       const body = await response.json().catch(() => null) as { report?: ImportReport } | null;
       if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'The import')); setPhase('ready'); return; }
@@ -142,7 +146,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
   }
 
   const busy = phase === 'inspecting' || phase === 'importing';
-  const blockers = result ? importBlockers({ result, isAdmin, fontLicenceConfirmed: fontLicence, only }) : [];
+  const blockers = result ? importBlockers({ result, isAdmin, fontLicenceConfirmed: fontLicence, scriptsAllowed: allowScripts, only }) : [];
 
   return (
     <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
@@ -257,6 +261,17 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
               <input type="checkbox" checked={fontLicence} onChange={event => setFontLicence(event.target.checked)} />
               <span>The package’s licence lets me use its font files on this site. <span className="muted text-sm">The author confirmed they may be passed on; check the terms you got them under.</span></span>
             </label>
+          )}
+
+          {result.needs.scripts && (
+            <div className="stack pk-scripts">
+              <p className="text-sm" style={{ margin: 0 }}><strong>This package adds JavaScript</strong> that runs in your visitors’ browsers:</p>
+              <ul className="pk-list">{scriptLines(result.plan).map(line => <li key={line} className="text-sm">{line}</li>)}</ul>
+              <label className="pk-check pk-licence">
+                <input type="checkbox" checked={allowScripts} onChange={event => setAllowScripts(event.target.checked)} />
+                <span>I trust where this package came from and allow its JavaScript on this site. <span className="muted text-sm">Code in a package can do anything a script on your site can, such as read what visitors type.</span></span>
+              </label>
+            </div>
           )}
 
           {blockers.length > 0 && <ul className="pk-blockers">{blockers.map(reason => <li key={reason}>{reason}</li>)}</ul>}

@@ -1,5 +1,5 @@
 import { getStore } from '../datastore';
-import { mediaDeliveryReceiptPath, reusableMediaChecks, type MediaDeliveryReceipt, type VerifiedMediaCheck } from './media-delivery-receipt';
+import { mediaDeliveryReceiptPath, mediaRemovalGenerationPath, reusableMediaChecks, type MediaDeliveryReceipt, type MediaRemovalGeneration, type VerifiedMediaCheck } from './media-delivery-receipt';
 import { createHash } from 'node:crypto';
 import { getConnection, ConnectionError } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
@@ -11,10 +11,16 @@ import { shareCopyTarget } from '../../../../../scripts/fixtures/static-publicat
 
 const MAX_MEDIA_CHECK_BYTES = 25 * 1024 * 1024;
 const MAX_RECEIPT_BYTES = 8192;
-/** Streams of up to MAX_MEDIA_CHECK_BYTES in flight at once, across originals and share copies. */
-const MEDIA_STREAM_CONCURRENCY = 6;
-/** Share receipts are capped at MAX_RECEIPT_BYTES and independent: read more of them at once. */
-const SHARE_RECEIPT_CONCURRENCY = 16;
+/**
+ * Requests in flight at once, across originals, share receipts and share
+ * copies. A Worker opens at most six outbound connections and queues the rest,
+ * while each request's deadline already runs: more requests than slots would
+ * turn waiting in that queue into a false "unreachable". Every deadline starts
+ * only once its request holds a slot.
+ */
+const MEDIA_FETCH_CONCURRENCY = 6;
+/** Share receipts examined per group; each read still waits for one of the MEDIA_FETCH_CONCURRENCY slots. */
+const SHARE_RECEIPT_GROUP = 16;
 
 export interface PublicMediaManifest {
   delivery?: string; account_id: string; public_bucket: string; media_host: string; website_host: string; dns_mode?: 'automatic' | 'external';
@@ -119,7 +125,7 @@ function concurrencyLimit(max: number) {
 }
 
 /** Drain the current bounded group, and report the first failure in manifest order. */
-async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>, size = MEDIA_STREAM_CONCURRENCY) {
+async function checkMediaBatches<T>(values: T[], check: (value: T) => Promise<number | MediaDeliveryPending>, size = MEDIA_FETCH_CONCURRENCY) {
   let checked = 0;
   for (let offset = 0; offset < values.length; offset += size) {
     const results = await Promise.all(values.slice(offset, offset + size).map(check));
@@ -141,13 +147,14 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
   const started = Date.now(), now = options.now ?? Date.now();
   const previous = reusableMediaChecks(options.previous, options.context ?? '', now), checks: VerifiedMediaCheck[] = [];
   const observedHosts = new Set<string>(); let reused = 0;
+  const fetchSlot = concurrencyLimit(MEDIA_FETCH_CONCURRENCY);
   const originals = await checkMediaBatches(byteChecks(manifest), async check => {
     const prior = previous.get(`${check.url}\0${check.hash}`), host = new URL(check.url).origin;
     // One current byte check per origin also catches a broken host or rewrite.
     // Other unchanged files retain their original timestamp, never a sliding TTL.
     const probe = !observedHosts.has(host); observedHosts.add(host);
     if (prior && !probe) { checks.push(prior); reused++; return 0; }
-    const result = await fetchDigest(check.url);
+    const result = await fetchSlot(() => fetchDigest(check.url));
     if (result.digest !== check.hash) return pendingFor(manifest, check.url, { ...result, mismatch: Boolean(result.digest) });
     checks.push({ url: check.url, sha256: check.hash, verified_at: now });
     return 1;
@@ -155,11 +162,10 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
   if (originals.pending) return { ready: false, scope, ...originals, pending: originals.pending };
   // A share copy exists when the build stored it; its public receipt names the bytes pages may reference.
   const targets = manifest.entries.map(entry => shareCopyTarget(manifest, entry)).filter(target => target !== null);
-  // Receipts are small reads with their own byte cap and timeout; a changed copy
-  // is a full stream and keeps the same in-flight bound as the originals above.
-  const stream = concurrencyLimit(MEDIA_STREAM_CONCURRENCY);
+  // Receipts are small reads with their own byte cap and a changed copy is a
+  // full stream; both share the same in-flight bound as the originals above.
   const shares = await checkMediaBatches(targets, async target => {
-    const receipt = await fetchBytes(target.receipt_url, MAX_RECEIPT_BYTES);
+    const receipt = await fetchSlot(() => fetchBytes(target.receipt_url, MAX_RECEIPT_BYTES));
     if (receipt.status === 404) return 0;
     if (!receipt.bytes) return pendingFor(manifest, target.receipt_url, receipt);
     let expected: string | undefined;
@@ -168,10 +174,10 @@ export async function verifyPublicMediaDelivery(manifest: PublicMediaManifest, o
     // hash may reuse the prior byte check, while a changed copy is downloaded.
     const prior = expected ? previous.get(`${target.url}\0${expected}`) : null;
     if (prior) { checks.push(prior); reused++; return 0; }
-    const copy = await stream(() => fetchDigest(target.url));
+    const copy = await fetchSlot(() => fetchDigest(target.url));
     if (!copy.digest || !expected || copy.digest !== expected) return pendingFor(manifest, target.url, { ...copy, mismatch: Boolean(copy.digest) });
     checks.push({ url: target.url, sha256: copy.digest, verified_at: now }); return 1;
-  }, SHARE_RECEIPT_CONCURRENCY);
+  }, SHARE_RECEIPT_GROUP);
   const checked = originals.checked + shares.checked;
   return shares.pending ? { ready: false, scope, checked, pending: shares.pending } : { ready: true, scope, checked, ...(options.context ? { reused, receipt: { format: 1, context: options.context, checks } as MediaDeliveryReceipt } : {}), duration_ms: Date.now() - started };
 }
@@ -232,14 +238,20 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
       message: `The HTTPS certificate for ${host} is ${ssl}, not active. Cloudflare issues it after the R2 custom domain is active; this usually takes a few minutes.` } };
   }
   if (!options.reuseVerified) return verifyPublicMediaDelivery(manifest, organizationHost);
+  const receiptPath = mediaDeliveryReceiptPath(orgId, manifest.site_prefix);
+  let previous: MediaDeliveryReceipt | null = null, removal: MediaRemovalGeneration | null = null;
+  try {
+    [previous, removal] = await Promise.all([getStore().getDoc<MediaDeliveryReceipt>(receiptPath),
+      getStore().getDoc<MediaRemovalGeneration>(mediaRemovalGenerationPath(orgId, manifest.site_prefix))]);
+  } catch { previous = null; /* Availability never grants reuse. */ }
   // OAuth grant rotation changes revision, not the verified storage/routing identity.
   // Current provider authorization, domain checks and origin byte probes still run.
+  // A removal of the Site's published media starts a new context; a Site that
+  // never removed any keeps the context its receipts already carry.
   const context = createHash('sha256').update(JSON.stringify({ format: 2, account: manifest.account_id, bucket: manifest.public_bucket,
     prefix: manifest.site_prefix, media_host: manifest.media_host, website_host: manifest.website_host, delivery: manifest.delivery,
-    domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost) })).digest('hex');
-  const receiptPath = mediaDeliveryReceiptPath(orgId, manifest.site_prefix);
-  let previous: MediaDeliveryReceipt | null = null;
-  try { previous = await getStore().getDoc<MediaDeliveryReceipt>(receiptPath); } catch { /* Availability never grants reuse. */ }
+    domain_revision: options.domainRevision, organization, hosts: provisionedHosts(manifest, organizationHost),
+    ...(typeof removal?.generation === 'string' ? { media_removal: removal.generation } : {}) })).digest('hex');
   const result = await verifyPublicMediaDelivery(manifest, organizationHost, { previous, context });
   if (result.ready && result.receipt) {
     try { await getStore().setDoc(receiptPath, result.receipt); } catch { /* Only the next publication loses the optimization. */ }

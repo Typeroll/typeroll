@@ -14,6 +14,9 @@ export async function claimWarmVerification(org: string, key: string, lease: str
   const parent = await store.getDoc<BuildTask>(`${buildTasksPath(org)}/${key}`);
   if (!parent || parent.identity.org_id !== org || parent.status !== 'completed' || parent.lease_id !== lease ||
       !equalToken(token, parent.warm_token_hash ?? null)) throw new ConnectionError('Warm build authentication failed.', 401);
+  // A local build agent's publication never keeps its runner warm: the verification
+  // step it would claim is not subject to the agent's Site, kind and slot controls.
+  if (parent.runner?.type === 'agent') return null;
   if ((parent.warm_until ?? 0) <= now || (parent.warm_deadline ?? 0) <= now) return null;
   const metadata = await store.getDoc<BuildInput>(buildInputPath(org, key));
   const engine = await readEngineConfiguration(org, metadata?.provider);

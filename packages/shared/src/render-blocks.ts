@@ -1517,6 +1517,35 @@ function insideTag(s: string, index: number): boolean {
 }
 
 /**
+ * True when the editor canvas may stamp (and write back) `field` of `block`
+ * inline: a plain `text` schema field that is not a script field and whose
+ * stored value carries no `{{…}}` context binding.
+ */
+function isInlineEditableTextField(blockType: BlockType, block: Block, name: string): boolean {
+  const field = (blockType.schema ?? []).find(candidate => candidate.name === name);
+  if (!field || field.type !== 'text' || blockType.script_fields?.includes(name)) return false;
+  const raw = block.data?.[name];
+  return !(typeof raw === 'string' && raw.includes('{{'));
+}
+
+/**
+ * The fields of `block` the editor canvas marks with `data-edit` and may
+ * therefore write back from an inline edit. The editor accepts an edit
+ * message only for one of these: never a script, markup or other non-text
+ * field, and never for blocks the renderer does not stamp (global
+ * references, composed types, repeaters and conditionals).
+ */
+export function inlineEditableTextFields(block: Block, registry: RenderBlocksOptions['registry']): string[] {
+  const expanded = expandBlockAlias(block, registry);
+  if (!expanded) return [];
+  const { block: effectiveBlock, blockType } = expanded;
+  if (effectiveBlock.type === GLOBAL_BLOCK_TYPE_ID || isComposedBlockType(blockType)
+    || blockType.container === 'repeater' || blockType.container === 'conditional') return [];
+  return (blockType.schema ?? []).map(field => field.name)
+    .filter(name => isInlineEditableTextField(blockType, effectiveBlock, name));
+}
+
+/**
  * Wrap text-context `{{field}}` tokens of plain-text schema fields in an
  * inline-edit marker span. Attribute-context tokens (href, style vars) are
  * left alone — insideTag() guards them — as are triple-brace raw tokens
@@ -1532,9 +1561,7 @@ function stampEditableTextTokens(
 ): string {
   let out = template;
   for (const field of blockType.schema ?? []) {
-    if (field.type !== 'text') continue;
-    const raw = block.data?.[field.name];
-    if (typeof raw === 'string' && raw.includes('{{')) continue;
+    if (!isInlineEditableTextField(blockType, block, field.name)) continue;
     const src = out;
     const re = new RegExp(`\\{\\{\\s*${field.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'g');
     out = src.replace(re, (m, offset: number) => {

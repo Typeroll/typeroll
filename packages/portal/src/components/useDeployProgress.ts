@@ -6,7 +6,7 @@ export interface DeployProgress {
   cache_recovery?: CacheRecovery;
   build_progress?: { status: string; attempt: number; media_continuations?: number; retries?: number; step: string; completed: number; total: number;
     /** Why a queued step has not started yet (see lib/builds/queue-state.ts). */
-    queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null } | null;
+    queue?: { state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent'; message: string; queued_for_seconds: number; provider: 'cloudflare' | 'github' } | null } | null;
   render_report?: DeployJob['render_report'];
   seo_report?: DeployJob['seo_report'];
   warnings?: DeployJob['warnings'];

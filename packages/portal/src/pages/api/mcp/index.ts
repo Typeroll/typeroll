@@ -34,7 +34,8 @@ function resolveApiKey(rawToken: string, audience: string): string | null {
   if (rawToken.startsWith('typeroll_live_')) return rawToken;
   const verified = verifyToken(rawToken, audience);
   if (!verified) return null;
-  if (verified.kind !== 'access') return null;
+  // Only MCP access tokens; a build-agent token has another audience and scope.
+  if (verified.kind !== 'access' || (verified.scope ?? 'mcp') !== 'mcp') return null;
   return verified.apiKey;
 }
 

@@ -521,7 +521,24 @@ claims include `token_use: "portal_admin"`, `page_id`, `version`, `sub`, `org_id
 `site_id`, `installation_id`, `developer_org_id`, permission and effective
 scopes. Verify the ES256 signature, trusted issuer, audience, developer
 Organization and expiration, bind the claims to the
-requested resource, and recheck the installation. User revocation has at most
+requested resource, and recheck the installation.
+
+Each token is a proof for exactly one request. The portal mints a new one for
+every `request()` call, and `admin-request` mints one per API call. Treat each
+as single-use: record its `jti` until `exp` and refuse a repeat. Proofs also
+carry request-binding claims:
+
+| Claim         | Value                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| `method`      | HTTP method, uppercase, for example `GET` or `POST`.                                                          |
+| `path`        | Path plus query exactly as your app receives it, including the approved API base path, e.g. `/v1/items?q=a`.  |
+| `body_sha256` | Lowercase hex SHA-256 of the exact request body bytes; without a body, of the empty string (`e3b0c442…b855`). |
+
+Compare them with the incoming request before acting: the method, the raw
+request target (not a re-encoded or normalized URL) and the SHA-256 of the raw
+body bytes, hashed before parsing. Behind a proxy that rewrites the path or
+body, compare what the client sent. Apps that ignore these claims keep working;
+all earlier claims are unchanged. User revocation has at most
 the token lifetime at a backend unless the backend performs an additional live
 user check. Do not confuse these tokens with installation credentials or guide
 assertions. Never persist them, put them in URLs or forward them on redirects.
@@ -552,8 +569,11 @@ approved `native.api_base_url`), `method` (`GET` or `POST`), optional string-map
 `query`, and optional JSON `body` for POST. Core requires an enabled installation
 and host-approved current manifest, signs the administrator identity, and calls
 only the approved HTTPS host. Redirects, path traversal and caller-supplied hosts
-are rejected; credentials remain server-side. Installation credentials cannot
-invoke this operation. A call does not automatically publish the site. Follow the
+are rejected; credentials remain server-side. Each call carries its own
+single-use `portal_admin` proof bound to its `method`, `path` (with the query)
+and `body_sha256`, the same claims the portal SDK's requests carry. Core
+serializes the JSON `body` once and sends exactly the bytes it hashed.
+Installation credentials cannot invoke this operation. A call does not automatically publish the site. Follow the
 app's documented idempotency rules; inspect status before retrying an uncertain write.
 
 ## Transactional mail
@@ -610,7 +630,12 @@ campaign quotas and spacing are separate from transactional mail. See
 Direct `POST /delivery/email` accepts `category: "bulk"` and a stable
 `delivery_group` identifier for campaign mail; omitted category preserves the
 transactional contract. Apps must classify their mail correctly. Direct bulk
-sends share the same Site allowance and category opt-out checks as queues.
+sends share the same Site allowance and category opt-out checks as queues. A
+bulk send without `delivery_group` belongs to the group `default`: a recipient
+who opted out of `default` for your installation receives no ungrouped bulk
+mail. Ungrouped mail carries no unsubscribe link of its own, so send campaign
+mail through a queue with a `delivery_group` if recipients should be able to
+leave it. Transactional mail is checked against a group only when it names one.
 
 All queue routes use an enabled installation credential with `email:send`,
 Organization and installation headers. Queues and receipts are scoped to that
@@ -652,7 +677,9 @@ It returns `{values:{link,expires}}`, `{exclude:"reason"}` or a bounded positive
 `retry_after` in seconds. Generate a private grant idempotently for that exact
 message only when this callback runs. Repeated preparation must reuse the same
 protected values. Core owns the category unsubscribe link. Its GET displays a
-confirmation; POST opts out of this installation's group only. User-requested
+confirmation; POST opts out of this installation's group only. The link's
+token authorizes that POST, so it needs no portal Origin; the confirmation
+page is sent without a referrer and its browser posts `Origin: null`. User-requested
 transactional mail is unaffected. Global bounce/complaint suppression still
 applies to every category.
 

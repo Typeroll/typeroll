@@ -29,6 +29,7 @@ import {
   type Form,
   type FormConversion,
   type SiteApps,
+  type SiteSettings,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { resolveAppConfig } from '../apps/config';
@@ -73,12 +74,21 @@ function providerConfigured(config: Record<string, unknown>, id: string): boolea
   }));
 }
 
-/** Integrations state when conversions are on for this page's render version, else null. */
-export async function conversionIntegrations(orgId: string, siteId: string, renderVersion: unknown): Promise<AppState | null> {
-  const doc = await getStore().getDoc<SiteApps>(paths.apps(orgId, siteId));
+/**
+ * Integrations state when conversions are on for the site's stored render
+ * version, else null. The version comes from the site's settings, never from
+ * the post: a visitor's `_rv` must not turn on a server-side send the site's
+ * own version keeps off.
+ */
+export async function conversionIntegrations(orgId: string, siteId: string): Promise<AppState | null> {
+  const store = getStore();
+  const [doc, settings] = await Promise.all([
+    store.getDoc<SiteApps>(paths.apps(orgId, siteId)),
+    store.getDoc<Pick<SiteSettings, 'render_version'>>(paths.settings(orgId, siteId)),
+  ]);
   const state = doc?.apps?.integrations;
   if (!state?.enabled) return null;
-  return formConversionsEnabled(state.config, resolveRenderVersion(Number(renderVersion))) ? state : null;
+  return formConversionsEnabled(state.config, resolveRenderVersion(settings?.render_version)) ? state : null;
 }
 
 function browserOutcomes(config: Record<string, unknown>, conversion: FormConversion, consent: ConsentAtSubmit) {
@@ -198,7 +208,7 @@ export async function recordFormConversion(args: {
   fetchImpl?: typeof fetch;
 }): Promise<ConversionLogEntry | null> {
   try {
-    const state = await conversionIntegrations(args.orgId, args.siteId, args.posted._rv);
+    const state = await conversionIntegrations(args.orgId, args.siteId);
     if (!state) return null;
     const config = resolveAppConfig('integrations', state);
     const consent = consentOf(args.posted._tr_consent);

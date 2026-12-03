@@ -14,7 +14,7 @@ export function memoryStore(): ReadWriteStore {
 /** A tiny browser: keeps cookies between requests and sends the portal origin. */
 export class Browser {
   cookies = new Map<string, string>();
-  constructor(private readonly handler: (request: Request) => Promise<Response>, private readonly ip = '203.0.113.7', private readonly origin = ORIGIN) {}
+  constructor(private readonly handler: (request: Request) => Promise<Response>, public ip = '203.0.113.7', private readonly origin = ORIGIN) {}
   cookieHeader() { return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '); }
   async request(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
     const headers = new Headers({ origin: this.origin, 'cf-connecting-ip': this.ip });

@@ -4,7 +4,7 @@
 
 import type { EmailConnector } from '@typeroll/shared';
 import { encryptSecret, decryptSecret, SECRET_MASK } from '../secret-crypto';
-import { getProvider, type ResolvedEmailConfig } from './provider';
+import { getProvider, type EmailProviderField, type ResolvedEmailConfig } from './provider';
 import './providers'; // ensure built-in providers are registered
 
 /** A submitted secret is "new" only when it's a real value, not the echoed mask. */
@@ -12,10 +12,29 @@ function isNewSecret(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0 && v !== SECRET_MASK;
 }
 
+/** Stable error code: the change needs its secrets entered again. */
+export const EMAIL_SECRET_REQUIRED = 'email_secret_required';
+
+/** A refusal of connector input, with an optional stable code for API callers. */
+export class EmailConnectorInputError extends Error {
+  constructor(message: string, readonly code?: string) { super(message); }
+}
+
+/** Compare a non-secret field as it would be used, so defaults and absent values match. */
+function normalizedField(field: EmailProviderField, value: unknown): string {
+  if (field.type === 'number') return String(value === '' || value == null ? field.default : Number(value));
+  if (field.type === 'boolean') return String(Boolean(value ?? field.default));
+  return String(value ?? field.default ?? '');
+}
+
 /**
- * Build a stored EmailConnector from UI input, encrypting new secrets and
- * preserving unchanged ones (when the client re-sends the mask sentinel or
- * omits the field). Returns the connector or a validation-error string.
+ * Build a stored EmailConnector from UI input, encrypting new secrets.
+ *
+ * A stored secret is reused (when the client re-sends the mask sentinel or
+ * omits the field) only while the provider type and every non-secret field are
+ * unchanged. Otherwise a caller who cannot read the secret could point it at a
+ * host or account they control, so the secret must be entered again and the
+ * input is refused with code `email_secret_required`.
  */
 export function buildConnector(
   type: string,
@@ -23,31 +42,40 @@ export function buildConnector(
   replyTo: string | undefined,
   incoming: Record<string, unknown>,
   existing: EmailConnector | undefined,
-): EmailConnector | string {
+): EmailConnector | EmailConnectorInputError {
   const provider = getProvider(type);
-  if (!provider) return `Unknown email provider "${type}"`;
-  if (!from.trim()) return 'A "from" address is required';
+  if (!provider) return new EmailConnectorInputError(`Unknown email provider "${type}"`);
+  if (!from.trim()) return new EmailConnectorInputError('A "from" address is required');
 
   const config: Record<string, unknown> = {};
   for (const f of provider.fields) {
+    if (f.secret) continue;
     const raw = incoming[f.key];
-    if (f.secret) {
-      const encKey = `${f.key}_enc`;
-      if (isNewSecret(raw)) config[encKey] = encryptSecret(raw);
-      else if (existing?.config?.[encKey] !== undefined) config[encKey] = existing.config[encKey];
-      if (f.required && config[encKey] === undefined) return `${f.label} is required`;
-    } else {
-      let v: unknown = raw;
-      if (f.type === 'number') v = raw === '' || raw == null ? f.default : Number(raw);
-      else if (f.type === 'boolean') v = Boolean(raw);
-      if (f.required && (v === undefined || v === null || v === '')) return `${f.label} is required`;
-      if (v !== undefined) config[f.key] = v;
+    let v: unknown = raw;
+    if (f.type === 'number') v = raw === '' || raw == null ? f.default : Number(raw);
+    else if (f.type === 'boolean') v = Boolean(raw);
+    if (f.required && (v === undefined || v === null || v === '')) return new EmailConnectorInputError(`${f.label} is required`);
+    if (v !== undefined) config[f.key] = v;
+  }
+  const sameConnection = existing?.type === type && provider.fields.every(f =>
+    f.secret || normalizedField(f, config[f.key]) === normalizedField(f, existing.config?.[f.key]));
+  for (const f of provider.fields) {
+    if (!f.secret) continue;
+    const raw = incoming[f.key];
+    const encKey = `${f.key}_enc`;
+    const stored = existing?.config?.[encKey];
+    if (isNewSecret(raw)) config[encKey] = encryptSecret(raw);
+    else if (stored !== undefined && sameConnection) config[encKey] = stored;
+    else if (stored !== undefined || f.required) {
+      return new EmailConnectorInputError(stored !== undefined
+        ? `Enter the ${f.label.toLowerCase()} again: the stored one is kept only while the provider and its connection settings are unchanged`
+        : `${f.label} is required`, EMAIL_SECRET_REQUIRED);
     }
   }
 
   // Optional provider hook for checks the field schema cannot express (e.g. SMTP ports).
   const invalid = (provider as { validateConfig?: (values: Record<string, unknown>) => string | null }).validateConfig?.(config);
-  if (invalid) return invalid;
+  if (invalid) return new EmailConnectorInputError(invalid);
 
   const connector: EmailConnector = { type, from: from.trim(), config };
   if (replyTo && replyTo.trim()) connector.reply_to = replyTo.trim();

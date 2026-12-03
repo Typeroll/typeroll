@@ -5,7 +5,7 @@ import { mapTransfers } from '../media/transfer';
 // relations. Presentation is reviewed separately in reusable Page templates.
 // Media still transfers directly to the organization's verified storage.
 
-import { paths, slugify, MAIN_VERSION_ID, contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
+import { paths, slugify, MAIN_VERSION_ID, contentPagePath, DEFAULT_CONTENT_TYPE, isPagesRedirectLineSafe, validateRedirectPattern } from '@typeroll/shared';
 import type {
   ContentType,
   Page,
@@ -836,6 +836,24 @@ export const migrationWorkflow: WorkflowDef = {
           taken.set(id, fromPath);
           return id;
         };
+        // Both sources go through the same check as a rule saved under
+        // Redirects. A path with whitespace or a control character could
+        // otherwise add other rules to the published `_redirects` file
+        // (`/a\n/admin /x 200`); such a rule is skipped with a warning.
+        const invalid: string[] = [];
+        const validRule = (fromPath: string, toPath: string): boolean => {
+          if (typeof fromPath !== 'string' || typeof toPath !== 'string') {
+            invalid.push(`${JSON.stringify(String(fromPath)).slice(0, 120)}: not a path`);
+            return false;
+          }
+          const syntax = validateRedirectPattern(fromPath, toPath);
+          const error = !syntax.ok ? syntax.error
+            : !isPagesRedirectLineSafe({ from_path: fromPath, to_path: toPath, status_code: 301 }) ? 'paths cannot contain control characters' : null;
+          if (!error) return true;
+          const shown = (value: string) => JSON.stringify(value.length > 120 ? `${value.slice(0, 120)}…` : value);
+          invalid.push(`${shown(fromPath)} → ${shown(toPath)}: ${error}`);
+          return false;
+        };
 
         // 1. Pull in whatever the customer already has in their WP redirect
         //    plugin (helper plugin only — falls back silently if it's not
@@ -856,6 +874,7 @@ export const migrationWorkflow: WorkflowDef = {
               const oldPath = relativize(r.from, sourceOrigin);
               const newPath = relativize(r.to, sourceOrigin);
               if (!oldPath || oldPath === newPath) continue;
+              if (!validRule(oldPath, newPath)) continue;
               const redirect: Omit<Redirect, 'id'> = {
                 from_path: oldPath,
                 to_path: newPath,
@@ -886,6 +905,7 @@ export const migrationWorkflow: WorkflowDef = {
         for (const [oldUrl, newPath] of Object.entries(slugMap)) {
           const oldPath = relativize(oldUrl, sourceOrigin);
           if (oldPath === newPath) continue;
+          if (!validRule(oldPath, newPath)) continue;
           const redirect: Omit<Redirect, 'id'> = {
             from_path: oldPath,
             to_path: newPath,
@@ -897,11 +917,16 @@ export const migrationWorkflow: WorkflowDef = {
           added++;
         }
         ctx.log(`Wrote ${added} slug-change redirect rule(s).`);
+        if (invalid.length) {
+          const listed = invalid.slice(0, 5).join('; ') + (invalid.length > 5 ? `; +${invalid.length - 5} more` : '');
+          ctx.log(`Warning: skipped ${invalid.length} redirect rule(s) that are not valid redirect paths (${listed}). Recreate them under Redirects if still needed.`);
+        }
         return {
           results: {
             redirects: added + importedExisting,
             redirects_from_wp: importedExisting,
             redirects_from_slug_map: added,
+            redirects_skipped_invalid: invalid.length,
             pages: ctx.state.imported_count,
             images_moved: ctx.state.images_moved,
           },

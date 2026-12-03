@@ -15,6 +15,9 @@ const WHO =
 const STYLES =
   'Inserting is a package import: every style the entry uses is created on the site, never mapped to a "nearest" style; a differing style with the same id is created under a new id (hero-2, "Hero (imported)") and the inserted content is rewritten to it. Block types and global blocks follow the same rule; media is copied into the site\'s Media library.';
 
+const SCRIPTS =
+  'An entry can carry JavaScript that runs in visitors\' browsers; read_collection_entry lists each in scripts. insert_from_collection refuses an insert that adds JavaScript with 400 package_scripts_confirmation_required (details.scripts) unless allow_scripts is true. Show the user the scripts and ask; never set allow_scripts on your own.';
+
 export const collectionTools: ToolDef[] = [
   {
     name: 'list_collection_entries',
@@ -26,7 +29,7 @@ export const collectionTools: ToolDef[] = [
   },
   {
     name: 'read_collection_entry',
-    description: 'Read one collection entry with its whole package (blocks, styles, block types, global blocks, media list).',
+    description: 'Read one collection entry with its whole package (blocks, styles, block types, global blocks, media list) and the JavaScript it carries (scripts).',
     inputSchema: { entry_id: entryId, version: versionParam },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `collection/${encodeURIComponent(args.entry_id)}`, v(args.version)))),
   },
@@ -55,7 +58,7 @@ export const collectionTools: ToolDef[] = [
   {
     name: 'insert_from_collection',
     description:
-      'Insert a collection entry into this site. target "library" adds the block template, page template, global block or block type (a built-in header or footer replaces the site\'s own; a whole package imports its content). target "page" places a section\'s, block template\'s or free global block\'s blocks in the page\'s draft: after after_block_id (in that block\'s parent or slot when it is nested), or at position (top level, or in parent_id / slot_index); at the end by default. Returns { report, page?: { id, added_ids, blocks } }; save the page to publish the change. ' + STYLES,
+      'Insert a collection entry into this site. target "library" adds the block template, page template, global block or block type (a built-in header or footer replaces the site\'s own; a whole package imports its content). target "page" places a section\'s, block template\'s or free global block\'s blocks in the page\'s draft: after after_block_id (in that block\'s parent or slot when it is nested), or at position (top level, or in parent_id / slot_index); at the end by default. Returns { report, page?: { id, added_ids, blocks } }; save the page to publish the change. ' + STYLES + ' ' + SCRIPTS,
     inputSchema: {
       entry_id: entryId,
       target: z.enum(['library', 'page']).default('library'),
@@ -64,6 +67,7 @@ export const collectionTools: ToolDef[] = [
       position: z.number().int().min(0).optional(),
       parent_id: z.string().nullable().optional(),
       slot_index: z.number().int().min(0).optional(),
+      allow_scripts: z.boolean().optional().describe('true: the user reviewed the JavaScript the entry adds (scripts from read_collection_entry) and allows it on this site.'),
       version: versionParam,
     },
     handler: withErrorBoundary(async ({ entry_id, version, ...body }, { client, siteId }) => ok(await client.post(siteId, `collection/${encodeURIComponent(entry_id)}/insert`,

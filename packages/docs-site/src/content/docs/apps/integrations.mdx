@@ -67,6 +67,8 @@ validation error.
 
 **When it is on.** By default from render version 20. The setting
 `form_conversions` is `auto` (the default), `on` (any render version) or `off`.
+With `auto`, the server-side Conversions API send follows the render version
+stored in the Site's settings, not a version the page or a visitor posts.
 The page carries `<html data-tr-conversions>` while it is on.
 
 **Moving from a script of your own.** Remove any script in `scripts_body_end`

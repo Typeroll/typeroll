@@ -7,21 +7,23 @@ import { readOrganizationAccess } from '../organization-access';
 //
 // Secrets are encrypted at rest with INTEGRATIONS_SECRET_KEY and never
 // returned: reads mask them as `{ set: boolean }`. A write keeps a stored
-// secret when the field is omitted or carries the mask.
+// secret when the field is omitted or carries the mask, but only while the
+// provider type and every non-secret field are unchanged; otherwise the write
+// is refused with code `email_secret_required` until the secret is re-entered.
 
 import { escapeHtml, paths, type SiteIntegrations } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isSecretCryptoConfigured } from '../secret-crypto';
 import { providerDescriptors, sendViaConnector } from './index';
-import { buildConnector, maskConnector } from './connector-config';
-import { DeliveryError } from './delivery';
+import { buildConnector, EmailConnectorInputError, maskConnector } from './connector-config';
+import { DeliveryError, reserveDailyTransactionalMail } from './delivery';
 import { setInboundRoute, siteInboundRoutes } from './inbound';
 import { resolveSmtpHost, SmtpConfigError } from './providers/smtp';
 import { bulkEmailPolicy, readSiteEmailConfiguration, resolveSiteEmailConnector } from './configuration';
 
 /** A refusal with the HTTP status every surface reports it with. */
 export class EmailSettingsError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 
 /** The connector (secrets masked), the available providers and whether secrets can be saved. */
@@ -90,7 +92,7 @@ export async function saveEmailSettings(orgId: string, siteId: string, body: Ema
   } catch (error) {
     throw new EmailSettingsError(error instanceof Error ? error.message : 'Failed to encrypt secret', 500);
   }
-  if (typeof connector === 'string') throw new EmailSettingsError(connector, 400);
+  if (connector instanceof EmailConnectorInputError) throw new EmailSettingsError(connector.message, 400, connector.code);
   if (connector.type === 'smtp') {
     // Refuse internal relays up front; sending re-resolves and pins the address.
     try { await resolveSmtpHost(String(connector.config.host ?? '')); } catch (error) {
@@ -122,13 +124,31 @@ export async function removeEmailSettings(orgId: string, siteId: string) {
   return { removed: true, email: null };
 }
 
-/** Send a test message through the stored connector. */
+/** Stable error code: the test recipient is not exactly one email address. */
+export const INVALID_TEST_RECIPIENT = 'invalid_test_recipient';
+/** Quota sender for test sends, counted with the site's other transactional mail. */
+const TEST_EMAIL_QUOTA_SENDER = 'site-settings-test-email';
+const SINGLE_ADDRESS = /^[^\s@,;:<>"()[\]\\]+@[^\s@,;:<>"()[\]\\]+\.[^\s@,;:<>"()[\]\\]+$/;
+
+/**
+ * Send a test message through the stored connector: exactly one recipient
+ * address, counted against the site's daily transactional mail quota, so the
+ * test cannot relay mail to lists or bypass the limits other sends obey.
+ */
 export async function sendTestEmail(orgId: string, site: { id: string; name: string }, input: unknown) {
-  const to = String((input as { to?: unknown } | null)?.to ?? '').trim();
-  if (!to) throw new EmailSettingsError('A recipient "to" is required for the test', 400);
+  const raw = (input as { to?: unknown } | null)?.to;
+  if (raw === undefined || raw === null || raw === '') throw new EmailSettingsError('A recipient "to" is required for the test', 400, INVALID_TEST_RECIPIENT);
+  const to = typeof raw === 'string' ? raw.trim() : '';
+  if (typeof raw !== 'string' || /[\r\n]/.test(raw) || to.length > 254 || !SINGLE_ADDRESS.test(to)) {
+    throw new EmailSettingsError('Enter exactly one email address as the test recipient', 400, INVALID_TEST_RECIPIENT);
+  }
   const connector = await resolveSiteEmailConnector(orgId, site.id);
   if (!connector) throw new EmailSettingsError('No authorized email connector configured yet', 400);
   if ((await readOrganizationAccess(orgId)).own_smtp && connector.type !== 'smtp') throw new EmailSettingsError('Configure your own SMTP account with free Cloud access.', 400);
+  let reserved: boolean;
+  try { reserved = await reserveDailyTransactionalMail({ orgId, siteId: site.id }, TEST_EMAIL_QUOTA_SENDER); }
+  catch (error) { throw new EmailSettingsError(error instanceof DeliveryError ? error.message : 'Mail quota is busy', error instanceof DeliveryError ? error.status : 503); }
+  if (!reserved) throw new EmailSettingsError('Daily transactional mail limit reached', 429);
   try {
     const res = await sendViaConnector(connector, {
       from: connector.from,

@@ -19,6 +19,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 //   /api/extensions/token — server-to-server launch-code exchange authenticated
 //     with an Extension client secret and a short-lived single-use code
 //   /api/auth/dev-session — local-only test authentication
+//   POST /api/public/email/unsubscribe — see EMAIL_UNSUBSCRIBE_PATH below
 const CREDENTIAL_PATH = /^\/api\/auth\/(?!dev-session$|e2e-session$|logout$)/;
 
 const CSRF_EXEMPT_PATHS = new Set([
@@ -34,7 +35,17 @@ const CSRF_EXEMPT_PATHS = new Set([
   '/api/auth/dev-session',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
+  // Build agent registration — a build_agent OAuth access token only, never cookies.
+  '/api/build-agents',
 ]);
+
+// The unsubscribe confirmation POST. Its random per-message token is the
+// authorization: the route reads no cookie, refuses an unknown token before it
+// records anything, and only ever adds an opt-out. The confirmation page is
+// served with `Referrer-Policy: no-referrer`, so browsers post it with
+// `Origin: null`. Exact path, POST only; any other method still needs the
+// portal Origin.
+const EMAIL_UNSUBSCRIBE_PATH = '/api/public/email/unsubscribe';
 
 // Prefix-based exemptions. MCP endpoints (hosted-MCP transport + OAuth
 // shim) are not browser-driven — they're posted to by Claude Desktop /
@@ -46,6 +57,8 @@ const CSRF_EXEMPT_PATHS = new Set([
 const CSRF_EXEMPT_PREFIXES = [
   // Build runner endpoints exclusively validate revocable runner/attempt tokens.
   '/api/builds/runner/',
+  // Build agents authenticate with their agent credential, never cookies.
+  '/api/build-agents/',
   '/api/mcp/',
   // Browser-facing Extension token minting performs its own exact site-origin
   // validation before issuing a short-lived installation assertion. The
@@ -102,6 +115,7 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
   // Credential endpoints (Better Auth and the confirmation routes) require this exact portal origin.
   if (CREDENTIAL_PATH.test(url.pathname) || url.pathname === '/api/mcp/oauth/complete') return requireAuthOrigin(request);
   if (CSRF_EXEMPT_PATHS.has(url.pathname)) return null;
+  if (url.pathname === EMAIL_UNSUBSCRIBE_PATH && request.method === 'POST') return null;
   if (CSRF_EXEMPT_PREFIXES.some((p) => url.pathname.startsWith(p))) return null;
 
   const auth = request.headers.get('authorization') ?? '';

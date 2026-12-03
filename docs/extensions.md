@@ -410,6 +410,22 @@ are reserved per developer from Core 0.2.113, but `aud` alone does not prove
 the token was minted for your Extension. Never expose the Extension
 client secret in the browser.
 
+Approved native admin pages do not use a launch. Their `token_use:
+"portal_admin"` proofs (from the portal SDK's `request()` and from
+`POST /api/v1/sites/{siteId}/extensions/{installationId}/admin-request`) cover
+exactly one request each: treat every proof as single-use by recording its
+`jti` until `exp`. They also carry request-binding claims, which apps may
+verify and which apps that ignore them can skip; all other claims are unchanged:
+
+- `method`: the HTTP method, uppercase.
+- `path`: the path plus query exactly as the app receives it, including the
+  approved API base path.
+- `body_sha256`: hex SHA-256 of the exact request body bytes, or of the empty
+  string when there is no body.
+
+Compare them with the raw incoming request, hashing the body bytes before
+parsing them.
+
 Self-hosted portals publish discovery and JWKS on their own canonical
 `PORTAL_PUBLIC_URL`. If `auth.pairing_url` is declared, a site admin can start
 an explicit pairing. Typeroll sends a signed, five-minute pairing assertion,

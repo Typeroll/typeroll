@@ -33,7 +33,7 @@ vi.mock('../../lib/net/safe-fetch', () => ({ safeFetch: vi.fn(async (url: URL) =
 import { preparePublicMediaDelivery, verifyPublicMediaDelivery, mediaDeliveryScope } from '../../lib/publishing/media-domain';
 import { ConnectionError, getConnection, type Connection } from '../../lib/publishing/connections';
 import { cloudflareClient } from '../../lib/publishing/cloudflare-oauth';
-import { mediaDeliveryReceiptPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
+import { invalidateMediaDeliveryReceipts, mediaDeliveryReceiptPath, MEDIA_DELIVERY_RECEIPT_TTL_MS, type MediaDeliveryReceipt } from '../../lib/publishing/media-delivery-receipt';
 import { getStore } from '../../lib/datastore';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { safeFetch } from '../../lib/net/safe-fetch';
@@ -78,29 +78,29 @@ it('streams all public checks with at most six requests in flight', async () => 
   } finally { vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 })); }
 });
 
-it('reads up to sixteen share receipts at once while copy downloads keep the six-stream bound', async () => {
+it('keeps share receipt reads and copy downloads within one six-request bound', async () => {
   const copy = new Uint8Array([1, 2, 3]);
   const entries = Array.from({ length: 20 }, (_, index) => ({ ...manifest().entries[0], cdn_url: `https://${host}/${index}.svg`, share_source: true, mime_type: 'image/svg+xml' }));
   const shared = manifest({ share_background: '#102030', entries });
   const targets = entries.map(entry => shareCopyTarget(shared, entry)!);
-  let receipts = 0, receiptPeak = 0, copies = 0, copyPeak = 0;
+  let receipts = 0, receiptPeak = 0, copies = 0, copyPeak = 0, peak = 0;
   const tick = async () => { for (let step = 0; step < 4; step++) await Promise.resolve(); };
   vi.mocked(safeFetch).mockReset();
   vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => {
     const href = String(url);
     if (href.endsWith('.receipt.json')) {
-      receipts++; receiptPeak = Math.max(receiptPeak, receipts); await tick(); receipts--;
+      receipts++; receiptPeak = Math.max(receiptPeak, receipts); peak = Math.max(peak, receipts + copies); await tick(); receipts--;
       return new Response(JSON.stringify({ sha256: hash(copy) }));
     }
     if (targets.some(target => target.url === href)) {
-      copies++; copyPeak = Math.max(copyPeak, copies); await tick(); copies--;
+      copies++; copyPeak = Math.max(copyPeak, copies); peak = Math.max(peak, receipts + copies); await tick(); copies--;
       return new Response(Buffer.from(copy));
     }
     return new Response(bytes);
   });
   try {
     expect(await verifyPublicMediaDelivery(shared)).toMatchObject({ ready: true, checked: 40 });
-    expect(receiptPeak).toBe(16); expect(copyPeak).toBe(6); expect(receipts + copies).toBe(0);
+    expect(receiptPeak).toBe(6); expect(copyPeak).toBeLessThanOrEqual(6); expect(peak).toBe(6); expect(receipts + copies).toBe(0);
   } finally { vi.mocked(safeFetch).mockImplementation(async (url: string | URL) => state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 })); }
 });
 
@@ -299,6 +299,26 @@ it('performs a current byte probe on each origin and rereads provider domains af
   state.domains.get(sharedHost).status.ssl = 'active';
   expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true, checked: 2, reused: 18 });
   expect(safeFetch).toHaveBeenCalledTimes(2);
+});
+
+it('rechecks all bytes after the Site removed published media, including a removal during the verification', async () => {
+  const current = reusableFixture();
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
+  // A deleted file the host no longer serves must not be vouched for by the receipt written before its removal.
+  await invalidateMediaDeliveryReceipts('org', current.site_prefix);
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
+  // A removal that finishes while a publication verifies: the receipt that publication writes does not match afterwards.
+  vi.mocked(safeFetch).mockImplementationOnce(async (url: string | URL) => {
+    await invalidateMediaDeliveryReceipts('org', current.site_prefix);
+    return state.responses.get(String(url))?.() ?? new Response('missing', { status: 404 });
+  });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ ready: true, checked: 1, reused: 9 });
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 10, reused: 0 });
+  // Another Site's removal leaves this Site's receipts alone.
+  await invalidateMediaDeliveryReceipts('org', 'media/othersite');
+  expect(await preparePublicMediaDelivery('org', current, { reuseVerified: true })).toMatchObject({ checked: 1, reused: 9 });
 });
 
 it.each(['domain', 'organization'] as const)('rechecks all bytes after a real %s context change', async changed => {

@@ -136,6 +136,8 @@ export function effectFor(name: string): ToolEffect {
     || name === 'restore_site'
     || name === 'purge_site_media'
     || name === 'replace_media'
+    // Publishing a PDF makes it public like a deploy; the routes require Site admin.
+    || name === 'publish_media_file'
     // Irreversible removal of published copies; owner-organization admin, as the route enforces.
     || name === 'remove_published_media_copies'
     // Owner authority is checked by the route; admin is the least it needs.

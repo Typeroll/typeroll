@@ -13,8 +13,9 @@ its anonymous HTTPS response, MIME type and SHA-256 before returning
 `public_url`. The REST equivalent is
 `POST /api/v1/sites/{site_id}/media/{media_id}/publish`.
 
-This needs site write permission and a configured organization media domain;
-it does not need a build engine or GitHub. Ask for permission to make the
+This needs site admin permission, the same as a deploy, and a configured
+organization media domain; it does not need a build engine or GitHub. Editors,
+write shares and Extension installation credentials are refused with 403. Ask for permission to make the
 file public. Do not share the authenticated `cdn_url` of a private upload.
 `read_media` includes `file_publication` (`pending` or `public`, URL and
 verification timestamp), independently of `published_url`, which describes the

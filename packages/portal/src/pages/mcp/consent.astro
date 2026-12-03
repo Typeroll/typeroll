@@ -2,29 +2,74 @@
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
 import { listOrganizations } from '../../lib/organization-session';
-import { consentError, publicMcpUrl } from '../../lib/mcp-consent';
-import { hasRecentSignIn, reauthenticationPath } from '../../lib/recent-sign-in';
+import { consentError, requestedScope } from '../../lib/mcp-consent';
+import { needsPassword } from '../../lib/password-confirmation';
+import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
+import { buildAgentTargets } from '../../lib/builds/agents';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
 Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
 const params = Astro.url.searchParams;
-const error = consentError(params, publicMcpUrl(Astro.request));
+const error = consentError(params, Astro.request);
 const session = error ? null : await getSession(Astro.cookies);
 const continuation = Astro.url.pathname + Astro.url.search;
 if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(continuation)}`);
 if (!error && session && !session.orgId) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
-// Approving a connection needs a recent sign-in.
-if (!error && session && !hasRecentSignIn(session)) return Astro.redirect(reauthenticationPath(continuation));
+// An older sign-in confirms the password with the approval.
+const askPassword = !error && !!session && await needsPassword(session);
+const passwordIncorrect = params.get('confirm') === PASSWORD_INCORRECT;
 const organizations = session ? await listOrganizations(session) : [];
 const callback = error ? '' : new URL(params.get('redirect_uri')!);
 const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope'].includes(name));
+const buildAgent = !error && requestedScope(params) === 'build_agent';
+// Organizations where this person is an owner or admin, and Sites they administer.
+const targets = buildAgent && session ? await buildAgentTargets(session.userId, organizations) : [];
+const targetValues = targets.flatMap(org => [...(org.organization ? [`org:${org.id}`] : []), ...org.sites.map(site => `site:${org.id}:${site.id}`)]);
+// After a refused password the choice comes back; one that is no longer
+// offered leaves nothing selected, so it must be chosen again.
+const chosen = params.get('build_agent_target');
+const selectedTarget = chosen ? (targetValues.includes(chosen) ? chosen : '') : targetValues[0] ?? '';
 ---
-<MarketingLayout title="Connect your AI tool — Typeroll">
+<MarketingLayout title={buildAgent ? 'Approve a build agent — Typeroll' : 'Connect your AI tool — Typeroll'}>
   <section class="container--narrow" style="padding: 3rem 1.25rem;">
     <div class="card stack">
-      <h1>Connect your AI tool</h1>
-      {error ? <p role="alert">{error}</p> : <>
+      {error ? <>
+        <h1>{requestedScope(params) === 'build_agent' ? 'Approve a build agent' : 'Connect your AI tool'}</h1>
+        <p role="alert">{error}</p>
+      </> : buildAgent ? <>
+        <h1>Build on a computer of yours?</h1>
+        <p>The <strong>Typeroll Build Agent</strong> app asks to build, on the computer it runs on, publications for an Organization, or for one of its Sites.</p>
+        <p class="muted">Signed in as {session?.displayName || session?.email}. Continue only if you started the Typeroll Build Agent app on your own computer just now.</p>
+        <p>The agent builds the selected Organization’s publications (or one Site’s) on that computer, in a container, and hands each finished build back to Typeroll, which publishes it. To build, it receives each publication’s saved content and media for the time of the build. It never receives your Cloudflare, GitHub or storage credentials. When no agent is ready, the Organization’s cloud build engine builds as before.</p>
+        {targets.length === 0 ? <p role="alert">Only an Organization owner or admin can approve an Organization build agent, and only a Site administrator can approve a Site build agent. Ask one of them to sign in to the app.</p> :
+        <form method="POST" action="/api/mcp/oauth/complete" class="stack">
+          {oauthFields.map(([name, value]) => <input type="hidden" name={name} value={value} />)}
+          <div class="field">
+            <label for="build-agent-target">The agent builds</label>
+            <select id="build-agent-target" name="build_agent_target" required>
+              {!selectedTarget && <option value="" selected disabled>Choose an Organization or Site</option>}
+              {targets.map(org => <optgroup label={org.name}>
+                {org.organization && <option value={`org:${org.id}`} selected={selectedTarget === `org:${org.id}`}>{org.name} — every Site enabled for local builds</option>}
+                {org.sites.map(site => <option value={`site:${org.id}:${site.id}`} selected={selectedTarget === `site:${org.id}:${site.id}`}>{site.name} (only this Site)</option>)}
+              </optgroup>)}
+            </select>
+          </div>
+          {askPassword && <>
+            {passwordIncorrect && <p role="alert" style="color: var(--color-danger)">That password is not correct.</p>}
+            <div class="field">
+              <label for="consent-password">Confirm your password</label>
+              <input id="consent-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+            </div>
+          </>}
+          <p class="muted text-sm">An Organization owner or admin chooses which Sites build locally in Publishing → Builds. Revoke the agent there, or this sign-in in Account → AI connections; the agent stops at its next request.</p>
+          <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+            <button type="submit" class="btn" name="decision" value="allow">Allow building</button>
+            <button type="submit" class="btn btn--ghost" name="decision" value="deny" formnovalidate>Cancel</button>
+          </div>
+        </form>}
+      </> : <>
+        <h1>Connect your AI tool</h1>
         <p>Allow the tool at <strong style="overflow-wrap: anywhere;">{callback && (callback.host || callback.protocol)}</strong> to access Typeroll?</p>
         <p class="muted">Signed in as {session?.displayName || session?.email}. Continue only if you started this connection from a tool you trust.</p>
         <p>This connection follows your personal access to all organizations and sites, including sites you gain access to later. It never grants more permission than you have in Typeroll. Removing your access takes effect on subsequent requests.</p>
@@ -32,10 +77,17 @@ const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redi
         <p>Choose a site with your AI assistant before working. It can read content, make changes and perform actions allowed by your role. Review changes before saving or publishing.</p>
         <form method="POST" action="/api/mcp/oauth/complete" class="stack">
           {oauthFields.map(([name, value]) => <input type="hidden" name={name} value={value} />)}
+          {askPassword && <>
+            {passwordIncorrect && <p role="alert" style="color: var(--color-danger)">That password is not correct.</p>}
+            <div class="field">
+              <label for="consent-password">Confirm your password</label>
+              <input id="consent-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+            </div>
+          </>}
           <p class="muted text-sm">No API key copying is needed. Revoke this connection in Account → AI connections. The connection lasts until you revoke it.</p>
           <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
             <button type="submit" class="btn" name="decision" value="allow">Allow access</button>
-            <button type="submit" class="btn btn--ghost" name="decision" value="deny">Cancel</button>
+            <button type="submit" class="btn btn--ghost" name="decision" value="deny" formnovalidate>Cancel</button>
           </div>
         </form>
         <p class="muted text-sm">Prefer manual configuration? API keys still work with MCP and the REST API. You can close this window and create one in the portal.</p>

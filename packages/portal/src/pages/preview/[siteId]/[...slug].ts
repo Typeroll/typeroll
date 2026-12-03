@@ -1,4 +1,4 @@
-import { isolatedPreviewOrigin, isPreviewHost, matchesPreviewOrigin, realOriginPreviewHeaders, previewOriginConfig } from '../../../lib/preview-origin';
+import { isolatedPreviewOrigin, isPreviewHost, matchesPreviewOrigin, realOriginPreviewHeaders, previewOriginConfig, previewPurpose } from '../../../lib/preview-origin';
 import { authorizeRequestTiming, measureRequestStep } from '../../../lib/runtime/request-timing';
 import { withPreviewReadCache } from '../../../lib/datastore';
 // GET /preview/{siteId}/{...slug}?t=<signed-token>
@@ -43,9 +43,13 @@ export const GET: APIRoute = async ({ params, request }) => {
   const ticket = await verifyActivePreviewToken(token);
   if (!ticket) return plain('<h1>Invalid or expired preview link</h1>', 401);
   if (ticket.site_id !== siteId) return plain('<h1>Invalid preview link</h1>', 401);
-  const realOrigin = matchesPreviewOrigin(request, ticket);
+  // A canvas ticket is served only on the canvas origin, every other ticket
+  // only on the view origin, so script-running previews never share an
+  // origin with an editor canvas.
+  const purpose = previewPurpose(ticket);
+  const realOrigin = matchesPreviewOrigin(request, ticket, purpose);
   if (isPreviewHost(url) && !realOrigin) return plain('<h1>Invalid preview origin</h1>', 403);
-  const targetOrigin = isolatedPreviewOrigin(ticket);
+  const targetOrigin = isolatedPreviewOrigin(ticket, purpose);
   if (targetOrigin && !realOrigin) {
     const target = new URL(url.pathname + url.search, targetOrigin);
     return new Response(null, { status: 302, headers: { Location: target.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
@@ -82,6 +86,8 @@ export const GET: APIRoute = async ({ params, request }) => {
     if (derivation.data_digest !== derivedFile[1] || !derivation.data) return new Response(JSON.stringify({ error: 'derived_data_changed', message: 'Content changed since this page was rendered. Reload the preview.' }), { status: 409, headers });
     return new Response(derivation.data, { status: 200, headers });
   }
+  // The canvas origin renders only the script-free editor canvas.
+  if (realOrigin && purpose === 'canvas' && !editor) return plain('<h1>Invalid preview origin</h1>', 403);
 
   // The shell owns navigation and tab-scoped Extension state. Customer HTML
   // runs on the isolated preview origin, or in an opaque fallback child.

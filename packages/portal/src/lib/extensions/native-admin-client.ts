@@ -1,8 +1,17 @@
 export interface AdminDescriptor {
   issuer: string; org_id: string; site_id: string; installation_id: string;
-  version: string; permission: string; token: string; expires_at: number;
+  version: string; permission: string;
+  /** Present only when the session was asked for one bound app request. */
+  token?: string; expires_at?: number;
   native: { sdk_version: 1; script_url: string; script_sha256: string; api_base_url: string };
 }
+
+/**
+ * What the portal binds a `portal_admin` proof to: the uppercase method, the
+ * app path relative to the approved API base (the portal resolves it to the
+ * path plus query the app receives), and the hex SHA-256 of the exact body bytes.
+ */
+export interface AppRequestBinding { method: string; path: string; body_sha256: string }
 
 export interface PortalAppSdk {
   version: 1;
@@ -20,7 +29,34 @@ export function appApiUrl(base: string, path: string): string {
   const root = new URL(base.endsWith('/') ? base : base + '/');
   const url = new URL(path.slice(1), root);
   if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname) || url.username || url.password || url.hash) throw Error('Invalid app API path');
-  return url.href;
+  // Without an empty `?` or `#`, so the request target is exactly pathname plus search.
+  return `${url.origin}${url.pathname}${url.search}`;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Send one app request with its own proof. The body is serialized once; the
+ * same bytes are hashed for the proof and sent, so the proof covers exactly
+ * what the app receives. Every call mints a new proof: apps treat each
+ * `portal_admin` proof as single-use.
+ */
+export async function sendAppRequest(args: {
+  base: string; path: string; options?: { method?: string; body?: unknown }; signal?: AbortSignal;
+  mint: (binding: AppRequestBinding) => Promise<Pick<AdminDescriptor, 'token'>>;
+}): Promise<Response> {
+  const method = (args.options?.method ?? 'GET').toUpperCase();
+  const url = appApiUrl(args.base, args.path);
+  const body = args.options?.body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(args.options.body));
+  const { token } = await args.mint({ method, path: args.path, body_sha256: await sha256Hex(body ?? new Uint8Array()) });
+  if (!token) throw Error('The app request could not be authorized');
+  return fetch(url, {
+    method, credentials: 'omit', redirect: 'error', signal: args.signal,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body }),
+  });
 }
 
 export async function verifiedModuleSource(response: Response, expected: string): Promise<string> {
@@ -37,8 +73,7 @@ export async function verifiedModuleSource(response: Response, expected: string)
   } finally { await reader.cancel(); }
   const bytes = new Uint8Array(size); let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
-  if (hash !== expected) throw Error('App module integrity check failed');
+  if (await sha256Hex(bytes) !== expected) throw Error('App module integrity check failed');
   return new TextDecoder().decode(bytes);
 }
 
@@ -58,15 +93,16 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
     if (!response.ok) throw Error(typeof body.error === 'string' ? body.error : 'The app request failed');
     return body;
   };
-  const session = async (): Promise<AdminDescriptor> => readJson(await fetch(`${endpoint}/admin-session`, {
+  // Without a request binding the session returns only the app context, no proof.
+  const session = async (request?: AppRequestBinding): Promise<AdminDescriptor> => readJson(await fetch(`${endpoint}/admin-session`, {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ page_id: pageId }), signal: abort.signal, redirect: 'error',
+    body: JSON.stringify(request ? { page_id: pageId, request } : { page_id: pageId }), signal: abort.signal, redirect: 'error',
   }));
   try {
     const initial = await session();
     if (initial.native.sdk_version !== 1 || initial.site_id !== siteId || initial.installation_id !== installationId) throw Error('Unsupported app context');
-    const checkedSession = async () => {
-      const current = await session();
+    const checkedSession = async (request?: AppRequestBinding) => {
+      const current = await session(request);
       if (current.org_id !== initial.org_id || current.version !== initial.version ||
         JSON.stringify(current.native) !== JSON.stringify(initial.native)) throw Error('App context changed. Reload this page.');
       return current;
@@ -82,12 +118,8 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
       version: 1, context: Object.freeze({ issuer: initial.issuer, org_id: initial.org_id, site_id: siteId,
         installation_id: installationId, version: initial.version, site_version: siteVersion, permission: initial.permission }), signal: abort.signal,
       async request(path, options = {}) {
-        const current = await checkedSession();
-        return readJson(await fetch(appApiUrl(current.native.api_base_url, path), {
-          method: options.method ?? 'GET', credentials: 'omit', redirect: 'error', signal: abort.signal,
-          headers: { Authorization: `Bearer ${current.token}`, 'Content-Type': 'application/json' },
-          ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-        }));
+        // checkedSession refuses a changed API base, so the initial base is the one the proof is bound to.
+        return readJson(await sendAppRequest({ base: initial.native.api_base_url, path, options, signal: abort.signal, mint: checkedSession }));
       },
       configuration: {
         async read() { await checkedSession(); return (await readJson(await fetch(configEndpoint, { signal: abort.signal, redirect: 'error' }))).config; },

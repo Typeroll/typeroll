@@ -25,6 +25,8 @@ import { PackageError } from '../../../lib/packages/package-zip';
 
 /** A plain form post (no package file) holds at most this much. */
 const MAX_FORM_BYTES = 1024 * 1024;
+/** The text fields a multipart start reads; other text fields are dropped while the body is read. */
+const NEW_SITE_FORM_FIELDS = ['name', 'domain', 'id', 'language', 'from', 'options'] as const;
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const guard = await requireFullSession(cookies);
@@ -46,7 +48,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     } else {
       if (multipartBoundary(type)) {
         // The package file is written to private storage as it arrives (package-requests.ts).
-        const form = await packageMultipart(request, session.orgId, 'package');
+        const form = await packageMultipart(request, session.orgId, 'package', NEW_SITE_FORM_FIELDS);
         fields = form.fields;
         received = form.package;
       } else {

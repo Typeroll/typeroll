@@ -27,6 +27,8 @@ export interface WebAnalyticsSite {
   /** The public beacon token embedded in published pages. */
   site_token: string;
   hosts: string[];
+  /** The zone Cloudflare reports for the site's ruleset (`ruleset.zone_name`); it covers every host in that zone. */
+  zone: string | null;
   /** False only when Cloudflare reports the site's ruleset as disabled: it then ignores the beacon's measurements. */
   enabled: boolean;
 }
@@ -37,6 +39,8 @@ export interface WebAnalyticsSiteInfo {
   /** The first host Cloudflare labels the site with, or null when it reports none. */
   host: string | null;
   hosts: string[];
+  /** The zone Cloudflare reports for the site's ruleset (`ruleset.zone_name`); it covers every host in that zone. */
+  zone: string | null;
   /** False only when Cloudflare reports the site's ruleset as disabled. */
   enabled: boolean;
 }
@@ -71,18 +75,43 @@ function hostsOf(raw: RawSite): string[] {
   return [...new Set(hosts)];
 }
 
+function zoneOf(raw: RawSite): string | null {
+  const zone = raw.ruleset?.zone_name;
+  return typeof zone === 'string' && zone.length > 0 ? zone.toLowerCase().replace(/\.$/, '') : null;
+}
+
+/** True when `pattern` (an exact host or a `*.zone` wildcard) matches `host`. A wildcard never matches its apex. */
+function hostMatches(pattern: string, host: string): boolean {
+  const normalized = pattern.toLowerCase().replace(/\.$/, '');
+  if (normalized.startsWith('*.')) return host.endsWith(normalized.slice(1)) && host.length > normalized.length - 1;
+  return normalized === host;
+}
+
+/**
+ * Whether Cloudflare reports that this Web Analytics site measures `host`: one of its hosts names it exactly or by a
+ * `*.` wildcard, or `host` is in the zone of its ruleset (`ruleset.zone_name`), which covers the apex and every
+ * subdomain of that zone. A site set up for example.com therefore measures www.example.com.
+ */
+export function webAnalyticsSiteCovers(site: { hosts: readonly string[]; zone?: string | null }, host: string): boolean {
+  const expected = host.trim().toLowerCase().replace(/\.$/, '');
+  if (!expected) return false;
+  if (site.hosts.some((pattern) => hostMatches(pattern, expected))) return true;
+  const zone = site.zone?.replace(/^\*\./, '');
+  return Boolean(zone && (expected === zone || expected.endsWith(`.${zone}`)));
+}
+
 /** Cloudflare turns a site off by disabling its ruleset; anything but an explicit false counts as on. */
 const enabledOf = (raw: RawSite) => raw.ruleset?.enabled !== false;
 
 function toSite(raw: RawSite | undefined): WebAnalyticsSite | null {
   if (!raw || typeof raw.site_tag !== 'string' || typeof raw.site_token !== 'string' || !raw.site_tag || !raw.site_token) return null;
-  return { site_tag: raw.site_tag, site_token: raw.site_token, hosts: hostsOf(raw), enabled: enabledOf(raw) };
+  return { site_tag: raw.site_tag, site_token: raw.site_token, hosts: hostsOf(raw), zone: zoneOf(raw), enabled: enabledOf(raw) };
 }
 
 function toSiteInfo(raw: RawSite | undefined): WebAnalyticsSiteInfo | null {
   if (!raw || typeof raw.site_tag !== 'string' || !raw.site_tag) return null;
   const hosts = hostsOf(raw);
-  return { site_tag: raw.site_tag, host: hosts[0] ?? null, hosts, enabled: enabledOf(raw) };
+  return { site_tag: raw.site_tag, host: hosts[0] ?? null, hosts, zone: zoneOf(raw), enabled: enabledOf(raw) };
 }
 
 export function webAnalyticsApi(token: string, accountId: string, fetchImpl: typeof fetch = fetch) {
@@ -164,7 +193,7 @@ export function webAnalyticsApi(token: string, accountId: string, fetchImpl: typ
         // A site for this host may already exist in the account: reuse it rather than fail.
         if (error instanceof WebAnalyticsProviderError && (error.status === 409 || error.status === 400)) {
           const sites = await listSites();
-          const existing = sites.find((site) => site.hosts.includes(host));
+          const existing = sites.find((site) => site.hosts.includes(host)) ?? sites.find((site) => webAnalyticsSiteCovers(site, host));
           if (existing) return existing;
           // Cloudflare's refusal (e.g. code 10014) names no reason. A full account is the usual one.
           if (sites.length >= UNPROXIED_SITE_LIMIT) throw new WebAnalyticsProviderError('site_limit', error.status, error.codes);

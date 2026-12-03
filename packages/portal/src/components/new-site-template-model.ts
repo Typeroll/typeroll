@@ -4,7 +4,7 @@
 // /api/sites/create/preview.
 
 import type { PackageDesignMode } from '@typeroll/shared';
-import { packageApiError, packageFileProblem, signatureNotice, type PackageApiError, type SignatureNotice } from './package-import-model';
+import { packageApiError, packageFileProblem, scriptLines, signatureNotice, type PackageApiError, type PackageScriptEntry, type SignatureNotice } from './package-import-model';
 
 export type StartKind = 'site' | 'collection_entry' | 'package';
 
@@ -23,7 +23,9 @@ export interface StartPreview {
   };
   signature: { status: 'verified' | 'unsigned' | 'unknown_key' | 'invalid'; publisher?: string };
   language: string | null;
-  needs: { font_licence: boolean; fonts: string[] };
+  needs: { font_licence: boolean; fonts: string[]; scripts?: boolean };
+  /** JavaScript the new site would get from the source. */
+  scripts?: PackageScriptEntry[];
   warnings: string[];
   errors: string[];
 }
@@ -46,10 +48,16 @@ export const NEW_SITE_DESIGN_MODES: ReadonlyArray<{ value: PackageDesignMode; la
   { value: 'content', label: 'Content only', help: 'The pages and the styles they use, in the default look.' },
 ];
 
-/** Import options for a new site: fonts only with the licence confirmed, otherwise left out. */
-export function startOptions(state: { design: PackageDesignMode; needsFontLicence: boolean; fontLicenceConfirmed: boolean }): Record<string, unknown> {
-  if (state.design !== 'full' || !state.needsFontLicence) return { design: state.design };
-  return state.fontLicenceConfirmed ? { design: 'full', font_licence_confirmed: true } : { design: 'full', fonts: false };
+/** Import options for a new site: fonts only with the licence confirmed, otherwise left out; scripts only when allowed. */
+export function startOptions(state: { design: PackageDesignMode; needsFontLicence: boolean; fontLicenceConfirmed: boolean; allowScripts?: boolean }): Record<string, unknown> {
+  const scripts = state.allowScripts ? { allow_scripts: true } : {};
+  if (state.design !== 'full' || !state.needsFontLicence) return { design: state.design, ...scripts };
+  return state.fontLicenceConfirmed ? { design: 'full', font_licence_confirmed: true, ...scripts } : { design: 'full', fonts: false, ...scripts };
+}
+
+/** The source's scripts, as lines for the form. */
+export function startScriptLines(preview: StartPreview | null): string[] {
+  return preview ? scriptLines({ scripts: preview.scripts ?? [] }) : [];
 }
 
 /** The JSON `from` of a site or collection source; null for a file or nothing chosen. */
@@ -112,7 +120,7 @@ export function startContents(preview: StartPreview): string {
 }
 
 /** Why the form cannot create the site yet. */
-export function createBlockers(state: { name: string; choice: StartChoice; preview: StartPreview | null }): string[] {
+export function createBlockers(state: { name: string; choice: StartChoice; preview: StartPreview | null; scriptsAllowed?: boolean }): string[] {
   const out: string[] = [];
   if (!state.name.trim()) out.push('Give the new site a name.');
   if (state.choice.kind === 'package' && state.choice.file) {
@@ -122,6 +130,7 @@ export function createBlockers(state: { name: string; choice: StartChoice; previ
   if (!choiceReady(state.choice)) out.push(state.choice.kind === 'site' ? 'Choose the site to start from.' : state.choice.kind === 'collection_entry' ? 'Choose a site package from the collection.' : 'Choose a .typeroll file.');
   else if (!state.preview) out.push('Checking the source…');
   if (state.preview) out.push(...state.preview.errors);
+  if (state.preview?.needs.scripts && !state.scriptsAllowed) out.push('Review the source’s JavaScript and allow it first.');
   return out;
 }
 

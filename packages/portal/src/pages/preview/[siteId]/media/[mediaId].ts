@@ -1,4 +1,4 @@
-import { isPreviewHost, matchesPreviewOrigin } from '../../../../lib/preview-origin';
+import { isPreviewHost, matchesPreviewOrigin, previewPurpose } from '../../../../lib/preview-origin';
 import type { APIRoute } from 'astro';
 import { PREVIEW_MEDIA_GRACE_SECONDS, verifyActivePreviewToken } from '../../../../lib/preview-signing';
 import { privateMediaReadUrl } from '../../../../lib/publishing/media-storage';
@@ -12,7 +12,7 @@ import { connectionFailure } from '../../../../lib/publishing/http';
 export const GET: APIRoute = async ({ request, params }) => {
   const query = new URL(request.url).searchParams;
   const ticket = await verifyActivePreviewToken(query.get('token'));
-  if (!ticket || ticket.site_id !== params.siteId || (isPreviewHost(new URL(request.url)) && !matchesPreviewOrigin(request, ticket))) return new Response('Preview expired or unavailable.', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  if (!ticket || ticket.site_id !== params.siteId || (isPreviewHost(new URL(request.url)) && !matchesPreviewOrigin(request, ticket, previewPurpose(ticket)))) return new Response('Preview expired or unavailable.', { status: 404, headers: { 'Cache-Control': 'no-store' } });
   try {
     const remaining = Math.floor(ticket.exp - Date.now() / 1000);
     const ttl = Math.max(1, Math.min(PREVIEW_MEDIA_GRACE_SECONDS, remaining));

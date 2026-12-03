@@ -16,7 +16,8 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 
 import type { APIRoute } from 'astro';
 import { verifyApiToken, revokeVerifiedConnection } from '../../../../lib/api-keys';
-import { issueToken, verifyToken, exchangeAuthorizationCode, newTokenId, startRefreshChain, advanceRefreshChain } from '../../../../lib/mcp-tokens';
+import { issueToken, verifyToken, exchangeAuthorizationGrant, newTokenId, startRefreshChain, advanceRefreshChain } from '../../../../lib/mcp-tokens';
+import { publicBuildAgentUrl } from '../../../../lib/mcp-consent';
 
 export const prerender = false;
 
@@ -59,7 +60,9 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (!body || typeof body !== 'object' || Object.values(body).some(v => typeof v !== 'string')) return err('invalid_request', 'Expected string form fields');
   const grant = body.grant_type;
   const audience = publicMcpUrl(request);
-  if (body.resource && body.resource !== audience) return err('invalid_target', 'Resource does not match this MCP server');
+  // A build-agent grant has its own audience; refresh tokens exist only for MCP.
+  const agentAudience = publicBuildAgentUrl(request);
+  if (body.resource && body.resource !== audience && !(grant === 'authorization_code' && body.resource === agentAudience)) return err('invalid_target', 'Resource does not match this MCP server');
 
   if (grant === 'authorization_code') {
     const code = body.code;
@@ -69,8 +72,19 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (!code || !codeVerifier || !redirectUri || !clientId) {
       return err('invalid_request', 'code, code_verifier, redirect_uri, client_id required');
     }
-    const apiKey = await exchangeAuthorizationCode({ code, audience, codeVerifier, redirectUri, clientId });
-    if (!apiKey) return err('invalid_grant', 'Code is invalid, expired, already used, or does not match the request');
+    const exchanged = await exchangeAuthorizationGrant({ code, audiences: [audience, agentAudience], resource: body.resource || undefined, codeVerifier, redirectUri, clientId });
+    if (!exchanged) return err('invalid_grant', 'Code is invalid, expired, already used, or does not match the request');
+    const apiKey = exchanged.apiKey;
+    if (exchanged.scope === 'build_agent') {
+      // One short access token, accepted only by POST /api/build-agents to register the agent.
+      const live = await verifyApiToken(apiKey);
+      if (!live?.personalUserId) return err('invalid_grant', 'This sign-in was revoked, or its account no longer has access. Sign in again from the Typeroll Build Agent app.');
+      const access = issueToken({ apiKey, audience: agentAudience, kind: 'access', clientId, scope: 'build_agent', target: exchanged.target });
+      // The approved target tells the app what it registers; it is not a credential.
+      return new Response(JSON.stringify({ token_type: 'Bearer', access_token: access.token, expires_in: access.expiresIn, scope: 'build_agent',
+        org_id: exchanged.target!.org_id, site_id: exchanged.target!.site_id }),
+        { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    }
     // Re-validate the api_key so a key revoked between consent and token
     // exchange can't slip through.
     const live = await verifyApiToken(apiKey);
@@ -97,7 +111,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     const refreshToken = body.refresh_token;
     if (!refreshToken) return err('invalid_request', 'refresh_token required');
     const verified = verifyToken(refreshToken, audience);
-    if (!verified || verified.kind !== 'refresh') {
+    if (!verified || verified.kind !== 'refresh' || (verified.scope ?? 'mcp') !== 'mcp') {
       return err('invalid_grant', 'This Typeroll connection has expired or its refresh token is invalid. Reconnect Typeroll in your assistant’s connector settings.');
     }
     if (body.client_id !== verified.clientId) return err('invalid_grant', 'Client does not match this connection');

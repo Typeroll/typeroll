@@ -1,3 +1,5 @@
+import { Parser } from 'htmlparser2';
+
 /**
  * Rewrite this site's private media references in signed-preview HTML to the
  * token-authorized `/preview/{siteId}/media/{mediaId}` route.
@@ -25,6 +27,13 @@ export function rewritePreviewMediaUrls(html: string, siteId: string, token: str
 /** Resolve imported PDF paths before a preview navigates them as site pages.
  * Match stored aliases exactly; a same-named file on a foreign host is never
  * replaced. No publication or public copy is needed for a private preview.
+ *
+ * Anchors are found and rewritten with a real HTML tokenizer, never a regex
+ * over the raw tag: `href='…'` inside another attribute's quoted value is
+ * text, and splicing a new href into it would turn the rest of that value
+ * into live attributes (stored XSS in the preview). Only the start tag of a
+ * matched anchor changes; it is re-serialized from its parsed attributes with
+ * every value quoted and escaped. All other bytes are kept as they are.
  */
 export function rewritePreviewFileLinks(html: string, media: import('@typeroll/shared').Media[], browseRoot = '', liveOrigin?: string): string {
   const exact = new Map<string, string>(), paths = new Map<string, string>();
@@ -37,35 +46,80 @@ export function rewritePreviewFileLinks(html: string, media: import('@typeroll/s
       try { paths.set(new URL(alias, 'https://preview.invalid').pathname, item.cdn_url); } catch { /* not a URL */ }
     }
   }
-  const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-  return html.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, anchor => {
-    const tag = /^<a\b[^>]*>/i.exec(anchor)![0];
-    const attr = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-    if (!attr) return anchor;
-    const href = (attr[1] ?? attr[2] ?? '').replaceAll('&amp;', '&');
-    const resource = href.split('#')[0]!;
-    let source = exact.get(href) ?? exact.get(resource), localPath = '';
-    if (!source && href.startsWith('/') && !href.startsWith('//')) {
-      localPath = href.split(/[?#]/)[0]!;
-      if (browseRoot && localPath.startsWith(browseRoot + '/')) localPath = localPath.slice(browseRoot.length);
-      source = paths.get(localPath);
+  const note = '<span data-preview-file-help="1" role="note"> This PDF could not be resolved in the preview library. It is only available on the published website.</span>';
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  // One entry per open anchor; `note` is inserted after its end tag.
+  const open: Array<{ note: boolean }> = [];
+  const parser = new Parser({
+    onopentag(name, attribs) {
+      if (name !== 'a') return;
+      const rewrite = previewFileLinkTarget(attribs.href, exact, paths, browseRoot, liveOrigin);
+      open.push({ note: !!rewrite?.note });
+      if (!rewrite) return;
+      edits.push({ start: parser.startIndex, end: parser.endIndex + 1, text: serializePreviewFileLink(attribs, rewrite.href) });
+    },
+    onclosetag(name, implied) {
+      if (name !== 'a') return;
+      const anchor = open.pop();
+      if (!anchor?.note) return;
+      // An implied end tag ends where the token that closed it starts.
+      const at = implied ? parser.startIndex : parser.endIndex + 1;
+      edits.push({ start: at, end: at, text: note });
+    },
+  }, { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true });
+  parser.end(html);
+  if (!edits.length) return html;
+  edits.sort((a, b) => a.start - b.start || a.end - b.end);
+  let out = '', cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) continue;
+    out += html.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+  }
+  return out + html.slice(cursor);
+}
+
+/** Where a preview anchor should point, or null to leave it untouched. */
+function previewFileLinkTarget(rawHref: string | undefined, exact: Map<string, string>, paths: Map<string, string>, browseRoot: string, liveOrigin?: string): { href: string | null; note: boolean } | null {
+  if (typeof rawHref !== 'string') return null;
+  const href = rawHref;
+  const resource = href.split('#')[0]!;
+  let source = exact.get(href) ?? exact.get(resource), localPath = '';
+  if (!source && href.startsWith('/') && !href.startsWith('//')) {
+    localPath = href.split(/[?#]/)[0]!;
+    if (browseRoot && localPath.startsWith(browseRoot + '/')) localPath = localPath.slice(browseRoot.length);
+    source = paths.get(localPath);
+  }
+  let note = false;
+  if (!source && /\.pdf(?:[?#]|$)/i.test(href)) {
+    if (/^https?:\/\//i.test(href)) source = href.split('#')[0];
+    else if (localPath) {
+      source = liveOrigin ? new URL(localPath, liveOrigin).href : undefined;
+      note = true;
     }
-    let note = '';
-    if (!source && /\.pdf(?:[?#]|$)/i.test(href)) {
-      if (/^https?:\/\//i.test(href)) source = href.split('#')[0];
-      else if (localPath) {
-        source = liveOrigin ? new URL(localPath, liveOrigin).href : undefined;
-        note = '<span data-preview-file-help="1" role="note"> This PDF could not be resolved in the preview library. It is only available on the published website.</span>';
-      }
-    }
-    if (!source && !note) return anchor;
-    const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
-    const hrefAttr = source ? `href="${escape(source + fragment)}"` : 'aria-disabled="true"';
-    const rewritten = tag.replace(attr[0], hrefAttr)
-      .replace(/\s+(?:target|rel)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/>$/, ' data-preview-file-link="1" target="_blank" rel="noopener noreferrer">');
-    return rewritten + anchor.slice(tag.length) + note;
-  });
+  }
+  if (!source && !note) return null;
+  const fragment = href.includes('#') ? '#' + href.split('#').slice(1).join('#') : '';
+  return { href: source ? source + fragment : null, note };
+}
+
+/** A valid HTML attribute name; anything else is dropped, not re-emitted. */
+const ATTRIBUTE_NAME = /^[^\s"'<>\/=\u0000-\u001f\u007f]+$/;
+
+function escapeAttribute(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+/** Re-serialize a parsed anchor start tag with its new href and new-tab rules. */
+function serializePreviewFileLink(attribs: Record<string, string>, href: string | null): string {
+  const replaced = new Set(['href', 'target', 'rel', 'data-preview-file-link', ...(href === null ? ['aria-disabled'] : [])]);
+  let tag = '<a';
+  tag += href === null ? ' aria-disabled="true"' : ` href="${escapeAttribute(href)}"`;
+  for (const [name, value] of Object.entries(attribs)) {
+    if (replaced.has(name) || !ATTRIBUTE_NAME.test(name)) continue;
+    tag += ` ${name}="${escapeAttribute(value)}"`;
+  }
+  return tag + ' data-preview-file-link="1" target="_blank" rel="noopener noreferrer">';
 }
 
 /**

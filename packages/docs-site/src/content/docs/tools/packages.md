@@ -148,6 +148,28 @@ true`). Most commercial licences do not; leave them out and the package keeps
   the families; a buyer adds their own kit or stylesheet, or chooses other
   fonts. The import warns about it.
 
+## Scripts
+
+A package can carry JavaScript that runs in every visitor's browser: a block
+type's script (and the scripts of its render versions), and block fields a
+block type declares as code, such as the JavaScript of an Embed block, inside
+block templates, page templates, global blocks, pages and composed block
+types. Block type HTML templates and CSS are not scripts: block output passes
+through the HTML sanitizer, which removes `<script>`.
+
+- **Inspect** lists each script the import would add in `plan.scripts`
+  (`section`, `id`, `kind`, `path`, `block_type` for a block field, and
+  `bytes`), sets `needs.scripts` and adds a warning. A reused or skipped entry
+  adds nothing.
+- **Import** of a package with scripts needs `options.allow_scripts: true` in
+  addition to write permission. Without it the import is refused with 400
+  `package_scripts_confirmation_required`, `details.scripts` lists the scripts
+  and nothing is written. The portal shows the scripts and asks you to allow
+  them before it imports.
+
+Allow scripts only from a package whose author you trust: code in a package can
+do anything a script on your site can, such as read what visitors type.
+
 ## Styles are created, not mapped
 
 Import never swaps a package's styles for the site's "nearest" styles. Every
@@ -325,7 +347,9 @@ validated, and SVG files are sanitized as uploads are. Before importing:
 2. Choose the design mode. Start with `content` to add sections without
    changing the site's look.
 3. Confirm font licences only when you hold one for your website.
-4. Replace the demo images before publishing.
+4. Read the scripts the plan lists, and allow them (`allow_scripts: true`) only
+   if you trust where the package came from.
+5. Replace the demo images before publishing.
 
 ## Start a new site from a site package
 
@@ -339,7 +363,8 @@ same way with `from_site_id`.
 The package is imported into the new Site's empty main version with the
 creator as its administrator, so ids are kept, styles are created under their
 own ids and `design` defaults to `full`: the new Site takes the template's whole
-look. Font files need `font_licence_confirmed: true`, demo images stay marked
+look. Font files need `font_licence_confirmed: true`, JavaScript in the template
+needs `allow_scripts: true` (the form lists it and asks), demo images stay marked
 for replacement, and a package with an invalid signature cannot be used. The
 default home page, header, footer and menus are added only where the package
 has none. If the import fails, the half-created Site is removed again.
@@ -394,10 +419,17 @@ anything. Send `data_base64` (at most 16 MB) or `source_url` (an `https://`
 address, up to 200 MB) and `options`. The answer is
 `{ package, signature, plan, warnings, errors, needs }`: the plan lists each
 style, block type, template, global block, menu, page and media file with its
-action (`create`, `reuse`, `rename`, `replace`, `skip`), and the id maps.
+action (`create`, `reuse`, `rename`, `replace`, `skip`), the id maps and the
+JavaScript the import would add (`scripts`, see [Scripts](#scripts)).
 `errors` lists what would stop the import; `needs` says whether it needs design
-permission (`design`, also reported as `admin` for older callers) and a font
-licence confirmation.
+permission (`design`, also reported as `admin` for older callers), a font
+licence confirmation and the confirmation of its scripts (`scripts`).
+
+Inspecting needs read permission. Like `import_package`, only a caller who may
+write to the site has a large package stored temporarily in the organization's
+private storage. With read permission the package is held in memory and may be
+at most 16 MB, whether it is sent as `data_base64`, `source_url` or a portal
+upload; a larger one is refused with `package_too_large`.
 
 ## `import_package`
 
@@ -409,6 +441,7 @@ Import a package. The same body as `inspect_package`, with `options`:
 | `fonts`                  | boolean  | With `full`: import the font roles and files (default `true`)      |
 | `only`                   | string[] | Only these entries, such as `block_templates.hero` or `menus.main` |
 | `font_licence_confirmed` | `true`   | Required when the import adds font files                           |
+| `allow_scripts`          | `true`   | Required when the import adds JavaScript (`plan.scripts`)          |
 
 The answer is `{ report }` with what was `created`, `reused`, `renamed`,
 `replaced` and `skipped`, the design keys updated, counts, the language used
@@ -419,6 +452,7 @@ Imported block templates record where they came from in `imported_from`
 Refusals carry a `code`: `package_invalid`, `package_too_large`,
 `package_unsafe`, `package_integrity_failed`, `package_conflict` (with
 `details.errors`), `package_permission`, `font_licence_required`,
+`package_scripts_confirmation_required` (with `details.scripts`),
 `font_redistribution_unconfirmed`, `package_selection_invalid`,
 `package_source_unavailable` and `package_import_partial`.
 
@@ -512,21 +546,27 @@ Refusals: `clipboard_invalid` (not copied blocks, another version, invalid
 content; `details.errors`), `clipboard_too_large`, `clipboard_permission`,
 `clipboard_paste_invalid`, `page_not_found` and `block_not_found`.
 
+Blocks that carry JavaScript, such as an Embed block's, are refused with 400
+`package_scripts_confirmation_required` (`details.scripts`) until the request
+says `allow_scripts: true`, also when pasting within one site. `copy_blocks`
+lists them in `scripts`; the editor shows them and asks.
+
 ## REST endpoints
 
-| Method and path                                         | Body                                                                            | Answer                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }` |
-| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                 | The `.typeroll` file (the signed token is the credential)         |
-| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                       | `{ package, signature, plan, warnings, errors, needs }`           |
-| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                        | `{ report }`                                                      |
-| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings }`  |
-| `POST /api/v1/sites/{siteId}/clipboard/paste`           | `{ clipboard, page_id, after_block_id? \| position?, parent_id?, slot_index? }` | `{ report, page, mode, media, message }`                          |
+| Method and path                                         | Body                                                                                            | Answer                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }` |
+| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                                 | The `.typeroll` file (the signed token is the credential)         |
+| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                                       | `{ package, signature, plan, warnings, errors, needs }`           |
+| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                                        | `{ report }`                                                      |
+| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings }`  |
+| `POST /api/v1/sites/{siteId}/clipboard/paste`           | `{ clipboard, page_id, after_block_id? \| position?, parent_id?, slot_index?, allow_scripts? }` | `{ report, page, mode, media, message }`                          |
 
 The portal uses session routes with the same rules:
 `POST /api/sites/{siteId}/packages/export` answers with the file itself
 (`application/vnd.typeroll.package+zip`), `inspect` and `import` take a
-multipart upload (`file` and `options` as JSON), and
+multipart upload (`file` and `options` as JSON; other text fields are ignored,
+and a body may have at most 32 parts), and
 `GET /api/sites/{siteId}/packages/exportable` lists what the export form can
 offer. `POST /api/sites/{siteId}/clipboard/copy` and `…/clipboard/paste` take
 the same JSON as the v1 routes. Extension credentials cannot export or import

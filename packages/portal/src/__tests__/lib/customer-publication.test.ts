@@ -568,7 +568,8 @@ it.each(['cloudflare', 'github'] as const)('uses the %s engine and blocks the li
   mocks.enqueue.mockImplementation(async () => { clock += 43; return { key: 'task' }; }); mocks.built.mockResolvedValue(null);
   expect(await executeCustomerPublication(args)).toBe('waiting');
   // Only a Cloudflare engine's runner is started while Git publishes, once, from the source freeze.
-  expect(mocks.prewarm.mock.calls).toEqual(providerName === 'cloudflare' ? [['org', expect.objectContaining({ revision: 'engine-1', status: 'ready' })]] : []);
+  // The Site lets the prewarm leave a publication a ready local build agent will build alone.
+  expect(mocks.prewarm.mock.calls).toEqual(providerName === 'cloudflare' ? [['org', expect.objectContaining({ revision: 'engine-1', status: 'ready' }), 'site']] : []);
   expect(mocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ revision: 'engine-1' }), expect.objectContaining({ org_id: 'org', site_id: 'site', version_id: 'main', branch: 'main', commit: 'b'.repeat(40) }), expect.any(Object), 'publication', { requeueFailed: false });
   expect(mocks.direct).not.toHaveBeenCalled();
   const frozen = timings.find(report => report.steps.font_prepare);
@@ -2204,22 +2205,26 @@ describe('compressed HTML on the website host', () => {
       encrypted_credentials: sealCredentials('org', 'cloudflare', { oauth: { access_token: 'synthetic', refresh_token: 'synthetic', expires_at: Date.now() + 3_600_000,
         scope: 'account-settings.read page.read page.write offline_access zone.read dns.read dns.write config-settings.read config-settings.write' } }) });
   }
-  /** The zone's Configuration Rules entrypoint, created on the first write. */
-  function configurationRules() {
+  /** The zone's Configuration Rules entrypoint, created on the first write. `change` edits it as a person in Cloudflare would. */
+  function configurationRules(options: { onWrite?: () => Promise<void> } = {}) {
     let ruleset: any = null;
     const writes: string[] = [];
     const provider = mocks.cloudflare.getMockImplementation()!;
-    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => {
-      if (route === CONFIG_ENTRYPOINT && !options?.method) return ruleset ? structuredClone(ruleset) : null;
-      if (route === '/zones/zone/rulesets' && options?.method === 'POST') {
+    mocks.cloudflare.mockImplementation(async (route: string, request?: any) => {
+      if (route === CONFIG_ENTRYPOINT && !request?.method) return ruleset ? structuredClone(ruleset) : null;
+      if (route === '/zones/zone/rulesets' && request?.method === 'POST') {
         writes.push(route);
-        ruleset = { id: 'config', rules: options.body.rules.map((rule: any) => ({ ...rule, id: 'own' })) };
+        ruleset = { id: 'config', rules: request.body.rules.map((rule: any) => ({ ...rule, id: 'own' })) };
+        await options.onWrite?.();
         return ruleset;
       }
-      return provider(route, options);
+      return provider(route, request);
     });
-    return writes;
+    const change = (edit: (current: any) => any) => { ruleset = edit(ruleset); };
+    return Object.defineProperty(writes, 'change', { value: change, enumerable: false }) as string[] & { change: typeof change };
   }
+  const disableRule = (current: any) => ({ ...current, rules: current.rules.map((rule: any) => ({ ...rule, enabled: false })) });
+  const entrypointReads = () => mocks.cloudflare.mock.calls.flatMap(([route, request], index) => route === CONFIG_ENTRYPOINT && !request?.method ? [mocks.cloudflare.mock.invocationCallOrder[index]!] : []);
   const pushed = (call = 0) => JSON.parse(mocks.push.mock.calls[call][1].files['publication.json']);
 
   it('ensures the rule and freezes the website host when the connection grants Config Settings', async () => {
@@ -2227,11 +2232,68 @@ describe('compressed HTML on the website host', () => {
     const writes = configurationRules();
     expect(await executeCustomerPublication(args)).toBe('waiting');
     expect(writes).toEqual(['/zones/zone/rulesets']);
-    const ref = `typeroll_compression_${createHash('sha256').update('site').digest('hex').slice(0, 16)}`;
+    const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
     expect(pushed().transport_compression).toEqual({ hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref });
     const job = await getStore().getDoc<any>(jobPath);
     expect(job.transport_compression).toMatchObject({ state: 'enabled', code: 'rule_verified', hosts: ['www.example.com'], rule_ref: ref });
     expect(job.coordinator).toBeDefined();
+  });
+
+  it('records a rule changed before a Pages Git build goes live as degraded, without stopping the publication', async () => {
+    await grantConfigSettings();
+    const rules = configurationRules();
+    // The freeze verified the rule; someone disables it in Cloudflare before the push that deploys.
+    mocks.freezeRenderer.mockImplementationOnce(async () => { rules.change(disableRule); });
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(mocks.push).toHaveBeenCalledTimes(1);
+    const ref = `typeroll_compression_${createHash('sha256').update('org\0site').digest('hex').slice(0, 16)}`;
+    expect(pushed().transport_compression).toEqual({ hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref });
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'degraded', code: 'rule_changed', hosts: ['www.example.com'], zone_id: 'zone', rule_ref: ref,
+      message: expect.stringContaining(ref) });
+    // Read before the push and after the freeze's own write and read-back.
+    const reads = entrypointReads();
+    expect(reads).toHaveLength(3);
+    expect(reads.at(-1)!).toBeLessThan(mocks.push.mock.invocationCallOrder[0]!);
+  });
+
+  it('rechecks the rule once right before a build engine deployment is finalized', async () => {
+    await grantConfigSettings();
+    await getStore().setDoc('organizations/org/publishing/build_selection', { provider: 'cloudflare', revision: 'selection' });
+    await getStore().setDoc('organizations/org/publishing_private/build_engine', { status: 'ready', static_verification: true, node_version: BUILD_RUNTIME, provider: 'cloudflare', revision: 'engine-1', account_id: 'a'.repeat(32) });
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route, options) => route === `/accounts/${'a'.repeat(32)}/pages/projects/${project}` ? { name: project, production_branch: 'main' } : provider(route, options));
+    const rules = configurationRules();
+    mocks.enqueue.mockResolvedValue({ key: 'task' }); mocks.built.mockResolvedValue(null);
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    // The Git push of an engine publication deploys nothing, so nothing is read again before it.
+    expect(entrypointReads()).toHaveLength(2);
+    await getStore().setDoc('organizations/org/build_tasks/task', { status: 'completed', completed_at: Date.now(), deadline: Date.now() + 60_000 });
+    mocks.built.mockResolvedValue({ task: {}, files: {}, direct: { format: 1, controls: {} } });
+    complete(); const finished = mocks.deployment; mocks.deployment = null;
+    mocks.direct.mockImplementation(async () => { mocks.deployment = finished; return finished; });
+    mocks.probe.mockResolvedValue(true); mocks.verify.mockResolvedValue(false);
+    rules.change(current => ({ ...current, rules: current.rules.map((rule: any) => ({ ...rule, expression: '(http.host in {"other.example.com"})' })) }));
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+    const reads = entrypointReads();
+    expect(reads).toHaveLength(3);
+    expect(reads.at(-1)!).toBeLessThan(mocks.direct.mock.invocationCallOrder[0]!);
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'degraded', code: 'rule_changed' });
+    // A recorded change is not read again on a resumed attempt.
+    mocks.verify.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    expect(entrypointReads()).toHaveLength(3);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', transport_compression: { state: 'degraded', code: 'rule_changed' } });
+  });
+
+  it('never records the report after the publication lost its lease', async () => {
+    await grantConfigSettings();
+    const target = `${paths.site('org', 'site')}/publishing_targets/main`;
+    // Another coordinator takes the publication over while Cloudflare answers the rule write.
+    configurationRules({ onWrite: async () => { await getStore().updateDoc(target, { lease_id: 'another-coordinator', lease_until: Date.now() + 300_000 }); } });
+    expect(await executeCustomerPublication(args)).toBe('deferred');
+    expect((await getStore().getDoc<any>(jobPath)).transport_compression).toBeUndefined();
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it('freezes nothing and records why when the permission is missing', async () => {

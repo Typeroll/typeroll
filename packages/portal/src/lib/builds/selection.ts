@@ -10,6 +10,7 @@ export { engineRunsCurrentRuntime, engineRuntime };
 import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
 import { GITHUB_ENGINE_SOURCE } from './github-source';
 import { BUILD_RUNTIME } from './contract.mjs';
+import { normalizeLocalBuilds, validateLocalBuildsInput } from './local-builds';
 
 export { selectionPath, type BuildSelection };
 export async function readBuildSelection(org: string): Promise<BuildSelection & { auto_update: boolean }> {
@@ -88,7 +89,7 @@ export async function readBuildSettings(org: string) {
     }
   }
   // Keep the existing top-level selected-engine fields for older API clients.
-  return { ...engines[selection.provider], selection, engines, ...await buildActivity(org) };
+  return { ...engines[selection.provider], selection, engines, local_builds: normalizeLocalBuilds(selection.local_builds), ...await buildActivity(org) };
 }
 export async function configureBuildSettings(org: string, input: Record<string, unknown>) {
   if (input.provider !== undefined && input.provider !== 'cloudflare' && input.provider !== 'github') throw new ConnectionError('Choose Cloudflare or GitHub.', 400);
@@ -104,6 +105,18 @@ export async function configureBuildSettings(org: string, input: Record<string, 
     const store = getStore();
     await store.createDocIfMissing(selectionPath(org), { provider: selection.provider, revision: selection.revision });
     if (!await store.compareAndUpdateDoc<BuildSelection>(selectionPath(org), value => value.revision === selection.revision, { auto_update: input.enabled, revision: randomUUID() }))
+      throw selectionChanged(await readBuildSelection(org));
+    return readBuildSettings(org);
+  }
+  if (input.action === 'local_builds') {
+    // Which Sites local build agents build, and how long a step waits for one before the cloud engine builds it.
+    const selection = await readBuildSelection(org);
+    if (input.revision !== selection.revision) throw selectionChanged(selection);
+    const current = normalizeLocalBuilds(selection.local_builds);
+    const local_builds = await validateLocalBuildsInput(org, input, current);
+    const store = getStore();
+    await store.createDocIfMissing(selectionPath(org), { provider: selection.provider, revision: selection.revision });
+    if (!await store.compareAndUpdateDoc<BuildSelection>(selectionPath(org), value => value.revision === selection.revision, { local_builds, revision: randomUUID() }))
       throw selectionChanged(await readBuildSelection(org));
     return readBuildSettings(org);
   }

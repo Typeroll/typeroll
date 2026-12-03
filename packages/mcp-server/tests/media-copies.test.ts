@@ -35,6 +35,8 @@ describe('private prepared image reads', () => {
 describe('published media copies', () => {
   it('requires admin for library replacement and defaults to dry run, including undo', async () => {
     expect(effectFor('replace_media')).toBe('admin');
+    // Publishing a PDF is public like a deploy: Site admin, as the routes enforce.
+    expect(effectFor('publish_media_file')).toBe('admin');
     const { client, siteId, calls } = setup();
     await tool('replace_media').handler({ media_id: 'old', replacement_media_id: 'new' } as never, { client, siteId });
     await tool('replace_media').handler({ media_id: 'old', replacement_media_id: null, dry_run: false } as never, { client, siteId });
