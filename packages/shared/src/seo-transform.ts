@@ -382,6 +382,24 @@ function layoutSizes(fallback: string): string {
   return /^\s*auto\b/i.test(fallback) ? fallback : `auto, ${fallback}`;
 }
 
+/** The core blocks whose image has `width:auto`, and the end tag that closes their image's surroundings. */
+const FILE_WIDTH_BLOCKS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<figure\b[^>]*\sdata-no-upscale="true"/gi, '</figure>'],
+  [/<div\b[^>]*\sdata-block="logo_item"/gi, '</div>'],
+  [/<a\b[^>]*\sdata-block="site-logo"/gi, '</a>'],
+];
+
+/**
+ * Where images take their width from the file. `sizes="auto"` would choose the
+ * file from that same width: browsers resolve the circle to 0 × 0.
+ */
+function fileWidthRanges(html: string): Array<[number, number]> {
+  return FILE_WIDTH_BLOCKS.flatMap(([open, close]) => [...html.matchAll(open)].map((match): [number, number] => {
+    const end = html.indexOf(close, match.index);
+    return [match.index!, end < 0 ? html.length : end];
+  }));
+}
+
 /**
  * `auto` is kept only on <source> elements of a lazy image with known width and
  * height. Never on the <img> itself: browsers give an <img sizes="auto"> a
@@ -390,11 +408,12 @@ function layoutSizes(fallback: string): string {
 function withoutAutoSizesOnEagerImages(html: string, deferred = false): string {
   const strip = (markup: string) => markup.replace(/(\ssizes=")auto\s*,\s*/gi, '$1');
   const eligible = (img: string) => (/\sloading="lazy"/i.test(img) || deferred && !/\sloading=/i.test(img)) && /\swidth="\d+"/i.test(img) && /\sheight="\d+"/i.test(img);
+  const fileWidths = fileWidthRanges(html);
   return html
-    .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, picture => {
+    .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, (picture, offset: number) => {
       const img = /<img\b[^>]*>/i.exec(picture)?.[0] ?? '';
       const sources = picture.slice(0, picture.indexOf(img));
-      return (eligible(img) ? sources : strip(sources)) + strip(img) + picture.slice(picture.indexOf(img) + img.length);
+      return (eligible(img) && !fileWidths.some(([start, end]) => offset > start && offset < end) ? sources : strip(sources)) + strip(img) + picture.slice(picture.indexOf(img) + img.length);
     })
     .replace(/<img\b[^>]*>/gi, (img, offset: number, all: string) => {
       const before = all.slice(0, offset);

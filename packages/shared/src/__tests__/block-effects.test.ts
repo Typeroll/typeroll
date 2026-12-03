@@ -63,6 +63,13 @@ describe('background media', () => {
     expect(reduced).not.toContain('<video');
     expect(render([section], 13)).not.toContain('tr-bg-media');
   });
+  it('covers the section with a published image, which is wrapped in a <picture>', async () => {
+    const { buildMediaLookup, transformBodyForSeo } = await import('../seo-transform');
+    const section: Block = { id: 's', type: 'core/section', data: { background_image: 'https://m.example/a.png' }, children: [text] };
+    const lookup = buildMediaLookup([{ id: 'a', cdn_url: 'https://m.example/a.png', width: 800, height: 533, variants: [{ width: 320, format: 'avif', cdn_url: 'https://m.example/a.png.w320.avif' }] }] as never);
+    expect(transformBodyForSeo(render([section]), lookup)).toMatch(/<div class="tr-bg-media"[^>]*><picture><source [^>]*\/><img /);
+    expect(collectBlockAssets([section], registry, { renderVersion: 14 }).css).toMatch(/\.tr-bg-media > picture > img \{[^}]*object-fit:cover/);
+  });
   it('keeps a background section out of the shared spacing between plain sections', () => {
     const assets = collectBlockAssets([{ id: 's', type: 'core/section', data: { background_image: '/a.jpg' }, children: [text] }], registry, { renderVersion: 14 });
     expect(assets.css).toContain('.tr-bg-media::after');
