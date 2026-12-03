@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -241,6 +242,14 @@ export function stepResources({ cpus = os.cpus().length, memory = os.totalmem(),
   return { cpus: perCpu, memoryBytes: perMemory, tmpBytes: perMemory };
 }
 
+/**
+ * This computer's own addresses, which build code must not reach. Private
+ * ranges are always blocked; a server's public address is only known here.
+ */
+export function hostAddresses(interfaces = os.networkInterfaces()) {
+  return [...new Set(Object.values(interfaces).flat().filter(entry => entry && !entry.internal).map(entry => entry.address.split('%')[0]).filter(address => isIP(address)))].sort().slice(0, 64);
+}
+
 /** The default number of slots: half the CPUs, at most two. */
 export const defaultConcurrency = (cpus = os.cpus().length) => Math.max(1, Math.min(2, Math.floor(cpus / 2)));
 export const clampConcurrency = value => Math.max(1, Math.min(8, Math.round(Number(value)) || 1));
@@ -256,7 +265,7 @@ export const clampConcurrency = value => Math.max(1, Math.min(8, Math.round(Numb
  * `sandbox` is what the startup probe found; only 'bubblewrap' starts a step.
  * @param {{ engine?: string, sandbox: 'bubblewrap', image: string, name: string, network: string, seccompProfile?: string, origin: string, orgId: string, revision: string, task: string, cpus: number, memoryBytes: number, tmpBytes?: number, pidsLimit?: number, platform: string }} step
  */
-export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, seccompProfile, origin, orgId, revision, task, cpus, memoryBytes, tmpBytes = memoryBytes, pidsLimit = 4096, platform }) {
+export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, seccompProfile, origin, orgId, revision, task, cpus, memoryBytes, tmpBytes = memoryBytes, pidsLimit = 4096, platform, hostAddresses = [] }) {
   if (sandbox !== 'bubblewrap') throw new TypeError('Unknown sandbox mode');
   if (!['linux/amd64', 'linux/arm64'].includes(platform)) throw new TypeError('Unsupported platform');
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw new TypeError('Invalid container name');
@@ -273,6 +282,7 @@ export function stepRunArgs({ engine = 'docker', sandbox, image, name, network, 
     '--read-only', '--tmpfs', `/tmp:rw,exec,nosuid,nodev,mode=1777,size=${tmp}`,
     ...bubblewrapSecurityArgs(engine, seccompProfile),
     '-e', 'TYPEROLL_BUILD_AGENT_CONTAINER=1',
+    ...(hostAddresses.length ? ['-e', `TYPEROLL_BUILD_AGENT_HOST_ADDRESSES=${hostAddresses.join(',')}`] : []),
     '-e', `TYPEROLL_ORIGIN=${origin_.origin}`, '-e', `TYPEROLL_ORG_ID=${orgId}`, '-e', `TYPEROLL_REVISION=${revision}`,
     image];
 }

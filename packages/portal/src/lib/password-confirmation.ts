@@ -1,18 +1,17 @@
 // Before a credential that outlives the session is created, a person whose
 // sign-in is more than ten minutes old confirms their password in the same
 // form. An account without a password (GitHub sign-in only) has nothing to
-// confirm and continues. Attempts are limited per person, so a stolen session
-// cannot guess the password here.
+// confirm and continues. Wrong passwords are limited per person, together with
+// those for changing the password, so a stolen session cannot guess it here.
 
 import type { Session } from './auth';
-import { limitAuthRequest } from './auth-request';
+import { getStore } from './datastore';
+import { reservePasswordAttempt, returnPasswordAttempt } from './identity/password-attempts';
 import { getPortalAuth, verifyAccountPassword } from './identity/portal-auth';
 import { hasRecentSignIn, PASSWORD_INCORRECT, PASSWORD_REQUIRED } from './recent-sign-in';
 
 type ConfirmingSession = Pick<Session, 'userId' | 'authSource' | 'signedInAtMs'>;
 const MAX_PASSWORD_LENGTH = 128;
-const ATTEMPTS = 5;
-const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 
 /** The account's password hash; null when it has none. Throws when accounts cannot be read. */
 async function passwordHash(userId: string): Promise<string | null> {
@@ -38,10 +37,17 @@ export async function confirmPassword(session: ConfirmingSession, password: unkn
   catch { return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
   if (hash === null) return null;
   if (typeof password !== 'string' || !password) return refuse(403, 'Confirm your password to continue.', PASSWORD_REQUIRED);
-  const limited = await limitAuthRequest(`confirm-password:${session.userId}`, ATTEMPTS, ATTEMPT_WINDOW_MS);
-  if (limited) return limited;
+  let attempt;
+  try { attempt = await reservePasswordAttempt(getStore(), session.userId); }
+  catch { return refuse(503, 'Your password cannot be checked right now. Please try again shortly.', 'password_unavailable'); }
+  if (!attempt.allowed) {
+    const limited = refuse(429, 'Too many attempts. Please wait and try again.', 'password_attempts_exceeded');
+    limited.headers.set('Retry-After', String(attempt.retryAfterSeconds));
+    return limited;
+  }
   if (password.length > MAX_PASSWORD_LENGTH || !await verifyAccountPassword({ hash, password })) {
     return refuse(403, 'That password is not correct.', PASSWORD_INCORRECT);
   }
+  await returnPasswordAttempt(getStore(), session.userId);
   return null;
 }

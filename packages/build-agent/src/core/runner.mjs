@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { jobRevision } from './agent.mjs';
-import { engineCommand, ensureNetwork, runContainerStep, stepResources, stepRunArgs } from './container.mjs';
+import { engineCommand, ensureNetwork, hostAddresses, runContainerStep, stepResources, stepRunArgs } from './container.mjs';
 
 /**
  * Runs each claimed step in a fresh container of the agent image.
@@ -24,7 +24,7 @@ export function containerStepRunner({ engine, image, sandbox, seccompProfile, ne
       const stepNetwork = current.engine === 'podman' ? `${network}-${suffix}` : network;
       const resources = stepResources({ cpus: current.cpus, memory: current.memory, concurrency: concurrency() });
       const args = stepRunArgs({ engine: current.engine, sandbox: mode, platform: current.platform, image: image(), name, network: stepNetwork, seccompProfile: seccompProfile(),
-        origin, orgId, revision: jobRevision(job), task: job.key, ...resources });
+        origin, orgId, revision: jobRevision(job), task: job.key, hostAddresses: hostAddresses(), ...resources });
       const execOption = exec ? { exec } : {};
       return runContainerStep({ engine: current.engine, args, job, name, onLine,
         prepare: () => ensureNetwork({ engine: current.engine, name: stepNetwork, ...execOption }).then(() => {}),

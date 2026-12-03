@@ -69,7 +69,7 @@ describe('confirming the password', () => {
   const stale = (userId: string) => ({ userId, email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() - RECENT_SIGN_IN_MS - 1000 });
   const token = (password?: string) => createToken({ request: new Request(`${ORIGIN}/api/account/api-tokens`, { method: 'POST', headers: { Origin: ORIGIN },
     body: JSON.stringify({ name: 'Script', ...(password !== undefined ? { password } : {}) }) }), cookies: {} } as never) as Promise<Response>;
-  const callback = 'https://client.test/callback';
+  const callback = 'https://client.test/callback', loopback = 'http://127.0.0.1:5555/callback';
   const approve = (decision: string, password?: string) => complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN },
     body: new URLSearchParams({ decision, client_id: signClientId([callback]), redirect_uri: callback, state: 'opaque', code_challenge_method: 'S256',
       code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), ...(password !== undefined ? { password } : {}) }) }) } as never) as Promise<Response>;
@@ -94,6 +94,38 @@ describe('confirming the password', () => {
     session.mockResolvedValue(stale(userId));
     for (let attempt = 0; attempt < 5; attempt++) expect((await token(`wrong password ${attempt}`)).status).toBe(403);
     expect((await token(PASSWORD)).status).toBe(429);
+  });
+
+  it('does not count right passwords', async () => {
+    const { userId } = await signedUp('often@example.test');
+    session.mockResolvedValue(stale(userId));
+    for (let attempt = 0; attempt < 7; attempt++) expect((await token(PASSWORD)).status).toBe(201);
+  });
+
+  it('counts wrong passwords together with those of a password change', async () => {
+    const { browser, userId } = await signedUp('both@example.test');
+    session.mockResolvedValue(stale(userId));
+    const change = (currentPassword: string) => browser.post('/api/auth/change-password', { currentPassword, newPassword: 'another long password', revokeOtherSessions: false });
+    for (let attempt = 0; attempt < 2; attempt++) expect((await change(`wrong password ${attempt}`)).status).toBe(400);
+    for (let attempt = 0; attempt < 3; attempt++) expect((await token(`wrong password ${attempt}`)).status).toBe(403);
+    // A new address, so Better Auth's own limit per address cannot be what refuses.
+    browser.ip = '198.51.100.77';
+    expect((await change(PASSWORD)).status).toBe(429);
+    expect((await token(PASSWORD)).status).toBe(429);
+  });
+
+  it('keeps the chosen build agent target when the password is asked for', async () => {
+    const { userId } = await signedUp('target@example.test');
+    session.mockResolvedValue(stale(userId));
+    const ask = async (target: string) => {
+      const response = await complete({ request: new Request(`${ORIGIN}/api/mcp/oauth/complete`, { method: 'POST', headers: { Origin: ORIGIN },
+        body: new URLSearchParams({ decision: 'allow', client_id: signClientId([loopback]), redirect_uri: loopback, state: 'opaque', code_challenge_method: 'S256', scope: 'build_agent',
+          code_challenge: crypto.createHash('sha256').update('v'.repeat(43)).digest('base64url'), password: 'not the password at all', build_agent_target: target }) }) } as never) as Response;
+      expect(response.status).toBe(303);
+      return new URL(response.headers.get('location')!, ORIGIN).searchParams.get('build_agent_target');
+    };
+    expect(await ask('site:org:one-site')).toBe('site:org:one-site');
+    expect(await ask('site:org:"><script>')).toBeNull();
   });
 
   it('never asks an account without a password, nor makes it sign in again', async () => {

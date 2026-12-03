@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPABILITIES_LABEL, CONTEXT_LABEL, NETWORK_LABEL, PINNED_NODE_IMAGE_DIGEST, PLATFORM_LABEL, SANDBOX_PROBE, agentClaimCapabilities, agentNetworkName, bubblewrapSeccompProfile, bubblewrapSecurityArgs, clampConcurrency, defaultConcurrency, detectEngine, engineMissingMessage, ensureImage, ensureNetwork, hostPlatform, imageBuildArgs, networkCreateArgs, nodeImageReference, probeSandbox, runContainerStep, stepResources, stepRunArgs } from '../src/core/container.mjs';
+import { CAPABILITIES_LABEL, CONTEXT_LABEL, NETWORK_LABEL, PINNED_NODE_IMAGE_DIGEST, PLATFORM_LABEL, SANDBOX_PROBE, agentClaimCapabilities, agentNetworkName, bubblewrapSeccompProfile, bubblewrapSecurityArgs, clampConcurrency, defaultConcurrency, detectEngine, engineMissingMessage, ensureImage, ensureNetwork, hostPlatform, imageBuildArgs, networkCreateArgs, nodeImageReference, probeSandbox, runContainerStep, stepResources, stepRunArgs, hostAddresses } from '../src/core/container.mjs';
 import { KNOWN_SANDBOXES } from '../src/core/agent.mjs';
 import { contextArchive } from '../src/core/tar.mjs';
 import { containerStepRunner } from '../src/core/runner.mjs';
@@ -61,6 +61,9 @@ test('steps run the image by the ID recorded at build, on the agent\'s own netwo
   assert.equal(agentNetworkName('ba0123456789abcdef01234567'), 'typeroll-agent-ba0123456789abcdef01234567');
   assert.throws(() => agentNetworkName('../x'), TypeError);
   assert.throws(() => stepRunArgs({ ...step, tmpBytes: 1024 }), /tmp size/);
+  const own = hostAddresses({ lo: [{ address: '127.0.0.1', internal: true }], eth0: [{ address: '203.0.113.9', internal: false }, { address: 'fe80::1%eth0', internal: false }] });
+  assert.deepEqual(own, ['203.0.113.9', 'fe80::1']);
+  assert.ok(stepRunArgs({ ...step, hostAddresses: own }).includes('TYPEROLL_BUILD_AGENT_HOST_ADDRESSES=203.0.113.9,fe80::1'));
 });
 
 test('the seccomp profile is Docker\'s default plus pivot_root and nothing else', async () => {

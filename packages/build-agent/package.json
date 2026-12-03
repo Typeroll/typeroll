@@ -22,6 +22,7 @@
     "dev": "node scripts/build.mjs && electron .",
     "build": "node scripts/build.mjs",
     "package": "node scripts/build.mjs --release && electron-builder --config electron-builder.config.cjs",
+    "package:headless": "node scripts/build.mjs --release && node scripts/package-headless.mjs",
     "screenshot": "node scripts/screenshot.mjs",
     "smoke:container": "node scripts/container-smoke.mjs",
     "test": "node --test test/*.test.mjs"

@@ -128,13 +128,17 @@ test('network rules: private ranges, the gateway and host addresses are rejected
   for (const range of AGENT_BLOCKED_IPV4) assert.ok(at(`ip daddr ${range} reject`) > at('oifname "lo" accept'), range);
   for (const range of AGENT_BLOCKED_IPV6) assert.ok(at(`ip6 daddr ${range} reject`) > 0, range);
   assert.deepEqual(AGENT_BLOCKED_IPV4, ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']);
-  assert.deepEqual(AGENT_BLOCKED_IPV6, ['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
+  assert.deepEqual(AGENT_BLOCKED_IPV6, ['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '2001::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
   assert.ok(at('ip daddr 203.0.113.1 reject') > 0, 'the gateway, even in a public range');
   assert.ok(at('ip daddr 192.168.5.2 reject') > 0 && at('ip6 daddr 2001:db8::2 reject') > 0, 'host addresses');
   assert.ok(at('ip daddr 10.89.0.1 udp dport 53 accept') < at('ip daddr 10.0.0.0/8 reject'), 'the resolver, before the private ranges');
   assert.ok(at('ip daddr 10.89.0.1 tcp dport 53 accept') > 0);
   assert.doesNotMatch(rules, /flush ruleset|not-an-address|evil/, 'nothing but checked addresses reaches the rule text');
   assert.ok(!/policy drop/.test(rules), 'the public internet stays reachable');
+  // A portal on the same computer: its own port only, before the reject; never an address that is not this computer's.
+  const own = agentNetworkRules({ hosts: ['203.0.113.9'], coordinator: ['203.0.113.9', '10.0.0.5'], coordinatorPort: 8443 }).split('\n').map(line => line.trim());
+  assert.ok(own.indexOf('ip daddr 203.0.113.9 tcp dport 8443 accept') > 0 && own.indexOf('ip daddr 203.0.113.9 tcp dport 8443 accept') < own.indexOf('ip daddr 203.0.113.9 reject'));
+  assert.ok(!own.some(line => line.startsWith('ip daddr 10.0.0.5 ')));
   assert.deepEqual(defaultGateways('Iface\tDestination\tGateway\tFlags\neth0\t00000000\t010011AC\t0003\neth0\t000011AC\t00000000\t0001\n'), ['172.17.0.1']);
   assert.deepEqual(resolvConfNameservers('# x\nnameserver 127.0.0.11\nnameserver ::1\nnameserver bogus\noptions ndots:0\n'), ['127.0.0.11', '::1']);
 });
@@ -148,6 +152,10 @@ test('the build refuses to start when the network rules cannot be installed', as
   assert.deepEqual(result, { gateways: ['192.168.0.1'], hosts: ['192.168.5.2'], nameservers: ['127.0.0.11'] });
   assert.match(written['/tmp/build/network-rules.nft'].text, /ip daddr 192\.168\.0\.1 reject/);
   assert.equal(written['/tmp/build/network-rules.nft'].options.flag, 'wx');
+  const addressed = await installAgentNetworkRules(async () => {}, '/tmp/build/host.nft', { ...io, lookup: async name => name === 'portal.example.test' ? [{ address: '203.0.113.9', family: 4 }] : [],
+    env: { TYPEROLL_ORIGIN: 'https://portal.example.test', TYPEROLL_BUILD_AGENT_HOST_ADDRESSES: '203.0.113.9,2001:db8::9,evil; accept' } });
+  assert.deepEqual(addressed.hosts, ['203.0.113.9', '2001:db8::9'], 'the computer\'s own public addresses');
+  assert.match(written['/tmp/build/host.nft'].text, /ip daddr 203\.0\.113\.9 tcp dport 443 accept[\s\S]*ip daddr 203\.0\.113\.9 reject\n\s+ip6 daddr 2001:db8::9 reject/);
   await assert.rejects(installAgentNetworkRules(async () => { throw Object.assign(Error('build_process_exit_1'), { output: 'Error: Could not process rule: Operation not permitted' }); }, '/tmp/x.nft', io),
     error => error.message === 'build_agent_network_rules_failed' && /Operation not permitted/.test(error.output));
 });

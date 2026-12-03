@@ -144,14 +144,14 @@ export class AgentService extends EventEmitter {
 
   /**
    * Sign in through the system browser and register this computer.
-   * @param {{ portal?: string, scopeType: 'organization' | 'site', name?: string, onUrl?: (url: string) => void, signal?: AbortSignal, start?: boolean }} input
+   * @param {{ portal?: string, scopeType: 'organization' | 'site', name?: string, onUrl?: (url: string, redirectUri: string) => void, signal?: AbortSignal, readCallback?: (problem: string | null) => Promise<string | null>, start?: boolean }} input
    *   start: begin building right away (the window); the CLI's `login` only registers.
    */
-  async signIn({ portal = this.settings.portal ?? DEFAULT_PORTAL, scopeType = 'organization', name = this.hostname, onUrl, signal, start = true }) {
+  async signIn({ portal = this.settings.portal ?? DEFAULT_PORTAL, scopeType = 'organization', name = this.hostname, onUrl, signal, readCallback, start = true }) {
     if (this.credential) throw Error('Already signed in. Sign out first.');
     this.error = null; this.signingIn = { portal, scope_type: scopeType }; this.#changed();
     try {
-      const token = await signIn({ portal, openBrowser: this.openBrowser, fetchImpl: this.fetchImpl, onUrl, signal });
+      const token = await signIn({ portal, openBrowser: this.openBrowser, fetchImpl: this.fetchImpl, onUrl, signal, readCallback });
       const registered = await registerAgent({ portal: token.portal, accessToken: token.access_token, name, platform: this.platform, arch: this.arch,
         appVersion: this.appVersion, concurrency: this.concurrency, scope: approvedScope(token) }, this.fetchImpl);
       if (scopeType === 'site' && !registered.site_id) this.log('The approval was for the whole Organization, so this computer builds every Site enabled for local builds.');

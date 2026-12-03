@@ -97,6 +97,36 @@ What the agent receives:
 The agent's sign-in works only for building. It cannot edit content, use the
 REST API or MCP, or change settings.
 
+## Run on a Linux server
+
+A Linux server can build without a window. Download
+`typeroll-build-agent-<version>-linux-x64.tar.gz` (or `arm64`) from the
+[releases](https://github.com/Typeroll/typeroll/releases) and install Podman or
+Docker. Use an ordinary user account, not root.
+
+1. Unpack the file:
+   `tar -xzf typeroll-build-agent-<version>-linux-x64.tar.gz`
+2. Go to its `bin` folder and run `./typeroll-build-agent login`.
+3. Open the address it shows in a browser, on any computer, and approve.
+4. The browser then goes to an address that starts with `http://127.0.0.1` and
+   may say that it cannot connect. Copy that whole address and paste it in the
+   terminal. Never send it to anyone else.
+5. Run `./typeroll-build-agent service install`. The agent now builds in the
+   background, also after the server restarts. If it prints a
+   `loginctl enable-linger` command, ask an administrator to run it.
+
+| Command             | What it does                                                |
+| ------------------- | ----------------------------------------------------------- |
+| `status`            | Shows the sign-in, the container engine and the build queue |
+| `run`               | Builds in the terminal instead of in the background         |
+| `service uninstall` | Stops building in the background and keeps the sign-in      |
+| `logout`            | Signs out and revokes the computer                          |
+
+Stopping the service hands running builds back. The agent does not update
+itself: unpack the new version and run `service install` from it. When the
+sign-in has ended, the service stops; run `logout`, then `login` and
+`service install`. Its log is `journalctl --user -u typeroll-build-agent`.
+
 ## Turn on local builds
 
 An Organization owner or admin chooses which Sites build locally:
@@ -229,13 +259,15 @@ on the cloud engine shows the cloud engine again.
 ## Security
 
 - Approve only a sign-in that you started from the Typeroll Build Agent app on
-  your own computer. The sign-in returns only to the app on the same computer
-  (a loopback address), never to a website.
+  your own computer or server. The sign-in returns only to the app on the same
+  computer (a loopback address), never to a website. When you paste the address
+  yourself, paste it only in your own terminal.
 - Every build runs in its own Linux container, without access to your files
   outside the build's own working area. Build code reaches only the public
   internet: not this computer's own services, your local network or the
   container engine's gateway. Where the app cannot set that up, it builds
-  nothing.
+  nothing. A Typeroll portal on the same computer stays reachable on its own
+  port.
 - Keep the computer trustworthy and updated. Typeroll publishes what the agent
   builds, so anyone who controls the computer could change what is published.
   Revoke the agent if the computer is lost or shared with people who should not

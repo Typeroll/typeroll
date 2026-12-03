@@ -571,13 +571,15 @@ export const uploaderRunAs = (temp, env = process.env, marker = imageMarker) => 
 /**
  * Destinations build code in an agent container never reaches: private, shared,
  * link-local, loopback, protocol-assignment, benchmark, multicast and reserved
- * ranges, and IPv6 ranges that carry an IPv4 address (mapped, compatible and
- * NAT64), which a router could translate to a private one.
+ * ranges, and IPv6 ranges that carry an IPv4 address (mapped, compatible,
+ * NAT64, Teredo and 6to4), which a router could translate to a private one.
  */
 export const AGENT_BLOCKED_IPV4 = Object.freeze(['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']);
-export const AGENT_BLOCKED_IPV6 = Object.freeze(['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
+export const AGENT_BLOCKED_IPV6 = Object.freeze(['::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '2001::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']);
 /** Names container engines give the computer running them; their addresses are blocked too, whatever range they are in. */
 export const AGENT_HOST_NAMES = Object.freeze(['host.docker.internal', 'gateway.docker.internal', 'host.containers.internal', 'host.lima.internal']);
+/** Comma-separated addresses of the computer the step container runs on, set by the agent. */
+export const AGENT_HOST_ADDRESSES_ENV = 'TYPEROLL_BUILD_AGENT_HOST_ADDRESSES';
 export const AGENT_NFT = '/usr/sbin/nft';
 
 /** IPv4 default gateways from /proc/net/route (little-endian hex). */
@@ -605,10 +607,13 @@ export const resolvConfNameservers = text => [...new Set(String(text ?? '').spli
  * public internet is allowed. Every address is checked, so nothing from a
  * file or a resolver can change the rule text.
  */
-export function agentNetworkRules({ gateways = [], hosts = [], nameservers = [] } = {}) {
+export function agentNetworkRules({ gateways = [], hosts = [], nameservers = [], coordinator = [], coordinatorPort = 443 } = {}) {
   const family = address => isIP(address) === 4 ? 'ip' : isIP(address) === 6 ? 'ip6' : null;
   const lines = ['table inet typeroll_agent {}', 'delete table inet typeroll_agent', 'table inet typeroll_agent {', '  chain output {', '    type filter hook output priority 0; policy accept;', '    oifname "lo" accept'];
   for (const address of new Set(nameservers)) if (family(address)) for (const protocol of ['udp', 'tcp']) lines.push(`    ${family(address)} daddr ${address} ${protocol} dport 53 accept`);
+  // A portal on the computer that builds (self-hosted): only its own port, on an address blocked below.
+  const ownHosts = new Set(hosts), port = Number.isInteger(coordinatorPort) && coordinatorPort > 0 && coordinatorPort < 65536 ? coordinatorPort : null;
+  for (const address of new Set(coordinator)) if (port && family(address) && ownHosts.has(address)) lines.push(`    ${family(address)} daddr ${address} tcp dport ${port} accept`);
   for (const range of AGENT_BLOCKED_IPV4) lines.push(`    ip daddr ${range} reject`);
   for (const range of AGENT_BLOCKED_IPV6) lines.push(`    ip6 daddr ${range} reject`);
   for (const address of new Set([...gateways, ...hosts])) if (family(address)) lines.push(`    ${family(address)} daddr ${address} reject`);
@@ -619,7 +624,7 @@ export function agentNetworkRules({ gateways = [], hosts = [], nameservers = [] 
 const settle = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms).unref?.())]);
 
 /** Install agentNetworkRules in this container, or refuse to build. */
-export async function installAgentNetworkRules(run, file, { readFile = fs.readFile, writeFile = fs.writeFile, lookup = dns.lookup } = {}) {
+export async function installAgentNetworkRules(run, file, { readFile = fs.readFile, writeFile = fs.writeFile, lookup = dns.lookup, env = process.env } = {}) {
   const gateways = defaultGateways(await readFile('/proc/net/route', 'utf8').catch(() => ''));
   const nameservers = resolvConfNameservers(await readFile('/etc/resolv.conf', 'utf8').catch(() => ''));
   const hosts = [];
@@ -627,7 +632,16 @@ export async function installAgentNetworkRules(run, file, { readFile = fs.readFi
     const found = await settle(lookup(name, { all: true }).catch(() => []), 3000);
     for (const entry of Array.isArray(found) ? found : []) if (isIP(entry?.address ?? '')) hosts.push(entry.address);
   }
-  const rules = agentNetworkRules({ gateways, hosts, nameservers });
+  // The addresses of the computer itself, which the agent passes: a Linux host is reachable on its public one.
+  for (const address of String(env[AGENT_HOST_ADDRESSES_ENV] ?? '').split(',')) if (isIP(address)) hosts.push(address);
+  let coordinator = [], coordinatorPort;
+  try {
+    const origin = new URL(env.TYPEROLL_ORIGIN);
+    coordinatorPort = Number(origin.port || 443);
+    const found = await settle(lookup(origin.hostname, { all: true }).catch(() => []), 3000);
+    coordinator = (Array.isArray(found) ? found : []).map(entry => entry?.address).filter(address => isIP(address ?? ''));
+  } catch { /* No origin: nothing extra to allow. */ }
+  const rules = agentNetworkRules({ gateways, hosts, nameservers, coordinator, coordinatorPort });
   await writeFile(file, rules, { mode: 0o600, flag: 'wx' });
   // nft applies the file as one transaction: on success every rule is in place, on failure none is.
   try { await run(AGENT_NFT, ['-f', file]); }

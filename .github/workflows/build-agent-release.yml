@@ -19,6 +19,11 @@ on:
         description: Build agent version (must equal packages/build-agent/package.json)
         required: true
         type: string
+      windows:
+        description: Include the signed Windows installer (off only until the Windows certificate is in place; Windows is never released unsigned)
+        required: false
+        default: true
+        type: boolean
 
 permissions: {}
 
@@ -59,7 +64,7 @@ jobs:
   windows:
     name: Package (Windows, signed)
     needs: preflight
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.windows
     runs-on: windows-latest
     environment: build-agent-release
     permissions:
@@ -133,6 +138,8 @@ jobs:
       - name: Package
         working-directory: packages/build-agent
         run: npx electron-builder --config electron-builder.config.cjs --linux --publish never
+      - name: Package the headless agent (x64 and arm64)
+        run: node packages/build-agent/scripts/package-headless.mjs
       # Only the installers: Linux never updates itself, so no latest-linux.yml or blockmap is published.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -141,11 +148,16 @@ jobs:
           path: |
             packages/build-agent/dist/*.AppImage
             packages/build-agent/dist/*.deb
+            packages/build-agent/dist/*.tar.gz
 
   publish:
     name: Create the draft release build-agent-v${{ inputs.version }}
     needs: [preflight, windows, linux]
-    if: github.ref == 'refs/heads/main'
+    # Windows may be left out only by choice, never because its build failed.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main'
+      && needs.preflight.result == 'success' && needs.linux.result == 'success'
+      && (needs.windows.result == 'success' || (!inputs.windows && needs.windows.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: build-agent-release
     permissions:
@@ -163,11 +175,14 @@ jobs:
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          WINDOWS: ${{ inputs.windows }}
+          PLATFORMS: ${{ inputs.windows && 'macOS, Windows and Linux. Signed macOS and Windows copies update themselves' || 'macOS and Linux. Signed macOS copies update themselves' }}
         run: |
           tag="build-agent-v$VERSION"
           shopt -s nullglob
+          if [ "$WINDOWS" != true ]; then for file in artifacts/*.exe artifacts/latest.yml; do if [ -e "$file" ]; then echo "Refusing to publish $file" >&2; exit 1; fi; done; fi
           for file in artifacts/latest-linux*.yml artifacts/latest-mac*.yml; do echo "Refusing to publish $file" >&2; exit 1; done
           if gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then echo "The release $tag already exists; it is never replaced." >&2; exit 1; fi
           if gh api "repos/$REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "The tag $tag already exists; it is never moved." >&2; exit 1; fi
           gh release create "$tag" artifacts/* --repo "$REPOSITORY" --draft --target "$SHA" --title "Typeroll Build Agent $VERSION" \
-            --notes "Typeroll Build Agent $VERSION. Installers for macOS, Windows and Linux. Signed macOS and Windows copies update themselves; Linux copies show this page." --latest=false
+            --notes "Typeroll Build Agent $VERSION. Installers for $PLATFORMS; Linux copies show this page." --latest=false

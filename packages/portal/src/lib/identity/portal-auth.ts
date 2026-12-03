@@ -16,12 +16,13 @@
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
+import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
 import { isProductionRuntime } from '../local-e2e';
 
 import { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX } from './constants';
@@ -178,6 +179,16 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       },
     },
     hooks: {
+      // Changing the password checks the current one: the same budget as
+      // confirming it (password-attempts.ts). Storage failure refuses.
+      before: createAuthMiddleware(async ctx => {
+        if (ctx.path !== '/change-password') return;
+        const current = await getSessionFromCtx(ctx);
+        if (!current) return;
+        const attempt = await reservePasswordAttempt(store(), current.user.id).catch(() => null);
+        if (!attempt) throw new APIError('SERVICE_UNAVAILABLE', { message: 'Your password cannot be checked right now. Please try again shortly.' });
+        if (!attempt.allowed) throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many attempts. Please wait and try again.' });
+      }),
       // An imported Firebase hash is replaced with the default algorithm on
       // the first successful sign-in; nobody has to reset a password.
       after: createAuthMiddleware(async ctx => {
@@ -187,7 +198,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         // revokeOtherSessions. The new session belongs to the person.
         if (ctx.path === '/change-password') {
           const userId = changedPasswordUserId(ctx.context.returned);
-          if (userId) await revokeDelegatedCredentials(store, userId);
+          if (!userId) return;
+          await returnPasswordAttempt(store(), userId);
+          await revokeDelegatedCredentials(store, userId);
           return;
         }
         if (ctx.path !== '/sign-in/email') return;

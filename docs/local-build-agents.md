@@ -73,7 +73,10 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
    enforcement only owners and admins approve agents: like
    `requireOrganizationOwnerOrAdmin`, a build agent never inherits the legacy
    "every member is admin" behaviour. Approval checks the role again on the
-   server, and so does every heartbeat and claim.
+   server, and so does every heartbeat and claim. After a refused password the
+   page keeps the chosen target; one that is no longer offered must be chosen
+   again. Wrong passwords (confirming and changing the password together) are
+   limited to five per person in ten minutes.
 3. The approval creates a personal connection named `Build agent: <host>`
    limited to that Organization and read-only (visible and revocable in
    Account → AI connections). The token endpoint returns one access token
@@ -323,7 +326,8 @@ the window; `src/core` is plain Node ESM with no Electron import).
   nsis, AppImage + deb; unsigned unless `CSC_LINK`/`WIN_CSC_LINK` and the
   Apple notarization variables are set), `npm test`, `npm run
   smoke:container`, `npm run screenshot`. Headless: `typeroll-build-agent
-  login | run | status | logout`; `TYPEROLL_BUILD_AGENT_HOME` overrides the
+  login | run | status | logout | service install | service uninstall` (see
+  Headless on Linux); `TYPEROLL_BUILD_AGENT_HOME` overrides the
   configuration directory (the same folder as the app's userData).
 - Credentials: the app stores the registration encrypted with Electron
   `safeStorage` and refuses Linux's plain-text fallback (`basic_text`); the
@@ -334,7 +338,9 @@ the window; `src/core` is plain Node ESM with no Electron import).
   refused. On Windows the directory's ACL is set once per process to this
   user's SID and SYSTEM (`icacls … /inheritance:r /grant:r`, no shell). The
   registration keeps `expires_at`; the window shows "Sign-in expires" and the
-  CLI's `status` prints it. Sign-out is local only.
+  CLI's `status` prints it. Sign-out, in the
+  window and the CLI, calls `POST /api/build-agents/{agent_id}/sign-out` first
+  and then removes the credential, also when the portal does not answer.
 - One app per configuration directory (`requestSingleInstanceLock`); a second
   start focuses the first window. Every IPC handler first checks that the
   sender is the app window's top frame showing the bundled renderer page
@@ -424,10 +430,13 @@ the window; `src/core` is plain Node ESM with no Electron import).
   `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
   `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`,
   `240.0.0.0/4`, `::/96`, `::ffff:0:0/96`, `64:ff9b::/96`, `64:ff9b:1::/48`,
-  `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`, the default gateway and the
+  `2001::/32`, `2002::/16`, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`,
+  the default gateway, the computer's own addresses
+  (`TYPEROLL_BUILD_AGENT_HOST_ADDRESSES`, from its network interfaces) and the
   addresses of `host.docker.internal`, `gateway.docker.internal`,
   `host.containers.internal` and `host.lima.internal` are rejected; the public
-  internet is allowed. Build code shares that namespace in its network steps
+  internet is allowed. A portal on the same computer stays reachable on its own
+  port only. Build code shares that namespace in its network steps
   but holds no capability over it. If the rules cannot be installed the build
   fails with `build_agent_network_rules_failed`.
 - If the bubblewrap probe or the network rules probe fails (restricted
@@ -548,6 +557,34 @@ digest, so Organization engines are offered the usual update.
   replaces itself: it prints the exact upgrade command (`git … checkout
   build-agent-v<latest> && npm ci` in a Core checkout, the path single-quoted
   for the shell, otherwise the release page).
+
+### Headless on Linux
+
+- `npm run package:headless` (`scripts/package-headless.mjs`) makes
+  `typeroll-build-agent-<version>-linux-<x64|arm64>.tar.gz`: a launcher, the
+  CLI with `src/core`, the image context and Node's official runtime (pinned
+  by size and SHA-256, the same version as the agent image). No Electron, so a
+  server needs no desktop libraries. Electron's RunAsNode fuse stays off; the
+  deb and AppImage start the window only.
+- `login --no-browser` (the default on Linux without `DISPLAY` or
+  `WAYLAND_DISPLAY`): the person opens the printed address on any computer and
+  pastes the loopback address the browser ends on. Only this sign-in's exact
+  callback and state are accepted. The code works once and only with the PKCE
+  verifier in that process. The loopback listener stays open too (SSH port
+  forwarding). There is no device-code flow: it needs no code to be pasted
+  back, so it is easier to trick someone into approving.
+- `service install` writes `~/.config/systemd/user/typeroll-build-agent.service`
+  for this copy, enables and restarts it, and runs `loginctl enable-linger`;
+  if that is refused it prints the command for an administrator. It refuses
+  root. The unit has `KillMode=mixed` (the agent stops its own containers) and
+  no `NoNewPrivileges` (rootless Podman needs newuidmap).
+- SIGTERM hands running steps back at once. `run` ends with 78 when there is
+  no sign-in or the portal says it has ended; `RestartPreventExitStatus=78`
+  keeps systemd from restarting it. Any other failure restarts after 30 s.
+- One `run` per configuration directory (`run.sock`, a socket).
+- It never updates itself. Unpack the new version and run `service install`
+  from it.
+
 - The app version is `0.1.0`; bump `BUILD_AGENT_LATEST_VERSION` with it.
 
 ### Setup assistant
@@ -642,6 +679,11 @@ digest, so Organization engines are offered the usual update.
   network rules; unit tests, the CLI, the deb and the AppImage (packaged there,
   started under Xvfb, sandbox found). The arm64 AppImage needs `libz.so`
   (`zlib1g-dev`); releases ship x64.
+- The headless archive on Ubuntu 24.04 arm64 with rootless Podman 4.9.3
+  (2026-12-03, fake portal): pasted sign-in (a wrong address first), `service
+  install`, ready with bubblewrap, after a reboot without signing in, stop,
+  restart after a crash, no restart after a revocation, `logout`, `service
+  uninstall`; and the smoke test with the host address rules.
 - Not verified: a real site's build, rootless Docker, Docker Desktop, OrbStack,
   Windows and x64 Linux hosts, WSL setup,
   Developer ID signing, notarization and a real update, the release workflow
@@ -670,8 +712,12 @@ digest, so Organization engines are offered the usual update.
   `packages/build-agent/package.json` and an existing release or tag
   `build-agent-v<version>` (it never replaces assets: no `--clobber`), builds
   Windows (signed) and Linux (unsigned) and creates a **draft** release with
-  their files, never marked latest. Linux uploads only the AppImage and deb
-  (no `latest-linux.yml`). There is no macOS job.
+  their files, never marked latest. Linux uploads only the AppImage, the deb and
+  the headless archives (no `latest-linux.yml`). There is no macOS job.
+- The input `windows` (on by default) leaves Windows out of a release until
+  its certificate is in place. A failed Windows build still stops the release,
+  and Windows is never released unsigned. A published version never gets
+  Windows later: it comes with the next version.
 - The Windows job and the publish job run in the GitHub environment
   `build-agent-release`. Configure it with required reviewers (release
   owners) and deployment branches limited to `main`; its secrets
@@ -687,7 +733,9 @@ digest, so Organization engines are offered the usual update.
   `node packages/build-agent/scripts/release-macos.mjs --version <x.y.z>
   [--dry-run] [--publish]`. It refuses a dirty checkout, another commit, a
   missing or already published release, missing notarization credentials and
-  any macOS file name already on the release; builds with `--release`; checks
+  any macOS file name already on the release; installs dependencies without
+  install scripts and packages without GitHub or 1Password access; builds with
+  `--release`; checks
   every built `.app` with the same signature and notarization test the app
   uses (`macSignature`); uploads the dmg, zip, blockmaps and `latest-mac.yml`
   without overwriting; and with `--publish` publishes the draft (never

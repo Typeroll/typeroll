@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import YAML from 'yaml';
-import { macReleaseFile, notarizationMissing, releaseConflict, withoutCredentials } from '../scripts/release-macos.mjs';
+import { macReleaseFile, notarizationMissing, releaseConflict, run, signingEnvironment, withoutCredentials } from '../scripts/release-macos.mjs';
 
 const require = createRequire(import.meta.url);
 const read = name => fs.readFile(new URL(name, import.meta.url), 'utf8');
@@ -82,7 +82,7 @@ test('the release workflow runs only from main, keeps secrets per job in a prote
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(Object.keys(workflow.jobs).sort(), ['linux', 'preflight', 'publish', 'windows']);
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    assert.equal(job.if, "github.ref == 'refs/heads/main'", name);
+    assert.match(job.if.replace(/^!cancelled\(\) && /, ''), /^github\.ref == 'refs\/heads\/main'(?: && inputs\.windows$| && needs\.|$)/, name);
     assert.doesNotMatch(String(job['runs-on']), /macos/, name);
   }
   assert.doesNotMatch(text, /--clobber/);
@@ -98,7 +98,7 @@ test('the release workflow runs only from main, keeps secrets per job in a prote
   assert.ok(workflow.jobs.windows.steps.some(step => /Get-AuthenticodeSignature/.test(step.run ?? '')), 'the installer signature is checked');
   // Linux: installers only, never latest-linux.yml.
   const linuxUpload = workflow.jobs.linux.steps.find(step => String(step.uses).startsWith('actions/upload-artifact'));
-  assert.deepEqual(linuxUpload.with.path.trim().split('\n').map(line => line.trim()), ['packages/build-agent/dist/*.AppImage', 'packages/build-agent/dist/*.deb']);
+  assert.deepEqual(linuxUpload.with.path.trim().split('\n').map(line => line.trim()), ['packages/build-agent/dist/*.AppImage', 'packages/build-agent/dist/*.deb', 'packages/build-agent/dist/*.tar.gz']);
   assert.equal(workflow.jobs.linux.environment, undefined);
   // Existing releases and tags are refused before anything is built, and again before publishing.
   for (const job of ['preflight', 'publish']) {
@@ -111,6 +111,11 @@ test('the release workflow runs only from main, keeps secrets per job in a prote
   assert.match(publish, /--latest=false/);
   assert.match(publish, /latest-linux\*\.yml/);
   assert.deepEqual(workflow.jobs.publish.needs, ['preflight', 'windows', 'linux']);
+  // Windows is left out only by choice: a failed Windows build publishes nothing, and no unsigned Windows file slips in.
+  assert.equal(workflow.on.workflow_dispatch.inputs.windows.default, true);
+  assert.match(workflow.jobs.publish.if, /needs\.preflight\.result == 'success' && needs\.linux\.result == 'success'\s+&& \(needs\.windows\.result == 'success' \|\| \(!inputs\.windows && needs\.windows\.result == 'skipped'\)\)$/);
+  assert.match(publish, /if \[ "\$WINDOWS" != true \]; then for file in artifacts\/\*\.exe artifacts\/latest\.yml/);
+  assert.ok(workflow.jobs.linux.steps.some(step => /package-headless\.mjs/.test(step.run ?? '')), 'the headless agent is packaged');
 });
 
 test('the macOS release script never overwrites a release asset and publishes only a verified draft', () => {
@@ -126,4 +131,14 @@ test('the macOS release script never overwrites a release asset and publishes on
   assert.match(notarizationMissing({ APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', APPLE_TEAM_ID: 'OTHER' }), /APPLE_TEAM_ID=3P6C9JLJ62/);
   assert.match(notarizationMissing({}), /signing wrapper/);
   assert.deepEqual(withoutCredentials({ PATH: '/bin', HOME: '/h', APPLE_ID: 'a', APPLE_APP_SPECIFIC_PASSWORD: 'b', CSC_NAME: 'c', GH_TOKEN: 'd', OP_SERVICE_ACCOUNT_TOKEN: 'e', NPM_TOKEN: 'f' }), { PATH: '/bin', HOME: '/h' }, 'dependency install scripts never see a credential');
+});
+
+test('the macOS release script runs commands whose output goes to the terminal, installs without scripts and packages without other credentials', async () => {
+  assert.equal(run(process.execPath, ['-e', ''], { stdio: 'inherit' }), '', 'execFileSync returns null there');
+  assert.equal(run(process.execPath, ['-e', 'console.log(" out ")']), 'out');
+  assert.deepEqual(signingEnvironment({ PATH: '/bin', APPLE_ID: 'a', CSC_NAME: 'identity', GH_TOKEN: 'b', OP_SERVICE_ACCOUNT_TOKEN: 'c', NPM_TOKEN: 'd' }),
+    { PATH: '/bin', APPLE_ID: 'a', CSC_NAME: 'identity', CSC_IDENTITY_AUTO_DISCOVERY: 'true' });
+  const source = await read('../scripts/release-macos.mjs');
+  assert.match(source, /run\('npm', \['ci', '--ignore-scripts'/);
+  assert.match(source, /'scripts\/build\.mjs'\), '--release'\], \{ stdio: 'inherit', env: withoutCredentials\(process\.env\) \}/);
 });

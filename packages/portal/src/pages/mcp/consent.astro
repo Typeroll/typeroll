@@ -25,7 +25,11 @@ const oauthFields = [...params.entries()].filter(([name]) => ['client_id', 'redi
 const buildAgent = !error && requestedScope(params) === 'build_agent';
 // Organizations where this person is an owner or admin, and Sites they administer.
 const targets = buildAgent && session ? await buildAgentTargets(session.userId, organizations) : [];
-const firstTarget = targets[0] ? (targets[0].organization ? `org:${targets[0].id}` : `site:${targets[0].id}:${targets[0].sites[0]?.id}`) : '';
+const targetValues = targets.flatMap(org => [...(org.organization ? [`org:${org.id}`] : []), ...org.sites.map(site => `site:${org.id}:${site.id}`)]);
+// After a refused password the choice comes back; one that is no longer
+// offered leaves nothing selected, so it must be chosen again.
+const chosen = params.get('build_agent_target');
+const selectedTarget = chosen ? (targetValues.includes(chosen) ? chosen : '') : targetValues[0] ?? '';
 ---
 <MarketingLayout title={buildAgent ? 'Approve a build agent — Typeroll' : 'Connect your AI tool — Typeroll'}>
   <section class="container--narrow" style="padding: 3rem 1.25rem;">
@@ -44,9 +48,10 @@ const firstTarget = targets[0] ? (targets[0].organization ? `org:${targets[0].id
           <div class="field">
             <label for="build-agent-target">The agent builds</label>
             <select id="build-agent-target" name="build_agent_target" required>
+              {!selectedTarget && <option value="" selected disabled>Choose an Organization or Site</option>}
               {targets.map(org => <optgroup label={org.name}>
-                {org.organization && <option value={`org:${org.id}`} selected={firstTarget === `org:${org.id}`}>{org.name} — every Site enabled for local builds</option>}
-                {org.sites.map(site => <option value={`site:${org.id}:${site.id}`} selected={firstTarget === `site:${org.id}:${site.id}`}>{site.name} (only this Site)</option>)}
+                {org.organization && <option value={`org:${org.id}`} selected={selectedTarget === `org:${org.id}`}>{org.name} — every Site enabled for local builds</option>}
+                {org.sites.map(site => <option value={`site:${org.id}:${site.id}`} selected={selectedTarget === `site:${org.id}:${site.id}`}>{site.name} (only this Site)</option>)}
               </optgroup>)}
             </select>
           </div>

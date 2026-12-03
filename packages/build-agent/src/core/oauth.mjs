@@ -104,7 +104,7 @@ export async function startLoopback({ host = '127.0.0.1', port = 0 } = {}) {
   let settle;
   const result = new Promise((resolve, reject) => { settle = { resolve, reject }; });
   result.catch(() => {});
-  let expected;
+  let expected, timer;
   const server = http.createServer((request, response) => {
     let url;
     try { url = new URL(request.url ?? '/', `http://${host}`); } catch { response.writeHead(400).end(); return; }
@@ -127,22 +127,54 @@ export async function startLoopback({ host = '127.0.0.1', port = 0 } = {}) {
     /** Resolve with the authorization code for `state`, or reject on error, cancel or timeout. */
     waitForCode(state, { timeoutMs = 5 * 60_000, signal } = {}) {
       expected = state;
-      const timer = setTimeout(() => settle.reject(new OAuthError('sign_in_timeout', 'Sign-in took too long. Start again.')), timeoutMs);
+      timer = setTimeout(() => settle.reject(new OAuthError('sign_in_timeout', 'Sign-in took too long. Start again.')), timeoutMs);
       signal?.addEventListener('abort', () => settle.reject(new OAuthError('sign_in_cancelled', 'Sign-in was cancelled.')), { once: true });
       const code = result.finally(() => clearTimeout(timer));
       code.catch(() => {}); // Observed by the caller; never an unhandled rejection while the browser is open.
       return code;
     },
-    close: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(() => resolve()); }),
+    // A pasted address leaves the callback unanswered; its timer must not keep the process running.
+    close: () => new Promise(resolve => { clearTimeout(timer); server.closeAllConnections?.(); server.close(() => resolve()); }),
   };
 }
 
 /**
- * OAuth 2.0 Authorization Code with PKCE against the portal, in the system
- * browser. Returns the access token used once to register this agent.
- * @param {{ portal?: string, openBrowser: (url: string) => unknown, fetchImpl?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, onUrl?: (url: string) => void }} options
+ * The authorization code in the callback address a person copied from a
+ * browser on another computer (a server without one). Only this sign-in's own
+ * callback with its own state is accepted; the code is useless without the
+ * PKCE verifier, which never leaves this process.
  */
-export async function signIn({ portal = DEFAULT_PORTAL, openBrowser, fetchImpl = fetch, timeoutMs, signal, onUrl }) {
+export function codeFromCallback(text, { redirectUri, state }) {
+  let url;
+  try { url = new URL(String(text ?? '').trim()); } catch { throw new OAuthError('invalid_callback', 'That is not an address. Copy the whole address from the browser, starting with http://127.0.0.1.'); }
+  const expected = new URL(redirectUri);
+  if (url.origin !== expected.origin || url.pathname !== expected.pathname) throw new OAuthError('invalid_callback', `The address must start with ${redirectUri}.`);
+  const given = Buffer.from(url.searchParams.get('state') ?? ''), wanted = Buffer.from(state);
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) throw new OAuthError('invalid_callback', 'That address belongs to another sign-in. Open the address shown above.');
+  const error = url.searchParams.get('error'), code = url.searchParams.get('code');
+  if (error || !code) throw new OAuthError(error === 'access_denied' ? 'access_denied' : 'authorization_failed', url.searchParams.get('error_description') ?? 'Sign-in was not approved.');
+  return code;
+}
+
+/** Ask until the pasted address is this sign-in's callback; a refusal ends it. */
+async function pastedCode(readCallback, check) {
+  for (let message = null; ;) {
+    const text = await readCallback(message);
+    if (text === null || text === undefined) return new Promise(() => {}); // No input: the loopback callback or the timeout decides.
+    try { return codeFromCallback(text, check); }
+    catch (error) { if (error.code !== 'invalid_callback') throw error; message = error.message; }
+  }
+}
+
+/**
+ * OAuth 2.0 Authorization Code with PKCE against the portal, in the system
+ * browser. With `readCallback` the browser may be on another computer: the
+ * person pastes the address it ended on, or the loopback callback arrives
+ * (through SSH port forwarding), whichever comes first. Returns the access token used once to register this agent.
+ * @param {{ portal?: string, openBrowser: (url: string) => unknown, fetchImpl?: typeof fetch, timeoutMs?: number, signal?: AbortSignal, onUrl?: (url: string, redirectUri: string) => void, readCallback?: (problem: string | null) => Promise<string | null> }} options
+ */
+export async function signIn({ portal = DEFAULT_PORTAL, openBrowser, fetchImpl = fetch, timeoutMs, signal, onUrl, readCallback }) {
+  timeoutMs ??= readCallback ? 15 * 60_000 : undefined;
   const origin = portalOrigin(portal);
   const metadata = await discoverAuthorizationServer(origin, fetchImpl);
   const loopback = await startLoopback();
@@ -151,9 +183,10 @@ export async function signIn({ portal = DEFAULT_PORTAL, openBrowser, fetchImpl =
     const pkce = createPkce(), state = createState();
     const url = authorizationUrl(metadata, { clientId, redirectUri: loopback.redirectUri, challenge: pkce.challenge, state });
     const code = loopback.waitForCode(state, { timeoutMs, signal });
-    onUrl?.(url);
-    await openBrowser(url);
-    const token = await exchangeCode(metadata, { code: await code, clientId, redirectUri: loopback.redirectUri, verifier: pkce.verifier }, fetchImpl);
+    onUrl?.(url, loopback.redirectUri);
+    if (!readCallback) await openBrowser(url);
+    const approved = readCallback ? await Promise.race([code, pastedCode(readCallback, { redirectUri: loopback.redirectUri, state })]) : await code;
+    const token = await exchangeCode(metadata, { code: approved, clientId, redirectUri: loopback.redirectUri, verifier: pkce.verifier }, fetchImpl);
     return { portal: origin, ...token };
   } finally { await loopback.close(); }
 }

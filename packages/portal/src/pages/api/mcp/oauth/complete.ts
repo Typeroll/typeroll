@@ -46,7 +46,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   if (refused) {
     const { code } = await refused.clone().json().catch(() => ({})) as { code?: string };
     if (!asksForPassword(code)) return refused;
-    // Back to the consent page, which shows its password field.
+    // Back to the consent page, which shows its password field and keeps the
+    // chosen target (an approval must not widen to the page's default).
+    const target = scope === 'build_agent' ? form.get('build_agent_target') : null;
+    if (buildAgentTarget(target)) params.set('build_agent_target', target!);
     return new Response(null, { status: 303, headers: {
       Location: `/mcp/consent?${params}&confirm=${code}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     } });
