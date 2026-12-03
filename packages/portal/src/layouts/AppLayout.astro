@@ -15,6 +15,7 @@ import { resolveExtensionVersion } from '../lib/extensions/resolution';
 import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import SiteSwitcher from '../components/SiteSwitcher.tsx';
+import SavedNotice from '../components/SavedNotice.tsx';
 import VersionPicker from '../components/VersionPicker.tsx';
 import Icon from '../components/Icon.astro';
 import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
@@ -79,11 +80,13 @@ if (siteId) {
 // owners, administrators and builders. A site shared in never shows it.
 let aiChatEnabled = false;
 let canUseCollection = false;
+let canPublishSite = false;
 if (siteId) {
   const ownerAccess = activeOwnerOrgId === fullSession.orgId
     ? await resolveOwnerOrgAccess(fullSession.orgId, fullSession.userId)
     : null;
   const chatPermission = ownerAccess ? ownerAccess.permission : activePermission;
+  canPublishSite = chatPermission === 'admin';
   aiChatEnabled = await canUseAiChat({ orgId: activeOwnerOrgId, siteId }, chatPermission);
   canUseCollection = ownerAccess !== null && siteDesignAccess(ownerAccess.permission, ownerAccess.role);
 }
@@ -1104,6 +1107,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
         .app-sidebar { width: min(86vw, 320px); }
       }
     </style>
+
+    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublishSite} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
 
     <script>
       (() => {

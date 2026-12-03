@@ -1,0 +1,11 @@
+.saved-notice { position: fixed; z-index: 1200; inset-inline-end: 1rem; inset-block-end: 1rem; inline-size: min(26rem, calc(100vw - 2rem)); padding: 1rem; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 8px 30px rgb(0 0 0 / .18); overflow-wrap: anywhere; }
+.saved-notice p { margin: 0; }
+.saved-notice__error { margin-block-start: .5rem !important; color: var(--color-danger); }
+.saved-notice__setup { margin-block-start: .5rem !important; color: var(--color-text-muted); }
+.saved-notice__setup a { color: inherit; text-decoration: underline; }
+.saved-notice__actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
+.saved-notice__actions button { min-block-size: 44px; justify-content: center; text-align: center; }
+@media (max-width: 480px) { .saved-notice__actions button { flex: 1 1 100%; } }
+/* Everything on the page can be scrolled clear of the notice. */
+html:has(.saved-notice) { scroll-padding-block-end: 14rem; }
+body:has(.saved-notice) .app-main:not(.app-main--bare) { padding-block-end: 15rem; }

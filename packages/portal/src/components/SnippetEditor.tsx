@@ -4,6 +4,7 @@
 // The editing operations are pure helpers in snippet-model.ts.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { CalendarDays, Check, Copy, Info, Plus, Radio, Trash2 } from 'lucide-react';
 import { WEEKDAYS, type Snippet, type SnippetError, type Weekday } from '@typeroll/shared';
 import RichTextInput from './RichTextInput';
@@ -150,6 +151,7 @@ export default function SnippetEditor({ siteId, snippetId, canEdit, timeZone: zo
       }
       adopt(body.snippet ?? { ...buildSnippet({ id: saved.id, kind }, draft).snippet, updated_at: saved.updated_at });
       setNotice(savedMessage(body.live));
+      if (!body.live?.published) announceSaved();
     } catch (error) {
       setProblem({ kind: 'error', message: error instanceof Error ? error.message : 'Saving failed' });
     } finally {

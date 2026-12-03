@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { announceSaved } from './saved-notice';
+import { useLastDeployedAt } from './useLastDeployedAt';
 import type { Partial as PartialDoc, WorkingCopy } from '@typeroll/shared';
 import HistoryPanel from './HistoryPanel';
 import { DocStatus } from './EditorStatus';
@@ -20,7 +22,8 @@ export function partialPreviewDocument(html: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:1rem;font-family:system-ui,-apple-system,sans-serif}</style></head><body>${html}</body></html>`;
 }
 
-export default function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt }: Props) {
+export default function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt: initialDeployedAt }: Props) {
+  const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [draft, setDraft] = useState<PartialDoc>(
     { ...partial, ...(workingCopy?.fields ?? {}) } as PartialDoc,
   );
@@ -105,6 +108,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         lastSaved.current = JSON.stringify(updated);
         return updated;
       });
+      announceSaved({ status: draft.status });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {
@@ -134,6 +138,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         lastSaved.current = JSON.stringify(updated);
         return updated;
       });
+      announceSaved({ status: next, was: draft.status });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {

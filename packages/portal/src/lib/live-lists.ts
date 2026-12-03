@@ -76,6 +76,11 @@ export async function liveListRecordsChanged(orgId: string, siteId: string, type
   }, 'live lists will be refreshed at the next save');
 }
 
+/** Content types whose records are in lists that update without a publication, as of the last one. */
+export async function currentLiveTypes(orgId: string, siteId: string): Promise<string[]> {
+  return (await getStore().getDoc<LiveListState>(statePath(orgId, siteId)))?.types ?? [];
+}
+
 /** Images prepared in the background may complete a list that waits for them. */
 export async function liveListMediaReady(orgId: string, siteId: string, mediaIds: string[]): Promise<void> {
   const state = await getStore().getDoc<LiveListState>(statePath(orgId, siteId));

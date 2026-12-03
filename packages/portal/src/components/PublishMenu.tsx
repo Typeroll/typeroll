@@ -22,7 +22,7 @@ import { isPendingDeploy } from './EditorStatus';
 import { useDeployProgress, queueSentence } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
 import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
-import { liveDomainConfirmMessage, postDeploy } from './liveDomainConfirmation';
+import { startPublication } from './startPublication';
 
 export interface StatusOption {
   value: string;
@@ -210,29 +210,13 @@ export default function PublishMenu({
     if (busy) return;
     const setup = await refreshSetup();
     if (!setup?.ready) return;
-    const live = setup.publication?.production ? setup.publication : null;
-    const message = live ? liveDomainConfirmMessage(live)
-      : 'Deploy the saved site to production? Visitors see the new version when it finishes.';
-    if (!confirm(message)) return;
     setDeployErr(null);
     setJob({ status: 'queued', phase: 'starting' });
     try {
-      const body = { environment: 'production' as const, ...(live ? { confirm_live_domains: true } : {}) };
-      let { res, data, cancelled } = await postDeploy(siteId, body);
-      if (cancelled) { setJob(null); return; }
-      if (!res.ok && data.code === 'unsaved_content') {
-        const targets = (data.unsaved ?? []).map((target: {kind:string;id:string}) => `${target.kind}: ${target.id}`).join('\n');
-        if (!confirm(`These edits are not saved:\n${targets}\n\nPublish saved content only? Unsaved edits will remain untouched.`)) { setJob(null); return; }
-        ({ res, data, cancelled } = await postDeploy(siteId, { ...body, allow_unsaved: true }));
-        if (cancelled) { setJob(null); return; }
-      }
-      if (!res.ok && data.code === 'publishing_setup_required') {
-        await refreshSetup();
-        setJob(null);
-        return;
-      }
-      if (!res.ok || !(data.jobId ?? data.job_id)) throw new Error(data.error ?? 'Failed to start deploy');
-      watch((data.jobId ?? data.job_id) as string);
+      const started = await startPublication(siteId, setup, 'Deploy the saved site to production? Visitors see the new version when it finishes.');
+      if ('cancelled' in started) { setJob(null); return; }
+      if ('setupRequired' in started) { await refreshSetup(); setJob(null); return; }
+      watch(started.jobId);
     } catch (e) {
       setDeployErr(e instanceof Error ? e.message : 'Failed to start deploy');
       setJob(null);

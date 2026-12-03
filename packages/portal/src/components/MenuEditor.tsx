@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { announceSaved, announceSavedOnNextPage } from './saved-notice';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -231,6 +232,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
         setAnnouncement(`Menu saved. Moved to this menu: ${names.join(', ')}.`);
       } else setAnnouncement('Menu saved.');
       setSaveState('saved');
+      announceSaved();
       window.setTimeout(() => setSaveState((state) => (state === 'saved' ? 'idle' : state)), 1500);
     } catch (error) {
       setProblem({ kind: 'error', message: error instanceof Error ? error.message : 'Save failed' });
@@ -259,6 +261,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
       const response = await fetch(menuUrl, { method: 'DELETE' });
       const body = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(body.error ?? `Delete failed (${response.status})`);
+      announceSavedOnNextPage({ action: 'deleted' });
       leaving.current = true; // the menu is gone: nothing left to guard
       window.location.href = `/app/sites/${encodeURIComponent(siteId)}/menus`;
     } catch (error) {

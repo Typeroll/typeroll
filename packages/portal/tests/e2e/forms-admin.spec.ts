@@ -113,7 +113,7 @@ test('create a form, attach an email action, and manage a submission on mobile',
   await addAdmin.click();
   await page.getByPlaceholder('you@company.com or {{email}}').fill('owner@example.com');
   await page.getByRole('button', { name: /^Save$/ }).click();
-  await expect(page.getByText('Saved.')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible({ timeout: 10_000 });
 
   // The submission summary and its values are visible without inheriting the
   // filled button's white text color.

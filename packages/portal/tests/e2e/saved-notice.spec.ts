@@ -1,0 +1,62 @@
+/** After a save: when visitors see it, and the choice to publish now or go on editing. */
+import { test, expect } from '@playwright/test';
+import { waitForHydration } from './helpers/ready';
+
+const READY = { ready: true, mode: 'hosted', required: [] };
+
+test('a saved page offers Publish now and Make more changes', async ({ page }, info) => {
+  // The fixture site has no publishing setup; the publication itself is not under test.
+  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  const deploys: unknown[] = [];
+  await page.route('**/api/sites/default/deploy', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    deploys.push(route.request().postDataJSON());
+    await route.fulfill({ json: { jobId: 'e2e' } });
+  });
+  let status = 'running';
+  await page.route('**/api/sites/default/deploys/e2e', route => route.fulfill({ json: { id: 'e2e', status } }));
+  page.on('dialog', dialog => dialog.accept());
+
+  await page.goto('/app/sites/default/pages/home');
+  await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
+  await waitForHydration(page);
+  const save = async (title: string) => {
+    await page.getByLabel('Page title', { exact: true }).fill(title);
+    await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
+    await page.locator('.pmenu__trigger').click();
+    await page.getByRole('button', { name: /^save$/i }).click();
+  };
+  const notice = page.getByRole('region', { name: 'Saved changes' });
+
+  await save(`Notice ${Date.now()}`);
+  await expect(notice).toContainText('Visitors see it after the next publication.');
+  await page.keyboard.press('Escape');
+  await page.screenshot({ path: info.outputPath('saved.png') });
+  await notice.getByRole('button', { name: 'Make more changes' }).click();
+  await expect(notice).toHaveCount(0);
+  expect(deploys).toEqual([]);
+
+  await save(`Notice again ${Date.now()}`);
+  await notice.getByRole('button', { name: 'Publish now' }).click();
+  await expect(notice).toContainText('You can keep working.');
+  expect(deploys).toHaveLength(1);
+  status = 'succeeded';
+  await expect(notice).toContainText('Published.', { timeout: 10_000 });
+  await page.screenshot({ path: info.outputPath('published.png') });
+});
+
+test('the notice fits a phone', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.goto('/app/sites/default/redirects?saved=1');
+  const notice = page.getByRole('region', { name: 'Saved changes' });
+  await expect(notice.getByRole('button', { name: 'Publish now' })).toBeEnabled();
+  const box = (await notice.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  for (const name of ['Publish now', 'Make more changes']) expect((await notice.getByRole('button', { name }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const last = (await page.locator('.card').last().boundingBox())!;
+  expect(last.y + last.height, 'the last card scrolls clear of the notice').toBeLessThanOrEqual(box.y);
+  await page.screenshot({ path: info.outputPath('phone.png') });
+});

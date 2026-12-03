@@ -31,7 +31,7 @@ test('create, fill, save and delete a dated snippet', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Save snippet' }).click();
   await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: /Saved\. (Live on the site within a minute|.*next publication)/ })).toBeVisible();
+  await expect(page.locator('.snippets').getByRole('status').filter({ hasText: /Saved\. (Live on the site within a minute|.*next publication)/ })).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole('textbox', { name: 'Monday', exact: true })).toHaveText('Meatballs');

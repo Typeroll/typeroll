@@ -3,6 +3,7 @@
 // Custom block content and multi-step funnels remain on the block/MCP surface.
 
 import { useEffect, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { Plus, Trash2, Mail, ChevronUp, ChevronDown } from 'lucide-react';
 import { hasSubmittedRecipient } from '../lib/email/submitted-recipient';
 
@@ -121,6 +122,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
       setMsg('Saved.');
+      announceSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed');
     } finally {

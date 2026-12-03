@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react';
+import './SavedNotice.css';
+import { usePublishingReadiness } from './usePublishingReadiness';
+import { startPublication } from './startPublication';
+import { PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
+import type { DeployProgress } from './useDeployProgress';
+
+interface Props { siteId: string; canPublish: boolean; version?: string }
+type Phase = 'saved' | 'publishing' | 'published' | 'failed';
+
+/** After a save: when visitors see it, and the choice to publish now or go on editing. */
+export default function SavedNotice({ siteId, canPublish, version }: Props) {
+  const [detail, setDetail] = useState<SavedDetail | null>(null);
+  const [phase, setPhase] = useState<Phase>('saved');
+  const [liveTypes, setLiveTypes] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<DeployProgress | null>(null);
+  const dismissed = useRef(false);
+  const running = useRef<{ id: string; at: string; earlier: boolean; detail: SavedDetail } | null>(null);
+  /** Something was saved while a publication was running. */
+  const later = useRef<SavedDetail | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const message = detail ? savedMessage(detail, { canPublish, liveTypes, version }) : null;
+  const { setup, error: setupError, refresh } = usePublishingReadiness(siteId, Boolean(message?.publish) && phase !== 'published');
+
+  useEffect(() => {
+    const saved = (event: Event) => {
+      const next = (event as CustomEvent<SavedDetail>).detail ?? {};
+      if (running.current) { later.current = next; return; }
+      if (!showsNotice(next, dismissed.current)) return;
+      setError(null);
+      setPhase('saved');
+      setDetail(next);
+    };
+    window.addEventListener(SAVED_EVENT, saved);
+    const earlier = takeSavedFromPreviousPage();
+    if (earlier) setDetail(earlier);
+    return () => window.removeEventListener(SAVED_EVENT, saved);
+  }, []);
+
+  // Only a record without its own page can be live before a publication.
+  const needsTypes = detail?.record?.own_page === false;
+  useEffect(() => {
+    if (!needsTypes) return;
+    const controller = new AbortController();
+    void fetch(`/api/sites/${siteId}/live-lists`, { cache: 'no-store', signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (!controller.signal.aborted && Array.isArray(data?.types)) setLiveTypes(data.types); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [siteId, detail, needsTypes]);
+
+  useEffect(() => {
+    if (!jobId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function tick() {
+      try {
+        const response = await fetch(`/api/sites/${siteId}/deploys/${jobId}`, { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('unavailable');
+        const job = await response.json() as DeployProgress;
+        if (controller.signal.aborted) return;
+        setProgress(job);
+        if (job.status === 'succeeded' || job.status === 'failed') { finish(job); return; }
+      } catch { /* A failed status request says nothing about the publication. */ }
+      if (!controller.signal.aborted) timer = setTimeout(tick, 3000);
+    }
+    void tick();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [siteId, jobId]);
+
+  function finish(job: DeployProgress) {
+    const run = running.current;
+    running.current = null;
+    setJobId(null);
+    // A closed notice comes back: the person expects the change to be live.
+    if (job.status === 'failed') { if (run) setDetail(current => current ?? later.current ?? run.detail); later.current = null; setError(job.error ?? 'The publication failed.'); setPhase('failed'); return; }
+    if (run && !run.earlier) window.dispatchEvent(new CustomEvent(PUBLISHED_EVENT, { detail: { at: run.at } }));
+    const next = later.current;
+    later.current = null;
+    // Saved after this publication started, or it had started before the save: offer another.
+    if (next || run?.earlier) { if (next) setDetail(next); setPhase('saved'); return; }
+    setPhase('published');
+  }
+
+  async function publish() {
+    if (running.current) return;
+    setError(null);
+    const current = await refresh();
+    if (!current?.ready) return;
+    const at = new Date().toISOString();
+    try {
+      const started = await startPublication(siteId, current, 'Publish the saved site? Visitors see the new version when it finishes.');
+      if ('cancelled' in started) return;
+      if ('setupRequired' in started) { await refresh(); return; }
+      running.current = { id: started.jobId, at, earlier: started.alreadyRunning, detail: detail! };
+      setProgress(null);
+      setPhase('publishing');
+      setJobId(started.jobId);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'The publication could not start.');
+      setPhase('failed');
+    }
+  }
+
+  function close() { dismissed.current = true; setDetail(null); }
+
+  if (!detail || !message) return null;
+  const earlier = running.current?.earlier;
+  const asks = message.publish && (phase === 'saved' || phase === 'failed');
+  return (
+    <section className="saved-notice" aria-label="Saved changes">
+      <div role="status">
+        {phase === 'saved' && <p>{message.text}</p>}
+        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{progress?.phase ? ` (${progress.phase})` : ''}</p>}
+        {phase === 'published' && <p>{progress?.warnings?.length ? 'Published with warnings. See Overview.' : 'Published. Visitors see the saved changes.'}</p>}
+        {phase === 'failed' && <p>The changes are saved but not published.</p>}
+      </div>
+      {error && <p className="saved-notice__error" role="alert">{error}</p>}
+      {asks && setup && !setup.ready && <p className="saved-notice__setup">Publishing is not set up for this site. {setup.required[0] && <a href={setup.required[0].settings_url}>Set up publishing</a>}</p>}
+      {asks && setupError && <p className="saved-notice__setup">{setupError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void refresh(); }}>Check again</button></p>}
+      <div className="saved-notice__actions">
+        {asks && !(setup && !setup.ready) && (
+          <button type="button" className="btn btn--sm" disabled={setup?.ready !== true} onClick={() => { void publish(); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
+        )}
+        <button type="button" className="btn btn--secondary btn--sm" onClick={close}>{phase === 'saved' && message.publish ? 'Make more changes' : 'Close'}</button>
+      </div>
+    </section>
+  );
+}

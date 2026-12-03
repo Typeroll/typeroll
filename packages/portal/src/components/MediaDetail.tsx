@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { mediaKind, MediaThumb, mediaThumbStyles } from './MediaThumb';
 import { X, Copy, Trash2, ExternalLink } from 'lucide-react';
 import { publicMediaUrl } from '../lib/media/presentation';
@@ -73,6 +74,7 @@ export default function MediaDetail({ siteId, item, onClose, onUpdated, onDelete
       if (!res.ok) throw new Error(data.error ?? 'Save failed');
       setStatus('saved');
       onUpdated(draft);
+      announceSaved();
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed');

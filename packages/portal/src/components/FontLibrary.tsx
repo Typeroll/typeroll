@@ -4,6 +4,7 @@
 // site settings.
 
 import { useEffect, useId, useState } from 'react';
+import { announceSaved } from './saved-notice';
 import { MAX_FONT_UPLOAD_BYTES, fontSampleText, type SiteFontFile, type SiteFontRole } from '@typeroll/shared';
 import {
   ACCEPTED_FONT_FILES, describeInspected, emptyUploadDraft, fontApiError, fontFormatLabel, fontPatch, formatBytes, formatFontWeight,
@@ -128,6 +129,7 @@ export default function FontLibrary({ siteId, canEdit, language, initial }: Prop
       const body = await response.json().catch(() => ({})) as { font?: SiteFontFile; error?: string; code?: string };
       if (!response.ok || !body.font) { setRowError({ id: file.id, message: fontApiError(body, response.status, 'Saving') }); return; }
       setEditing(null);
+      announceSaved();
       if (patch.family) await refresh();
       else update({ fonts: (library?.fonts ?? []).map(existing => existing.id === file.id ? body.font! : existing), used_by: library?.used_by ?? {} });
     } catch (error) {
