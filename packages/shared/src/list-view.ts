@@ -338,6 +338,8 @@ export const LIST_VIEW_RUNTIME = String.raw`(function () {
   function start(root) {
     if (root.__trList) { root.__trList.items = own(root, '[data-tr-item]'); root.__trList.controls = own(root, '[data-tr-filter]'); update(root.__trList); return; }
     var state = root.__trList = { root: root, items: own(root, '[data-tr-item]'), fields: read(root, 'data-tr-filters'), chosen: [], controls: own(root, '[data-tr-filter]') };
+    // The page sanitizer drops an empty value, and the choice would then read as its own text.
+    each(state.controls, function (control) { if (control.tagName === 'SELECT' && control.options[0]) control.options[0].value = ''; });
     each(state.fields, function (field, i) {
       var value = '';
       try { value = new URL(location.href).searchParams.get(field) || ''; } catch (error) { /* no address */ }

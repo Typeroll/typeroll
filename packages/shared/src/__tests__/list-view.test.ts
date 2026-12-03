@@ -82,6 +82,14 @@ describe('visitor filters', () => {
     expect(visible()).toEqual(['anna']);
     expect(document.querySelector('button[data-value=""]')!.getAttribute('aria-pressed')).toBe('true');
   });
+  it('read as no choice when the sanitizer has dropped the empty value', () => {
+    const { document, window, visible } = browser(renderBlocks([coworkers()], options()).replace('<option value="">', '<option>'));
+    const select = document.querySelector('select')!;
+    expect(select.selectedIndex).toBe(0);
+    for (const value of ['ostergotland', '']) { select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true })); }
+    expect(visible()).toHaveLength(3);
+    expect(select.selectedIndex).toBe(0);
+  });
   it('start from the page address and ignore a value the list does not have', () => {
     const html = renderBlocks([coworkers()], options());
     expect(browser(html, now.getTime(), 'https://example.test/?areas=ostergotland').visible()).toEqual(['anna']);
