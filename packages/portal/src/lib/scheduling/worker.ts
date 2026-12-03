@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { paths, type DeployJob } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
+import { liveListRecordsChanged } from '../live-lists';
 import { findActiveDeploy } from '../deploy/in-flight';
 import { WORK_COLLECTION, workPath, notifyScheduledWrites, type ScheduledWork } from './index';
 import { objectWorkStore, workLocation } from './objects';
@@ -81,7 +82,10 @@ export async function executeScheduledWork(id: string, generation?: string, now 
           ...page, status: publish ? 'published' : 'draft',
           ...(publish ? { publish_at: null, date_published: page.date_published ?? now.toISOString() } : { unpublish_at: null }),
         }, [{ path: sitePath, data: { scheduled_publish_pending_at: now.toISOString(), scheduled_publish_revision: randomUUID() } }]);
-        if (changed) { if (publish) result.pages_published++; else result.pages_unpublished++; }
+        if (changed) {
+          if (publish) result.pages_published++; else result.pages_unpublished++;
+          if (current.source === paths.page(org, siteId, page.id)) await liveListRecordsChanged(org, siteId, [page.content_type]).catch(() => {});
+        }
       }
     } else if (current.kind === 'application_email_queue') {
       const { runScheduledApplicationEmailQueue } = await import('../email/queue-runtime');

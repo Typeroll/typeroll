@@ -64,6 +64,7 @@ function projectPage(p: Page, full = false): Record<string, unknown> {
     seo_image_alt: p.seo_image_alt,
     noindex: p.noindex,
     nofollow: p.nofollow,
+    own_page: p.own_page,
     template: p.template,
     sort_order: p.sort_order,
     image_sizes_default: p.image_sizes_default,

@@ -5,6 +5,7 @@
 import type { FieldDefinition } from './types.js';
 import { refIds } from './page-refs.js';
 import { interactionText } from './interaction-text.js';
+import { isLiveList } from './live-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { siteTimeZone } from './site-display-settings.js';
 
@@ -38,6 +39,8 @@ export interface ListView {
   startField: string;
   endField: string;
   hideSection: boolean;
+  /** Updates without a publication, where the site has live files. */
+  live: boolean;
   emptyText: string;
   buttonClass: string;
   timeZone: string;
@@ -58,8 +61,9 @@ export function listView(data: Values, options: { language?: unknown; site?: { t
   const startField = text(data.date_start_field);
   const condition = startField && (data.date_condition === 'upcoming' || data.date_condition === 'past') ? data.date_condition : '';
   const hideSection = isOn(data.hide_section_when_empty);
-  if (!filters.length && !condition && !hideSection) return null;
-  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), buttonClass: STYLE_ID_PATTERN.test(text(data.filter_button_style_id)) ? ` ${styleClassName(text(data.filter_button_style_id))}` : '', timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
+  const live = isLiveList(data);
+  if (!filters.length && !condition && !hideSection && !live) return null;
+  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, live, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), buttonClass: STYLE_ID_PATTERN.test(text(data.filter_button_style_id)) ? ` ${styleClassName(text(data.filter_button_style_id))}` : '', timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -185,13 +189,18 @@ export function listItemAttributes(item: Values, index: number, view: ListView, 
   return attrs;
 }
 
-/** The choices of every filter, in reading order. A filter with fewer than two offers nothing to choose. */
-function filterControls(view: ListView, choices: FilterChoice[][][], id: string, language: unknown): string {
+/** One filter's choices over all records, in reading order. */
+export function filterOptions(choices: FilterChoice[][][], index: number, language: unknown): FilterChoice[] {
   const collator = new Intl.Collator(typeof language === 'string' && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*$/.test(language) ? language : undefined, { numeric: true });
+  return [...new Map(choices.flatMap(item => item[index] ?? []).map(choice => [choice.value, choice])).values()].sort((a, b) => collator.compare(a.label, b.label));
+}
+
+/** The controls of every filter. A filter with fewer than two offers nothing to choose. */
+function filterControls(view: ListView, choices: FilterChoice[][][], id: string, language: unknown, live = false): string {
   const controls = view.filters.map((filter, index) => {
-    const options = [...new Map(choices.flatMap(item => item[index] ?? []).map(choice => [choice.value, choice])).values()]
-      .sort((a, b) => collator.compare(a.label, b.label));
-    if (options.length < 2) return '';
+    const options = filterOptions(choices, index, language);
+    // A live list may get its choices later.
+    if (options.length < 2 && !live) return '';
     const all: FilterChoice = { value: '', label: filter.allLabel };
     if (filter.control === 'buttons') {
       return `<div class="tr-list-filter" role="group" aria-labelledby="${id}-f${index}"><span class="tr-list-filter-label" id="${id}-f${index}">${escape(filter.label)}</span><span class="tr-list-filter-buttons">${[all, ...options]
@@ -205,16 +214,17 @@ function filterControls(view: ListView, choices: FilterChoice[][][], id: string,
 }
 
 /** The element around a list with view settings. */
-export function wrapListView(inner: string, view: ListView, input: { id: string; limit?: number; choices: FilterChoice[][][]; shown: number; language?: unknown; emptyHtml?: string }): string {
+export function wrapListView(inner: string, view: ListView, input: { id: string; limit?: number; choices: FilterChoice[][][]; shown: number; language?: unknown; emptyHtml?: string; liveUrl?: string | null; liveHash?: string }): string {
   const attrs = [
     ` data-tr-list="${escape(input.id)}"`,
     view.filters.length ? ` data-tr-filters="${escape(JSON.stringify(view.filters.map(filter => filter.field)))}"` : '',
     view.condition ? ` data-tr-when="${view.condition}"` : '',
     view.condition && input.limit && input.limit > 0 ? ` data-tr-limit="${input.limit}"` : '',
+    input.liveUrl ? ` data-tr-live="${escape(input.liveUrl)}" data-tr-live-hash="${escape(input.liveHash ?? '')}"` : '',
     view.hideSection ? ` data-tr-hide-section="${input.shown === 0}"` : '',
     view.hideSection && input.shown === 0 ? ' hidden' : '',
   ].join('');
-  const controls = filterControls(view, input.choices, input.id, input.language);
+  const controls = filterControls(view, input.choices, input.id, input.language, Boolean(input.liveUrl));
   const status = controls ? `<p class="tr-list-no-matches" role="status"><span hidden>${escape(view.emptyText)}</span></p>` : '';
   const empty = input.emptyHtml ? `<div class="tr-list-empty"${input.shown ? ' hidden' : ''}>${input.emptyHtml}</div>` : '';
   return `<div class="tr-list-view"${attrs}>${controls}${inner}${empty}${status}</div>`;
@@ -339,16 +349,19 @@ export const LIST_VIEW_RUNTIME = String.raw`(function () {
     if (next) timer = setTimeout(refresh, Math.min(next - now + 500, 2000000000));
   }
   function refresh() { each(lists, update); schedule(); }
-  function start(root) {
-    if (root.__trList) { root.__trList.items = own(root, '[data-tr-item]'); root.__trList.controls = own(root, '[data-tr-filter]'); update(root.__trList); return; }
-    var state = root.__trList = { root: root, items: own(root, '[data-tr-item]'), fields: read(root, 'data-tr-filters'), chosen: [], controls: own(root, '[data-tr-filter]') };
+  function readChoices(state) {
     // The page sanitizer drops an empty value, and the choice would then read as its own text.
     each(state.controls, function (control) { if (control.tagName === 'SELECT' && control.options[0]) control.options[0].value = ''; });
     each(state.fields, function (field, i) {
-      var value = '';
-      try { value = new URL(location.href).searchParams.get(field) || ''; } catch (error) { /* no address */ }
+      var value = state.chosen[i] || '';
+      if (!value) try { value = new URL(location.href).searchParams.get(field) || ''; } catch (error) { /* no address */ }
       state.chosen[i] = value && values(state, i)[value] ? value : '';
     });
+  }
+  function start(root) {
+    if (root.__trList) { root.__trList.items = own(root, '[data-tr-item]'); root.__trList.controls = own(root, '[data-tr-filter]'); readChoices(root.__trList); update(root.__trList); return; }
+    var state = root.__trList = { root: root, items: own(root, '[data-tr-item]'), fields: read(root, 'data-tr-filters'), chosen: [], controls: own(root, '[data-tr-filter]') };
+    readChoices(state);
     root.addEventListener('change', function (event) { if (event.target.matches && event.target.matches('select[data-tr-filter]') && event.target.closest('[data-tr-list]') === root) choose(state, Number(event.target.getAttribute('data-tr-filter')), event.target.value); });
     root.addEventListener('click', function (event) {
       var button = event.target.closest && event.target.closest('button[data-tr-filter]');

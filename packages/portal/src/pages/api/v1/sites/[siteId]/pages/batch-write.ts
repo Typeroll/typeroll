@@ -42,7 +42,7 @@ async function mapWrites<T>(items: unknown[], write: (item: unknown) => Promise<
 
 const WRITABLE: Array<keyof Page> = [
   'title', 'slug', 'html_content', 'status', 'content_mode', 'kind', 'author',
-  'breadcrumb_label', 'excerpt', 'seo_title', 'append_seo_suffix', 'seo_description', 'og_title', 'og_description', 'og_image', 'canonical_url', 'noindex', 'nofollow',
+  'breadcrumb_label', 'excerpt', 'seo_title', 'append_seo_suffix', 'seo_description', 'og_title', 'og_description', 'og_image', 'canonical_url', 'noindex', 'nofollow', 'own_page',
   'alternates', 'json_ld', 'template', 'date_published',
   'path', 'fields', 'blocks', 'parent', 'sort_order', 'seo_image_alt', 'language',
   'lastmod_override', 'image_sizes_default', 'custom_css', 'publish_at', 'unpublish_at',

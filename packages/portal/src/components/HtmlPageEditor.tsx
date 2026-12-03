@@ -47,6 +47,8 @@ interface Props {
   aiChatEnabled?: boolean;
   /** The Page's content type defines its own `excerpt` field, which then holds the excerpt. */
   contentTypeHasExcerpt?: boolean;
+  /** Records of this content type may have a page of their own. */
+  ownPageOptional?: boolean;
 }
 
 type Status = 'idle' | 'saving' | 'saved' | 'error';
@@ -58,7 +60,7 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false }: Props) {
   // Edits autosave to a server-side working copy; the canonical page only
   // changes on the deliberate Save (or a status change) in the Publish menu.
   const [draft, setDraft] = useState<Page>({ ...page, ...(workingCopy?.fields ?? {}) } as Page);
@@ -595,6 +597,10 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 onChange={value => update('template', value)}
                 contentType={page.content_type}
               />
+              {ownPageOptional && <div className="field">
+                <label className="row text-sm"><input type="checkbox" checked={draft.own_page !== false} onChange={e => update('own_page', e.target.checked)} /> Has its own page</label>
+                <p className="muted text-sm">Turn off to show this only in lists. With its own page, the link works once the site is published.</p>
+              </div>}
               <p className="muted text-sm">
                 Status: <strong>{draft.status}</strong>
                 {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}

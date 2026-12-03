@@ -8,6 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType } from './types.js';
+import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
 
@@ -97,6 +98,7 @@ const repeater: BlockType = {
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
     ...LIST_FILTER_FIELDS,
     ...LIST_DATE_FIELDS,
+    LIST_LIVE_FIELD,
   ],
   // The renderer special-cases `container: 'repeater'` and wraps the
   // items in a div with data-block="repeater". The template here is a
@@ -468,6 +470,7 @@ const collectionList: BlockType = {
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
     ...LIST_FILTER_FIELDS,
     ...LIST_DATE_FIELDS,
+    LIST_LIVE_FIELD,
   ],
   origin: 'core',
   created_at: ISO_EPOCH,

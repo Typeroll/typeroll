@@ -216,6 +216,13 @@ async function writeTombstone(
  *   the branch's own override (if any) is also deleted literally so the
  *   storage doesn't carry stale data.
  */
+/** Lists that update without a publication follow records saved on main. Never fails the save. */
+async function recordsChanged(orgId: string, siteId: string, versionId: string, types: Array<string | undefined>): Promise<void> {
+  if (versionId !== MAIN_VERSION_ID || types.every(type => !type || type === 'page')) return;
+  try { await (await import('./live-lists')).liveListRecordsChanged(orgId, siteId, types); }
+  catch (error) { console.warn(`[live-lists] site ${siteId}: not refreshed after a save`, error instanceof Error ? error.message : error); }
+}
+
 async function deleteChain(
   orgId: string,
   siteId: string,
@@ -242,9 +249,12 @@ export const vstore = {
     readChain<Page>(orgId, siteId, versionId, 'pages', pageId, v => paths.page(orgId, siteId, pageId, v)),
   pages: (orgId: string, siteId: string, versionId: string) =>
     listChain<Page>(orgId, siteId, versionId, 'pages', v => paths.pages(orgId, siteId, v)),
-  deletePage: (orgId: string, siteId: string, versionId: string, pageId: string) =>
-    deleteChain(orgId, siteId, versionId, 'pages', pageId,
-      paths.page(orgId, siteId, pageId, versionId)),
+  deletePage: async (orgId: string, siteId: string, versionId: string, pageId: string): Promise<void> => {
+    const literal = paths.page(orgId, siteId, pageId, versionId);
+    const page = versionId === MAIN_VERSION_ID ? await getStore().getDoc<Page>(literal) : null;
+    await deleteChain(orgId, siteId, versionId, 'pages', pageId, literal);
+    if (page) await recordsChanged(orgId, siteId, versionId, [page.content_type]);
+  },
 
   // Partials (global blocks)
   partial: (orgId: string, siteId: string, versionId: string, partialId: string) =>
@@ -435,7 +445,7 @@ export const vstore = {
     const removedGuard = effects.find(effect => effect.path === removedPath);
     if (removedGuard?.expected) { removedGuard.guardOnly = false; removedGuard.delete = true; }
     if (!(await store.compareAndReplaceDoc(destination, physical, next, effects))) throw new PageWriteConflict('Page changed. Reload before saving.');
-
+    await recordsChanged(orgId, siteId, versionId, [existing?.content_type, (next as Page).content_type]);
   },
 
   writePartial: async (

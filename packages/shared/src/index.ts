@@ -7,6 +7,7 @@ export * from './block-media.js';
 export * from './ui-text.js';
 export * from './interaction-text.js';
 export * from './list-view.js';
+export * from './live-list.js';
 export * from './share-blocks.js';
 export * from './site-display-settings.js';
 export * from './not-found-text.js';

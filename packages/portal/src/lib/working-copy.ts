@@ -104,7 +104,7 @@ export const PAGE_WC_FIELDS = [
   'blocks', 'html_content', 'breadcrumb_label', 'excerpt', 'seo_title', 'append_seo_suffix', 'footer_spacing', 'seo_description', 'og_title', 'og_description', 'og_image',
   'seo_image_alt', 'canonical_url', 'noindex', 'nofollow', 'alternates', 'lastmod_override', 'json_ld',
   'schema_type', 'service', 'kind', 'author', 'language', 'image_sizes_default',
-  'custom_css', 'fields',
+  'custom_css', 'fields', 'own_page',
 ] as const;
 
 export const PARTIAL_WC_FIELDS = [

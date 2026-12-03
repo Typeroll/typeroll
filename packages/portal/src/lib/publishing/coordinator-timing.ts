@@ -14,7 +14,7 @@ const PUBLICATION_STEPS = [
   'media_prepare', 'media_receipt_record', 'redirect_plan', 'redirect_prepare', 'redirect_verify',
   'deployment_finalize', 'serving_observation', 'candidate_marker', 'candidate_checks',
   'domain_prepare', 'bulk_activate', 'public_marker', 'public_static_checks',
-  'finish_serving', 'finish_origin', 'finish_media_ledger', 'finish_media_check',
+  'finish_serving', 'finish_origin', 'finish_media_ledger', 'finish_media_check', 'finish_live_lists',
   'finish_status', 'cleanup_cost', 'cleanup_access', 'cleanup_lease', 'cleanup_wake',
   'cleanup_retention',
 ] as const;

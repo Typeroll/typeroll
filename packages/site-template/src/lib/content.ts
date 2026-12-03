@@ -289,6 +289,11 @@ async function loadLiveBaseUrl(): Promise<string | null> {
 }
 export let getLiveBaseUrl = buildMemo(loadLiveBaseUrl);
 
+/** Live lists hold the main version's records, so only its pages follow them. */
+export function isMainVersion(): boolean {
+  return ids().versionId === MAIN_VERSION_ID;
+}
+
 /**
  * The snippets every render receives. A route records each snippet it shows
  * (the content as of the build date, its version and, for dated snippets,
@@ -538,7 +543,7 @@ export async function renderPartialHtml(
   },
 ): Promise<string | null> {
   const siteFields = await buildSiteFields();
-  context = { ...context, site: { fields: siteFields.values, live_base_url: await getLiveBaseUrl(), ...context?.site, current_year: getBuildYear() } };
+  context = { ...context, site: { fields: siteFields.values, live_base_url: await getLiveBaseUrl(), live_lists: isMainVersion(), ...context?.site, current_year: getBuildYear() } };
   const { expandExtensionIncludes, expandIncludes, renderBlocks } = await import('@typeroll/shared');
   const { recordClockOutput } = await import('./publication-dependencies.mjs');
   const { sanitizeBody } = await import('./sanitize.js');

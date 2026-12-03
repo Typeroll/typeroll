@@ -26,7 +26,7 @@
 // and when the organization's media storage is prepared or connected.
 
 import { createHash } from 'node:crypto';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '../net/s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../net/s3';
 import { MAIN_VERSION_ID, paths, usesCustomerPublishing, type Site, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
@@ -39,7 +39,10 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 export const LIVE_FILE_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=600';
 /** The live file of a site's live fields. Snippet ids cannot start with `_`. */
 export const LIVE_FIELDS_FILE = '_fields';
-const NAME = /^(?:_fields|[a-z0-9][a-z0-9_-]{0,63})$/;
+const NAME = /^(?:_fields|_list-[0-9a-f]{16}|[a-z0-9][a-z0-9_-]{0,63})$/;
+/** A prepared copy of an image no publication serves yet, named after the bytes it was made from. */
+const IMAGE_NAME = /^[0-9a-f]{16}\.(?:w\d{3,4}|original)\.webp$/;
+const LIVE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 export type LiveUnavailableReason = 'site_not_found' | 'hosted_site' | 'media_storage_not_ready' | 'no_media_host';
 
@@ -152,9 +155,49 @@ export async function deleteLiveFile(orgId: string, siteId: string, name: string
   return { deleted: true };
 }
 
+/** Where `name` is served, once written with publishLiveImage. */
+export const liveImageUrl = (baseUrl: string, name: string) => `${baseUrl}/images/${name}`;
+
+/**
+ * Copies a prepared (resized, metadata-free) WebP from the private bucket to
+ * the site's live files. Originals are never copied.
+ */
+export async function publishLiveImage(orgId: string, siteId: string, name: string, sourceKey: string): Promise<string | null> {
+  if (!IMAGE_NAME.test(name) || !/^private\/[^\s]+\/prepared\/v\d+\/[0-9a-f]{64}\/(?:w\d{3,4}|original)\.webp$/.test(sourceKey)) throw new Error('Invalid live image');
+  const target = await liveFilesTarget(orgId, siteId);
+  if (!target.available) return null;
+  const connection = await getConnection(orgId, 'cloudflare');
+  const source = connection.cloudflare?.bucket;
+  const reader = source ? r2Client(orgId, connection, source) : null, writer = r2Client(orgId, connection, target.bucket);
+  try {
+    if (!reader || !writer) return null;
+    const object = await reader.send(new GetObjectCommand({ Bucket: source!, Key: sourceKey }), { abortSignal: AbortSignal.timeout(15_000) });
+    if (!object.Body || (object.ContentLength ?? 0) > LIVE_IMAGE_MAX_BYTES) { await object.Body?.cancel?.().catch(() => {}); return null; }
+    const bytes = await object.Body.transformToByteArray();
+    if (!bytes.length || bytes.length > LIVE_IMAGE_MAX_BYTES) return null;
+    await writer.send(new PutObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/images/${name}`, Body: bytes,
+      ContentType: 'image/webp', CacheControl: 'public, max-age=31536000, immutable' }), { abortSignal: AbortSignal.timeout(15_000) });
+    return liveImageUrl(target.base_url, name);
+  } catch (error) {
+    console.warn(`[live-files] site ${siteId}: image ${name} not written`, errorText(error));
+    return null;
+  } finally { reader?.destroy(); writer?.destroy(); }
+}
+
+/** Removes a live image; a missing file or unavailable storage is not an error. */
+export async function deleteLiveImage(orgId: string, siteId: string, name: string): Promise<boolean> {
+  if (!IMAGE_NAME.test(name)) throw new Error('Invalid live image');
+  const target = await liveFilesTarget(orgId, siteId).catch(() => null);
+  if (!target?.available) return false;
+  const client = r2Client(orgId, await getConnection(orgId, 'cloudflare'), target.bucket);
+  if (!client) return false;
+  try { await client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: `${target.key_prefix}/images/${name}` }), { abortSignal: AbortSignal.timeout(15_000) }); return true; }
+  catch { return false; } finally { client.destroy(); }
+}
+
 // ─── CORS ─────────────────────────────────────────────────────────────────
 
-function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files'): string {
+export function liveStatePath(orgId: string, siteId: string, doc: 'cors' | 'files' | 'lists'): string {
   return `${paths.site(orgId, siteId)}/live_files/${doc}`;
 }
 

@@ -12,7 +12,8 @@ import { coerceFieldValue } from './block-field-types.js';
 import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
-import { datedItems, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
+import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
+import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, effectAssets, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
@@ -261,6 +262,8 @@ export interface RenderBlocksOptions {
    * cache can recompute it later (siteFieldClockHtml) and tell when it is stale.
    */
   onClockOutput?: (input: SiteFieldClockInput, html: string) => void;
+  /** Receives the items of every list that updates without a publication (portal lib/live-lists.ts). */
+  onLiveList?: (list: RenderedLiveList) => void;
   /**
    * The site's live snippets as public files, for `core/snippet` blocks
    * (snippet-blocks.ts). Without it such a block shows only its empty text.
@@ -993,7 +996,10 @@ function renderRepeater(
   }
 
   const language = options.context?.page?.language ?? options.context?.site?.language;
-  const view = listView(data, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
+  let view = listView(data, { language, site: options.context?.site as { time_zone?: unknown; language?: unknown } | undefined, now: options.now, paginated: sourceType === 'pages' && typeof data.paginate === 'number' && data.paginate > 0 });
+  // A live list is the same wherever it is shown, and only the main version has live files.
+  if (view?.live && ((options.context?.facet?.filters?.length && !data.filter_field) || options.context?.site?.live_lists === false
+    || dependsOnPage(itemTemplate ?? [itemBlockType.template, itemBlockType.composition]))) view = { ...view, live: false };
   // Resolve items: static array from data, or external collection source.
   let items: Record<string, unknown>[] = [];
   if (sourceType === 'static') {
@@ -1125,6 +1131,7 @@ function renderRepeater(
   }
 
   if (view && (sourceType === 'static' || sourceType === 'derived')) items = datedItems(items, view, undefined, sourceType === 'static');
+  if (view?.live) items = items.slice(0, MAX_LIVE_ITEMS);
   return renderRepeaterItems(block, blockType, itemBlockType, data, items, options, view);
 }
 
@@ -1149,10 +1156,15 @@ function renderRepeaterItems(
     const index = position.get(item)!;
     return injectAttrsIntoFirstTag(html.trimStart(), listItemAttributes(item, index, view, choices[index] ?? [], shown!.has(index)));
   };
+  const language = options.context?.page?.language ?? options.context?.site?.language;
+  const key = view?.live ? liveListKey(data, data.item_block ? null : block.children, language) : '';
   const emptyHtml = (value: unknown) => resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+  const renderedItems: string[] = [];
+  const liveChoices = key ? view!.filters.map((_filter, index) => filterOptions(choices, index, language).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
-    id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language: options.context?.page?.language ?? options.context?.site?.language,
-    emptyHtml: view.condition && data.empty_state ? emptyHtml(data.empty_state) : undefined,
+    id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language,
+    liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',
+    emptyHtml: (view.condition || view.live) && data.empty_state ? emptyHtml(data.empty_state) : undefined,
   }) : html;
   const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};
   // For each iteration, push the current item into the render context so
@@ -1189,14 +1201,20 @@ function renderRepeaterItems(
       };
       return marked(withImageSizes(renderBlock(itemBlock, iterOptions), itemSizes), item);
     })
+    .map(html => { renderedItems.push(html); return html; })
     .join('');
 
-  if (items.length === 0 && data.empty_state && !view?.condition) {
+  if (items.length === 0 && data.empty_state && !view?.condition && !view?.live) {
     // A richtext field: from render version 14 its formatting renders (the final sanitizer pass still applies).
     return inView(wrapRepeater(block, blockType, data, emptyHtml(data.empty_state), options, 0));
   }
 
   const groupBy = typeof data.group_by === 'string' ? data.group_by.trim() : '';
+  if (key) {
+    const html = renderItems(items);
+    options.onLiveList?.({ key, hash: liveListHash(renderedItems, liveChoices), items: renderedItems, choices: liveChoices });
+    return inView(wrapRepeater(block, blockType, data, html, options, items.length));
+  }
   if (!groupBy) return inView(wrapRepeater(block, blockType, data, renderItems(items), options, items.length));
 
   const groups = new Map<string, Record<string, unknown>[]>();
@@ -2605,8 +2623,8 @@ export function collectBlockAssets(
   opts?: CollectAssetsOptions,
 ): BlockAssetBundle {
   blocks = applyRouteOverridesToTree(withGlobalBlockContent(blocks, opts?.globalBlockSource), opts?.route);
-  let listViews = false;
-  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); })].sort();
+  let listViews = false, liveLists = false;
+  const ids = [...collectBlockAssetTypeIds(blocks, registry, opts?.renderVersion, data => { listViews ||= usesListView(data); liveLists ||= isLiveList(data); })].sort();
   const css: string[] = [];
   const js: string[] = [];
   const used: string[] = [];
@@ -2655,6 +2673,7 @@ export function collectBlockAssets(
   }
   // Live content fetches its files only where the site has them.
   if (liveBaseUrlOf(opts?.liveBaseUrl)) {
+    if (liveLists) js.push(`/* live lists */\n${LIVE_LIST_RUNTIME}`);
     if (used.includes('core/snippet') && usesLiveSnippet(blocks)) js.push(`/* core/snippet live content */\n${SNIPPET_LIVE_SCRIPT}`);
     if (used.includes('core/site_field') && usesLiveSiteField(blocks, opts?.siteFieldDefinitions)) js.push(`/* core/site_field live values */\n${SITE_FIELD_LIVE_SCRIPT}`);
   }

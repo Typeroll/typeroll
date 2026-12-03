@@ -361,7 +361,7 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   settings.sitewide_noindex = versionId !== 'main' || noindex || input.settings?.sitewide_noindex === true;
   const pages = input.pages.filter((page) => ['published', 'unlisted'].includes(page.status)).map((page) => {
     if (!['html', 'blocks'].includes(page.content_mode)) throw new Error('Unsupported publication page configuration');
-    const projected = assertIdentity({ ...projectStrings(page, stringFields.page), ...projectBooleans(page, ['append_seo_suffix', 'noindex', 'nofollow']), ...projectNumbers(page, ['sort_order']) });
+    const projected = assertIdentity({ ...projectStrings(page, stringFields.page), ...projectBooleans(page, ['append_seo_suffix', 'noindex', 'nofollow', 'own_page']), ...projectNumbers(page, ['sort_order']) });
     if (page.footer_spacing != null && !['auto', 'none'].includes(page.footer_spacing)) throw new Error('Invalid public page.footer_spacing');
     const definition = typeIndex.get(page.content_type ?? 'page');
     if (!definition) throw new Error('Page refers to an unknown content type');

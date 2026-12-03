@@ -1,4 +1,4 @@
-import { blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, type Block, type BlockType, type Menu, type MenuPage } from '@typeroll/shared';
+import { liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, type Block, type BlockType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
 import { ConnectionError } from './connections';
 
@@ -170,6 +170,29 @@ export function publicationSnippetWarnings(publication: { pages?: Document[]; pa
   for (const partial of publication.partials ?? []) check(partial.blocks, `partial ${partial.id}`);
   for (const template of publication.pageTemplates ?? []) check(template.blocks, `page template ${template.id}`);
   return warnings;
+}
+
+/**
+ * Lists set to update without a publication where they cannot: their own
+ * settings rule it out, or the site has nowhere to serve live files.
+ */
+export function publicationLiveListWarnings(publication: { pages?: Document[]; partials?: Document[]; pageTemplates?: Document[]; site?: { live_base_url?: unknown } }): string[] {
+  const warnings = new Set<string>();
+  const check = (value: unknown, where: string): void => {
+    if (Array.isArray(value)) { for (const entry of value) check(entry, where); return; }
+    if (!value || typeof value !== 'object') return;
+    const block = value as { type?: unknown; data?: Record<string, unknown>; children?: unknown };
+    if (block.data && (block.type === 'core/repeater' || block.type === 'core/page_list') && (block.data.live_updates === true || block.data.live_updates === 'true')) {
+      const problem = liveListProblem(block.type === 'core/page_list' ? { ...block.data, source_type: 'pages' } : block.data);
+      if (problem) warnings.add(`${where}: ${problem}`);
+      else if (!publication.site?.live_base_url) warnings.add(`${where}: a list is set to update without publishing, but the site has no media host. It changes at the next publication.`);
+    }
+    check(block.children, where);
+  };
+  for (const page of publication.pages ?? []) check(page.blocks, `page ${page.id}`);
+  for (const partial of publication.partials ?? []) check(partial.blocks, `partial ${partial.id}`);
+  for (const template of publication.pageTemplates ?? []) check(template.blocks, `page template ${template.id}`);
+  return [...warnings];
 }
 
 /**

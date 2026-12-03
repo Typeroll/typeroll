@@ -278,6 +278,7 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['source', 'menu', 'submenus'].map(name => [`core/navigation_links.${name}`, 'needs the site\'s menus (menu-navigation.test.ts)'])),
     ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['filter_empty_text', 'filter_button_style_id', 'date_condition', 'date_start_field', 'date_end_field']
       .map(name => [`core/${type}.${name}`, 'needs records with values to filter or dates (list-view.test.ts)']))),
+    ...Object.fromEntries(['repeater', 'page_list'].map(type => [`core/${type}.live_updates`, 'needs a site with live files (live-list.test.ts)'])),
     'core/repeater.derived_source': 'needs app-computed derived data (derived-repeater.test.ts)',
     'core/repeater.field': 'needs a page with reference fields (related source)',
     'core/repeater.show_pagination': 'needs archive pagination context',
