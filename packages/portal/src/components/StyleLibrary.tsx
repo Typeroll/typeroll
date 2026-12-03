@@ -285,7 +285,8 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
           <div>
             <p className="muted text-sm" style={{ margin: '0 0 .25rem' }}>Preview at {previewWidth}px in the site's fonts</p>
             <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: 8, background: '#fff' }}>
-              {previewDoc && <iframe title="Style preview" sandbox="" srcDoc={previewDoc} style={{ width: previewWidth, height: 220, border: 0, display: 'block' }} />}
+              {/* A new frame for each document, so edits add no steps to the browser history. */}
+              {previewDoc && <iframe key={previewDoc} title="Style preview" sandbox="" srcDoc={previewDoc} style={{ width: previewWidth, height: 220, border: 0, display: 'block' }} />}
             </div>
           </div>
 

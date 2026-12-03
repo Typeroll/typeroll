@@ -4,6 +4,7 @@
 
 - Say after every save in the portal when visitors see the change, with the choice to publish now or make more changes. Drafts, removed content, other versions, lists that update without publishing and people who may not publish get their own wording.
 - Ask about unsaved edits also when publishing from Overview, as the Publish menu does.
+- Keep the browser's Back button working when a typography, style or block type preview updates: previews no longer add steps to the history.
 
 ## 0.3.81
 

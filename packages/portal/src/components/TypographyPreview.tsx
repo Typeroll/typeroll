@@ -27,7 +27,8 @@ function PreviewFrame({ width, document }: { width: number; document: string }) 
     return () => resize.disconnect();
   }, [width]);
   return <div ref={frame} style={{width:'100%',maxWidth:width,height:1000*scale,overflow:'hidden'}}>
-    <iframe title={`Typography at ${width}px`} sandbox="" srcDoc={document} style={{width,height:1000,border:'1px solid #ddd',boxSizing:'border-box',display:'block',transform:`scale(${scale})`,transformOrigin:'top left'}} />
+    {/* A new frame for each document: changing srcdoc in place adds a step to the browser history, and Back would only undo the preview. */}
+    <iframe key={document} title={`Typography at ${width}px`} sandbox="" srcDoc={document} style={{width,height:1000,border:'1px solid #ddd',boxSizing:'border-box',display:'block',transform:`scale(${scale})`,transformOrigin:'top left'}} />
   </div>;
 }
 const OPTIONAL_ROLES = ['mono', 'display', 'accent'] as const;

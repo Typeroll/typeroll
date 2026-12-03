@@ -48,6 +48,20 @@ for (const width of [375, 767, 768]) test(`settings navigation at ${width}px`, a
   await expect(page.getByRole('heading', { name: 'Colors', exact: true })).toBeVisible();
 });
 
+test('a preview that updates late adds no step to the browser history', async ({ page }) => {
+  await page.route('**/api/sites/default/fonts', async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
+  const fonts = page.waitForResponse('**/api/sites/default/fonts');
+  await gotoReady(page, '/app/sites/default/settings?section=design');
+  await page.getByRole('link', { name: 'Access & AI', exact: true }).click();
+  const steps = await page.evaluate(() => history.length);
+  await fonts;
+  const previews = page.locator('iframe[title^="Typography at"]');
+  await expect(previews.first()).toHaveAttribute('srcdoc', /fonts\.googleapis\.com/);
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+  await page.goBack({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'Colors', exact: true })).toBeVisible();
+});
+
 test('save failure keeps edits and shows an actionable inline error', async ({ page }) => {
   await gotoReady(page, '/app/sites/default/settings');
   await page.getByLabel('Site name', { exact: true }).fill('Keep my edits');
