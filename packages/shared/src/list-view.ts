@@ -5,6 +5,7 @@
 import type { FieldDefinition } from './types.js';
 import { refIds } from './page-refs.js';
 import { interactionText } from './interaction-text.js';
+import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { siteTimeZone } from './site-display-settings.js';
 
 export const MAX_VISITOR_FILTERS = 6;
@@ -20,6 +21,7 @@ export const LIST_FILTER_FIELDS: FieldDefinition[] = [
       { name: 'all_label', type: 'text', label: 'Text for no choice' },
     ] },
   { name: 'filter_empty_text', type: 'text', label: 'Text when no item matches the visitor\'s choice' },
+  { name: 'filter_button_style_id', type: 'style', label: 'Filter button style', style_target: 'button', help: 'The chosen button is `&[aria-pressed="true"]` in the style\'s advanced CSS.' },
 ];
 
 export const LIST_DATE_FIELDS: FieldDefinition[] = [
@@ -37,6 +39,7 @@ export interface ListView {
   endField: string;
   hideSection: boolean;
   emptyText: string;
+  buttonClass: string;
   timeZone: string;
   now: number;
 }
@@ -56,7 +59,7 @@ export function listView(data: Values, options: { language?: unknown; site?: { t
   const condition = startField && (data.date_condition === 'upcoming' || data.date_condition === 'past') ? data.date_condition : '';
   const hideSection = isOn(data.hide_section_when_empty);
   if (!filters.length && !condition && !hideSection) return null;
-  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
+  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), buttonClass: STYLE_ID_PATTERN.test(text(data.filter_button_style_id)) ? ` ${styleClassName(text(data.filter_button_style_id))}` : '', timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -192,7 +195,7 @@ function filterControls(view: ListView, choices: FilterChoice[][][], id: string,
     const all: FilterChoice = { value: '', label: filter.allLabel };
     if (filter.control === 'buttons') {
       return `<div class="tr-list-filter" role="group" aria-labelledby="${id}-f${index}"><span class="tr-list-filter-label" id="${id}-f${index}">${escape(filter.label)}</span><span class="tr-list-filter-buttons">${[all, ...options]
-        .map(option => `<button type="button" class="tr-list-filter-button" data-tr-filter="${index}" data-value="${escape(option.value)}" aria-pressed="${option.value === ''}">${escape(option.label)}</button>`).join('')}</span></div>`;
+        .map(option => `<button type="button" class="tr-list-filter-button${view.buttonClass}" data-tr-filter="${index}" data-value="${escape(option.value)}" aria-pressed="${option.value === ''}">${escape(option.label)}</button>`).join('')}</span></div>`;
     }
     return `<label class="tr-list-filter"><span class="tr-list-filter-label">${escape(filter.label)}</span><select data-tr-filter="${index}" autocomplete="off">${[all, ...options]
       .map(option => `<option value="${escape(option.value)}">${escape(option.label)}</option>`).join('')}</select></label>`;
@@ -242,8 +245,9 @@ export const LIST_VIEW_CSS = `
 .tr-list-filter-label { font-size:.875rem; font-weight:600; }
 .tr-list-filter select { font:inherit; color:inherit; background-color:var(--color-bg, #fff); border:1px solid currentColor; border-radius:var(--radius-sm, .375rem); padding:.5rem .75rem; min-block-size:2.75rem; inline-size:100%; }
 .tr-list-filter-buttons { display:flex; flex-wrap:wrap; gap:.5rem; }
-.tr-list-filter-button { font:inherit; color:inherit; background:transparent; border:1px solid currentColor; border-radius:999px; padding:.375rem .875rem; min-block-size:2.5rem; cursor:pointer; }
-.tr-list-filter-button[aria-pressed="true"] { background:var(--color-primary, #1f2937); border-color:var(--color-primary, #1f2937); color:var(--color-on-primary, #fff); }
+.tr-list-filter-button { cursor:pointer; min-block-size:2.5rem; }
+.tr-list-filter-button:not([class*=" "]) { font:inherit; color:inherit; background:transparent; border:1px solid currentColor; border-radius:999px; padding:.375rem .875rem; }
+.tr-list-filter-button:not([class*=" "])[aria-pressed="true"] { background:var(--color-primary, #1f2937); border-color:var(--color-primary, #1f2937); color:var(--color-on-primary, #fff); }
 .tr-list-filter :is(select, button):focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .tr-list-no-matches { margin:0; }
 `.trim();

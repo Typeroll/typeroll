@@ -24,6 +24,7 @@ import { withPresentationEffectFields } from './block-effects.js';
 import { STORY_BLOCK_TYPES } from './story-blocks.js';
 import { SITE_FIELD_BLOCK_TYPES } from './site-field-blocks.js';
 import { SNIPPET_BLOCK_TYPES } from './snippet-blocks.js';
+import { SHARE_BLOCK_TYPES } from './share-blocks.js';
 import type { BlockType } from './types.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -734,6 +735,7 @@ export const CORE_BLOCK_TYPES: readonly BlockType[] = [
   ...SITE_FIELD_BLOCK_TYPES,
   // A live snippet: content as of the publication, updated in the browser — see snippet-blocks.ts.
   ...SNIPPET_BLOCK_TYPES,
+  ...SHARE_BLOCK_TYPES,
   // Repeater + aliases — see repeater-blocks.ts. These come after Tier 1
   // because some of them reference Tier 1 item blocks via `expand_to`.
   ...REPEATER_BLOCK_TYPES,

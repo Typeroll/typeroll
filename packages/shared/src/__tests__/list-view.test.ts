@@ -103,6 +103,10 @@ describe('visitor filters', () => {
     expect(visible()).toEqual(['anna']);
     expect(changes).toEqual([{ list: 'list', choices: { areas: 'ostergotland' }, visible: 1 }]);
   });
+  it('take a button style', () => {
+    expect(renderBlocks([coworkers({ filter_button_style_id: 'button-secondary' })], options())).toContain('class="tr-list-filter-button s-button-secondary"');
+    expect(renderBlocks([coworkers({ filter_button_style_id: '"><x' })], options())).not.toContain('<x');
+  });
   it('escape values and labels', () => {
     const evil = { id: 'r', type: 'core/repeater', data: { source_type: 'static', item_block: 'core/testimonial', visitor_filters: [{ field: 'g', label: '<b>"x' }], items: [{ quote: 'a', g: '"><img src=x onerror=1>' }, { quote: 'b', g: 'B' }] } } as Block;
     const html = renderBlocks([evil], options());

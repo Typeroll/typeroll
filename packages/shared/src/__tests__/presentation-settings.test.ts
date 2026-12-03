@@ -276,7 +276,7 @@ describe('every core block field changes what renders', () => {
       .map(name => [`template_content_slot.${name}`, 'applied when a page is composed into its template (template-blocks tests)'])),
     ...Object.fromEntries(['title', 'fields', 'layout', 'part_styles'].map(name => [`core/field_list.${name}`, 'needs the content type field definitions (field-list.test.ts)'])),
     ...Object.fromEntries(['source', 'menu', 'submenus'].map(name => [`core/navigation_links.${name}`, 'needs the site\'s menus (menu-navigation.test.ts)'])),
-    ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['filter_empty_text', 'date_condition', 'date_start_field', 'date_end_field']
+    ...Object.fromEntries(['repeater', 'page_list'].flatMap(type => ['filter_empty_text', 'filter_button_style_id', 'date_condition', 'date_start_field', 'date_end_field']
       .map(name => [`core/${type}.${name}`, 'needs records with values to filter or dates (list-view.test.ts)']))),
     'core/repeater.derived_source': 'needs app-computed derived data (derived-repeater.test.ts)',
     'core/repeater.field': 'needs a page with reference fields (related source)',

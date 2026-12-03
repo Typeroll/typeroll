@@ -222,6 +222,7 @@ export const PART_SAMPLES: Record<string, Record<string, unknown>> = {
   'core/timeline': { items: [{ date: '2019', title: 'Founded', text: '<p>We start.</p>', image: '/media/t.jpg', image_alt: 'Office' }, { date: '2024', title: 'Grown', text: '<p>Ten people.</p>' }] },
   'core/audio': { src: '/media/episode.mp3', title: 'Episode 1', description: '<p>About us.</p>', cover: '/media/cover.jpg', transcript_url: '/transcript/' },
   'core/before_after': { before_image: '/media/before.jpg', after_image: '/media/after.jpg' },
+  'core/share_buttons': { label: 'Share this' },
   'core/announcement_bar': { text: '<p>Open on Saturdays</p>', link_url: '/hours/' },
   'core/scroll_steps': { items: [{ title: 'One', text: '<p>First.</p>', image: '/media/1.jpg' }, { title: 'Two', text: '<p>Second.</p>', image: '/media/2.jpg' }] },
   'core/site_field': { field: 'opening_hours', label: 'Opening hours' },

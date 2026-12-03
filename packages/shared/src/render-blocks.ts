@@ -13,6 +13,7 @@ import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, v
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { datedItems, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
+import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
 import { backgroundMedia, effectAssets, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
 //
@@ -596,6 +597,15 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const prepared = prepareSnippet(compiled.flatData, { source: options.snippetSource, liveBaseUrl: options.context?.site?.live_base_url, now: options.now });
     if (!prepared) return '';
     Object.assign(compiled.flatData, { snippet_html: prepared.html, snippet_attrs: prepared.attrs, tag: prepared.tag });
+  }
+  if (effectiveBlock.type === 'core/share_buttons') {
+    const page = options.context?.page as Record<string, unknown> | undefined;
+    const share = shareButtonsHtml(compiled.flatData, {
+      url: sharedPageUrl(options.context as never), title: typeof page?.title === 'string' ? page.title : '',
+      language: page?.language ?? options.context?.site?.language,
+    });
+    if (!share.html) return '';
+    Object.assign(compiled.flatData, { share_html: share.html, share_attrs: share.attrs });
   }
   let fieldListHtml: string | undefined;
   if (effectiveBlock.type === 'core/field_list') {

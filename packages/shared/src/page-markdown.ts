@@ -19,7 +19,7 @@ export interface PageMarkdownOptions {
 const SKIPPED_BLOCKS = new Set([
   'core/divider', 'core/spacer', 'core/icon', 'core/navigation', 'core/navigation_menu', 'core/search',
   'core/form', 'core/html', 'core/embed', 'core/table_of_contents', 'core/global_block', 'core/logo_cloud',
-  'core/logo_item',
+  'core/logo_item', 'core/share_buttons',
 ]);
 
 /** Data keys read as a short title, in priority order. */
