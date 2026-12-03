@@ -1,0 +1,125 @@
+---
+title: Lists that visitors filter and that follow the calendar
+description: Let visitors filter a list, show events only before they take place, and update a list without publishing the site.
+---
+
+`core/page_list` and `core/repeater` show records of a content type. The
+settings on this page are in both blocks, from Core 0.3.81. A list that uses
+none of them is built exactly as before.
+
+## Visitor filters
+
+`visitor_filters` is a list of up to six choices that visitors make:
+
+```json
+{
+  "content_type": "coworker",
+  "visitor_filters": [
+    { "field": "areas", "label": "County" },
+    { "field": "role", "label": "Role", "control": "buttons", "all_label": "All roles" }
+  ],
+  "filter_empty_text": "Nobody matches your choice."
+}
+```
+
+- `field` is a text, choice, list or reference field. A reference shows the
+  title of the page it points to.
+- `control` is `select` (a menu, the default) or `buttons`.
+- `filter_button_style_id` is a button style for the buttons. The chosen button
+  is `&[aria-pressed="true"]` in the style's advanced CSS.
+
+A choice is kept in the page address (`?areas=…`), so it can be linked to. The
+whole list is in the page without JavaScript, for search engines and print; the
+controls appear when JavaScript runs. A filter with fewer than two choices is
+left out. Filters are not used together with **Items per page**.
+
+A site's own script, for example a map, can make a choice and follow the list:
+
+```js
+document.dispatchEvent(new CustomEvent('typeroll:list-filter', { detail: { field: 'areas', value: 'skane' } }));
+document.addEventListener('typeroll:list-change', event => console.log(event.detail));
+```
+
+## Show records by date
+
+- `date_condition`: `upcoming` or `past`.
+- `date_start_field`: the field with the start date or time.
+- `date_end_field`: optional. With an end, a record is upcoming until it ends;
+  without one, until it starts. A date without a time lasts the whole day.
+- `hide_section_when_empty`: hides the whole section around the list, with its
+  heading and buttons, when nothing is left to show.
+
+The visitor's browser checks the dates, so a record leaves the list when its
+time comes, without a publication. Times are in the site's time zone. Records
+without a date are in neither list. Without a sort field the list sorts by the
+start date.
+
+`published_on` is when a record was published, not when the event takes place.
+Give the content type a date field of its own.
+
+## Records with or without their own page
+
+A record of a content type with a URL pattern has its own page. Set
+`own_page: false` (**Has its own page** in the editor) for a record that should
+only appear in lists: it gets no address, no page, no link in lists and no place
+in the sitemap. Ordinary pages always have an address.
+
+A record with its own page needs a publication before its page, and the link to
+it, work.
+
+## Update without publishing
+
+Set `live_updates: true` (**Update without publishing**). When a record is
+saved as published, scheduled, unpublished or deleted on the main version, the
+list on the live site follows within about a minute, without a publication:
+
+| Record                | Saved as published                            | Unpublished or deleted                                             |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| Without its own page  | Appears or changes at once                    | Leaves at once                                                     |
+| With its own page     | Appears or changes when the site is published | Leaves the list at once; its page stays until the site is published |
+| Changed to no own page | Shows at once, without a link                | Leaves at once                                                     |
+
+The page still contains the list as of its publication. The design, such as
+cards, styles and block settings, is always the published one. Nothing unsaved
+is ever shown, and each record is cleaned again in the browser: a file can
+never run a script.
+
+:::caution
+A save to a listed record is public within a minute. Do not use `live_updates`
+for content that must wait for an approved publication.
+:::
+
+A list is live when:
+
+- it shows one content type that is not ordinary pages (`core/page_list`, or a
+  repeater with **Source: Pages**);
+- it has no **Items per page**, groups, carousel or **Exclude current Page**;
+- its item template does not use values of the page it is on;
+- the site has a media host, as for [live snippets](../../tools/snippets/#where-live-files-are-served).
+
+At most 100 records are shown. A publication that contains a list which cannot
+be live says why in its warnings; that list changes at the next publication.
+Images that are not part of a publication yet are shown from the prepared copy,
+at most 1,024 pixels wide, and the record waits until that copy is ready.
+Previews show saved content and do not read live files.
+
+## Example: events
+
+1. Create a content type `event` with a URL pattern and the fields `starts`
+   (date and time) and, if needed, `ends`.
+2. Add a section with a heading and this list:
+
+```json
+{
+  "content_type": "event",
+  "date_condition": "upcoming",
+  "date_start_field": "starts",
+  "date_end_field": "ends",
+  "hide_section_when_empty": true,
+  "live_updates": true
+}
+```
+
+3. Publish the site once.
+4. Save small events with `own_page: false`; they appear by themselves. Publish
+   the site for an event with its own page.

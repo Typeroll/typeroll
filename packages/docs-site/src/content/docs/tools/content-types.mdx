@@ -68,7 +68,9 @@ object replaces its entire custom-field set, so review it before submitting.
 `/products/{category}/{slug}`. A Page's explicit `path` overrides the pattern.
 Migrated pages keep explicit paths so a later schema edit does not silently
 move existing URLs. A type with an empty pattern has no public detail pages;
-its records can still supply data to other Pages.
+its records can still supply data to other Pages. In a type with a pattern, a
+single record can do without a page: set its
+[`own_page`](../../guides/lists/#records-with-or-without-their-own-page) to `false`.
 
 ## Fields and references
 
@@ -113,7 +115,9 @@ Inside a repeater, `{{item.title}}` refers to the current listed Page.
 
 Add `core/page_list` with `content_type: "articles"` to any Page. The listing
 reads saved Pages at preview/build time, so adding, changing or deleting an
-article is reflected on the next build without regenerating listing HTML.
+article is reflected on the next build without regenerating listing HTML. A list
+with [`live_updates`](../../guides/lists/#update-without-publishing) follows saved
+records without a build.
 Set `sort_by`, `sort_order`, `limit` or `paginate` to control the list.
 
 Related and backlink repeaters use Page reference fields. Content types can
