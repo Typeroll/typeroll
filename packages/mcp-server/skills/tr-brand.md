@@ -387,7 +387,7 @@ Open in browser. Check:
 - Nav text is readable against header background
 - Body text has sufficient contrast
 
-The preview loads fonts from Google inside a sandbox, so it proves nothing
+The preview does not use the font files of the published site, so it proves nothing
 about font delivery. After an authorized publish, check the published
 temporary/test address:
 - `/_typeroll/fonts/fonts.css` has `@font-face` rules for every chosen Google

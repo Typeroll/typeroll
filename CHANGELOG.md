@@ -2,6 +2,7 @@
 
 ## 0.3.83
 
+- Publish MCP 0.45.169: the font guidance matches the new previews. Tool contracts are unchanged.
 - Load the portal's own fonts (Geist and Fraunces) from the portal instead of Google.
 - Show the catalog in the font picker with small bundled samples, and load a chosen family in the picker and the settings previews through Typeroll. The browser no longer contacts Google in the portal, except in previews of a site that chose Google delivery. Published sites are unchanged: fonts are copied into the site unless `delivery: "google"` is chosen.
 
