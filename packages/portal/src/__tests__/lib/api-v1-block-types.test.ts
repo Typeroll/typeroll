@@ -419,3 +419,12 @@ describe('v1 block types: export and import', () => {
     expect(await (await store()).getDoc(paths.blockType(ORG, SITE, 'broken', MAIN_VERSION_ID))).toBeNull();
   });
 });
+
+describe('a block type that does not exist', () => {
+  beforeEach(setup);
+  it.each(['core/quote', 'user/missing', 'missing'])('answers 404 for %s', async typeId => {
+    for (const [method, body] of [['GET', undefined], ['PATCH', { label: 'New' }], ['DELETE', undefined]] as const) {
+      expect([method, (await call('item', method, { typeId: encodeURIComponent(typeId), body })).status]).toEqual([method, 404]);
+    }
+  });
+});

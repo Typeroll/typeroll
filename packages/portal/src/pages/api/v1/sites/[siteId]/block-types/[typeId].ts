@@ -38,8 +38,9 @@ export const GET: APIRoute = async ({ request, params }) => {
   const fromCore = CORE_BLOCK_TYPES.find((b) => b.id === typeId);
   if (fromCore) return apiResponse(ctx, { block_type: fromCore });
 
-  const doc = await vstore.blockType(ctx.orgId, ctx.siteId, ctx.versionId, typeId);
-  if (!doc) return apiError('Not found', 404, ctx);
+  // A slash would name another document path, which the datastore refuses.
+  const doc = typeId.includes('/') ? null : await vstore.blockType(ctx.orgId, ctx.siteId, ctx.versionId, typeId);
+  if (!doc) return apiError(`Block type ${typeId} does not exist`, 404, ctx);
   return apiResponse(ctx, { block_type: blockTypeView({ ...doc, id: typeId }) });
 };
 

@@ -19,6 +19,7 @@ import { paths } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
 import { getStore } from '../datastore';
 import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
+import { ConnectionError } from './connections';
 import { readPublicationVersion } from './publication-version';
 import { publicationLiveContent } from './publication-snippets';
 import { publicationRuntime } from './runtime-projection';
@@ -167,8 +168,12 @@ export async function previewDerivation(
       return { ...(providers.length ? { content } : {}), revision: publicationContentDigest(content) };
     }, stableDigest({ site, live, runtime, derive: providers.length > 0, source: process.env.TYPEROLL_SOURCE_SHA ?? '' }));
   } catch (error) {
-    if (!(error instanceof DerivationError)) throw error;
-    return failed(error, '', configDigest, derivationApps(providers, runtime.extensions));
+    // Content a publication refuses (a missing block or type) is named in the
+    // preview's receipt; the preview itself still renders.
+    const refused = error instanceof ConnectionError && error.code === 'content_export_invalid'
+      ? new DerivationError(`Content cannot be published: ${error.message}`, 'publication') : error;
+    if (!(refused instanceof DerivationError)) throw refused;
+    return failed(refused, '', configDigest, derivationApps(providers, runtime.extensions));
   }
   const { content, revision: contentRevision } = projection;
   const apps = derivationApps(providers, runtime.extensions);
