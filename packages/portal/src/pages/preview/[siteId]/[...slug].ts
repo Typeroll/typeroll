@@ -122,7 +122,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const derivedDataUrl = derivation.data_digest
     ? `${publicRequestOrigin(request)}${browseRoot}/_typeroll/derived/${derivation.data_digest}.json?t=${encodeURIComponent(token!)}` : '';
 
+  let imageSizes: string | undefined;
   const options: PreviewOptions = {
+    onImageSizes: sizes => { imageSizes = sizes; },
     sharedMediaToken: token!,
       browseRoot,
       showBanner: false,
@@ -165,7 +167,7 @@ export const GET: APIRoute = async ({ params, request }) => {
   }
   const body = injectPreviewNotices(html, notices, { id: bridgeId, parentOrigin: publicRequestOrigin(request) });
   // Prepared AVIF/WebP variants, dimensions and loading as on the published site.
-  const response = plain(await withPreviewResponsiveImages(rewritePreviewMediaUrls(body, siteId, token!), ticket.org_id, siteId, token!), 200);
+  const response = plain(await withPreviewResponsiveImages(rewritePreviewMediaUrls(body, siteId, token!), ticket.org_id, siteId, token!, imageSizes), 200);
   if (realOrigin) for (const [name, value] of Object.entries(realOriginPreviewHeaders())) response.headers.set(name, value);
   for (const [name, value] of Object.entries(previewStateHeaders(notices))) response.headers.set(name, value);
   return response;

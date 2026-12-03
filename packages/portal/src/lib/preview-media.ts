@@ -127,18 +127,20 @@ function serializePreviewFileLink(attribs: Record<string, string>, href: string 
  * private image rewritten to the preview media route gets its prepared AVIF
  * and WebP variants (through the same route), its dimensions and the
  * publication's loading rules, by running the publication's image transform.
- * Images without prepared variants keep their original file.
+ * Publishing prepares every still image, so one that is not prepared yet gets
+ * the same markup here with its original file in place of each variant.
+ * `imageSizes` is the page's own or the site's default `sizes`, as published.
  */
-export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string): Promise<string> {
+export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string): Promise<string> {
   const { measureRequestStep } = await import('./runtime/request-timing');
-  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token));
+  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token, imageSizes));
 }
 
-async function responsiveImages(html: string, orgId: string, siteId: string, token: string): Promise<string> {
+async function responsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string): Promise<string> {
   const { getDocuments } = await import('./datastore');
   const { buildMediaLookup, paths, transformBodyForSeo, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
   const { preparedVariantSlots, preparedImageMetadata, hydratePreparedWidths } = await import('./publishing/media-storage');
-  const { registeredVariantAliases, generatedVariantSourcesFor } = await import('../../../../scripts/fixtures/static-publication/media-recipe.mjs');
+  const { registeredVariantAliases, generatedVariantSourcesFor, mediaVariantCandidates, CURRENT_RASTER_TYPES } = await import('../../../../scripts/fixtures/static-publication/media-recipe.mjs');
   const { runMaintenance } = await import('./runtime/background-tasks');
   const base = `/preview/${encodeURIComponent(siteId)}/media/`;
   const suffix = `?token=${encodeURIComponent(token)}`;
@@ -150,7 +152,7 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     const body = priority.body;
     const out = body
       ? transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false })
-        + transformBodyForSeo(html.slice(body.start, body.end), lookup)
+        + transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes })
         + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false })
       : transformBodyForSeo(html, lookup, { leadingImage: !priority.document });
     return withPageImagePreconnect(out, pageUrl);
@@ -173,10 +175,14 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     const prepared = preparedImageMetadata(item);
     const registered = prepared ? registeredVariantAliases(item) : [];
     const slots = preparedVariantSlots(item) ?? [];
+    // A GIF or APNG may move, and moving images are published without variants.
+    const expected = !prepared && !slots.length && Number.isSafeInteger(item.width) && item.width! > 0 && item.mime_type && CURRENT_RASTER_TYPES.includes(item.mime_type)
+      && !['image/gif', 'image/apng'].includes(item.mime_type) ? mediaVariantCandidates(item.width!) as Array<{ width: number }> : [];
     media.push({ ...item, cdn_url: url, ...(prepared ? { width: prepared.width, height: prepared.height, source_width: prepared.source_width, source_height: prepared.source_height,
       animated: prepared.animated, registered_variant_aliases: registered,
       generated_variant_sources: generatedVariantSourcesFor(registered, item.sha256, prepared.source_width, prepared.width) } : {}),
       variants: prepared ? prepared.variants.map(variant => ({ ...variant, cdn_url: `${url}&variant=${variant.slot}.${variant.format}` }))
+        : expected.length ? expected.flatMap(({ width }) => (['avif', 'webp'] as const).map(format => ({ width, format, cdn_url: url, size_bytes: 0 })))
         : slots.flatMap(({ slot, width }) => (['avif', 'webp'] as const)
           .map(format => ({ width, format, cdn_url: `${url}&variant=${slot}.${format}`, size_bytes: 0 }))) });
   }
