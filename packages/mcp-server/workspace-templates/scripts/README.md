@@ -42,6 +42,23 @@ a few pages first. Run large crawls, media copies and full-site checks in a
 cloud session (Claude Code on the web, Codespaces, CI). Do the same for your
 own crawling or copying of the old site.
 
+## Migration
+
+The skill typeroll-migrate says how to use these. They are run in order, and each
+saves `qa/migration/<step>.json`; page text stays in the ignored `sources/private/`.
+
+| Script | What it does | Writes to the CMS |
+| --- | --- | --- |
+| `migration.py status` | what is done, what comes next, whether the files are old | no |
+| `inventory.py` | addresses, redirects, types, fields, media, forms and videos of the old site | no |
+| `propose_model.py` | proposes content types, fields and templates | no |
+| `migration.py approve` | records the owner's approval of the model or the prototype | no |
+| `import_content.py` | creates content types and drafts; only with `--apply` | drafts |
+| `dump_breakdance.cjs` | reads Breakdance pages for the import | no |
+| `verify_migration.py` | compares the published test site with the old one | no |
+| `css_report.py` | site CSS and deviations from the design, each with a reason | no |
+| `migration.py handover` | reads the launch report and writes handover.md | no |
+
 ## Before publication
 
 ```sh

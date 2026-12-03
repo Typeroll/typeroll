@@ -61,6 +61,7 @@ class Client:
         self.session = None
         self.sequence = 0
         self.tools = None
+        self.server_version = None
         self.verified = False
         self.opener = urllib.request.build_opener(NoRedirect)
         # One MCP session answers one request at a time: calls from several
@@ -103,8 +104,9 @@ class Client:
         return result['result']
 
     def initialize(self):
-        self.rpc('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {},
-                              'clientInfo': {'name': 'typeroll-workspace', 'version': '1'}})
+        answer = self.rpc('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {},
+                                         'clientInfo': {'name': 'typeroll-workspace', 'version': '1'}})
+        self.server_version = ((answer or {}).get('serverInfo') or {}).get('version')
         self.rpc('notifications/initialized', notify=True)
         self.tools = {}
         cursor = None
@@ -183,6 +185,12 @@ def call(tool, args=None):
         if _client is None:
             _client = Client()
     return _client.call(tool, args)
+
+
+def server_version():
+    """The version of the MCP server this workspace is connected to."""
+    call('get_site')
+    return _client.server_version
 
 
 def site_id():
