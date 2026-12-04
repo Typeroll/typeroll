@@ -440,18 +440,18 @@ it('grants a media slice that spans retained and current manifests with each ent
 });
 
 const CURRENT_MEDIA_SCRIPT = 'export const PREPARED_ENTRY_KEY_FORMAT = 3;\nexport async function prepareMediaBatch(materialize = false) {}';
-async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, mediaScript = CURRENT_MEDIA_SCRIPT } = {}) {
+async function sparseMediaFixture({ kind = 'publication', batched = true, advertise = true, completed = true, engineSource = CLOUDFLARE_ENGINE_SOURCE as string | null, keyFormat = 3 as number | null } = {}) {
   const retained = { media_host: 'old.example.com', entries: Array.from({ length: 30 }, (_, id) => ({ id: `r${id}` })) };
   const current = { media_host: 'media.example.com', entries: Array.from({ length: 200 }, (_, id) => ({ id: `c${id}` })) };
   const publication = { publication_id: identity.publication_id, media_manifest: current, retained_media_manifests: [retained] };
-  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': mediaScript });
+  const source = encodeSource({ 'publication.json': JSON.stringify(publication), 'scripts/media.mjs': CURRENT_MEDIA_SCRIPT });
   const queued = await new OrganizationBuildQueue().enqueue({ ...identity, ...(kind === 'media_preparation' ? { job_id: 'media-request' } : {}), source_sha256: sha256(source) }, revision, 230);
   if (kind === 'media_preparation') {
     await getStore().setDoc(paths.site(org, 'site'), { name: 'Site' });
     await getStore().setDoc(`media_preparations/${sha256('org\0site')}`, { org, site: 'site', active_request: 'request', state: 'running' });
   }
   storage.objects.set('sparse-source', source);
-  await getStore().setDoc(buildInputPath(org, queued.key), { source_key: 'sparse-source', kind, media_batched: batched, storage_account_id: 'a'.repeat(32) });
+  await getStore().setDoc(buildInputPath(org, queued.key), { source_key: 'sparse-source', kind, media_batched: batched, ...(keyFormat === null ? {} : { media_key_format: keyFormat }), storage_account_id: 'a'.repeat(32) });
   await getStore().setDoc(engineConfigurationPath(org), { revision, status: 'ready', account_id: 'a'.repeat(32), installation_id: 'installation', token_hash: sha256(runnerToken), ...(engineSource ? { engine_source_sha256: engineSource } : {}) });
   await getStore().setDoc(paths.deploy(org, 'site', 'job'), { status: 'running', version_id: 'main' });
   const { customerBuildMediaAccess } = await import('../../lib/publishing/r2-build-credentials');
@@ -486,8 +486,17 @@ it.each([['an older engine source', 'f'.repeat(64)], ['an engine with no recorde
   expect(f.grant.mock.calls[0][2].entries).toHaveLength(20); expect(f.grant.mock.calls[0][4]![0].entries).toHaveLength(80);
 });
 
-it.each([['declares no key format', 'export async function prepareMediaBatch(materialize = false) {}'], ['declares another key format', CURRENT_MEDIA_SCRIPT.replace('= 3;', '= 4;')]])('keeps full grants for a current engine when the frozen source %s', async (_name, mediaScript) => {
-  const f = await sparseMediaFixture({ mediaScript }); expect(f.claim.media_access_subset).toBeUndefined();
+it.each([['declares no key format', null], ['declares another key format', 4]])('keeps full grants for a current engine when the frozen source %s', async (_name, keyFormat) => {
+  const f = await sparseMediaFixture({ keyFormat }); expect(f.claim.media_access_subset).toBeUndefined();
+});
+
+// The source can be tens of megabytes: opening it for every claim exhausted the coordinator's memory.
+it('answers a batched publication claim without reading the frozen source', async () => {
+  const read = vi.spyOn(storage.objects, 'get');
+  const f = await sparseMediaFixture();
+  expect(f.claim.media_access_subset).toBe(true);
+  expect(read.mock.calls.filter(([key]) => key === 'sparse-source')).toEqual([]);
+  read.mockRestore();
 });
 
 it('does not negotiate sparse access for non-batched snapshots or private media preparation', async () => {
