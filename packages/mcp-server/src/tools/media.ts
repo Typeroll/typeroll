@@ -98,7 +98,7 @@ export const mediaTools: ToolDef[] = [
   {
     name: 'create_upload_url',
     description:
-      'Mint a temporary signed PUT URL for direct-to-R2 upload; use the returned expiry. The returned cdn_url is an authenticated editor reference, not a public sharing link. REQUIRED follow-up: call `finalize_media` after the PUT succeeds to verify and freeze the private original. Publish a PDF explicitly with `publish_media_file`; images become public with a website publication. The response carries `finalize_url` as a reminder. This signed-PUT path is the INTEGRITY-SAFE way to upload bytes from disk or a generated asset — a direct `curl --data-binary @file` sends the bytes straight to R2 without transcribing them through the model, so it can\'t be corrupted the way a large `upload_media_inline` base64 blob can (ESPECIALLY use this, not inline, for SVG/logos). For a public source URL, `upload_media_from_url` is the one-call equivalent; reserve `upload_media_inline` for tiny payloads only.',
+      'Mint a temporary signed PUT URL for direct-to-R2 upload; use the returned expiry. The returned cdn_url is an authenticated editor reference, not a public sharing link. REQUIRED follow-up: call `finalize_media` after the PUT succeeds to verify and freeze the private original. Publish a PDF explicitly with `publish_media_file`; images become public with a website publication. The response carries `finalize_url` as a reminder. This signed-PUT path is the INTEGRITY-SAFE way to upload bytes from disk or a generated asset — a direct `curl --data-binary @file` sends the bytes straight to R2 without transcribing them through the model, so it can\'t be corrupted the way a large `upload_media_inline` base64 blob can (ESPECIALLY use this, not inline, for SVG/logos). For a public source URL, `upload_media_from_url` is the one-call equivalent; reserve `upload_media_inline` for tiny payloads only. When the PUT to the storage host is refused by your environment\'s network (often 403 from *.r2.cloudflarestorage.com), use `create_upload_link` instead: its address is on the Typeroll portal.',
     inputSchema: {
       filename: z.string().min(1).describe('Should end in an extension of content_type (e.g. logo.png with image/png). When the extension is missing or belongs to another type, the type\'s extension is appended (logo → logo.png, photo.html → photo.html.png); the response returns the stored filename. Unsupported types answer 415.'),
       content_type: z.string().min(1).describe('e.g. "image/png", "image/jpeg", "application/pdf". SVGs are sanitized at finalize; an SVG that cannot be sanitized is refused.'),
@@ -164,9 +164,26 @@ export const mediaTools: ToolDef[] = [
     }),
   },
   {
+    name: 'create_upload_link',
+    description:
+      'Make a single-use upload link on the Typeroll portal for one file into this site\'s media library. Make it when the file is about to come, not in advance: (1) the person has a file to add (for example a picture they attached in the chat, which has no public address and whose bytes you cannot send): give them upload_url to open; they drop or pick the file there; or (2) you have the file on disk but the storage host of create_upload_url is blocked in your environment: PUT the file to upload_url yourself, for example `curl -T photo.jpg -H "Content-Type: image/jpeg" -H "X-Content-SHA256: <sha256 hex>" <upload_url>`. Typeroll checks the sha256, stores the file and finalizes it; the PUT answers with media_id. Then read get_upload_link with link_id until status is "uploaded" and use its media_id. The link takes one file (images, PDF, MP4/WebM up to 25 MB) and expires after `minutes` (default 60). upload_url is a secret: give it only to the person who adds the file.',
+    inputSchema: {
+      filename: z.string().optional().describe('Name to store the file under; the name of the sent file when omitted. The type\'s extension is appended when missing.'),
+      alt_text: z.string().optional().describe('Alt text for the image.'),
+      minutes: z.number().int().min(1).max(1440).optional().describe('How long the link works (default 60, at most 1440).'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, 'media/upload-links', args))),
+  },
+  {
+    name: 'get_upload_link',
+    description: 'Whether the file has come through an upload link (create_upload_link): status "waiting", "uploaded" or "expired". Once uploaded it carries media_id, cdn_url, stored_filename, content_type, size_bytes and sha256; reference the file by media_id.',
+    inputSchema: { link_id: z.string().min(1) },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `media/upload-links/${encodeURIComponent(args.link_id)}`))),
+  },
+  {
     name: 'upload_media_inline',
     description:
-      'Upload an image (or PDF) from base64-encoded bytes. ⚠️ Use ONLY for tiny payloads (a few KB). The base64 string crosses the model/tool boundary as text, where a larger blob can be SILENTLY CORRUPTED in transit — a few mutated chars yield a broken-but-valid-looking file that uploads with no error and the right size, and only fails when rendered (this has bitten a ~12KB logo SVG: half the wordmark vanished). For anything non-trivial, and ALWAYS for SVG/logos or assets you generated, prefer create_upload_url + a direct curl --data-binary PUT of the file bytes (bytes never transcribed → verified byte-identical), or upload_media_from_url (bytes fetched from a URL). After uploading any generated asset, VERIFY it (render it, or byte-diff against the source) before referencing it. Returns { media_id, cdn_url, filename }.',
+      'Upload an image (or PDF) from base64-encoded bytes. ⚠️ Use ONLY for tiny payloads (a few KB). The base64 string crosses the model/tool boundary as text, where a larger blob can be SILENTLY CORRUPTED in transit — a few mutated chars yield a broken-but-valid-looking file that uploads with no error and the right size, and only fails when rendered (this has bitten a ~12KB logo SVG: half the wordmark vanished). For anything non-trivial, and ALWAYS for SVG/logos or assets you generated, prefer create_upload_url + a direct curl --data-binary PUT of the file bytes (bytes never transcribed → verified byte-identical), or upload_media_from_url (bytes fetched from a URL). A file the person attached in the chat has no public address and its bytes are not available to you as text: use create_upload_link and let them drop the file on its page. After uploading any generated asset, VERIFY it (render it, or byte-diff against the source) before referencing it. Returns { media_id, cdn_url, filename }.',
     inputSchema: {
       filename: z.string().min(1).describe('When its extension does not match content_type, the type\'s extension is appended; the response returns the stored filename.'),
       content_type: z.string().min(1).describe('e.g. "image/png", "image/jpeg", "application/pdf"'),

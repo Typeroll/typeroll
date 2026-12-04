@@ -84,6 +84,44 @@ Core 0.1.97 verifies it in the customer's Cloudflare account. Typeroll handles
 permissions, metadata and status. Responsive variants are prepared separately.
 The selected GitHub or Cloudflare build provider does not change this route.
 
+## Upload links
+
+Sometimes the file cannot reach storage directly:
+
+- The person attached it in a chat. It has no public address, and an AI
+  assistant cannot send its bytes.
+- The agent's environment refuses the storage host, often with a 403 from
+  `*.r2.cloudflarestorage.com`.
+
+For both cases an upload link takes one file through the Typeroll portal
+itself. Make the link when the file is about to come, not in advance.
+
+1. Make the link: call `create_upload_link`, or send
+   `POST /api/v1/sites/{siteId}/media/upload-links` with write permission and
+   `{ "filename": "chair.jpg", "alt_text": "…", "minutes": 60 }` (all optional).
+   The answer has `upload_url` (on the portal), `link_id` and `expires_at`.
+2. Send the file in one of two ways:
+   - **The person** opens `upload_url` and drops or picks the file there. The
+     page computes the file's sha256 and sends it along.
+   - **An agent with the file on disk** sends it with `PUT`:
+
+     ```sh
+     curl -T chair.jpg -H "Content-Type: image/jpeg" \
+       -H "X-Content-SHA256: $(shasum -a 256 chair.jpg | cut -d' ' -f1)" "$UPLOAD_URL"
+     ```
+
+   Typeroll compares the sha256, stores the file in the site's media storage
+   and finalizes it. A file whose sha256 differs is refused with 422
+   `media_integrity_failed`, and the link stays open for another try.
+3. Read the link: call `get_upload_link`, or send
+   `GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`, until `status`
+   is `uploaded`. Then use its `media_id`.
+
+A link takes one file: an image, a PDF, or an MP4 or WebM video up to 25 MB.
+It works for 60 minutes by default and for at most 24 hours. A used link
+answers 409 and an expired one 410. `upload_url` holds a secret, so give it
+only to the person who adds the file.
+
 For an import, check the storage prerequisite below **before requesting upload
 URLs or creating content**. Ordinary newly authored uploads may use draft
 runtime storage before Organization storage is connected. That allowance must
@@ -371,6 +409,19 @@ at once for a while. A call that still fails answers HTTP 202 with a pending
 import, as described above; `upload_media_batch_from_urls` marks those results
 `pending: true` and counts them in `pending`. Image preparation runs
 afterwards as its own job and is not part of this rate.
+
+## `create_upload_link`
+
+Makes a single-use upload link on the portal for one file. See
+[upload links](#upload-links). Over REST:
+`POST /api/v1/sites/{siteId}/media/upload-links`.
+
+## `get_upload_link`
+
+Reads an upload link: `status` is `waiting`, `uploaded` or `expired`. Once the
+file is in, the link carries `media_id`, `cdn_url`, `stored_filename`,
+`content_type`, `size_bytes` and `sha256`. Over REST:
+`GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`.
 
 ## `get_media_upload_status`
 
