@@ -62,7 +62,13 @@ def note(model, path, value, saw, template='', to=''):
         raise migration.StepError('Say where the old address goes: --to /new/path/, or --to gone if nothing replaces it')
     if to and to != 'gone' and not (to.startswith('/') and to.endswith('/')):
         raise migration.StepError('--to takes an address on the new site such as /kontakt/, or gone')
-    model['pages'][path].update(type=value, saw=saw.strip(), template=template or None, to=to or None)
+    entry = model['pages'][path]
+    entry.update(type=value, saw=saw.strip(), template=template or None)
+    # Only a real target is stored, so noting a page again with the same answer leaves the approved model as it was.
+    if to:
+        entry['to'] = to
+    else:
+        entry.pop('to', None)
     store(model)
 
 

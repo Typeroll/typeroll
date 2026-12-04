@@ -227,6 +227,7 @@ class Migration(unittest.TestCase):
         self.assertIn('ask the owner about /: Should the old price list stay?, then note their answer', migration.model_problems(model))
         self.assertEqual(pages.left(model)['for_the_owner'], {'/': 'Should the old price list stay?'})
         pages.note(model, '/', 'page', 'The start page with news')
+        self.assertNotIn('to', model['pages']['/'])
         self.assertEqual(pages.following(model)['path'], '/about/')
         # Reading the inventory again keeps the answers.
         pages.start()
