@@ -91,6 +91,13 @@ From render version 16, `core/navigation_links.justify` places a row of links:
 a header row can centre its links on phones and push them to the end on wider
 screens without a wrapping container.
 
+From render version 24, `core/navigation_links.link_align` places each link and
+the group label across the block: `start` (the default), `center` or `end`. It
+is responsive too, so a footer column can centre every line on phones and keep
+them at the start on wider screens:
+`"link_align": { "mobile": "center", "tablet": "start" }`. `justify` places a
+row along its line; `link_align` places the lines of a column.
+
 ```json
 {
   "id": "main-menu",
