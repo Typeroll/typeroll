@@ -39,7 +39,10 @@ const workingCopy = await readWorkingCopy(
 const contentType = page.content_type ? await vstore.contentType(orgId, siteId, versionId, page.content_type) : null;
 // The editor accepts canvas messages only from the canvas-purpose origin.
 const previewOrigin = isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, version_id: versionId }, 'canvas');
-const previewUrl = pagePreviewUrl(siteId, page);
+// A record's address comes from its content type (/artiklar/{slug}), not its slug alone.
+const address = await pageAddress({ orgId, siteId, versionId }, page);
+const addressed = address ? { ...page, path: address } : page;
+const previewUrl = pagePreviewUrl(siteId, addressed);
 
 // The editor's status indicator compares each page's date_updated to the
 // version's last_deployed_at to surface "pending deploy" state.
@@ -48,7 +51,7 @@ const versionDoc = await store.getDoc<SiteVersion>(paths.version(orgId, siteId, 
 const lastDeployedAt = versionDoc?.last_deployed_content_at ?? versionDoc?.last_deployed_at ?? null;
 
 // Only expose saved content known to be included in the last live deploy.
-const liveUrl = pageLiveUrl(site, versionDoc ?? null, page);
+const liveUrl = pageLiveUrl(site, versionDoc ?? null, addressed);
 const editorSettings = await vstore.settings(orgId, siteId, versionId);
 // A handed-over site may lock its structure for people without design rights (lib/structure-lock.ts).
 const locked = structureLocked(editorSettings?.handover, design);
