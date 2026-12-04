@@ -172,17 +172,26 @@ See [Codex's MCP documentation](https://developers.openai.com/codex/mcp).
 
 ## ChatGPT
 
-ChatGPT connects to remote MCP servers only, so use the hosted address. Custom
-apps need developer mode, and which plans may use write tools changes over time.
-Check OpenAI's current terms for your plan and workspace.
+ChatGPT connects to remote MCP servers only, so use the hosted address. It has
+no link that fills in a server, so **Add to ChatGPT** in **Account → AI
+connections** copies your portal's address and opens
+[ChatGPT Plugins](https://chatgpt.com/plugins). Custom MCP servers are added on
+ChatGPT on the web. OpenAI lists them for Business and Enterprise/Edu
+workspaces, where an admin may need to allow them; which plans may use them
+changes over time, so check OpenAI's current terms for your plan and workspace.
 
-1. Open **Settings → Apps → Advanced settings** and turn on **Developer mode**.
-2. Select **Create app**, name it `Typeroll` and enter
-   `https://app.typeroll.com/api/mcp`.
-3. Choose OAuth sign-in, then sign in to Typeroll and select **Allow access**.
+1. Open [ChatGPT Plugins](https://chatgpt.com/plugins), select the plus button,
+   then **Add custom MCP server**. Developer mode is no longer needed.
+2. Name it `Typeroll`. Under **Connection**, paste
+   `https://app.typeroll.com/api/mcp` as the **Server URL**.
+3. Choose **OAuth** for authentication, accept the risk warning and select
+   **Create as a plugin**.
+4. Sign in to Typeroll and select **Allow access**. Install the plugin, then
+   type `@` in a new conversation and select Typeroll.
 
-Confirm that editing and publishing tools are available before you rely on
-them. See [OpenAI's developer mode instructions](https://help.openai.com/en/articles/12584461-developer-mode-and-full-mcp-connectors-in-chatgpt-beta).
+Write tools ask for confirmation in ChatGPT by default. See OpenAI's
+[custom MCP server guide](https://developers.openai.com/api/docs/guides/developer-mode)
+and [help article](https://help.openai.com/en/articles/12584461).
 
 ## Other clients
 
