@@ -255,6 +255,8 @@ export function lightboxAttributes(language: unknown): Record<string, string> {
   };
 }
 
+const boundValue = (value: unknown) => typeof value === 'string' && /\{\{[^}]+\}\}/.test(value);
+
 /** Which shared effects a block tree uses, so only their CSS and runtimes ship. */
 export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgroundVideo: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean } {
   const used = { motion: false, backgroundVideo: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false };
@@ -264,7 +266,8 @@ export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgr
       if (MOTION_BLOCK_TYPES.has(block.type) && MOTION_VALUES.has(String(data.motion ?? ''))) used.motion = true;
       if (block.type in BACKGROUND_MEDIA_TYPES) {
         if (videoFileAddress(data.background_video) || videoSources(data.background_video_sources).length) { used.backgroundVideo = true; used.backgroundMedia = true; }
-        if (BACKGROUND_MEDIA_TYPES[block.type] && mediaAddress(data.background_image)) used.backgroundMedia = true;
+        // A template can bind the picture to a page field ({{page.hero_image}}); it is known only per page, so its styles ship.
+        if (BACKGROUND_MEDIA_TYPES[block.type] && (mediaAddress(data.background_image) || boundValue(data.background_image))) used.backgroundMedia = true;
       }
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;

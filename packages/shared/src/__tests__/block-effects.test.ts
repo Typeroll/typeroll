@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildCoreBlockRegistry, collectBlockAssets, renderBlocks, type Block } from '../index.js';
+import { usedEffects } from '../block-effects.js';
 
 const registry = buildCoreBlockRegistry();
 const render = (blocks: Block[], renderVersion = 14, site: Record<string, unknown> = {}) =>
@@ -139,4 +140,11 @@ describe('text over media', () => {
     expect(html).toContain('--bg-overlay-color:#102030');
     expect(html).not.toContain('data-panel');
   });
+});
+
+it('ships background picture styles for a picture bound to a page field', () => {
+  const section = (background_image: string) => [{ id: 'hero', type: 'core/section', data: { background_image }, children: [] }];
+  expect(usedEffects(section('{{page.hero_image}}') as any).backgroundMedia).toBe(true);
+  expect(usedEffects(section('') as any).backgroundMedia).toBe(false);
+  expect(usedEffects(section('not a picture') as any).backgroundMedia).toBe(false);
 });
