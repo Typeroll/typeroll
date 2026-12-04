@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.83
+
+- Answer build claims without opening the whole frozen source. On large sites that could exhaust the memory of the process that answers claims, and the publication failed with `coordinator_503` or a lost build connection.
+
 ## 0.3.82
 
 - Say after every save in the portal when visitors see the change, with the choice to publish now or make more changes. Drafts, removed content, other versions, lists that update without publishing and people who may not publish get their own wording.
