@@ -260,7 +260,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'The root element of a site block type written as a template carries data-block="<name>" when its template does not set data-block itself, so the type\'s styles (scoped to [data-block="<name>"] and :scope) apply. Before, they matched nothing unless the template wrote the attribute.',
     ],
   },
+  {
+    version: 24, core_version: '0.3.85', title: 'Aligned link groups',
+    changes: [
+      'Navigation links can align their links and group label to the start, centre or end (link_align), per screen size. A footer column can centre every line on phones and keep them at the start on wider screens. Before, links in a column always sat at the start.',
+    ],
+  },
 ];
+
+/** Render version from which `core/navigation_links.link_align` aligns links and the group label. */
+export const NAVIGATION_LINK_ALIGN_RENDER_VERSION = 24;
 
 /** Render version from which the root of a site template block type carries `data-block="<name>"` (block-css-scope.ts). */
 export const BLOCK_ROOT_NAME_RENDER_VERSION = 23;

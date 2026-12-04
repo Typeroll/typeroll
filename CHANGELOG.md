@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.85
+
+- Publish MCP 0.45.170 with the new block field; existing tool contracts remain compatible.
+- Add render version 24: navigation links can align their links and group label to the start, centre or end (`link_align`), per screen size, so a footer column can centre every line on phones. Before, links in a column always sat at the start. Sites change only when they upgrade.
+
 ## 0.3.84
 
 - Publish MCP 0.45.169: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. New tools: `list_integrations`, `update_integration`, `install_integration` and `remove_integration`. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.

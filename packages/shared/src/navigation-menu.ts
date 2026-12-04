@@ -179,6 +179,8 @@ export const navigationLinks: BlockType = {
     { name:'direction', type:'select', label:'Direction', options:['row','column'], default:'column', responsive:true },
     // Render version 16: where a row of links sits (precedent container.align_main).
     { name:'justify', type:'select', label:'Row alignment', options:['start','center','end','space-between'], default:'start', responsive:true, min_render_version:16 },
+    // Render version 24: where each link and the group label sit across the block, such as centred footer columns on phones.
+    { name:'link_align', type:'select', label:'Link alignment', options:['start','center','end'], option_labels:['Start','Centre','End'], default:'start', responsive:true, min_render_version:24 },
     { name:'font', type:'select',label:'Font',options:['inherit','body','heading'],default:'inherit' },
     pixels('icon_size_px','Link icon size (px)',8,96),pixels('icon_gap_px','Icon gap (px)',0,80),
     { name:'color', type:'color', label:'Link color' },
@@ -363,10 +365,21 @@ const NAVIGATION_LINKS_V16_TEMPLATE = LABELLED_NAVIGATION_TEMPLATE.replaceAll(';
 const NAVIGATION_LINKS_V16_CSS = `${NAVIGATION_LINKS_V15_CSS}
 [data-block="navigation_links"], [data-block="navigation_links"] > .block-nav-list { justify-content:var(--justify,normal); }`;
 
+/**
+ * Version 24: `link_align` places each link and the group label across the
+ * block (text-align and the link's own flex row), so a column of links can be
+ * centred. Its own variable, not `--align`, which a surrounding grid sets.
+ */
+const NAVIGATION_LINKS_V24_TEMPLATE = NAVIGATION_LINKS_V16_TEMPLATE.replaceAll(';--justify:{{justify}}"', ';--justify:{{justify}};--link_align:{{link_align}}"');
+const NAVIGATION_LINKS_V24_CSS = `${NAVIGATION_LINKS_V16_CSS}
+[data-block="navigation_links"] { text-align:var(--link_align,start); }
+[data-block="navigation_links"] li > a { justify-content:var(--link_align,start); }`;
+
 navigationLinks.render_versions = [
   { from: 11, styles: NAVIGATION_LINKS_V11_CSS },
   { from: 13, template: LABELLED_NAVIGATION_TEMPLATE, styles: NAVIGATION_LINKS_V13_CSS },
   { from: 14, template: LABELLED_NAVIGATION_TEMPLATE, styles: NAVIGATION_LINKS_V14_CSS },
   { from: 15, template: LABELLED_NAVIGATION_TEMPLATE, styles: NAVIGATION_LINKS_V15_CSS },
   { from: 16, template: NAVIGATION_LINKS_V16_TEMPLATE, styles: NAVIGATION_LINKS_V16_CSS },
+  { from: 24, template: NAVIGATION_LINKS_V24_TEMPLATE, styles: NAVIGATION_LINKS_V24_CSS },
 ];
