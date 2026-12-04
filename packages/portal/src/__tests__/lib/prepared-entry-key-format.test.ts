@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { preparedEntryKey } from '../../../../../scripts/fixtures/static-publication/media-prepared.mjs';
 import currentMediaSource from '../../../../../scripts/fixtures/static-publication/media.mjs?raw';
-import { preparedEntryKeyFormat } from '../../lib/builds/runner-http';
+import { preparedEntryKeyFormat } from '../../lib/builds/media-key-format';
 
 // The coordinator narrows media grants only when an engine and a frozen source declare
 // the same PREPARED_ENTRY_KEY_FORMAT (runner-http.ts). If this pinned key changes, the

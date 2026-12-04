@@ -30,13 +30,9 @@ import { wakeCompletedPublication } from './publication-wakeup';
 import { restorePreviousEngine } from './engine-restore';
 import { CLOUDFLARE_ENGINE_SOURCE } from './setup';
 import { GITHUB_ENGINE_SOURCE } from './github-source';
+import { preparedEntryKeyFormat } from './media-key-format';
 import currentMediaSource from '../../../../../scripts/fixtures/static-publication/media.mjs?raw';
 
-/** The prepared-entry key format a frozen media script declares (PREPARED_ENTRY_KEY_FORMAT), or null. */
-export function preparedEntryKeyFormat(mediaSource: unknown): number | null {
-  const declared = typeof mediaSource === 'string' ? /^export const PREPARED_ENTRY_KEY_FORMAT = (\d{1,6});$/m.exec(mediaSource)?.[1] : undefined;
-  return declared ? Number(declared) : null;
-}
 const CURRENT_PREPARED_ENTRY_KEY_FORMAT = preparedEntryKeyFormat(currentMediaSource);
 /**
  * An engine narrows a media grant to the entries its own bundled media-prepared.mjs
@@ -430,13 +426,10 @@ async function claimedStep(org: string, engine: EngineConfiguration, claim: Buil
           dependencyCache = { scope: cached.scope, sha256: cached.sha256, url: await storage.grant(`builds/${org}/tasks/${cached.key}/${cached.lease}/dependencies.bin`) };
       } catch { /* Optional; npm ci is the authoritative fallback. */ }
     }
-    let mediaAccessSubset = false;
-    if (input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true && engineSharesKeyFormat(engine, agent)) {
-      try {
-        const source = decodeSource(await storage.read(metadata.source_key, MAX_SOURCE_BYTES), claim.identity.source_sha256);
-        mediaAccessSubset = preparedEntryKeyFormat(source['scripts/media.mjs']) === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
-      } catch { /* Optional: full grants remain the original protocol. */ }
-    }
+    // The source can be tens of megabytes; opening it here exhausted the memory of the
+    // process that answers claims. Steps queued before the format was stored keep full grants.
+    const mediaAccessSubset = input.media_access_subset === true && metadata.kind === 'publication' && batchedAccess && metadata.media_batched === true &&
+      engineSharesKeyFormat(engine, agent) && metadata.media_key_format === CURRENT_PREPARED_ENTRY_KEY_FORMAT;
     return privateJson({ ...claim, kind: metadata.kind, ...(agent ? { revision: agent.revision, runner: agent.runner } : {}), source_url: await storage.grant(metadata.source_key),
       storage_account_id: storage.account, media_access_batched: batchedAccess, direct_upload: metadata.kind === 'publication' && metadata.direct_upload !== false,
       ...(mediaAccessSubset ? { media_access_subset: true } : {}),

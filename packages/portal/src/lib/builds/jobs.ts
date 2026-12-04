@@ -15,6 +15,7 @@ import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadlin
 import { readEngineConfiguration, buildInputPath, buildRunnerPrewarmPath, type BuildInput, type BuildRunnerPrewarm, type EngineConfiguration } from './state';
 import { buildStorage } from './storage';
 import { freezeBuildMedia } from './media-source';
+import { preparedEntryKeyFormat } from './media-key-format';
 import { describeBuildQueue, readQueueEntries, recordProviderStatus } from './queue-state';
 import { readyAgentFor } from './agents';
 
@@ -27,6 +28,7 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const publication = ['publication', 'media_preparation'].includes(kind) ? JSON.parse(files['publication.json']) : null;
   const mediaSource = publication ? freezeBuildMedia(publication, frozen.source_sha256) : null;
   const mediaHash = mediaSource ? sha256(mediaSource) : null;
+  const mediaKeyFormat = preparedEntryKeyFormat(files['scripts/media.mjs']);
   await buildStorage(identity.org_id, async storage => {
     if (storage.account !== config.account_id) throw new ConnectionError('Build storage changed. Set up the shared engine again.', 409);
     await storage.put(sourceKey, source);
@@ -47,7 +49,8 @@ export async function enqueueBuild(config: EngineConfiguration, identity: Omit<B
   const installScope = kind === 'publication' ? dependencyCacheKey(files, BUILD_RUNTIME, { format: 3 }) : null;
   const queued = await new OrganizationBuildQueue().enqueue(frozen, config.revision, mediaTotal, kind === 'static_verification' || kind === 'media_preparation' ? kind : undefined, reuse);
   await getStore().createDocIfMissing(buildInputPath(identity.org_id, queued.key), { ...validation, ...(dependencyScope ? { dependency_cache_scope: dependencyScope } : {}), ...(installScope ? { dependency_cache_install_scope: installScope } : {}), source_key: sourceKey, kind, storage_account_id: config.account_id, provider: config.provider ?? 'cloudflare',
-    ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true } : {}),
+    ...(mediaHash ? { media_source_sha256: mediaHash, media_batched: files['scripts/media.mjs']?.includes('materialize = false') === true,
+      ...(mediaKeyFormat === null ? {} : { media_key_format: mediaKeyFormat }) } : {}),
     ...(options.directUpload === false ? { direct_upload: false } : {}),
     ...(kind === 'static_verification' && options.warmParent ? { warm_parent: options.warmParent } : {}) } satisfies BuildInput);
   if (options.requeueFailed && ['failed', 'cancelled'].includes(queued.task.status)) {
