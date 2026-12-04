@@ -17,7 +17,7 @@ import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGated
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
-import { backgroundMedia, effectAssets, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
+import { backgroundMedia, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
 //
 // Pure function used by both the SSG renderer (packages/site-template) and
@@ -762,7 +762,10 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   const bid = sanitizeCssId(effectiveBlock.id);
   const overText = textOverMedia(blockType, compiled.flatData, effects, effectiveBlock.data ?? {});
   if (overText.style) html = mergeAttrsIntoFirstTag(html, { style: overText.style }) ?? html;
-  const rootAttrs: Record<string, string> = { ...background.attrs, ...overText.attrs, ...motionAttributes(blockType, compiled.flatData, effects), ...storyAttrs };
+  // Render version 25: the block's image zooms on hover (block-effects.ts).
+  const zoom = hoverZoom(blockType, compiled.flatData, effects);
+  if (zoom.style) html = mergeAttrsIntoFirstTag(html, { style: zoom.style }) ?? html;
+  const rootAttrs: Record<string, string> = { ...background.attrs, ...overText.attrs, ...zoom.attrs, ...motionAttributes(blockType, compiled.flatData, effects), ...storyAttrs };
   if (blockType.id === 'core/grid' && isResponsiveValue(effectiveBlock.data.cols)) rootAttrs['data-responsive-cols'] = 'true';
   if (consentGated) rootAttrs['data-tr-consent-embed'] = 'optional';
   // Render version 25: a block's own text size wins over its style's size (site-styles.ts).

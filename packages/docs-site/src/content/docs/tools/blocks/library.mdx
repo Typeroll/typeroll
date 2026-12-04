@@ -105,6 +105,13 @@ From [render version 14](../../settings/#render-versions):
 - **Moving logo row.** `core/logo_cloud` with `layout: "marquee"` scrolls
   slowly sideways, pauses on hover, focus and its pause button, and is a still
   row without script or with reduced motion.
+- **Zoom on hover (render version 25).** `hover_zoom` (0–50, in percent) on
+  `core/container`, `core/image` and `core/post_card` makes the image grow
+  inside its frame when a visitor points at the block, or when the block or a
+  link in it has keyboard focus, for example `15` for 115 %. The frame and the
+  text stay still. A container zooms its background image and clips to its own
+  box while the zoom is set. In a list, set it in `item_overrides`. Visitors
+  who prefer reduced motion see no zoom.
 - **Site setting** `motion: "reduced"` turns all of this motion off for every
   visitor, and the hero video and carousel autoplay too.
 

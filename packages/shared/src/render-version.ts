@@ -267,12 +267,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 25, core_version: '0.3.86', title: 'Own text size before style size',
+    version: 25, core_version: '0.3.86', title: 'Own text size and hover zoom',
     changes: [
       'A block\'s own text size (font_size_px) wins over the text size of the style it uses. Before, a block with the style "Small text" and font_size_px 13 showed the style\'s size.',
+      'Containers, images and post cards can zoom their image on hover (hover_zoom, in percent). The image grows inside its frame while the box and text stay still; it also zooms when the block or a link in it has keyboard focus, and never for visitors who prefer reduced motion or on sites with reduced motion.',
     ],
   },
 ];
+
+/** Render version from which containers, images and post cards can zoom their image on hover. */
+export const HOVER_ZOOM_RENDER_VERSION = 25;
 
 /** Render version from which a block's own font_size_px wins over its style's size. */
 export const OWN_TEXT_SIZE_RENDER_VERSION = 25;
