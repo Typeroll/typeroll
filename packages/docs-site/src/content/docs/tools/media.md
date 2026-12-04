@@ -113,6 +113,7 @@ itself. Make the link when the file is about to come, not in advance.
    Typeroll compares the sha256, stores the file in the site's media storage
    and finalizes it. A file whose sha256 differs is refused with 422
    `media_integrity_failed`, and the link stays open for another try.
+
 3. Read the link: call `get_upload_link`, or send
    `GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`, until `status`
    is `uploaded`. Then use its `media_id`.
