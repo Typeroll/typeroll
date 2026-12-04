@@ -341,9 +341,22 @@ class Migration(unittest.TestCase):
         cms = Cms()
         with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, 'kim']):
             ok, data = self.run_import(cms, 'prototype')
-        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, [{'from': '/people/person-1/', 'to': '/people/'}]))
+        # The old site's own redirect comes along, and is not listed twice.
+        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, [{'from': '/people/person-1/', 'to': '/people/'}, {'from': '/old', 'to': '/about/'}]))
         person = cms.pages['people-people-person-1']
         self.assertEqual((person['fields'], person['own_page'], person['slug']), ({'boss': 'people-people-person-2'}, False, 'people-people-person-1'))
+
+    def test_an_approved_type_without_pages_is_made_too(self):
+        model = self.answered()
+        pages.add_type(model, 'events', 'Event', 'Events')
+        model['types'][-1]['template'] = None
+        pages.store(model)
+        migration.approve('model', 'Owner')
+        self.files()
+        cms = Cms()
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertTrue(ok, data)
+        self.assertEqual((sorted(cms.types), sorted(data['content_types_created'])), (['events', 'people'], ['events', 'people']))
 
     def test_a_page_changed_in_the_cms_or_made_by_somebody_else_is_never_replaced(self):
         self.model()

@@ -234,6 +234,25 @@ def unknown_fields(blocks, cache):
     return problems
 
 
+def own_redirects(inventory, model):
+    """The old site's own redirects, aimed at where their target lives now."""
+    source = urllib.parse.urlsplit(inventory['source']).hostname or ''
+    found = []
+    for row in inventory['urls']:
+        target = row.get('redirects_to')
+        if row.get('status') not in (301, 302, 307, 308) or not target or not row.get('path'):
+            continue
+        parts = urllib.parse.urlsplit(target)
+        if (parts.hostname or source).removeprefix('www.') != source.removeprefix('www.'):
+            found.append({'from': row['path'], 'to': target})
+            continue
+        page = model['pages'].get(parts.path) or model['pages'].get(parts.path.rstrip('/') + '/') or {}
+        to = page.get('to') or parts.path or '/'
+        if clean_path(to) != clean_path(row['path']):
+            found.append({'from': row['path'], 'to': to})
+    return found
+
+
 def ensure_types(model, apply):
     """Create the content types of the model that do not exist. Never change one."""
     answer = trlib.call('list_content_types')
@@ -243,12 +262,10 @@ def ensure_types(model, apply):
     rows = answer if isinstance(answer, list) else answer.get('templates') or answer.get('page_templates') or []
     templates = {row['id'] for row in rows}
     problems, made = [], []
-    used = {row['type'] for row in model['pages'].values()} | {file['content_type'] for file in files().values()}
     wanted = {page['template'] for page in model['pages'].values() if page['template']}
     problems += [f'The template {name} does not exist. Create it, or change the note of its pages' for name in sorted(wanted - templates)]
+    # Every approved type is made, also one that has no pages yet: its list and its first record need it.
     for entry in model['types']:
-        if entry['content_type'] not in used:
-            continue
         name = entry['content_type']
         # Every key the agent set goes along, list fields with their own fields too; Typeroll checks them.
         fields = [{key: value for key, value in field.items() if key not in ('why', 'note') and value not in (None, '', [])} for field in entry.get('fields') or []]
@@ -429,9 +446,11 @@ def run(step, chosen, apply):
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
+    redirects = [*skipped, *moved]
+    redirects += [row for row in own_redirects(inventory, model) if row['from'] not in {known['from'] for known in redirects}]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
     data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
-            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': [*skipped, *moved],
+            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': redirects,
             **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}}
     if apply:
         migration.save(step, ok, **data)
