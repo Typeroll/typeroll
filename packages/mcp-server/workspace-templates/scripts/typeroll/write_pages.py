@@ -252,6 +252,8 @@ def ensure_types(model, apply):
         name = entry['content_type']
         # Every key the agent set goes along, list fields with their own fields too; Typeroll checks them.
         fields = [{key: value for key, value in field.items() if key not in ('why', 'note') and value not in (None, '', [])} for field in entry.get('fields') or []]
+        # A migration writes as an import; fields refuse imports unless they name it.
+        fields = [{**field, 'writable_by': field.get('writable_by') or ['portal', 'agent', 'import']} for field in fields]
         if entry.get('template') and entry['template'] not in templates:
             problems.append(f"The template {entry['template']} of {name} does not exist. Create it, or set template to null in the model")
         if name in existing:
@@ -317,6 +319,7 @@ def late(record):
 def write(rows, journal, apply):
     """Create or update. Returns ids per outcome."""
     outcome = {'created': [], 'updated': [], 'unchanged': [], 'changed_in_cms': [], 'taken': [], 'failed': []}
+    why = {}
     current = {}
     ids = [page['id'] for page, _ in rows]
     for start in range(0, len(ids), 200):
@@ -343,9 +346,10 @@ def write(rows, journal, apply):
                 journal.save()
                 try:
                     trlib.call('create_page', page)
-                except RuntimeError:
+                except RuntimeError as error:
                     outcome['created'].pop()
                     outcome['failed'].append(page['id'])
+                    why[page['id']] = str(error)
                     continue
                 dates.append((page['id'], late(record)))
     for start in range(0, len(updates), 200):
@@ -356,12 +360,14 @@ def write(rows, journal, apply):
             answer = trlib.call('batch_update_pages', {'updates': [
                 {'page_id': page['id'], 'patch': {key: value for key, value in page.items() if key not in skip}, 'save': True, 'write_mode': 'import'} for page, _, _ in batch]})
             good = {row['page_id'] for row in answer['results'] if row.get('ok')}
+            errors = {row['page_id']: row.get('error') for row in answer['results'] if not row.get('ok')}
             for page, _, wanted in batch:
                 if page['id'] in good:
                     journal.pages[page['id']].update(wanted=wanted, stored=None)
                 else:
                     outcome['updated'].remove(page['id'])
                     outcome['failed'].append(page['id'])
+                    why[page['id']] = str(errors.get(page['id']) or 'no answer for this page')
             journal.save()
     if apply:
         dates = [(name, date) for name, date in dates if date]
@@ -377,6 +383,7 @@ def write(rows, journal, apply):
             for name, page in found.items():
                 journal.pages[name]['stored'] = stored(page)
         journal.save()
+    outcome['why'] = why
     return outcome
 
 
@@ -423,9 +430,9 @@ def run(step, chosen, apply):
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
-    data = {'counts': {key: len(value) for key, value in outcome.items()}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
+    data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
             'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': [*skipped, *moved],
-            **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed')}}
+            **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}}
     if apply:
         migration.save(step, ok, **data)
         if step == 'import':

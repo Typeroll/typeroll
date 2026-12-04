@@ -365,6 +365,10 @@ class Migration(unittest.TestCase):
         cms.fail_media = {BASE + '/wp-content/uploads/p1.jpg', BASE + '/wp-content/uploads/p1-300x200.jpg'}
         ok, data = self.run_import(cms, 'prototype')
         self.assertEqual((ok, data['failed'], data['failed_media']), (False, ['home'], [BASE + '/wp-content/uploads/p1-300x200.jpg']))
+        # The reason comes with the page, so nobody has to send it again by hand to find out.
+        self.assertEqual(data['why'], {'home': 'create_page failed'})
+        # A migration writes as an import, so its new fields accept imports.
+        self.assertTrue(all('import' in field['writable_by'] for entry in cms.types.values() for field in entry['fields']))
         # Without an original the file that was shown is used.
         cms.fail_create, cms.fail_media = set(), {BASE + '/wp-content/uploads/p1.jpg'}
         ok, data = self.run_import(cms, 'prototype')
