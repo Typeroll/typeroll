@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.88
+
+- Let a file reach an upload link: the PUT to `/upload/{id}.{secret}` no longer needs the portal's Origin. Agents sending it with curl and the link's own page (which sends `Origin: null`) were refused with 403 by the CSRF check. The secret in the address is the authorization; other methods still need the portal Origin.
+
 ## 0.3.87
 
 - Publish MCP 0.45.172 with `create_upload_link` and `get_upload_link`; existing tool contracts remain compatible.
