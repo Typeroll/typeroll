@@ -80,7 +80,7 @@ const card = {
   category: 'content',
   container: false,
   schema: [{ name: 'title', type: 'text', label: 'Title' }],
-  template: '<div>{{title}}</div>',
+  template: '<div data-block="my_card">{{title}}</div>',
   styles: '.x{color:red}',
   script: 'console.log("hi")',
 };
