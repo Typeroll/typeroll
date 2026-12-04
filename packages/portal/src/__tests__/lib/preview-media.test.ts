@@ -144,6 +144,26 @@ it('overlaps media reads with bounded fan-out and preserves site scope and respo
   } finally { release(); spy.mockRestore(); }
 });
 
+it('gives an unprepared image the published markup and default sizes, and leaves drawings and moving images alone', async () => {
+  const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
+  const { getStore } = await import('../../lib/datastore');
+  const { buildMediaLookup, transformBodyForSeo } = await import('@typeroll/shared');
+  const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
+  makeTmpFixtures(); await resetDatastore();
+  for (const [id, mime_type] of [['photo', 'image/jpeg'], ['drawing', 'image/svg+xml'], ['moving', 'image/gif']]) {
+    await getStore().setDoc(`organizations/org/sites/mysite/media/${id}`, { mime_type, width: 700, height: 300 });
+  }
+  const body = `<figure data-no-upscale="true"><img src="${signed('photo')}" loading="lazy"></figure><img src="${signed('drawing')}"><img src="${signed('moving')}"><p>${'Text. '.repeat(1000)}</p><img src="${signed('photo')}">`;
+  const page = (inner: string) => `<!doctype html><html><head></head><body><header></header><main>${inner}</main></body></html>`;
+  const preview = await withPreviewResponsiveImages(page(body), 'org', 'mysite', TOKEN, '(max-width: 640px) 90vw, 560px');
+  const variants = (['avif', 'webp'] as const).flatMap(format => [320, 640, 700].map(width => ({ width, format, cdn_url: signed('photo'), size_bytes: 0 })));
+  const media = [{ id: 'photo', cdn_url: signed('photo'), width: 700, height: 300, variants },
+    { id: 'drawing', cdn_url: signed('drawing'), width: 700, height: 300 }, { id: 'moving', cdn_url: signed('moving'), width: 700, height: 300 }] as never;
+  const published = transformBodyForSeo(body, buildMediaLookup(media), { defaultSizes: '(max-width: 640px) 90vw, 560px' });
+  expect(published).toContain('560px');
+  expect(preview).toContain(`<main>${published}</main>`);
+});
+
 it('reads a large preview image set in bounded owner RPC batches and sees metadata edits on the next request', async () => {
   const { SqlDocumentEngine } = await import('../../lib/store/sql-engine');
   const { nodeSqliteDriver } = await import('../../lib/store/node-sqlite');
@@ -170,6 +190,8 @@ it('reads a large preview image set in bounded owner RPC batches and sees metada
     const updated = await withPreviewResponsiveImages(`<img src="${signed('image0')}">`, 'org', 'mysite', TOKEN);
     expect(updated).toContain('width="400"');
     expect(updated).not.toContain('variant=');
+    // Not prepared yet: the markup publishing gives it, with the original file.
+    expect(updated).toContain(`<source type="image/avif" srcset="${signed('image0')} 320w, ${signed('image0')} 400w"`);
   } finally { setRuntimeStore(null); }
 });
 

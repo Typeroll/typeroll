@@ -35,7 +35,8 @@ export const STYLE_BREAKPOINTS = ['tablet', 'laptop', 'desktop', 'wide'] as cons
 export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
-import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, colorCss, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
+import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
+import { OWN_PALETTE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
   width?: string;
@@ -121,7 +122,18 @@ const isSpacing = (value: unknown): value is string => typeof value === 'string'
 /** Every style property, in the order generated CSS writes them. */
 export const STYLE_PROP_KEYS = ['font', 'size', 'weight', 'line_height', 'letter_spacing', 'transform', 'italic', 'color', 'background', 'align', 'decoration', 'space_before', 'space_after', 'padding', 'max_width', 'radius', 'border', 'opacity', 'shadow', 'gap'] as const;
 
-function propsErrors(props: unknown, where: string): string[] {
+/**
+ * Which colours of the site's own palette (`colors.blush`) a style may name.
+ * A write passes the site's names at its render version (ownColorNames: none
+ * before version 23), so an unknown name is refused. `'any'` reads stored
+ * styles without the palette: a name is kept, and renders only where the
+ * site has the colour from version 23.
+ */
+export interface StyleValidationOptions {
+  colorNames?: ReadonlySet<string> | 'any';
+}
+
+function propsErrors(props: unknown, where: string, colorNames?: StyleValidationOptions['colorNames']): string[] {
   if (props == null) return [];
   if (typeof props !== 'object' || Array.isArray(props)) return [`${where} must be an object`];
   const p = props as Record<string, unknown>;
@@ -138,8 +150,13 @@ function propsErrors(props: unknown, where: string): string[] {
   check('letter_spacing', v => v === 'normal' || isLength(v), 'a length such as "0.08em" or "normal"');
   check('transform', v => ['none', 'uppercase', 'lowercase', 'capitalize'].includes(v as string), 'none, uppercase, lowercase or capitalize');
   check('italic', v => typeof v === 'boolean', 'true or false');
-  check('color', isColor, `a colour token (${COLOR_TOKENS.join(', ')}) or a hex/rgb/hsl colour`);
-  check('background', isColor, `a colour token (${COLOR_TOKENS.join(', ')}) or a hex/rgb/hsl colour`);
+  const ownColor = (value: unknown) => isOwnColorName(value) && (colorNames === 'any' || !!colorNames?.has(value));
+  const colorOk = (value: unknown) => isColor(value) || ownColor(value);
+  const colorExpected = (value: unknown) => isOwnColorName(value)
+    ? `a colour token (${COLOR_TOKENS.join(', ')}), a hex/rgb/hsl colour or a colour of the site's own palette; the site has no colour "${value}" usable by name (colors.${value}, render version ${OWN_PALETTE_RENDER_VERSION})`
+    : `a colour token (${COLOR_TOKENS.join(', ')}) or a hex/rgb/hsl colour`;
+  check('color', colorOk, colorExpected(p.color));
+  check('background', colorOk, colorExpected(p.background));
   check('align', v => ['left', 'center', 'right', 'start', 'end', 'justify'].includes(v as string), 'left, center, right, start, end or justify');
   check('decoration', v => ['none', 'underline'].includes(v as string), 'none or underline');
   for (const key of ['space_before', 'space_after', 'max_width', 'radius']) check(key, v => isLength(v) || (['space_before', 'space_after'].includes(key) && !!scaleValue('space', v)), 'a CSS length or spacing step');
@@ -153,7 +170,7 @@ function propsErrors(props: unknown, where: string): string[] {
     else {
       if (b.width !== undefined && !isLength(b.width)) errors.push(`${where}.border.width must be a CSS length`);
       if (b.style !== undefined && !['solid', 'dashed', 'dotted', 'none'].includes(b.style as string)) errors.push(`${where}.border.style must be solid, dashed, dotted or none`);
-      if (b.color !== undefined && !isColor(b.color)) errors.push(`${where}.border.color must be a colour`);
+      if (b.color !== undefined && !colorOk(b.color)) errors.push(`${where}.border.color must be a colour`);
       if (b.sides !== undefined && !['all', 'top', 'right', 'bottom', 'left', 'block', 'inline'].includes(b.sides as string)) errors.push(`${where}.border.sides must be all, top, right, bottom, left, block or inline`);
     }
   }
@@ -179,7 +196,8 @@ function cssFieldError(css: unknown): string | null {
 /** Every stored SiteStyle field. A publication projects all of them except updated_at (scripts/lib/static-publication.mjs). */
 export const SITE_STYLE_FIELDS = ['id', 'name', 'role', 'targets', 'description', 'base', 'at', 'hover', 'visited', 'css', 'parts', 'updated_at'] as const;
 
-export function validateSiteStyle(input: unknown): { style?: SiteStyle; errors: string[] } {
+export function validateSiteStyle(input: unknown, options: StyleValidationOptions = {}): { style?: SiteStyle; errors: string[] } {
+  const { colorNames } = options;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { errors: ['style must be an object'] };
   const s = input as Record<string, unknown>;
   const errors: string[] = [];
@@ -192,20 +210,20 @@ export function validateSiteStyle(input: unknown): { style?: SiteStyle; errors: 
   const targets = s.targets === undefined ? [] : s.targets;
   if (!Array.isArray(targets) || targets.some(t => !(STYLE_TARGETS as readonly string[]).includes(t))) errors.push(`targets must list ${STYLE_TARGETS.join(', ')}`);
   if (s.description !== undefined && (typeof s.description !== 'string' || s.description.length > 300)) errors.push('description must be text (max 300 characters)');
-  errors.push(...propsErrors(s.base ?? {}, 'base'));
+  errors.push(...propsErrors(s.base ?? {}, 'base', colorNames));
   if (s.at !== undefined) {
     if (!s.at || typeof s.at !== 'object' || Array.isArray(s.at)) errors.push('at must be an object');
     else for (const [bp, props] of Object.entries(s.at as Record<string, unknown>)) {
       if (!(STYLE_BREAKPOINTS as readonly string[]).includes(bp)) errors.push(`at.${bp} is not a breakpoint (${STYLE_BREAKPOINTS.join(', ')})`);
-      else errors.push(...propsErrors(props, `at.${bp}`));
+      else errors.push(...propsErrors(props, `at.${bp}`, colorNames));
     }
   }
   if (s.hover !== undefined) {
-    errors.push(...propsErrors(s.hover, 'hover'));
+    errors.push(...propsErrors(s.hover, 'hover', colorNames));
     for (const key of Object.keys((s.hover ?? {}) as object)) if (!['color', 'background', 'decoration'].includes(key)) errors.push(`hover supports only color, background and decoration`);
   }
   if (s.visited !== undefined) {
-    errors.push(...propsErrors(s.visited, 'visited'));
+    errors.push(...propsErrors(s.visited, 'visited', colorNames));
     for (const key of Object.keys((s.visited ?? {}) as object)) if (key !== 'color') errors.push('visited supports only color');
     if (s.role !== 'link') errors.push('visited applies to the link role only');
   }
@@ -308,12 +326,27 @@ export function resolveStyleColor(value: string | undefined, colors: SiteColors,
   if (!value) return undefined;
   if ((ON_COLOR_TOKENS as readonly string[]).includes(value)) return onColorValue(value as OnColorToken, colors, renderVersion);
   if ((PALETTE_TOKENS as readonly string[]).includes(value)) return colors[value as PaletteToken];
+  // From render version 23 a colour of the site's own palette is used by name.
+  if (renderVersion >= OWN_PALETTE_RENDER_VERSION && isOwnColorName(value)) {
+    const own = (colors as unknown as Record<string, unknown>)[value];
+    return typeof own === 'string' ? own : undefined;
+  }
   return value;
 }
 
+/**
+ * A style's text size in px, for the contrast it needs, or null (16px is
+ * then assumed). A named step (xl) is its size on the standard scale
+ * (TOKEN_SCALES, 24px for xl), and clamp(), min() or max() its first length,
+ * the smallest a fluid size starts from.
+ */
 function pxSize(size: string | undefined): number | null {
   if (!size) return null;
-  const m = size.trim().match(/^(\d*\.?\d+)(px|rem|em)$/);
+  const value = size.trim();
+  if (Object.hasOwn(TOKEN_SCALES.type_size, value)) return pxSize(TOKEN_SCALES.type_size[value as keyof typeof TOKEN_SCALES.type_size]);
+  const fluid = value.match(/^(?:clamp|min|max)\(\s*(\d*\.?\d+(?:px|rem|em))\s*,/);
+  if (fluid) return pxSize(fluid[1]);
+  const m = value.match(/^(\d*\.?\d+)(px|rem|em)$/);
   if (!m) return null;
   return m[2] === 'px' ? Number(m[1]) : Number(m[1]) * 16;
 }
@@ -475,8 +508,10 @@ const fontCss = (value: NonNullable<StyleProps['font']>) => value === 'inherit' 
   : value === 'accent' ? "var(--font-accent, var(--font-body)), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
   : `var(--font-${value}), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
 
-function declarations(p: StyleProps): string[] {
+function declarations(p: StyleProps, renderVersion?: number): string[] {
   const out: string[] = [];
+  // A colour's CSS, or '' for a name of the site's own palette below render version 23 (the declaration is left out).
+  const colorCss = (value: string) => siteColorCss(value, renderVersion);
   if (p.font) out.push(`font-family:${fontCss(p.font)}`);
   if (p.size) out.push(`font-size:${scaleCss('type_size', p.size)}`);
   if (p.weight) out.push(`font-weight:${p.weight}`);
@@ -484,8 +519,8 @@ function declarations(p: StyleProps): string[] {
   if (p.letter_spacing) out.push(`letter-spacing:${p.letter_spacing}`);
   if (p.transform) out.push(`text-transform:${p.transform}`);
   if (p.italic !== undefined) out.push(`font-style:${p.italic ? 'italic' : 'normal'}`);
-  if (p.color) out.push(`color:${colorCss(p.color)}`);
-  if (p.background) out.push(`background-color:${colorCss(p.background)}`);
+  if (p.color && colorCss(p.color)) out.push(`color:${colorCss(p.color)}`);
+  if (p.background && colorCss(p.background)) out.push(`background-color:${colorCss(p.background)}`);
   if (p.align) out.push(`text-align:${p.align}`);
   if (p.decoration) out.push(`text-decoration:${p.decoration}`, ...(p.decoration === 'underline' ? ['text-underline-offset:.15em'] : []));
   if (p.space_before) out.push(`margin-block-start:${scaleCss('space', p.space_before)}`);
@@ -495,7 +530,7 @@ function declarations(p: StyleProps): string[] {
   if (p.radius) out.push(`border-radius:${p.radius}`);
   if (p.border) {
     const b = p.border;
-    const value = `${b.width ?? '1px'} ${b.style ?? 'solid'} ${b.color ? colorCss(b.color) : 'currentColor'}`;
+    const value = `${b.width ?? '1px'} ${b.style ?? 'solid'} ${b.color && colorCss(b.color) ? colorCss(b.color) : 'currentColor'}`;
     const side = b.sides && b.sides !== 'all' ? `-${b.sides}` : '';
     out.push(`border${side}:${value}`);
   }
@@ -506,17 +541,18 @@ function declarations(p: StyleProps): string[] {
 }
 
 /** Element roles become custom properties read by platform CSS. */
-function roleVariables(role: StyleElementRole, p: StyleProps): string[] {
+function roleVariables(role: StyleElementRole, p: StyleProps, renderVersion?: number): string[] {
   const out: string[] = [];
+  const colorCss = (value: string) => siteColorCss(value, renderVersion);
   if (role === 'body') {
     if (p.size) out.push(`--body-size:${scaleCss('type_size', p.size)}`);
     if (p.line_height) out.push(`--body-leading:${scaleCss('leading', p.line_height)}`, `--body-leading-text:${scaleCss('leading', p.line_height)}`);
-    if (p.color) out.push(`--body-color:${colorCss(p.color)}`);
+    if (p.color && colorCss(p.color)) out.push(`--body-color:${colorCss(p.color)}`);
     if (p.font) out.push(`--body-font:${fontCss(p.font)}`);
     return out;
   }
   if (role === 'link') {
-    if (p.color) out.push(`--link-color:${colorCss(p.color)}`);
+    if (p.color && colorCss(p.color)) out.push(`--link-color:${colorCss(p.color)}`);
     if (p.decoration) out.push(`--link-decoration:${p.decoration}`);
     if (p.weight) out.push(`--link-weight:${p.weight}`);
     return out;
@@ -527,7 +563,7 @@ function roleVariables(role: StyleElementRole, p: StyleProps): string[] {
   if (p.letter_spacing) out.push(`--${role}-tracking:${p.letter_spacing}`);
   if (p.transform) out.push(`--${role}-transform:${p.transform}`);
   if (p.italic !== undefined) out.push(`--${role}-style:${p.italic ? 'italic' : 'normal'}`);
-  if (p.color) out.push(`--${role}-color:${colorCss(p.color)}`);
+  if (p.color && colorCss(p.color)) out.push(`--${role}-color:${colorCss(p.color)}`);
   if (p.font) out.push(`--${role}-font:${fontCss(p.font)}`);
   return out;
 }
@@ -550,7 +586,7 @@ function scopedCss(css: string, selector: string): string {
  * one complex selector (no top-level comma), since hover and `&` attach to it.
  * Block parts reuse this with their own selectors (block-parts.ts).
  */
-export function styleRules(style: SiteStyle, selectors: readonly string[], breakpoints: BreakpointWidths): string[] {
+export function styleRules(style: SiteStyle, selectors: readonly string[], breakpoints: BreakpointWidths, renderVersion?: number): string[] {
   const rules: string[] = [];
   const selector = selectors.join(',');
   // Native grids size both auto-fill tracks and centered flex cells from
@@ -559,16 +595,16 @@ export function styleRules(style: SiteStyle, selectors: readonly string[], break
   const gridGap = (props: StyleProps) => props.gap
     ? `${selectors.map(one => `[data-block="grid"]${one}`).join(',')}{--container-gap:${spacingCss(props.gap.trim().split(/\s+/).at(-1)!)};gap:var(--gap_px,${spacingCss(props.gap)})}`
     : '';
-  const base = declarations(style.base);
+  const base = declarations(style.base, renderVersion);
   if (base.length) rules.push(`${selector}{${base.join(';')}}`);
   if (style.base.gap) rules.push(gridGap(style.base));
   for (const bp of STYLE_BREAKPOINTS) {
     const props = style.at?.[bp];
-    const decls = props ? declarations(props) : [];
+    const decls = props ? declarations(props, renderVersion) : [];
     if (props && decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}${gridGap(props)}}`);
   }
   if (style.hover) {
-    const hover = declarations(style.hover);
+    const hover = declarations(style.hover, renderVersion);
     if (hover.length) rules.push(`${selectors.map(one => `${one}:hover`).join(",")}{${hover.join(";")}}`);
   }
   if (style.css) for (const one of selectors) rules.push(scopedCss(style.css, one));
@@ -605,8 +641,10 @@ const PAGE_OPENING_HEADING = '.page-content--blocks > :where([data-block="headin
 
 export function siteStylesCss(input: readonly unknown[] | undefined, opts: SiteStylesCssOptions): string {
   // Re-validate: stored data is rendered into a <style> element.
-  const styles = (Array.isArray(input) ? input : []).flatMap(value => validateSiteStyle(value).style ?? []);
   const renderVersion = opts.renderVersion ?? 1;
+  // Own colour names render from render version 23; before it such a style stays out, as before.
+  const colorNames = renderVersion >= OWN_PALETTE_RENDER_VERSION ? 'any' as const : undefined;
+  const styles = (Array.isArray(input) ? input : []).flatMap(value => validateSiteStyle(value, { colorNames }).style ?? []);
   const v2 = renderVersion >= 2;
   // An explicit on_* colour is the site's choice and applies on every version.
   const explicit = new Set(ON_COLOR_TOKENS.filter(token => isOnColorValue(opts.colors[token])));
@@ -666,17 +704,17 @@ export function siteStylesCss(input: readonly unknown[] | undefined, opts: SiteS
       // Visited before hover, so hover still wins on a visited link. :where() keeps
       // block link colours (navigation, headings) as they are, like --link-color.
       if (role === 'link' && style.visited) {
-        const visited = declarations(style.visited);
+        const visited = declarations(style.visited, renderVersion);
         if (visited.length) rules.push(`:where(a):visited,:where([data-block="prose"]) a:visited{${visited.join(';')}}`);
       }
       if (role === 'link' && style.hover) {
-        const hover = declarations(style.hover);
+        const hover = declarations(style.hover, renderVersion);
         // The TOC's active/neutral state has a more specific base colour.
         // Hover still applies there; explicit part styles retain their ID boost.
         if (hover.length) rules.push(`a:hover,[data-block="table_of_contents"] a:hover{${hover.join(';')}}`);
       }
-      pushRoot('base', roleVariables(role, style.base));
-      for (const bp of STYLE_BREAKPOINTS) if (style.at?.[bp]) pushRoot(bp, roleVariables(role, style.at[bp]!));
+      pushRoot('base', roleVariables(role, style.base, renderVersion));
+      for (const bp of STYLE_BREAKPOINTS) if (style.at?.[bp]) pushRoot(bp, roleVariables(role, style.at[bp]!, renderVersion));
       continue;
     }
     const selectors = [`.${styleClassName(style.id)}:not(#\\#)`];
@@ -684,7 +722,7 @@ export function siteStylesCss(input: readonly unknown[] | undefined, opts: SiteS
       defaultRoles.add(role);
       selectors.push(`.tr-role-${role}:not(#\\#)`);
     }
-    rules.push(...styleRules(style, selectors, opts.breakpoints));
+    rules.push(...styleRules(style, selectors, opts.breakpoints, renderVersion));
   }
   // Version 14: the heading right after the breadcrumbs opens the page. After
   // the role rules, which have the same specificity.

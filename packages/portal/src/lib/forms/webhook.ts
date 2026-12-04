@@ -17,10 +17,13 @@
 
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
-import type { Form, FormAction, FormWebhookDelivery } from '@typeroll/shared';
+import type { Connector, Form, FormAction, FormWebhookDelivery } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { decryptSecret } from '../secret-crypto';
 import type { ActionContext } from './actions';
+import { attemptConnector, connectorAddress, connectorPayload } from '../connectors/form-action';
+import { connectionValues } from '../connectors/connection';
+import { CONNECTOR_ACTION_PREFIX, connectorsFor } from '../connectors/registry';
 import { putScheduledWork } from '../scheduling/index';
 import { OutboundRequestError, parseOutboundUrl, resolveOutboundAddresses, safeFetch, type OutboundPolicy } from '../net/safe-fetch';
 
@@ -58,7 +61,7 @@ type StoredDelivery = Omit<FormWebhookDelivery, 'id' | 'response_status' | 'last
   lease_owner?: string | null;
 };
 
-type AttemptOutcome =
+export type AttemptOutcome =
   | { kind: 'delivered'; status: number }
   | { kind: 'retry' | 'failed'; error: string; status?: number };
 
@@ -70,8 +73,8 @@ export function parseWebhookUrl(raw: string): URL {
   return url;
 }
 
-function eventId(ctx: ActionContext, config: StoredWebhookConfig): string {
-  const source = [ctx.orgId, ctx.siteId, ctx.formId, ctx.subject?.id, config.webhook_id].join(':');
+function eventId(ctx: ActionContext, webhookId: string): string {
+  const source = [ctx.orgId, ctx.siteId, ctx.formId, ctx.subject?.id, webhookId].join(':');
   return `evt_${crypto.createHash('sha256').update(source).digest('hex').slice(0, 32)}`;
 }
 
@@ -175,17 +178,7 @@ export async function deliverFormWebhook(action: FormAction, ctx: ActionContext)
   const config = action.config as unknown as StoredWebhookConfig;
   if (!ctx.formId || !ctx.subject?.id) throw new Error('Webhook action needs form and submission ids');
   const url = parseWebhookUrl(String(config.url ?? ''));
-  const id = eventId(ctx, config);
-  const store = getStore();
-  const deliveryPath = `${paths.formWebhookDeliveries(ctx.orgId, ctx.siteId)}/${id}`;
-  const now = Date.now();
-  const owner = crypto.randomUUID();
-
-  const budget = ctx.syncWebhooks;
-  const timeoutMs = Math.min(SYNC_TIMEOUT_MS, budget ? budget.deadline - now : SYNC_TIMEOUT_MS);
-  const attemptNow = !budget || (budget.remaining > 0 && timeoutMs >= MIN_SYNC_MS);
-  if (attemptNow && budget) budget.remaining -= 1;
-
+  const id = eventId(ctx, config.webhook_id);
   const selected: Record<string, unknown> = {};
   for (const field of config.fields ?? []) {
     if (Object.prototype.hasOwnProperty.call(ctx.data, field)) selected[field] = ctx.data[field];
@@ -199,13 +192,47 @@ export async function deliverFormWebhook(action: FormAction, ctx: ActionContext)
     submission_id: ctx.subject!.id,
     data: selected,
   });
+  await deliver(ctx, { id, webhookId: config.webhook_id, url: url.href, body,
+    attempt: (payload, timeoutMs) => attemptDelivery(url, String(config.secret_enc ?? ''), id, payload, timeoutMs) });
+}
+
+/** Send a submission to a connected tool, with the same retries as a webhook. */
+export async function deliverConnector(connector: Connector, action: FormAction, ctx: ActionContext): Promise<void> {
+  if (!ctx.formId || !ctx.subject?.id || !action.id) throw new Error(`${connector.name} needs form, submission and action ids`);
+  const body = connectorPayload(connector, action.config ?? {}, ctx);
+  if (body === null) return;
+  const connection = await connectionValues(connector, ctx.orgId, ctx.siteId);
+  await deliver(ctx, { id: eventId(ctx, action.id), webhookId: action.id, url: connectorAddress(connector), body,
+    attempt: (payload, timeoutMs) => attemptConnector(connector, connection, action, payload, timeoutMs) });
+}
+
+interface OutgoingDelivery {
+  id: string;
+  webhookId: string;
+  /** Shown on the delivery record. */
+  url: string;
+  body: (createdAt: string) => string;
+  attempt: (payload: string, timeoutMs: number) => Promise<AttemptOutcome>;
+}
+
+async function deliver(ctx: ActionContext, { id, webhookId, url, body, attempt }: OutgoingDelivery): Promise<void> {
+  const store = getStore();
+  const deliveryPath = `${paths.formWebhookDeliveries(ctx.orgId, ctx.siteId)}/${id}`;
+  const now = Date.now();
+  const owner = crypto.randomUUID();
+
+  const budget = ctx.syncWebhooks;
+  const timeoutMs = Math.min(SYNC_TIMEOUT_MS, budget ? budget.deadline - now : SYNC_TIMEOUT_MS);
+  const attemptNow = !budget || (budget.remaining > 0 && timeoutMs >= MIN_SYNC_MS);
+  if (attemptNow && budget) budget.remaining -= 1;
+
   const at = new Date(now).toISOString();
   const record: StoredDelivery = {
     event_id: id,
-    form_id: ctx.formId,
-    submission_id: ctx.subject.id,
-    webhook_id: config.webhook_id,
-    url: url.href,
+    form_id: ctx.formId!,
+    submission_id: ctx.subject!.id!,
+    webhook_id: webhookId,
+    url,
     status: 'pending',
     attempts: 0,
     created_at: at,
@@ -235,7 +262,7 @@ export async function deliverFormWebhook(action: FormAction, ctx: ActionContext)
     return;
   }
 
-  const outcome = await attemptDelivery(url, String(config.secret_enc ?? ''), id, payload, timeoutMs);
+  const outcome = await attempt(payload, timeoutMs);
   const { written, next } = await recordOutcome(deliveryPath, owner, 1, outcome, Date.now());
   if (outcome.kind === 'delivered') return;
   if (written && next !== null) {
@@ -272,11 +299,16 @@ export async function retryFormWebhookDelivery(source: string, now = Date.now())
   // rotated secret or corrected URL applies to pending retries; a removed
   // webhook ends them.
   const form = await store.getDoc<Form>(`${paths.forms(orgId, siteId)}/${delivery.form_id}`);
-  const action = (form?.actions ?? []).find((candidate) => candidate.type === 'webhook'
-    && (candidate.config as Partial<StoredWebhookConfig> | undefined)?.webhook_id === delivery.webhook_id);
+  const action = (form?.actions ?? []).find((candidate) => candidate.type.startsWith(CONNECTOR_ACTION_PREFIX) ? candidate.id === delivery.webhook_id
+    : candidate.type === 'webhook' && (candidate.config as Partial<StoredWebhookConfig> | undefined)?.webhook_id === delivery.webhook_id);
   let outcome: AttemptOutcome;
   if (!action) {
     outcome = { kind: 'failed', error: 'Webhook is no longer configured on this form' };
+  } else if (action.type.startsWith(CONNECTOR_ACTION_PREFIX)) {
+    const connector = (await connectorsFor(orgId!)).find((entry) => `${CONNECTOR_ACTION_PREFIX}${entry.connector.id}` === action.type)?.connector;
+    outcome = connector?.form_action
+      ? await attemptConnector(connector, await connectionValues(connector, orgId!, siteId!), action, delivery.payload, RETRY_TIMEOUT_MS)
+      : { kind: 'failed', error: 'The tool is no longer installed' };
   } else {
     const config = action.config as unknown as StoredWebhookConfig;
     let url: URL | null = null;

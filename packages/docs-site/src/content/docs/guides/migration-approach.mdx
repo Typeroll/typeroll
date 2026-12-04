@@ -119,7 +119,13 @@ individual-field imports that preserve approved answers and untouched list items
 Ordinary API editing has higher authority and is not an import substitute.
 See [Importing structured answers](../../tools/pages/#importing-structured-answers).
 
-Ask the agent to read `tr-migration-evidence` with `read_skill`, then the relevant
+The [workspace starter](../../getting-started/agent-workspace/#migrate-a-website)
+has the whole procedure as a skill with scripts, for Claude Code and Codex:
+inventory, content model, prototype, import, compare and hand over. Each step
+saves its result, and you approve the content model before anything is imported
+and the prototype before everything is.
+
+Without the starter, ask the agent to read `tr-migration-evidence` with `read_skill`, then the relevant
 source recipe: `tr-migrate-wp`, `tr-import-url`, `tr-migrate-astro` or
 `tr-migrate-multisite`. These work through hosted and local MCP. Authentication
 can use personal OAuth or a scoped API key; the agent must confirm the Site and

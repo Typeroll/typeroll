@@ -136,6 +136,8 @@ export interface PreviewOptions {
    *  sets this — shared preview links and deploys must never see unsaved
    *  edits. */
   includeWorkingCopies?: boolean;
+  /** Lists show draft pages and records too. Signed into a preview link; never used by a build. */
+  draftsInLists?: boolean;
   /**
    * Emit site script snippets and block JavaScript (per-type `script` + per-instance `script_fields`)
    * into the preview. **Defaults to OFF**, which is the opposite of the
@@ -163,6 +165,8 @@ export interface PreviewOptions {
    *  would (lib/publishing/preview-derivation). `dataUrl` serves the dataset
    *  as {{site.derived_data_url}}. Absent: derived listings render empty. */
   derived?: { sources: Record<string, Array<Record<string, unknown>>>; dataUrl: string };
+  /** Told the default image `sizes` the rendered page publishes with. */
+  onImageSizes?: (sizes: string | undefined) => void;
 }
 
 /** Request-local inputs already read while resolving a preview route. */
@@ -254,7 +258,7 @@ async function renderPreviewDocument(
 
   // Pre-load collection items so collection-backed repeaters work in
   // preview the same way they do at build time.
-  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always');
+  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true });
   // Site menus for Navigation links blocks that show one (render version 15).
   const menuSource = { menus };
   // The version's site fields: values as {{site.fields.*}}, definitions for core/site_field formats.
@@ -437,6 +441,7 @@ async function renderPreviewDocument(
   if (page.fields) fontBlocks.push({ id: 'fields', type: 'core/prose', data: page.fields as Record<string, unknown> } as Block);
   const fonts = await measureRequestStep('preview_fonts', () => previewFonts(orgId, siteId, settings, fontBlocks, blockRegistry, page!.custom_css));
 
+  opts.onImageSizes?.(page.image_sizes_default || settings.image_sizes_default || undefined);
   return resolvePreviewMedia(buildHtml({
     page,
     versionId,

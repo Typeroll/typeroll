@@ -61,7 +61,7 @@ explicit exceptions, not the default authoring method. Configure scales in
 
 Use exact Google Fonts family names. Published sites self-host them by default
 (`fonts.delivery: self_hosted`); a name Google does not serve falls back
-silently, and the preview loads fonts from Google, so check fonts on the
+silently, and the preview does not use the published font files, so check fonts on the
 published address (qa/checklist.md). `delivery: google` sends each visitor's IP
 address to Google: a privacy decision for the owner.
 

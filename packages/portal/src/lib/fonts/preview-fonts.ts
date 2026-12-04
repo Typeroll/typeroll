@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {
-  collectFontUsage, fontDelivery, googleFontFileUrls, resolveRenderVersion, rewriteGoogleFontCss,
+  catalogFont, collectFontUsage, fontDelivery, googleFontFileUrls, matchFontWeight, resolveRenderVersion, rewriteGoogleFontCss,
   type Block, type BlockType, type FontPlan, type SiteFontFile, type SiteSettings,
 } from '@typeroll/shared';
 import { BROWSER_USER_AGENT, fetchGoogleFontsCss, MAX_FONT_BYTES } from '../extensions/theme-fonts';
@@ -107,10 +107,23 @@ export async function previewFonts(orgId: string, siteId: string, settings: Site
   const base = (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '');
   const stylesheets: string[] = [];
   if (token) stylesheets.push(`${base}/api/preview-fonts/${token}/fonts.css`);
-  // Without a signing secret (a bare local portal) Google's files load from its CDN, as before.
-  const googleCdn = delivery === 'google' || (!token && !!selfHostedGoogle) ? plan.google_css_url : null;
+  // Only when the site chose Google's CDN. Without a signing secret (a bare local portal) the preview uses fallback fonts.
+  const googleCdn = delivery === 'google' ? plan.google_css_url : null;
   if (googleCdn) stylesheets.push(googleCdn);
   return { plan, stylesheets, googleCdn: !!googleCdn, services: plan.service_stylesheets };
+}
+
+/**
+ * The path of Typeroll's stylesheet for one Google family in the font picker
+ * and the settings previews: the weights nearest 400 and 700 of a catalog
+ * family, the default weight of another name. Null without a signing secret.
+ */
+export function previewFamilyStylesheet(orgId: string, siteId: string, family: string): string | null {
+  const known = catalogFont(family);
+  const weights = known ? [...new Set([matchFontWeight(400, known.weights)!, matchFontWeight(700, known.weights)!])] : [];
+  const name = encodeURIComponent(known?.family ?? family.trim()).replace(/%20/g, '+');
+  const token = signPreviewFontToken({ orgId, siteId, googleCssUrl: `https://fonts.googleapis.com/css2?family=${name}${weights.length ? `:wght@${weights.join(';')}` : ''}&display=swap` });
+  return token && `/api/preview-fonts/${token}/fonts.css`;
 }
 
 // ── The route ─────────────────────────────────────────────────────────────

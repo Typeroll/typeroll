@@ -40,7 +40,8 @@ export interface AppFormDef {
 export interface AppConfigField {
   key: string;
   label: string;
-  type: 'text' | 'password' | 'boolean' | 'number' | 'select' | 'json';
+  /** `form_field`: the name of a field of the form (form actions only). */
+  type: 'text' | 'password' | 'boolean' | 'number' | 'select' | 'json' | 'form_field';
   /** Secret fields are AES-encrypted at rest and never returned in plaintext. */
   secret?: boolean;
   required?: boolean;
@@ -65,6 +66,13 @@ export interface AppDef {
    * else (secrets, server-only ids) stays out of the customer site.
    */
   public_keys?: string[];
+  /**
+   * Last step of every save, with the raw input beside the normalized config
+   * (secrets encrypted). May change the config; returns a reason to refuse it.
+   */
+  finalizeConfig?: (config: Record<string, unknown>, incoming: Record<string, unknown>, existing: Record<string, unknown>) => string | undefined;
+  /** Public values computed for the build, beside `public_keys`. */
+  publicConfig?: (config: Record<string, unknown>) => Record<string, unknown>;
   /** App-specific validation after schema fields have been normalized. */
   validateConfig?: (config: Record<string, unknown>) => string | undefined;
   /**

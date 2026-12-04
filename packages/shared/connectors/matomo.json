@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "matomo",
+  "name": "Matomo",
+  "group": "analytics",
+  "order": 70,
+  "connection": [
+    {
+      "key": "url",
+      "label": "Matomo URL",
+      "placeholder": "https://analytics.example.com",
+      "pattern": "^https:\\/\\/[a-z0-9.-]{3,253}(\\/[A-Za-z0-9/_-]*)?$"
+    },
+    {
+      "key": "site_id",
+      "label": "Site ID",
+      "placeholder": "1",
+      "pattern": "^[0-9]{1,32}$"
+    }
+  ],
+  "tag": {
+    "consent": "analytics",
+    "placement": "head",
+    "html": "<script>var _paq=window._paq=window._paq||[];_paq.push(['trackPageView']);_paq.push(['enableLinkTracking']);(function(){var u=\"{{url|no_trailing_slash}}/\";_paq.push(['setTrackerUrl',u+'matomo.php']);_paq.push(['setSiteId','{{site_id}}']);var d=document,g=d.createElement('script'),s=d.getElementsByTagName('script')[0];g.async=true;g.src=u+'matomo.js';s.parentNode.insertBefore(g,s);})();</script>"
+  }
+}

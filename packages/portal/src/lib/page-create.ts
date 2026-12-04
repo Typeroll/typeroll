@@ -15,6 +15,7 @@ import { buildMediaLookup, transformBodyForSeo } from './seo-transform';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
 import { markSiteDirty } from './auto-deploy';
 import { liveListRecordsChanged } from './live-lists';
+import { repeatedPageWarning, type RepeatedPageWarning } from './missing-template';
 import { mediaReferenceIssue } from './media/write-readiness';
 
 const CREATE_FIELDS = ['path', 'parent', 'sort_order', 'template', 'kind', 'author', 'language',
@@ -40,7 +41,7 @@ export interface CreatePageResult {
   layout_warnings?: FooterSpacingWarning[];
   page: Page;
   retired_redirects: Array<{ from_path: string; to_path: string }>;
-  warnings?: SlugAdjustedWarning[];
+  warnings?: Array<SlugAdjustedWarning | RepeatedPageWarning>;
 }
 
 /**
@@ -154,7 +155,7 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
     page.id = baseId;
     for (let n = 2; usedIds.has(page.id); n++) page.id = `${baseId.slice(0, 94)}-${n}`;
   }
-  const warnings: SlugAdjustedWarning[] = conflict ? [{
+  const warnings: Array<SlugAdjustedWarning | RepeatedPageWarning> = conflict ? [{
     code: 'slug_adjusted',
     message: `The slug "${baseSlug}" derived from the title is already in use by page ${conflict.id}, so the page was created as "${page.slug}"${url ? ` at ${url}` : ''}. Pass an explicit slug to be told about a conflict instead.`,
     requested: baseSlug, slug: page.slug, path: url, conflicting_page_id: conflict.id,
@@ -176,6 +177,11 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (headingError) throw new WorkingCopyError(headingError, 400);
   const mediaIssue = await mediaReferenceIssue(ctx, page);
   if (mediaIssue) throw new WorkingCopyError(mediaIssue.message, 409, mediaIssue.code, mediaIssue.details);
+  const repeated = repeatedPageWarning(page, type, pages, other => {
+    const definition = types.get(other.content_type ?? 'page');
+    return definition ? contentPagePath(other, definition) : null;
+  });
+  if (repeated) warnings.push(repeated);
   const layout_warnings = await pageFooterSpacingWarnings(ctx, page, input as Record<string, unknown>, type.template);
   const created = await getStore().createDocIfMissing(paths.page(ctx.orgId, ctx.siteId, page.id, ctx.versionId), { ...page, _provenance: authority.provenance });
   if (!created) throw new WorkingCopyError('A page with this address was just created. Reload and try again.', 409);

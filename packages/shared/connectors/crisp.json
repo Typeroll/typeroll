@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "crisp",
+  "name": "Crisp Chat",
+  "group": "support",
+  "order": 200,
+  "connection": [
+    {
+      "key": "website_id",
+      "label": "Website ID",
+      "placeholder": "00000000-0000-0000-0000-000000000000",
+      "pattern": "^[A-Za-z0-9-]{8,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "functional",
+    "placement": "body_end",
+    "html": "<script>window.$crisp=[];window.CRISP_WEBSITE_ID=\"{{website_id}}\";(function(){var d=document,s=d.createElement(\"script\");s.src=\"https://client.crisp.chat/l.js\";s.async=1;d.getElementsByTagName(\"head\")[0].appendChild(s)})();</script>"
+  }
+}

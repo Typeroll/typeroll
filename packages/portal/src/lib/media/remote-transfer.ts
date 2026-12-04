@@ -21,6 +21,7 @@ const TRANSFER_ERRORS: Record<string, string> = {
   media_transfer_busy: 'The media transfer service is busy with another large file.',
   media_integrity_failed: 'The copied file does not match the original. Its references have not been changed.',
   media_file_too_large: 'The original file exceeds the 25 MB upload limit.',
+  media_grant_invalid: 'The media transfer service does not take this file type. Pictures, PDF, MP4 and WebM can be copied.',
   media_source_invalid: 'The source must be a publicly accessible website URL.',
   media_destination_unavailable: 'The destination storage rejected the file. Check Media storage in Publishing.',
   media_transfer_resources_exceeded: 'The Cloudflare account’s Workers plan stopped the copy (CPU limit, error 1102). Workers Paid raises the limit. The file was not copied and is retried later.',

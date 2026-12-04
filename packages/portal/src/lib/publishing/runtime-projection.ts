@@ -1,6 +1,7 @@
 import { paths, type Form, type Site, type SiteApps } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { publicAppsSnapshot } from '../apps/config';
+import { appDefsFor } from '../apps/registry';
 import { buildExtensionRuntimeSnapshot } from '../extensions/runtime-snapshot';
 import { formEmbedInfo, POW_BITS } from '../forms-signing';
 import { resolveAppFormEndpoint } from '../apps/form-endpoint';
@@ -16,7 +17,7 @@ export async function publicationRuntime(orgId: string, siteId: string, versionI
     resolvedExtensions ?? buildExtensionRuntimeSnapshot(orgId, siteId, { reconcileBlocks: false, strict: true, versionId }),
     store.getDoc<Site>(paths.site(orgId, siteId)),
   ]);
-  const apps = publicAppsSnapshot(storedApps ?? undefined);
+  const apps = publicAppsSnapshot(storedApps ?? undefined, await appDefsFor(orgId));
   if (apps.apps?.analytics?.enabled) {
     const { analyticsEventEmbedInfo } = await import('../apps/analytics-events');
     apps.apps.analytics.config = { ...apps.apps.analytics.config, ...analyticsEventEmbedInfo(orgId, siteId) };

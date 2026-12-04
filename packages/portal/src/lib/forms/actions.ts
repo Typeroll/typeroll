@@ -214,6 +214,8 @@ export async function actionRegistry(orgId?: string, siteId?: string): Promise<M
     const base = new Map(await actionRegistry());
     const { extensionActions } = await import('./extension-actions');
     for (const action of await extensionActions(orgId, siteId)) base.set(action.type, action);
+    const { connectorActions } = await import('../connectors/actions');
+    for (const action of await connectorActions(orgId)) base.set(action.type, action);
     return base;
   }
   if (registry) return registry;
@@ -262,7 +264,7 @@ export async function runFormActions(
   form: Pick<Form, 'actions' | 'steps'>,
   ctx: ActionContext,
 ): Promise<{ ran: string[]; failed: string[]; results: Array<{type:string; result:Record<string,unknown>}> }> {
-  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
+  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')||a.type.startsWith('connector:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
   // Webhooks get one short attempt each, for a bounded number of them, so a
   // slow receiver or a form with many webhooks cannot hold the request.
   const actionCtx: ActionContext = {
@@ -306,7 +308,7 @@ export async function runBeforeActions(
   /** Site language for the visitor-facing message of a failed check. */
   lang?: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
+  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')||a.type.startsWith('connector:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
   for (const action of completionActions(form)) {
     const def = reg.get(action.type);
     if (!def?.before) continue;

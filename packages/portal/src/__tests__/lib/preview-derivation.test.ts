@@ -244,6 +244,19 @@ describe('preview links and the preview route', () => {
     expect(stale.status).toBe(409);
   });
 
+  it.each([
+    ['block type', { id: 'lost', type: 'core/repeater', data: { source_type: 'pages', item_block: 'user/coworker_card' } }, /block/],
+    ['global block', { id: 'lost', type: 'core/global_block', data: { global_block_id: 'g-5342' } }, /acme shows the global block "g-5342"/],
+  ])('makes a link and names a missing %s instead of failing', async (_kind, block, message) => {
+    const apiKey = await seed();
+    const { getStore } = await import('../../lib/datastore');
+    const page = await getStore().getDoc<any>(paths.page(ORG, SITE, 'acme'));
+    await getStore().setDoc(paths.page(ORG, SITE, 'acme'), { ...page, blocks: [...page.blocks, block] });
+    const made = await link(apiKey);
+    expect(made.derivation).toMatchObject({ status: 'failed', error: { message: expect.stringMatching(message) } });
+    expect((await frame(made.url)).status).toBe(200);
+  });
+
   it('says when content changed after the link was made', async () => {
     const apiKey = await seed();
     state.providers = [provider([])];

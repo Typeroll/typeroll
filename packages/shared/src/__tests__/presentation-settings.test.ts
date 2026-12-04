@@ -266,6 +266,8 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['mobile_src_below', 'mobile_src_below_px'].map(name => [`core/image.${name}`, { mobile_src: '/mobile.png' }])),
     ...Object.fromEntries(['mobile_src_below', 'mobile_src_below_px'].map(name => [`template/page_featured_image.${name}`, { mobile_field: 'mobile_image' }])),
     'core/page_list.empty_state': { filter_value: 'nothing-matches' },
+    'core/page_list.empty_state_align': { filter_value: 'nothing-matches', empty_state: '<p>Nothing yet</p>' },
+    'core/repeater.empty_state_align': { items: [], empty_state: '<p>Nothing yet</p>' },
     ...Object.fromEntries(['download_behavior', 'download_label'].map(name => [`core/post_card.${name}`, { download_url_field: 'pdf' }])),
     ...Object.fromEntries(['placeholder_icon', 'placeholder_background', 'placeholder_color'].map(name => [`core/post_card.${name}`, { missing_image: 'placeholder' }])),
     ...Object.fromEntries(['autoplay', 'show_arrows', 'show_dots'].map(name => [`core/repeater.${name}`, { layout: 'carousel' }])),

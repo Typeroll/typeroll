@@ -14,9 +14,11 @@ export interface PageSourceConfig {
   pinned_ids?: string[];
   exclude_id?: string;
 }
-export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore'): (config: PageSourceConfig) => Record<string, unknown>[] {
+/** `includeDrafts` is for previews only: a site made of drafts (a migration, a new section) shows its lists before anything is published. */
+export function createPageSource(types: ContentType[], pages: Page[], trailingSlash: TrailingSlashPolicy = 'ignore', options: { includeDrafts?: boolean } = {}): (config: PageSourceConfig) => Record<string, unknown>[] {
   const byType = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as const)]);
-  const publicPages = pages.filter(page => page.status === 'published' && byType.has(page.content_type ?? 'page'))
+  const listed = (page: Page) => page.status === 'published' || (options.includeDrafts === true && page.status === 'draft');
+  const publicPages = pages.filter(page => listed(page) && byType.has(page.content_type ?? 'page'))
     .map(page => publicContentPage(page, byType.get(page.content_type ?? 'page')!));
   const publicById = new Map(publicPages.map(page => [page.id, page]));
   const rawValues = new Map(publicPages.map(page => [page.id, pageContentValues(page)]));

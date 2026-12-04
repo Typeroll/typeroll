@@ -8,5 +8,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('tool')
 parser.add_argument('arguments', nargs='?', default='{}', help='JSON or - for stdin')
 args = parser.parse_args()
-value = json.loads(sys.stdin.read() if args.arguments == '-' else args.arguments)
-print(json.dumps(trlib.call(args.tool, value), ensure_ascii=False, indent=2))
+try:
+    value = json.loads(sys.stdin.read() if args.arguments == '-' else args.arguments)
+    print(json.dumps(trlib.call(args.tool, value), ensure_ascii=False, indent=2))
+except (RuntimeError, ValueError) as error:
+    raise SystemExit(str(error))

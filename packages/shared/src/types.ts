@@ -1263,6 +1263,12 @@ export interface FieldDefinition {
   /** Stable child field identifying array/list items for answer provenance. */
   item_key?: string;
   responsive?: boolean;
+  /**
+   * First render version that renders per-breakpoint values of a field that
+   * became `responsive` later. Before it a breakpoint object renders as if
+   * unset, as it did when the field took one value.
+   */
+  responsive_from?: number;
   /** Bounded numeric presentation variable emitted by the block renderer. */
   css_unit?: 'px' | 'em' | 'number';
   /** Named site scale; numeric values remain explicit overrides. */
@@ -2297,6 +2303,8 @@ export const paths = {
   collection: (orgId: string) => `organizations/${orgId}/collection`,
   collectionEntry: (orgId: string, entryId: string) => `organizations/${orgId}/collection/${entryId}`,
   sites: (orgId: string) => `organizations/${orgId}/sites`,
+  /** Tools the Organization installed (see connectors.ts). */
+  connectors: (orgId: string) => `organizations/${orgId}/connectors`,
   // The Organization's own AI key and Site access (OrganizationAiSettings).
   // One unversioned doc; the key is encrypted and never returned.
   organizationAiSettings: (orgId: string) => `organizations/${orgId}/ai_settings/default`,

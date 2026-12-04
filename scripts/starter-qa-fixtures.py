@@ -129,6 +129,22 @@ class QA(unittest.TestCase):
             with self.assertRaises(ValueError): client.call('update_page')
             self.assertEqual(rpc.call_count, 1)
 
+    def test_calls_from_several_threads_wait_for_each_other(self):
+        import threading, time
+        client = self.client()
+        active, overlaps = [], []
+        def rpc(method, params):
+            active.append(1)
+            if len(active) > 1: overlaps.append(1)
+            time.sleep(0.01)
+            active.pop()
+            return {'structuredContent': {'id':'site', 'organization_id':'org'}}
+        client.rpc = rpc
+        threads = [threading.Thread(target=client.call, args=('update_page', {'page_id': str(i)})) for i in range(5)]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join()
+        self.assertEqual(overlaps, [])
+
     def test_sse_matches_id_not_last_notification(self):
         raw = 'event: message\ndata: {"id":3,"result":{}}\n\ndata: {"method":"notice"}\n\n'
         self.assertEqual(trlib.decode_rpc(raw, 3)['result'], {})

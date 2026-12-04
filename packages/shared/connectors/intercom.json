@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "intercom",
+  "name": "Intercom",
+  "group": "support",
+  "order": 190,
+  "connection": [
+    {
+      "key": "app_id",
+      "label": "App ID",
+      "placeholder": "abcd1234",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "functional",
+    "placement": "body_end",
+    "html": "<script>window.intercomSettings={app_id:\"{{app_id}}\"};(function(){var w=window,ic=w.Intercom;if(typeof ic===\"function\"){ic('reattach_activator');ic('update',w.intercomSettings)}else{var d=document,i=function(){i.c(arguments)};i.q=[];i.c=function(args){i.q.push(args)};w.Intercom=i;var s=d.createElement('script');s.async=true;s.src='https://widget.intercom.io/widget/{{app_id}}';var x=d.getElementsByTagName('script')[0];x.parentNode.insertBefore(s,x)}})();</script>"
+  }
+}

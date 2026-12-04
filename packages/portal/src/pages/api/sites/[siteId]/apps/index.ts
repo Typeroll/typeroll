@@ -9,7 +9,7 @@ import { requireSiteAccess, requirePermission, json } from '../../../../../lib/a
 import { getStore } from '../../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { SiteApps } from '@typeroll/shared';
-import { listAppDefs } from '../../../../../lib/apps/registry';
+import { appDefsFor } from '../../../../../lib/apps/registry';
 import { maskAppState } from '../../../../../lib/apps/config';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
@@ -21,14 +21,14 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
 
   const doc = await getStore().getDoc<SiteApps>(paths.apps(owner_org_id, site.id));
   return json({
-    apps: listAppDefs().map((def) => ({
+    apps: (await appDefsFor(owner_org_id)).map((def) => ({
       id: def.id,
       name: def.name,
       description: def.description,
       category: def.category,
       affects_build: Boolean(def.affects_build),
       fields: def.fields,
-      state: maskAppState(def.id, doc?.apps?.[def.id]),
+      state: maskAppState(def.id, doc?.apps?.[def.id], def),
     })),
   });
 };

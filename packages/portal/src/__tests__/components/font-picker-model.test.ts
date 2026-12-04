@@ -2,12 +2,13 @@
 // font previews: sections and filters, role labels, preview stylesheets and
 // font services.
 
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { FontService, SiteFontFile } from '@typeroll/shared';
+import { FONT_CATALOG, FONT_SAMPLES, type FontService, type SiteFontFile } from '@typeroll/shared';
 import {
-  PREVIEW_FONT_CSP, addService, describeFontValue, describeWeights, effectiveRoleFamilies, flatOptions, fontPickerSections, fontRoleChoices,
-  googlePreviewUrl, isFontRoleField, moveActive, parseServiceInput, parseServicesValue, previewFontHead, previewStylesheet, roleOptionLabel,
-  rolesUsingFamilies, sampleCharacters, serializeServices, serviceFontOptions, sitePreviewFonts, uploadFontFaceCss, uploadedFontOptions,
+  addService, describeFontValue, describeWeights, effectiveRoleFamilies, flatOptions, fontPickerSections, fontRoleChoices, fontSampleSlug,
+  isFontRoleField, moveActive, parseServiceInput, parseServicesValue, previewFontHead, previewFamily, previewFontCsp, previewStylesheet, roleOptionLabel,
+  rolesUsingFamilies, sampleFontFaceCss, sampleFontStack, serializeServices, serviceFontOptions, sitePreviewFonts, uploadFontFaceCss, uploadedFontOptions,
 } from '../../components/font-picker-model';
 
 const file = (id: string, family: string, weight: SiteFontFile['weight'], style: 'normal' | 'italic' = 'normal'): SiteFontFile => ({
@@ -120,23 +121,31 @@ describe('role labels', () => {
 });
 
 describe('preview stylesheets', () => {
-  it('asks Google for only the sample characters, in both cases', () => {
-    const text = sampleCharacters('sv');
-    expect(text).toContain('ä');
-    expect(text).toContain('Ä');
-    expect(text).not.toContain(' ');
-    expect(new Set(text).size).toBe(text.length);
-    const url = googlePreviewUrl('Playfair Display', { text: 'Åb', weights: [400, 700] });
-    expect(url).toBe('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&text=%C3%85b&display=swap');
-  });
-
-  it('loads catalog families at the weights nearest 400 and 700, other names at their default', () => {
-    expect(previewStylesheet('Inter', {})).toBe('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
-    expect(previewStylesheet('Abril Fatface', { text: 'Ab' })).toBe('https://fonts.googleapis.com/css2?family=Abril+Fatface:wght@400&text=Ab&display=swap');
-    expect(previewStylesheet('Rare Name', {})).toBe('https://fonts.googleapis.com/css2?family=Rare+Name&display=swap');
+  it('takes catalog and other names through Typeroll and links only service stylesheets', () => {
+    expect(previewStylesheet('Inter', {})).toBeNull();
+    expect(previewFamily('inter', {})).toBe('Inter');
+    expect(previewFamily('Rare Name', {})).toBe('Rare Name');
     expect(previewStylesheet('Proxima Nova', { services: [adobe] })).toBe('https://use.typekit.net/abc1def.css');
+    for (const [family, context] of [['Proxima Nova', { services: [adobe] }], ['Brand Serif', { uploads: brand }], ['system', {}]] as const) expect(previewFamily(family, context)).toBeNull();
     expect(previewStylesheet('Brand Serif', { uploads: brand })).toBeNull();
     expect(previewStylesheet('system', {})).toBeNull();
+  });
+
+  it('shows catalog families in the list with their bundled samples', () => {
+    expect(sampleFontStack({ family: 'Abril Fatface', source: 'catalog', category: 'display' })).toBe("'Typeroll sample Abril Fatface', 'Abril Fatface', system-ui, sans-serif");
+    expect(sampleFontStack({ family: 'Rare Name', source: 'custom' })).not.toContain('Typeroll sample');
+    expect(sampleFontFaceCss('M PLUS Rounded 1c')).toContain('src:url("/font-samples/m-plus-rounded-1c.woff2")');
+  });
+
+  it('bundles a sample of every catalog family with the characters of every sample line', () => {
+    const directory = new URL('../../../public/font-samples/', import.meta.url);
+    const { characters } = JSON.parse(readFileSync(new URL('samples.json', directory), 'utf8')) as { characters: string };
+    // After a change, rerun scripts/fonts/build-font-samples.mjs.
+    for (const { heading } of Object.values(FONT_SAMPLES)) for (const char of heading.replace(/\s/g, '')) expect(characters).toContain(char);
+    const expected = FONT_CATALOG.map(font => `${fontSampleSlug(font.family)}.woff2`).sort();
+    expect(new Set(expected).size).toBe(expected.length);
+    expect(readdirSync(directory).filter(name => name.endsWith('.woff2')).sort()).toEqual(expected);
+    for (const name of expected) expect(readFileSync(new URL(name, directory)).subarray(0, 4).toString('latin1')).toBe('wOF2');
   });
 
   it('declares uploaded files with their weight range and style', () => {
@@ -149,18 +158,22 @@ describe('preview stylesheets', () => {
   it('plans a site preview: Google families, service stylesheets and uploaded files', () => {
     const plan = sitePreviewFonts({ heading: 'Brand Serif', body: 'Inter', accent: 'Proxima Nova', mono: 'system', services: [adobe] }, brand);
     expect(plan.uploads.map(f => f.id)).toEqual(['b400', 'b700', 'b400i']);
-    expect(plan.stylesheets).toEqual(['https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap', 'https://use.typekit.net/abc1def.css']);
+    expect(plan.families).toEqual(['Inter']);
+    expect(plan.stylesheets).toEqual(['https://use.typekit.net/abc1def.css']);
     // Display unset follows the heading: nothing extra to load.
-    expect(sitePreviewFonts({ heading: 'Inter', body: 'Inter' }, []).stylesheets).toHaveLength(1);
+    expect(sitePreviewFonts({ heading: 'Inter', body: 'Inter' }, []).families).toHaveLength(1);
   });
 
-  it('writes escaped markup for a sandboxed preview frame', () => {
-    const head = previewFontHead({ stylesheets: ['https://fonts.googleapis.com/css2?family=A&text=%3C"'], uploads: [brand[0]!] }, () => 'data:font/woff2;base64,AAAA');
-    expect(head).toContain('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=A&amp;text=%3C&quot;">');
+  it('writes escaped markup for a sandboxed preview frame and allows only what it links', () => {
+    const plan = { stylesheets: ['https://use.typekit.net/a.css?x=1&y="'], families: ['Inter', 'Lora'], uploads: [brand[0]!] };
+    const head = previewFontHead(plan, () => 'data:font/woff2;base64,AAAA', family => family === 'Inter' ? 'https://portal.example/api/preview-fonts/t/fonts.css' : null);
+    expect(head).toContain('<link rel="stylesheet" href="https://portal.example/api/preview-fonts/t/fonts.css"><link rel="stylesheet" href="https://use.typekit.net/a.css?x=1&amp;y=&quot;">');
     expect(head).toContain('<style>@font-face{font-family:\'Brand Serif\';src:url("data:font/woff2;base64,AAAA")');
-    expect(PREVIEW_FONT_CSP).toContain("font-src data: https://fonts.gstatic.com");
-    expect(PREVIEW_FONT_CSP).toContain("default-src 'none'");
-    expect(PREVIEW_FONT_CSP).not.toContain('script-src');
+    const policy = previewFontCsp(head);
+    expect(policy).toContain("default-src 'none'");
+    expect(policy.match(/https:\/\/portal\.example\/api\/preview-fonts\//g)).toHaveLength(2);
+    expect(policy).not.toMatch(/script-src|google|gstatic/);
+    expect(previewFontCsp('')).not.toContain('portal.example');
   });
 });
 

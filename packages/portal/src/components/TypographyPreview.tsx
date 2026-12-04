@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { siteThemeCss, siteStylesCss, contentWellCss, resolveRenderVersion, resolveBreakpointWidths, typographyError, designScalesError, type SiteSettings } from '@typeroll/shared';
-import { PREVIEW_FONT_CSP, parseServicesValue } from './font-picker-model';
+import { parseServicesValue, previewFontCsp } from './font-picker-model';
 import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
 
 /**
  * No scripts, same-origin privileges or customer HTML. The only network
  * resources are the site's fonts (`fontHead`, see `useSandboxFontHead`):
- * Google's and the font services' stylesheets and files, and uploaded files
- * as data URLs.
+ * Google families through Typeroll, the font services' stylesheets and files,
+ * and uploaded files as data URLs.
  */
 export function typographyPreviewDocument(settings: SiteSettings, fontHead = ''): string {
   const theme = contentWellCss(resolveRenderVersion(settings.render_version)) + siteThemeCss(settings) + siteStylesCss(settings.styles, { colors: settings.colors, breakpoints: resolveBreakpointWidths(settings.responsive_breakpoints), renderVersion: settings.render_version });
   // A site style may contain advanced CSS. Keep it inside the sandbox's style node.
   const css = theme.replace(/</g, '\\3c ');
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_FONT_CSP}">${fontHead}<style>${css}
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${previewFontCsp(fontHead)}">${fontHead}<style>${css}
 html{font-size:var(--font-size-base)}body{margin:0;font-family:var(--font-body),sans-serif;color:var(--color-text);background:var(--color-background)}main{padding:var(--space-lg)}p{font-size:var(--body-size,1rem);line-height:var(--body-leading,1.65);max-width:var(--measure-prose)}section{padding:var(--space-xl) var(--space-md);background:var(--color-surface)}h1,h2,h3,h4,h5,h6{font-family:var(--font-heading),serif;margin:0}h1{font-size:var(--h1-size,var(--type-h1));line-height:var(--h1-leading)}h2{font-size:var(--h2-size,var(--type-h2));line-height:var(--h2-leading)}h3{font-size:var(--h3-size,var(--type-h3));line-height:var(--h3-leading)}h4{font-size:var(--h4-size,var(--type-h4));line-height:var(--h4-leading)}h5{font-size:var(--h5-size,var(--type-h5));line-height:var(--h5-leading)}h6{font-size:var(--h6-size,var(--type-h6));line-height:var(--h6-leading)}</style></head><body><main class="page-content"><h1>A clear beginning</h1><p>Good typography gives each page a comfortable rhythm. Headings guide the reader and the text has room to breathe.</p><h2>The next idea</h2><p>Adjust the site controls to compare the same scale at phone, tablet and desktop widths.</p><h3>Details that matter</h3><p>Content remains readable as the space changes.</p><h4>A smaller heading</h4><h5>A supporting detail</h5><h6>A short label</h6><section><div class="block-section-inner"><div data-block="heading"><h2>A boxed heading</h2></div><p>The section provides its own padding. Its opening heading adds no top margin.</p></div></section></main></body></html>`;
 }
 function PreviewFrame({ width, document }: { width: number; document: string }) {

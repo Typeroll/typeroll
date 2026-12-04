@@ -25,5 +25,7 @@ export function formActionsPermission(ctx: { permission: string; extensionIdenti
 export async function validateFormActionsInput(input: unknown, existing: FormAction[] | undefined, steps: Form['steps'], scope?: {orgId:string;siteId:string}): Promise<FormAction[] | string> {
   const { actionRegistry } = await import('./forms/actions');
   const webhookFields = (steps ?? []).flatMap((step) => collectStepFields(step.blocks)).map((field) => field.name);
-  return validateEmailActions(input, [...(await actionRegistry(scope?.orgId,scope?.siteId)).keys()], existing ?? [], webhookFields);
+  const { connectorActionInfo } = await import('./connectors/actions');
+  return validateEmailActions(input, [...(await actionRegistry(scope?.orgId,scope?.siteId)).keys()], existing ?? [], webhookFields,
+    scope ? await connectorActionInfo(scope.orgId, scope.siteId) : []);
 }

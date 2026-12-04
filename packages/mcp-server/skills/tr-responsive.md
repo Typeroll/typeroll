@@ -231,6 +231,20 @@ Below 13, raise the version with `tr-upgrade-rendering` instead of adding site
 CSS such as `.intro > * { min-width: 0; max-width: 100% }`. Rows and
 fixed-width children are unchanged.
 
+## Section height and article heading space (render version 23)
+
+From render version 23 (Core 0.3.84), `core/section.min_height` (auto, sm, md, lg, screen) is responsive:
+`{ mobile: "auto", laptop: "screen" }` is full screen from laptop and content
+height on phones. Below 23 a
+breakpoint object renders as no minimum height, so set one value there.
+
+In a container with `rhythm: "article"`, `heading_before_px`/`heading_after_px`
+are the whole visible space before and after its Heading and Rich heading
+blocks, in a flex column as in a flowing container (below 23 the container
+gap and the heading's own margin came on top). A value set only from a larger
+breakpoint, such as `{ desktop: 32 }`, applies from there; smaller screens keep
+the spacing of a container without it. Measure at 390 and 1280 px.
+
 ## Native image framing and body heading scales (Core 0.2.35+)
 
 Use `core/image.scale_percent` (100–200, responsive) for deliberate horizontal

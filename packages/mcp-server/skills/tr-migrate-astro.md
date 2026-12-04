@@ -16,6 +16,8 @@ Use standard blocks first, reviewed custom types next, rare documented HTML last
 All four combinations must preserve or meaningfully redirect every old public URL. That
 shared contract defines acceptance; this recipe only adds source-specific steps.
 
+**How to do it:** in a starter workspace use its skills `typeroll-migrate` and
+`typeroll-migrate-sources`. This recipe holds what is special about Astro.
 
 Astro Content Collections are source data. In Typeroll, each source record
 becomes a Page, and each source schema becomes a Content type. Static Astro
@@ -86,19 +88,8 @@ to returned media URLs. Use direct upload URLs for local bytes and the customer
 transfer flow for remote media; do not relay large base64 payloads through the
 model. Preserve alt text, captions, dimensions, links and image variants.
 
-### Media identity and public URL checks
-
-Follow `tr-images` for upload → verification → private preparation → publication.
-Do not use pending imports or share authenticated editor URLs. From Core
-0.3.49, new uploads default to root filenames without date folders; explicit
-folders and WordPress upload-relative folders remain supported. Read returned
-paths rather than flattening names or predicting numeric collision suffixes.
-Keep each Site's media namespace separate, including when several old Sites
-are merged. Verify historical image/PDF URLs independently of rewritten HTML;
-use established prefix mappings and exact exceptions, not a redirect for every
-new variant. The matching Core runtime is required. See
-https://typeroll.com/docs/tools/media/ and
-https://typeroll.com/docs/tools/redirects/#image-and-file-addresses.
+Follow `tr-images` for media. Read returned paths, keep each Site's namespace
+separate and check old image and PDF addresses on their own.
 
 ## Listing and verification
 

@@ -73,9 +73,39 @@ ${FLOW} > ${HEADING_BLOCK} + ${TEXT_BLOCK} { margin-block-start:var(--heading-fl
 .page-content--blocks > :is([data-block="container"],[data-block="semantic-container"],[data-block="feature_row"],[data-block="cta"])[data-width="wide"] { --band-width:var(--content-wide, 80rem); }
 `.trim();
 
+/**
+ * Render version 23: a container's heading spacing decides the space around
+ * its headings. In a container with the article rhythm, heading_before_px and
+ * heading_after_px are the visible space before and after a Heading or Rich
+ * heading block, whether the container is a flex column or flowing text
+ * (semantic). The heading element inside carries the space (its margins read
+ * the same values); the block around it adds nothing, and in a flex column
+ * the container's gap is taken back. The renderer marks a container that sets
+ * a value on phones with data-heading-before / data-heading-after; one that
+ * sets it only from a larger breakpoint gets the same rules in its own
+ * <style> from that breakpoint (headingSpaceCss). Where no value is set the
+ * spacing is as before.
+ */
+const ARTICLE_CONTAINER = ':is([data-block="container"],[data-block="semantic-container"])[data-rhythm="article"]';
+const CONTAINER_GAP = 'var(--gap_px, var(--container-gap,var(--block-gap,1rem)))';
+
+/** The rules that let heading_before_px or heading_after_px decide the space, for containers matching `scope` (an attribute selector). */
+export function headingSpaceCss(side: 'before' | 'after', scope: string): string {
+  return side === 'before' ? `${ARTICLE_CONTAINER}${scope} > ${HEADING_BLOCK}:not(:first-child) { margin-block-start:0; }
+[data-block="container"][data-rhythm="article"]${scope} > ${HEADING_BLOCK}:not(:first-child) { margin-block-start:calc(-1 * ${CONTAINER_GAP}); }`
+    : `${ARTICLE_CONTAINER}${scope} > ${HEADING_BLOCK} { margin-block-end:0; }
+${ARTICLE_CONTAINER}${scope} > ${HEADING_BLOCK} + :not(style,script) { margin-block-start:0; }
+[data-block="container"][data-rhythm="article"]${scope} > ${HEADING_BLOCK} + :not(style,script) { margin-block-start:calc(-1 * ${CONTAINER_GAP}); }`;
+}
+export const CONTENT_WELL_V23_CSS = `${headingSpaceCss('before', '[data-heading-before]')}\n${headingSpaceCss('after', '[data-heading-after]')}`;
+
+/** Render version from which a container's heading spacing decides the space around its headings. */
+export const HEADING_SPACE_RENDER_VERSION = 23;
+
 /** Preserve historical geometry; new versions consume the configurable scales. */
 export function contentWellCss(version: number): string {
   if (version < 10) return CONTENT_WELL_CSS;
+  if (version >= HEADING_SPACE_RENDER_VERSION) return `${contentWellCss(HEADING_SPACE_RENDER_VERSION - 1)}\n${CONTENT_WELL_V23_CSS}`;
   if (version >= 14) return `${contentWellCss(13)}\n${CONTENT_WELL_V14_CSS}`;
   const slots: Record<string,string> = {'1':'var(--space-xs)','2':'var(--space-sm)','3':'calc(var(--space-sm) * 1.5)','4':'var(--space-md)','5':'var(--space-lg)','6':'calc(var(--space-md) * 2)','7':'calc(var(--space-md) * 2.5)','8':'var(--space-xl)','9':'calc(var(--space-xl) * 1.33333)','10':'calc(var(--space-xl) * 1.66667)','11':'calc(var(--space-xl) * 2)','12':'calc(var(--space-xl) * 2.66667)'};
   return CONTENT_WELL_CSS.replace(/var\(--space-(\d+)\)/g, (match,step) => slots[step] ?? match)

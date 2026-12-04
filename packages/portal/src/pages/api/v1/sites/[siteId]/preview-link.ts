@@ -30,6 +30,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     /** Render editor working copies (unsaved autosaved edits) too. Signed
      *  into the token, so it can't be toggled on an existing link. */
     include_working_copy?: boolean;
+    /** Lists show draft pages and records too. Signed into the token. */
+    drafts_in_lists?: boolean;
     /** Preview with this platform render version (an upgrade preview). */
     render_version?: number;
     /** Also return frame_url, the bare rendered page for screenshots and iframes. */
@@ -68,6 +70,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     versionId: ctx.versionId,
     ttlSeconds: body.ttl_seconds,
     includeWorkingCopies: body.include_working_copy === true,
+    draftsInLists: body.drafts_in_lists === true,
     renderVersion: body.render_version,
     contentRevision: derivation.content_revision,
     previewEpoch: ctx.site.preview_epoch,
@@ -93,6 +96,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     expires_at: expiresAt,
     version_id: ctx.versionId,
     include_working_copy: body.include_working_copy === true,
+    drafts_in_lists: body.drafts_in_lists === true,
     render_version: body.render_version ?? resolveRenderVersion(settings?.render_version),
     site_render_version: resolveRenderVersion(settings?.render_version),
     content_revision: derivation.content_revision,

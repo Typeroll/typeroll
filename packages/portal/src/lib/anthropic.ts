@@ -18,7 +18,7 @@ import { DESIGN_NOTES_STARTER } from './design-notes';
 import { PLAYBOOK_STARTER } from './playbook';
 import { pageLiveUrl, pagePreviewUrl } from './site-urls';
 import { checkRedirectWrite } from './redirect-write';
-import { fontSizeBaseError, isOnColorValue, ON_COLOR_TOKENS, paths, routeOverrideEntries, siteFontsErrors, slugify, THEME_COLOR_KEYS, themeColorError } from '@typeroll/shared';
+import { fontSizeBaseError, isOnColorValue, ON_COLOR_TOKENS, paths, routeOverrideEntries, siteFontsErrors, slugify, THEME_COLOR_KEYS, themeColorError, ownColorError } from '@typeroll/shared';
 import type { Block, BlockType } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES } from '@typeroll/shared';
 import {
@@ -497,7 +497,7 @@ const tools: Anthropic.Tool[] = [
           type: 'array',
           description: 'FieldDefinition[]: { name, type, label, help?, required?, default?, options? (select), fields? (array/object), item_label?, min_items?, max_items? }.',
         },
-        composition: { type: 'array', description: 'Block[] the type is built from: { id, type, data, children? }. Bind data to fields with "{{props.name}}" / "{{item.name}}" as the whole value.' },
+        composition: { type: 'array', description: 'Block[] the type is built from: { id, type, data, children? }. Bind data to fields with "{{props.name}}" / "{{item.name}}" as the whole value, or among other text from render version 23.' },
         template: { type: 'string', description: 'Markup for a template type (instead of composition).' },
         styles: { type: 'string', description: 'CSS scoped to the block; use :scope for the block element itself.' },
       },
@@ -2182,7 +2182,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         if (value === undefined) continue;
         const error = (THEME_COLOR_KEYS as readonly string[]).includes(key) ? themeColorError(key, value)
           : (ON_COLOR_TOKENS as readonly string[]).includes(key) || key === 'surface_hover' ? (value === null || isOnColorValue(value) ? null : `colors.${key} must be a hex colour such as "#ffffff", or null for the automatic choice`)
-          : null;
+          : value === null ? null : ownColorError(key, value);
         if (error) return { result: { error } };
       }
       const sizeBase = (input.fonts as Record<string, unknown> | undefined)?.size_base;
@@ -2195,6 +2195,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         if (SAFE_NESTED.has(k)) {
           const before = (existing[k] as Record<string, unknown> | undefined) ?? {};
           update[k] = { ...before, ...(v as Record<string, unknown>) };
+          // null removes an optional colour (on_*, surface_hover, a colour of the site's own) instead of storing null.
+          if (k === 'colors') for (const [key, value] of Object.entries(update[k] as Record<string, unknown>)) if (value === null) delete (update[k] as Record<string, unknown>)[key];
         } else if (SAFE_TOP_LEVEL.has(k)) {
           update[k] = v;
         }

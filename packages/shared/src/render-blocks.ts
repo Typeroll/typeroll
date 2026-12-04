@@ -1,4 +1,6 @@
 import { footerSpacingAttributes } from './footer-spacing.js';
+import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
+import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
@@ -83,13 +85,13 @@ import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
-import { blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
 import { parseSections, renderSections, usesExtendedSections } from './template-sections.js';
 import { deriveFieldValues, pageUrlResolverFromSource } from './block-fields.js';
-import { scopeBlockCss } from './block-css-scope.js';
+import { scopeBlockCss, withBlockRootName } from './block-css-scope.js';
 import { blockPartStylesCss, partStyleAttributes } from './block-parts.js';
 import { COMPOSITION_MAX_DEPTH, instanceTree, isComposedBlockType, walkComposition, withFieldDefaults } from './composed-blocks.js';
 
@@ -395,8 +397,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // (2) Repeater container. Diverge here — the regular template path
   // doesn't know how to loop over items.
   if (blockType.container === 'repeater') {
-    const compiled = compileResponsiveData(effectiveBlock, blockType);
-    resolveFieldBindings(blockType, compiled.flatData, options.context);
+    const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
+    resolveFieldBindings(blockType, compiled.flatData, options);
     localizeDefaultLabels(blockType, compiled.flatData, options);
     const responsiveBlock: Block = { ...effectiveBlock, data: compiled.flatData };
     let html = renderRepeater(responsiveBlock, blockType, options);
@@ -455,9 +457,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (options.editable && block.id) {
     template = stampEditableTextTokens(template, blockType, effectiveBlock, block.id);
   }
-  const compiled = compileResponsiveData(effectiveBlock, blockType);
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
 
-  resolveFieldBindings(blockType, compiled.flatData, options.context);
+  resolveFieldBindings(blockType, compiled.flatData, options);
   localizeDefaultLabels(blockType, compiled.flatData, options);
 
   if (effectiveBlock.type === 'template/page_featured_image') {
@@ -714,6 +716,19 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       compiled.flatData.container_attributes_html = `${compiled.flatData.container_attributes_html ?? ''} data-column-only="true"`.trim();
     }
   }
+  // From render version 23 an article container that sets its heading spacing
+  // says so, and that spacing is the space around its headings (content-well.ts).
+  // A value set only from a larger breakpoint applies from there; below it the
+  // container spaces its headings as one without the value.
+  const headingSpaceFrom: Partial<Record<'before' | 'after', Breakpoint>> = {};
+  if (effectiveBlock.type === 'core/container' && compiled.flatData.rhythm === 'article' && resolveRenderVersion(options.renderVersion) >= HEADING_SPACE_RENDER_VERSION) {
+    for (const side of ['before', 'after'] as const) {
+      const from = firstSetBreakpoint(effectiveBlock.data?.[`heading_${side}_px`]);
+      if (from) headingSpaceFrom[side] = from;
+    }
+    const marks = (['before', 'after'] as const).filter(side => headingSpaceFrom[side] === 'mobile').map(side => `data-heading-${side}`);
+    if (marks.length) compiled.flatData.container_attributes_html = `${compiled.flatData.container_attributes_html ?? ''} ${marks.join(' ')}`.trim();
+  }
   // Link fields resolve to href/target/rel; a template that loops gets the
   // same derived values inside every array item (block-fields.ts).
   const loops = usesExtendedSections(template);
@@ -808,6 +823,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (Object.keys(rootAttrs).length > 0) {
     html = injectAttrsIntoFirstTag(html, rootAttrs);
   }
+  // Render version 23: a site template type's root carries data-block="<name>",
+  // the attribute its scoped stylesheet selects, unless the template sets one.
+  if (blockType.origin !== 'core' && !blockType.extension && resolveRenderVersion(options.renderVersion) >= BLOCK_ROOT_NAME_RENDER_VERSION) {
+    html = withBlockRootName(html, blockType.name);
+  }
 
   // Append a per-instance <style> block for responsive CSS variable
   // overrides. Mobile baseline values are already in the substituted
@@ -817,6 +837,13 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const taken = takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
     html = taken.html;
     html += renderResponsiveStyleBlock(bid, compiled.cssVars, compiled.mappedCss, resolveBreakpointWidths(effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints), options.renderVersion, taken.values);
+  }
+
+  const laterHeadingSpace = (['before', 'after'] as const).filter(side => headingSpaceFrom[side] && headingSpaceFrom[side] !== 'mobile');
+  if (laterHeadingSpace.length && compiled.hasOverrides) {
+    const widths = resolveBreakpointWidths(effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints);
+    const rules = laterHeadingSpace.map(side => `${mediaQuery(headingSpaceFrom[side]!, widths)} { ${headingSpaceCss(side, `[data-bid="${bid}"]`).replace(/\n/g, ' ')} }`).join('\n');
+    html += `<style data-bid="${bid}">${platformLayer('instance', rules, options.renderVersion)}</style>`;
   }
 
   if (columnThreshold !== null) {
@@ -844,8 +871,8 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) {
     return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
   }
-  const compiled = compileResponsiveData(effectiveBlock, blockType);
-  resolveFieldBindings(blockType, compiled.flatData, options.context);
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
+  resolveFieldBindings(blockType, compiled.flatData, options);
   const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
   const innerOptions: RenderBlocksOptions = {
     ...options,
@@ -1158,7 +1185,12 @@ function renderRepeaterItems(
   };
   const language = options.context?.page?.language ?? options.context?.site?.language;
   const key = view?.live ? liveListKey(data, data.item_block ? null : block.children, language) : '';
-  const emptyHtml = (value: unknown) => resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+  // Render version 23: the empty-state message can be centred or right-aligned across the whole list.
+  const emptyAlign = resolveRenderVersion(options.renderVersion) >= EMPTY_STATE_ALIGN_RENDER_VERSION && ['center', 'right'].includes(String(data.empty_state_align)) ? String(data.empty_state_align) : '';
+  const emptyHtml = (value: unknown) => {
+    const html = resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+    return emptyAlign ? `<div class="tr-repeater-empty tr-repeater-empty--${emptyAlign}">${html}</div>` : html;
+  };
   const renderedItems: string[] = [];
   const liveChoices = key ? view!.filters.map((_filter, index) => filterOptions(choices, index, language).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
@@ -1542,20 +1574,49 @@ const BINDING = /^\s*\{\{\s*((?:page|site|item|props|content_type)\.[\w.-]+)\s*\
 /** Field types whose bound value keeps its own type instead of becoming text. */
 const STRUCTURED_BINDING_TYPES = new Set(['array', 'object', 'list', 'link', 'boolean', 'number', 'page_ref_list', 'multiselect']);
 
+/** Field types that may hold tokens among other text (render version 23). */
+const INLINE_BINDING_TYPES = new Set(['text', 'textarea', 'url', 'email']);
+// `site.*` is not here: resolveAuthoredVariables expands it in the finished text.
+const INLINE_TOKEN = /(?<!\{)\{\{\s*((?:page|item|props|content_type)\.[\w.-]+)\s*\}\}(?!\})/g;
+
+/** True when the template prints the field as markup: its tokens then resolve, escaped, when the template is filled in. */
+function isRawField(blockType: BlockType, field: FieldDefinition): boolean {
+  return new RegExp(`\\{\\{\\{\\s*${field.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}\\}`).test(
+    [blockType.template, ...(blockType.render_versions ?? []).map(entry => entry.template)].join('\n'));
+}
+
+/** Tokens among other text. A value without a text form shows nothing. One pass: an inserted value is never read as a token. */
+function resolveInlineTokens(value: string, data: Record<string, unknown>, context: RenderContext | undefined): string {
+  if (!value.includes('{{')) return value;
+  return value.replace(INLINE_TOKEN, (_, token: string) => {
+    const resolved = resolveDottedToken(token, data, context);
+    if (resolved == null) return '';
+    if (typeof resolved !== 'object') return String(resolved);
+    return typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '';
+  });
+}
+
 /**
  * A block field may bind exactly to typed render context, e.g.
  * core/button.href = "{{item.pdf_url}}" or a composed block's heading text =
- * "{{props.title}}". Only a whole-value binding resolves, never a token inside
- * other text, and the value is never evaluated as a template again. Text-like
+ * "{{props.title}}". The value is never evaluated as a template again. From
+ * render version 23 a text field may also hold such tokens among other text
+ * ("Area: {{page.title}}", "tel:{{props.phone}}"). Text-like
  * fields receive text; arrays, objects, links, booleans and numbers keep their
  * value so a repeater can loop over `{{props.items}}`.
  */
-function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, context: RenderContext | undefined): void {
+function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown>, options: Pick<RenderBlocksOptions, 'context' | 'renderVersion'>): void {
+  const context = options.context;
+  // Blocks that carry their own code keep their text exactly as written.
+  const inlineTokens = resolveRenderVersion(options.renderVersion) >= INLINE_BINDINGS_RENDER_VERSION && !blockType.script_fields?.length;
   for (const field of blockType.schema ?? []) {
     const value = data[field.name];
     if (typeof value !== 'string') continue;
     const match = value.match(BINDING);
-    if (!match) continue;
+    if (!match) {
+      if (inlineTokens && INLINE_BINDING_TYPES.has(field.type) && !isRawField(blockType, field)) data[field.name] = resolveInlineTokens(value, data, context);
+      continue;
+    }
     const resolved = resolveDottedToken(match[1]!, data, context);
     if (STRUCTURED_BINDING_TYPES.has(field.type)) {
       data[field.name] = field.type === 'boolean' ? resolved === true
@@ -1564,8 +1625,23 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
     } else {
       data[field.name] = resolved == null ? '' : typeof resolved === 'object' ? (typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '') : String(resolved);
     }
-    if (field.type === 'color' && typeof data[field.name] === 'string') data[field.name] = colorCss(data[field.name] as string);
+    if (field.type === 'color' && typeof data[field.name] === 'string') data[field.name] = colorCss(data[field.name] as string, options.renderVersion);
   }
+}
+
+/** The smallest breakpoint at which a responsive number field has a value (inherited upward), or undefined. */
+const HEADING_SPACE_FIELDS: ReadonlySet<string> = new Set(['heading_before_px', 'heading_after_px']);
+
+function firstSetBreakpoint(value: unknown): Breakpoint | undefined {
+  if (!isResponsiveValue(value)) return hasFieldValue(value) ? 'mobile' : undefined;
+  return (['mobile', 'tablet', 'laptop', 'desktop', 'wide'] as const).find(bp => hasFieldValue((value as Record<string, unknown>)[bp]));
+}
+
+/** A number field's value is set: a number, numeric text or a responsive value with one. */
+function hasFieldValue(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value === 'string') return value.trim() !== '';
+  return !!value && typeof value === 'object' && Object.values(value as Record<string, unknown>).some(hasFieldValue);
 }
 
 /** True when `index` into `s` falls inside an HTML tag (between < and >). */
@@ -2265,6 +2341,7 @@ function versionSettingAttributes(blockType: BlockType, data: Record<string, unk
 function compileResponsiveData(
   block: Block,
   blockType: BlockType,
+  renderVersion?: number,
 ): ResponsiveCompileResult {
   // API imports and repeater items can omit editor defaults. Resolve them
   // here as well, preserving authored false, zero, null and empty strings.
@@ -2281,8 +2358,8 @@ function compileResponsiveData(
     for (const field of fields) {
       const raw = values[field.name];
       if (field.type === 'color') {
-        if (typeof raw === 'string') values[field.name] = BINDING.test(raw) ? raw : colorCss(raw);
-        else if (field.responsive && isResponsiveValue(raw)) values[field.name] = Object.fromEntries(Object.entries(raw as object).map(([bp, val]) => [bp, typeof val === 'string' ? colorCss(val) : '']));
+        if (typeof raw === 'string') values[field.name] = BINDING.test(raw) ? raw : colorCss(raw, renderVersion);
+        else if (field.responsive && isResponsiveValue(raw)) values[field.name] = Object.fromEntries(Object.entries(raw as object).map(([bp, val]) => [bp, typeof val === 'string' ? colorCss(val, renderVersion) : '']));
       } else if (field.fields) {
         if (Array.isArray(raw)) values[field.name] = raw.map(item => { if (!item || typeof item !== 'object') return item; const copy = { ...item }; resolveColors(field.fields!, copy); return copy; });
         else if (raw && typeof raw === 'object') { const copy = { ...raw } as Record<string, unknown>; resolveColors(field.fields, copy); values[field.name] = copy; }
@@ -2302,6 +2379,11 @@ function compileResponsiveData(
   for (const field of responsiveFields) {
     const raw = data[field.name];
     if (!isResponsiveValue(raw)) continue;
+    // A field that became responsive later renders a breakpoint object as unset before that version.
+    if (field.responsive_from && resolveRenderVersion(renderVersion) < field.responsive_from) {
+      delete flatData[field.name];
+      continue;
+    }
 
     // Token field with a CSS map: the value (e.g. 'icon-left') isn't usable
     // CSS, so emit the MAPPED declarations per breakpoint instead of the raw
@@ -2326,9 +2408,15 @@ function compileResponsiveData(
       continue;
     }
 
+    // Render version 23: a container's heading spacing set only from a larger
+    // breakpoint is unset below it, so phones keep the default heading space.
+    const from = block.type === 'core/container' && HEADING_SPACE_FIELDS.has(field.name) && resolveRenderVersion(renderVersion) >= HEADING_SPACE_RENDER_VERSION
+      ? firstSetBreakpoint(raw) : undefined;
+    if (from && from !== 'mobile') delete flatData[field.name];
     // Resolve baseline (mobile) and emit deltas for each larger BP.
     let prev: unknown = undefined;
     for (const bp of bps) {
+      if (from && bps.indexOf(bp) < bps.indexOf(from)) continue;
       const v = resolveResponsive(raw as never, bp);
       if (v === undefined) continue;
       if (bp === 'mobile') {
@@ -2530,7 +2618,7 @@ function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions
       compositionPath.delete(expanded.blockType.id);
     }
     if (expanded?.blockType.container === 'repeater') {
-      const data = compileResponsiveData(expanded.block, expanded.blockType).flatData;
+      const data = compileResponsiveData(expanded.block, expanded.blockType, renderVersion).flatData;
       onList?.(data);
       const itemType = String(data.item_block ?? '');
       const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState } from 'react';
 import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
-  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
+  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
 import { Monitor } from 'lucide-react';
 import RichTextInput from './RichTextInput';
@@ -12,9 +12,9 @@ import LinkFieldInput from './LinkFieldInput';
 import MediaPicker from './MediaPicker';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
 
-import { EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteFontsContext, SiteStylesContext } from './editor-context';
+import { EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
-export { EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteFontsContext, SiteStylesContext } from './editor-context';
+export { EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 
 export default function FieldInput({
   siteId, field, value, onChange, responsive, activeBp, hasOwn, triState = false, siteWidths,
@@ -554,7 +554,9 @@ const smallActionBtn: React.CSSProperties = {
 function PaletteField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (value: unknown) => void }) {
   const [custom, setCustom] = useState(false);
   useEffect(() => { if (value === undefined || value === null || value === '') setCustom(false); }, [value]);
-  const named = (COLOR_TOKENS as readonly string[]).includes(value) || !value;
+  // The site's own colours (render version 23) are chosen by name like the theme colours; a name it does not have stays an error.
+  const own = [...ownColorNames(useContext(SiteColorsContext), useContext(RenderVersionContext) ?? 0)].sort();
+  const named = (COLOR_TOKENS as readonly string[]).includes(value) || own.includes(value) || !value;
   const isCustom = custom || !named;
   return <>
     <select id={id} aria-label={label} value={isCustom ? '__custom' : value} style={selectInput} onChange={event => {
@@ -564,6 +566,7 @@ function PaletteField({ id, label, value, onChange }: { id: string; label: strin
     }}>
       <option value="">Default</option>
       <optgroup label="Site palette">{COLOR_TOKENS.map(token => <option key={token} value={token}>{token.replaceAll('_', ' ')}</option>)}</optgroup>
+      {own.length > 0 && <optgroup label="Own colours">{own.map(name => <option key={name} value={name}>{name.replaceAll('_', ' ')}</option>)}</optgroup>}
       <option value="__custom">Custom colour (exception)…</option>
     </select>
     {isCustom && <>

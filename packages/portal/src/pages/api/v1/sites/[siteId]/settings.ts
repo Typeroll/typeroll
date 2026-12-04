@@ -43,7 +43,7 @@ import { setSubmissionRetention, siteSubmissionRetentionDays, submissionRetentio
 import { normalizeStagingUrl, normalizeTwitterHandle, parseOrganizationInput } from '../../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../../lib/fonts/font-library';
 import { handoverWriteErrors, normalizedHandover } from '../../../../../lib/site-handover-write';
-import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
+import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, resolveRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, ownColorError, OWN_PALETTE_RENDER_VERSION, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
 
 const TOP_LEVEL = new Set([
   'typography', 'design_scales', 'agent_instructions', 'responsive_breakpoints', 'site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'trailing_slash', 'iframe_allowed_hosts', 'default_seo_suffix',
@@ -268,10 +268,14 @@ export const PATCH: APIRoute = async ({ request, params }) => {
         if (value !== null && !isOnColorValue(value)) return apiError(`colors.${key} must be a hex colour such as "#ffffff" (#rgb or #rrggbb), or null for the automatic choice`, 400);
       } else if (key === 'surface_hover') {
         if (value !== null && !isOnColorValue(value)) return apiError('colors.surface_hover must be a hex colour, or null for the derived shade', 400);
-      } else if (value === null) {
-        return apiError(`colors.${key} cannot be cleared; only on_primary, on_secondary and on_accent are optional`, 400);
+      } else if (value === null && (THEME_COLOR_KEYS as readonly string[]).includes(key)) {
+        return apiError(`colors.${key} cannot be cleared; only on_primary, on_secondary, on_accent, surface_hover and colours of your own are optional`, 400);
       } else if ((THEME_COLOR_KEYS as readonly string[]).includes(key)) {
         const error = themeColorError(key, value);
+        if (error) return apiError(error, 400);
+      } else if (value !== null) {
+        // A colour of the site's own (blush): null removes it, a value needs a usable name and a colour.
+        const error = ownColorError(key, value);
         if (error) return apiError(error, 400);
       }
     }
@@ -381,6 +385,12 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   // (the render version picks the automatic on_* colours); say so instead of
   // failing the write. An explicit on_* colour is kept even when it is hard to
   // read: it is the site's choice, reported with both measures.
+  if (body.colors && typeof body.colors === 'object') {
+    const own = Object.entries(body.colors as Record<string, unknown>).filter(([key, value]) => value !== null && key !== 'surface_hover'
+      && !(THEME_COLOR_KEYS as readonly string[]).includes(key) && !(ON_COLOR_TOKENS as readonly string[]).includes(key)).map(([key]) => key);
+    const version = resolveRenderVersion(update.render_version ?? existing.render_version);
+    if (own.length && version < OWN_PALETTE_RENDER_VERSION) warnings.push(`Blocks and styles cannot use these colours at render version ${version}: ${own.join(', ')}. They use ${THEME_COLOR_KEYS.join(', ')}. From render version ${OWN_PALETTE_RENDER_VERSION} every colour of your own is written as --color-<name> and colour fields accept its name. Send null to remove a colour of your own.`);
+  }
   if (update.colors || update.render_version !== undefined) {
     const { styles, colors, renderVersion, registry } = await readStyles(ctx);
     warnings.push(...onColorWarnings(colors, renderVersion));

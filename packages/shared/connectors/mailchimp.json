@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "id": "mailchimp",
+  "name": "Mailchimp",
+  "group": "marketing",
+  "order": 170,
+  "connection": [
+    {
+      "key": "user_id",
+      "label": "Connected Site ID",
+      "placeholder": "abc123def456",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "help": "Only for pop-up forms and site tracking. Optional."
+    },
+    {
+      "key": "api_key",
+      "label": "API key",
+      "secret": true,
+      "placeholder": "…-us21",
+      "help": "For adding people from forms. Mailchimp → Profile → Extras → API keys. It ends with the data centre, for example -us21.",
+      "pattern": "^[A-Za-z0-9]{10,64}-[a-z]{2,4}[0-9]{1,3}$"
+    }
+  ],
+  "tag": {
+    "consent": "marketing",
+    "placement": "body_end",
+    "html": "<script id=\"mcjs\">!function(c,h,i,m,p){m=c.createElement(h),p=c.getElementsByTagName(h)[0],m.async=1,m.src=i,p.parentNode.insertBefore(m,p)}(document,\"script\",\"https://chimpstatic.com/mcjs-connected/js/users/{{user_id}}.js\");</script>"
+  },
+  "description": "Show your Mailchimp pop-up forms and add people from your forms to an audience.",
+  "docs": "https://mailchimp.com/help/about-api-keys/",
+  "form_action": {
+    "label": "Add to a Mailchimp audience",
+    "description": "Add the person to a Mailchimp audience. Someone who has unsubscribed stays unsubscribed.",
+    "hosts": [
+      "*.api.mailchimp.com"
+    ],
+    "basic": {
+      "username": "typeroll",
+      "password": "{{api_key}}"
+    },
+    "fields": [
+      {
+        "key": "audience_id",
+        "type": "text",
+        "label": "Audience ID",
+        "required": true,
+        "pattern": "^[A-Za-z0-9]{6,20}$",
+        "help": "Mailchimp → Audience → Settings → Audience name and defaults."
+      },
+      {
+        "key": "email_field",
+        "type": "form_field",
+        "label": "Email field",
+        "required": true,
+        "default": "email",
+        "format": "email",
+        "help": "The form field that holds the email address."
+      },
+      {
+        "key": "merge_fields",
+        "type": "field_map",
+        "label": "Other fields",
+        "pattern": "^[A-Z][A-Z0-9_]{0,9}$",
+        "upper": true,
+        "max": 30,
+        "help": "Optional. Mailchimp tag = form field, for example: FNAME=first_name, LNAME=last_name"
+      },
+      {
+        "key": "tags",
+        "type": "list",
+        "label": "Tags",
+        "max": 10,
+        "help": "Optional, comma-separated."
+      },
+      {
+        "key": "double_opt_in",
+        "type": "boolean",
+        "label": "Ask new people to confirm by email",
+        "default": true
+      }
+    ],
+    "requests": [
+      {
+        "method": "PUT",
+        "url": "https://{{api_key|after:-}}.api.mailchimp.com/3.0/lists/{{audience_id}}/members/{{email_field|trim|lower|md5}}",
+        "json": {
+          "email_address": "{{email_field}}",
+          "status_if_new": {
+            "$if": "double_opt_in",
+            "then": "pending",
+            "else": "subscribed"
+          },
+          "merge_fields": "{{merge_fields}}"
+        }
+      },
+      {
+        "when": "tags",
+        "method": "POST",
+        "url": "https://{{api_key|after:-}}.api.mailchimp.com/3.0/lists/{{audience_id}}/members/{{email_field|trim|lower|md5}}/tags",
+        "json": {
+          "tags": {
+            "$each": "tags",
+            "as": {
+              "name": "{{item}}",
+              "status": "active"
+            }
+          }
+        }
+      }
+    ],
+    "error": "title"
+  }
+}

@@ -8,7 +8,9 @@ Migrate [source URL] to Typeroll, Organization [ID/name], Site [ID/name], Versio
 Text: [preserve existing wording / renew against an agreed editorial brief].
 Design and images: [preserve / renew against an agreed design brief].
 Read AGENTS.md and use workflows/interview.md for missing decisions.
-Read tr-migration-evidence, then tr-migrate-wp (or the appropriate source recipe).
+Use the skill typeroll-migrate: inventory, model, prototype, import, compare, hand over.
+Read tr-migration-evidence. Decide the content type and template of every page first. Show me the content
+model before anything is imported, and the prototype before everything is.
 Confirm the target and import readiness before writes. Inventory URLs, content,
 media, templates and integrations; record both choices and exceptions in brief/migration.md.
 Build and verify one prototype per distinct layout before bulk reconstruction.
@@ -22,10 +24,15 @@ Report unverified items separately. Do not publish, switch DNS or send messages
 without explicit approval.
 ```
 
+The six steps, their commands and what makes each pass are in the skill
+typeroll-migrate. Results are saved in qa/migration/; `migration.py status` says
+what comes next. The scripts refuse to go on without the owner's approvals.
+
 The managed importer stages cleaned HTML, media and shared references in Review.
 The external agent can then reconstruct those Pages; no manual editor conversion
 is required. An agent can also build block Pages directly from source material.
-Neither path includes an automatic HTML-to-blocks converter. Read and preserve the
+Neither path includes an HTML-to-blocks converter: the agent builds every page,
+and the starter's scripts only fetch, write and check. Read and preserve the
 full source before switching modes, then save/read back and preview the rebuilt
 Page on the selected Version. Never publish an empty intermediate block Page.
 
@@ -36,9 +43,9 @@ and URL continuity contract. Planning choices are not migration API fields.
 
 ## Repeatable reconstruction and acceptance
 
-Read workflows/design.md and scripts/README.md. First check whether public
-WordPress REST + HTML covers the source; use tr-migrate-wp's access decision
-table before asking for a helper plugin. Inventory both Pages and posts plus
+Read workflows/design.md and scripts/README.md. The pages as visitors see them are
+the source. Use the table in typeroll-migrate-sources before asking for an export
+or a helper plugin. Inventory both Pages and posts plus
 internal links and known old slugs. A sitemap alone is not complete.
 
 Crawl and copy slowly on your own computer: an ISP, router or DNS resolver can

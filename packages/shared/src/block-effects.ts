@@ -63,6 +63,19 @@ export function backgroundMediaFields(withImage: boolean): FieldDefinition[] {
 /** Where text sits over media, as CSS for each of the nine places. */
 const TEXT_PLACES = ['top-start', 'top-center', 'top-end', 'center-start', 'center', 'center-end', 'bottom-start', 'bottom-center', 'bottom-end'] as const;
 const PLACE_LABELS = ['Top left', 'Top center', 'Top right', 'Middle left', 'Middle', 'Middle right', 'Bottom left', 'Bottom center', 'Bottom right'];
+/** Render version from which a section's minimum height can differ per screen size. */
+export const SECTION_MIN_HEIGHT_RESPONSIVE_RENDER_VERSION = 23;
+const SECTION_MIN_HEIGHTS: Readonly<Record<string, string>> = { sm: '24rem', md: '36rem', lg: '48rem', screen: 'calc(100svh - var(--tr-header-height, 0px))' };
+/**
+ * A section's minimum height above phones (render version 23), as the
+ * data-min-h rules below give it on phones: the height, and the column that
+ * places the text in it.
+ */
+const SECTION_MIN_HEIGHT_CSS: Readonly<Record<string, string>> = {
+  auto: 'min-block-size:auto;',
+  ...Object.fromEntries(Object.entries(SECTION_MIN_HEIGHTS).map(([size, height]) => [size, `min-block-size:${height};display:flex;flex-direction:column;justify-content:var(--text-y, flex-start);`])),
+};
+
 function placeCss(place: string): string {
   const [y, x] = place === 'center' ? ['center', 'center'] : place.split('-') as [string, string];
   const justify = { top: 'flex-start', center: 'center', bottom: 'flex-end' }[y]!;
@@ -96,7 +109,9 @@ export function textOverMediaFields(withPlacement: boolean): FieldDefinition[] {
       { name: 'text_position', type: 'select', label: 'Text position', options: [...TEXT_PLACES], option_labels: PLACE_LABELS, default: 'top-center', responsive: true,
         responsive_css: Object.fromEntries(TEXT_PLACES.map(place => [place, placeCss(place)])), ...v14,
         help: 'Where the text sits over the background, for each screen size. Give the section a height so there is room to move it.' } as FieldDefinition,
-      { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], option_labels: ['Content', 'Small', 'Medium', 'Large', 'Full screen'], default: 'auto', ...v14 } as FieldDefinition,
+      { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], option_labels: ['Content', 'Small', 'Medium', 'Large', 'Full screen'], default: 'auto', ...v14,
+        responsive: true, responsive_from: SECTION_MIN_HEIGHT_RESPONSIVE_RENDER_VERSION, responsive_css: SECTION_MIN_HEIGHT_CSS,
+        help: 'From render version 23 it can differ per screen size, for example full screen on desktop and content height on phones.' } as FieldDefinition,
     ] : []),
   ];
   return fields;
@@ -255,6 +270,8 @@ export function lightboxAttributes(language: unknown): Record<string, string> {
   };
 }
 
+const boundValue = (value: unknown) => typeof value === 'string' && /\{\{[^}]+\}\}/.test(value);
+
 /** Which shared effects a block tree uses, so only their CSS and runtimes ship. */
 export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgroundVideo: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean } {
   const used = { motion: false, backgroundVideo: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false };
@@ -264,7 +281,8 @@ export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgr
       if (MOTION_BLOCK_TYPES.has(block.type) && MOTION_VALUES.has(String(data.motion ?? ''))) used.motion = true;
       if (block.type in BACKGROUND_MEDIA_TYPES) {
         if (videoFileAddress(data.background_video) || videoSources(data.background_video_sources).length) { used.backgroundVideo = true; used.backgroundMedia = true; }
-        if (BACKGROUND_MEDIA_TYPES[block.type] && mediaAddress(data.background_image)) used.backgroundMedia = true;
+        // A template can bind the picture to a page field ({{page.hero_image}}); it is known only per page, so its styles ship.
+        if (BACKGROUND_MEDIA_TYPES[block.type] && (mediaAddress(data.background_image) || boundValue(data.background_image))) used.backgroundMedia = true;
       }
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;

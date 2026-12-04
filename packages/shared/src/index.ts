@@ -38,6 +38,8 @@ export * from './page-template-starters.js';
 export * from './site-compositions.js';
 export * from './site-template-capabilities.js';
 export * from './integrations.js';
+export * from './connectors.js';
+export { CONNECTOR_CATALOG } from './connector-catalog.generated.js';
 export * from './site-lifecycle.js';
 export * from './publishing-mode.js';
 export * from './page-refs.js';
@@ -111,7 +113,7 @@ export * from './derived-source.js';
 
 export * from './pages-redirects.js';
 export * from './pages-redirect-limits.mjs';
-export { TOKEN_SCALES, FONT_ROLES, tokenScale, scaleValue, scaleCss, spacingCss, validColor, colorCss, designScalesCss, designScalesError, resolvedDesignScales, responsiveDesignScalesCss, typographyError, TYPOGRAPHY_DEFAULTS, type TypographySettings, type TokenScale, type DesignScales } from './design-tokens.js';
+export { TOKEN_SCALES, FONT_ROLES, tokenScale, scaleValue, scaleCss, spacingCss, validColor, colorCss, isOwnColorName, ownColorKeyError, OWN_COLOR_KEY_PATTERN, designScalesCss, designScalesError, resolvedDesignScales, responsiveDesignScalesCss, typographyError, TYPOGRAPHY_DEFAULTS, type TypographySettings, type TokenScale, type DesignScales } from './design-tokens.js';
 export * from './design-token-audit.js';
 export * from './site-css-lint.js';
 export * from './json-ld-check.js';

@@ -67,7 +67,8 @@ export async function contentSnapshot(store: Store, orgId: string, siteId: strin
   {
     const appsDoc = await store.getDoc<SiteApps>(paths.apps(orgId, siteId));
     const { publicAppsSnapshot } = await import('./apps/config');
-    const publicApps = publicAppsSnapshot(appsDoc ?? undefined);
+    const { appDefsFor } = await import('./apps/registry');
+    const publicApps = publicAppsSnapshot(appsDoc ?? undefined, await appDefsFor(orgId));
     if (publicApps.apps?.analytics?.enabled) {
       const { analyticsEventEmbedInfo } = await import('./apps/analytics-events');
       const embed = analyticsEventEmbedInfo(orgId, siteId);

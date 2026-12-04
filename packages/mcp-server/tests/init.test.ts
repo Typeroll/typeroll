@@ -12,13 +12,26 @@ describe('agent-neutral workspace', () => {
   const read = (name: string) => fs.readFile(path.join(dir, name), 'utf8');
   it('creates a small non-secret scaffold with on-demand recipes and no client lock-in', async () => {
     await runInit({ dir });
-    expect(await fs.readdir(dir)).not.toContain('.claude');
+    // The migration skills have one text, placed where Claude Code and Codex look for skills.
+    const names = ['typeroll-migrate', 'typeroll-migrate-sources'];
+    for (const folder of ['.claude', '.agents']) expect((await fs.readdir(path.join(dir, folder, 'skills'))).sort()).toEqual(names);
+    expect(await fs.readdir(path.join(dir, '.claude'))).toEqual(['skills']);
+    for (const name of names) {
+      const text = await read(`.claude/skills/${name}/SKILL.md`);
+      expect(text).toBe(await read(`.agents/skills/${name}/SKILL.md`));
+      expect(text).toContain(`name: ${name}\n`);
+      expect(text.length).toBeLessThan(6000);
+      // Scripts a skill names exist.
+      for (const [, script] of text.matchAll(/\b([a-z_]+\.(?:py|cjs))\b/g)) await fs.access(path.join(dir, 'scripts/typeroll', script!));
+    }
+    expect(await read('CLAUDE.md')).toContain('@AGENTS.md');
+    expect(await fs.readdir(dir)).not.toContain('skills');
     expect(await fs.readdir(dir)).not.toContain('typeroll-skills');
     expect(await readWorkspace(dir)).toEqual(defaultWorkspace);
     expect(await read('AGENTS.md')).toContain('describe_tool');
     expect(await read('AGENTS.md')).not.toContain('loads them automatically');
     // Help that used to live only in the portal chat reaches the workspace agent.
-    for (const pointer of ['tr-edit-site', 'add_faq_schema', 'tr-starter-design', 'ai_not_enabled', 'tr-migration-evidence', 'tr-migrate-wp', 'tr-import-url']) expect(await read('AGENTS.md')).toContain(pointer);
+    for (const pointer of ['tr-edit-site', 'add_faq_schema', 'tr-starter-design', 'ai_not_enabled', 'tr-migration-evidence', 'tr-migrate-wp', 'tr-import-url', 'typeroll-migrate']) expect(await read('AGENTS.md')).toContain(pointer);
     expect(await read('.gitignore')).toContain('.mcp.json');
     expect(await read('.gitignore')).toContain('.env');
     expect(await read('brief/site.md')).toContain('Editorial constraints');

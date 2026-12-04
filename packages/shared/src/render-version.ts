@@ -245,7 +245,31 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A card with a download link (download_url_field) or an unlinked title still keeps separate links, because the download goes somewhere else.',
     ],
   },
+  {
+    version: 23, core_version: '0.3.84', title: 'Fields inside text',
+    changes: [
+      'A text, link or email field of a block may hold {{page.…}}, {{item.…}}, {{props.…}} and {{content_type.…}} among other text, such as "Area: {{page.title}}" or "tel:{{props.phone}}". Before, only a field that held nothing but the token resolved, and a token among other text was shown as typed. Rich text already resolved such tokens and is unchanged.',
+      'A value is inserted as text. One that is missing, a list or a group shows nothing. Fields of blocks with their own code (Embed) are unchanged.',
+      'Every colour of the site\'s own palette (a colors key such as blush) is written as --color-<key>, with underscores as dashes, and colour fields of blocks accept its name: a container or section background "blush" shows that colour. Before, only the theme colours were written and such a name showed nothing.',
+      'In a container with the article rhythm, heading_before_px and heading_after_px are the space before and after its Heading and Rich heading blocks, in a flowing (semantic) container as in a flex column. Before, the space between blocks and the heading block\'s own margin were added on top. Without these values the spacing is unchanged.',
+      'A section\'s minimum height can differ per screen size (min_height as { mobile, tablet, laptop, desktop, wide }).',
+      'A list\'s empty-state message can be centred or right-aligned (empty_state_align); it then spans the whole list instead of its first column.',
+      'Share buttons can be filled in each service\'s colour with a white symbol (variant: brand; email and Copy link use the primary colour) and be round, rounded or square (shape).',
+      'A button can show its icon before the label (icon_position: before), such as a document symbol before "Download".',
+      'In a container, heading_before_px and heading_after_px set only from a larger screen size apply from there; on smaller screens the headings keep the space of a container without them. Before, the first value set applied on phones too.',
+      'The root element of a site block type written as a template carries data-block="<name>" when its template does not set data-block itself, so the type\'s styles (scoped to [data-block="<name>"] and :scope) apply. Before, they matched nothing unless the template wrote the attribute.',
+    ],
+  },
 ];
+
+/** Render version from which the root of a site template block type carries `data-block="<name>"` (block-css-scope.ts). */
+export const BLOCK_ROOT_NAME_RENDER_VERSION = 23;
+
+/** Render version from which a site's own palette colours become `--color-<key>` and colour fields accept their names. */
+export const OWN_PALETTE_RENDER_VERSION = 23;
+
+/** Render version from which a field's tokens resolve among other text. */
+export const INLINE_BINDINGS_RENDER_VERSION = 23;
 
 /** Render version from which an action label (same destination as the title) keeps a Post card's whole-card link. */
 export const WHOLE_CARD_ACTION_RENDER_VERSION = 22;

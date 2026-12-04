@@ -206,6 +206,12 @@ Use the site's design values (`var(--color-primary)`) and
 [named styles](../styles/) instead of fixed colours, so the block follows the
 site's look.
 
+The prefix is `[data-block="<name>"]`. From render version 23 the root element
+of a template gets `data-block="<name>"` unless the template sets `data-block`
+itself. Before 23 the template has to write it on its root element, or none of
+the styles apply; validation, create and update warn when a template with
+styles lacks it at the site's render version.
+
 ## Preview, validation and starters
 
 Every write is checked before it is stored. Problems come back with a path

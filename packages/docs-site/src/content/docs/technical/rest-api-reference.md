@@ -163,6 +163,31 @@ Send one test through the stored Organization mail account, only when the user r
 | --- | --- | --- | --- | --- |
 | `to` | body | string | yes |  |
 
+### `install_integration`
+
+`POST /api/v1/organization/integrations`
+
+Permission: `admin`
+
+Add a tool to the organization from a description (JSON data, never code): the values the owner supplies, the tag it adds to pages and the requests a form sends. Format: https://typeroll.com/docs/apps/integration-descriptions/. Use dry_run: true first to check it. The description decides what is added to pages and where form data goes, so install only what the person has approved. A tool that needs OAuth or code of its own is an Extension instead. Requires an organization API key or a personal connection of an owner or administrator.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `description` | body | object | yes | The description. |
+| `dry_run` | body | boolean | no | Only check it. |
+
+### `remove_integration`
+
+`DELETE /api/v1/organization/integrations/{tool_id}`
+
+Permission: `admin`
+
+Remove a tool the organization installed, from every site. Forms that use it stop sending to it; its tag leaves pages at the next publication. Bundled tools cannot be removed. Requires an organization API key or a personal connection of an owner or administrator.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `tool_id` | path | string | yes | Id of a tool with source "organization" in list_integrations. |
+
 ### `list_organization_analytics`
 
 `GET /api/v1/organization/analytics`
@@ -1730,7 +1755,7 @@ Add a font file to the site's Fonts library (not the media library), so a role c
 
 Permission: `read`
 
-List the action types a form can run after a submission (core "email" and "webhook" plus types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. Read this before writing `actions` with create_form/update_form. Admin permission required.
+List the action types a form can run after a submission (core "email" and "webhook", connected tools as "connector:&lt;tool&gt;", and types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. available_integrations names tools the site has not connected yet. Read this before writing `actions` with create_form/update_form. Admin permission required.
 
 ## Site: Forms
 
@@ -2004,6 +2029,28 @@ Send one synthetic Meta Conversions API event with the site's test event code (I
 | --- | --- | --- | --- | --- |
 | `meta_event` | body | "Lead" \| "CompleteRegistration" | no | Event name to test. Default Lead. |
 
+### `list_integrations`
+
+`GET /api/v1/sites/{siteId}/integrations`
+
+Permission: `admin`
+
+List every third-party tool the site can use (analytics, advertising, chat, newsletters, CRM): what each does (pages, forms, blocks), whether it is connected, its fields, its form action type and the forms that use it. Secrets are never returned. Admin permission required.
+
+### `update_integration`
+
+`DELETE /api/v1/sites/{siteId}/integrations/{tool_id}`
+
+Permission: `admin`
+
+Connect a tool, or change its values (fields from list_integrations). Omitted values are kept; null clears one. disconnect: true removes all of them, and forms stop sending to the tool. A tool for pages shows after the next publication; a tool for forms is then added to a form's actions as its action_type. Secrets are encrypted. Admin permission required.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `tool_id` | path | string | yes | Id from list_integrations, for example mailchimp. |
+| `values` | query | object | no | Field key → value, or null to clear it. |
+| `disconnect` | query | boolean | no |  |
+
 ## Site: Internal links
 
 ### `check_internal_links`
@@ -2159,7 +2206,7 @@ Mint a temporary signed PUT URL for direct-to-R2 upload; use the returned expiry
 
 Permission: `write`
 
-Fetch an image (or PDF) from any public URL and push it to the site's media library in one call. The organization's media transfer Worker downloads the source from verified public HTTP(S) destinations straight into the organization's storage; private addresses and unsafe redirects are refused. Integrity-safe: the bytes are streamed, never transcribed as base64 through the model, so (unlike a large `upload_media_inline` payload) they can't be silently corrupted in transit. Returns { media_id, cdn_url, filename, finalize, import }. When the media record was created but the copy failed for a passing reason (a busy or rate-limited source, an interrupted transfer, a transfer Worker 5xx), the call answers HTTP 202 with import.state "pending", import.error_code, import.retry { automatic: true, next_attempt_at } and cdn_url/finalize null: the site's media migration retries the copy after 1, 5, 15, 30 and 60 minutes. Do not import it again; poll read_media until import.state is "complete" before referencing the file in published content. A refused source (4xx) is an error and leaves no new record; an existing pending record is retained with import.state failed and automatic retries stopped. Each upload queues image preparation (finalize.preparation): one job per site on the organization's shared build engine, started once uploads have been quiet for 30 s (at most 5 min after the first), so a series of uploads shares one job. get_media_preparation returns its build_job_id; let it finish, like any other active build, before publishing another site of the organization.
+Fetch an image, PDF, or MP4/WebM film from any public URL and push it to the site's media library in one call. The organization's media transfer Worker downloads the source from verified public HTTP(S) destinations straight into the organization's storage; private addresses and unsafe redirects are refused. Integrity-safe: the bytes are streamed, never transcribed as base64 through the model, so (unlike a large `upload_media_inline` payload) they can't be silently corrupted in transit. Returns { media_id, cdn_url, filename, finalize, import }. When the media record was created but the copy failed for a passing reason (a busy or rate-limited source, an interrupted transfer, a transfer Worker 5xx), the call answers HTTP 202 with import.state "pending", import.error_code, import.retry { automatic: true, next_attempt_at } and cdn_url/finalize null: the site's media migration retries the copy after 1, 5, 15, 30 and 60 minutes. Do not import it again; poll read_media until import.state is "complete" before referencing the file in published content. A refused source (4xx) is an error and leaves no new record; an existing pending record is retained with import.state failed and automatic retries stopped. Each upload queues image preparation (finalize.preparation): one job per site on the organization's shared build engine, started once uploads have been quiet for 30 s (at most 5 min after the first), so a series of uploads shares one job. get_media_preparation returns its build_job_id; let it finish, like any other active build, before publishing another site of the organization.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2174,7 +2221,7 @@ Fetch an image (or PDF) from any public URL and push it to the site's media libr
 
 Permission: `write`
 
-Upload 1–50 public images/PDFs (max 25 MiB each) in one MCP call. Uses the same integrity-safe download → signed PUT → finalize pipeline as upload_media_from_url, with four concurrent workers. Returns one result per source URL; individual failures do not abort the batch. A result with pending: true has a media record whose copy is retried automatically (see upload_media_from_url); `pending` counts them; `succeeded` counts only completed imports. Uploads queue image preparation as upload_media_from_url describes; consecutive batches share one preparation job while each starts within 30 s of the previous one.
+Upload 1–50 public images, PDFs or MP4/WebM films (max 25 MiB each; a larger file must be made smaller first, as media_fit.py in a migration workspace does) in one MCP call. Uses the same integrity-safe download → signed PUT → finalize pipeline as upload_media_from_url, with four concurrent workers. Returns one result per source URL; individual failures do not abort the batch. A result with pending: true has a media record whose copy is retried automatically (see upload_media_from_url); `pending` counts them; `succeeded` counts only completed imports. Uploads queue image preparation as upload_media_from_url describes; consecutive batches share one preparation job while each starts within 30 s of the previous one.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2439,7 +2486,7 @@ Record the reviewed SEO/content parity evidence used by the launch report. This 
 
 Permission: `read`
 
-Return the launch decision report with separate inventory, exclusion-reason, internal-link, deployed URL parity, deploy freshness, reviewed SEO/content parity, migration fidelity and script requirements. scripts lists copied source-platform scripts (WordPress plugins, theme, jQuery, page builders, cookie plugins), tracking code outside the consent gate, and analytics/advertising integrations without the cookie banner; each blocks launch. warnings lists findings that do not block launch, such as broken_fragment_links (links whose #fragment is missing on the target Page). launch_ready is false when any evidence is absent, incomplete, failed, targets an old origin, or predates the latest hosted deploy. Use this final gate instead of treating zero unhandled URLs as launch readiness.
+Return the launch decision report with separate inventory, exclusion-reason, internal-link, deployed URL parity, deploy freshness, reviewed SEO/content parity, migration fidelity and script requirements. scripts lists copied source-platform scripts (WordPress plugins, theme, jQuery, page builders, cookie plugins), tracking code outside the consent gate, and analytics/advertising integrations without the cookie banner; each blocks launch. warnings lists findings that do not block launch, such as broken_fragment_links (links whose #fragment is missing on the target Page) and content_type_without_template (missing_templates lists the types whose Pages repeat one layout). launch_ready is false when any evidence is absent, incomplete, failed, targets an old origin, or predates the latest hosted deploy. Use this final gate instead of treating zero unhandled URLs as launch readiness.
 
 ## Site: Migration urls
 
@@ -2947,7 +2994,7 @@ Read up to 200 pages in a single call. Returns pages_by_id — a map keyed by pa
 
 Permission: `write`
 
-Create a new page. Defaults to blocks mode (same as the portal UI's "New page" button) and seeds the tree with a heading + prose block so the editor is never blank. Pass html_content (or content_mode="html") to opt into raw-HTML mode instead. Slug is derived from the title when omitted. Default status is "draft". Address conflicts: an explicit slug or path that another page already uses (drafts and unsaved drafts included) fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; the address is never changed silently. Only a title-derived slug is numbered (e.g. "tack" → "tack-2"), and the response then carries warnings: [{ code: "slug_adjusted", requested, slug, path, conflicting_page_id }]. Homepage convention: pass slug="" (empty string) or omit slug and set title to "Home"; the server stores it under id "home" with slug "". Slug must be a single path segment (no slashes). For nested URLs like /erbjudanden/sommar or /tjanster/design, set the optional `path` field explicitly — e.g. path="/erbjudanden/sommar". For pages with the same schema use a content type with route_template (see tr-blog), but for a small group of bespoke pages sharing a URL prefix, `path` is the right primitive. Returns the created page (blocks for blocks-mode, html_content for html-mode) including `url` (the resolved live URL).
+Create a new page. Defaults to blocks mode (same as the portal UI's "New page" button) and seeds the tree with a heading + prose block so the editor is never blank. Pass html_content (or content_mode="html") to opt into raw-HTML mode instead. Slug is derived from the title when omitted. Default status is "draft". Address conflicts: an explicit slug or path that another page already uses (drafts and unsaved drafts included) fails with 409 { code: "slug_in_use" | "path_in_use", details: { page_id, path } } — edit that page or choose another slug; the address is never changed silently. Only a title-derived slug is numbered (e.g. "tack" → "tack-2"), and the response then carries warnings: [{ code: "slug_adjusted", requested, slug, path, conflicting_page_id }]. Warnings repeated_page_without_type and repeated_layout_without_template mean the page looks like one of a series (articles, events, staff, products): decide on a content type and template before you create more. Homepage convention: pass slug="" (empty string) or omit slug and set title to "Home"; the server stores it under id "home" with slug "". Slug must be a single path segment (no slashes). For nested URLs like /erbjudanden/sommar or /tjanster/design, set the optional `path` field explicitly — e.g. path="/erbjudanden/sommar". For pages with the same schema use a content type with route_template (see tr-blog), but for a small group of bespoke pages sharing a URL prefix, `path` is the right primitive. Returns the created page (blocks for blocks-mode, html_content for html-mode) including `url` (the resolved live URL).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -2978,6 +3025,7 @@ Create a new page. Defaults to blocks mode (same as the portal UI's "New page" b
 | `language` | body | string | no | BCP-47 tag overriding the site default (e.g. "en" on an otherwise Swedish site). |
 | `id` | body | string | no | Page id to use instead of one derived from the address; keeps references such as parent or filter values stable. A taken id fails with 409; it is never replaced. |
 | `own_page` | body | boolean | no | Default true. Set false for a record that only appears in lists: it gets no address and no page of its own. Only for content types with a URL pattern, never for ordinary pages. |
+| `date_published` | body | string | no | Publication date as an ISO date or datetime, such as the original date of an imported article. |
 | `sort_order` | body | number | no | Manual Page order; lower numbers come first in ascending lists. Content types and listings choose how to sort. |
 | `template` | body | string \| null | no | Allowed Page template ID; null uses the content type default. |
 | `image_sizes_default` | body | string | no | Per-page default `sizes` for responsive images (e.g. "(max-width: 640px) 360px, 560px"). Overrides the site setting; a per-&lt;img&gt; `sizes` attr still wins. Set when this page's images render narrower than the generic default so the browser stops over-fetching. |
@@ -3003,6 +3051,7 @@ Shallow-merge update on a page, including its short breadcrumb label and excerpt
 | `blocks` | body | any[] | no | Block tree, only used when content_mode="blocks". A select value the write sets or changes outside the field's options (e.g. level 2 instead of "h2") is refused with 400 invalid_field_value; one a block already held is only warned about (field_type_mismatch). From Core 0.3.45, retitling core/heading or core/rich_heading preserves its existing anchor by default; supply anchor_id to change it, or null to request generated ids. Prose/HTML heading changes still warn heading_anchor_changed. |
 | `status` | body | "draft" \| "review" \| "unlisted" \| "published" | no |  |
 | `publish_at` | body | string \| null | no | Scheduled publishing (0.29.0+): ISO datetime at which the platform flips status → published AND deploys the site. Applies immediately (publish state, never drafted); null clears the schedule. Requires the SAVED content to be ready — schedule after save_changes/commit. |
+| `date_published` | body | string | no | Publication date as an ISO date or datetime, such as the original date of an imported article. Applies immediately, like status. |
 | `unpublish_at` | body | string \| null | no | Scheduled unpublish: ISO datetime at which status flips back to draft (+ deploy). Null clears. |
 | `kind` | body | "page" \| "article" | no |  |
 | `author` | body | string | no |  |
@@ -3758,6 +3807,7 @@ Returns url, the review address: give it to people (site owners, reviewers) and 
 | `slug` | body | string | no |  |
 | `ttl_seconds` | body | integer | no |  |
 | `include_working_copy` | body | boolean | no | Render unsaved drafts (working copies) too — yours AND the editor's. Off by default (saved content only). Signed into the token, so a draft link needs its own mint. Use this for your own iteration loop; use a plain link when the user wants to see exactly what a deploy would ship. |
+| `drafts_in_lists` | body | boolean | no | Lists (page lists, repeaters, related records) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would. |
 | `include_frame_url` | body | boolean | no | Also return frame_url, the rendered page without the review wrapper, for your own screenshots and rendering checks. Never hand frame_url to a person; they get url. |
 | `render_version` | body | integer | no | Render with this platform render version instead of the site's own, to preview an upgrade before applying it (read_site_settings returns render.version, render.latest and what each upgrade changes). Signed into the token. Compare against a plain link to see exactly what would change; apply with update_site_settings render_version. |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
@@ -4091,7 +4141,7 @@ Patch site settings, including responsive breakpoints for block layouts and visi
 | `render_version` | body | integer | no | Platform render version. Platform output changes ship as new versions so existing sites never change look on their own. Upgrade only after previewing (get_preview_link render_version) and with the user's approval; the tr-upgrade-rendering skill compares every page. Lowering it returns to an earlier version. |
 | `typography` | body | object \| null | no | Fluid design controls (render version 10+). Base size is fonts.size_base. line_length caps prose at 40–90 characters (default 65), or "none" for no measure: prose fills its column, so templates that own their text columns need no --measure-prose custom CSS. Merged into the stored typography: only the controls you pass change, null resets one control to its default, and typography: null resets them all. |
 | `design_scales` | body | object \| null | no | Site token scales, merged per step: only the steps you pass change (a responsive map replaces that step's previous value), a step set to null returns to the platform default, a scale set to null resets that scale, and design_scales: null resets every scale. Scales: type_size xs/sm/md/lg/xl/2xl/3xl; space none/xs/sm/md/lg/xl in px/rem/em or clamp(min, length + vw, max), or responsive maps; leading tight/snug/normal/relaxed/loose as unitless 1–2. Steps never set use platform defaults. |
-| `colors` | body | object | no | Palette: primary, secondary, accent, background, surface, surface_hover, text, text_light (shallow-merged). Optional on_primary, on_secondary, on_accent set the text colour on that theme colour (buttons, badges, tabs, call-to-action sections, styles using the on_* tokens) as a hex colour such as "#ffffff"; null returns to the automatic black or white (chosen by APCA from render version 8, by the WCAG 2 ratio before). A chosen on_* colour applies on every render version. The response lists `on_colors` with each one's APCA Lc and WCAG 2 ratio; a choice below APCA Lc 60 (button text, 16px/600) is kept and returned as a warning. Prefer the automatic choice unless the brand specifies a colour. |
+| `colors` | body | object | no | Palette: primary, secondary, accent, background, surface, surface_hover, text, text_light (shallow-merged). Optional on_primary, on_secondary, on_accent set the text colour on that theme colour (buttons, badges, tabs, call-to-action sections, styles using the on_* tokens) as a hex colour such as "#ffffff"; null returns to the automatic black or white (chosen by APCA from render version 8, by the WCAG 2 ratio before). A chosen on_* colour applies on every render version. The response lists `on_colors` with each one's APCA Lc and WCAG 2 ratio; a choice below APCA Lc 60 (button text, 16px/600) is kept and returned as a warning. Prefer the automatic choice unless the brand specifies a colour. Other keys are colours of the site's own, such as blush: lowercase letters, digits and underscores, a CSS colour as value, null removes one. From render version 23 each is written as --color-&lt;key&gt; (underscores as dashes) and colour fields of blocks accept its name, e.g. a container background "blush". |
 | `fonts` | body | object | no | heading, body, mono (Google Fonts family or "system"), size_base (px) and smoothing: "auto" (browser default) or "antialiased" (thinner text on macOS, for light text on dark backgrounds); null clears smoothing. Unset smoothing is auto from render version 6. delivery: "self_hosted" (default: published pages load the font files from the site itself, no request to Google before consent) or "google" (Google Fonts CDN). |
 | `contact` | body | object | no |  |
 | `social` | body | object | no |  |

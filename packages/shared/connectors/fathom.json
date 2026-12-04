@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "fathom",
+  "name": "Fathom Analytics",
+  "group": "analytics",
+  "order": 60,
+  "connection": [
+    {
+      "key": "site_id",
+      "label": "Site ID",
+      "placeholder": "ABCDEFGH",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "analytics",
+    "placement": "head",
+    "html": "<script src=\"https://cdn.usefathom.com/script.js\" data-site=\"{{site_id}}\" defer></script>"
+  }
+}

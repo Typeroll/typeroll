@@ -37,7 +37,7 @@
 import type { BreakpointWidths } from './breakpoints.js';
 import type { TextUse } from './contrast.js';
 import { closestFieldNames } from './closest-names.js';
-import { LATEST_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import {
   COLOR_TOKENS,
   STYLE_ELEMENT_ROLES,
@@ -336,7 +336,7 @@ function collectInstanceChoices(blocks: readonly Block[], registry: Registry, re
  * and in previews alike.
  */
 export function blockPartStylesCss(blocks: readonly Block[], registry: Registry, typeIds: Iterable<string>, opts: BlockPartStylesCssOptions): string {
-  const styles = (Array.isArray(opts.styles) ? opts.styles : []).flatMap(value => validateSiteStyle(value).style ?? []).filter(isClassStyle);
+  const styles = (Array.isArray(opts.styles) ? opts.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: (opts.renderVersion ?? 1) >= OWN_PALETTE_RENDER_VERSION ? 'any' : undefined }).style ?? []).filter(isClassStyle);
   if (!styles.length) return '';
   const byId = new Map(styles.map(style => [style.id, style]));
   const present = new Set(typeIds);
@@ -352,7 +352,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
       const part = type && blockPartsAt(type, opts.renderVersion).find(candidate => candidate.name === parsed.part);
       if (!type || !part || !styleFitsPart(style, part)) continue;
       const selector = blockPartSelector(type, part);
-      if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 0, key: '', rules: styleRules(style, [selector], opts.breakpoints) });
+      if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 0, key: '', rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion) });
     }
   }
   const choices = new Map<string, { type: BlockType; part: BlockPart; style: string }>();
@@ -361,7 +361,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
     const style = byId.get(id);
     if (!style || !styleFitsPart(style, part)) continue;
     const selector = blockPartSelector(type, part, id);
-    if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 1, key: id, rules: styleRules(style, [selector], opts.breakpoints) });
+    if (selector) entries.push({ type: type.id, index: indexOf(type, part), scope: 1, key: id, rules: styleRules(style, [selector], opts.breakpoints, opts.renderVersion) });
   }
   // Stable: site-wide entries keep the library order among themselves.
   entries.sort((a, b) => a.type.localeCompare(b.type) || a.index - b.index || a.scope - b.scope || a.key.localeCompare(b.key));

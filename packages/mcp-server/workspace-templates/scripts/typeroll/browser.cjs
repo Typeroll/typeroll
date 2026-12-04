@@ -45,7 +45,7 @@ function retryDelay(attempt, status, header, now) {
 let active = null;
 const nextStart = new Map();
 function requestProfile() {
-  if (!active) { active = selectProfile(); console.error(describeProfile(active)); }
+  if (!active) { active = selectProfile(); if (!isSet(process.env.TYPEROLL_PROFILE_SHOWN)) console.error(describeProfile(active)); }
   return active;
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -96,6 +96,11 @@ async function settle(page) {
     if (y + 900 >= await page.evaluate(() => document.documentElement.scrollHeight)) break;
   }
   await page.evaluate(() => scrollTo(0, 0));
+  // Fonts and pictures that the scrolling started, at most 5 seconds, so pictures show the finished page.
+  await page.evaluate(() => Promise.race([
+    Promise.all([document.fonts.ready, ...[...document.images].filter(image => !image.complete).map(image => new Promise(done => { image.onload = image.onerror = done; }))]),
+    new Promise(done => setTimeout(done, 5000)),
+  ])).catch(() => {});
   await page.waitForTimeout(300);
 }
 async function inspect(page) {

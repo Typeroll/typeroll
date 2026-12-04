@@ -42,6 +42,24 @@ a few pages first. Run large crawls, media copies and full-site checks in a
 cloud session (Claude Code on the web, Codespaces, CI). Do the same for your
 own crawling or copying of the old site.
 
+## Migration
+
+The migrating agent reads, decides and builds. These scripts fetch material, write
+what the agent decided and check the result; none of them judges content. The skill
+typeroll-migrate says how to use them. Each step saves `qa/migration/<step>.json`; page text stays in the ignored `sources/private/`.
+
+| Script | What it does | Writes to the CMS |
+| --- | --- | --- |
+| `migration.py status` | what is done, what comes next, whether the files are old | no |
+| `inventory.py` | saves every page of the old site as visitors see it (`read_pages.cjs`): pictures, texts, links, media, forms, videos and redirects | no |
+| `pages.py` | the agent's worksheet: what each page is, and that each new page was looked at | no |
+| `page_source.py` | shows one saved page, or hands out one exact part of it (`page_part.cjs`) | no |
+| `migration.py approve` | records the owner's approval of the model or the prototype | no |
+| `write_pages.py` | writes the page files the agent made; only with `--apply` | drafts |
+| `verify_migration.py` | compares the published test site with the old one | no |
+| `css_report.py` | site CSS and deviations from the design, each with a reason | no |
+| `migration.py handover` | reads the launch report and writes handover.md | no |
+
 ## Before publication
 
 ```sh

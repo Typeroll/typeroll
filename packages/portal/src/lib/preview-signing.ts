@@ -41,6 +41,8 @@ export interface PreviewTicket {
    * Absent = false (saved content only), which keeps old tokens valid.
    */
   wc?: boolean;
+  /** Lists include draft pages and records. */
+  dl?: boolean;
   /** Render with this platform render version instead of the site's own
    *  (previewing an upgrade). Signed, so a link can't be retargeted. */
   rv?: number;
@@ -78,6 +80,7 @@ export function signPreviewTicket(args: {
   versionId: string;
   ttlSeconds?: number;
   includeWorkingCopies?: boolean;
+  draftsInLists?: boolean;
   renderVersion?: number;
   contentRevision?: string;
   canvas?: { page_id?: string };
@@ -94,6 +97,7 @@ export function signPreviewTicket(args: {
     version_id: args.versionId,
     exp: Math.floor(Date.now() / 1000) + ttl,
     ...(args.includeWorkingCopies ? { wc: true } : {}),
+    ...(args.draftsInLists ? { dl: true } : {}),
     ...(args.renderVersion !== undefined ? { rv: args.renderVersion } : {}),
     ...(args.contentRevision ? { cr: args.contentRevision } : {}),
     ep: args.previewEpoch ?? '',

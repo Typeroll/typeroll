@@ -1,7 +1,7 @@
 import { contentWidthsCss } from './site-display-settings.js';
-import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOGRAPHY_DEFAULTS, proseMeasureCss, typographyError, validColor, COLOR_TOKENS, type DesignScales, type TypographySettings } from './design-tokens.js';
+import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOGRAPHY_DEFAULTS, proseMeasureCss, typographyError, validColor, COLOR_TOKENS, ON_COLOR_TOKENS, ownColorKeyError, type DesignScales, type TypographySettings } from './design-tokens.js';
 import { resolveBreakpointWidths } from './breakpoints.js';
-import { resolveRenderVersion } from './render-version.js';
+import { OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { styleElementText } from './custom-css.js';
 import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, fontFallbackFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
 /** Browser-provided families never trigger a network font request. */
@@ -53,6 +53,38 @@ export const FONT_SIZE_BASE_RANGE = { min: 12, max: 24 } as const;
 export function themeColorError(key: string, value: unknown): string | null {
   if (validColor(value) && !(COLOR_TOKENS as readonly string[]).includes(value)) return null;
   return `colors.${key} must be a CSS colour: hex (#rrggbb), rgb(), hsl(), a basic colour name, var(--color-…) or color-mix()`;
+}
+
+/**
+ * Why a colour of the site's own palette (`colors.blush`) cannot be stored,
+ * or null. The name must be an own colour name (ownColorKeyError) and the
+ * value a colour, as for the theme colours.
+ */
+export function ownColorError(key: string, value: unknown): string | null {
+  return ownColorKeyError(key) ?? themeColorError(key, value);
+}
+
+/** True for the keys of `SiteSettings.colors` that are not the site's own colours. */
+export function isThemeColorSetting(key: string): boolean {
+  return (THEME_COLOR_KEYS as readonly string[]).includes(key) || (ON_COLOR_TOKENS as readonly string[]).includes(key) || key === 'surface_hover';
+}
+
+/**
+ * The site's own palette colours as `--color-<key>` declarations, in stored
+ * order. A key or value that could not be stored today is left out.
+ */
+export function ownColorsCss(stored: Partial<Record<string, unknown>>): string {
+  return Object.entries(stored).flatMap(([key, value]) => {
+    if (isThemeColorSetting(key) || ownColorKeyError(key)) return [];
+    const color = themeColor(value);
+    return color && !(COLOR_TOKENS as readonly string[]).includes(color) ? [`\n  --color-${key.replace(/_/g, '-')}:${color};`] : [];
+  }).join('');
+}
+
+/** The site's own colour names colour fields may use at `renderVersion` (none before version 23). */
+export function ownColorNames(stored: Partial<Record<string, unknown>> | null | undefined, renderVersion: number): Set<string> {
+  if (!stored || renderVersion < OWN_PALETTE_RENDER_VERSION) return new Set();
+  return new Set(Object.entries(stored).flatMap(([key, value]) => !isThemeColorSetting(key) && !ownColorKeyError(key) && themeColor(value) ? [key] : []));
 }
 
 /** Why a base font size cannot be stored, or null. */
@@ -123,7 +155,7 @@ export function siteThemeCss(settings: Pick<import('./types.js').SiteSettings, '
   --color-surface:${colors.surface ?? '#f8fafc'};
   --color-surface-hover:${surfaceHover ?? 'color-mix(in srgb,var(--color-surface) 92%,var(--color-text))'};
   --color-text:${colors.text};
-  --color-text-light:${colors.text_light ?? '#64748b'};
+  --color-text-light:${colors.text_light ?? '#64748b'};${resolveRenderVersion(settings.render_version) >= OWN_PALETTE_RENDER_VERSION ? ownColorsCss(stored) : ''}
   --font-heading:${withFallback(fonts.heading ?? 'Inter')};
   --font-body:${withFallback(fonts.body ?? 'Inter')};
   --font-mono:${fonts.mono ? fontFamilyCss(fonts.mono) : 'ui-monospace'};${roleFonts}

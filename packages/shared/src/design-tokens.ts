@@ -2,6 +2,7 @@ import { designScalesError, typographyError } from './design-scale-validation.mj
 export { designScalesError, typographyError, scaleLength } from './design-scale-validation.mjs';
 import { BREAKPOINT_ORDER, resolveBreakpointWidths, type ResponsiveValue, type BreakpointWidths } from './breakpoints.js';
 import type { FieldDefinition } from './types.js';
+import { OWN_PALETTE_RENDER_VERSION } from './render-version.js';
 
 export const PALETTE_TOKENS = ['primary', 'secondary', 'accent', 'background', 'surface', 'surface_hover', 'text', 'text_light'] as const;
 export const ON_COLOR_TOKENS = ['on_primary', 'on_secondary', 'on_accent'] as const;
@@ -33,6 +34,8 @@ export function scaleCss(scale: TokenScale, value: string): string {
 export function spacingCss(value: string): string {
   return value.split(/\s+/).map(part => scaleCss('space', part)).join(' ');
 }
+/** Colour keywords validColor accepts as written. */
+const COLOR_KEYWORDS = ['transparent', 'inherit', 'currentColor', 'black', 'white', 'red', 'green', 'blue', 'yellow', 'magenta', 'cyan', 'gray', 'grey', 'orange', 'purple', 'navy', 'teal', 'lime', 'silver', 'maroon', 'olive', 'aqua', 'fuchsia'] as const;
 const HEX = /^#(?:[a-f0-9]{3}|[a-f0-9]{4}|[a-f0-9]{6}|[a-f0-9]{8})$/i;
 const RGB = /^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.%\s,/+-]+\)$/i;
 const COLOR_VAR = /^var\(--color-[a-z][a-z0-9-]*(?:,\s*(?:#[a-f0-9]{3,8}|transparent|currentColor))?\)$/i;
@@ -44,7 +47,7 @@ export function validColor(value: unknown): value is string {
     const channels = value.slice(value.indexOf('(') + 1, -1).trim().split(/[\s,/]+/);
     return [3, 4].includes(channels.length) && channels.every(channel => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?$/.test(channel));
   }
-  if (['transparent', 'inherit', 'currentColor', 'black', 'white', 'red', 'green', 'blue', 'yellow', 'magenta', 'cyan', 'gray', 'grey', 'orange', 'purple', 'navy', 'teal', 'lime', 'silver', 'maroon', 'olive', 'aqua', 'fuchsia'].includes(value)) return true;
+  if ((COLOR_KEYWORDS as readonly string[]).includes(value)) return true;
   const mix = value.match(/^color-mix\(in (?:srgb|oklab|oklch),\s*(.+)\)$/);
   if (!mix) return false;
   let depth = 0, split = -1;
@@ -60,9 +63,39 @@ export function validColor(value: unknown): value is string {
     return !(COLOR_TOKENS as readonly string[]).includes(color) && !color.startsWith('color-mix') && validColor(color);
   });
 }
-export function colorCss(value: string): string {
-  return (COLOR_TOKENS as readonly string[]).includes(value)
-    ? `var(--color-${value.replace(/_/g, '-')})` : validColor(value) ? value : '';
+/**
+ * A colour of the site's own palette: a key of `SiteSettings.colors` other
+ * than the theme colours, such as `blush`. Lowercase letters, digits and
+ * underscores; written as `--color-<key>` with dashes, like `text_light`.
+ */
+export const OWN_COLOR_KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
+/** Names platform CSS derives from the palette (`--color-bg`, `--color-border` …): an own colour would overwrite them. */
+const DERIVED_COLOR_NAMES = ['bg', 'bg_subtle', 'border', 'primary_fg', 'secondary_fg', 'accent_fg'];
+
+/** Why `key` cannot name a colour of the site's own palette, or null. Theme colour keys are not own colours. */
+export function ownColorKeyError(key: string): string | null {
+  if (!OWN_COLOR_KEY_PATTERN.test(key)) return `colors.${key}: a colour name must start with a lowercase letter and hold only lowercase letters, digits and underscores (at most 40 characters)`;
+  if ((COLOR_TOKENS as readonly string[]).includes(key)) return `colors.${key} is a theme colour, not a colour of your own`;
+  if ((COLOR_KEYWORDS as readonly string[]).includes(key) || DERIVED_COLOR_NAMES.includes(key)) return `colors.${key}: "${key}" is reserved (a CSS colour name or a colour Typeroll derives); choose another name`;
+  return null;
+}
+
+/** True when `value` names a colour of the site's own palette (whether or not the site has it). */
+export function isOwnColorName(value: unknown): value is string {
+  return typeof value === 'string' && ownColorKeyError(value) === null;
+}
+
+/**
+ * A colour field value as CSS. Theme colour names become their variables.
+ * From render version 23 the name of a colour of the site's own palette
+ * (`blush`) becomes `var(--color-blush)` too; a name the site does not have
+ * leaves the property unset, as an unknown value did before.
+ */
+export function colorCss(value: string, renderVersion?: number): string {
+  const variable = `var(--color-${value.replace(/_/g, '-')})`;
+  if ((COLOR_TOKENS as readonly string[]).includes(value)) return variable;
+  if (validColor(value)) return value;
+  return (renderVersion ?? 1) >= OWN_PALETTE_RENDER_VERSION && isOwnColorName(value) ? variable : '';
 }
 /** `line_length`: 40–90 characters, or `'none'` for no reading measure (the column decides). */
 export interface TypographySettings { ratio_mobile?: number; ratio_desktop?: number; rhythm?: number; line_length?: number | 'none' }

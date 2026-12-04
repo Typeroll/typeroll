@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "microsoft_clarity",
+  "name": "Microsoft Clarity",
+  "group": "analytics",
+  "order": 40,
+  "connection": [
+    {
+      "key": "project_id",
+      "label": "Project ID",
+      "placeholder": "abcdefghij",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "analytics",
+    "placement": "head",
+    "html": "<script>(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src=\"https://www.clarity.ms/tag/\"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,\"clarity\",\"script\",\"{{project_id}}\");</script>"
+  }
+}

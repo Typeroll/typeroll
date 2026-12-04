@@ -36,7 +36,7 @@ export function validateJob(job, now = Date.now()) {
   if (job.operation === 'verify') storageGrant(job.source_url);
   else {
     const put = storageGrant(job.upload_url), get = job.verify_url === undefined ? put : storageGrant(job.verify_url);
-    if (put.origin + put.pathname !== get.origin + get.pathname || !/^(image\/[a-zA-Z0-9.+-]+|application\/pdf)$/.test(job.content_type ?? '')) throw failure('media_grant_invalid');
+    if (put.origin + put.pathname !== get.origin + get.pathname || !/^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/.test(job.content_type ?? '')) throw failure('media_grant_invalid');
   }
   return job;
 }

@@ -6,7 +6,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 
 const library = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn() }));
 vi.mock('../../lib/fonts/font-library', () => ({ listSiteFonts: library.list, readSiteFontBytes: library.read }));
-const { clearPreviewFontCache, servePreviewFont, signPreviewFontToken, verifyPreviewFontToken } = await import('../../lib/fonts/preview-fonts');
+const { clearPreviewFontCache, previewFamilyStylesheet, servePreviewFont, signPreviewFontToken, verifyPreviewFontToken } = await import('../../lib/fonts/preview-fonts');
 
 const ORG = 'orgone', SITE = 'mysite';
 const bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
@@ -29,6 +29,22 @@ beforeEach(() => {
   clearPreviewFontCache();
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+describe('a family in the font picker', () => {
+  it('is served from a signed stylesheet at the weights nearest 400 and 700, without Google in the answer', async () => {
+    const path = previewFamilyStylesheet(ORG, SITE, 'inter')!;
+    const token = /^\/api\/preview-fonts\/([^/]+)\/fonts\.css$/.exec(path)![1]!;
+    expect(verifyPreviewFontToken(token)).toMatchObject({ o: ORG, s: SITE, g: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap' });
+    const fetchImpl = network();
+    const css = await (await servePreviewFont(token, 'fonts.css', fetchImpl)).text();
+    expect(css).toContain('g/h/');
+    expect(css).not.toMatch(/google|gstatic/);
+    const rare = verifyPreviewFontToken(previewFamilyStylesheet(ORG, SITE, 'Rare Name')!.split('/')[3]);
+    expect(rare?.g).toBe('https://fonts.googleapis.com/css2?family=Rare+Name&display=swap');
+    vi.stubEnv('PREVIEW_HMAC_SECRET', '');
+    expect(previewFamilyStylesheet(ORG, SITE, 'Inter')).toBeNull();
+  });
+});
 
 describe('preview font route', () => {
   it('accepts only its own signed, unexpired tokens', () => {

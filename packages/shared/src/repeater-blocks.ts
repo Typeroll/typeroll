@@ -7,10 +7,17 @@ import { pixels } from './presentation-fields.js';
 // into thin alias blocks that expand to `core/repeater` at render time
 // with curated defaults — see `BlockType.expand_to`.
 
-import type { BlockType } from './types.js';
+import type { BlockType, FieldDefinition } from './types.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
+
+/** Render version from which a list's empty-state message can be aligned. */
+export const EMPTY_STATE_ALIGN_RENDER_VERSION = 23;
+const EMPTY_STATE_ALIGN_FIELD: FieldDefinition = { name: 'empty_state_align', type: 'select', label: 'Empty-state alignment', options: ['left', 'center', 'right'], option_labels: ['Left', 'Centre', 'Right'], default: 'left', min_render_version: EMPTY_STATE_ALIGN_RENDER_VERSION };
+const REPEATER_EMPTY_ALIGN_CSS = `[data-block="repeater"] > .tr-repeater-empty { grid-column:1 / -1; flex-basis:100%; }
+.tr-repeater-empty--center { text-align:center; }
+.tr-repeater-empty--right { text-align:right; }`;
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -96,6 +103,7 @@ const repeater: BlockType = {
     // CHROME
     { name: 'show_pagination', type: 'boolean', label: 'Show pagination' },
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
+    EMPTY_STATE_ALIGN_FIELD,
     ...LIST_FILTER_FIELDS,
     ...LIST_DATE_FIELDS,
     LIST_LIVE_FIELD,
@@ -468,6 +476,7 @@ const collectionList: BlockType = {
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
     { name: 'gap', type: 'select', label: 'Gap', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'empty_state', type: 'richtext', label: 'Empty-state message' },
+    EMPTY_STATE_ALIGN_FIELD,
     ...LIST_FILTER_FIELDS,
     ...LIST_DATE_FIELDS,
     LIST_LIVE_FIELD,
@@ -524,6 +533,8 @@ repeater.render_versions.push({ from: 14, script: CAROUSEL_RUNTIME_V14 });
 // Render version 16: a grid can centre a short last row (one card under a row
 // of three), and a logo grid passes its logo height to the logos.
 repeater.render_versions.push({ from: 16, styles: `${repeater.render_versions[0]!.styles}\n${REPEATER_V16_CSS}` });
+// Render version 23: an aligned empty-state message spans the whole list.
+repeater.render_versions.push({ from: EMPTY_STATE_ALIGN_RENDER_VERSION, styles: `${repeater.render_versions[0]!.styles}\n${REPEATER_V16_CSS}\n${REPEATER_EMPTY_ALIGN_CSS}` });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

@@ -106,18 +106,12 @@ it), in its language so `<html lang>` is right from the first build:
 create_site name="Example DE" id="example-de" language="de-DE"
 ```
 
-Then walk the source and post what you find:
-
-```
-fetch https://example.de/sitemap.xml            # follow sitemap-index children
-fetch https://example.de/wp-json/wp/v2/pages?per_page=100   # walk X-WP-TotalPages
-```
+Then list its addresses. The starter's `inventory.py` finds them and its import adds
+them; otherwise post them yourself:
 
 ```
 add_migration_urls site_id=<de-site> source_origin="https://example.de" source="sitemap" urls=[
-  { url: "https://example.de/ueber-uns" },
-  { url: "https://example.de/kontakt" },
-  …
+  { url: "https://example.de/ueber-uns" }, …
 ]
 ```
 
@@ -149,7 +143,8 @@ list_migration_urls site_id=<de-site> status="unhandled" limit=50
 
 ## Phase 2 — Build the reference site
 
-Follow `tr-migrate-wp` (or `tr-import-url`) for the ONE reference site:
+In a starter workspace use its skill `typeroll-migrate`, one workspace per Site.
+Otherwise follow `tr-migrate-wp` (or `tr-import-url`). Build the ONE reference site:
 design, header/footer partials, page templates, block types. Get the user to
 approve it before replicating — every fix you make after this point costs
 N times as much.
@@ -190,19 +185,8 @@ source JavaScript, and carry each market's own analytics and advertising IDs
 over in that site's Integrations app with its cookie banner enabled. Never
 reuse one market's tracking IDs on another.
 
-### Media identity and public URL checks
-
-Follow `tr-images` for upload → verification → private preparation → publication.
-Do not use pending imports or share authenticated editor URLs. From Core
-0.3.49, new uploads default to root filenames without date folders; explicit
-folders and WordPress upload-relative folders remain supported. Read returned
-paths rather than flattening names or predicting numeric collision suffixes.
-Keep each Site's media namespace separate, including when several old Sites
-are merged. Verify historical image/PDF URLs independently of rewritten HTML;
-use established prefix mappings and exact exceptions, not a redirect for every
-new variant. The matching Core runtime is required. See
-https://typeroll.com/docs/tools/media/ and
-https://typeroll.com/docs/tools/redirects/#image-and-file-addresses.
+Follow `tr-images` for media. Read returned paths, keep each Site's namespace
+separate and check old image and PDF addresses on their own.
 
 ## Phase 5 — Redirects for everything you didn't preserve
 
@@ -400,11 +384,6 @@ explains every item.
 
 ## Storage prerequisite
 
-Before reading or importing source content, call `get_import_readiness` (Core
-0.1.95 / MCP 0.44.68 or later). If `ready` is false, stop the import and show the
-returned message and Publishing settings link. The organization must connect
-and verify its own storage first. Do not fall back to draft storage, hotlink
-source images, or use ordinary page-write tools to bypass the import gate.
-Use `upload_media_from_url` for referenced source images; the customer’s
-Cloudflare transfer Worker copies and verifies them directly in R2, independently
-of the GitHub/Cloudflare build-provider choice.
+Call `get_import_readiness` before reading or importing. If `ready` is false, stop and
+show the message and Publishing settings link. Never fall back to draft storage or
+hotlinked images. Copy media with `upload_media_from_url`.

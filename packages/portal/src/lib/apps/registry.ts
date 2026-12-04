@@ -5,7 +5,8 @@
 import type { AppId } from '@typeroll/shared';
 import type { AppDef } from './types';
 import { analyticsApp } from './analytics';
-import { integrationsApp } from './integrations';
+import { connectorsFor } from '../connectors/registry';
+import { integrationsApp, integrationsAppFor } from './integrations';
 
 export const APPS: Record<AppId, AppDef> = {
   analytics: analyticsApp,
@@ -18,4 +19,13 @@ export function getAppDef(id: string): AppDef | undefined {
 
 export function listAppDefs(): AppDef[] {
   return Object.values(APPS);
+}
+
+/** The definition as one organization sees it: Integrations also holds the tools it installed. */
+export async function appDefFor(orgId: string, id: string): Promise<AppDef | undefined> {
+  return id === 'integrations' ? integrationsAppFor((await connectorsFor(orgId)).map((entry) => entry.connector)) : getAppDef(id);
+}
+
+export async function appDefsFor(orgId: string): Promise<AppDef[]> {
+  return Promise.all(listAppDefs().map(async (def) => (await appDefFor(orgId, def.id))!));
 }

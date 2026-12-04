@@ -215,6 +215,36 @@ describe('settings endpoints', () => {
     expect(s?.colors?.secondary).toBe('#fff');
   });
 
+  it('PATCH says that blocks cannot use a colour of your own, and removes it with null', async () => {
+    const { token } = await setup();
+    const { vstore } = await import('../../lib/version-store');
+    const patch = (colors: Record<string, string | null>) => callRoute(
+      import('../../pages/api/v1/sites/[siteId]/settings'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/settings`, { siteId: SITE },
+      { headers: bearer(token), body: { colors } },
+    );
+    const added = await patch({ brand_green: '#00aa55' });
+    expect(added.status).toBe(200);
+    expect((await added.json()).warnings).toEqual(expect.arrayContaining([expect.stringContaining('brand_green')]));
+    expect((await patch({ brand_green: null })).status).toBe(200);
+    expect((await vstore.settings(ORG, SITE, MAIN_VERSION_ID))?.colors).not.toHaveProperty('brand_green');
+    expect((await patch({ primary: null })).status).toBe(400);
+  });
+
+  it('PATCH refuses a colour of your own with an unusable name or value, and uses it from render version 23', async () => {
+    const { token } = await setup();
+    const patch = (body: Record<string, unknown>) => callRoute(
+      import('../../pages/api/v1/sites/[siteId]/settings'), 'PATCH', `http://localhost/api/v1/sites/${SITE}/settings`, { siteId: SITE },
+      { headers: bearer(token), body },
+    );
+    for (const colors of [{ 'Blush-Pink': '#f5d0d0' }, { teal: '#008080' }, { border: '#cccccc' }, { blush: 'url(x)' }, { blush: 'primary' }]) {
+      const response = await patch({ colors });
+      expect(response.status, JSON.stringify(colors)).toBe(400);
+    }
+    const upgraded = await patch({ render_version: 23, colors: { blush: '#f5d0d0' } });
+    expect(upgraded.status).toBe(200);
+    expect(((await upgraded.json()).warnings ?? []).join(' ')).not.toContain('cannot use these colours');
+  });
+
   it('PATCH configures native cookie consent and preserves omitted fields', async () => {
     const { token } = await setup();
     const { vstore } = await import('../../lib/version-store');

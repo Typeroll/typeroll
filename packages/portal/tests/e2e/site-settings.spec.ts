@@ -56,7 +56,7 @@ test('a preview that updates late adds no step to the browser history', async ({
   const steps = await page.evaluate(() => history.length);
   await fonts;
   const previews = page.locator('iframe[title^="Typography at"]');
-  await expect(previews.first()).toHaveAttribute('srcdoc', /fonts\.googleapis\.com/);
+  await expect(previews.first()).toHaveAttribute('srcdoc', /\/api\/preview-fonts\//);
   expect(await page.evaluate(() => history.length)).toBe(steps);
   await page.goBack({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Colors', exact: true })).toBeVisible();

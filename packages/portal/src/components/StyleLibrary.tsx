@@ -9,12 +9,13 @@ import {
   STYLE_TARGETS,
   blockPartIndex,
   breakpointPreviewWidth,
+  ownColorNames,
   siteStyleLibraryErrors,
   siteStylesCss,
   styleContrastReport,
   validateSiteStyle,
 } from '@typeroll/shared';
-import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontStack, sampleCharacters, type SiteFonts } from './font-picker-model';
+import { describeFontValue, effectiveRoleFamilies, fontRoleChoices, previewFontStack, type SiteFonts } from './font-picker-model';
 import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
 import { loadFontPreview } from './FontPicker';
 import { fontSampleText, type SiteFontFile } from '@typeroll/shared';
@@ -125,7 +126,8 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
 
   const [liveErrors, liveWarnings] = useMemo(() => {
     if (!draft) return [[], []];
-    const { style, errors: shape } = validateSiteStyle(draft);
+    // A style may name a colour of the site's own palette from render version 23.
+    const { style, errors: shape } = validateSiteStyle(draft, { colorNames: ownColorNames(colors as unknown as Record<string, unknown>, renderVersion) });
     if (!style) return [shape, []];
     const report = styleContrastReport(style, colors, { renderVersion });
     return [[...draftPartErrors(style, styles, blockParts, isNew), ...report.errors], report.warnings];
@@ -338,10 +340,9 @@ function FontRoleField({ value, inherited, disabled, onChange, context }: {
   const role = value ?? inherited;
   const families = context?.fonts ? effectiveRoleFamilies(context.fonts, context.renderVersion) : null;
   const family = role && role !== 'inherit' && families ? families[role] : undefined;
-  const text = useMemo(() => sampleCharacters(context?.language), [context?.language]);
   useEffect(() => {
-    if (context) loadFontPreview(family, { siteId: context.siteId, uploads: context.files, services: context.fonts?.services, text });
-  }, [context, family, text]);
+    if (context) loadFontPreview(family, { siteId: context.siteId, uploads: context.files, services: context.fonts?.services });
+  }, [context, family]);
   const inheritedLabel = inherited ? choices.find(choice => choice.value === inherited)?.label ?? inherited : null;
   return (
     <div className="field">

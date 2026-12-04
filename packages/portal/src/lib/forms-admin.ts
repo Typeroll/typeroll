@@ -13,6 +13,8 @@ import { FORM_ABANDONED_MAX_HOURS } from '@typeroll/shared';
 import type { Form, FormField, FormStep, FormAction, EmailActionConfig } from '@typeroll/shared';
 import { encryptSecret, SECRET_MASK } from './secret-crypto';
 import { parseWebhookUrl } from './forms/webhook';
+import { parseConnectorAction } from './connectors/form-action';
+import type { ConnectorActionInfo } from './connectors/actions';
 
 export const FORM_ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
@@ -146,6 +148,7 @@ export function validateEmailActions(
   knownTypes?: string[],
   existingActions: FormAction[] = [],
   allowedWebhookFields?: string[],
+  connectors: ConnectorActionInfo[] = [],
 ): FormAction[] | string {
   if (!Array.isArray(actions)) return 'actions must be an array';
   const out: FormAction[] = [];
@@ -184,6 +187,19 @@ export function validateEmailActions(
         type: 'webhook',
         config: { url: url.href, fields: [...new Set(fields)], secret_enc: secretEnc, webhook_id: webhookId },
       });
+      continue;
+    }
+    if (a?.type?.startsWith('connector:')) {
+      const info = connectors.find((entry) => entry.type === a.type);
+      const id = NON_EMPTY_STR(a.id) ? a.id : crypto.randomUUID();
+      const stored = existingActions.find((candidate) => candidate.type === a.type && candidate.id === id);
+      // A tool removed from the organization must not make the form unsavable.
+      if (!info && stored) { out.push(stored); continue; }
+      if (!info) return `Unknown action type "${a.type}"`;
+      if (!info.connected && !stored) return `Connect ${info.connector.name} under Integrations first`;
+      const config = parseConnectorAction(info.connector, (a.config ?? {}) as Record<string, unknown>, allowedWebhookFields);
+      if (typeof config === 'string') return config;
+      out.push({ id, type: a.type, config });
       continue;
     }
     if (a?.type !== 'email') {

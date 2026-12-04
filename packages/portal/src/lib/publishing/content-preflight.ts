@@ -1,5 +1,6 @@
-import { liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, type Block, type BlockType, type Menu, type MenuPage } from '@typeroll/shared';
+import { globalBlockRefs, liveListProblem, blockTreeError, cookieReopenLinkWarning, CORE_BLOCK_TYPES, findMenu, unknownSiteFieldReferences, unknownSnippetReferences, type SiteFieldGroup, isMenuNavigation, locationConflicts, resolveMenu, resolveRenderVersion, validateMenu, withGlobalBlockContent, globalBlockSourceFromPartials, type Block, type BlockType, type Menu, type MenuPage } from '@typeroll/shared';
 import { projectPublicationBlocks, projectPublicationBlockTypes, projectPublicationSchema } from '../../../../../scripts/lib/publication-blocks.mjs';
+import { listBlocksUsedInHtml } from '../block-html-refs';
 import { ConnectionError } from './connections';
 
 type Document = { id: string; [key: string]: any };
@@ -16,6 +17,15 @@ export function assertContentExportable(content: ExportContent): void {
   const types = new Map(content.contentTypes.map(type => [type.id, type]));
   const templates = new Map(content.pageTemplates.map(template => [template.id, template]));
   const used = new Set<string>();
+  // A reference to a block that does not exist renders as nothing, so content
+  // would disappear without a trace. An existing draft may be hidden on
+  // purpose: publicationGlobalBlockWarnings reports it instead.
+  const globalBlocks = new Set(content.partials.filter(partial => partial.kind === 'free').map(partial => partial.id));
+  const missing: string[] = [];
+  function globalBlockReferences(doc: Document, path: string, html: boolean) {
+    const ids = [...(Array.isArray(doc.blocks) ? globalBlockRefs(doc.blocks) : []), ...(html ? listBlocksUsedInHtml(doc.html_content ?? '') : [])];
+    for (const id of new Set(ids)) if (!globalBlocks.has(id)) missing.push(`${path} shows the global block "${id}"`);
+  }
   function references(blocks: Block[], path: string) {
     for (const [index, block] of blocks.entries()) {
       const at = `${path}[${index}]`;
@@ -57,12 +67,18 @@ export function assertContentExportable(content: ExportContent): void {
     const type = types.get(page.content_type ?? 'page');
     if (page.content_type && page.content_type !== 'page' && !type) fail(path, 'Content type is missing.');
     if (page.content_mode === 'blocks') tree(page, path);
+    globalBlockReferences(page.content_mode === 'blocks' ? { id: page.id, blocks: page.blocks } : { id: page.id, html_content: page.html_content }, path, page.content_mode === 'html');
     const templateId = page.template || type?.template;
     if (templateId) used.add(templateId);
   }
   for (const partial of content.partials) {
     if (!['html', 'blocks'].includes(partial.content_mode)) fail(`partials/${partial.id}`, 'Content mode must be html or blocks.');
     if (partial.content_mode === 'blocks') tree(partial, `partials/${partial.id}`);
+    // <x-include> is expanded in header and footer HTML only.
+    if (partial.kind !== 'free' || partial.status === 'published') {
+      const blocks = partial.content_mode === 'blocks';
+      globalBlockReferences(blocks ? { id: partial.id, blocks: partial.blocks } : { id: partial.id, html_content: partial.html_content }, `partials/${partial.id}`, !blocks && partial.kind !== 'free');
+    }
   }
   // Menus are saved validated; a menu that no longer validates would publish links nobody checked.
   for (const menu of content.menus ?? []) {
@@ -74,6 +90,11 @@ export function assertContentExportable(content: ExportContent): void {
     const template = templates.get(id);
     if (!template || template.status !== 'published') fail(`page_templates/${id}`, 'Referenced Page template must exist and be published.');
     tree(template!, `page_templates/${id}`, true);
+    globalBlockReferences(template!, `page_templates/${id}`, false);
+  }
+  if (missing.length) {
+    const more = missing.length > 10 ? `, and ${missing.length - 10} more` : '';
+    throw new ConnectionError(`Missing global blocks: ${missing.slice(0, 10).join('; ')}${more}. Restore the global block or remove the reference before publishing.`, 409, 'content_export_invalid');
   }
 }
 
@@ -143,6 +164,24 @@ export function publicationSiteFieldWarnings(publication: { pages?: Document[]; 
   for (const partial of publication.partials ?? []) check(partial.blocks, `partial ${partial.id}`);
   for (const template of publication.pageTemplates ?? []) check(template.blocks, `page template ${template.id}`);
   return warnings;
+}
+
+/**
+ * Global blocks a published page, partial or template shows that are not
+ * published themselves. The place is empty on the site, which may be intended.
+ * Ids that do not exist at all stop the publication (assertContentExportable).
+ */
+export function publicationGlobalBlockWarnings(publication: { pages?: Document[]; partials?: Document[]; pageTemplates?: Document[] }): string[] {
+  const published = new Set((publication.partials ?? []).filter(partial => partial.kind === 'free' && partial.status === 'published').map(partial => partial.id));
+  const places = new Map<string, string>();
+  const check = (doc: Document, where: string, html: boolean) => {
+    const ids = [...(Array.isArray(doc.blocks) ? globalBlockRefs(doc.blocks) : []), ...(html ? listBlocksUsedInHtml(String(doc.html_content ?? '')) : [])];
+    for (const id of ids) if (!published.has(id) && !places.has(id)) places.set(id, where);
+  };
+  for (const page of publication.pages ?? []) check(page, `page ${page.id}`, page.content_mode === 'html');
+  for (const partial of publication.partials ?? []) if (partial.kind !== 'free' || partial.status === 'published') check(partial, `partial ${partial.id}`, partial.kind !== 'free' && partial.content_mode === 'html');
+  for (const template of publication.pageTemplates ?? []) check(template, `page template ${template.id}`, false);
+  return [...places].map(([id, where]) => `${where} shows the global block "${id}", which is not published; nothing is shown there.`);
 }
 
 /**

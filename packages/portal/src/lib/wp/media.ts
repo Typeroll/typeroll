@@ -195,8 +195,11 @@ function filenameFromUrl(url: string): string {
   }
 }
 
-function sanitizeFilename(s: string): string {
-  return s.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'file';
+/** A long name is cut before its extension, so the file keeps its type. */
+export function sanitizeFilename(s: string): string {
+  const safe = s.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const extension = /\.[a-zA-Z0-9]{1,5}$/.exec(safe)?.[0] ?? '';
+  return (safe.slice(0, safe.length - extension.length).slice(0, 80 - extension.length) + extension) || 'file';
 }
 
 /** Names keep their extension only when it matches the type; otherwise the type's extension is appended. Unsupported types are refused by createMediaUpload. */

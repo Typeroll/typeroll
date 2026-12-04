@@ -48,7 +48,7 @@ import TemplatePicker from './TemplatePicker';
 import PageContentTypePicker from './PageContentTypePicker';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
-import FieldInput, { EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
+import FieldInput, { EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlockType';
 import { compositionFromSelection, detachComposedInstance, propCandidates } from '../lib/block-type-builder';
@@ -66,6 +66,7 @@ interface Props {
   renderVersion?: number;
   /** The site's font roles, so font settings name each role's family. */
   siteFonts?: SiteSettings['fonts'];
+  siteColors?: SiteSettings['colors'];
   /** Global blocks (free partials) a page can reference. */
   globalBlocks?: GlobalBlockSummary[];
   /** Block templates (copy-in section starters). */
@@ -142,7 +143,7 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
@@ -1062,6 +1063,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     <SiteStylesContext.Provider value={siteStyles ?? []}>
     <RenderVersionContext.Provider value={renderVersion ?? null}>
     <SiteFontsContext.Provider value={siteFonts ?? null}>
+    <SiteColorsContext.Provider value={siteColors ?? null}>
     <GlobalBlocksContext.Provider value={{ siteId, blocks: globalBlocks }}>
     <div ref={editorFocusRef} tabIndex={-1} className="block-editor" data-mobile-pane={mobilePane}>
       <header className="block-editor__topbar">
@@ -1275,6 +1277,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       </DndContext>
     </div>
     </GlobalBlocksContext.Provider>
+    </SiteColorsContext.Provider>
     </SiteFontsContext.Provider>
     </RenderVersionContext.Provider>
     </SiteStylesContext.Provider>

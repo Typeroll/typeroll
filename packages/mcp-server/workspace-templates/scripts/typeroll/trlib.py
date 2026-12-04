@@ -3,8 +3,12 @@ No automatic retries for mutations. Run from the workspace root.
 """
 import hashlib
 import json
+import time
+import sys
 import os
 from pathlib import Path
+import re
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,10 +64,18 @@ class Client:
         self.session = None
         self.sequence = 0
         self.tools = None
+        self.server_version = None
         self.verified = False
         self.opener = urllib.request.build_opener(NoRedirect)
+        # One MCP session answers one request at a time: calls from several
+        # threads wait for each other instead of reading each other's answers.
+        self.lock = threading.RLock()
 
     def rpc(self, method, params=None, notify=False):
+        with self.lock:
+            return self._rpc(method, params, notify)
+
+    def _rpc(self, method, params, notify):
         self.sequence += 1
         body = {'jsonrpc': '2.0', 'method': method}
         if params is not None:
@@ -87,6 +99,9 @@ class Client:
                 raw = response.read().decode()
         except urllib.error.HTTPError as error:
             raise RuntimeError(f'MCP HTTP {error.code}; no mutation was retried') from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            reason = getattr(error, 'reason', None) or type(error).__name__
+            raise RuntimeError(f'No answer from the portal ({reason}); check the network. A write may or may not have been made; read before trying again') from None
         if notify:
             return None
         result = decode_rpc(raw, self.sequence)
@@ -95,8 +110,9 @@ class Client:
         return result['result']
 
     def initialize(self):
-        self.rpc('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {},
-                              'clientInfo': {'name': 'typeroll-workspace', 'version': '1'}})
+        answer = self.rpc('initialize', {'protocolVersion': '2025-03-26', 'capabilities': {},
+                                         'clientInfo': {'name': 'typeroll-workspace', 'version': '1'}})
+        self.server_version = ((answer or {}).get('serverInfo') or {}).get('version')
         self.rpc('notifications/initialized', notify=True)
         self.tools = {}
         cursor = None
@@ -112,6 +128,10 @@ class Client:
             seen.add(cursor)
 
     def call(self, tool, args=None):
+        with self.lock:
+            return self._call(tool, args)
+
+    def _call(self, tool, args):
         if self.tools is None:
             self.initialize()
         if tool not in self.tools:
@@ -133,9 +153,19 @@ class Client:
                 data[key] = wanted
         if 'version' not in props and self.config['version'] != 'main' and tool != 'get_site':
             raise ValueError(f'{tool} has no version parameter; refusing an implicit main-version operation')
-        result = self.rpc('tools/call', {'name': tool, 'arguments': data})
-        if result.get('isError'):
-            raise RuntimeError(f'{tool} failed; inspect through your authenticated MCP client (no retry)')
+        for attempt in range(4):
+            result = self.rpc('tools/call', {'name': tool, 'arguments': data})
+            if not result.get('isError'):
+                break
+            # The reason comes from Typeroll. Addresses are cut: one can carry a signature.
+            reason = ' '.join(c.get('text', '') for c in result.get('content') or [] if c.get('type') == 'text')
+            reason = ' '.join(re.sub(r'https?://\S+', '(address)', reason).split())[:300]
+            # A refused call wrote nothing, so it is asked again once the limit's minute has passed.
+            if 'rate limit exceeded' in reason.lower() and attempt < 3:
+                print(f'{tool}: rate limit reached; asking again in 65 seconds', file=sys.stderr)
+                time.sleep(65)
+                continue
+            raise RuntimeError(f'{tool} failed (no retry): {reason or "no reason given"}')
         if 'structuredContent' in result:
             return result['structuredContent']
         text = ''.join(c.get('text', '') for c in result.get('content', []) if c.get('type') == 'text')
@@ -162,13 +192,21 @@ def decode_rpc(raw, request_id):
 
 
 _client = None
+_client_lock = threading.Lock()
 
 
 def call(tool, args=None):
     global _client
-    if _client is None:
-        _client = Client()
+    with _client_lock:
+        if _client is None:
+            _client = Client()
     return _client.call(tool, args)
+
+
+def server_version():
+    """The version of the MCP server this workspace is connected to."""
+    call('get_site')
+    return _client.server_version
 
 
 def site_id():

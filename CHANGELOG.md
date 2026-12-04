@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.84
+
+- Publish MCP 0.45.169: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. New tools: `list_integrations`, `update_integration`, `install_integration` and `remove_integration`. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
+- Stop a publication when a published page, global block or used template refers to a global block that does not exist, instead of leaving the place empty. A global block that exists as a draft is a warning. Dry runs and the publication plan say the same.
+- Name the missing content when a preview cannot be made, and answer 404 for an unknown block type.
+- Give images in signed previews and the editor canvas the same markup as in publications, so that a preview shows a wrong size or crop before the site is published.
+- Add render version 23: `{{page.x}}`, `{{item.x}}`, `{{props.x}}` and `{{content_type.x}}` also work among other text in text, long text, link and email fields. Sites change only when they upgrade.
+- Render version 23: every colour of a site's own palette (such as `blush`) is written as `--color-blush`, and colour fields of blocks accept its name, so a container or section background `"blush"` shows. Settings refuse an own colour with an unusable name (not lowercase letters, digits and underscores, or a CSS colour name such as `teal`) or value; `null` still removes one. Block writes no longer warn about such a name once the site is on version 23.
+- Render version 23: in a container with the article rhythm, `heading_before_px` and `heading_after_px` decide the space before and after its headings, also when the container is semantic (a flowing `article`). Before, the gap between blocks and the heading block's own space were added, so a heading set to 24px had about 90px above it. Without these values the spacing is unchanged.
+- Render version 23: in a container, `heading_before_px` and `heading_after_px` set only from a larger screen size (`{ "desktop": 24 }`) apply from there; smaller screens keep the heading space of a container without them. Before, the first value set also applied on phones, where a flex article container then lost its gap.
+- Render version 23: site styles accept a colour of the site's own palette by its name (`"background": "blush"`), in the base, hover and each screen size, and check contrast with its value. A name the site does not have is still refused.
+- Render version 23: the root element of a site block type written as a template gets `data-block="<name>"` when the template sets no `data-block`, so its styles (scoped to that attribute and `:scope`) apply. Validating, creating and updating such a type warn on every version when its styles would match nothing at the site's render version.
+- Document the render version 23 options: responsive `min_height`, article heading spacing, `icon_position`, share button `variant` and `shape`, `empty_state_align`, own palette colours and the large-text contrast of named sizes.
+- Render version 23: a section's `min_height` can differ per screen size, like other responsive settings.
+- Render version 23: a list's empty-state message can be centred or right-aligned (`empty_state_align` on `core/page_list` and `core/repeater`).
+- Render version 23: share buttons can be filled in each service's colour with a white symbol (`variant: "brand"`; email and Copy link use the primary colour) and be round, rounded or square (`shape`).
+- Render version 23: a button can show its icon before the label (`icon_position: "before"`), such as a document symbol before "Download".
+- Check the contrast of a style with a named text size (`xl`) or a fluid size at that size, so large text needs the large-text level (WCAG 2 3:1). Before, such a style was checked as 16px text, and a readable large quote was refused.
+- Show email, date and date-time fields in the Page field list.
+- Gather third-party tools on one Integrations page, for pages and for forms. A site connects a tool once, and forms then use it without a key of their own. Each tool is a description file, and an organization can add its own without a release (`install_integration`). Tags of existing tools are unchanged. A saved secret is only ever sent to the hosts that were listed when it was entered.
+- Let forms add people to a Mailchimp audience, as the first tool for forms.
+- Warn about an unknown icon and about a flow container whose background is not shown. Add the quote icon.
+- Warn in the launch report when many pages of one content type repeat a layout without a template.
+- Add a six-step migration to the starter, driven by the migrating agent: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and small helper scripts. The scripts save every old page with pictures, hand out exact text, write the pages the agent made as drafts, and compare the result; none of them judges or converts content. The agent answers for every page before any page is made, and says what it compared for every new page. Each step saves its result, and the owner approves the content model and the prototype before the work goes on.
+- Warn in `create_page` (`repeated_page_without_type`, `repeated_layout_without_template`) when new pages look like a series without a content type or template.
+- Let parallel calls in the starter's MCP helper wait for each other.
+- Let a migration make every redirect itself: skipped and moved pages, the old site's own redirects (aimed at the new spelling of their target) and addresses with characters Typeroll cannot take, which get a safe address. Redirects are checked in the prototype and written in the import, all or nothing. Gone pages get none; both slash forms are served by the site.
+- Create every content type the owner approved in a migration model, also one without pages yet.
+- Copy a file the media library refuses in a migration from the agent's machine instead: a shorter name, pictures at most 2560 px wide and films under 24 MB (`media_fit.py`, ffmpeg). The reason is shown when that fails too.
+- Copy MP4 and WebM films from an address, as the media library already accepted them. The organization's transfer Worker updates itself.
+- Keep a file's extension when a long name is shortened, so a long PDF name is no longer refused.
+- Let preview links show draft pages and records in lists (`drafts_in_lists`), so a site made of drafts can be checked before anything is published.
+- List parts from other sites (badges, widgets) and pictures with clickable regions in the migration inventory (`outside`), and model fields no page fills (`empty_fields`).
+- Find reserved field names before a migration model is approved, let migrated fields accept imports, say why a page was not written, wait out the request limit, and keep the approved model unchanged when a page is noted again.
+- Give a section the background picture styles also when a template binds the picture (`{{page.hero_image}}`).
+- Remove `field: "body"` from the page content slot in composition starters; the slot has no such field.
+- Offer a site's own colours by name in the editor's colour fields from render version 23; a name the site does not have stays an unknown colour.
+- Load the portal's own fonts (Geist and Fraunces) from the portal instead of Google.
+- Show the catalog in the font picker with small bundled samples, and load a chosen family in the picker and the settings previews through Typeroll. The browser no longer contacts Google in the portal, except in previews of a site that chose Google delivery. Published sites are unchanged: fonts are copied into the site unless `delivery: "google"` is chosen.
+
 ## 0.3.83
 
 - Answer build claims without opening the whole frozen source. On large sites that could exhaust the memory of the process that answers claims, and the publication failed with `coordinator_503` or a lost build connection.
