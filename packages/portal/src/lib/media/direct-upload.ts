@@ -155,7 +155,7 @@ export async function storeMediaBytes(input: Omit<UploadRequest, 'size'> & { byt
     throw new ConnectionError(`The file Typeroll received does not match the sha256 that was sent (received ${sha256}). Send it again.`, 422, 'media_integrity_failed');
   }
   const minted = await mintMediaUpload({ ...input, size: bytes.byteLength });
-  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': input.contentType }, body: bytes });
+  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': input.contentType }, body: bytes as BodyInit });
   if (!put.ok) throw new ConnectionError(`Storage refused the file (${put.status}). Try again.`, 502, 'media_storage_failed');
   let finalize: unknown;
   try {
