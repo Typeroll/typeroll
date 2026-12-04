@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.87
+
+- Publish MCP 0.45.172 with `create_upload_link` and `get_upload_link`; existing tool contracts remain compatible.
+- Add upload links: a single-use address on the portal that takes one file into a site's media library. The person opens it and drops the file there, or an agent whose environment cannot reach the storage host sends the file to it with a PUT. Typeroll checks the file's sha256 before storing it, and the link reports the media id. This is the way in for a picture attached in a chat, which has no public address.
+- Say in the MCP upload tools when to use an upload link, and in `trigger_deploy` that a publication takes every saved change of the version: publish one page while a larger change is under way by keeping that change on a branch.
+
 ## 0.3.86
 
 - Publish MCP 0.45.171 with the new block field `hover_zoom`; existing tool contracts remain compatible.
