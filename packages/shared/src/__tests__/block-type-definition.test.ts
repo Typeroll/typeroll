@@ -23,6 +23,31 @@ describe('block type definitions', () => {
     }
   });
 
+  it('gives a template type\'s root data-block="<name>" from render version 23, so its scoped styles apply', () => {
+    const card = { name: 'note_card', label: 'Note card', schema: [{ name: 'text', type: 'text', label: 'Text' }], template: '\n<div class="note">{{text}}</div>', styles: ':scope { padding: 1rem }' };
+    const { merged } = validateBlockTypeDefinition(card, { resolveType });
+    const registry = new Map(core);
+    registry.set(merged.name, { ...merged, id: merged.name, origin: 'ai' });
+    const block = [{ id: 'n', type: 'note_card', data: { text: 'Hi' } }];
+    expect(renderBlocks(block, { registry, renderVersion: 22 })).not.toContain('data-block=');
+    expect(renderBlocks(block, { registry, renderVersion: 23 })).toContain('<div class="note" data-block="note_card">Hi</div>');
+    // A root that names itself is left as written.
+    registry.set('note_card', { ...merged, id: 'note_card', origin: 'ai', template: '<p data-block="other">{{text}}</p>' });
+    expect(renderBlocks(block, { registry, renderVersion: 23 })).toContain('<p data-block="other">Hi</p>');
+
+    const warnings = (input: object, renderVersion?: number) => validateBlockTypeDefinition(input, { resolveType, renderVersion }).problems
+      .filter(problem => problem.severity === 'warning').map(problem => problem.message);
+    expect(warnings(card, 22)).toEqual([expect.stringContaining('render version 22 the template\'s root element does not get data-block="note_card"')]);
+    expect(warnings(card, 22)[0]).toContain('upgrade the site to render version 23');
+    expect(warnings(card, 23)).toEqual([]);
+    expect(warnings({ ...card, template: '<div data-block="note_card">{{text}}</div>' }, 22)).toEqual([]);
+    expect(warnings({ ...card, template: '<div data-block="card">{{text}}</div>' }, 23)).toEqual([expect.stringContaining('has data-block="card"')]);
+    expect(warnings({ ...card, styles: undefined }, 22)).toEqual([]);
+    // A patch of the template alone is checked against the stored styles.
+    const patched = validateBlockTypeDefinition({ template: '<div>{{text}}</div>' }, { resolveType, partial: true, existing: { ...merged, id: 'note_card' }, renderVersion: 22 });
+    expect(patched.problems.filter(problem => problem.severity === 'warning')).toHaveLength(1);
+  });
+
   it('warns that an icon inside a linked container nests links before render version 4', () => {
     const iconList = BLOCK_TYPE_STARTERS.find(starter => starter.id === 'icon_list')!.definition;
     const warnings = (renderVersion?: number) => validateBlockTypeDefinition(iconList, { resolveType, renderVersion }).problems

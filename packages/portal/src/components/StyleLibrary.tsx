@@ -9,6 +9,7 @@ import {
   STYLE_TARGETS,
   blockPartIndex,
   breakpointPreviewWidth,
+  ownColorNames,
   siteStyleLibraryErrors,
   siteStylesCss,
   styleContrastReport,
@@ -125,7 +126,8 @@ export default function StyleLibrary({ siteId, initialStyles, colors, breakpoint
 
   const [liveErrors, liveWarnings] = useMemo(() => {
     if (!draft) return [[], []];
-    const { style, errors: shape } = validateSiteStyle(draft);
+    // A style may name a colour of the site's own palette from render version 23.
+    const { style, errors: shape } = validateSiteStyle(draft, { colorNames: ownColorNames(colors as unknown as Record<string, unknown>, renderVersion) });
     if (!style) return [shape, []];
     const report = styleContrastReport(style, colors, { renderVersion });
     return [[...draftPartErrors(style, styles, blockParts, isNew), ...report.errors], report.warnings];

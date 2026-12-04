@@ -70,6 +70,22 @@ describe('style library API', () => {
     expect(((await grey.json()) as { errors: string[] }).errors.join()).toMatch(/contrast/);
   });
 
+  it('accepts a colour of the site\'s own palette by name from render version 23', async () => {
+    const colors = { primary: '#1d4ed8', secondary: '#1e293b', accent: '#f59e0b', background: '#ffffff', surface: '#f8fafc', text: '#0f172a', text_light: '#64748b', blush: '#fdf2f4' };
+    const note = { id: 'note', name: 'Note', targets: ['text'], base: { background: 'blush', color: 'text' } };
+    await setup({ render_version: 22, colors: colors as never });
+    const old = await call('index', 'POST', '', {}, note);
+    expect(old.status).toBe(400);
+    expect(((await old.json()) as { errors: string[] }).errors.join()).toMatch(/the site has no colour "blush"/);
+    await setup({ render_version: 23, colors: colors as never });
+    expect((await call('index', 'POST', '', {}, note)).status).toBe(201);
+    expect((await call('index', 'POST', '', {}, { ...note, id: 'other', base: { background: 'nosuchcolour' } })).status).toBe(400);
+    // The own colour's value is what the contrast check reads.
+    const pale = await call('index', 'POST', '', {}, { ...note, id: 'pale', base: { color: 'blush' } });
+    expect(pale.status).toBe(400);
+    expect(((await pale.json()) as { errors: string[] }).errors.join()).toMatch(/contrast/);
+  });
+
   it('merges updates per property and per breakpoint', async () => {
     await setup();
     await call('index', 'POST', '', {}, { ...eyebrow, at: { desktop: { size: '0.9rem' } } });

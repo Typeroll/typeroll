@@ -341,7 +341,9 @@ can change them without `!important`.
   `--align` by the heading CSS instead of an inline `text-align`.
 - `core/button`: `align` (`inherit`, the default, `start`, `center`, `end`),
   `full_width` (boolean), `icon` (shown after the label, hidden from screen
-  readers) and `icon_size_px`.
+  readers) and `icon_size_px`. From render version 23, `icon_position:
+  "before"` shows the icon before the label, such as a document symbol before
+  "Download"; `after` is the default.
 - `core/columns`: `stack_below: "never"` keeps the two columns side by side at
   every width. The stacking rules no longer use `!important`.
 - `core/list`: `gap_px` (space between items), `layout` (`stack` or

@@ -14,10 +14,10 @@
 
 import { blockTreeError } from './block-tree-validation.js';
 import { PART_STYLES_FIELD, blockPartsProblems, withPartStylesField, type BlockPart } from './block-parts.js';
-import { scopeBlockCss } from './block-css-scope.js';
+import { blockScopeSelector, scopeBlockCss, templateRootBlockName } from './block-css-scope.js';
 import { COMPOSITION_MAX_DEPTH, walkComposition } from './composed-blocks.js';
 import { CUSTOM_CSS_MAX_LENGTH, checkCustomCss } from './custom-css.js';
-import { resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, blockOutputForVersion, resolveRenderVersion } from './render-version.js';
 import { parseSections, sectionNames, type SectionNode } from './template-sections.js';
 import type { Block, BlockType, FieldDefinition, FieldType } from './types.js';
 
@@ -208,6 +208,7 @@ export function validateBlockTypeDefinition(input: unknown, options: ValidateBlo
     if (value.composition && options.renderVersion !== undefined) checkIconsInLinks(merged, options.resolveType, options.renderVersion, warn);
     if (value.template !== undefined || (value.schema && merged.template)) checkTemplate(merged, error, warn);
     if (value.styles !== undefined) checkStyles(merged.styles ?? '', merged.name, error, warn);
+    if (value.template !== undefined || value.styles !== undefined) checkStyledRoot(merged, options.renderVersion, warn);
   }
   return { value, merged, problems };
 }
@@ -462,6 +463,27 @@ function checkStyles(
   }
   const { rejected } = scopeBlockCss(styles, name);
   for (const selector of rejected) error('/styles', `"${selector}" styles the whole page; a block stylesheet styles only its own block. Use :scope for the block itself.`);
+}
+
+/**
+ * A scoped stylesheet selects `[data-block="<name>"]`; the template's root
+ * gets that attribute only from render version 23, so before it the template
+ * has to write it, or none of the styles apply.
+ */
+function checkStyledRoot(type: BlockType, renderVersion: number | undefined, warn: (path: string, message: string) => void): void {
+  if (type.css_scope !== 'block' || type.composition?.length || !type.name) return;
+  const version = resolveRenderVersion(renderVersion);
+  const output = blockOutputForVersion(type, version);
+  if (!output.template || !output.styles?.trim()) return;
+  const root = templateRootBlockName(output.template);
+  const scope = blockScopeSelector(type.name);
+  if (root === null) {
+    warn('/template', `The styles select ${scope}, the element the template starts with, but this template does not start with an element, so its styles may apply to nothing. Start the template with one root element.`);
+  } else if (root !== undefined && root !== type.name) {
+    warn('/template', `The styles select ${scope} (and :scope), but the template's root element has data-block="${root}", so none of its styles apply. Set data-block="${type.name}" on the root element.`);
+  } else if (root === undefined && version < BLOCK_ROOT_NAME_RENDER_VERSION) {
+    warn('/template', `The styles select ${scope} (and :scope), but at this site's render version ${version} the template's root element does not get data-block="${type.name}", so none of its styles apply. Add data-block="${type.name}" to the root element, or upgrade the site to render version ${BLOCK_ROOT_NAME_RENDER_VERSION}.`);
+  }
 }
 
 /** Sample props for a preview: defaults, or a short placeholder per field type. */

@@ -1,5 +1,5 @@
 import { footerSpacingAttributes } from './footer-spacing.js';
-import { HEADING_SPACE_RENDER_VERSION } from './content-well.js';
+import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
 import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
@@ -85,13 +85,13 @@ import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
-import { blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
 import { parseSections, renderSections, usesExtendedSections } from './template-sections.js';
 import { deriveFieldValues, pageUrlResolverFromSource } from './block-fields.js';
-import { scopeBlockCss } from './block-css-scope.js';
+import { scopeBlockCss, withBlockRootName } from './block-css-scope.js';
 import { blockPartStylesCss, partStyleAttributes } from './block-parts.js';
 import { COMPOSITION_MAX_DEPTH, instanceTree, isComposedBlockType, walkComposition, withFieldDefaults } from './composed-blocks.js';
 
@@ -718,8 +718,15 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   // From render version 23 an article container that sets its heading spacing
   // says so, and that spacing is the space around its headings (content-well.ts).
+  // A value set only from a larger breakpoint applies from there; below it the
+  // container spaces its headings as one without the value.
+  const headingSpaceFrom: Partial<Record<'before' | 'after', Breakpoint>> = {};
   if (effectiveBlock.type === 'core/container' && compiled.flatData.rhythm === 'article' && resolveRenderVersion(options.renderVersion) >= HEADING_SPACE_RENDER_VERSION) {
-    const marks = (['before', 'after'] as const).filter(side => hasFieldValue(effectiveBlock.data?.[`heading_${side}_px`])).map(side => `data-heading-${side}`);
+    for (const side of ['before', 'after'] as const) {
+      const from = firstSetBreakpoint(effectiveBlock.data?.[`heading_${side}_px`]);
+      if (from) headingSpaceFrom[side] = from;
+    }
+    const marks = (['before', 'after'] as const).filter(side => headingSpaceFrom[side] === 'mobile').map(side => `data-heading-${side}`);
     if (marks.length) compiled.flatData.container_attributes_html = `${compiled.flatData.container_attributes_html ?? ''} ${marks.join(' ')}`.trim();
   }
   // Link fields resolve to href/target/rel; a template that loops gets the
@@ -816,6 +823,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (Object.keys(rootAttrs).length > 0) {
     html = injectAttrsIntoFirstTag(html, rootAttrs);
   }
+  // Render version 23: a site template type's root carries data-block="<name>",
+  // the attribute its scoped stylesheet selects, unless the template sets one.
+  if (blockType.origin !== 'core' && !blockType.extension && resolveRenderVersion(options.renderVersion) >= BLOCK_ROOT_NAME_RENDER_VERSION) {
+    html = withBlockRootName(html, blockType.name);
+  }
 
   // Append a per-instance <style> block for responsive CSS variable
   // overrides. Mobile baseline values are already in the substituted
@@ -825,6 +837,13 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     const taken = takeResponsiveBaselines(html, compiled.cssVars, options.renderVersion);
     html = taken.html;
     html += renderResponsiveStyleBlock(bid, compiled.cssVars, compiled.mappedCss, resolveBreakpointWidths(effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints), options.renderVersion, taken.values);
+  }
+
+  const laterHeadingSpace = (['before', 'after'] as const).filter(side => headingSpaceFrom[side] && headingSpaceFrom[side] !== 'mobile');
+  if (laterHeadingSpace.length && compiled.hasOverrides) {
+    const widths = resolveBreakpointWidths(effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints);
+    const rules = laterHeadingSpace.map(side => `${mediaQuery(headingSpaceFrom[side]!, widths)} { ${headingSpaceCss(side, `[data-bid="${bid}"]`).replace(/\n/g, ' ')} }`).join('\n');
+    html += `<style data-bid="${bid}">${platformLayer('instance', rules, options.renderVersion)}</style>`;
   }
 
   if (columnThreshold !== null) {
@@ -1610,6 +1629,14 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
   }
 }
 
+/** The smallest breakpoint at which a responsive number field has a value (inherited upward), or undefined. */
+const HEADING_SPACE_FIELDS: ReadonlySet<string> = new Set(['heading_before_px', 'heading_after_px']);
+
+function firstSetBreakpoint(value: unknown): Breakpoint | undefined {
+  if (!isResponsiveValue(value)) return hasFieldValue(value) ? 'mobile' : undefined;
+  return (['mobile', 'tablet', 'laptop', 'desktop', 'wide'] as const).find(bp => hasFieldValue((value as Record<string, unknown>)[bp]));
+}
+
 /** A number field's value is set: a number, numeric text or a responsive value with one. */
 function hasFieldValue(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value);
@@ -2381,9 +2408,15 @@ function compileResponsiveData(
       continue;
     }
 
+    // Render version 23: a container's heading spacing set only from a larger
+    // breakpoint is unset below it, so phones keep the default heading space.
+    const from = block.type === 'core/container' && HEADING_SPACE_FIELDS.has(field.name) && resolveRenderVersion(renderVersion) >= HEADING_SPACE_RENDER_VERSION
+      ? firstSetBreakpoint(raw) : undefined;
+    if (from && from !== 'mobile') delete flatData[field.name];
     // Resolve baseline (mobile) and emit deltas for each larger BP.
     let prev: unknown = undefined;
     for (const bp of bps) {
+      if (from && bps.indexOf(bp) < bps.indexOf(from)) continue;
       const v = resolveResponsive(raw as never, bp);
       if (v === undefined) continue;
       if (bp === 'mobile') {

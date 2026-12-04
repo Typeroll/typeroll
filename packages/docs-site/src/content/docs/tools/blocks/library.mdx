@@ -88,7 +88,9 @@ From [render version 14](../../settings/#render-versions):
   - `text_panel_shape`: `rounded`, `square`, `pill`, `blob` (organic),
     `slant` or `custom`;
   - on a section, `text_position` (nine places, per screen size) and
-    `min_height` (`sm`, `md`, `lg`, `screen`). The text keeps to the content
+    `min_height` (`sm`, `md`, `lg`, `screen`; from render version 23 also per
+    screen size, such as `{ "mobile": "auto", "laptop": "screen" }`; before 23
+    a per-size value renders as no minimum height). The text keeps to the content
     column of the sections around it. A hero places its text with
     `text_vertical` and `text_align` as before.
 - **Video in several sizes and formats.** `core/video` (with `source: "url"`)
@@ -476,6 +478,11 @@ show only upcoming or past records (`date_condition`), hide their section when
 empty (`hide_section_when_empty`) and update without a publication
 (`live_updates`). See [Lists, filters and events](../../../guides/lists/).
 
+The message shown when a list has no items (`empty_state`) starts at the left
+in the list's first column. From render version 23, `empty_state_align`
+(`left`, `center` or `right`) on `core/page_list` and `core/repeater` centres
+or right-aligns it across the whole list.
+
 ### Share buttons
 
 `core/share_buttons` links to Facebook, X, LinkedIn and email, and copies the
@@ -484,6 +491,12 @@ sent until a visitor follows one. Turn each off with `facebook`, `x`, `linkedin`
 `email` or `copy`: `false`. `display` is `icon`, `icon_text` or `text`; `label`
 is a text before the buttons. The address is the page's canonical URL, also in a
 shared header or footer. Parts: `heading` and `button`.
+
+From render version 23, `variant: "brand"` fills each button in its service's
+colour with a white symbol (email and Copy link use the primary colour;
+`outline`, the default, draws them in the text colour), and `shape` makes them
+`pill` (round), `rounded` or `square`. Filled buttons are rounded unless a
+shape is set.
 
 ### Item-compatible kernels
 

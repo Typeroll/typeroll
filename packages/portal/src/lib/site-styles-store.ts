@@ -10,6 +10,7 @@ import {
   standardStylesFor,
   STYLE_ELEMENT_ROLES,
   defaultSiteSettings,
+  ownColorNames,
   resolveRenderVersion,
   resolveStyleColor,
   siteStyleLibraryErrors,
@@ -46,7 +47,7 @@ export interface StyleSite {
 
 export async function readStyles(ctx: StyleCtx): Promise<StyleSite & { styles: SiteStyle[]; registry: Registry }> {
   const settings = (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? defaultSiteSettings;
-  const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value).style ?? []);
+  const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const registry = await siteBlockRegistry(ctx);
   return { styles, colors: siteColors(settings.colors), renderVersion: resolveRenderVersion(settings.render_version), registry };
 }
@@ -95,16 +96,17 @@ async function save(ctx: StyleCtx, styles: SiteStyle[], site: StyleSite, written
   await vstore.writeSettings(ctx.orgId, ctx.siteId, ctx.versionId, { styles });
 }
 
-function parse(input: unknown): SiteStyle {
-  const { style, errors } = validateSiteStyle(input);
+/** A written style: it may name only the site's own colours that render at its version (ownColorNames). */
+function parse(input: unknown, site: StyleSite): SiteStyle {
+  const { style, errors } = validateSiteStyle(input, { colorNames: ownColorNames(site.colors as unknown as Record<string, unknown>, site.renderVersion) });
   if (!style) throw new StyleError(errors[0] ?? 'Invalid style', 400, errors);
   return { ...style, updated_at: new Date().toISOString() };
 }
 
 /** Create a style. `warnings` are readability notes about it that do not block saving. */
 export async function createStyle(ctx: StyleCtx, input: unknown): Promise<{ style: SiteStyle; warnings: string[] }> {
-  const style = parse(input);
   const site = await readStyles(ctx);
+  const style = parse(input, site);
   if (site.styles.some(existing => existing.id === style.id)) throw new StyleError(`A style with id "${style.id}" already exists`, 409);
   await save(ctx, [...site.styles, style], site, style);
   return { style, warnings: warningsFor(style, site) };
@@ -147,7 +149,7 @@ export async function updateStyle(ctx: StyleCtx, id: string, patch: unknown): Pr
     ...(p.visited === undefined ? {} : { visited: p.visited === null ? undefined : mergeProps(current.visited, p.visited) }),
   };
   for (const key of ['description', 'css', 'role', 'parts'] as const) if ((merged as Record<string, unknown>)[key] === null) delete (merged as Record<string, unknown>)[key];
-  const style = parse(JSON.parse(JSON.stringify(merged)));
+  const style = parse(JSON.parse(JSON.stringify(merged)), site);
   const next = [...styles];
   next[index] = style;
   await save(ctx, next, site, style);

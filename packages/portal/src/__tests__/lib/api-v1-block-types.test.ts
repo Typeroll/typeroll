@@ -117,6 +117,24 @@ describe('v1 block types: create, validate and preview', () => {
     expect(after.warnings).toEqual([]);
   });
 
+  it('warns when a template type\'s styles would match nothing at the site\'s render version', async () => {
+    const styled = { ...card, styles: ':scope { padding: 1rem }' };
+    const paths22 = (body: { warnings?: Array<{ path: string; message: string }>; problems?: Array<{ path: string; message: string }> }) =>
+      (body.warnings ?? body.problems ?? []).filter(problem => problem.message.includes('data-block="card"')).map(problem => problem.message);
+    await (await store()).setDoc(paths.settings(ORG, SITE, MAIN_VERSION_ID), { render_version: 22 });
+    const validated = await (await call('validate', 'POST', { body: styled })).json() as { problems: Array<{ path: string; message: string }> };
+    expect(paths22(validated)).toEqual([expect.stringContaining('upgrade the site to render version 23')]);
+    const created = await (await call('index', 'POST', { body: styled })).json() as { warnings: Array<{ path: string; message: string }> };
+    expect(paths22(created)).toHaveLength(1);
+    const updated = await (await call('item', 'PATCH', { typeId: 'card', body: { template: '<section>{{title}}</section>' } })).json() as { warnings: Array<{ path: string; message: string }> };
+    expect(paths22(updated)).toHaveLength(1);
+    const named = await (await call('item', 'PATCH', { typeId: 'card', body: { template: '<section data-block="card">{{title}}</section>' } })).json() as { warnings: Array<{ path: string; message: string }> };
+    expect(paths22(named)).toEqual([]);
+    await (await store()).setDoc(paths.settings(ORG, SITE, MAIN_VERSION_ID), { render_version: 23 });
+    const later = await (await call('validate', 'POST', { body: { ...styled, name: 'card_2' } })).json() as { problems: Array<{ message: string }> };
+    expect(later.problems.filter(problem => problem.message.includes('data-block='))).toEqual([]);
+  });
+
   it('previews an unsaved template type with sample data, through the sanitizer', async () => {
     const res = await call('preview', 'POST', { body: { definition: { ...card, template: `${card.template}<img src=x onerror="alert(1)">` } } });
     const body = await res.json() as { ok: boolean; html: string; data: Record<string, unknown> };

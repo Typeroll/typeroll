@@ -236,7 +236,7 @@ export async function treeWriteWarnings(
 /** The site's styles, palette and render version, for part style checks, and whether its cookie banner is on. */
 async function partStyleSite(ctx: Ctx): Promise<{ styles: SiteStyle[]; colors: SiteColors; renderVersion: number; cookieBanner: boolean }> {
   const settings = (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? defaultSiteSettings;
-  const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value).style ?? []);
+  const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const colors = { ...defaultSiteSettings.colors, ...((settings.colors && typeof settings.colors === 'object') ? settings.colors : {}) } as SiteColors;
   return { styles, colors, renderVersion: resolveRenderVersion(settings.render_version), cookieBanner: settings.cookie_consent?.enabled === true };
 }

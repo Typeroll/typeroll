@@ -72,7 +72,11 @@ background, surface, text, text light). A palette change then flows through
 every style. `on primary`, `on secondary` and `on accent` are the text colour
 on that palette colour: the site's own choice when one is set (see
 [Text on theme colours](../settings/#text-on-theme-colours)), else black or
-white, whichever reads better.
+white, whichever reads better. From render version 23 a style can also use a
+colour of the site's own palette by its name, such as `"background": "blush"`
+for `colors.blush` (see [Own palette colours](../settings/#own-palette-colours)),
+in the base, hover or a screen size. A name the site does not have is refused,
+and contrast is measured with the colour's value.
 
 ## Site-wide link hover
 
@@ -123,8 +127,11 @@ the size and weight minimums of the APCA guidance for non-body text:
 Body text under 14px, and any text at weight 300 or lighter, needs the next
 level (Lc 15 more, up to 90). A style without a standard role counts as a
 heading or button only when it can be chosen for headings and buttons alone.
-Sizes are read from the style (px, rem or em); without a size, 16px is
-assumed, and without a weight, 400 (700 for headings). Lc is compared after
+Sizes are read from the style (px, rem or em); a named size is its size on
+the standard scale (`xl` is 24px, so it counts as large text, 3:1 in WCAG 2),
+and a fluid `clamp()`, `min()` or `max()` its first length, the smallest it
+starts from. Without a size, 16px is assumed, and without a weight, 400 (700
+for headings). Lc is compared after
 rounding to a whole number.
 
 - **Refused:** text that misses its APCA level and WCAG 2 AA. Light grey on

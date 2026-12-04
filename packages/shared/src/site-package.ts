@@ -418,7 +418,7 @@ export function sitePackageErrors(input: unknown): string[] {
   }
   for (const style of c.styles ?? []) {
     if (!STYLE_ID.test(style.id)) errors.push(`style ${style.id}: invalid id`);
-    const checked = validateSiteStyle(style);
+    const checked = validateSiteStyle(style, { colorNames: 'any' });
     if (checked.errors.length) errors.push(...checked.errors.map(error => `style ${style.id}: ${error}`));
   }
   for (const menu of c.menus ?? []) for (const error of validateMenu(menu).errors) errors.push(`menu ${menu.id}: ${error.path} ${error.message}`);

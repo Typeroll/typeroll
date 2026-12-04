@@ -510,7 +510,7 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
   }
 
   // Styles: those used (and, with the design, the element styles), or all.
-  const siteStyles = (Array.isArray(siteSettings.styles) ? siteSettings.styles : []).flatMap(value => validateSiteStyle(value).style ?? []);
+  const siteStyles = (Array.isArray(siteSettings.styles) ? siteSettings.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const usedStyles = new Set([...trees, ...block_types.map(type => type.composition ?? [])].flatMap(tree => blockStyleRefs(tree)));
   const styles = siteStyles.filter(style => site || selection.styles === 'all' || usedStyles.has(style.id) || (includeDesign && isElementStyle(style)))
     .map(style => {
@@ -696,7 +696,7 @@ export async function exportableSiteContent(ctx: ExportCtx) {
     vstore.menus(orgId, siteId, versionId),
   ]);
   const s = (settings ?? {}) as SiteSettings;
-  const styles = (Array.isArray(s.styles) ? s.styles : []).flatMap(value => validateSiteStyle(value).style ?? []);
+  const styles = (Array.isArray(s.styles) ? s.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const fonts = (s.fonts ?? {}) as Record<string, unknown>;
   const families = new Map<string, 'upload' | 'catalog' | 'service'>();
   for (const font of fontLibrary) families.set(font.family, 'upload');

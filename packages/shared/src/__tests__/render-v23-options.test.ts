@@ -15,8 +15,12 @@ import {
   ownColorError,
   ownColorNames,
   renderBlocks,
+  resolveBreakpointWidths,
+  resolveStyleColor,
+  siteStylesCss,
   siteThemeCss,
   styleContrastReport,
+  validateSiteStyle,
   type SiteStyle,
 } from '../index.js';
 import type { Block, SiteColors } from '../index.js';
@@ -74,6 +78,36 @@ describe('colours of the site\'s own palette', () => {
   });
 });
 
+describe('colours of the site\'s own palette in site styles', () => {
+  const colors = { ...defaultSiteSettings.colors, blush: '#f5d0d0', text: '#222222' } as unknown as SiteColors;
+  const style = { id: 'note', name: 'Note', targets: ['text'], base: { background: 'blush' }, at: { desktop: { color: 'blush' } } };
+
+  it('accepts a colour the site has and refuses an unknown name', () => {
+    expect(validateSiteStyle(style, { colorNames: new Set(['blush']) }).errors).toEqual([]);
+    const refused = validateSiteStyle(style, { colorNames: new Set() }).errors;
+    expect(refused).toHaveLength(2);
+    expect(refused[0]).toContain('the site has no colour "blush"');
+    expect(validateSiteStyle(style).errors).toHaveLength(2);
+    expect(validateSiteStyle({ ...style, base: { background: 'nosuchcolour' } }, { colorNames: 'any' }).errors).toEqual([]);
+    expect(validateSiteStyle({ ...style, base: { background: 'Not a colour' } }, { colorNames: 'any' }).errors).toHaveLength(1);
+  });
+
+  it('render the own colour from render version 23 only', () => {
+    const breakpoints = resolveBreakpointWidths(undefined);
+    const v23 = siteStylesCss([style], { breakpoints, colors, renderVersion: 23 });
+    expect(v23).toContain('.s-note:not(#\\#){background-color:var(--color-blush)}');
+    expect(v23).toContain('@media (min-width:1280px){.s-note:not(#\\#){color:var(--color-blush)}}');
+    // Before version 23 such a style was refused, so it still renders nothing.
+    expect(siteStylesCss([style], { breakpoints, colors, renderVersion: 22 })).not.toContain('.s-note');
+  });
+
+  it('check contrast against the own colour\'s value', () => {
+    expect(resolveStyleColor('blush', colors, 23)).toBe('#f5d0d0');
+    const pale = { id: 'pale', name: 'Pale', targets: ['text'], base: { color: 'blush', background: 'background' } } as SiteStyle;
+    expect(styleContrastReport(pale, { ...colors, background: '#ffffff' } as SiteColors, { renderVersion: 23 }).errors).toHaveLength(1);
+  });
+});
+
 describe('heading spacing in an article container', () => {
   const article = (data: Record<string, unknown>): Block => ({ id: 'c', type: 'core/container', data: { layout: 'flow', tag: 'article', rhythm: 'article', ...data }, children: [
     { id: 'p', type: 'core/prose', data: { html: '<p>Text</p>' } },
@@ -86,6 +120,18 @@ describe('heading spacing in an article container', () => {
     expect(render([article({ heading_before_px: 24 })], 22)).not.toContain('data-heading-before');
     expect(render([article({})], 23)).not.toContain('data-heading-');
     expect(render([article({ rhythm: 'default', heading_before_px: 24 })], 23)).not.toContain('data-heading-');
+  });
+
+  it('leaves phones at the default space when the values start at a larger breakpoint', () => {
+    const html = render([article({ heading_before_px: { desktop: 24 }, heading_after_px: { laptop: 8 } })], 23);
+    // No phone value inline and no phone marker: below desktop the container is one without the value.
+    expect(html).not.toContain('--heading_before_px:24px');
+    expect(html).not.toContain('data-heading-');
+    expect(html).toContain('@media (min-width: 1024px) { [data-bid="c"] { --heading_after_px: 8px; } }');
+    expect(html).toContain('--heading_before_px: 24px;');
+    expect(html).toContain('@media (min-width: 1280px) { :is([data-block="container"],[data-block="semantic-container"])[data-rhythm="article"][data-bid="c"] > :is([data-block="heading"],[data-block="rich_heading"]):not(:first-child) { margin-block-start:0; }');
+    // Before render version 23 the first value set is the phone value, as before.
+    expect(render([article({ heading_before_px: { desktop: 24 } })], 22)).toContain('--heading_before_px:24px');
   });
 
   it('lets the values decide the space around headings from render version 23', () => {

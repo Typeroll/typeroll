@@ -31,6 +31,30 @@ export function blockScopeSelector(name: string): string {
   return `[data-block="${name.replace(/["\\]/g, '')}"]`;
 }
 
+const ROOT_TAG = /^(\s*<[a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\s*\/?>)/;
+
+/**
+ * The `data-block` value on the root element of template markup: `undefined`
+ * when the root has no such attribute, `null` when the markup does not start
+ * with an element (leading whitespace aside).
+ */
+export function templateRootBlockName(html: string): string | null | undefined {
+  const root = ROOT_TAG.exec(html);
+  if (!root) return null;
+  const attribute = /\sdata-block\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))|\sdata-block(?=[\s/>]|$)/.exec(root[2]!);
+  if (!attribute) return undefined;
+  return attribute[1] ?? attribute[2] ?? attribute[3] ?? '';
+}
+
+/**
+ * Give the root element `data-block="{name}"`, the attribute a scoped
+ * stylesheet selects, unless the root sets data-block itself.
+ */
+export function withBlockRootName(html: string, name: string): string {
+  if (templateRootBlockName(html) !== undefined) return html;
+  return html.replace(ROOT_TAG, (_m, open: string, attrs: string, close: string) => `${open}${attrs} data-block="${name.replace(/[&"<>]/g, '')}"${close}`);
+}
+
 /** Split on top-level commas, ignoring commas inside (), [] and strings. */
 function splitSelectors(list: string): string[] {
   const out: string[] = [];

@@ -263,6 +263,17 @@ percentages, a basic colour name such as `white` or `navy`,
 `400`, in the portal, the API and the chat. A value stored before this check
 that is not a colour renders as if it were missing.
 
+#### Own palette colours
+
+From render version 23, `colors` can hold colours of the site's own, such as
+`{ "blush": "#f5d0d0", "dark_rose": "rgb(120, 20, 60)" }`. Each is written as
+`--color-<key>` (underscores become dashes: `--color-dark-rose`), and colour
+fields of blocks and site styles accept the bare name: a section background
+`"blush"` shows that colour. A key must be lowercase letters, digits and
+underscores, and may not be a CSS colour name such as `teal` or `border`, or a
+theme colour; the value must be a CSS colour. `null` removes one. Before
+render version 23 such colours are not written and their names show nothing.
+
 ### Text on theme colours
 
 Buttons, badges, tabs, call-to-action sections and styles using the

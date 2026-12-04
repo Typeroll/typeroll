@@ -13,7 +13,7 @@ function v(version?: string): Record<string, string | undefined> | undefined {
   return version ? { version } : undefined;
 }
 
-const COLOR_HELP = 'A palette token (primary, secondary, accent, background, surface, text, text_light), the text colour for a palette background (on_primary, on_secondary, on_accent: the site\'s colors.on_* when set, else black or white, whichever reads better), or a hex/rgb/hsl colour. Prefer tokens so a palette change flows through.';
+const COLOR_HELP = 'A palette token (primary, secondary, accent, background, surface, text, text_light), the text colour for a palette background (on_primary, on_secondary, on_accent: the site\'s colors.on_* when set, else black or white, whichever reads better), a hex/rgb/hsl colour, or from render version 23 a colour of the site\'s own palette by its name (colors.blush → "blush"). Prefer tokens so a palette change flows through.';
 const length = z.string().describe('CSS length: px, rem, em, %, vw, ch, or clamp()/min()/max()');
 const color = z.string().describe(COLOR_HELP);
 

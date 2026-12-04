@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopeBlockCss } from '../block-css-scope.js';
+import { scopeBlockCss, templateRootBlockName, withBlockRootName } from '../block-css-scope.js';
 
 describe('scopeBlockCss', () => {
   it('prefixes every selector and maps :scope to the block itself', () => {
@@ -26,5 +26,19 @@ describe('scopeBlockCss', () => {
     const { css } = scopeBlockCss('/* { not a rule } */ .a::after { content: "}" }', 'b');
     expect(css).toContain('/* { not a rule } */');
     expect(css).toContain('[data-block="b"] .a::after{ content: "}" }');
+  });
+});
+
+describe('the root element of template markup', () => {
+  it('reads its data-block and adds the block name when it has none', () => {
+    expect(templateRootBlockName('<div class="a">x</div>')).toBeUndefined();
+    expect(templateRootBlockName('  <div data-block="card" title="a > b">x</div>')).toBe('card');
+    expect(templateRootBlockName("<div data-block='card'>")).toBe('card');
+    expect(templateRootBlockName('<div data-block-type="x">')).toBeUndefined();
+    expect(templateRootBlockName('{{#a}}<div>{{/a}}')).toBeNull();
+    expect(withBlockRootName('\n<section title="a > b">x</section>', 'note')).toBe('\n<section title="a > b" data-block="note">x</section>');
+    expect(withBlockRootName('<img src="a.png" />', 'pic')).toBe('<img src="a.png" data-block="pic" />');
+    expect(withBlockRootName('<div data-block="own">x</div>', 'note')).toBe('<div data-block="own">x</div>');
+    expect(withBlockRootName('text only', 'note')).toBe('text only');
   });
 });

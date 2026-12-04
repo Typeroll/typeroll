@@ -256,9 +256,14 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A list\'s empty-state message can be centred or right-aligned (empty_state_align); it then spans the whole list instead of its first column.',
       'Share buttons can be filled in each service\'s colour with a white symbol (variant: brand; email and Copy link use the primary colour) and be round, rounded or square (shape).',
       'A button can show its icon before the label (icon_position: before), such as a document symbol before "Download".',
+      'In a container, heading_before_px and heading_after_px set only from a larger screen size apply from there; on smaller screens the headings keep the space of a container without them. Before, the first value set applied on phones too.',
+      'The root element of a site block type written as a template carries data-block="<name>" when its template does not set data-block itself, so the type\'s styles (scoped to [data-block="<name>"] and :scope) apply. Before, they matched nothing unless the template wrote the attribute.',
     ],
   },
 ];
+
+/** Render version from which the root of a site template block type carries `data-block="<name>"` (block-css-scope.ts). */
+export const BLOCK_ROOT_NAME_RENDER_VERSION = 23;
 
 /** Render version from which a site's own palette colours become `--color-<key>` and colour fields accept their names. */
 export const OWN_PALETTE_RENDER_VERSION = 23;

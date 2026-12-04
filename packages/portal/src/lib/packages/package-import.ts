@@ -441,7 +441,8 @@ export async function preparePackageImport(ctx: ImportTargetCtx, read: PackageFi
         if (free.length) style.parts = free; else delete style.parts;
         for (const part of free) claimed.add(part);
       }
-      const checked = validateSiteStyle(style);
+      // A colour of the site's own palette named by the style renders where the site has it (render version 23).
+      const checked = validateSiteStyle(style, { colorNames: 'any' });
       if (!checked.style) { errors.push(...checked.errors.map(error => `style ${entry.from}: ${error}`)); continue; }
       next.push({ ...checked.style, updated_at: stamp });
     }
