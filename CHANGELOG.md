@@ -36,6 +36,7 @@
 - Find reserved field names before a migration model is approved, let migrated fields accept imports, say why a page was not written, wait out the request limit, and keep the approved model unchanged when a page is noted again.
 - Give a section the background picture styles also when a template binds the picture (`{{page.hero_image}}`).
 - Remove `field: "body"` from the page content slot in composition starters; the slot has no such field.
+- Offer a site's own colours by name in the editor's colour fields from render version 23; a name the site does not have stays an unknown colour.
 
 ## 0.3.83
 

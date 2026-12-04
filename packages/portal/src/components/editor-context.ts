@@ -30,3 +30,6 @@ export const EditedBlockTypeContext = createContext<Pick<BlockType, 'id' | 'part
  * choices then show the role alone.
  */
 export const SiteFontsContext = createContext<Partial<SiteSettings['fonts']> | null>(null);
+
+/** The site's colours, so a colour field offers the site's own colours by name. Null when no editor provides it. */
+export const SiteColorsContext = createContext<Partial<Record<string, unknown>> | null>(null);
