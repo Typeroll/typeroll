@@ -61,7 +61,7 @@ export interface BlockTreeWarning {
  * to include site block types. Blocks of a type the registry does not know
  * are not checked.
  */
-export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: ReadonlyMap<string, BlockType>): BlockTreeWarning[] {
+export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: ReadonlyMap<string, BlockType>, colorNames?: ReadonlySet<string>): BlockTreeWarning[] {
   const known = new Set<string>(STYLE_OVERRIDE_KEYS);
   const warnings: BlockTreeWarning[] = [];
   const seen = new Set<object>();
@@ -122,7 +122,7 @@ export function blockTreeWarnings(value: unknown, root = 'blocks', registry?: Re
   warnings.push(...unknownTreeFields(value, types, root));
   for (const [block, at] of typed) warnings.push(...unknownItemFields(block, types, { path: `${at}.data` }));
   for (const [block, at] of typed) warnings.push(...unknownIconWarnings(block, types, at));
-  warnings.push(...blockFieldTypeWarnings(value, types, root));
+  warnings.push(...blockFieldTypeWarnings(value, types, root, colorNames));
   return warnings;
 }
 

@@ -611,6 +611,9 @@ const BUTTON_V16_CSS = `[data-block="button"][data-align="start"] { text-align:s
 [data-block="button"][data-full-width="true"] .block-button-link { display:block; box-sizing:border-box; inline-size:100%; }
 [data-block="button"][data-full-width="true"] .block-button-link:has(> .block-button-icon) { display:flex; }`;
 
+/** Render version 23: the icon before the label (data-icon-position, emitted for the select). */
+const BUTTON_V23_CSS = `[data-block="button"][data-icon-position="before"] .block-button-icon { order:-1; }`;
+
 /**
  * `button` — single call-to-action button. Style variant + size, optional
  * `open in new tab`.
@@ -638,8 +641,10 @@ const button: BlockType = {
     // Render version 16. Inherit keeps the alignment of the text around the button.
     { name: 'align', type: 'select', label: 'Alignment', options: ['inherit', 'start', 'center', 'end'], default: 'inherit', min_render_version: 16 },
     { name: 'full_width', type: 'boolean', label: 'Full width', default: false, min_render_version: 16 },
-    { name: 'icon', type: 'icon', label: 'Icon (after the label)', placeholder: 'arrow-right or →', min_render_version: 16 },
+    { name: 'icon', type: 'icon', label: 'Icon', placeholder: 'arrow-right or →', min_render_version: 16 },
     { ...pixels('icon_size_px', 'Icon size (px)', 8, 64), min_render_version: 16 },
+    // Render version 23: the icon can come first, such as a document icon before "Download".
+    { name: 'icon_position', type: 'select', label: 'Icon position', options: ['after', 'before'], option_labels: ['After the label', 'Before the label'], default: 'after', min_render_version: 23 },
   ],
   template: BUTTON_TEMPLATE,
   // Version 16: alignment, full width and an icon after the label (decoration: the label names the action).
@@ -649,6 +654,11 @@ const button: BlockType = {
       .replace('data-size="{{size}}"', 'data-size="{{size}}" data-full-width="{{full_width}}"')
       .replace('{{label}}</a>', '{{label}}{{#icon}}<span class="block-button-icon" aria-hidden="true">{{{icon_svg}}}</span>{{/icon}}</a>'),
     styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}`,
+  }, {
+    // Version 23: icon_position before shows the icon first. The markup keeps
+    // its order (the icon is decoration, hidden from screen readers).
+    from: 23,
+    styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}\n${BUTTON_V23_CSS}`,
   }],
   styles: BUTTON_STYLES,
   origin: 'core',

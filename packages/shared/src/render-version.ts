@@ -250,9 +250,18 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     changes: [
       'A text, link or email field of a block may hold {{page.…}}, {{item.…}}, {{props.…}} and {{content_type.…}} among other text, such as "Area: {{page.title}}" or "tel:{{props.phone}}". Before, only a field that held nothing but the token resolved, and a token among other text was shown as typed. Rich text already resolved such tokens and is unchanged.',
       'A value is inserted as text. One that is missing, a list or a group shows nothing. Fields of blocks with their own code (Embed) are unchanged.',
+      'Every colour of the site\'s own palette (a colors key such as blush) is written as --color-<key>, with underscores as dashes, and colour fields of blocks accept its name: a container or section background "blush" shows that colour. Before, only the theme colours were written and such a name showed nothing.',
+      'In a container with the article rhythm, heading_before_px and heading_after_px are the space before and after its Heading and Rich heading blocks, in a flowing (semantic) container as in a flex column. Before, the space between blocks and the heading block\'s own margin were added on top. Without these values the spacing is unchanged.',
+      'A section\'s minimum height can differ per screen size (min_height as { mobile, tablet, laptop, desktop, wide }).',
+      'A list\'s empty-state message can be centred or right-aligned (empty_state_align); it then spans the whole list instead of its first column.',
+      'Share buttons can be filled in each service\'s colour with a white symbol (variant: brand; email and Copy link use the primary colour) and be round, rounded or square (shape).',
+      'A button can show its icon before the label (icon_position: before), such as a document symbol before "Download".',
     ],
   },
 ];
+
+/** Render version from which a site's own palette colours become `--color-<key>` and colour fields accept their names. */
+export const OWN_PALETTE_RENDER_VERSION = 23;
 
 /** Render version from which a field's tokens resolve among other text. */
 export const INLINE_BINDINGS_RENDER_VERSION = 23;

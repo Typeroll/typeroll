@@ -1,4 +1,4 @@
-<p data-block="button" data-variant="primary" data-size="md" data-full-width="false" data-presentation="core%2Fbutton" data-align="inherit">
+<p data-block="button" data-variant="primary" data-size="md" data-full-width="false" data-presentation="core%2Fbutton" data-align="inherit" data-icon-position="after">
   <a href="/sample" class="block-button-link custom-button" >Sample</a>
 </p>
 
@@ -58,6 +58,7 @@
 [data-block="button"] .block-button-icon { display:inline-flex; flex:none; font-size:var(--icon_size_px, 1em); }
 [data-block="button"][data-full-width="true"] .block-button-link { display:block; box-sizing:border-box; inline-size:100%; }
 [data-block="button"][data-full-width="true"] .block-button-link:has(> .block-button-icon) { display:flex; }
+[data-block="button"][data-icon-position="before"] .block-button-icon { order:-1; }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

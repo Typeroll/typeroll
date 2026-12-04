@@ -61,6 +61,33 @@ export function shareButtonsHtml(data: Record<string, unknown>, options: { url: 
   };
 }
 
+const SHARE_STYLES = `
+[data-block="share_buttons"] { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .75rem; }
+[data-block="share_buttons"][hidden] { display:none; }
+[data-block="share_buttons"][data-align="center"] { justify-content:center; }
+[data-block="share_buttons"][data-align="end"] { justify-content:flex-end; }
+[data-block="share_buttons"] .block-share-heading { font-weight:var(--share-label-weight, 600); }
+[data-block="share_buttons"] .block-share-items { display:flex; flex-wrap:wrap; gap:var(--share-gap, .5rem); }
+[data-block="share_buttons"] .block-share-button { display:inline-flex; align-items:center; justify-content:center; gap:.5em; min-inline-size:var(--button_size_px, 2.75rem); min-block-size:var(--button_size_px, 2.75rem); padding:0; border:1px solid currentColor; border-radius:999px; background:transparent; color:inherit; font:inherit; font-size:1rem; line-height:1; text-decoration:none; cursor:pointer; }
+[data-block="share_buttons"]:not([data-display="icon"]) .block-share-button { padding-inline:1rem; }
+[data-block="share_buttons"] .block-share-button[hidden] { display:none; }
+[data-block="share_buttons"] .block-share-button svg { inline-size:1.2em; block-size:1.2em; flex:none; }
+[data-block="share_buttons"] .block-share-button:is(:hover, :focus-visible) { background:color-mix(in srgb, currentColor 12%, transparent); }
+[data-block="share_buttons"] .block-share-button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+[data-block="share_buttons"] .block-share-status { font-size:var(--share-status-size, .875rem); }
+`.trim();
+
+/** Render version from which share buttons can be filled in each service's colour and choose their shape. */
+export const SHARE_VARIANT_RENDER_VERSION = 23;
+/** The services' own colours; email and Copy link take the site's primary colour. */
+export const SHARE_BRAND_COLORS: Readonly<Record<'facebook' | 'x' | 'linkedin', string>> = { facebook: '#1877F2', x: '#000000', linkedin: '#0A66C2' };
+const SHARE_V23_CSS = `[data-block="share_buttons"][data-shape="rounded"] .block-share-button, [data-block="share_buttons"][data-variant="brand"]:not([data-shape]) .block-share-button { border-radius:.375rem; }
+[data-block="share_buttons"][data-shape="square"] .block-share-button { border-radius:0; }
+[data-block="share_buttons"][data-variant="brand"] .block-share-button { --share-brand:var(--color-primary); border-color:var(--share-brand); background:var(--share-brand); color:var(--color-on-primary, #fff); }
+${Object.entries(SHARE_BRAND_COLORS).map(([service, color]) => `[data-block="share_buttons"][data-variant="brand"] .block-share-button[data-share="${service}"] { --share-brand:${color}; color:#fff; }`).join('\n')}
+[data-block="share_buttons"][data-variant="brand"] .block-share-button:is(:hover, :focus-visible) { background:color-mix(in srgb, var(--share-brand) 85%, #000); }
+[data-block="share_buttons"][data-variant="brand"] .block-share-button:focus-visible { outline-color:var(--share-brand); }`;
+
 export const SHARE_BUTTONS_BLOCK: BlockType = {
   id: 'core/share_buttons',
   name: 'share_buttons',
@@ -81,25 +108,17 @@ export const SHARE_BUTTONS_BLOCK: BlockType = {
     { name: 'copy', type: 'boolean', label: 'Copy link', default: true },
     { name: 'display', type: 'select', label: 'Show', options: ['icon', 'icon_text', 'text'], option_labels: ['Icons', 'Icons and text', 'Text'], default: 'icon' },
     { name: 'align', type: 'select', label: 'Alignment', options: ['start', 'center', 'end'], default: 'start' },
+    { name: 'variant', type: 'select', label: 'Look', options: ['outline', 'brand'], option_labels: ['Outline in the text colour', 'Filled in each service\'s colour'], default: 'outline', min_render_version: SHARE_VARIANT_RENDER_VERSION,
+      help: 'Filled buttons use Facebook, X and LinkedIn blue or black with a white symbol; email and Copy link use the site\'s primary colour.' },
+    { name: 'shape', type: 'select', label: 'Shape', options: ['pill', 'rounded', 'square'], option_labels: ['Round', 'Rounded corners', 'Square'], min_render_version: SHARE_VARIANT_RENDER_VERSION,
+      help: 'Unset: round outlines and filled buttons with rounded corners.' },
     pixels('button_size_px', 'Button size (px)', 24, 80),
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'container', editor_group: 'content' },
   ],
   template: '{{#share_html}}<div data-block="share_buttons" data-display="{{display}}" data-align="{{align}}"{{{share_attrs}}}>{{{share_html}}}</div>{{/share_html}}',
-  styles: `
-[data-block="share_buttons"] { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .75rem; }
-[data-block="share_buttons"][hidden] { display:none; }
-[data-block="share_buttons"][data-align="center"] { justify-content:center; }
-[data-block="share_buttons"][data-align="end"] { justify-content:flex-end; }
-[data-block="share_buttons"] .block-share-heading { font-weight:var(--share-label-weight, 600); }
-[data-block="share_buttons"] .block-share-items { display:flex; flex-wrap:wrap; gap:var(--share-gap, .5rem); }
-[data-block="share_buttons"] .block-share-button { display:inline-flex; align-items:center; justify-content:center; gap:.5em; min-inline-size:var(--button_size_px, 2.75rem); min-block-size:var(--button_size_px, 2.75rem); padding:0; border:1px solid currentColor; border-radius:999px; background:transparent; color:inherit; font:inherit; font-size:1rem; line-height:1; text-decoration:none; cursor:pointer; }
-[data-block="share_buttons"]:not([data-display="icon"]) .block-share-button { padding-inline:1rem; }
-[data-block="share_buttons"] .block-share-button[hidden] { display:none; }
-[data-block="share_buttons"] .block-share-button svg { inline-size:1.2em; block-size:1.2em; flex:none; }
-[data-block="share_buttons"] .block-share-button:is(:hover, :focus-visible) { background:color-mix(in srgb, currentColor 12%, transparent); }
-[data-block="share_buttons"] .block-share-button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-[data-block="share_buttons"] .block-share-status { font-size:var(--share-status-size, .875rem); }
-`.trim(),
+  styles: SHARE_STYLES,
+  // Render version 23: filled buttons in each service's colour and a choice of shape (SHARE_V23_CSS).
+  render_versions: [{ from: SHARE_VARIANT_RENDER_VERSION, styles: `${SHARE_STYLES}\n${SHARE_V23_CSS}` }],
   // The page's own canonical address always wins: a shared header is rendered once for many pages.
   script: `window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };
 window.TyperollBlocks.register('core/share_buttons', function (el) {

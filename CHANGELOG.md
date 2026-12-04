@@ -7,6 +7,13 @@
 - Name the missing content when a preview cannot be made, and answer 404 for an unknown block type.
 - Give images in signed previews and the editor canvas the same markup as in publications, so that a preview shows a wrong size or crop before the site is published.
 - Add render version 23: `{{page.x}}`, `{{item.x}}`, `{{props.x}}` and `{{content_type.x}}` also work among other text in text, long text, link and email fields. Sites change only when they upgrade.
+- Render version 23: every colour of a site's own palette (such as `blush`) is written as `--color-blush`, and colour fields of blocks accept its name, so a container or section background `"blush"` shows. Settings refuse an own colour with an unusable name (not lowercase letters, digits and underscores, or a CSS colour name such as `teal`) or value; `null` still removes one. Block writes no longer warn about such a name once the site is on version 23.
+- Render version 23: in a container with the article rhythm, `heading_before_px` and `heading_after_px` decide the space before and after its headings, also when the container is semantic (a flowing `article`). Before, the gap between blocks and the heading block's own space were added, so a heading set to 24px had about 90px above it. Without these values the spacing is unchanged.
+- Render version 23: a section's `min_height` can differ per screen size, like other responsive settings.
+- Render version 23: a list's empty-state message can be centred or right-aligned (`empty_state_align` on `core/page_list` and `core/repeater`).
+- Render version 23: share buttons can be filled in each service's colour with a white symbol (`variant: "brand"`; email and Copy link use the primary colour) and be round, rounded or square (`shape`).
+- Render version 23: a button can show its icon before the label (`icon_position: "before"`), such as a document symbol before "Download".
+- Check the contrast of a style with a named text size (`xl`) or a fluid size at that size, so large text needs the large-text level (WCAG 2 3:1). Before, such a style was checked as 16px text, and a readable large quote was refused.
 - Show email, date and date-time fields in the Page field list.
 - Gather third-party tools on one Integrations page, for pages and for forms. A site connects a tool once, and forms then use it without a key of their own. Each tool is a description file, and an organization can add its own without a release (`install_integration`). Tags of existing tools are unchanged. A saved secret is only ever sent to the hosts that were listed when it was entered.
 - Let forms add people to a Mailchimp audience, as the first tool for forms.

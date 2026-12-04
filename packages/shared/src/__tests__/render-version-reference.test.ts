@@ -145,6 +145,28 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     options: { context: { page: { title: 'Sample page', featured_image: '/media/sample.jpg', featured_image_alt: 'Sample alt text' } } },
     block: { id: 'ref', type: 'template/page_featured_image', data: { field: 'featured_image', width: 'narrow', aspect_ratio: '16:9', fit: 'cover' } },
   },
+  // Render version 23: options from a real migration.
+  {
+    name: 'core__container--own-colour-article', from: 23,
+    block: { id: 'ref', type: 'core/container', data: { layout: 'flow', tag: 'article', rhythm: 'article', background: 'blush', heading_before_px: 24, heading_after_px: 8 },
+      children: [{ id: 'ref-text', type: 'core/prose', data: { html: '<p>Text</p>' } }, { id: 'ref-heading', type: 'core/heading', data: { text: 'Heading', level: 'h2' } }] },
+  },
+  {
+    name: 'core__section--responsive-height', from: 23,
+    block: { id: 'ref', type: 'core/section', data: { min_height: { mobile: 'auto', desktop: 'screen' } }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Child</p>' } }] },
+  },
+  {
+    name: 'core__page_list--empty-centred', from: 23, options: { pageSource: () => [] },
+    block: { id: 'ref', type: 'core/page_list', data: { content_type: 'events', empty_state: '<p>No events</p>', empty_state_align: 'center' } },
+  },
+  {
+    name: 'core__share_buttons--brand', from: 23, options: { context: { page: { canonical_url: 'https://example.com/sample/' } } },
+    block: { id: 'ref', type: 'core/share_buttons', data: { variant: 'brand', shape: 'rounded', display: 'icon_text' } },
+  },
+  {
+    name: 'core__button--icon-before', from: 23,
+    block: { id: 'ref', type: 'core/button', data: { label: 'Download', href: '/sample.pdf', icon: 'arrow-right', icon_position: 'before' } },
+  },
   {
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
     block: { id: 'ref', type: 'core/show_if', data: { condition: 'site.fields.show_booking' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Book a time</p>' } }] },

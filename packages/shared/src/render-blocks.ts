@@ -1,4 +1,6 @@
 import { footerSpacingAttributes } from './footer-spacing.js';
+import { HEADING_SPACE_RENDER_VERSION } from './content-well.js';
+import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
@@ -395,7 +397,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // (2) Repeater container. Diverge here — the regular template path
   // doesn't know how to loop over items.
   if (blockType.container === 'repeater') {
-    const compiled = compileResponsiveData(effectiveBlock, blockType);
+    const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
     resolveFieldBindings(blockType, compiled.flatData, options);
     localizeDefaultLabels(blockType, compiled.flatData, options);
     const responsiveBlock: Block = { ...effectiveBlock, data: compiled.flatData };
@@ -455,7 +457,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (options.editable && block.id) {
     template = stampEditableTextTokens(template, blockType, effectiveBlock, block.id);
   }
-  const compiled = compileResponsiveData(effectiveBlock, blockType);
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
 
   resolveFieldBindings(blockType, compiled.flatData, options);
   localizeDefaultLabels(blockType, compiled.flatData, options);
@@ -714,6 +716,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       compiled.flatData.container_attributes_html = `${compiled.flatData.container_attributes_html ?? ''} data-column-only="true"`.trim();
     }
   }
+  // From render version 23 an article container that sets its heading spacing
+  // says so, and that spacing is the space around its headings (content-well.ts).
+  if (effectiveBlock.type === 'core/container' && compiled.flatData.rhythm === 'article' && resolveRenderVersion(options.renderVersion) >= HEADING_SPACE_RENDER_VERSION) {
+    const marks = (['before', 'after'] as const).filter(side => hasFieldValue(effectiveBlock.data?.[`heading_${side}_px`])).map(side => `data-heading-${side}`);
+    if (marks.length) compiled.flatData.container_attributes_html = `${compiled.flatData.container_attributes_html ?? ''} ${marks.join(' ')}`.trim();
+  }
   // Link fields resolve to href/target/rel; a template that loops gets the
   // same derived values inside every array item (block-fields.ts).
   const loops = usesExtendedSections(template);
@@ -844,7 +852,7 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   if (stack.includes(blockType.id) || stack.length >= COMPOSITION_MAX_DEPTH) {
     return `<!-- composed block ${escapeHtml(blockType.id)}: nested too deep -->`;
   }
-  const compiled = compileResponsiveData(effectiveBlock, blockType);
+  const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
   resolveFieldBindings(blockType, compiled.flatData, options);
   const props = deriveFieldValues(blockType.schema, withFieldDefaults(blockType.schema, compiled.flatData), pageUrlResolverFromSource(options.pageSource));
   const innerOptions: RenderBlocksOptions = {
@@ -1158,7 +1166,12 @@ function renderRepeaterItems(
   };
   const language = options.context?.page?.language ?? options.context?.site?.language;
   const key = view?.live ? liveListKey(data, data.item_block ? null : block.children, language) : '';
-  const emptyHtml = (value: unknown) => resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+  // Render version 23: the empty-state message can be centred or right-aligned across the whole list.
+  const emptyAlign = resolveRenderVersion(options.renderVersion) >= EMPTY_STATE_ALIGN_RENDER_VERSION && ['center', 'right'].includes(String(data.empty_state_align)) ? String(data.empty_state_align) : '';
+  const emptyHtml = (value: unknown) => {
+    const html = resolveRenderVersion(options.renderVersion) >= 14 ? String(value) : escapeHtml(value);
+    return emptyAlign ? `<div class="tr-repeater-empty tr-repeater-empty--${emptyAlign}">${html}</div>` : html;
+  };
   const renderedItems: string[] = [];
   const liveChoices = key ? view!.filters.map((_filter, index) => filterOptions(choices, index, language).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
@@ -1593,8 +1606,15 @@ function resolveFieldBindings(blockType: BlockType, data: Record<string, unknown
     } else {
       data[field.name] = resolved == null ? '' : typeof resolved === 'object' ? (typeof (resolved as { href?: unknown }).href === 'string' ? (resolved as { href: string }).href : '') : String(resolved);
     }
-    if (field.type === 'color' && typeof data[field.name] === 'string') data[field.name] = colorCss(data[field.name] as string);
+    if (field.type === 'color' && typeof data[field.name] === 'string') data[field.name] = colorCss(data[field.name] as string, options.renderVersion);
   }
+}
+
+/** A number field's value is set: a number, numeric text or a responsive value with one. */
+function hasFieldValue(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value === 'string') return value.trim() !== '';
+  return !!value && typeof value === 'object' && Object.values(value as Record<string, unknown>).some(hasFieldValue);
 }
 
 /** True when `index` into `s` falls inside an HTML tag (between < and >). */
@@ -2294,6 +2314,7 @@ function versionSettingAttributes(blockType: BlockType, data: Record<string, unk
 function compileResponsiveData(
   block: Block,
   blockType: BlockType,
+  renderVersion?: number,
 ): ResponsiveCompileResult {
   // API imports and repeater items can omit editor defaults. Resolve them
   // here as well, preserving authored false, zero, null and empty strings.
@@ -2310,8 +2331,8 @@ function compileResponsiveData(
     for (const field of fields) {
       const raw = values[field.name];
       if (field.type === 'color') {
-        if (typeof raw === 'string') values[field.name] = BINDING.test(raw) ? raw : colorCss(raw);
-        else if (field.responsive && isResponsiveValue(raw)) values[field.name] = Object.fromEntries(Object.entries(raw as object).map(([bp, val]) => [bp, typeof val === 'string' ? colorCss(val) : '']));
+        if (typeof raw === 'string') values[field.name] = BINDING.test(raw) ? raw : colorCss(raw, renderVersion);
+        else if (field.responsive && isResponsiveValue(raw)) values[field.name] = Object.fromEntries(Object.entries(raw as object).map(([bp, val]) => [bp, typeof val === 'string' ? colorCss(val, renderVersion) : '']));
       } else if (field.fields) {
         if (Array.isArray(raw)) values[field.name] = raw.map(item => { if (!item || typeof item !== 'object') return item; const copy = { ...item }; resolveColors(field.fields!, copy); return copy; });
         else if (raw && typeof raw === 'object') { const copy = { ...raw } as Record<string, unknown>; resolveColors(field.fields, copy); values[field.name] = copy; }
@@ -2331,6 +2352,11 @@ function compileResponsiveData(
   for (const field of responsiveFields) {
     const raw = data[field.name];
     if (!isResponsiveValue(raw)) continue;
+    // A field that became responsive later renders a breakpoint object as unset before that version.
+    if (field.responsive_from && resolveRenderVersion(renderVersion) < field.responsive_from) {
+      delete flatData[field.name];
+      continue;
+    }
 
     // Token field with a CSS map: the value (e.g. 'icon-left') isn't usable
     // CSS, so emit the MAPPED declarations per breakpoint instead of the raw
@@ -2559,7 +2585,7 @@ function collectBlockAssetTypeIds(blocks: Block[], registry: RenderBlocksOptions
       compositionPath.delete(expanded.blockType.id);
     }
     if (expanded?.blockType.container === 'repeater') {
-      const data = compileResponsiveData(expanded.block, expanded.blockType).flatData;
+      const data = compileResponsiveData(expanded.block, expanded.blockType, renderVersion).flatData;
       onList?.(data);
       const itemType = String(data.item_block ?? '');
       const overrides = (data.item_overrides as Record<string, unknown> | undefined) ?? {};

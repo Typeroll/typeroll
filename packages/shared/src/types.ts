@@ -1263,6 +1263,12 @@ export interface FieldDefinition {
   /** Stable child field identifying array/list items for answer provenance. */
   item_key?: string;
   responsive?: boolean;
+  /**
+   * First render version that renders per-breakpoint values of a field that
+   * became `responsive` later. Before it a breakpoint object renders as if
+   * unset, as it did when the field took one value.
+   */
+  responsive_from?: number;
   /** Bounded numeric presentation variable emitted by the block renderer. */
   css_unit?: 'px' | 'em' | 'number';
   /** Named site scale; numeric values remain explicit overrides. */

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState } from 'react';
 import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
-  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
+  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, isOwnColorName, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
 import { Monitor } from 'lucide-react';
 import RichTextInput from './RichTextInput';
@@ -569,7 +569,9 @@ function PaletteField({ id, label, value, onChange }: { id: string; label: strin
     {isCustom && <>
       <input aria-label={`${label} custom colour`} type="text" value={value} placeholder="#ffffff or color-mix(in srgb, var(--color-surface) 92%, var(--color-primary))" style={textInput} onChange={event => onChange(event.target.value)} />
       <p style={fieldHelp}>Exception: a fixed colour does not follow palette changes. Record the reason in decisions.md.</p>
-      {value && !validColor(value) && <p role="alert">Unknown colour. Choose a palette name or a valid CSS colour.</p>}
+      {value && !validColor(value) && (isOwnColorName(value)
+        ? <p style={fieldHelp}>The name of a colour of the site's own (colors.{value}). It renders from render version 23 when the site has that colour.</p>
+        : <p role="alert">Unknown colour. Choose a palette name or a valid CSS colour.</p>)}
     </>}
   </>;
 }

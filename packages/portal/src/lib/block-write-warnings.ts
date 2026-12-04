@@ -17,6 +17,7 @@ import {
   consentEmbedBlockWarnings,
   consentEmbedTreeWarnings,
   defaultSiteSettings,
+  ownColorNames,
   partStyleIssues,
   partsTypeOf,
   resolveRenderVersion,
@@ -78,14 +79,15 @@ export async function singleBlockWriteWarnings(
   const data = setValues(write.data);
   const routes = write.route_overrides && typeof write.route_overrides === 'object';
   const found = (data && Object.keys(data).length) || routes ? findBlock(blocks, blockId) : null;
+  const colorNames = found ? await siteColorNames(ctx) : undefined;
   if (data && Object.keys(data).length && found) {
     const types = registry ?? await siteBlockRegistry(ctx);
-    warnings.push(...blockDataTypeWarnings({ id: blockId, type: found.block.type, data }, types, blockId));
+    warnings.push(...blockDataTypeWarnings({ id: blockId, type: found.block.type, data }, types, blockId, colorNames));
     warnings.push(...unknownItemFields({ id: blockId, type: found.block.type, data }, types));
   }
   if (routes && found) {
     // The block after the write holds the route overrides as written.
-    warnings.push(...routeOverrideTypeWarnings({ id: blockId, type: found.block.type, data: found.block.data, route_overrides: found.block.route_overrides }, registry ?? await siteBlockRegistry(ctx), blockId));
+    warnings.push(...routeOverrideTypeWarnings({ id: blockId, type: found.block.type, data: found.block.data, route_overrides: found.block.route_overrides }, registry ?? await siteBlockRegistry(ctx), blockId, colorNames));
   }
   if (found) {
     const after = { ...found.block, data: { ...found.block.data, ...write.data } };
@@ -96,6 +98,16 @@ export async function singleBlockWriteWarnings(
     }
   }
   return warnings;
+}
+
+/** The site's own colours its colour fields may name (from render version 23), or none when the settings cannot be read. */
+async function siteColorNames(ctx: Ctx): Promise<Set<string>> {
+  try {
+    const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
+    return ownColorNames(settings?.colors as Record<string, unknown> | undefined, resolveRenderVersion(settings?.render_version));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Whether the site's cookie banner is on; consent-gated embeds need it. */
@@ -210,8 +222,9 @@ export async function treeWriteWarnings(
 ): Promise<BlockTreeWarning[]> {
   if (blocks === undefined) return [];
   const types = registry ?? await siteBlockRegistry(ctx);
-  const warnings = blockTreeWarnings(blocks, 'blocks', types);
   const site = await partStyleSite(ctx);
+  // From render version 23 a colour field may name a colour of the site's own palette.
+  const warnings = blockTreeWarnings(blocks, 'blocks', types, ownColorNames(site.colors, site.renderVersion));
   // Global part styles also need the actual containing surface checked.
   warnings.push(...treePartStyleIssues(blocks, types, site.styles, { contrast: site }).map(partStyleWarning));
   warnings.push(...consentEmbedTreeWarnings(blocks, site.cookieBanner));

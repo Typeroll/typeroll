@@ -53,7 +53,7 @@ function describe(value: unknown): string {
   return text && text.length > 60 ? `${text.slice(0, 57)}...` : String(text);
 }
 
-function scalarProblem(field: FieldDefinition, value: unknown): string | null {
+function scalarProblem(field: FieldDefinition, value: unknown, colorNames?: ReadonlySet<string>): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (/(?:^|_)(?:font|font_family)$/.test(field.name)) return (FONT_ROLES as readonly unknown[]).includes(value) ? null : 'heading, body, mono, display, accent or inherit';
   const scale = tokenScale(field);
@@ -62,7 +62,8 @@ function scalarProblem(field: FieldDefinition, value: unknown): string | null {
   switch (field.type) {
     case 'color':
       if (typeof value === 'string' && /^\{\{\s*[a-zA-Z_][\w.]*\s*\}\}$/.test(value)) return null;
-      return validColor(value) ? null : 'a palette name, palette CSS variable, color-mix or explicit CSS colour';
+      if (typeof value === 'string' && colorNames?.has(value)) return null;
+      return validColor(value) ? null : 'a palette name, the name of a colour of the site\'s own (from render version 23), palette CSS variable, color-mix or explicit CSS colour';
     case 'number':
       return typeof coerced === 'number' && Number.isFinite(coerced) ? null : 'a number';
     case 'boolean':
@@ -94,6 +95,7 @@ function fieldWarnings(
   depth: number,
   keys: Array<string | number> = [],
   problems?: FieldProblem[],
+  colorNames?: ReadonlySet<string>,
 ): void {
   if (depth > 4) return;
   for (const field of fields) {
@@ -102,14 +104,14 @@ function fieldWarnings(
     const at = `${path}.${field.name}`;
     const here = [...keys, field.name];
     if (field.type === 'object' && field.fields?.length && value && typeof value === 'object' && !Array.isArray(value)) {
-      fieldWarnings(field.fields, value as Record<string, unknown>, at, blockId, out, depth + 1, here, problems);
+      fieldWarnings(field.fields, value as Record<string, unknown>, at, blockId, out, depth + 1, here, problems, colorNames);
       continue;
     }
     if (field.type === 'array' && field.fields?.length) {
       if (!Array.isArray(value)) continue;
       value.forEach((item, index) => {
         if (item && typeof item === 'object' && !Array.isArray(item)) {
-          fieldWarnings(field.fields!, item as Record<string, unknown>, `${at}[${index}]`, blockId, out, depth + 1, [...here, index], problems);
+          fieldWarnings(field.fields!, item as Record<string, unknown>, `${at}[${index}]`, blockId, out, depth + 1, [...here, index], problems, colorNames);
         }
       });
       continue;
@@ -122,7 +124,7 @@ function fieldWarnings(
       ? BREAKPOINT_ORDER.filter(point => point in (value as object)).map(point => [`${at}.${point}`, (value as Record<string, unknown>)[point], [...here, point]])
       : [[at, value, here]];
     for (const [valuePath, entry, entryKeys] of entries) {
-      const expected = scalarProblem(field, entry);
+      const expected = scalarProblem(field, entry, colorNames);
       if (!expected) continue;
       problems?.push({ field, value: entry, path: valuePath, keys: entryKeys });
       out.push({
@@ -175,13 +177,14 @@ export function blockDataTypeWarnings(
   block: Pick<Block, 'type' | 'data'> & { id?: unknown },
   registry: ReadonlyMap<string, BlockType>,
   path = 'block',
+  colorNames?: ReadonlySet<string>,
 ): FieldTypeWarning[] {
   const type = registry.get(block.type);
   if (!type?.schema || !block.data || typeof block.data !== 'object') return [];
   const out: FieldTypeWarning[] = [];
   const blockId = typeof block.id === 'string' && block.id ? block.id : undefined;
-  fieldWarnings(blockDataSchema(type, block.data as Record<string, unknown>, registry), block.data as Record<string, unknown>, `${path}.data`, blockId, out, 0);
-  out.push(...routeOverrideTypeWarnings(block, registry, path));
+  fieldWarnings(blockDataSchema(type, block.data as Record<string, unknown>, registry), block.data as Record<string, unknown>, `${path}.data`, blockId, out, 0, [], undefined, colorNames);
+  out.push(...routeOverrideTypeWarnings(block, registry, path, colorNames));
   return out;
 }
 
@@ -193,6 +196,7 @@ export function routeOverrideTypeWarnings(
   block: Pick<Block, 'type' | 'data' | 'route_overrides'> & { id?: unknown },
   registry: ReadonlyMap<string, BlockType>,
   path = 'block',
+  colorNames?: ReadonlySet<string>,
 ): FieldTypeWarning[] {
   const type = registry.get(block.type);
   if (!type?.schema) return [];
@@ -200,16 +204,21 @@ export function routeOverrideTypeWarnings(
   const blockId = typeof block.id === 'string' && block.id ? block.id : undefined;
   const base = block.data && typeof block.data === 'object' ? block.data as Record<string, unknown> : {};
   for (const [route, data] of routeOverrideEntries(block)) {
-    fieldWarnings(blockDataSchema(type, { ...base, ...data }, registry), data, `${path}.route_overrides.${route}.data_overrides`, blockId, out, 0);
+    fieldWarnings(blockDataSchema(type, { ...base, ...data }, registry), data, `${path}.route_overrides.${route}.data_overrides`, blockId, out, 0, [], undefined, colorNames);
   }
   return out;
 }
 
-/** Type mismatches anywhere in a block tree. Unknown block types are skipped. */
+/**
+ * Type mismatches anywhere in a block tree. Unknown block types are skipped.
+ * `colorNames` are the site's own colours that colour fields may name
+ * (ownColorNames: empty before render version 23).
+ */
 export function blockFieldTypeWarnings(
   value: unknown,
   registry: ReadonlyMap<string, BlockType>,
   root = 'blocks',
+  colorNames?: ReadonlySet<string>,
 ): FieldTypeWarning[] {
   const out: FieldTypeWarning[] = [];
   const seen = new Set<object>();
@@ -220,7 +229,7 @@ export function blockFieldTypeWarnings(
       seen.add(block);
       const at = `${path}[${index}]`;
       const typed = block as Block;
-      if (typeof typed.type === 'string') out.push(...blockDataTypeWarnings(typed, registry, at));
+      if (typeof typed.type === 'string') out.push(...blockDataTypeWarnings(typed, registry, at, colorNames));
       if (typed.children !== undefined) visit(typed.children, `${at}.children`);
       if (Array.isArray(typed.slots)) typed.slots.forEach((slot, s) => visit(slot, `${at}.slots[${s}]`));
     });

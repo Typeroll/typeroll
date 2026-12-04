@@ -35,7 +35,7 @@ export const STYLE_BREAKPOINTS = ['tablet', 'laptop', 'desktop', 'wide'] as cons
 export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
-import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, colorCss, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
+import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
 
 export interface StyleBorder {
   width?: string;
@@ -311,9 +311,19 @@ export function resolveStyleColor(value: string | undefined, colors: SiteColors,
   return value;
 }
 
+/**
+ * A style's text size in px, for the contrast it needs, or null (16px is
+ * then assumed). A named step (xl) is its size on the standard scale
+ * (TOKEN_SCALES, 24px for xl), and clamp(), min() or max() its first length,
+ * the smallest a fluid size starts from.
+ */
 function pxSize(size: string | undefined): number | null {
   if (!size) return null;
-  const m = size.trim().match(/^(\d*\.?\d+)(px|rem|em)$/);
+  const value = size.trim();
+  if (Object.hasOwn(TOKEN_SCALES.type_size, value)) return pxSize(TOKEN_SCALES.type_size[value as keyof typeof TOKEN_SCALES.type_size]);
+  const fluid = value.match(/^(?:clamp|min|max)\(\s*(\d*\.?\d+(?:px|rem|em))\s*,/);
+  if (fluid) return pxSize(fluid[1]);
+  const m = value.match(/^(\d*\.?\d+)(px|rem|em)$/);
   if (!m) return null;
   return m[2] === 'px' ? Number(m[1]) : Number(m[1]) * 16;
 }
