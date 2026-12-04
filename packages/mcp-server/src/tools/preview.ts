@@ -30,6 +30,10 @@ export const previewTools: ToolDef[] = [
         .describe(
           'Render unsaved drafts (working copies) too — yours AND the editor\'s. Off by default (saved content only). Signed into the token, so a draft link needs its own mint. Use this for your own iteration loop; use a plain link when the user wants to see exactly what a deploy would ship.',
         ),
+      drafts_in_lists: z
+        .boolean()
+        .optional()
+        .describe('Lists (page lists, repeaters, related records) show draft pages and records too, so a site or section made of drafts, such as a migration prototype, can be checked before anything is published. Signed into the token. A plain link lists published records only, as a publication would.'),
       include_frame_url: z
         .boolean()
         .optional()

@@ -75,6 +75,7 @@ Build the design first: site settings, header, footer, and a template per type
 `write_pages.py --help`. Choose the blocks yourself from the picture. Copy long text
 with `{"copy": "SELECTOR"}` from `page_source.py PATH`, so it is exact. Start with one
 page of every kind: `write_pages.py prototype PATH PATH --apply`. Look at each preview
+(`get_preview_link` with `drafts_in_lists: true`, so lists show the drafts)
 beside the old picture, show the owner, then `migration.py approve prototype "NAME"`.
 
 ## 4. Import

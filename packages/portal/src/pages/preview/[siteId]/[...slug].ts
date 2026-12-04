@@ -132,6 +132,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       // Only tokens explicitly minted with include_working_copy render
       // unsaved editor edits — the flag is HMAC-signed into the ticket.
       includeWorkingCopies: ticket.wc === true && !(editor && url.searchParams.get('saved') === '1'),
+      draftsInLists: ticket.dl === true,
       editorCanvasId: canvasId, editorCanvasParentOrigin: editor ? parentOrigin : undefined,
       annotate: interactive, editable: interactive,
       // Upgrade previews carry the target render version in the signed ticket.

@@ -136,6 +136,8 @@ export interface PreviewOptions {
    *  sets this — shared preview links and deploys must never see unsaved
    *  edits. */
   includeWorkingCopies?: boolean;
+  /** Lists show draft pages and records too. Signed into a preview link; never used by a build. */
+  draftsInLists?: boolean;
   /**
    * Emit site script snippets and block JavaScript (per-type `script` + per-instance `script_fields`)
    * into the preview. **Defaults to OFF**, which is the opposite of the
@@ -256,7 +258,7 @@ async function renderPreviewDocument(
 
   // Pre-load collection items so collection-backed repeaters work in
   // preview the same way they do at build time.
-  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always');
+  const pageSource = createPageSource(contentTypes, previewPages, settings.trailing_slash ?? 'always', { includeDrafts: opts.draftsInLists === true });
   // Site menus for Navigation links blocks that show one (render version 15).
   const menuSource = { menus };
   // The version's site fields: values as {{site.fields.*}}, definitions for core/site_field formats.

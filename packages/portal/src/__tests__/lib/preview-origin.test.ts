@@ -81,6 +81,11 @@ describe('isolated preview boundary', () => {
     expect(response.headers.get('Set-Cookie')).toBeNull();
     expect(() => redirectToIsolatedPreview(new Request('https://app.example.com'), scope, { slug: '../../other' })).toThrow();
   });
+  it('signs drafts in lists into the link, and never by default', async () => {
+    const { signPreviewTicket } = await import('../../lib/preview-signing');
+    expect(verifyPreviewToken(signPreviewTicket({ orgId: 'default', siteId: 'mysite', versionId: 'main', draftsInLists: true }).token)?.dl).toBe(true);
+    expect(verifyPreviewToken(signPreviewTicket({ orgId: 'default', siteId: 'mysite', versionId: 'main' }).token)?.dl).toBeUndefined();
+  });
   it('retains the opaque fallback when unconfigured', () => {
     vi.stubEnv('PREVIEW_ORIGIN_TEMPLATE', '');
     expect(isolatedPreviewOrigin(scope, 'view')).toBeNull();
