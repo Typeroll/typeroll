@@ -84,6 +84,9 @@ makes drafts, can be run again and leaves pages changed in the CMS alone. Fix wh
 under `refused`, `missing`, `failed`, `taken` and `redirect_problems`. The import
 makes every redirect itself: skipped and moved pages, the old site's own redirects and
 addresses with characters Typeroll cannot take. Never send removed pages to the home page.
+A file the library refuses is copied by hand, smaller and with a shorter name
+(`media_fit.py`, needs ffmpeg); `media_why` gives the reason when that fails too.
+`empty_fields` lists fields no page fills: read the old pages for them, or remove them.
 
 ## 5. Compare
 

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1] / 'packages/mcp-server/workspace-temp
 sys.path.insert(0, str(ROOT))
 import css_report
 import inventory
+import media_fit
 import migration
 import page_source
 import pages
@@ -30,7 +31,13 @@ class Cms:
 
     def __init__(self):
         self.pages, self.types, self.calls, self.fail_media, self.fail_create = {}, {}, [], set(), set()
-        self.others, self.redirects = [], {}
+        self.others, self.redirects, self.by_hand = [], {}, {}
+
+    def copy(self, url):
+        """media_fit.copy without the network: only files listed in by_hand can be copied from here."""
+        if url not in self.by_hand:
+            raise RuntimeError(f'{url} answered HTTP 404')
+        return {'media_id': 'hand', 'url': self.by_hand[url], 'filename': 'x', 'scaled': True}
 
     def __call__(self, tool, args=None):
         args = args or {}
@@ -179,7 +186,8 @@ class Migration(unittest.TestCase):
 
     def run_import(self, cms, step, apply=True):
         with patch.object(trlib, 'call', cms), patch.object(page_source, 'parts', handed_out):
-            return write_pages.run(step, self.PROTOTYPE if step == 'prototype' else None, apply)
+            with patch.object(media_fit, 'copy', getattr(cms, 'copy', Cms().copy)):
+                return write_pages.run(step, self.PROTOTYPE if step == 'prototype' else None, apply)
 
     def test_steps_wait_for_the_one_before_and_for_the_owner(self):
         with self.assertRaisesRegex(migration.StepError, 'inventory has no saved result'):
@@ -302,6 +310,8 @@ class Migration(unittest.TestCase):
         ok, data = self.run_import(cms, 'import')
         self.assertTrue(ok, data)
         self.assertEqual((data['counts']['created'], data['counts']['unchanged']), (5, 2))
+        # No page names a boss: either the old pages were read too narrowly, or the field is not needed.
+        self.assertEqual(data['empty_fields'], {'people': ['boss']})
         person = cms.pages['people-people-person-1']
         self.assertEqual((person['slug'], person['template'], person['date_published'], 'path' in person), ('person-1', 'people', '2021-02-03T10:00:00', False))
         # Exact text, links to the old site as paths, and the original file instead of the resized one.
@@ -408,6 +418,7 @@ class Migration(unittest.TestCase):
         self.assertEqual((ok, data['failed'], data['failed_media']), (False, ['home'], [BASE + '/wp-content/uploads/p1-300x200.jpg']))
         # The reason comes with the page, so nobody has to send it again by hand to find out.
         self.assertEqual(data['why'], {'home': 'create_page failed'})
+        self.assertEqual(data['media_why'], {BASE + '/wp-content/uploads/p1-300x200.jpg': BASE + '/wp-content/uploads/p1-300x200.jpg answered HTTP 404'})
         # A migration writes as an import, so its new fields accept imports.
         self.assertTrue(all('import' in field['writable_by'] for entry in cms.types.values() for field in entry['fields']))
         # Without an original the file that was shown is used.
@@ -415,6 +426,29 @@ class Migration(unittest.TestCase):
         ok, data = self.run_import(cms, 'prototype')
         self.assertTrue(ok, data)
         self.assertEqual(data['counts']['created'], 1)
+
+    def test_a_refused_file_is_copied_from_here_made_to_fit(self):
+        self.model()
+        cms = Cms()
+        cms.fail_media = {BASE + '/wp-content/uploads/p1.jpg'}
+        cms.by_hand = {BASE + '/wp-content/uploads/p1.jpg': 'https://media.example.test/p1-2560.jpg'}
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertTrue(ok, data)
+        self.assertEqual(cms.pages['people-people-person-1']['fields']['photo'], 'https://media.example.test/p1-2560.jpg')
+
+    def test_a_file_name_keeps_its_type_and_a_large_file_is_made_smaller(self):
+        long = 'https://old.example.com/4269-specification-sheet-nordic-sensi-chair-hospital-se-a4-sep2022_final_print.pdf'
+        self.assertEqual(media_fit.short_name(long), '4269-specification-sheet-nordic-sensi-chair-hospital-se-a4-s.pdf')
+        self.assertEqual(media_fit.short_name('https://x.test/a/B%C3%A5t%20bild.JPG'), 'Bat-bild.jpg')
+        if not media_fit.shutil.which('ffmpeg'):
+            self.skipTest('ffmpeg is not installed')
+        folder = Path(tempfile.mkdtemp())
+        picture = folder / 'big.png'
+        media_fit.ffmpeg('-f', 'lavfi', '-i', 'testsrc=size=3200x1800:rate=1', '-frames:v', '1', picture)
+        with patch.object(media_fit, 'LIMIT', picture.stat().st_size - 1):
+            fitted = media_fit.fit(picture)
+        self.assertEqual((fitted.suffix, fitted.stat().st_size < picture.stat().st_size), ('.png', True))
+        self.assertIs(media_fit.fit(picture), picture)
 
     def test_a_lost_answer_does_not_make_the_page_foreign(self):
         self.model()

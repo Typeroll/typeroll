@@ -23,6 +23,7 @@ import json
 import re
 import unicodedata
 import urllib.parse
+import media_fit
 import migration
 import page_source
 import pages as worksheet
@@ -120,7 +121,7 @@ class Builder:
         everything = files()
         self.ids = {key: page_id(page) for key, page in everything.items()} | {page_id(page): page_id(page) for page in everything.values()}
         self.ids |= {clean_path(key): value for key, value in self.ids.items() if key.startswith('/')}
-        self.wanted, self.renamed = {}, {}
+        self.wanted, self.renamed, self.media_why = {}, {}, {}
         wanted = {}
         for page in chosen:
             def collect(value, url=self.urls.get(clean_path(page['path'])) if page.get('path') else None):
@@ -269,6 +270,15 @@ def own_redirects(inventory, model):
     return found
 
 
+def empty_fields(model, pages):
+    """Fields of the model that no page file fills: content that was missed, or a field nobody needs."""
+    filled = {}
+    for page in pages:
+        filled.setdefault(page['content_type'], set()).update(name for name, value in (page.get('fields') or {}).items() if value not in (None, '', [], {}))
+    return {entry['content_type']: names for entry in model['types'] if entry['content_type'] in filled
+            for names in [[field['name'] for field in entry.get('fields') or [] if field['name'] not in filled[entry['content_type']]]] if names}
+
+
 def make_redirects(rows, apply):
     """Check every redirect, and with apply create them. Typeroll serves both slash forms itself.
     Returns the problem per old address; nothing is written while one rule has a problem."""
@@ -322,6 +332,19 @@ def copy_media(builder, urls):
     """Copy files in batches. One that is still being copied counts as not ready."""
     failed, pending = [], []
     journal = builder.journal
+
+    def by_hand(key, candidates, last=True):
+        """The library refused the address. Copy the file from here: a shorter name, and smaller when it is too large."""
+        for candidate in candidates:
+            try:
+                copied = media_fit.copy(candidate)
+                journal.media[key] = {'media_id': copied['media_id'], 'url': copied['url']}
+                return True
+            except Exception as error:  # noqa: BLE001 - the reason goes to the agent
+                builder.media_why[candidate] = ' '.join(str(error).split())[:300]
+        if last:
+            failed.append(candidates[-1])
+        return False
     urls = [url for url in sorted(urls) if journal.media.get(url, {}).get('url') is None]
     for start in range(0, len(urls), 50):
         batch = urls[start:start + 50]
@@ -332,8 +355,8 @@ def copy_media(builder, urls):
             if state == 'complete' and address:
                 journal.media[url]['url'] = address
             elif state == 'failed':
-                failed.append(url)
                 del journal.media[url]
+                by_hand(url, [url])
             else:
                 pending.append(url)
         fresh = [url for url in batch if url not in waiting]
@@ -345,16 +368,16 @@ def copy_media(builder, urls):
                 elif row.get('ok') and row.get('media_id'):
                     journal.media[url] = {'media_id': row['media_id'], 'url': None}
                     pending.append(url)
-                elif builder.wanted.get(url) not in (None, url):
-                    # No original without the size: take the file the page showed.
-                    shown = builder.wanted[url]
+                else:
+                    # The original made to fit is better than the smaller copy the page showed.
+                    shown = builder.wanted.get(url)
+                    if by_hand(url, [url], last=shown in (None, url)):
+                        continue
                     again = trlib.call('upload_media_batch_from_urls', {'items': [{'source_url': shown}]})['results'][0]
                     if again.get('ok') and again.get('cdn_url'):
                         journal.media[url] = {'media_id': again['media_id'], 'url': again['cdn_url']}
                     else:
-                        failed.append(shown)
-                else:
-                    failed.append(url)
+                        by_hand(url, [shown])
         journal.save()
     return failed, pending
 
@@ -483,8 +506,9 @@ def run(step, chosen, apply):
     # The import makes every redirect itself; the prototype only checks them, so a problem shows early.
     redirect_problems = make_redirects(redirects, ok and step == 'import') if redirects and apply else {}
     ok = ok and not (step == 'import' and redirect_problems)
-    data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
+    data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'media_why': {url: builder.media_why[url] for url in failed_media if url in builder.media_why}, 'pending_media': pending,
             'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects': redirects, 'redirect_problems': redirect_problems,
+            **({'empty_fields': empty_fields(model, everything.values())} if step == 'import' else {}),
             **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}}
     if apply:
         migration.save(step, ok, **data)
