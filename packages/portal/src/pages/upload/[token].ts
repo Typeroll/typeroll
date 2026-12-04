@@ -26,7 +26,7 @@ function page(title: string, body: string, status = 200): Response {
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:2rem 1rem;color:#111;background:#f6f6f4}main{max-width:32rem;margin:0 auto}h1{font-size:1.4rem;margin:0 0 .5rem}
 label.drop{display:grid;place-items:center;min-height:11rem;padding:1.5rem;border:2px dashed #888;border-radius:12px;background:#fff;text-align:center;cursor:pointer}
 label.drop[data-over]{border-color:#111;background:#eee}input[type=file]{position:absolute;opacity:0;width:1px;height:1px}label.drop:focus-within{outline:3px solid #2457d6;outline-offset:3px}
-p.small{color:#555;font-size:.9rem}[role=status]{min-height:1.5em;font-weight:600}</style></head><body><main>${body}</main></body></html>`, { status, headers: PAGE_HEADERS });
+[hidden]{display:none!important}p.small{color:#555;font-size:.9rem}[role=status]{min-height:1.5em;font-weight:600}</style></head><body><main>${body}</main></body></html>`, { status, headers: PAGE_HEADERS });
 }
 
 export const GET: APIRoute = async ({ params }) => {
@@ -41,7 +41,7 @@ export const GET: APIRoute = async ({ params }) => {
 <p>The file goes to the site's media library. Images, PDF files and MP4 or WebM videos up to 25 MB. This link takes one file and works until ${escapeHtml(new Date(view.expires_at).toUTCString())}.</p>
 <label class="drop" id="drop"><span>Drop the file here, or <u>choose a file</u></span><input type="file" id="file" accept="image/*,application/pdf,video/mp4,video/webm"></label>
 <p role="status" id="status"></p>
-<p class="small">When the file is in, go back to your conversation: the assistant can see it there.</p>
+<p class="small">When the file is in, go back to your conversation and tell the assistant.</p>
 <script>
 (function () {
   var input = document.getElementById('file'), drop = document.getElementById('drop'), status = document.getElementById('status');
@@ -57,7 +57,7 @@ export const GET: APIRoute = async ({ params }) => {
       var response = await fetch(location.pathname, { method: 'PUT', body: bytes, headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'X-Content-SHA256': sum } });
       var result = await response.json().catch(function () { return {}; });
       if (!response.ok) { status.textContent = result.error || 'The upload failed. Try again.'; input.disabled = false; return; }
-      status.textContent = 'Uploaded: ' + (result.stored_filename || file.name) + '. You can go back to your conversation.';
+      status.textContent = 'Uploaded: ' + (result.stored_filename || file.name) + '. Go back to your conversation and tell the assistant.';
       drop.hidden = true;
     } catch (error) { status.textContent = 'The upload failed. Check the connection and try again.'; input.disabled = false; }
   }
