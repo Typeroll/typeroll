@@ -21,6 +21,7 @@ somebody changed in the CMS is left alone and reported. It never publishes.
 import argparse
 import json
 import re
+import unicodedata
 import urllib.parse
 import migration
 import page_source
@@ -83,6 +84,13 @@ def file_of(path):
     return files().get(path)
 
 
+def safe_path(path):
+    """An address Typeroll takes: lower case, letters without accents, dashes. The old one gets a redirect."""
+    text = unicodedata.normalize('NFKD', urllib.parse.unquote(path)).encode('ascii', 'ignore').decode().lower()
+    parts = [re.sub(r'[^a-z0-9_-]+', '-', part).strip('-') for part in text.split('/')]
+    return clean_path('/' + '/'.join(part for part in parts if part))
+
+
 def page_id(page):
     if page.get('id'):
         return page['id']
@@ -112,7 +120,7 @@ class Builder:
         everything = files()
         self.ids = {key: page_id(page) for key, page in everything.items()} | {page_id(page): page_id(page) for page in everything.values()}
         self.ids |= {clean_path(key): value for key, value in self.ids.items() if key.startswith('/')}
-        self.wanted = {}
+        self.wanted, self.renamed = {}, {}
         wanted = {}
         for page in chosen:
             def collect(value, url=self.urls.get(clean_path(page['path'])) if page.get('path') else None):
@@ -138,7 +146,12 @@ class Builder:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ('http', 'https') or not self.old_host(url):
             return href
-        return self.file(url) if MEDIA.search(parts.path) else urllib.parse.urlunsplit(('', '', parts.path or '/', parts.query, parts.fragment))
+        if MEDIA.search(parts.path):
+            return self.file(url)
+        path = parts.path or '/'
+        if not PATH.fullmatch(clean_path(path)):
+            path = safe_path(path) + ('/' if path.endswith('/') and safe_path(path) != '/' else '')
+        return urllib.parse.urlunsplit(('', '', path, parts.query, parts.fragment))
 
     def page(self, page):
         """(page as create_page takes it, problems)"""
@@ -189,10 +202,13 @@ class Builder:
                   'status': 'draft', 'write_mode': 'import'}
         if path is None or not entry.get('own_pages', True):
             result.update(slug=page.get('slug') or result['id'], own_page=False)
-        elif not PATH.fullmatch(path):
-            problems.append(f'the address {path} has characters that need another address and a redirect')
-            result['slug'] = result['id']
         else:
+            if not PATH.fullmatch(path):
+                # Mechanical, like a browser would: the old address redirects to this one.
+                self.renamed[page['path']] = safe_path(path) + ('/' if page['path'].endswith('/') else '')
+                path = safe_path(path)
+            if path == '/' and page['path'] not in ('/', ''):
+                problems.append(f"the address {page['path']} has no letters Typeroll can use; give the page file another path")
             result['slug'] = '' if path == '/' else path.rsplit('/', 1)[1]
             expected = clean_path((entry.get('route_template') or '/{slug}').replace('{slug}', result['slug']))
             if path != expected:
@@ -251,6 +267,21 @@ def own_redirects(inventory, model):
         if clean_path(to) != clean_path(row['path']):
             found.append({'from': row['path'], 'to': to})
     return found
+
+
+def make_redirects(rows, apply):
+    """Check every redirect, and with apply create them. Typeroll serves both slash forms itself.
+    Returns the problem per old address; nothing is written while one rule has a problem."""
+    rules = [{'from_path': row['from'], 'to_path': row['to'], 'status_code': 301} for row in rows if row['to']]
+    batches = [rules[start:start + 1000] for start in range(0, len(rules), 1000)]
+    problems = {}
+    for batch in batches:
+        answer = trlib.call('upsert_redirects', {'redirects': batch, 'dry_run': True})
+        problems.update({row['from_path']: row.get('error') or 'refused' for row in answer.get('results') or [] if not row.get('ok')})
+    if apply and not problems:
+        for batch in batches:
+            trlib.call('upsert_redirects', {'redirects': batch})
+    return problems
 
 
 def ensure_types(model, apply):
@@ -446,11 +477,14 @@ def run(step, chosen, apply):
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
-    redirects = [*skipped, *moved]
+    redirects = [*skipped, *moved, *({'from': old, 'to': new} for old, new in sorted(builder.renamed.items()))]
     redirects += [row for row in own_redirects(inventory, model) if row['from'] not in {known['from'] for known in redirects}]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
+    # The import makes every redirect itself; the prototype only checks them, so a problem shows early.
+    redirect_problems = make_redirects(redirects, ok and step == 'import') if redirects and apply else {}
+    ok = ok and not (step == 'import' and redirect_problems)
     data = {'counts': {key: len(value) for key, value in outcome.items() if key != 'why'}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
-            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': redirects,
+            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects': redirects, 'redirect_problems': redirect_problems,
             **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed', 'why')}}
     if apply:
         migration.save(step, ok, **data)

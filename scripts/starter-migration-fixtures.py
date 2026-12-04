@@ -30,7 +30,7 @@ class Cms:
 
     def __init__(self):
         self.pages, self.types, self.calls, self.fail_media, self.fail_create = {}, {}, [], set(), set()
-        self.others = []
+        self.others, self.redirects = [], {}
 
     def __call__(self, tool, args=None):
         args = args or {}
@@ -46,6 +46,11 @@ class Cms:
         if tool == 'create_content_type':
             self.types[args['name']] = args
             return {}
+        if tool == 'upsert_redirects':
+            results = [{'from_path': rule['from_path'], 'ok': rule['to_path'] != '/bad/', **({} if rule['to_path'] != '/bad/' else {'error': 'loop'})} for rule in args['redirects']]
+            if not args.get('dry_run'):
+                self.redirects.update({rule['from_path']: rule['to_path'] for rule in args['redirects']})
+            return {'results': results}
         if tool == 'read_block_type':
             return {'block_type': {'schema': [{'name': name} for name in ('html', 'src', 'alt')]}}
         if tool == 'upload_media_batch_from_urls':
@@ -342,9 +347,31 @@ class Migration(unittest.TestCase):
         with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, 'kim']):
             ok, data = self.run_import(cms, 'prototype')
         # The old site's own redirect comes along, and is not listed twice.
-        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, [{'from': '/people/person-1/', 'to': '/people/'}, {'from': '/old', 'to': '/about/'}]))
+        self.assertEqual((data['refused'], data['redirects']), ({'kim': ['nobody is no page file']}, [{'from': '/people/person-1/', 'to': '/people/'}, {'from': '/old', 'to': '/about/'}]))
         person = cms.pages['people-people-person-1']
         self.assertEqual((person['fields'], person['own_page'], person['slug']), ({'boss': 'people-people-person-2'}, False, 'people-people-person-1'))
+
+    def test_the_import_makes_every_redirect_and_a_bad_one_stops_it(self):
+        model = self.answered()
+        pages.store(model)
+        migration.approve('model', 'Owner')
+        self.files()
+        self.write('/Om oss/', title='Om oss', blocks=[{'type': 'core/prose', 'data': {'html': '<p>Hej</p>'}}])
+        cms = Cms()
+        with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, '/Om oss/']):
+            ok, data = self.run_import(cms, 'prototype')
+        # The prototype only checks; an address Typeroll cannot take gets a safe one and a redirect.
+        self.assertEqual((ok, cms.redirects, data['redirect_problems']), (True, {}, {}), data)
+        self.assertIn({'from': '/Om oss/', 'to': '/om-oss/'}, data['redirects'])
+        self.assertEqual(cms.pages['page-om-oss']['slug'], 'om-oss')
+        migration.approve('prototype', 'Owner')
+        ok, data = self.run_import(cms, 'import')
+        self.assertTrue(ok, data)
+        self.assertEqual((cms.redirects['/old'], cms.redirects['/Om oss/']), ('/about/', '/om-oss/'))
+        cms.redirects.clear()
+        with patch.object(write_pages, 'own_redirects', lambda inventory, model: [{'from': '/x/', 'to': '/bad/'}]):
+            ok, data = self.run_import(cms, 'import')
+        self.assertEqual((ok, cms.redirects, data['redirect_problems']), (False, {}, {'/x/': 'loop'}))
 
     def test_an_approved_type_without_pages_is_made_too(self):
         model = self.answered()

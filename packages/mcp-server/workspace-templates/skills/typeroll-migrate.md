@@ -81,8 +81,9 @@ beside the old picture, show the owner, then `migration.py approve prototype "NA
 
 Write the remaining page files, reading each old page. `write_pages.py all --apply`
 makes drafts, can be run again and leaves pages changed in the CMS alone. Fix what is
-under `refused`, `missing`, `failed` and `taken`. Create redirects for every address
-under `redirects_needed`. Never send removed pages to the home page.
+under `refused`, `missing`, `failed`, `taken` and `redirect_problems`. The import
+makes every redirect itself: skipped and moved pages, the old site's own redirects and
+addresses with characters Typeroll cannot take. Never send removed pages to the home page.
 
 ## 5. Compare
 
