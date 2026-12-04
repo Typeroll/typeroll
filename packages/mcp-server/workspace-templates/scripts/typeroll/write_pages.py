@@ -249,7 +249,8 @@ def ensure_types(model, apply):
         if entry['content_type'] not in used:
             continue
         name = entry['content_type']
-        fields = [{key: field[key] for key in ('name', 'label', 'type', 'ref_content_type', 'options') if field.get(key)} for field in entry.get('fields') or []]
+        # Every key the agent set goes along, list fields with their own fields too; Typeroll checks them.
+        fields = [{key: value for key, value in field.items() if key not in ('why', 'note') and value not in (None, '', [])} for field in entry.get('fields') or []]
         if entry.get('template') and entry['template'] not in templates:
             problems.append(f"The template {entry['template']} of {name} does not exist. Create it, or set template to null in the model")
         if name in existing:
@@ -416,12 +417,13 @@ def run(step, chosen, apply):
         else:
             rows.append((built, page))
     outcome = write(rows, journal, apply)
-    skipped = sorted(path for path, page in model['pages'].items() if page['type'] == 'skip')
+    skipped = [{'from': path, 'to': page.get('to') or ''} for path, page in sorted(model['pages'].items()) if page['type'] == 'skip']
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
-    moved = sorted(page['path'] for page in selected if page.get('path') and page['content_type'] in without)
+    moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
+             for page in selected if page.get('path') and page['content_type'] in without]
     ok = apply and not (refused or missing or failed_media or pending or outcome['failed'] or outcome['taken'])
     data = {'counts': {key: len(value) for key, value in outcome.items()}, 'refused': refused, 'missing': missing, 'failed_media': failed_media, 'pending_media': pending,
-            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': sorted({*skipped, *moved}),
+            'media': len(builder.wanted), 'pages': [built['id'] for built, _ in rows], 'content_types_created': made, 'redirects_needed': [*skipped, *moved],
             **{key: outcome[key] for key in ('changed_in_cms', 'taken', 'failed')}}
     if apply:
         migration.save(step, ok, **data)

@@ -21,7 +21,7 @@ STEPS = ('inventory', 'model', 'prototype', 'import', 'compare', 'handover')
 APPROVED = ('model', 'prototype')
 NEXT = {
     'inventory': 'python3 scripts/typeroll/inventory.py https://old-site.example',
-    'model': 'python3 scripts/typeroll/pages.py start, then look at every page (pages.py next, pages.py note), then: migration.py approve model "OWNER"',
+    'model': 'python3 scripts/typeroll/pages.py next until every page has an answer (pages.py start makes the worksheet once), then: migration.py approve model "OWNER"',
     'prototype': 'make one page of every kind, python3 scripts/typeroll/write_pages.py prototype PATH ... --apply, let the owner see it, then: migration.py approve prototype "OWNER"',
     'import': 'make the other pages, then: python3 scripts/typeroll/write_pages.py all --apply',
     'compare': 'look at every new page (pages.py checked), then: python3 scripts/typeroll/verify_migration.py https://test-address.example',
@@ -149,10 +149,14 @@ def model_problems(model):
     if without:
         found.append(f'{without} pages have no answer; run pages.py next')
     for path, page in pages.items():
-        if page['type'] not in (None, 'page', 'skip', *entries):
+        if page['type'] not in (None, 'page', 'skip', 'ask', *entries):
             found.append(f"{path} has the unknown type {page['type']}")
         if page['type'] and not page['saw'].strip():
             found.append(f'{path} has an answer but nothing says what was seen')
+        if page['type'] == 'ask':
+            found.append(f"ask the owner about {path}: {page['saw']}, then note their answer")
+        if page['type'] == 'skip' and not page.get('to'):
+            found.append(f'{path} is skipped without saying where its address goes; note it again with --to')
     for name, entry in entries.items():
         own = [page for page in pages.values() if page['type'] == name]
         fields = [field.get('name') for field in entry.get('fields') or []]

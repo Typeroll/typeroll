@@ -74,15 +74,28 @@ function look() {
       if (skip(child) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/i.test(child.tagName)) continue;
       const base = { at: address(child) };
       if (/^H[1-6]$/.test(child.tagName)) add(child.tagName.toLowerCase(), { ...base, text: words(child.innerText) });
-      else if (child.matches('img')) add('image', { ...base, src: child.src, alt: child.alt });
+      else if (child.matches('img')) {
+        // Lazy pictures keep the real file in a data attribute until they scroll into view.
+        const real = [child.currentSrc, child.src, child.dataset.src, child.dataset.lazySrc].find(value => value && !value.startsWith('data:')) || '';
+        const link = child.closest('a[href]');
+        if (real) add('image', { ...base, src: real, alt: child.alt, ...(link ? { href: link.href } : {}) });
+      }
       else if (child.matches('iframe, video') || child.hasAttribute('data-tr-video')) add('video', { ...base, src: child.getAttribute('data-tr-video') || child.src });
-      else if (child.matches('form')) add('form', { ...base, fields: [...child.elements].map(item => item.name).filter(Boolean) });
+      else if (child.matches('form')) add('form', { ...base, fields: [...child.elements].filter(item => item.name && item.type !== 'hidden').map(item => ({
+        name: item.name, type: item.type || item.tagName.toLowerCase(), label: words(item.labels?.[0]?.innerText || item.getAttribute('aria-label') || item.placeholder || ''),
+        ...(item.required ? { required: true } : {}), ...(item.matches('select') ? { choices: [...item.options].map(option => words(option.text)) } : {}) })) });
+      else if (child.matches('select')) add('menu', { ...base, text: words(child.labels?.[0]?.innerText || child.getAttribute('aria-label') || ''), choices: [...child.options].map(option => words(option.text)) });
       else if (child.matches('table')) add('table', { ...base, text: words(child.innerText) });
-      else if (child.matches('a[href]') && words(child.innerText) && !child.querySelector('img, h1, h2, h3, h4, h5, h6, p')) add('link', { ...base, text: words(child.innerText), href: child.href });
-      else if (child.matches('ul, ol') && !child.querySelector('img')) add('list', { ...base, text: words(child.innerText) });
+      else if (child.matches('a[href]') && !child.querySelector('img, h1, h2, h3, h4, h5, h6, p'))
+        // Icon links (share buttons, social profiles) have no text; their name is in a label.
+        add('link', { ...base, text: words(child.innerText) || words(child.getAttribute('aria-label') || child.title || '') || '(icon without a name)', href: child.href });
+      else if (child.matches('ul, ol') && !child.querySelector('img')) {
+        const links = [...child.querySelectorAll('a[href]')].map(link => `${words(link.innerText) || link.getAttribute('aria-label') || ''} -> ${link.href}`);
+        add('list', { ...base, text: words(child.innerText), ...(links.length ? { links } : {}) });
+      }
       else if (child.matches('p, blockquote, pre, dl') && !child.querySelector('img, iframe, form')) { if (words(child.innerText)) add('text', { ...base, text: words(child.innerText) }); }
       else {
-        if (child.hasAttribute('data-tr-bg')) add('picture', { ...base, src: child.getAttribute('data-tr-bg') });
+        if (child.hasAttribute('data-tr-bg') && child.getAttribute('data-tr-bg') !== child.parentElement.closest('[data-tr-bg]')?.getAttribute('data-tr-bg')) add('picture', { ...base, src: child.getAttribute('data-tr-bg') });
         const own = words([...child.childNodes].filter(node => node.nodeType === 3).map(node => node.data).join(' '));
         if (own) add('text', { ...base, text: words(child.innerText) });
         else visit(child);

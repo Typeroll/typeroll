@@ -217,6 +217,15 @@ class Migration(unittest.TestCase):
             pages.note(model, '/', 'events', 'A page with events')
         with self.assertRaisesRegex(migration.StepError, 'Say in a few words'):
             pages.note(model, '/', 'skip', 'no')
+        # A skipped page says where its address goes.
+        with self.assertRaisesRegex(migration.StepError, 'Say where the old address goes'):
+            pages.note(model, '/', 'skip', 'An old empty page')
+        with self.assertRaisesRegex(migration.StepError, 'an address on the new site'):
+            pages.note(model, '/', 'skip', 'An old empty page', to='kontakt')
+        # Only the owner can answer some pages; the question stays until they do.
+        pages.note(model, '/', 'ask', 'Should the old price list stay?')
+        self.assertIn('ask the owner about /: Should the old price list stay?, then note their answer', migration.model_problems(model))
+        self.assertEqual(pages.left(model)['for_the_owner'], {'/': 'Should the old price list stay?'})
         pages.note(model, '/', 'page', 'The start page with news')
         self.assertEqual(pages.following(model)['path'], '/about/')
         # Reading the inventory again keeps the answers.
@@ -322,6 +331,7 @@ class Migration(unittest.TestCase):
     def test_records_point_at_each_other_and_can_do_without_pages(self):
         model = self.answered()
         model['types'][0]['own_pages'] = False
+        model['pages']['/people/person-1/']['to'] = '/people/'
         pages.store(model)
         migration.approve('model', 'Owner')
         self.files()
@@ -330,7 +340,7 @@ class Migration(unittest.TestCase):
         cms = Cms()
         with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, 'kim']):
             ok, data = self.run_import(cms, 'prototype')
-        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, ['/people/person-1/']))
+        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, [{'from': '/people/person-1/', 'to': '/people/'}]))
         person = cms.pages['people-people-person-1']
         self.assertEqual((person['fields'], person['own_page'], person['slug']), ({'boss': 'people-people-person-2'}, False, 'people-people-person-1'))
 

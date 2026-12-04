@@ -55,10 +55,13 @@ pages have to be made again.
    Should it share a template? Are there lists of things that should be records?
    Add kinds with `pages.py type` (`--no-pages` for records only shown in lists).
 2. Answer with `pages.py note PATH TYPE "what you saw"`: a content type, `page` (one
-   of a kind) or `skip` with the reason. One page at a time. Go back and change
-   earlier answers when a later page shows a pattern.
+   of a kind), `skip` with the reason and `--to /new/path/` (or `--to gone`), or
+   `ask` with your question for the owner. One page at a time. Go back and change
+   earlier answers when a later page shows a pattern. Cut a tall picture into
+   pieces before you look (`ffmpeg -i in.jpg -vf crop=iw:2000:0:0 top.jpg`).
 3. In `qa/migration/model.json`, set fields, `route_template` and `template` of each
    type. A field is what differs between the pages; the template holds the rest.
+   Pages of one type in other folders keep their address with their own `path`.
    Link records with `page_ref` or `page_ref_list` and `ref_content_type`.
 
 Ask the owner about pages that show nothing. Show the types, what each page becomes

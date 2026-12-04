@@ -106,8 +106,20 @@ def pictures(full):
 
 def describe(path):
     full = seen(url_of(path))
-    lines = [f"{item['kind']}: {item.get('text') or item.get('alt') or item.get('src') or ', '.join(item.get('fields') or [])}"
-             + (f" -> {item['href']}" if item.get('href') else '') + f"   [{item['at']}]" for item in full['outline']]
+    def field(entry):
+        if isinstance(entry, str):  # pages read by an older version
+            return entry
+        return f"{entry.get('label') or entry['name']} ({entry['type']}{', required' if entry.get('required') else ''}" + \
+            (f": {' | '.join(entry['choices'])}" if entry.get('choices') else '') + ')'
+
+    def line(item):
+        shown = item.get('text') or item.get('alt') or item.get('src') or '; '.join(field(entry) for entry in item.get('fields') or [])
+        if item['kind'] == 'image' and item.get('alt'):
+            shown += f" ({item['src']})"
+        extra = (f" -> {item['href']}" if item.get('href') else '') + (f"; choices: {' | '.join(item['choices'])}" if item.get('choices') else '')
+        links = ''.join(f"\n    {link}" for link in item.get('links') or [])
+        return f"{item['kind']}: {shown}{extra}   [{item['at']}]{links}"
+    lines = [line(item) for item in full['outline']]
     return {'path': path, 'url': full['url'], 'look_at': pictures(full), 'title': full['title'], 'description': full['description'], 'share_image': full['share_image'],
             'published': full['published'], 'noindex': full['noindex'], 'videos': full['videos'], 'shows': lines}
 
