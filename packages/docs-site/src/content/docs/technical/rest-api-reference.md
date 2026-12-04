@@ -163,6 +163,31 @@ Send one test through the stored Organization mail account, only when the user r
 | --- | --- | --- | --- | --- |
 | `to` | body | string | yes |  |
 
+### `install_integration`
+
+`POST /api/v1/organization/integrations`
+
+Permission: `admin`
+
+Add a tool to the organization from a description (JSON data, never code): the values the owner supplies, the tag it adds to pages and the requests a form sends. Format: https://typeroll.com/docs/apps/integration-descriptions/. Use dry_run: true first to check it. The description decides what is added to pages and where form data goes, so install only what the person has approved. A tool that needs OAuth or code of its own is an Extension instead. Requires an organization API key or a personal connection of an owner or administrator.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `description` | body | object | yes | The description. |
+| `dry_run` | body | boolean | no | Only check it. |
+
+### `remove_integration`
+
+`DELETE /api/v1/organization/integrations/{tool_id}`
+
+Permission: `admin`
+
+Remove a tool the organization installed, from every site. Forms that use it stop sending to it; its tag leaves pages at the next publication. Bundled tools cannot be removed. Requires an organization API key or a personal connection of an owner or administrator.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `tool_id` | path | string | yes | Id of a tool with source "organization" in list_integrations. |
+
 ### `list_organization_analytics`
 
 `GET /api/v1/organization/analytics`
@@ -1730,7 +1755,7 @@ Add a font file to the site's Fonts library (not the media library), so a role c
 
 Permission: `read`
 
-List the action types a form can run after a submission (core "email", "webhook" and "mailchimp" plus types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. Read this before writing `actions` with create_form/update_form. Admin permission required.
+List the action types a form can run after a submission (core "email" and "webhook", connected tools as "connector:&lt;tool&gt;", and types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal's Forms editor. available_integrations names tools the site has not connected yet. Read this before writing `actions` with create_form/update_form. Admin permission required.
 
 ## Site: Forms
 
@@ -2003,6 +2028,28 @@ Send one synthetic Meta Conversions API event with the site's test event code (I
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `meta_event` | body | "Lead" \| "CompleteRegistration" | no | Event name to test. Default Lead. |
+
+### `list_integrations`
+
+`GET /api/v1/sites/{siteId}/integrations`
+
+Permission: `admin`
+
+List every third-party tool the site can use (analytics, advertising, chat, newsletters, CRM): what each does (pages, forms, blocks), whether it is connected, its fields, its form action type and the forms that use it. Secrets are never returned. Admin permission required.
+
+### `update_integration`
+
+`DELETE /api/v1/sites/{siteId}/integrations/{tool_id}`
+
+Permission: `admin`
+
+Connect a tool, or change its values (fields from list_integrations). Omitted values are kept; null clears one. disconnect: true removes all of them, and forms stop sending to the tool. A tool for pages shows after the next publication; a tool for forms is then added to a form's actions as its action_type. Secrets are encrypted. Admin permission required.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `tool_id` | path | string | yes | Id from list_integrations, for example mailchimp. |
+| `values` | query | object | no | Field key → value, or null to clear it. |
+| `disconnect` | query | boolean | no |  |
 
 ## Site: Internal links
 

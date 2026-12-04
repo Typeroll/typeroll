@@ -15,7 +15,7 @@ import { requireSiteAccess, requirePermission, json } from '../../../../../lib/a
 import { getStore } from '../../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { SiteApps } from '@typeroll/shared';
-import { getAppDef } from '../../../../../lib/apps/registry';
+import { appDefFor } from '../../../../../lib/apps/registry';
 import { maskAppState } from '../../../../../lib/apps/config';
 import { AppManagementError, incompleteSetupError, saveAppState } from '../../../../../lib/apps/manage';
 
@@ -25,7 +25,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const adminCheck = requirePermission(guard.value, 'admin');
   if (!adminCheck.ok) return adminCheck.response;
   const { site, owner_org_id } = guard.value;
-  const def = getAppDef(String(params.appId));
+  const def = await appDefFor(owner_org_id, String(params.appId));
   if (!def) return json({ error: 'Unknown app' }, 404);
 
   const doc = await getStore().getDoc<SiteApps>(paths.apps(owner_org_id, site.id));
@@ -35,7 +35,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
     description: def.description,
     fields: def.fields,
     affects_build: Boolean(def.affects_build),
-    state: maskAppState(def.id, doc?.apps?.[def.id]),
+    state: maskAppState(def.id, doc?.apps?.[def.id], def),
   });
 };
 
@@ -51,7 +51,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!adminCheck.ok) return adminCheck.response;
   const { site, owner_org_id } = guard.value;
   const appId = String(params.appId);
-  const def = getAppDef(appId);
+  const def = await appDefFor(owner_org_id, appId);
   if (!def) return json({ error: 'Unknown app' }, 404);
 
   const body = (await request.json().catch(() => null)) as PutBody | null;
@@ -65,7 +65,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
       enabled,
       config: body.config,
     });
-    const state = maskAppState(def.id, result.state);
+    const state = maskAppState(def.id, result.state, def);
     const incomplete = incompleteSetupError(appId, result.state, result.setup);
     if (incomplete) {
       return json({ error: incomplete.message, code: incomplete.code, details: incomplete.details, saved: true, state, affects_build: result.affectsBuild }, incomplete.status);

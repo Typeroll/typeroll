@@ -2,13 +2,14 @@
 
 ## 0.3.84
 
-- Publish MCP 0.45.170: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
+- Publish MCP 0.45.170: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. New tools: `list_integrations`, `update_integration`, `install_integration` and `remove_integration`. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
 - Stop a publication when a published page, global block or used template refers to a global block that does not exist, instead of leaving the place empty. A global block that exists as a draft is a warning. Dry runs and the publication plan say the same.
 - Name the missing content when a preview cannot be made, and answer 404 for an unknown block type.
 - Give images in signed previews and the editor canvas the same markup as in publications, so that a preview shows a wrong size or crop before the site is published.
 - Add render version 23: `{{page.x}}`, `{{item.x}}`, `{{props.x}}` and `{{content_type.x}}` also work among other text in text, long text, link and email fields. Sites change only when they upgrade.
 - Show email, date and date-time fields in the Page field list.
-- Add a Mailchimp form action.
+- Gather third-party tools on one Integrations page, for pages and for forms. A site connects a tool once, and forms then use it without a key of their own. Each tool is a description file, and an organization can add its own without a release (`install_integration`). Tags of existing tools are unchanged. A saved secret is only ever sent to the hosts that were listed when it was entered.
+- Let forms add people to a Mailchimp audience, as the first tool for forms.
 - Warn about an unknown icon and about a flow container whose background is not shown. Add the quote icon.
 - Warn in the launch report when many pages of one content type repeat a layout without a template.
 - Add a six-step migration to the starter: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and scripts for inventory, content model, prototype, import, comparison, CSS and handover. It reads every page in a browser, whatever the old site is built with, and asks for the content type and template of every page before any page is made. Each step saves its result, and the owner approves the content model and the prototype before the import goes on.

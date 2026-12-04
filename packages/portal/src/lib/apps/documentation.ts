@@ -15,7 +15,7 @@ export const APP_DOCUMENTATION: Record<AppId, { slug: string; instructions: stri
   },
   integrations: {
     slug: 'apps/integrations', content: integrationsGuide,
-    instructions: 'Integrations adds third-party analytics, advertising, marketing and support tags. Read the guide and the config schema with read_app if you have admin permission. Preserve omitted secrets. Configure consent gating and publish to apply build-visible changes.',
+    instructions: 'Integrations connects third-party tools to pages (analytics, advertising, chat) and forms (newsletters, CRM). With admin permission, read them with list_integrations and change them with update_integration. Preserve omitted secrets. Configure consent gating and publish to apply build-visible changes.',
   },
 
 };

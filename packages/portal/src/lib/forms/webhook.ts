@@ -17,11 +17,13 @@
 
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
-import type { Form, FormAction, FormWebhookDelivery } from '@typeroll/shared';
+import type { Connector, Form, FormAction, FormWebhookDelivery } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { decryptSecret } from '../secret-crypto';
 import type { ActionContext } from './actions';
-import { attemptMailchimp, mailchimpAddress, mailchimpPayload, type MailchimpConfig } from './mailchimp';
+import { attemptConnector, connectorAddress, connectorPayload } from '../connectors/form-action';
+import { connectionValues } from '../connectors/connection';
+import { CONNECTOR_ACTION_PREFIX, connectorsFor } from '../connectors/registry';
 import { putScheduledWork } from '../scheduling/index';
 import { OutboundRequestError, parseOutboundUrl, resolveOutboundAddresses, safeFetch, type OutboundPolicy } from '../net/safe-fetch';
 
@@ -194,14 +196,14 @@ export async function deliverFormWebhook(action: FormAction, ctx: ActionContext)
     attempt: (payload, timeoutMs) => attemptDelivery(url, String(config.secret_enc ?? ''), id, payload, timeoutMs) });
 }
 
-/** Add the submitter to a Mailchimp audience, with the same retries as a webhook. */
-export async function deliverMailchimp(action: FormAction, ctx: ActionContext): Promise<void> {
-  if (!ctx.formId || !ctx.subject?.id || !action.id) throw new Error('Mailchimp action needs form, submission and action ids');
-  const config = action.config as unknown as MailchimpConfig;
-  const payload = mailchimpPayload(config, ctx.data);
-  if (payload === null) return;
-  await deliver(ctx, { id: eventId(ctx, action.id), webhookId: action.id, url: mailchimpAddress(config), body: () => payload,
-    attempt: (body, timeoutMs) => attemptMailchimp(action, body, timeoutMs) });
+/** Send a submission to a connected tool, with the same retries as a webhook. */
+export async function deliverConnector(connector: Connector, action: FormAction, ctx: ActionContext): Promise<void> {
+  if (!ctx.formId || !ctx.subject?.id || !action.id) throw new Error(`${connector.name} needs form, submission and action ids`);
+  const body = connectorPayload(connector, action.config ?? {}, ctx);
+  if (body === null) return;
+  const connection = await connectionValues(connector, ctx.orgId, ctx.siteId);
+  await deliver(ctx, { id: eventId(ctx, action.id), webhookId: action.id, url: connectorAddress(connector), body,
+    attempt: (payload, timeoutMs) => attemptConnector(connector, connection, action, payload, timeoutMs) });
 }
 
 interface OutgoingDelivery {
@@ -297,13 +299,16 @@ export async function retryFormWebhookDelivery(source: string, now = Date.now())
   // rotated secret or corrected URL applies to pending retries; a removed
   // webhook ends them.
   const form = await store.getDoc<Form>(`${paths.forms(orgId, siteId)}/${delivery.form_id}`);
-  const action = (form?.actions ?? []).find((candidate) => candidate.type === 'mailchimp' ? candidate.id === delivery.webhook_id
+  const action = (form?.actions ?? []).find((candidate) => candidate.type.startsWith(CONNECTOR_ACTION_PREFIX) ? candidate.id === delivery.webhook_id
     : candidate.type === 'webhook' && (candidate.config as Partial<StoredWebhookConfig> | undefined)?.webhook_id === delivery.webhook_id);
   let outcome: AttemptOutcome;
   if (!action) {
     outcome = { kind: 'failed', error: 'Webhook is no longer configured on this form' };
-  } else if (action.type === 'mailchimp') {
-    outcome = await attemptMailchimp(action, delivery.payload, RETRY_TIMEOUT_MS);
+  } else if (action.type.startsWith(CONNECTOR_ACTION_PREFIX)) {
+    const connector = (await connectorsFor(orgId!)).find((entry) => `${CONNECTOR_ACTION_PREFIX}${entry.connector.id}` === action.type)?.connector;
+    outcome = connector?.form_action
+      ? await attemptConnector(connector, await connectionValues(connector, orgId!, siteId!), action, delivery.payload, RETRY_TIMEOUT_MS)
+      : { kind: 'failed', error: 'The tool is no longer installed' };
   } else {
     const config = action.config as unknown as StoredWebhookConfig;
     let url: URL | null = null;

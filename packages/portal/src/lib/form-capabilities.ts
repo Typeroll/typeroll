@@ -12,9 +12,14 @@ export async function formCapabilities(orgId?:string,siteId?:string) {
   const { actionRegistry } = await import('./forms/actions');
   const { prefillRegistry } = await import('./forms/prefill');
   const providers = orgId && siteId ? await (await import('./extensions/form-contract')).formProviders(orgId,siteId) : [];
+  const { connectorActionInfo } = await import('./connectors/actions');
+  const connectors = orgId && siteId ? await connectorActionInfo(orgId, siteId) : [];
+  const notConnected = new Set(connectors.filter((entry) => !entry.connected).map((entry) => entry.type));
   return {
+    // Tools a form could send to once the site connects them under Integrations.
+    available_integrations: connectors.filter((entry) => !entry.connected).map((entry) => ({ id: entry.connector.id, name: entry.connector.name, action_type: entry.type, label: entry.connector.form_action!.label })),
     option_sources: providers.flatMap(p => (p.version.manifest.forms?.option_sources??[]).map(def=>({...def,type:`extension:${p.installation.id}:${def.id}`}))),
-    actions: [...(await actionRegistry(orgId,siteId)).values()].map((a) => ({
+    actions: [...(await actionRegistry(orgId,siteId)).values()].filter((a) => !notConnected.has(a.type)).map((a) => ({
       type: a.type,
       label: a.label,
       description: a.description,

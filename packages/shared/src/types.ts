@@ -2297,6 +2297,8 @@ export const paths = {
   collection: (orgId: string) => `organizations/${orgId}/collection`,
   collectionEntry: (orgId: string, entryId: string) => `organizations/${orgId}/collection/${entryId}`,
   sites: (orgId: string) => `organizations/${orgId}/sites`,
+  /** Tools the Organization installed (see connectors.ts). */
+  connectors: (orgId: string) => `organizations/${orgId}/connectors`,
   // The Organization's own AI key and Site access (OrganizationAiSettings).
   // One unversioned doc; the key is encrypted and never returned.
   organizationAiSettings: (orgId: string) => `organizations/${orgId}/ai_settings/default`,

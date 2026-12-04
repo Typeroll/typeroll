@@ -8,7 +8,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-
 import { getStore } from '../../../../../../lib/datastore';
 import { maskAppState } from '../../../../../../lib/apps/config';
 import { AppManagementError, incompleteSetupError, saveAppState } from '../../../../../../lib/apps/manage';
-import { getAppDef } from '../../../../../../lib/apps/registry';
+import { appDefFor } from '../../../../../../lib/apps/registry';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -16,10 +16,10 @@ export const GET: APIRoute = async ({ request, params }) => {
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError('Insufficient permission (admin required)', 403);
   const appId = String(params.appId ?? '');
-  const def = getAppDef(appId);
+  const def = await appDefFor(ctx.orgId, appId);
   if (!def) return apiError('Unknown app', 404);
   const doc = await getStore().getDoc<SiteApps>(paths.apps(ctx.orgId, ctx.siteId));
-  const state = maskAppState(def.id, doc?.apps?.[def.id]);
+  const state = maskAppState(def.id, doc?.apps?.[def.id], def);
   return apiResponse(ctx, {
     app_id: def.id,
     state,
@@ -45,7 +45,7 @@ const save = (partial: boolean): APIRoute => async ({ request, params }) => {
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError('Insufficient permission (admin required)', 403);
   const appId = String(params.appId ?? '');
-  const def = getAppDef(appId);
+  const def = await appDefFor(ctx.orgId, appId);
   if (!def) return apiError('Unknown app', 404);
   const body = (await request.json().catch(() => null)) as {
     enabled?: boolean;
@@ -65,7 +65,7 @@ const save = (partial: boolean): APIRoute => async ({ request, params }) => {
       enabled,
       config: body.config,
     });
-    const state = maskAppState(def.id, result.state);
+    const state = maskAppState(def.id, result.state, def);
     // Saved, but the app cannot work yet (Analytics without a beacon): answer with the cause, not ok.
     const incomplete = incompleteSetupError(appId, result.state, result.setup);
     if (incomplete) {

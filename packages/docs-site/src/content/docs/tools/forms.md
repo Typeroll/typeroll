@@ -158,18 +158,20 @@ update_form form_id=contact patch={ actions: [
 ] }
 ```
 
-| Type        | Config                                                                                                                                         |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `email`     | `to`, `subject`, `body` (required; `{{field}}` placeholders), `cc`, `bcc`, `reply_to`, `include_all`, `format` (`html` or `text`)              |
-| `webhook`   | `url` (https), `fields` (the field names sent), `secret` (signing secret; send the masked value to keep it)                                    |
-| `mailchimp` | `api_key`, `audience_id`, `email_field`, optional `consent_field`, `merge_fields` (`FNAME=first_name`), `tags`, `double_opt_in` (default true) |
+| Type               | Config                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `email`            | `to`, `subject`, `body` (required; `{{field}}` placeholders), `cc`, `bcc`, `reply_to`, `include_all`, `format` (`html` or `text`) |
+| `webhook`          | `url` (https), `fields` (the field names sent), `secret` (signing secret; send the masked value to keep it)                       |
+| `connector:<tool>` | The fields `get_form_capabilities` lists for a connected tool, and optional `consent_field`                                       |
 
-The `mailchimp` action adds the person to a Mailchimp audience. With
-`consent_field`, only people who ticked that field are added. New people confirm
-by email unless `double_opt_in` is false, and someone who has unsubscribed stays
-unsubscribed. The API key is encrypted and masked in every response. A failed
-attempt is tried again in the background, as for a webhook, and shows in the
-submission's `webhook_deliveries`.
+A `connector:` action sends the submission to a tool the site has connected, for
+example `connector:mailchimp` with `audience_id`, `email_field`, `merge_fields`
+(`FNAME=first_name`), `tags` and `double_opt_in` (default true). With
+`consent_field`, nothing is sent unless the person ticked that field. The key
+belongs to the site, not to the action: connect the tool with
+`update_integration` first. A failed attempt is tried again in the background,
+as for a webhook, and shows in the submission's `webhook_deliveries`. See
+[Integrations](../../apps/integrations/).
 
 A webhook receives a signed JSON `POST` with only the listed fields. Up to
 three webhooks of a submission get one attempt while the visitor's request is
@@ -237,8 +239,9 @@ when the check is due, or at the latest on the next five-minute sweep.
 ### `get_form_capabilities`
 
 Lists every action type the site can use, with the config fields each one
-takes: the core `email`, `webhook` and `mailchimp` types and any type an installed app
-provides. It also lists the prefill sources and the action `triggers`
+takes: the core `email` and `webhook` types, connected tools (`connector:<tool>`)
+and any type an installed app provides. `available_integrations` names tools the
+site has not connected yet. It also lists the prefill sources and the action `triggers`
 (`complete`, and `partial_abandoned` for email actions with its `after_hours`
 range). This is the same list the portal's
 Forms editor offers; read it before writing an app-provided action. Admin

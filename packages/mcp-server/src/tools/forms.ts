@@ -53,11 +53,11 @@ const targetSchema = z.object({
 const optionSourceSchema = z.object({field:z.string(),type:z.string(),config:z.record(z.string(),z.unknown()),notice_field:z.string().optional()}).strict();
 const actionSchema = z.object({
   id: z.string().optional().describe('Keep an existing action\'s id to update it in place (webhooks keep their stored secret).'),
-  type: z.string().describe('"email", "webhook", "mailchimp", or an action type provided by an installed app (see get_form_capabilities).'),
+  type: z.string().describe('"email", "webhook", "connector:<tool>" for a connected tool such as "connector:mailchimp", or an action type provided by an installed app (see get_form_capabilities).'),
   config: z.record(z.string(), z.unknown()).describe(
     'email: { to, subject, body, cc?, bcc?, reply_to?, include_all?, format?: "html"|"text" } — to/subject/body may use {{field}} placeholders, e.g. to: "{{email}}" for a confirmation to the visitor. include_all appends every submitted value, but only when to, cc and bcc are fixed addresses; with a {{field}} recipient it is ignored and the email contains only its subject and body. ' +
     'webhook: { url (https), fields: ["name","email"] (only these values are sent), secret (signing secret; send "••••••••" to keep the stored one) }. ' +
-    'mailchimp: { api_key (send "••••••••" to keep the stored one), audience_id, email_field, consent_field?, merge_fields?: "FNAME=first_name", tags?: "newsletter, events", double_opt_in?: boolean (default true) }. Someone who has unsubscribed stays unsubscribed.',
+    'connector:<tool>: the config_fields get_form_capabilities lists for it, for example connector:mailchimp { audience_id, email_field: "email", merge_fields?: "FNAME=first_name", tags?: "newsletter, events", double_opt_in?: boolean }. Any of them takes consent_field: nothing is sent unless that field was ticked. Keys are not part of the action: the site connects the tool once (list_integrations, update_integration).',
   ),
   trigger: z.enum(['complete', 'partial_abandoned']).optional().describe(
     'When the action runs. "complete" (default): after the final step. "partial_abandoned" (email actions only, opt-in): once per submission when a partial submission (visitor finished at least one step) has not advanced for after_hours hours; never for completed submissions. The email lists the answers given so far.',
@@ -102,7 +102,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'get_form_capabilities',
     description:
-      'List the action types a form can run after a submission (core "email", "webhook" and "mailchimp" plus types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal\'s Forms editor. Read this before writing `actions` with create_form/update_form. Admin permission required.',
+      'List the action types a form can run after a submission (core "email" and "webhook", connected tools as "connector:<tool>", and types provided by installed apps) and the prefill sources, each with its config field schema — the same choices as the portal\'s Forms editor. available_integrations names tools the site has not connected yet. Read this before writing `actions` with create_form/update_form. Admin permission required.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'form-capabilities'))),
   },
   {

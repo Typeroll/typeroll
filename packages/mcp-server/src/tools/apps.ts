@@ -23,6 +23,43 @@ export const appTools: ToolDef[] = [
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, 'integrations/conversions/test', args.meta_event ? { meta_event: args.meta_event } : {}))),
   },
   {
+    name: 'list_integrations',
+    description:
+      'List every third-party tool the site can use (analytics, advertising, chat, newsletters, CRM): what each does (pages, forms, blocks), whether it is connected, its fields, its form action type and the forms that use it. Secrets are never returned. Admin permission required.',
+    handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'integrations'))),
+  },
+  {
+    name: 'update_integration',
+    description:
+      'Connect a tool, or change its values (fields from list_integrations). Omitted values are kept; null clears one. disconnect: true removes all of them, and forms stop sending to the tool. A tool for pages shows after the next publication; a tool for forms is then added to a form\'s actions as its action_type. Secrets are encrypted. Admin permission required.',
+    inputSchema: {
+      tool_id: z.string().min(1).describe('Id from list_integrations, for example mailchimp.'),
+      values: z.record(z.string(), z.string().nullable()).optional().describe('Field key → value, or null to clear it.'),
+      disconnect: z.boolean().optional(),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => {
+      const path = `integrations/${encodeURIComponent(args.tool_id)}`;
+      return ok(args.disconnect ? await client.del(siteId, path) : await client.put(siteId, path, { values: args.values ?? {} }));
+    }),
+  },
+  {
+    name: 'install_integration', noSite: true,
+    description:
+      'Add a tool to the organization from a description (JSON data, never code): the values the owner supplies, the tag it adds to pages and the requests a form sends. Format: https://typeroll.com/docs/apps/integration-descriptions/. Use dry_run: true first to check it. The description decides what is added to pages and where form data goes, so install only what the person has approved. A tool that needs OAuth or code of its own is an Extension instead. Requires an organization API key or a personal connection of an owner or administrator.',
+    inputSchema: {
+      description: z.record(z.string(), z.unknown()).describe('The description.'),
+      dry_run: z.boolean().optional().describe('Only check it.'),
+    },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootPost('organization/integrations', { description: args.description, ...(args.dry_run ? { dry_run: true } : {}) }))),
+  },
+  {
+    name: 'remove_integration', noSite: true,
+    description:
+      'Remove a tool the organization installed, from every site. Forms that use it stop sending to it; its tag leaves pages at the next publication. Bundled tools cannot be removed. Requires an organization API key or a personal connection of an owner or administrator.',
+    inputSchema: { tool_id: z.string().min(1).describe('Id of a tool with source "organization" in list_integrations.') },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootDelete(`organization/integrations/${encodeURIComponent(args.tool_id)}`))),
+  },
+  {
     name: 'list_apps',
     description:
       'List every Typeroll app available to this site, including its field schema, build impact, and masked enabled/config state. For setup guidance without admin access, use read_app_documentation. Admin permission required.',

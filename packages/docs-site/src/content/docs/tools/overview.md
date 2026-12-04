@@ -43,6 +43,8 @@ Use `get_site_capabilities` to read platform capabilities. In compact mode, call
 `search_tools` and `describe_tool` for the current schema instead of loading the
 whole tool list. Call `read_app_documentation` for the guides of enabled apps;
 private app behavior is documented by its provider, not in the Core tool index.
+Third-party tools expose `list_integrations`, `update_integration`,
+`install_integration` and `remove_integration`.
 Core modules expose `list_apps`, `read_app` and `update_app`, and
 `list_organization_analytics` and `set_organization_analytics` choose the Sites
 that measure traffic across an Organization; Extensions expose

@@ -2,7 +2,6 @@
 // use "apps" for backward compatibility; this UI must not call these modules
 // "Typeroll Apps", which is the separate premium product family.
 
-import ConversionStatus from './ConversionStatus';
 import { useEffect, useState } from 'react';
 
 const MASK = '••••••••';
@@ -167,7 +166,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
               </button>
             </div>
 
-            {enabled && app.fields.length > 0 && (
+            {enabled && app.id !== 'integrations' && app.fields.length > 0 && (
               <div className="stack" style={{ gap: '0.6rem', borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
                 {app.fields.map((f) => (
                   <label key={f.key} className="stack" style={{ gap: 2 }}>
@@ -261,7 +260,9 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
               </div>
             )}
 
-            {enabled && app.id === 'integrations' && <ConversionStatus siteId={siteId} />}
+            {app.id === 'integrations' && (
+              <p className="text-sm" style={{ margin: 0 }}><a href={`/app/sites/${siteId}/settings/integrations`}>Open Integrations →</a></p>
+            )}
 
             {enabled && app.id === 'analytics' && (
               <p className="text-sm muted" style={{ margin: 0 }}>

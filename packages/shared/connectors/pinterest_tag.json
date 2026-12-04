@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "pinterest_tag",
+  "name": "Pinterest Tag",
+  "group": "advertising",
+  "order": 110,
+  "connection": [
+    {
+      "key": "tag_id",
+      "label": "Tag ID",
+      "placeholder": "2612345678901",
+      "pattern": "^[0-9]{1,32}$"
+    }
+  ],
+  "tag": {
+    "consent": "marketing",
+    "placement": "head",
+    "html": "<script>!function(e){if(!window.pintrk){window.pintrk=function(){window.pintrk.queue.push(Array.prototype.slice.call(arguments))};var n=window.pintrk;n.queue=[],n.version=\"3.0\";var t=document.createElement(\"script\");t.async=!0,t.src=e;var r=document.getElementsByTagName(\"script\")[0];r.parentNode.insertBefore(t,r)}}(\"https://s.pinimg.com/ct/core.js\");pintrk('load','{{tag_id}}');pintrk('page');</script>"
+  }
+}

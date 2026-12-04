@@ -8,9 +8,10 @@ import { parsePartialTtlDays } from '../../../../../../lib/forms/partial-ttl';
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../../lib/access';
 import { getStore } from '../../../../../../lib/datastore';
-import { paths, fieldsToSteps, collectStepFields, safeFormRedirectUrl, validateFormConversionSetting } from '@typeroll/shared';
+import { paths, fieldsToSteps, safeFormRedirectUrl, validateFormConversionSetting } from '@typeroll/shared';
 import type { Form, FormField } from '@typeroll/shared';
-import { applyFormNavigation, applyStepLabels, validateFields, validateEmailActions, validateFormNavigation, maskFormActionsForAdmin } from '../../../../../../lib/forms-admin';
+import { applyFormNavigation, applyStepLabels, validateFields, validateFormNavigation, maskFormActionsForAdmin } from '../../../../../../lib/forms-admin';
+import { validateFormActionsInput } from '../../../../../../lib/form-actions-api';
 import { deleteAllFormSubmissions } from '../../../../../../lib/form-submissions';
 
 function formView(form: Form, isAdmin: boolean): Form {
@@ -86,9 +87,7 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
     if (!adminCheck.ok) return adminCheck.response;
     // The registry decides which types exist, so an app-contributed action
     // saves like any other and a typo still gets refused.
-    const { actionRegistry } = await import('../../../../../../lib/forms/actions');
-    const webhookFields = (existing.steps ?? []).flatMap((step) => collectStepFields(step.blocks)).map((field) => field.name);
-    const actions = validateEmailActions(body.actions, [...(await actionRegistry(guard.value.owner_org_id, guard.value.site.id)).keys()], existing.actions, webhookFields);
+    const actions = await validateFormActionsInput(body.actions, existing.actions, existing.steps, { orgId: guard.value.owner_org_id, siteId: guard.value.site.id });
     if (typeof actions === 'string') return json({ error: actions }, 400);
     update.actions = actions;
   }

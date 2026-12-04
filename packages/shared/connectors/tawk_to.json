@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "tawk_to",
+  "name": "Tawk.to",
+  "group": "support",
+  "order": 210,
+  "connection": [
+    {
+      "key": "property_id",
+      "label": "Property ID",
+      "placeholder": "5f000000000000000000000",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    {
+      "key": "widget_id",
+      "label": "Widget ID",
+      "placeholder": "default",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "functional",
+    "placement": "body_end",
+    "html": "<script>var Tawk_API=Tawk_API||{},Tawk_LoadStart=new Date();(function(){var s1=document.createElement(\"script\"),s0=document.getElementsByTagName(\"script\")[0];s1.async=true;s1.src='https://embed.tawk.to/{{property_id}}/{{widget_id}}';s1.charset='UTF-8';s1.setAttribute('crossorigin','*');s0.parentNode.insertBefore(s1,s0)})();</script>"
+  }
+}

@@ -197,25 +197,6 @@ const CORE_ACTIONS: FormActionDef[] = [
       await deliverFormWebhook(action, ctx);
     },
   },
-  {
-    type: 'mailchimp',
-    label: 'Add to a Mailchimp audience',
-    description: 'Add the person to a Mailchimp audience. Someone who has unsubscribed stays unsubscribed.',
-    admin_only: true,
-    config_fields: [
-      { key: 'api_key', label: 'API key', type: 'password', secret: true, required: true, help: 'Mailchimp → Profile → Extras → API keys. Ends with the data centre, for example -us21.' },
-      { key: 'audience_id', label: 'Audience ID', type: 'text', required: true },
-      { key: 'email_field', label: 'Email field', type: 'text', required: true, default: 'email', help: 'The form field that holds the email address.' },
-      { key: 'consent_field', label: 'Consent field', type: 'text', help: 'Optional. Only people who ticked this field are added.' },
-      { key: 'merge_fields', label: 'Other fields', type: 'text', help: 'Optional. Mailchimp tag = form field, for example: FNAME=first_name, LNAME=last_name' },
-      { key: 'tags', label: 'Tags', type: 'text', help: 'Optional, comma-separated.' },
-      { key: 'double_opt_in', label: 'Ask new people to confirm by email', type: 'boolean', default: true },
-    ],
-    run: async (action, ctx) => {
-      const { deliverMailchimp } = await import('./webhook');
-      await deliverMailchimp(action, ctx);
-    },
-  },
 ];
 
 let registry: Map<string, FormActionDef> | null = null;
@@ -233,6 +214,8 @@ export async function actionRegistry(orgId?: string, siteId?: string): Promise<M
     const base = new Map(await actionRegistry());
     const { extensionActions } = await import('./extension-actions');
     for (const action of await extensionActions(orgId, siteId)) base.set(action.type, action);
+    const { connectorActions } = await import('../connectors/actions');
+    for (const action of await connectorActions(orgId)) base.set(action.type, action);
     return base;
   }
   if (registry) return registry;
@@ -281,7 +264,7 @@ export async function runFormActions(
   form: Pick<Form, 'actions' | 'steps'>,
   ctx: ActionContext,
 ): Promise<{ ran: string[]; failed: string[]; results: Array<{type:string; result:Record<string,unknown>}> }> {
-  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
+  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')||a.type.startsWith('connector:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
   // Webhooks get one short attempt each, for a bounded number of them, so a
   // slow receiver or a form with many webhooks cannot hold the request.
   const actionCtx: ActionContext = {
@@ -325,7 +308,7 @@ export async function runBeforeActions(
   /** Site language for the visitor-facing message of a failed check. */
   lang?: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
+  const reg = await (form.actions?.some(a=>a.type.startsWith('extension:')||a.type.startsWith('connector:')) ? actionRegistry(ctx.orgId,ctx.siteId) : actionRegistry());
   for (const action of completionActions(form)) {
     const def = reg.get(action.type);
     if (!def?.before) continue;

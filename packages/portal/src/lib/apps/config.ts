@@ -7,6 +7,7 @@ import type { AppId, AppSetupStatus, AppState, AppStateMap, SiteApps } from '@ty
 import { encryptSecret, decryptSecret, SECRET_MASK } from '../secret-crypto';
 import { analyticsSetupView } from './analytics-setup';
 import { getAppDef, listAppDefs } from './registry';
+import type { AppDef } from './types';
 
 /** Provider setup of an app (Analytics' Cloudflare Web Analytics site), as returned by read and write surfaces. */
 export function appSetupView(appId: string, state: AppState | undefined): AppSetupStatus | null {
@@ -27,8 +28,9 @@ export function buildAppState(
   enabled: boolean,
   incoming: Record<string, unknown>,
   existing: AppState | undefined,
+  /** The organization's own definition (appDefFor); it knows installed tools. */
+  def: AppDef | undefined = getAppDef(appId),
 ): AppState | string {
-  const def = getAppDef(appId);
   if (!def) return `Unknown app "${appId}"`;
 
   const config: Record<string, unknown> = {};
@@ -36,7 +38,9 @@ export function buildAppState(
     const raw = incoming[f.key];
     if (f.secret) {
       const encKey = `${f.key}_enc`;
-      if (isNewSecret(raw)) config[encKey] = encryptSecret(raw);
+      // null removes a stored secret (disconnect).
+      if (isNewSecret(raw)) config[encKey] = encryptSecret(raw.trim());
+      else if (raw === null) { /* removed */ }
       else if (existing?.config?.[encKey] !== undefined) config[encKey] = existing.config[encKey];
       // Only enforce required-secret when actually enabling the app.
       if (enabled && f.required && config[encKey] === undefined) return `${f.label} is required`;
@@ -72,6 +76,8 @@ export function buildAppState(
     }
   }
 
+  const refused = def.finalizeConfig?.(config, incoming, existing?.config ?? {});
+  if (refused) return refused;
   const validationError = def.validateConfig?.(config);
   if (enabled && validationError) return validationError;
 
@@ -92,8 +98,7 @@ export interface MaskedAppState {
 }
 
 /** AppState → UI-safe shape; never includes ciphertext or plaintext secrets. */
-export function maskAppState(appId: string, s: AppState | undefined): MaskedAppState {
-  const def = getAppDef(appId);
+export function maskAppState(appId: string, s: AppState | undefined, def: AppDef | undefined = getAppDef(appId)): MaskedAppState {
   const config: Record<string, unknown> = {};
   for (const f of def?.fields ?? []) {
     if (f.secret) config[f.key] = { set: Boolean(s?.config?.[`${f.key}_enc`]) };
@@ -123,12 +128,12 @@ export function resolveAppConfig(appId: string, s: AppState): Record<string, unk
  * and only each app's declared `public_keys` (never secrets or server-only
  * config). This is the exact doc the customer-site renderer reads.
  */
-export function publicAppsSnapshot(doc: SiteApps | undefined): SiteApps {
+export function publicAppsSnapshot(doc: SiteApps | undefined, defs: readonly AppDef[] = listAppDefs()): SiteApps {
   for (const [id, state] of Object.entries(doc?.apps ?? {})) {
     if (state?.enabled && !getAppDef(id)) throw new Error('An enabled legacy module requires migration to its app installation before publishing.');
   }
   const out: AppStateMap = {};
-  for (const def of listAppDefs()) {
+  for (const def of defs) {
     const state = doc?.apps?.[def.id];
     if (!state?.enabled) continue;
     const publicConfig: Record<string, unknown> = {};
@@ -136,7 +141,7 @@ export function publicAppsSnapshot(doc: SiteApps | undefined): SiteApps {
       const v = state.config?.[key];
       if (v !== undefined && v !== '') publicConfig[key] = v;
     }
-    out[def.id] = { enabled: true, config: publicConfig };
+    out[def.id] = { enabled: true, config: { ...publicConfig, ...def.publicConfig?.(state.config ?? {}) } };
   }
   return { apps: out };
 }

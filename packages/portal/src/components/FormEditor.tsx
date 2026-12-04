@@ -137,7 +137,8 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
   // one type it was hand-coded for.
   const [caps, setCaps] = useState<{
     option_sources?:Array<{type:string;label:string;config_fields:Array<{key:string;label:string;type:string}>}>;
-    actions: Array<{ type: string; label: string; description?: string; admin_only: boolean; has_before: boolean; config_fields: Array<{ key: string; label: string; type: string; help?: string; default?: unknown }> }>;
+    actions: Array<{ type: string; label: string; description?: string; admin_only: boolean; has_before: boolean; config_fields: Array<{ key: string; label: string; type: string; help?: string; default?: unknown; required?: boolean; options?: string[]; placeholder?: string }> }>;
+    available_integrations?: Array<{ id: string; name: string }>;
   } | null>(null);
   useEffect(() => {
     fetch(`/api/sites/${siteId}/form-capabilities`)
@@ -381,8 +382,18 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                     <input type="checkbox" disabled={!canWrite}
                       checked={Boolean(a.config[f.key])}
                       onChange={(e) => updateActionConfig(i, f.key, e.target.checked)} />
+                  ) : f.type === 'form_field' || f.type === 'select' ? (
+                    <select disabled={!canWrite} value={String(a.config[f.key] ?? '')}
+                      onChange={(e) => updateActionConfig(i, f.key, e.target.value)}>
+                      <option value="">{f.required ? 'Choose…' : 'None'}</option>
+                      {(f.type === 'select' ? (f.options ?? []).map((value) => ({ value, label: value })) : fields.map((field) => ({ value: field.name, label: `${field.label} (${field.name})` })))
+                        .map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      {/* A saved name that is no longer a field stays visible, so it can be corrected. */}
+                      {f.type === 'form_field' && a.config[f.key] && !fields.some((field) => field.name === a.config[f.key])
+                        ? <option value={String(a.config[f.key])}>{String(a.config[f.key])} (not in this form)</option> : null}
+                    </select>
                   ) : (
-                    <input disabled={!canWrite} type={f.type === 'password' ? 'password' : 'text'}
+                    <input disabled={!canWrite} type={f.type === 'password' ? 'password' : 'text'} placeholder={f.placeholder}
                       value={String(a.config[f.key] ?? '')}
                       onChange={(e) => updateActionConfig(i, f.key, e.target.value)} />
                   )}
@@ -390,6 +401,9 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                 </label>
               ))}
               {!caps && <p className="text-sm muted">Loading this action's settings…</p>}
+              {caps && a.type.startsWith('connector:') && !caps.actions.some((c) => c.type === a.type) && (
+                <p className="text-sm muted">This tool is not connected, so nothing is sent. <a href={`/app/sites/${siteId}/settings/integrations`}>Open Integrations →</a></p>
+              )}
             </div>
           ) : (
             <div key={i} className="card stack">
@@ -487,6 +501,12 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                 </label>
               )}
             </div>
+          )}
+          {canWrite && !!caps?.available_integrations?.length && (
+            <p className="text-sm muted">
+              Send submissions to {caps.available_integrations.slice(0, 3).map((tool) => tool.name).join(', ')}{caps.available_integrations.length > 3 ? ' or another tool' : ''}:{' '}
+              <a href={`/app/sites/${siteId}/settings/integrations`}>connect it under Integrations →</a>
+            </p>
           )}
           {canWrite && <SaveBar saving={saving} onSave={save} />}
         </div>

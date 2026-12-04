@@ -1,0 +1,148 @@
+---
+title: Integration descriptions
+description: The JSON file that describes a third-party tool, so it can be added without a Typeroll release.
+---
+
+A tool in [Integrations](../integrations/) is one JSON file. It is data, not
+code: Typeroll checks it and runs it. Owners and admins add one under
+**Integrations → Add another tool**, or with `install_integration`. It is then
+available to every site in the organization.
+
+Only install files you trust. The file decides what is added to your pages and
+where form data is sent.
+
+## Example
+
+```json
+{
+  "schema": 1,
+  "id": "example_crm",
+  "name": "Example CRM",
+  "group": "sales",
+  "docs": "https://crm.example.com/help/api-keys",
+  "connection": [
+    {
+      "key": "account",
+      "label": "Account name",
+      "pattern": "^[a-z0-9-]{2,40}$"
+    },
+    {
+      "key": "token",
+      "label": "API token",
+      "secret": true,
+      "pattern": "^[A-Za-z0-9]{20,60}$"
+    }
+  ],
+  "tag": {
+    "consent": "functional",
+    "placement": "body_end",
+    "html": "<script async src=\"https://{{account}}.crm.example.com/chat.js\"></script>"
+  },
+  "form_action": {
+    "label": "Create a contact",
+    "hosts": ["*.crm.example.com"],
+    "headers": { "Authorization": "Bearer {{token}}" },
+    "fields": [
+      {
+        "key": "email_field",
+        "type": "form_field",
+        "label": "Email field",
+        "required": true,
+        "format": "email"
+      },
+      { "key": "properties", "type": "field_map", "label": "Other fields" },
+      { "key": "tags", "type": "list", "label": "Tags", "max": 10 }
+    ],
+    "requests": [
+      {
+        "method": "PUT",
+        "url": "https://{{account}}.crm.example.com/v1/contacts/{{email_field|lower}}",
+        "json": {
+          "email": "{{email_field}}",
+          "properties": "{{properties}}",
+          "tags": "{{tags}}"
+        }
+      }
+    ],
+    "error": "error.message"
+  }
+}
+```
+
+A tool has a `tag`, a `form_action` or both.
+
+## Basics
+
+| Setting      | Meaning                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `id`         | Lower-case letters, digits and single underscores. It cannot be the id of a tool Typeroll already has.            |
+| `group`      | `analytics`, `advertising`, `marketing`, `sales`, `support`, `content` or `other`.                                |
+| `docs`       | Optional https link that helps the owner find the values.                                                         |
+| `connection` | What the owner fills in once per site: `key`, `label`, `pattern`, and optionally `secret`, `placeholder`, `help`. |
+
+A `pattern` starts with `^` and ends with `$`. It is limited to 200 characters
+and to forms that cannot be slow; for example, `(a+)+` is refused.
+
+## Tag
+
+- `consent`: `functional`, `analytics` or `marketing`. With the cookie banner
+  on, the tag waits until the visitor accepts all cookies.
+- `placement`: `head` or `body_end`.
+- `html`: uses `{{key}}` from `connection`. Filters: `lower`, `upper`,
+  `no_trailing_slash`. A secret cannot be used. A value with quotes, angle
+  brackets, backslashes or spaces is never written into a page.
+
+## Form action
+
+`hosts` lists the only hosts the requests may go to. `*` stands for one part of
+a name, as in `*.example.com`. A secret the owner enters is tied to these hosts.
+If a later version of the file adds a host, the owner must enter the secret
+again before anything is sent.
+
+`fields` are the settings of one form's action:
+
+| Type         | The owner chooses                  | In a request                                       |
+| ------------ | ---------------------------------- | -------------------------------------------------- |
+| `text`       | Fixed text that matches `pattern`  | The text                                           |
+| `form_field` | A field of the form                | What the person wrote. `format: "email"` checks it |
+| `field_map`  | `KEY=form_field, KEY2=other_field` | A map of what the person wrote                     |
+| `list`       | Fixed texts, separated by commas   | A list                                             |
+| `select`     | One of `options`                   | The choice                                         |
+| `boolean`    | On or off                          | `true` or `false`                                  |
+
+Every action also has a **Consent field**. You do not declare it.
+
+`requests` are sent in order, at most five. Each has `method`, `url` and `json`
+or `form` (form-encoded), and optionally:
+
+- `when`: a name. The request is skipped when its value is empty or off.
+- `headers`, or `headers` and `basic` (`username`, `password`) for all requests.
+- `accept`: response codes from 400 to 499 that also count as done.
+- `save`: short values from the response for later requests, for example
+  `{ "contact": "data.id" }`, then `{{contact}}`.
+
+A failed delivery is tried again from the first request, so use requests that
+can be repeated without harm, such as "create or update".
+
+### Values
+
+`{{name}}` can be a connection key, a field, a saved value, or `form_id`,
+`submission_id` and `submitted_at`. Filters: `lower`, `upper`, `trim`, `digits`,
+`number`, `md5`, `sha256`, `no_trailing_slash`, `after:-`, `before:-` and, in an
+address, `path` (keeps slashes). A value in an address is always encoded.
+
+In `json`, a text that is only `"{{name}}"` keeps its type. Empty values are
+left out. There are three operators:
+
+- `{ "$if": "name", "then": …, "else": … }`
+- `{ "$each": "name", "as": … }`: for a list use `{{item}}`; for a map use
+  `{{key}}` and `{{value}}`.
+- `{ "$merge": [ …, … ] }` joins maps.
+
+`error` is the path of a short error title in the response. Typeroll shows it
+with submitted values and email addresses removed.
+
+## When you need more
+
+OAuth, incoming calls, code or your own screens need an
+[Extension](../../extensions/overview/).

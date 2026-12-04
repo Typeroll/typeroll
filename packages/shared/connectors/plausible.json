@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "plausible",
+  "name": "Plausible",
+  "group": "analytics",
+  "order": 50,
+  "connection": [
+    {
+      "key": "domain",
+      "label": "Domain",
+      "placeholder": "example.com",
+      "pattern": "^[a-z0-9.-]{3,253}$"
+    }
+  ],
+  "tag": {
+    "consent": "analytics",
+    "placement": "head",
+    "html": "<script defer data-domain=\"{{domain}}\" src=\"https://plausible.io/js/script.js\"></script>"
+  }
+}

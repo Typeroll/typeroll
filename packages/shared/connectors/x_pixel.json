@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "x_pixel",
+  "name": "X (Twitter) Pixel",
+  "group": "advertising",
+  "order": 140,
+  "connection": [
+    {
+      "key": "pixel_id",
+      "label": "Pixel ID",
+      "placeholder": "oXXXXX",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  ],
+  "tag": {
+    "consent": "marketing",
+    "placement": "head",
+    "html": "<script>!function(e,t,n,s,u,a){e.twq||(s=e.twq=function(){s.exe?s.exe.apply(s,arguments):s.queue.push(arguments)},s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',a=t.getElementsByTagName(n)[0],a.parentNode.insertBefore(u,a))}(window,document,'script');twq('config','{{pixel_id}}');</script>"
+  }
+}

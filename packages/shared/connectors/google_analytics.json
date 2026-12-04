@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "google_analytics",
+  "name": "Google Analytics 4",
+  "group": "analytics",
+  "docs": "https://support.google.com/analytics/answer/9539598",
+  "order": 10,
+  "connection": [
+    {
+      "key": "measurement_id",
+      "label": "Measurement ID",
+      "placeholder": "G-XXXXXXXXXX",
+      "pattern": "^G-[A-Z0-9]{4,20}$"
+    }
+  ],
+  "tag": {
+    "consent": "analytics",
+    "placement": "head",
+    "html": "<script async src=\"https://www.googletagmanager.com/gtag/js?id={{measurement_id}}\"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{{measurement_id}}');</script>"
+  }
+}

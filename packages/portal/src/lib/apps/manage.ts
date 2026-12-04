@@ -5,7 +5,7 @@ import { isSecretCryptoConfigured, SECRET_MASK } from '../secret-crypto';
 import { appSetupView, buildAppState } from './config';
 import { reconcileWebAnalytics } from './provision-analytics';
 import { provisionApp } from './provision';
-import { getAppDef } from './registry';
+import { appDefFor } from './registry';
 
 export class AppManagementError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string, readonly details?: Record<string, unknown>) {
@@ -43,7 +43,7 @@ export async function saveAppState(args: SaveAppStateArgs): Promise<{
   affectsBuild: boolean;
   setup: AppSetupStatus | null;
 }> {
-  const def = getAppDef(args.appId);
+  const def = await appDefFor(args.orgId, args.appId);
   if (!def) throw new AppManagementError('Unknown app', 404);
   // Only a new secret value needs the key: Integrations has an optional secret
   // (the Conversions API token), and saving its provider IDs must keep working
@@ -79,7 +79,7 @@ export async function saveAppState(args: SaveAppStateArgs): Promise<{
 
   let state: AppState | string;
   try {
-    state = buildAppState(args.appId, args.enabled, incoming, existing?.apps?.[def.id]);
+    state = buildAppState(args.appId, args.enabled, incoming, existing?.apps?.[def.id], def);
   } catch (error) {
     throw new AppManagementError(
       error instanceof Error ? error.message : 'Failed to validate app config',
