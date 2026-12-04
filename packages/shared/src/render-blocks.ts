@@ -17,7 +17,7 @@ import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGated
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
-import { backgroundMedia, effectAssets, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
+import { backgroundMedia, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
 //
 // Pure function used by both the SSG renderer (packages/site-template) and
@@ -85,7 +85,7 @@ import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -762,9 +762,15 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   const bid = sanitizeCssId(effectiveBlock.id);
   const overText = textOverMedia(blockType, compiled.flatData, effects, effectiveBlock.data ?? {});
   if (overText.style) html = mergeAttrsIntoFirstTag(html, { style: overText.style }) ?? html;
-  const rootAttrs: Record<string, string> = { ...background.attrs, ...overText.attrs, ...motionAttributes(blockType, compiled.flatData, effects), ...storyAttrs };
+  // Render version 25: the block's image zooms on hover (block-effects.ts).
+  const zoom = hoverZoom(blockType, compiled.flatData, effects);
+  if (zoom.style) html = mergeAttrsIntoFirstTag(html, { style: zoom.style }) ?? html;
+  const rootAttrs: Record<string, string> = { ...background.attrs, ...overText.attrs, ...zoom.attrs, ...motionAttributes(blockType, compiled.flatData, effects), ...storyAttrs };
   if (blockType.id === 'core/grid' && isResponsiveValue(effectiveBlock.data.cols)) rootAttrs['data-responsive-cols'] = 'true';
   if (consentGated) rootAttrs['data-tr-consent-embed'] = 'optional';
+  // Render version 25: a block's own text size wins over its style's size (site-styles.ts).
+  if (resolveRenderVersion(options.renderVersion) >= OWN_TEXT_SIZE_RENDER_VERSION && blockType.schema.some(field => field.name === 'font_size_px') &&
+    hasFieldValue(effectiveBlock.data?.font_size_px)) rootAttrs['data-own-size'] = 'true';
   if (blockType.schema.some(field => field.css_unit && fieldRendersAt(field, options.renderVersion))) rootAttrs['data-presentation'] = encodeURIComponent(blockType.id);
   Object.assign(rootAttrs, versionSettingAttributes(blockType, compiled.flatData, options.renderVersion));
   // data-bid is normally only needed when responsive overrides target it —

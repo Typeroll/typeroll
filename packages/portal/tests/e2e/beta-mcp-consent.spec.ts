@@ -60,7 +60,7 @@ test('an editor approves personal OAuth, selects a site, reads it and revokes ac
   await expect(page.getByRole('heading', { name: 'AI connections', exact: true })).toBeVisible();
   const connection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'MCP: client.example.test' }) });
   await connection.getByRole('button', { name: 'Revoke connection' }).click();
-  await expect(page.getByRole('status')).toContainText('Connection revoked');
+  await expect(page.getByRole('status').filter({ hasText: 'Connection revoked' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/typeroll-personal-connections-mobile.png', fullPage: true });
   const denied = await page.request.post(`${origin}/api/mcp`, { headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json, text/event-stream' }, data: { jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic-browser-client', version: '1' } } } });

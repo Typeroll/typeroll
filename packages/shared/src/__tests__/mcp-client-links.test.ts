@@ -11,6 +11,10 @@ describe('MCP client links', () => {
     expect(links.cursor).toBe('cursor://anysphere.cursor-deeplink/mcp/install?name=typeroll&config=eyJ1cmwiOiJodHRwczovL2FwcC50eXBlcm9sbC5jb20vYXBpL21jcCJ9');
     expect(JSON.parse(decodeURIComponent(links.vscode.slice('vscode:mcp/install?'.length)))).toEqual({ name: 'typeroll', type: 'http', url: 'https://app.typeroll.com/api/mcp' });
   });
+  it('opens ChatGPT Plugins, since ChatGPT has no link that prefills a server', () => {
+    expect(links.chatgpt).toBe('https://chatgpt.com/plugins');
+    expect(mcpClientLinks('https://cms.example.org/api/mcp').chatgpt).toBe('https://chatgpt.com/plugins');
+  });
   it('gives one command each for Claude Code and Codex', () => {
     expect(links.claude_code).toBe('claude mcp add --transport http typeroll https://app.typeroll.com/api/mcp');
     expect(links.codex).toBe('codex mcp add typeroll --url https://app.typeroll.com/api/mcp && codex mcp login typeroll');

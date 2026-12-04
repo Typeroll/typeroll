@@ -147,7 +147,7 @@ it('overlaps media reads with bounded fan-out and preserves site scope and respo
 it('gives an unprepared image the published markup and default sizes, and leaves drawings and moving images alone', async () => {
   const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
   const { getStore } = await import('../../lib/datastore');
-  const { buildMediaLookup, transformBodyForSeo } = await import('@typeroll/shared');
+  const { buildMediaLookup, transformBodyForSeo, takeBackgroundVariantStyle } = await import('@typeroll/shared');
   const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
   makeTmpFixtures(); await resetDatastore();
   for (const [id, mime_type] of [['photo', 'image/jpeg'], ['drawing', 'image/svg+xml'], ['moving', 'image/gif']]) {
@@ -162,6 +162,26 @@ it('gives an unprepared image the published markup and default sizes, and leaves
   const published = transformBodyForSeo(body, buildMediaLookup(media), { defaultSizes: '(max-width: 640px) 90vw, 560px' });
   expect(published).toContain('560px');
   expect(preview).toContain(`<main>${published}</main>`);
+});
+
+it('gives background images their variants as published from render version 25 only', async () => {
+  const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
+  const { getStore } = await import('../../lib/datastore');
+  const { buildMediaLookup, transformBodyForSeo, takeBackgroundVariantStyle } = await import('@typeroll/shared');
+  const { withPreviewResponsiveImages } = await import('../../lib/preview-media');
+  makeTmpFixtures(); await resetDatastore();
+  await getStore().setDoc('organizations/org/sites/mysite/media/photo', { mime_type: 'image/jpeg', width: 700, height: 300 });
+  const body = `<a data-block="container" style="--bg-image:url(${signed('photo')})"><span>Tile</span></a>`;
+  const page = `<!doctype html><html><head></head><body><header></header><main>${body}</main></body></html>`;
+  const variants = (['avif', 'webp'] as const).flatMap(format => [320, 640, 700].map(width => ({ width, format, cdn_url: signed('photo'), size_bytes: 0 })));
+  const lookup = buildMediaLookup([{ id: 'photo', cdn_url: signed('photo'), width: 700, height: 300, variants }] as never);
+  const published = transformBodyForSeo(body, lookup, { renderVersion: 25 });
+  expect(published).toContain('<style data-tr-bg-variants>');
+  const { html: publishedBody, style } = takeBackgroundVariantStyle(published);
+  const preview = await withPreviewResponsiveImages(page, 'org', 'mysite', TOKEN, undefined, 25);
+  expect(preview).toContain(`<head>${style}</head>`);
+  expect(preview).toContain(`<main>${publishedBody}</main>`);
+  expect(await withPreviewResponsiveImages(page, 'org', 'mysite', TOKEN, undefined, 24)).toContain(`<main>${body}</main>`);
 });
 
 it('reads a large preview image set in bounded owner RPC batches and sees metadata edits on the next request', async () => {

@@ -13,6 +13,7 @@
 // (and the chat AI's tool handlers). The legacy /pages/{id}/blocks
 // routes still work via the page-targeted shorthand.
 
+import { pageAddress } from './page-fields';
 import { paths, ensureBlockIds, type Block, type Page, type Partial as PartialDoc, type PageTemplate } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { vstore } from './version-store';
@@ -49,6 +50,8 @@ export interface LoadedContainer {
   blocks: Block[];
   /** Filled in for pages — used for action.preview_url. */
   pageSlug?: string;
+  /** The page's address from its content type (/articles/{slug}); preview links use it. */
+  pagePath?: string;
   pageTitle?: string;
   /** Underlying doc — handed back so writers can re-serialize alongside other fields. */
   raw: Page | PartialDoc | PageTemplate;
@@ -106,6 +109,7 @@ export async function loadContainer(
       target,
       blocks: (await wcBlocks()) ?? page.blocks ?? [],
       pageSlug: page.slug,
+      pagePath: (await pageAddress(ctx, page)) ?? undefined,
       pageTitle: page.title,
       raw: page,
       content_mode: page.content_mode,

@@ -20,6 +20,7 @@
 import type { Block, BlockType, FieldDefinition } from './types.js';
 import { mediaAddress, videoFileAddress, videoSources, PAUSE_ICON, PLAY_ICON } from './block-media.js';
 import { uiLabel } from './ui-text.js';
+import { HOVER_ZOOM_RENDER_VERSION } from './render-version.js';
 
 const escapeAttr = (value: unknown) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -37,6 +38,24 @@ export const motionField: FieldDefinition = {
   min_render_version: 14,
   editor_group: 'appearance',
   help: 'Plays once when the block scrolls into view. Containers, grids and lists bring in their blocks one after another. Visitors who prefer reduced motion, and sites with reduced motion, see no animation. "Custom" only marks the moment with [data-motion-in] for an animation in your own CSS.',
+};
+
+/** Block types whose image can zoom on hover (render version 25). */
+export const HOVER_ZOOM_TYPES: ReadonlySet<string> = new Set(['core/container', 'core/image', 'core/post_card']);
+
+/** Block types whose items take settings from item_overrides. */
+const LIST_TYPES: ReadonlySet<string> = new Set(['core/repeater', 'core/page_list']);
+
+export const hoverZoomField: FieldDefinition = {
+  name: 'hover_zoom',
+  type: 'number',
+  label: 'Zoom image on hover (%)',
+  min: 0,
+  max: 50,
+  default: 0,
+  min_render_version: HOVER_ZOOM_RENDER_VERSION,
+  editor_group: 'appearance',
+  help: 'How much the image grows inside its frame when a visitor points at the block or reaches it with the keyboard, for example 15. The frame and the text stay still. 0 turns it off. Visitors who prefer reduced motion, and sites with reduced motion, see no zoom.',
 };
 
 /** Fields for media behind a block; `withImage` adds the image itself (the section has none yet). */
@@ -153,6 +172,7 @@ export function withPresentationEffectFields(block: BlockType): BlockType {
     for (const field of textOverMediaFields(false).filter(field => field.name.startsWith('overlay_'))) if (!has(field.name)) extra.push(field);
   }
   if (MOTION_BLOCK_TYPES.has(block.id) && !has('motion')) extra.push(motionField);
+  if (HOVER_ZOOM_TYPES.has(block.id) && !has('hover_zoom')) extra.push(hoverZoomField);
   return extra.length ? { ...block, schema: [...block.schema, ...extra] } : block;
 }
 
@@ -175,6 +195,26 @@ export function motionAttributes(blockType: BlockType, data: Record<string, unkn
   const target = MOTION_TARGETS[blockType.id];
   if (target) attrs['data-motion-target'] = target;
   return attrs;
+}
+
+/** The scale a block's hover_zoom asks for, or 0 when it has none. */
+function hoverZoomScale(value: unknown): number {
+  const percent = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(percent) || percent <= 0) return 0;
+  return Math.round((1 + Math.min(percent, 50) / 100) * 1000) / 1000;
+}
+
+/**
+ * Root attributes and the inline scale for an image that zooms on hover
+ * (render version 25). A container zooms only its background image.
+ */
+export function hoverZoom(blockType: BlockType, data: Record<string, unknown>, context: EffectContext): { attrs: Record<string, string>; style: string } {
+  const none = { attrs: {}, style: '' };
+  if (context.renderVersion < HOVER_ZOOM_RENDER_VERSION || context.siteMotion === 'reduced' || !HOVER_ZOOM_TYPES.has(blockType.id)) return none;
+  const scale = hoverZoomScale(data.hover_zoom);
+  if (!scale) return none;
+  if (blockType.id === 'core/container' && !mediaAddress(data.background_image)) return none;
+  return { attrs: { 'data-hover-zoom': '' }, style: `--hover-zoom:${scale}` };
 }
 
 /**
@@ -273,8 +313,8 @@ export function lightboxAttributes(language: unknown): Record<string, string> {
 const boundValue = (value: unknown) => typeof value === 'string' && /\{\{[^}]+\}\}/.test(value);
 
 /** Which shared effects a block tree uses, so only their CSS and runtimes ship. */
-export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgroundVideo: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean } {
-  const used = { motion: false, backgroundVideo: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false };
+export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgroundVideo: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean; hoverZoom: boolean } {
+  const used = { motion: false, backgroundVideo: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false, hoverZoom: false };
   const visit = (list: readonly Block[] | undefined) => {
     for (const block of list ?? []) {
       const data = block.data ?? {};
@@ -287,6 +327,9 @@ export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgr
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;
       if (block.type === 'core/gallery' && data.lightbox !== false) used.lightbox = true;
+      if (HOVER_ZOOM_TYPES.has(block.type) && hoverZoomScale(data.hover_zoom)) used.hoverZoom = true;
+      // A list's cards take their settings from its item overrides.
+      if (LIST_TYPES.has(block.type) && hoverZoomScale((data.item_overrides as Record<string, unknown> | undefined)?.hover_zoom)) used.hoverZoom = true;
       if (block.type === 'core/logo_cloud' && data.layout === 'marquee') used.marquee = true;
       visit(block.children);
       for (const slot of block.slots ?? []) visit(slot);
@@ -308,6 +351,29 @@ export const MOTION_CSS = `
     transition-delay:calc(var(--motion-index, 0) * var(--motion-stagger));
   }
   ${Array.from({ length: 8 }, (_, i) => `[data-motion-index="${i + 1}"] { --motion-index:${i + 1}; }`).join(' ')}
+}`.trim();
+
+/*
+ * Hover zoom (render version 25). A container paints its background on a
+ * layer behind its content (::before) and clips it, so only the image grows;
+ * an image and a post card grow the picture inside their own frame. The
+ * `scale` property leaves the image's own transform (its focal offset) alone.
+ */
+export const HOVER_ZOOM_CSS = `
+:where([data-block="container"][data-hover-zoom]) { position:relative; }
+[data-block="container"][data-hover-zoom] { isolation:isolate; overflow:clip; background-image:none; }
+[data-block="container"][data-hover-zoom]::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; border-radius:inherit; background-image:var(--surface-gradient,var(--bg-image,none)); background-size:var(--background_fit,cover); background-position:calc(var(--focal_x,50) * 1%) calc(var(--focal_y,50) * 1%); }
+[data-block="post_card"][data-hover-zoom] .block-postcard-media { overflow:hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-block="container"][data-hover-zoom]::before, [data-block="container"][data-hover-zoom] > .tr-bg-media > *, [data-block="image"][data-hover-zoom] .block-image-frame img, [data-block="post_card"][data-hover-zoom] .block-postcard-image { transition:scale .5s ease; }
+  [data-block="container"][data-hover-zoom]:is(:focus-visible, :has(:focus-visible))::before,
+  [data-block="container"][data-hover-zoom]:is(:focus-visible, :has(:focus-visible)) > .tr-bg-media > *,
+  :is([data-block="image"], [data-block="post_card"])[data-hover-zoom]:is(:has(:focus-visible), a:focus-visible *) :is(.block-image-frame img, .block-postcard-image) { scale:var(--hover-zoom); }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  [data-block="container"][data-hover-zoom]:hover::before,
+  [data-block="container"][data-hover-zoom]:hover > .tr-bg-media > *,
+  :is([data-block="image"], [data-block="post_card"])[data-hover-zoom]:is(:hover, a:hover *) :is(.block-image-frame img, .block-postcard-image) { scale:var(--hover-zoom); }
 }`.trim();
 
 export const BACKGROUND_MEDIA_CSS = `
@@ -620,5 +686,6 @@ export function effectAssets(blocks: readonly Block[], renderVersion: number): {
   if (used.textOverMedia) css.push(`/* text over media */\n${TEXT_OVER_MEDIA_CSS}`);
   if (used.lightbox) { css.push(`/* lightbox */\n${LIGHTBOX_CSS}`); js.push(`/* lightbox */\n${LIGHTBOX_RUNTIME}`); }
   if (used.marquee) { css.push(`/* marquee */\n${MARQUEE_CSS}`); js.push(`/* marquee */\n${MARQUEE_RUNTIME}`); }
+  if (used.hoverZoom && renderVersion >= HOVER_ZOOM_RENDER_VERSION) css.push(`/* hover zoom */\n${HOVER_ZOOM_CSS}`);
   return { css, js };
 }

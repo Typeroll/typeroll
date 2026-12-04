@@ -18,6 +18,7 @@
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
+import { BACKGROUND_VARIANTS_RENDER_VERSION } from './render-version.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -147,6 +148,9 @@ export interface TransformOptions {
   /** Saved body fragments may later follow a template hero. Keep responsive
    * metadata, but assign automatic loading/priority only to the composed page. */
   deferImageLoading?: boolean;
+  /** The site's render version. From BACKGROUND_VARIANTS_RENDER_VERSION,
+   * inline `--bg-image` backgrounds use their AVIF/WebP variants. */
+  renderVersion?: number;
 }
 
 /**
@@ -370,7 +374,117 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
 
     return serializeImg(attrs);
   });
-  return withoutAutoSizesOnEagerImages(out, opts.deferImageLoading);
+  const result = withoutAutoSizesOnEagerImages(out, opts.deferImageLoading);
+  return (opts.renderVersion ?? 0) >= BACKGROUND_VARIANTS_RENDER_VERSION ? withBackgroundVariants(result, lookup) : result;
+}
+
+/** Phones (below 768px) take the variant at least 1024px wide: a full-width phone at about 2.6 device pixels per CSS pixel. */
+const PHONE_BACKGROUND_WIDTH = 1024;
+/** Larger screens take the variant at least 1920px wide, or the largest there is. */
+const WIDE_BACKGROUND_WIDTH = 1920;
+const PHONE_MEDIA = '(max-width: 767px)';
+const WIDE_MEDIA = '(min-width: 768px)';
+
+interface BackgroundChoice { avif?: string; webp: string }
+interface BackgroundVariants { phone: BackgroundChoice; wide: BackgroundChoice }
+
+/** The variants a background shows on phones and on larger screens; null without WebP variants. */
+function backgroundVariants(meta: MediaLookupEntry | undefined): BackgroundVariants | null {
+  if (!meta?.variants?.length) return null;
+  const pick = (format: 'avif' | 'webp', target: number) => {
+    const matching = efficientImageVariants(meta.variants!.filter(v => v && v.format === format && Number.isSafeInteger(v.width) && v.width > 0 && validVariantLocation(v.cdn_url)))
+      .sort((a, b) => a.width - b.width);
+    return (matching.find(v => v.width >= target) ?? matching.at(-1))?.cdn_url;
+  };
+  const phone = pick('webp', PHONE_BACKGROUND_WIDTH), wide = pick('webp', WIDE_BACKGROUND_WIDTH);
+  if (!phone || !wide) return null;
+  return { phone: { webp: phone, avif: pick('avif', PHONE_BACKGROUND_WIDTH) }, wide: { webp: wide, avif: pick('avif', WIDE_BACKGROUND_WIDTH) } };
+}
+
+/** `--bg-image:url(X)`, or `--bg-image:var(--tr-bg-<hash>, url(X))` once rewritten. */
+const BG_IMAGE = /--bg-image:(var\(--tr-bg-[a-f0-9]{8},\s*)?url\(([^)]*)\)/;
+
+function backgroundUrl(raw: string): string {
+  return decodeAttr(raw).trim().replace(/^(['"])(.*)\1$/, '$2');
+}
+
+function shortHash(value: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * An inline `--bg-image:url(X)` whose image has variants becomes
+ * `var(--tr-bg-<hash>, url(X))`. One <style> defines the variable on :root,
+ * before </head> in a whole document and at the very start of a fragment, from
+ * where the page moves it into its head (takeBackgroundVariantStyle); inside
+ * the body it would change which block is a first child: WebP by default, AVIF where image-set() with
+ * type() works, the phone width below 768px and the wide width above. The
+ * original stays the fallback. Variant URLs pass validVariantLocation, so
+ * they hold no quote, backslash or `<` and are safe in a quoted url().
+ */
+function withBackgroundVariants(html: string, lookup: MediaLookup): string {
+  if (!html.includes('--bg-image:url(')) return html;
+  const images = new Map<string, { url: string; variants: BackgroundVariants }>();
+  const out = html.replace(/<[a-z][a-z0-9-]*\b[^>]*>/gi, (tag: string) => {
+    if (!tag.includes('--bg-image:url(')) return tag;
+    const rewritten = tag.replace(/(\sstyle=")([^"]*)"/i, (_attr, prefix: string, style: string) =>
+      `${prefix}${style.replace(new RegExp(BG_IMAGE.source, 'g'), (declaration: string, rewrittenAlready: string | undefined, raw: string) => {
+        const url = backgroundUrl(raw);
+        if (rewrittenAlready || !url) return declaration;
+        const variants = backgroundVariants(lookup.byUrl.get(url));
+        if (!variants) return declaration;
+        const name = `--tr-bg-${shortHash(url)}`;
+        const known = images.get(name);
+        if (known && known.url !== url) return declaration;
+        images.set(name, { url, variants });
+        return `--bg-image:var(${name}, url(${raw}))`;
+      })}"`);
+    return rewritten;
+  });
+  if (!images.size) return html;
+  const css = (url: string) => `url("${url}")`;
+  const set = (choice: BackgroundChoice) => choice.avif ? `image-set(${css(choice.avif)} type("image/avif"), ${css(choice.webp)} type("image/webp"))` : css(choice.webp);
+  const rules = (declarations: string[]) => declarations.length ? `:root{${declarations.join(';')}}` : '';
+  const entries = [...images.entries()];
+  const phone = rules(entries.map(([name, { variants }]) => `${name}:${css(variants.phone.webp)}`));
+  const wide = rules(entries.filter(([, { variants }]) => variants.wide.webp !== variants.phone.webp).map(([name, { variants }]) => `${name}:${css(variants.wide.webp)}`));
+  const differs = ({ phone, wide }: BackgroundVariants) => wide.webp !== phone.webp || wide.avif !== phone.avif;
+  const phoneSet = rules(entries.filter(([, { variants }]) => variants.phone.avif).map(([name, { variants }]) => `${name}:${set(variants.phone)}`));
+  const wideSet = rules(entries.filter(([, { variants }]) => (variants.phone.avif || variants.wide.avif) && differs(variants)).map(([name, { variants }]) => `${name}:${set(variants.wide)}`));
+  const media = (block: string) => block ? `@media ${WIDE_MEDIA}{${block}}` : '';
+  const supports = phoneSet || wideSet ? `@supports (background-image:image-set(url("a") type("image/avif"))){${phoneSet}${media(wideSet)}}` : '';
+  const style = `<style data-tr-bg-variants>${phone}${media(wide)}${supports}</style>`;
+  const head = out.search(/<\/head>/i);
+  return head < 0 ? style + out : out.slice(0, head) + style + out.slice(head);
+}
+
+/**
+ * Split the background variant style a fragment starts with (see
+ * withBackgroundVariants) from the fragment, for the page's head.
+ */
+export function takeBackgroundVariantStyle(html: string): { html: string; style: string } {
+  const match = html.match(/^<style data-tr-bg-variants>[^<]*<\/style>/);
+  return match ? { html: html.slice(match[0].length), style: match[0] } : { html, style: '' };
+}
+
+export interface ImagePreload { href: string; type?: string; media?: string }
+
+/**
+ * Preload links for the page's leading background image (see
+ * leadingBackgroundImage). A background the transform gave variants preloads
+ * the variants its CSS picks: AVIF (else WebP), per screen width. Browsers
+ * with AVIF but without image-set() type() paint WebP; they are rare.
+ */
+export function leadingBackgroundPreloads(html: string | null | undefined, lookup: MediaLookup, opts: { renderVersion?: number } = {}): ImagePreload[] {
+  const leading = leadingBackground(html);
+  if (!leading) return [];
+  const variants = leading.rewritten && (opts.renderVersion ?? 0) >= BACKGROUND_VARIANTS_RENDER_VERSION ? backgroundVariants(lookup.byUrl.get(leading.url)) : null;
+  if (!variants) return [{ href: leading.url }];
+  const preload = (choice: BackgroundChoice) => choice.avif ? { href: choice.avif, type: 'image/avif' } : { href: choice.webp, type: 'image/webp' };
+  const phone = preload(variants.phone), wide = preload(variants.wide);
+  return phone.href === wide.href ? [phone] : [{ ...phone, media: PHONE_MEDIA }, { ...wide, media: WIDE_MEDIA }];
 }
 
 /**
@@ -657,18 +771,24 @@ function isLcpCandidate(attrs: Record<string, string | undefined>, html: string,
  * layout and CTA blocks only in the background position.
  */
 export function leadingBackgroundImage(html: string | null | undefined): string | null {
+  return leadingBackground(html)?.url ?? null;
+}
+
+function leadingBackground(html: string | null | undefined): { url: string; rewritten: boolean } | null {
   if (!html) return null;
   const firstContent = html.search(/<(?:h[1-6]|p|img|picture|video|iframe)\b/i);
   const head = firstContent === -1 ? html.slice(0, 20_000) : html.slice(0, firstContent);
   for (const tag of head.matchAll(/<[a-z][a-z0-9-]*\b[^>]*\bdata-block="([a-z_-]+)"[^>]*>/gi)) {
     const kind = tag[1]!.toLowerCase();
     const style = tag[0].match(/\bstyle="([^"]*)"/i)?.[1] ?? '';
-    const url = style.match(/--bg-image:url\(([^)]*)\)/)?.[1]?.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/&amp;/g, '&') ?? '';
+    const match = style.match(BG_IMAGE);
+    // A rewritten background decodes as the transform did, so its media lookup matches.
+    const url = match?.[1] ? backgroundUrl(match[2]!) : match?.[2]?.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/&amp;/g, '&') ?? '';
     if (!url || /^(?:data|javascript):/i.test(url)) continue;
     const shown = kind === 'container' || kind === 'semantic-container'
       || (kind === 'hero' && style.includes('--layout:full-image'))
       || (kind === 'cta' && /\bdata-image-pos="background"/i.test(tag[0]));
-    if (shown) return url;
+    if (shown) return { url, rewritten: Boolean(match![1]) };
   }
   return null;
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.86
+
+- Publish MCP 0.45.171 with the new block field `hover_zoom`; existing tool contracts remain compatible.
+- Open a record of a content type with an address prefix (`/artiklar/{slug}`) in the editor at that address. Before, an imported record without a stored path showed "No page at" in the canvas.
+- Give the AI chat's preview links to such records their content-type address too.
+- Add an "Add to ChatGPT" button to AI connections. It copies the endpoint and shows the steps, since ChatGPT has no link that fills them in.
+- Add render version 25: a block's own text size (`font_size_px`) wins over the size of the style it uses. Before, the style's size won.
+- Render version 25: containers, images and post cards can zoom their image on hover (`hover_zoom`, in percent). The image grows inside its frame while the box and text stay still. It also zooms on keyboard focus, and never with reduced motion.
+- Render version 25: background images of sections, containers and calls to action load as the smaller AVIF and WebP versions that image blocks use, sized for phones and larger screens, instead of the uploaded original. The first section's background is preloaded in that version.
+- Sites change only when they upgrade.
+
 ## 0.3.85
 
 - Publish MCP 0.45.170 with the new block field; existing tool contracts remain compatible.
