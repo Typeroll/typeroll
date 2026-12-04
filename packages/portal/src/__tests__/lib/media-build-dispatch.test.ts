@@ -23,6 +23,11 @@ it.each([false, true])('uses media batching only when the frozen renderer suppor
   expect(mocks.dispatch).toHaveBeenCalledOnce();
 });
 
+it.each([['export const PREPARED_ENTRY_KEY_FORMAT = 3;\nexport async function prepareMediaBatch() {}', 3], ['export async function prepareMediaBatch() {}', undefined]])('stores the key format the frozen media script declares with the queued build', async (script, format) => {
+  const result = await enqueueBuild(config, identity, { 'packages/site-template/src/lib/publication-validation.mjs': 'export const SEO_VALIDATOR_VERSION = 1;', 'publication-manifest.json': '{"files":{}}', 'publication.json': JSON.stringify({ settings: {}, contentTypes: [], media_manifest: { entries: [{ id: 'one' }] } }), 'scripts/media.mjs': script });
+  expect((await getStore().getDoc<any>(buildInputPath('org', result.key))).media_key_format).toBe(format);
+});
+
 it.each(['cloudflare', 'github'] as const)('dispatches the fourth %s media batch without treating successful batches as failed attempts', async provider => {
   const engine = { ...config, provider };
   const result = await enqueueBuild(engine, identity, { 'packages/site-template/src/lib/publication-validation.mjs': 'export const SEO_VALIDATOR_VERSION = 1;', 'publication-manifest.json': '{"files":{}}', 'publication.json': JSON.stringify({ settings: {}, contentTypes: [], media_manifest: { entries: Array.from({ length: 350 }, (_, id) => ({ id })) } }), 'scripts/media.mjs': 'export async function prepareMediaBatch() {}' });

@@ -292,7 +292,7 @@ class Migration(unittest.TestCase):
 
     def test_old_files_are_reported(self):
         Path('typeroll.lock.json').write_text(json.dumps({'generator_version': '0.45.9'}))
-        with patch.dict(os.environ, {'TYPEROLL_API_KEY': 'x'}), patch.object(trlib, 'server_version', lambda: '0.45.170'):
+        with patch.dict(os.environ, {'TYPEROLL_API_KEY': 'x'}), patch.object(trlib, 'server_version', lambda: '0.45.169'):
             self.assertIn('These files are from 0.45.9', migration.version_warning())
         with patch.dict(os.environ, {'TYPEROLL_API_KEY': 'x'}), patch.object(trlib, 'server_version', lambda: '0.45.9'):
             self.assertIsNone(migration.version_warning())

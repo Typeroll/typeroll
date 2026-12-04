@@ -2,7 +2,7 @@
 
 ## 0.3.84
 
-- Publish MCP 0.45.170: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. New tools: `list_integrations`, `update_integration`, `install_integration` and `remove_integration`. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
+- Publish MCP 0.45.169: `date_published` in `update_page`, null removes an own palette colour, `set_site_fonts` may load only some roles, and the launch report lists content types without a template. New tools: `list_integrations`, `update_integration`, `install_integration` and `remove_integration`. Existing tool contracts remain compatible. The migration recipes for WordPress, Astro and multisite are shorter and point to the starter.
 - Stop a publication when a published page, global block or used template refers to a global block that does not exist, instead of leaving the place empty. A global block that exists as a draft is a warning. Dry runs and the publication plan say the same.
 - Name the missing content when a preview cannot be made, and answer 404 for an unknown block type.
 - Give images in signed previews and the editor canvas the same markup as in publications, so that a preview shows a wrong size or crop before the site is published.
@@ -37,12 +37,12 @@
 - Give a section the background picture styles also when a template binds the picture (`{{page.hero_image}}`).
 - Remove `field: "body"` from the page content slot in composition starters; the slot has no such field.
 - Offer a site's own colours by name in the editor's colour fields from render version 23; a name the site does not have stays an unknown colour.
+- Load the portal's own fonts (Geist and Fraunces) from the portal instead of Google.
+- Show the catalog in the font picker with small bundled samples, and load a chosen family in the picker and the settings previews through Typeroll. The browser no longer contacts Google in the portal, except in previews of a site that chose Google delivery. Published sites are unchanged: fonts are copied into the site unless `delivery: "google"` is chosen.
 
 ## 0.3.83
 
-- Publish MCP 0.45.169: the font guidance matches the new previews. Tool contracts are unchanged.
-- Load the portal's own fonts (Geist and Fraunces) from the portal instead of Google.
-- Show the catalog in the font picker with small bundled samples, and load a chosen family in the picker and the settings previews through Typeroll. The browser no longer contacts Google in the portal, except in previews of a site that chose Google delivery. Published sites are unchanged: fonts are copied into the site unless `delivery: "google"` is chosen.
+- Answer build claims without opening the whole frozen source. On large sites that could exhaust the memory of the process that answers claims, and the publication failed with `coordinator_503` or a lost build connection.
 
 ## 0.3.82
 
