@@ -47,6 +47,14 @@ const CSRF_EXEMPT_PATHS = new Set([
 // portal Origin.
 const EMAIL_UNSUBSCRIBE_PATH = '/api/public/email/unsubscribe';
 
+// The PUT that brings a file to an upload link (/upload/{id}.{secret}). The
+// secret in the address is the authorization: the route reads no cookie,
+// refuses an unknown or used link before it stores anything, and only ever
+// adds one media item. Agents send it with curl (no Origin), and the link's
+// page is served with `Referrer-Policy: no-referrer`, so browsers send
+// `Origin: null`. PUT only; any other method still needs the portal Origin.
+const UPLOAD_LINK_PATH = /^\/upload\/[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{32}$/;
+
 // Prefix-based exemptions. MCP endpoints (hosted-MCP transport + OAuth
 // shim) are not browser-driven — they're posted to by Claude Desktop /
 // claude.ai / custom connectors that authenticate via a credential issued by
@@ -116,6 +124,7 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
   if (CREDENTIAL_PATH.test(url.pathname) || url.pathname === '/api/mcp/oauth/complete') return requireAuthOrigin(request);
   if (CSRF_EXEMPT_PATHS.has(url.pathname)) return null;
   if (url.pathname === EMAIL_UNSUBSCRIBE_PATH && request.method === 'POST') return null;
+  if (request.method === 'PUT' && UPLOAD_LINK_PATH.test(url.pathname)) return null;
   if (CSRF_EXEMPT_PREFIXES.some((p) => url.pathname.startsWith(p))) return null;
 
   const auth = request.headers.get('authorization') ?? '';
