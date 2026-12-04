@@ -367,17 +367,23 @@ class Migration(unittest.TestCase):
         migration.approve('model', 'Owner')
         self.files()
         self.write('/Om oss/', title='Om oss', blocks=[{'type': 'core/prose', 'data': {'html': '<p>Hej</p>'}}])
+        model['pages']['/people/person-3/'].update(type='skip', to='gone')
+        (write_pages.folder() / 'people-person-3.json').unlink()
+        pages.store(model)
+        migration.approve('model', 'Owner')
         cms = Cms()
         with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, '/Om oss/']):
             ok, data = self.run_import(cms, 'prototype')
         # The prototype only checks; an address Typeroll cannot take gets a safe one and a redirect.
         self.assertEqual((ok, cms.redirects, data['redirect_problems']), (True, {}, {}), data)
         self.assertIn({'from': '/Om oss/', 'to': '/om-oss/'}, data['redirects'])
+        self.assertNotIn('/people/person-3/', [row['from'] for row in data['redirects']])
         self.assertEqual(cms.pages['page-om-oss']['slug'], 'om-oss')
         migration.approve('prototype', 'Owner')
         ok, data = self.run_import(cms, 'import')
         self.assertTrue(ok, data)
         self.assertEqual((cms.redirects['/old'], cms.redirects['/Om oss/']), ('/about/', '/om-oss/'))
+        self.assertEqual(write_pages.own_redirects({'source': BASE, 'urls': [{'path': '/x', 'status': 302, 'redirects_to': BASE + '/about'}]}, model), [{'from': '/x', 'to': '/about/'}])
         cms.redirects.clear()
         with patch.object(write_pages, 'own_redirects', lambda inventory, model: [{'from': '/x/', 'to': '/bad/'}]):
             ok, data = self.run_import(cms, 'import')

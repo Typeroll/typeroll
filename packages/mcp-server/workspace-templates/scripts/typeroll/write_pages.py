@@ -263,8 +263,9 @@ def own_redirects(inventory, model):
         if (parts.hostname or source).removeprefix('www.') != source.removeprefix('www.'):
             found.append({'from': row['path'], 'to': target})
             continue
-        page = model['pages'].get(parts.path) or model['pages'].get(parts.path.rstrip('/') + '/') or {}
-        to = page.get('to') or parts.path or '/'
+        # The target as the new site spells it, so the visitor gets one hop, not two.
+        key = next((key for key in (parts.path, parts.path.rstrip('/') + '/') if key in model['pages']), None)
+        to = (model['pages'][key].get('to') if key else None) or key or parts.path or '/'
         if clean_path(to) != clean_path(row['path']):
             found.append({'from': row['path'], 'to': to})
     return found
@@ -496,7 +497,8 @@ def run(step, chosen, apply):
         else:
             rows.append((built, page))
     outcome = write(rows, journal, apply)
-    skipped = [{'from': path, 'to': page.get('to') or ''} for path, page in sorted(model['pages'].items()) if page['type'] == 'skip']
+    # A page that is gone answers 404 on the new site, so it gets no redirect.
+    skipped = [{'from': path, 'to': page['to']} for path, page in sorted(model['pages'].items()) if page['type'] == 'skip' and page.get('to') not in (None, '', 'gone')]
     without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
     moved = [{'from': page['path'], 'to': (model['pages'].get(page['path']) or {}).get('to') or ''}
              for page in selected if page.get('path') and page['content_type'] in without]
