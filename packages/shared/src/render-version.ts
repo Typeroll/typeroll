@@ -266,7 +266,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Navigation links can align their links and group label to the start, centre or end (link_align), per screen size. A footer column can centre every line on phones and keep them at the start on wider screens. Before, links in a column always sat at the start.',
     ],
   },
+  {
+    version: 25, core_version: '0.3.86', title: 'Own text size before style size',
+    changes: [
+      'A block\'s own text size (font_size_px) wins over the text size of the style it uses. Before, a block with the style "Small text" and font_size_px 13 showed the style\'s size.',
+    ],
+  },
 ];
+
+/** Render version from which a block's own font_size_px wins over its style's size. */
+export const OWN_TEXT_SIZE_RENDER_VERSION = 25;
 
 /** Render version from which `core/navigation_links.link_align` aligns links and the group label. */
 export const NAVIGATION_LINK_ALIGN_RENDER_VERSION = 24;

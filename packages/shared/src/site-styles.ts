@@ -36,7 +36,7 @@ export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
 import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
-import { OWN_PALETTE_RENDER_VERSION } from './render-version.js';
+import { OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
   width?: string;
@@ -595,13 +595,23 @@ export function styleRules(style: SiteStyle, selectors: readonly string[], break
   const gridGap = (props: StyleProps) => props.gap
     ? `${selectors.map(one => `[data-block="grid"]${one}`).join(',')}{--container-gap:${spacingCss(props.gap.trim().split(/\s+/).at(-1)!)};gap:var(--gap_px,${spacingCss(props.gap)})}`
     : '';
+  // Render version 25: the text size leaves out an element with its own size (data-own-size, render-blocks.ts).
+  const ownSize = (renderVersion ?? 1) >= OWN_TEXT_SIZE_RENDER_VERSION;
+  const block = (decls: string[]) => {
+    const size = ownSize ? decls.filter(decl => decl.startsWith('font-size:')) : [];
+    const rest = decls.filter(decl => !size.includes(decl));
+    // Where the block sets no size of its own (a size only from a larger screen), the style's size still applies.
+    const own = size.map(decl => `font-size:var(--font_size_px,${decl.slice('font-size:'.length)})`);
+    return [rest.length ? `${selector}{${rest.join(';')}}` : '', size.length ? `${selectors.map(one => `${one}:not([data-own-size])`).join(',')}{${size.join(';')}}` : '',
+      own.length ? `${selectors.map(one => `${one}[data-own-size]`).join(',')}{${own.join(';')}}` : ''].join('');
+  };
   const base = declarations(style.base, renderVersion);
-  if (base.length) rules.push(`${selector}{${base.join(';')}}`);
+  if (base.length) rules.push(block(base));
   if (style.base.gap) rules.push(gridGap(style.base));
   for (const bp of STYLE_BREAKPOINTS) {
     const props = style.at?.[bp];
     const decls = props ? declarations(props, renderVersion) : [];
-    if (props && decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${selector}{${decls.join(';')}}${gridGap(props)}}`);
+    if (props && decls.length) rules.push(`@media (min-width:${breakpoints[bp]}px){${block(decls)}${gridGap(props)}}`);
   }
   if (style.hover) {
     const hover = declarations(style.hover, renderVersion);
