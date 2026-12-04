@@ -400,6 +400,15 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'another site'):
             self.run_import(Cms(), 'prototype')
 
+    def test_a_field_every_page_has_is_found_before_the_owner_is_asked(self):
+        model = self.answered()
+        model['types'][0]['fields'].append({'name': 'body', 'label': 'Body', 'type': 'richtext'})
+        self.assertIn('people: body is already a field of every page; remove it, or use another name', migration.model_problems(model))
+        # The list follows Typeroll's own.
+        source = (Path(__file__).resolve().parents[1] / 'packages/shared/src/page-content-model.ts').read_text()
+        listed = source.split('PAGE_BUILTIN_FIELDS = new Set([', 1)[1].split(']);', 1)[0]
+        self.assertEqual(migration.PAGE_FIELDS, set(re.findall(r"'([a-z_]+)'", listed)))
+
     def test_copied_text_is_exact_and_clean(self):
         text, other = page_source.clean('<div class="x"><h1>Title</h1><p>One <b>two</b> &amp; <a href="/a" onclick="x()">three</a><br>four</p><p data-tr-hidden="">Secret <img src="/s.jpg"></p><p> </p></div>', lambda url: 'new' + url)
         self.assertEqual((text, other), ('<h2>Title</h2><p>One <strong>two</strong> &amp; <a href="new/a">three</a><br>four</p>', []))

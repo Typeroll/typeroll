@@ -17,11 +17,11 @@ describe('getPageTemplateStarter', () => {
     expect(types).toContain('template_content_slot');
 
     // The image block binds to `featured_image` (the blog template's
-    // field name) and the body binds to `body`.
+    // field name). The page content slot has no field: it shows the page's own blocks.
     const img = blocks!.find((b) => b.type === 'template/page_featured_image')!;
     expect((img.data as { field?: string }).field).toBe('featured_image');
     const body = blocks!.find((b) => b.type === 'template_content_slot')!;
-    expect((body.data as { field?: string }).field).toBe('body');
+    expect((body.data as { field?: string }).field).toBeUndefined();
   });
 
   it('returns a team starter binding to photo and the shared page body', () => {
@@ -55,8 +55,9 @@ describe('getPageTemplateStarter', () => {
     ]);
     expect(blocks[3].slots?.[0]?.[0]).toMatchObject({
       type: 'template_content_slot',
-      data: { field: 'body' },
+      data: { rhythm: 'article' },
     });
+    expect(blocks[3].slots?.[0]?.[0].data).not.toHaveProperty('field');
     expect(blocks[3].slots?.[1]?.[0]).toMatchObject({
       type: 'core/table_of_contents',
       data: { levels: 'h2-h3' },

@@ -29,7 +29,7 @@ function starterBody(kind: PageTemplateStarterKind | undefined): Block[] | undef
         blk('image', 'template/page_featured_image', { field: 'featured_image', width: 'wide' }),
         blk('title', 'template/page_title', { level: 'h1', size: 'auto', align: 'left' }),
         blk('date',  'template/page_date',  { field: 'date_published' }),
-        blk('body',  'template_content_slot',  { field: 'body', max_width: 'normal', rhythm: 'article' }),
+        blk('body',  'template_content_slot',  { max_width: 'normal', rhythm: 'article' }),
       ];
 
     case 'article':
@@ -41,7 +41,7 @@ function starterBody(kind: PageTemplateStarterKind | undefined): Block[] | undef
           ...blk('content', 'core/columns', { ratio: '3-1', gap: 'lg', align: 'start', stack_below: '1024', mobile_order: 'right-first' }),
           slots: [
             // The column sets the reading width, so the body starts at the same edge as the title.
-            [blk('body', 'template_content_slot', { field: 'body', rhythm: 'article' })],
+            [blk('body', 'template_content_slot', { rhythm: 'article' })],
             [blk('outline', 'core/table_of_contents', {
               title: 'On this page',
               levels: 'h2-h3',
@@ -64,7 +64,7 @@ function starterBody(kind: PageTemplateStarterKind | undefined): Block[] | undef
             new_tab: false,
           })],
         },
-        blk('body', 'template_content_slot', { field: 'body', max_width: 'normal', rhythm: 'article' }),
+        blk('body', 'template_content_slot', { max_width: 'normal', rhythm: 'article' }),
         blk('navigation', 'template/page_navigation', {
           previous_label: 'Previous',
           next_label: 'Next',

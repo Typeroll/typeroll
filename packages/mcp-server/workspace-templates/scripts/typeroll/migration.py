@@ -139,6 +139,16 @@ def approve(step, by):
     write_json(folder() / f'{step}.json', value)
 
 
+# Every page has these already (PAGE_BUILTIN_FIELDS in Typeroll); a content type cannot add them.
+PAGE_FIELDS = {
+    'id', 'title', 'slug', 'path', 'parent', 'sort_order', 'template', 'content_type', 'fields', 'body', 'blocks',
+    'content_mode', 'html_content', 'status', 'breadcrumb_label', 'seo_title', 'append_seo_suffix', 'footer_spacing', 'seo_description', 'og_title', 'og_description', 'og_image',
+    'seo_image_alt', 'canonical_url', 'noindex', 'nofollow', 'alternates', 'lastmod_override', 'json_ld', 'kind', 'schema_type',
+    'service', 'author', 'language', 'image_sizes_default', 'old_wp_url', 'ai_generated', 'date_published',
+    'date_updated', 'publish_at', 'unpublish_at', 'custom_css', 'own_page',
+}
+
+
 def model_problems(model):
     """What the model still lacks before the owner can be asked. Checks, no opinions about content."""
     found, pages = [], model.get('pages') or {}
@@ -162,6 +172,7 @@ def model_problems(model):
         fields = [field.get('name') for field in entry.get('fields') or []]
         if len(fields) != len(set(fields)):
             found.append(f'{name} has two fields with one name')
+        found += [f'{name}: {field} is already a field of every page; remove it, or use another name' for field in fields if field in PAGE_FIELDS]
         if own and entry.get('own_pages', True):
             if len(own) >= 3 and not entry.get('template') and not str(entry.get('why') or '').strip():
                 found.append(f'{name} has {len(own)} pages and no template; add one, or write why')

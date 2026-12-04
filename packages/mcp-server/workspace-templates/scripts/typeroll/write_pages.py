@@ -168,7 +168,8 @@ class Builder:
             if how not in ('text', 'image', 'alt', 'link'):
                 problems.append(f'unknown way to copy: {how}')
                 return ''
-            if not found[how]:
+            # An empty alt marks a decorative picture; it is copied as it is.
+            if not found[how] and how != 'alt':
                 problems.append(f"copy {value['copy']} has no {how}")
                 return ''
             return found[how] if how in ('text', 'alt') else self.link(urllib.parse.urljoin(self.source + '/', found[how]))

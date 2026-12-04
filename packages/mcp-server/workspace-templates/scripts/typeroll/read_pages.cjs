@@ -65,7 +65,8 @@ function look() {
       const same = [...node.parentElement.children].filter(item => item.tagName === node.tagName);
       parts.unshift(node.tagName.toLowerCase() + (same.length > 1 ? `:nth-of-type(${same.indexOf(node) + 1})` : ''));
     }
-    return parts.join(' > ');
+    // From body, unless an id starts it, so a selector cannot also fit a nested element.
+    return (parts[0]?.startsWith('#') ? '' : 'body > ') + parts.join(' > ');
   };
   const outline = [];
   const add = (kind, item) => outline.push({ kind, ...item });
