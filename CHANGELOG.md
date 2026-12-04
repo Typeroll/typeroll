@@ -15,6 +15,16 @@
 - Add a six-step migration to the starter, driven by the migrating agent: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and small helper scripts. The scripts save every old page with pictures, hand out exact text, write the pages the agent made as drafts, and compare the result; none of them judges or converts content. The agent answers for every page before any page is made, and says what it compared for every new page. Each step saves its result, and the owner approves the content model and the prototype before the work goes on.
 - Warn in `create_page` (`repeated_page_without_type`, `repeated_layout_without_template`) when new pages look like a series without a content type or template.
 - Let parallel calls in the starter's MCP helper wait for each other.
+- Let a migration make every redirect itself: skipped and moved pages, the old site's own redirects (aimed at the new spelling of their target) and addresses with characters Typeroll cannot take, which get a safe address. Redirects are checked in the prototype and written in the import, all or nothing. Gone pages get none; both slash forms are served by the site.
+- Create every content type the owner approved in a migration model, also one without pages yet.
+- Copy a file the media library refuses in a migration from the agent's machine instead: a shorter name, pictures at most 2560 px wide and films under 24 MB (`media_fit.py`, ffmpeg). The reason is shown when that fails too.
+- Copy MP4 and WebM films from an address, as the media library already accepted them. The organization's transfer Worker updates itself.
+- Keep a file's extension when a long name is shortened, so a long PDF name is no longer refused.
+- Let preview links show draft pages and records in lists (`drafts_in_lists`), so a site made of drafts can be checked before anything is published.
+- List parts from other sites (badges, widgets) and pictures with clickable regions in the migration inventory (`outside`), and model fields no page fills (`empty_fields`).
+- Find reserved field names before a migration model is approved, let migrated fields accept imports, say why a page was not written, wait out the request limit, and keep the approved model unchanged when a page is noted again.
+- Give a section the background picture styles also when a template binds the picture (`{{page.hero_image}}`).
+- Remove `field: "body"` from the page content slot in composition starters; the slot has no such field.
 
 ## 0.3.83
 
