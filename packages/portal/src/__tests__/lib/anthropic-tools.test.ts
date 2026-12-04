@@ -1047,3 +1047,27 @@ describe('font tools', () => {
     expect(((await runTool('set_site_fonts', { heading: 'Inter' }, { ...ctx, permission: 'write' as const })).result as { error: string }).error).toContain('admin');
   });
 });
+
+describe('chat links to a record of a content type with an address prefix', () => {
+  beforeEach(async () => { await resetDatastore(); });
+
+  it('point list_pages, read_page and block edits at the content-type address', async () => {
+    const { ctx, runTool } = await setup();
+    const { getStore } = await import('../../lib/datastore');
+    const store = getStore();
+    await store.setDoc(`${paths.contentTypes(ORG, SITE, MAIN_VERSION_ID)}/article`, {
+      id: 'article', name: 'article', label_singular: 'Article', label_plural: 'Articles', route_template: '/artiklar/{slug}', fields: [],
+    });
+    await store.setDoc(`${paths.pages(ORG, SITE, MAIN_VERSION_ID)}/art-1`, {
+      title: 'Mental training', slug: 'mental-training', content_type: 'article', content_mode: 'blocks', status: 'published',
+      blocks: [{ id: 'h', type: 'core/heading', data: { text: 'Hello', level: 'h2' } }],
+    });
+    const expected = 'http://localhost:4321/api/sites/mysite/preview/browse/artiklar/mental-training?draft=1';
+    const list = (await runTool('list_pages', {}, ctx)).result as Array<{ id: string; preview_url: string }>;
+    expect(list.find(p => p.id === 'art-1')!.preview_url).toBe(expected);
+    const read = (await runTool('read_page', { page_id: 'art-1' }, ctx)).result as { preview_url: string };
+    expect(read.preview_url).toBe(expected);
+    const edit = await runTool('update_block', { page_id: 'art-1', block_id: 'h', data: { text: 'Hi' } }, ctx);
+    expect(edit.action?.preview_url).toBe(expected);
+  });
+});

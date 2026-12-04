@@ -18,7 +18,7 @@ import { DESIGN_NOTES_STARTER } from './design-notes';
 import { PLAYBOOK_STARTER } from './playbook';
 import { pageLiveUrl, pagePreviewUrl } from './site-urls';
 import { checkRedirectWrite } from './redirect-write';
-import { fontSizeBaseError, isOnColorValue, ON_COLOR_TOKENS, paths, routeOverrideEntries, siteFontsErrors, slugify, THEME_COLOR_KEYS, themeColorError, ownColorError } from '@typeroll/shared';
+import { contentPagePath, DEFAULT_CONTENT_TYPE, fontSizeBaseError, isOnColorValue, ON_COLOR_TOKENS, paths, routeOverrideEntries, siteFontsErrors, slugify, THEME_COLOR_KEYS, themeColorError, ownColorError } from '@typeroll/shared';
 import type { Block, BlockType } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES } from '@typeroll/shared';
 import {
@@ -1309,6 +1309,13 @@ export interface ToolContext {
   design?: boolean;
 }
 
+/** A page with the address its content type gives it (/articles/{slug}), for preview and live links. */
+async function addressed<T extends Page>(ctx: ToolContext, page: T): Promise<T> {
+  const { pageAddress } = await import('./page-fields');
+  const path = await pageAddress(ctx, page);
+  return path ? { ...page, path } : page;
+}
+
 function absolutePreviewUrl(ctx: ToolContext, page: Parameters<typeof pagePreviewUrl>[1]): string {
   // ?draft=1 → the preview shows the working copy (the chat's edits are
   // drafts until saved), matching what the user sees in the editor.
@@ -1344,7 +1351,7 @@ function containerAction(
       target: target.id,
       ...chatEditLink(ctx.siteId, 'page', target.id),
       preview_url: loaded.pageSlug != null
-        ? absolutePreviewUrl(ctx, { slug: loaded.pageSlug })
+        ? absolutePreviewUrl(ctx, { slug: loaded.pageSlug, path: loaded.pagePath })
         : undefined,
     };
   }
@@ -1368,7 +1375,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   switch (name) {
     // ─── Pages ─────────────────────────────────────────────────────────────
     case 'list_pages': {
-      const pages = await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId);
+      const types = new Map((await vstore.contentTypes(ctx.orgId, ctx.siteId, ctx.versionId)).map(type => [type.id, type]));
+      const pages = (await vstore.pages(ctx.orgId, ctx.siteId, ctx.versionId)).map(p => {
+        const type = (p.content_type ?? 'page') === 'page' ? DEFAULT_CONTENT_TYPE : types.get(p.content_type!);
+        const path = type ? contentPagePath(p, type) : null;
+        return path ? { ...p, path } : p;
+      });
       return {
         result: pages.map((p) => ({
           id: p.id,
@@ -1389,7 +1401,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       if (!saved) return { result: { error: 'Page not found' } };
       // Draft view — the page as it looks with unsaved edits overlaid.
       const pageWc = await readWorkingCopy(wcCtx(ctx), { kind: 'page', id });
-      const page = overlayWorkingCopy(saved, pageWc);
+      const page = await addressed(ctx, overlayWorkingCopy(saved, pageWc));
       return {
         result: {
           id: page.id,
@@ -1429,7 +1441,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           description: `Updated the body of "${existing.title}" (unsaved draft).`,
           target: id,
           ...chatEditLink(ctx.siteId, 'page', id),
-          preview_url: absolutePreviewUrl(ctx, existing),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, existing)),
         },
       };
     }
@@ -1454,7 +1466,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           description: `Updated SEO for "${existing.title}" (unsaved draft).`,
           target: id,
           ...chatEditLink(ctx.siteId, 'page', id),
-          preview_url: absolutePreviewUrl(ctx, existing),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, existing)),
         },
       };
     }
@@ -1492,7 +1504,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           description: `Attached ${label} to "${existing.title}" (unsaved draft).`,
           target: id,
           ...chatEditLink(ctx.siteId, 'page', id),
-          preview_url: absolutePreviewUrl(ctx, existing),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, existing)),
         },
       };
     }
@@ -1520,7 +1532,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           description: `Set "${existing.title}" to ${status}.`,
           target: id,
           ...chatEditLink(ctx.siteId, 'page', id),
-          preview_url: absolutePreviewUrl(ctx, existing),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, existing)),
         },
       };
     }
@@ -1564,7 +1576,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const permitted = Object.fromEntries(inputKeys.filter(key => key in input).map(key => [key, input[key]]));
       try {
         const { page, warnings } = await createPage(ctx, permitted, 'agent', 'chat-ai');
-        return { result: { page, page_id: page.id, ...(warnings ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, page), ...chatEditLink(ctx.siteId, 'page', page.id) } };
+        return { result: { page, page_id: page.id, ...(warnings ? { warnings } : {}) }, action: { type: 'create_page', target: page.id, description: `Created "${page.title}".`, preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)), ...chatEditLink(ctx.siteId, 'page', page.id) } };
       } catch (error) {
         if (error instanceof WorkingCopyError) return { result: error.toBody() };
         throw error;
@@ -1788,7 +1800,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           description: `Switched ${page.title} to ${to}-mode.`,
           target: pageId,
           ...chatEditLink(ctx.siteId, 'page', pageId),
-          preview_url: absolutePreviewUrl(ctx, { slug: page.slug }),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)),
         },
       };
     }
@@ -1900,7 +1912,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
             : `Removed template from ${page.title}.`,
           target: pageId,
           ...chatEditLink(ctx.siteId, 'page', pageId),
-          preview_url: absolutePreviewUrl(ctx, { slug: page.slug }),
+          preview_url: absolutePreviewUrl(ctx, await addressed(ctx, page)),
         },
       };
     }
