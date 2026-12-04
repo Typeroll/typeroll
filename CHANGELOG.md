@@ -2,6 +2,7 @@
 
 ## 0.3.85
 
+- Publish MCP 0.45.170 with the new block field; existing tool contracts remain compatible.
 - Add render version 24: navigation links can align their links and group label to the start, centre or end (`link_align`), per screen size, so a footer column can centre every line on phones. Before, links in a column always sat at the start. Sites change only when they upgrade.
 
 ## 0.3.84
