@@ -64,12 +64,14 @@ interface Props {
   /** Media records by URL, for the share image's size and type (see SEOHead). */
   mediaByUrl?: { get(url: string): { width?: number; height?: number; mime_type?: string; alt?: string } | undefined };
   /** The first section's background image, preloaded because CSS reveals it late. */
-  preloadImage?: string | null;
+  preloadImages?: Array<{ href: string; type?: string; media?: string }>;
+  /** The page's background images in their smaller versions (render version 25), as one <style>. */
+  backgroundVariantStyle?: string;
   /** One proven external origin of the complete body's first high-priority image. */
   imagePreconnectOrigin?: string | null;
 }
 
-const { page, contentType, settings, blockCss, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImage, imagePreconnectOrigin } = Astro.props;
+const { page, contentType, settings, blockCss, blockJs, clientCapabilities, extraJsonLd, apps, extensions, extensionMounts, breadcrumbs, mediaByUrl, preloadImages, backgroundVariantStyle, imagePreconnectOrigin } = Astro.props;
 const extensionRuntime = extensions?.installations?.length
   ? buildExtensionRuntimeScript(extensions, { analytics: apps?.apps?.analytics?.enabled && typeof apps.apps.analytics.config.event_token === 'string' && typeof apps.apps.analytics.config.event_endpoint === 'string'
       ? { endpoint: apps.apps.analytics.config.event_endpoint, token: apps.apps.analytics.config.event_token, requires_consent: settings.cookie_consent?.enabled === true } : undefined })
@@ -189,7 +191,8 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
     {extensionUsesSensitiveUrlContext && <meta name="referrer" content="no-referrer" />}
 
     <SEOHead contentType={contentType} page={page} settings={settings} extraJsonLd={extraJsonLd} breadcrumbs={breadcrumbs} mediaByUrl={mediaByUrl} />
-    {preloadImage && <link rel="preload" as="image" href={preloadImage} fetchpriority="high" />}
+    {preloadImages?.map(image => <link rel="preload" as="image" href={image.href} type={image.type} media={image.media} fetchpriority="high" />)}
+    {backgroundVariantStyle && <Fragment set:html={backgroundVariantStyle} />}
     {imagePreconnectOrigin && !existingConnectionOrigins.has(imagePreconnectOrigin) && <link rel="preconnect" href={imagePreconnectOrigin} data-tr-image-preconnect />}
 
     {layered && <style set:html={`${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`} />}

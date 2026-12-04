@@ -55,7 +55,8 @@ import { FORMS_RUNTIME_JS, formShellCss,
   applyRouteOverridesToTree,
   faqPageJsonLd,
   jsonLdDeclaresType,
-  leadingBackgroundImage,
+  leadingBackgroundPreloads,
+  takeBackgroundVariantStyle,
   pageImagePriority,
 } from '@typeroll/shared';
 import type { Block, RenderContext } from '@typeroll/shared';
@@ -282,8 +283,11 @@ if (bodyHtml) {
     props.page.image_sizes_default ||
     settings.image_sizes_default ||
     undefined;
-  bodyHtml = transformBodyForSeo(bodyHtml, mediaLookup, { defaultSizes });
+  bodyHtml = transformBodyForSeo(bodyHtml, mediaLookup, { defaultSizes, renderVersion });
 }
+// From render version 25 the smaller background versions come as one style; it belongs in the head.
+const backgroundVariants = takeBackgroundVariantStyle(bodyHtml ?? '');
+if (bodyHtml) bodyHtml = backgroundVariants.html;
 
 // Auto JSON-LD for the current route. Pages with schema_type get a Service
 // (or generic-envelope) shape; collection items with collection.schema_type
@@ -299,13 +303,14 @@ if (ld) extraJsonLd.push(ld);
 const faqLd = jsonLdDeclaresType([props.page.json_ld, ...extraJsonLd], 'FAQPage') ? null : faqPageJsonLd(bodyHtml);
 if (faqLd) extraJsonLd.push(faqLd);
 // A background image in the first section is the likely largest paint, but the
-// browser finds it only after the CSS: preload it from the head.
-const preloadImage = leadingBackgroundImage(bodyHtml);
+// browser finds it only after the CSS: preload it from the head (the variants
+// its CSS picks, from render version 25).
+const preloadImages = leadingBackgroundPreloads(bodyHtml, mediaLookup, { renderVersion });
 const imagePreconnectOrigin = pageImagePriority(bodyHtml ?? '', Astro.site?.href ?? Astro.url.href, settings.scripts_head ?? '').preconnectOrigin;
 if (bodyHtml) bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
 
 ---
-<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImage={preloadImage} imagePreconnectOrigin={imagePreconnectOrigin}>
+<BaseLayout contentType={contentType} identity={identity} breadcrumbs={props.breadcrumbs} page={props.page} settings={settings} apps={appsPublic} extensions={extensionsPublic} extensionMounts={hasExtensionBlockTypes(blockRegistry.values())} blockCss={blockCss} blockJs={blockJs} clientCapabilities={clientCapabilities} extraJsonLd={extraJsonLd} mediaByUrl={mediaLookup.byUrl} preloadImages={preloadImages} backgroundVariantStyle={backgroundVariants.style} imagePreconnectOrigin={imagePreconnectOrigin}>
   <Header partial={header} settings={settings} context={renderCtx} freeBlocks={freeBlocks} extensionSource={extensionSource} />
 
   {bodyHtml ? (

@@ -167,6 +167,8 @@ export interface PreviewOptions {
   derived?: { sources: Record<string, Array<Record<string, unknown>>>; dataUrl: string };
   /** Told the default image `sizes` the rendered page publishes with. */
   onImageSizes?: (sizes: string | undefined) => void;
+  /** Told the render version the page rendered with. */
+  onRenderVersion?: (version: number) => void;
 }
 
 /** Request-local inputs already read while resolving a preview route. */
@@ -442,6 +444,7 @@ async function renderPreviewDocument(
   const fonts = await measureRequestStep('preview_fonts', () => previewFonts(orgId, siteId, settings, fontBlocks, blockRegistry, page!.custom_css));
 
   opts.onImageSizes?.(page.image_sizes_default || settings.image_sizes_default || undefined);
+  opts.onRenderVersion?.(renderVersion);
   return resolvePreviewMedia(buildHtml({
     page,
     versionId,

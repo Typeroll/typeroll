@@ -131,14 +131,14 @@ function serializePreviewFileLink(attribs: Record<string, string>, href: string 
  * the same markup here with its original file in place of each variant.
  * `imageSizes` is the page's own or the site's default `sizes`, as published.
  */
-export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string): Promise<string> {
+export async function withPreviewResponsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string, renderVersion?: number): Promise<string> {
   const { measureRequestStep } = await import('./runtime/request-timing');
-  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token, imageSizes));
+  return measureRequestStep('preview_responsive_media', () => responsiveImages(html, orgId, siteId, token, imageSizes, renderVersion));
 }
 
-async function responsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string): Promise<string> {
+async function responsiveImages(html: string, orgId: string, siteId: string, token: string, imageSizes?: string, renderVersion?: number): Promise<string> {
   const { getDocuments } = await import('./datastore');
-  const { buildMediaLookup, paths, transformBodyForSeo, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
+  const { buildMediaLookup, paths, transformBodyForSeo, takeBackgroundVariantStyle, pageImagePriority, withPageImagePreconnect } = await import('@typeroll/shared');
   const { preparedVariantSlots, preparedImageMetadata, hydratePreparedWidths } = await import('./publishing/media-storage');
   const { registeredVariantAliases, generatedVariantSourcesFor, mediaVariantCandidates, CURRENT_RASTER_TYPES } = await import('../../../../scripts/fixtures/static-publication/media-recipe.mjs');
   const { runMaintenance } = await import('./runtime/background-tasks');
@@ -150,11 +150,13 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
     // Match publication: only the complete composed body gets an automatic
     // leading image. Header/footer retain authored loading and priorities.
     const body = priority.body;
+    // As published: only the body's backgrounds take their smaller versions, and their style goes in the head.
+    const main = body ? takeBackgroundVariantStyle(transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes, renderVersion })) : { html: '', style: '' };
     const out = body
-      ? transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false })
-        + transformBodyForSeo(html.slice(body.start, body.end), lookup, { defaultSizes: imageSizes })
+      ? withHeadStyle(transformBodyForSeo(html.slice(0, body.start), lookup, { leadingImage: false }), main.style)
+        + main.html
         + transformBodyForSeo(html.slice(body.end), lookup, { leadingImage: false })
-      : transformBodyForSeo(html, lookup, { leadingImage: !priority.document });
+      : transformBodyForSeo(html, lookup, { leadingImage: !priority.document, renderVersion });
     return withPageImagePreconnect(out, pageUrl);
   };
   const ids = new Set<string>();
@@ -191,4 +193,11 @@ async function responsiveImages(html: string, orgId: string, siteId: string, tok
   // New preparations capture widths when they finish, before a preview needs them.
   await runMaintenance(() => hydratePreparedWidths(orgId, siteId, items.filter(item => item !== null)), 'image dimensions will be retried on the next preview');
   return transform(buildMediaLookup(media));
+}
+
+/** Put a style before the document's </head>, or in front when there is none. */
+function withHeadStyle(html: string, style: string): string {
+  if (!style) return html;
+  const head = html.search(/<\/head>/i);
+  return head < 0 ? style + html : html.slice(0, head) + style + html.slice(head);
 }
