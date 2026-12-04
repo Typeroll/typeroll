@@ -218,8 +218,8 @@ def field_names(found, cache):
     if found not in cache:
         try:
             definition = trlib.call('read_block_type', {'type_id': found})
-        except RuntimeError:
-            raise migration.StepError(f'The CMS does not know the block {found}. Get newer scripts, or change the converter') from None
+        except RuntimeError as error:
+            raise migration.StepError(f'The block {found} could not be read: {error}') from None
         definition = definition.get('block_type', definition)
         cache[found] = {field['name'] for field in definition.get('schema') or []}
     return cache[found]
