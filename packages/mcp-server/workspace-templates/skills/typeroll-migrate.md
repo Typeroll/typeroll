@@ -37,13 +37,15 @@ Before you start:
 | 5 Compare | look at every new page, then `verify_migration.py` | no differences, or the owner accepted them |
 | 6 Hand over | `migration.py handover` | the launch report is ready |
 
-All scripts are in `scripts/typeroll/`. Set `TYPEROLL_API_KEY` privately. Playwright is
-needed; the two install commands are in `scripts/README.md`.
+All scripts are in `scripts/typeroll/`. Set `TYPEROLL_API_KEY` privately. Playwright:
+see `scripts/README.md`.
 
 ## 1. Inventory
 
 Saves every page as a visitor sees it, with pictures at two widths, in the ignored
-`sources/private/`. Slow on purpose; run it again to continue. See `notes`.
+`sources/private/`. Slow on purpose; run it again to continue. See `notes`. `outside`
+lists parts from other sites and clickable maps: for each, a Core block, the site's own
+block type, or ask the owner.
 
 ## 2. Model
 
@@ -83,8 +85,7 @@ beside the old picture, show the owner, then `migration.py approve prototype "NA
 Write the remaining page files, reading each old page. `write_pages.py all --apply`
 makes drafts, can be run again and leaves pages changed in the CMS alone. Fix what is
 under `refused`, `missing`, `failed`, `taken` and `redirect_problems`. The import
-makes every redirect itself: skipped and moved pages, the old site's own redirects and
-addresses with characters Typeroll cannot take. Never send removed pages to the home page.
+makes every redirect itself, the old site's own included. Never send removed pages to the home page.
 A file the library refuses is copied by hand, smaller and with a shorter name
 (`media_fit.py`, needs ffmpeg); `media_why` gives the reason when that fails too.
 `empty_fields` lists fields no page fills: read the old pages for them, or remove them.

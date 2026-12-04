@@ -120,7 +120,8 @@ def look(wanted):
             full = page(item['url'], 'Hi', '<main><h1>Hi</h1><p>Old words</p><iframe src="https://www.youtube.com/embed/abcdef1"></iframe></main>', links=[BASE + '/old'], forms=1,
                         videos=['https://www.youtube.com/embed/abcdef1'], outline=[{'kind': 'h1', 'at': 'h1', 'text': 'Hi'}, {'kind': 'image', 'at': 'img', 'src': BASE + '/a.png'}])
         elif path == '/about/':
-            full = page(item['url'], 'Page', '<nav data-tr-chrome="">Menu</nav><main><h1>Page</h1><p>Same text here</p></main>')
+            full = page(item['url'], 'Page', '<nav data-tr-chrome="">Menu</nav><main><h1>Page</h1><p>Same text here</p></main>',
+                        outside=[{'kind': 'image_map', 'src': BASE + '/map.gif', 'areas': 21}, {'kind': 'img', 'src': 'https://badge.example.net/seal.svg', 'host': 'badge.example.net'}])
         else:
             full = page(item['url'], f'Person & {path[-2]}', f'<main><h1>Person &amp; {path[-2]}</h1><p>About {path[-2]}</p></main>')
         migration.write_json(migration.private() / 'pages' / f"{item['key']}.json", full)
@@ -267,6 +268,8 @@ class Migration(unittest.TestCase):
         self.assertEqual(result['types']['people']['count'], 5)
         self.assertEqual(len(result['videos']), 1)
         self.assertEqual(len(result['forms']), 1)
+        # A badge from another site and a picture with clickable regions are listed for a person to decide.
+        self.assertEqual([(item['kind'], item['used_on']) for item in result['outside']], [('image_map', ['/about/']), ('img', ['/about/'])])
         self.assertIn(BASE + '/a.png', [item['url'] for item in result['media']])
         # Page text stays out of the committed result.
         self.assertNotIn('Same text', (migration.folder() / 'inventory.json').read_text())

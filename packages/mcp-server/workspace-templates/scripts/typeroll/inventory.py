@@ -174,7 +174,7 @@ def build(base, limit, refresh, get=fetch, reader=render):
                 owner[normalize(record['link'], base)] = (slug, record['id'])
         types[slug] = {'label': info['label'], 'count': len(info['records']), 'complete': info['complete']}
         migration.write_json(migration.private() / 'records' / f'{slug}.json', info['records'])
-    rows, media, forms, videos, index = [], {}, [], [], 0
+    rows, media, forms, videos, outside, index = [], {}, [], [], {}, 0
     while index < len(queue) and index < limit:
         # Addresses first, then the pages among them; pages can show new addresses.
         batch, waiting = queue[index:limit], []
@@ -224,6 +224,10 @@ def build(base, limit, refresh, get=fetch, reader=render):
         found = sorted({link for link in page['videos'] if VIDEO.search(link) or re.search(r'\.(mp4|webm)(\?|$)', link, re.I)})
         if found:
             videos.append({'path': row['path'], 'videos': found})
+        for item in page.get('outside') or []:
+            # Pictures from another site are grouped per site; a badge in the footer shows once.
+            key = (item['kind'], item['host'] if item['kind'] == 'img' else item['src'])
+            outside.setdefault(key, {**item, 'used_on': []})['used_on'].append(row['path'])
     for row in rows:
         row['found_in'] = sorted(sources[row['url']])
     unread = [row['url'] for row in rows if row['status'] == 0 or row['status'] >= 500 or row['status'] in (401, 403, 429) or row['page'] and not row['read']]
@@ -236,9 +240,10 @@ def build(base, limit, refresh, get=fetch, reader=render):
     ok = index >= len(queue) and not unread and all(info['complete'] for info in types.values())
     migration.save('inventory', ok, source=base, wordpress=wp is not None, urls=sorted(rows, key=lambda row: row['path']), types=types,
                    media=[{'url': url, 'used_on': sorted(set(where))[:5]} for url, where in sorted(media.items())],
-                   forms=forms, videos=videos, unread=unread, notes=notes)
+                   forms=forms, videos=videos, unread=unread, notes=notes,
+                   outside=[{**item, 'pages': len(item['used_on']), 'used_on': sorted(set(item['used_on']))[:5]} for item in sorted(outside.values(), key=lambda item: -len(item['used_on']))])
     return ok, {'urls': len(rows), 'types': {slug: info['count'] for slug, info in types.items()}, 'media': len(media),
-                'forms': len(forms), 'videos': len(videos), 'notes': notes}
+                'forms': len(forms), 'videos': len(videos), 'outside': len(outside), 'notes': notes}
 
 
 def main():

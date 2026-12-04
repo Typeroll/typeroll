@@ -104,6 +104,19 @@ function look() {
     }
   };
   visit(document.body);
+  // Parts from other sites (a badge, a widget) and pictures with clickable regions, header and footer included:
+  // no Core block may fit them, so they are listed for a person to decide. Films are listed under videos.
+  const ownHost = host => host.replace(/^www\./, '') === location.hostname.replace(/^www\./, '');
+  const films = new Set([...document.querySelectorAll('[data-tr-video]')].map(el => el.getAttribute('data-tr-video')));
+  const outside = [];
+  for (const el of document.querySelectorAll('img, iframe, object, embed')) {
+    if (el.closest('[data-tr-hidden], script, noscript, template')) continue;
+    const src = el.getAttribute('src') || el.getAttribute('data') || '';
+    let host = '';
+    try { host = new URL(src, location.href).hostname; } catch { /* not an address */ }
+    if (el.matches('img[usemap]')) outside.push({ kind: 'image_map', src, areas: document.querySelectorAll(`map[name="${CSS.escape(el.useMap.replace(/^#/, ''))}"] area`).length });
+    else if (host && !ownHost(host) && !films.has(src) && !src.startsWith('data:')) outside.push({ kind: el.tagName.toLowerCase(), src, host });
+  }
   const meta = name => document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.content || '';
   const links = [...new Set([...document.querySelectorAll('a[href]')].map(el => el.href))];
   const copy = document.body.cloneNode(true);
@@ -112,7 +125,7 @@ function look() {
   return { url: location.href, title: document.title, lang: document.documentElement.lang, description: meta('description'), share_image: meta('og:image'),
     published: meta('article:published_time') || document.querySelector('time[datetime]')?.dateTime || '', kind: meta('og:type'), noindex: /noindex/i.test(meta('robots')),
     h1: [...document.querySelectorAll('h1')].filter(el => !el.closest('[data-tr-hidden]')).length, forms: [...document.forms].filter(el => !skip(el)).length,
-    videos: [...new Set([...document.querySelectorAll('[data-tr-video]')].filter(el => !skip(el)).map(el => el.getAttribute('data-tr-video')))], links, outline, html: copy.innerHTML };
+    videos: [...new Set([...document.querySelectorAll('[data-tr-video]')].filter(el => !skip(el)).map(el => el.getAttribute('data-tr-video')))], outside, links, outline, html: copy.innerHTML };
 }
 
 async function main() {
