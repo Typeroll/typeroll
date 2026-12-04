@@ -1,18 +1,20 @@
 """Step 1: list everything on the old site. Reads public pages only.
 
-Finds the addresses, then opens every page in a browser and reads what a visitor
-sees (read_pages.cjs), whatever the site is built with. Saves
-qa/migration/inventory.json (addresses, kinds, lists, media, forms and videos)
-and the pages under sources/private/migration/. Run it again to continue: pages
-already saved are not read twice (--refresh reads again).
+Finds the addresses, opens every page in a browser and saves what a visitor sees
+(read_pages.cjs): pictures at two widths, texts in order, links and media. It does
+not judge what a page is; that is the migrating agent's work. Saves
+qa/migration/inventory.json and the pages under sources/private/migration/. Run it
+again to continue: saved pages are not read twice (--refresh reads again).
 """
 import argparse
 import hashlib
 from html.parser import HTMLParser
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
+import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 import migration
@@ -20,14 +22,6 @@ from check_url_parity import fetch, origin
 
 SKIP_TYPES = {'attachment', 'nav_menu_item', 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation',
               'wp_global_styles', 'wp_font_family', 'wp_font_face', 'revision'}
-# Fields every WordPress record has; the rest are the site's own.
-STANDARD = {'id', 'date', 'date_gmt', 'guid', 'modified', 'modified_gmt', 'slug', 'status', 'type', 'link', 'title',
-            'content', 'excerpt', 'author', 'featured_media', 'comment_status', 'ping_status', 'sticky', 'template',
-            'format', 'meta', 'categories', 'tags', 'parent', 'menu_order', 'class_list', '_links', '_embedded',
-            'yoast_head', 'yoast_head_json', 'acf'}
-# Structured data that every page of a site can carry says nothing about its kind.
-COMMON = {'WebPage', 'WebSite', 'Organization', 'BreadcrumbList', 'ImageObject', 'SearchAction', 'ListItem', 'CollectionPage', 'LocalBusiness',
-          'PostalAddress', 'ContactPoint', 'SiteNavigationElement', 'WPHeader', 'WPFooter', 'ItemList', 'ReadAction', 'EntryPoint'}
 VIDEO = re.compile(r'(?:youtube(?:-nocookie)?\.com|youtu\.be|vimeo\.com)', re.I)
 FILE = re.compile(r'\.(?:jpe?g|png|gif|webp|avif|svg|pdf|mp4|webm|mp3|zip|docx?|xlsx?|pptx?)$', re.I)
 
@@ -137,63 +131,23 @@ def wordpress(base, get):
     return result
 
 
-def field_kind(values):
-    """A field type that fits every value seen; text when in doubt."""
-    values = [value for value in values if value not in (None, '', [], {}, False)] or values
-    if all(isinstance(value, bool) for value in values):
-        return 'boolean'
-    if all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values):
-        return 'number'
-    if all(isinstance(value, list) for value in values):
-        return 'array' if any(isinstance(item, dict) for value in values for item in value) else 'list_simple'
-    if all(isinstance(value, dict) for value in values):
-        return 'image' if all('url' in value and ('sizes' in value or 'mime_type' in value) for value in values) else 'object'
-    texts = [str(value) for value in values]
-    if all(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', text) for text in texts):
-        return 'email'
-    if all(re.fullmatch(r'\d{4}-?\d{2}-?\d{2}', text) for text in texts):
-        return 'date'
-    if all(re.fullmatch(r'\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?', text) for text in texts):
-        return 'datetime'
-    if all(re.fullmatch(r'https?://\S+', text) for text in texts):
-        return 'image' if all(re.search(r'\.(jpe?g|png|webp|avif|svg)(\?|$)', text, re.I) for text in texts) else 'url'
-    if any(re.search(r'<(p|br|a|ul|ol|strong|em|h\d)\b', text) for text in texts):
-        return 'richtext'
-    return 'textarea' if any('\n' in text or len(text) > 160 for text in texts) else 'text'
-
-
-def record_fields(records):
-    """The site's own fields with how many records use them."""
-    values = {}
-    for record in records:
-        own = {key: value for key, value in record.items() if key not in STANDARD}
-        own.update(record.get('acf') if isinstance(record.get('acf'), dict) else {})
-        for key, value in own.items():
-            values.setdefault(key, []).append(value)
-    filled = lambda value: value not in (None, '', [], {}, False)
-    return [{'name': key, 'type': field_kind(seen), 'used_by': sum(map(filled, seen))}
-            for key, seen in sorted(values.items()) if any(map(filled, seen))]
+def picture_name(url):
+    """A file name a person can recognise, and that no other page has."""
+    path = re.sub(r'[^a-z0-9]+', '-', urllib.parse.unquote(urllib.parse.urlsplit(url).path).lower()).strip('-')[:60]
+    return f'{path or "start"}-{page_key(url)[:6]}'
 
 
 def render(pages):
     """Read pages in a browser. What could not be read has no file afterwards."""
     plan = migration.private() / 'read-plan.json'
-    migration.write_json(plan, {'pages': pages, 'out': str(migration.private() / 'pages')})
+    migration.write_json(plan, {'pages': [{**page, 'name': picture_name(page['url'])} for page in pages],
+                                'out': str(migration.private() / 'pages'), 'screens': str(migration.private() / 'screens')})
     subprocess.run(['node', str(Path(__file__).with_name('read_pages.cjs')), str(plan)], check=False)
+    os.environ['TYPEROLL_PROFILE_SHOWN'] = '1'
 
 
 def seen(url):
     return migration.read_json(migration.private() / 'pages' / f'{page_key(url)}.json')
-
-
-def kinds(data):
-    """What the page itself says it is, such as Article or Event."""
-    found = []
-    for item in data:
-        for kind in item['@type'] if isinstance(item['@type'], list) else [item['@type']]:
-            if isinstance(kind, str) and kind not in COMMON and kind not in found:
-                found.append(kind)
-    return found
 
 
 def build(base, limit, refresh, get=fetch, reader=render):
@@ -218,7 +172,7 @@ def build(base, limit, refresh, get=fetch, reader=render):
             if record.get('link'):
                 add(record['link'], 'rest')
                 owner[normalize(record['link'], base)] = (slug, record['id'])
-        types[slug] = {'label': info['label'], 'count': len(info['records']), 'complete': info['complete'], 'fields': record_fields(info['records'])}
+        types[slug] = {'label': info['label'], 'count': len(info['records']), 'complete': info['complete']}
         migration.write_json(migration.private() / 'records' / f'{slug}.json', info['records'])
     rows, media, forms, videos, index = [], {}, [], [], 0
     while index < len(queue) and index < limit:
@@ -235,6 +189,8 @@ def build(base, limit, refresh, get=fetch, reader=render):
                 # A failed read is tried again next time instead of being kept.
                 if status:
                     migration.write_json(file, saved)
+                if len(rows) % 50 == 49:
+                    print(f'{len(rows) + 1} addresses asked', file=sys.stderr)
             row = {'url': url, 'path': urllib.parse.urlsplit(url).path, 'status': saved['status'], 'page': saved['page']}
             if saved['location']:
                 row['redirects_to'] = saved['location']
@@ -249,24 +205,25 @@ def build(base, limit, refresh, get=fetch, reader=render):
         for row in rows[-len(batch):]:
             page = seen(row['url']) if row['page'] else None
             row['read'] = page is not None
-            if not page:
-                continue
-            row.update({'title': page['title'].strip(), 'h1': page['h1'], 'kinds': kinds(page['data']), 'shape': page['shape'],
-                        # The texts in a list may name people; they stay in the private copy.
-                        'lists': [{key: item[key] for key in ('selector', 'count', 'parts')} | {'links': sorted(filter(None, (normalize(link, base) for link in item['links'])))} for item in page['repeats']]})
-            for link in page['links']:
-                if FILE.search(urllib.parse.urlsplit(link).path):
-                    media.setdefault(link.split('#')[0], []).append(row['path'])
-                else:
+            for link in page['links'] if page else []:
+                if not FILE.search(urllib.parse.urlsplit(link).path):
                     add(link, 'link')
-            for item in page['outline']:
-                if item['kind'] in ('image', 'picture') and item.get('src') and not item['src'].startswith('data:'):
-                    media.setdefault(item['src'].split('#')[0], []).append(row['path'])
-            if page['forms']:
-                forms.append({'path': row['path'], 'forms': page['forms']})
-            found = sorted({link for link in page['videos'] if VIDEO.search(link) or re.search(r'\.(mp4|webm)(\?|$)', link, re.I)})
-            if found:
-                videos.append({'path': row['path'], 'videos': found})
+    for row in rows:
+        page = seen(row['url']) if row['read'] else None
+        if not page:
+            continue
+        row.update({'title': page['title'].strip(), 'h1': page['h1']})
+        for link in page['links']:
+            if FILE.search(urllib.parse.urlsplit(link).path):
+                media.setdefault(link.split('#')[0], []).append(row['path'])
+        for item in page['outline']:
+            if item['kind'] in ('image', 'picture') and item.get('src') and not item['src'].startswith('data:'):
+                media.setdefault(item['src'].split('#')[0], []).append(row['path'])
+        if page['forms']:
+            forms.append({'path': row['path'], 'forms': page['forms']})
+        found = sorted({link for link in page['videos'] if VIDEO.search(link) or re.search(r'\.(mp4|webm)(\?|$)', link, re.I)})
+        if found:
+            videos.append({'path': row['path'], 'videos': found})
     for row in rows:
         row['found_in'] = sorted(sources[row['url']])
     unread = [row['url'] for row in rows if row['status'] == 0 or row['status'] >= 500 or row['status'] in (401, 403, 429) or row['page'] and not row['read']]

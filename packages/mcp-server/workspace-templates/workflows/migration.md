@@ -31,8 +31,8 @@ what comes next. The scripts refuse to go on without the owner's approvals.
 The managed importer stages cleaned HTML, media and shared references in Review.
 The external agent can then reconstruct those Pages; no manual editor conversion
 is required. An agent can also build block Pages directly from source material.
-Neither path includes a general HTML-to-blocks converter: the starter converts
-plain running text, and reports everything else. Read and preserve the
+Neither path includes an HTML-to-blocks converter: the agent builds every page,
+and the starter's scripts only fetch, write and check. Read and preserve the
 full source before switching modes, then save/read back and preview the rebuilt
 Page on the selected Version. Never publish an empty intermediate block Page.
 

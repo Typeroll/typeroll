@@ -12,7 +12,7 @@
 - Let forms add people to a Mailchimp audience, as the first tool for forms.
 - Warn about an unknown icon and about a flow container whose background is not shown. Add the quote icon.
 - Warn in the launch report when many pages of one content type repeat a layout without a template.
-- Add a six-step migration to the starter: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and scripts for inventory, content model, prototype, import, comparison, CSS and handover. It reads every page in a browser, whatever the old site is built with, and asks for the content type and template of every page before any page is made. Each step saves its result, and the owner approves the content model and the prototype before the import goes on.
+- Add a six-step migration to the starter, driven by the migrating agent: skills for Claude Code and Codex from one text, a `CLAUDE.md`, and small helper scripts. The scripts save every old page with pictures, hand out exact text, write the pages the agent made as drafts, and compare the result; none of them judges or converts content. The agent answers for every page before any page is made, and says what it compared for every new page. Each step saves its result, and the owner approves the content model and the prototype before the work goes on.
 - Warn in `create_page` (`repeated_page_without_type`, `repeated_layout_without_template`) when new pages look like a series without a content type or template.
 - Let parallel calls in the starter's MCP helper wait for each other.
 

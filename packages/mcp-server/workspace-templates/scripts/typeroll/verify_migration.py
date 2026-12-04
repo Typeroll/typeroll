@@ -198,15 +198,23 @@ def accepted(root):
 
 def verify(target, browser=True):
     migration.require('compare')
+    import pages as worksheet
+    left = worksheet.left(migration.result('model'))['not_checked']
+    if left:
+        # A script cannot see that a page looks wrong.
+        raise migration.StepError(f'{len(left)} new pages have not been looked at (pages.py checked), such as {", ".join(left[:5])}')
     inventory = migration.result('inventory')
     source = inventory['source']
     model = migration.result('model')
     rows = [row for row in inventory['urls'] if row['status'] in (200, 301, 302, 307, 308)]
     workers = pacing.profile()['concurrency']
+    # Records without pages of their own: the old address only has to lead somewhere.
+    without = {entry['content_type'] for entry in model['types'] if not entry.get('own_pages', True)}
 
     def one(row):
         old = inventory_step.seen(row['url']) or {'html': '', 'videos': [], 'forms': 0}
-        return check_page(row, source, target, old, (model['pages'].get(row['path']) or {}).get('type'))
+        kind = (model['pages'].get(row['path']) or {}).get('type')
+        return check_page(row, source, target, old, 'skip' if kind in without else kind)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, rows))

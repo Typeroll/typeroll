@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import urllib.error
 import urllib.parse
@@ -96,6 +97,9 @@ class Client:
                 raw = response.read().decode()
         except urllib.error.HTTPError as error:
             raise RuntimeError(f'MCP HTTP {error.code}; no mutation was retried') from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            reason = getattr(error, 'reason', None) or type(error).__name__
+            raise RuntimeError(f'No answer from the portal ({reason}); check the network. A write may or may not have been made; read before trying again') from None
         if notify:
             return None
         result = decode_rpc(raw, self.sequence)
@@ -149,7 +153,10 @@ class Client:
             raise ValueError(f'{tool} has no version parameter; refusing an implicit main-version operation')
         result = self.rpc('tools/call', {'name': tool, 'arguments': data})
         if result.get('isError'):
-            raise RuntimeError(f'{tool} failed; inspect through your authenticated MCP client (no retry)')
+            # The reason comes from Typeroll. Addresses are cut: one can carry a signature.
+            reason = ' '.join(c.get('text', '') for c in result.get('content') or [] if c.get('type') == 'text')
+            reason = ' '.join(re.sub(r'https?://\S+', '(address)', reason).split())[:300]
+            raise RuntimeError(f'{tool} failed (no retry): {reason or "no reason given"}')
         if 'structuredContent' in result:
             return result['structuredContent']
         text = ''.join(c.get('text', '') for c in result.get('content', []) if c.get('type') == 'text')

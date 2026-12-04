@@ -21,10 +21,10 @@ STEPS = ('inventory', 'model', 'prototype', 'import', 'compare', 'handover')
 APPROVED = ('model', 'prototype')
 NEXT = {
     'inventory': 'python3 scripts/typeroll/inventory.py https://old-site.example',
-    'model': 'python3 scripts/typeroll/propose_model.py, decide.py next until every page has an answer, read_records.py, then: migration.py approve model "OWNER"',
-    'prototype': 'python3 scripts/typeroll/import_content.py prototype --apply, let the owner see it, then: migration.py approve prototype "OWNER"',
-    'import': 'python3 scripts/typeroll/import_content.py all --apply',
-    'compare': 'python3 scripts/typeroll/verify_migration.py https://test-address.example',
+    'model': 'python3 scripts/typeroll/pages.py start, then look at every page (pages.py next, pages.py note), then: migration.py approve model "OWNER"',
+    'prototype': 'make one page of every kind, python3 scripts/typeroll/write_pages.py prototype PATH ... --apply, let the owner see it, then: migration.py approve prototype "OWNER"',
+    'import': 'make the other pages, then: python3 scripts/typeroll/write_pages.py all --apply',
+    'compare': 'look at every new page (pages.py checked), then: python3 scripts/typeroll/verify_migration.py https://test-address.example',
     'handover': 'python3 scripts/typeroll/migration.py handover',
 }
 
@@ -128,7 +128,7 @@ def approve(step, by):
     if not value or not value.get('ok'):
         raise StepError(f'{step} has no result that passed yet')
     if step == 'model':
-        problems = model_problems(value) or list(filter(None, [reading_problem()]))
+        problems = model_problems(value)
         if problems:
             raise StepError('The model cannot be approved yet: ' + '; '.join(problems))
     # A step built on something that has changed cannot be approved either.
@@ -140,49 +140,32 @@ def approve(step, by):
 
 
 def model_problems(model):
-    """What the model still lacks before the owner can be asked."""
-    found, pages, lists = [], model.get('pages') or {}, model.get('lists') or {}
+    """What the model still lacks before the owner can be asked. Checks, no opinions about content."""
+    found, pages = [], model.get('pages') or {}
     entries = {entry['content_type']: entry for entry in model.get('types') or []}
-    count = lambda values: sum(1 for value in values if not value.get('type'))
     if not pages:
         found.append('it lists no pages')
-    for what, rows in (('pages', pages.values()), ('lists', lists.values())):
-        if count(rows):
-            found.append(f'{count(rows)} {what} have no answer; run decide.py next')
-    found += [f'a question has no answer: {item["question"]}' for item in model.get('questions') or [] if not item['answer'].strip()]
-    series = {}
+    without = sum(1 for page in pages.values() if not page.get('type'))
+    if without:
+        found.append(f'{without} pages have no answer; run pages.py next')
     for path, page in pages.items():
         if page['type'] not in (None, 'page', 'skip', *entries):
             found.append(f"{path} has the unknown type {page['type']}")
-        if page['type'] == 'skip' and not page['why'].strip():
-            found.append(f'{path} is skipped without a reason')
-        if page['type'] == 'page' and page['suggested'] != 'page' and not page['why'].strip():
-            series.setdefault(page['suggested'], []).append(path)
-    found += [f'{len(paths)} pages that look like {name} are answered as ordinary pages without a reason (--why)' for name, paths in series.items() if len(paths) >= 3]
+        if page['type'] and not page['saw'].strip():
+            found.append(f'{path} has an answer but nothing says what was seen')
     for name, entry in entries.items():
         own = [page for page in pages.values() if page['type'] == name]
-        used = len(own) + sum(1 for item in lists.values() if item['type'] == name)
-        if not used:
-            continue
-        if entry.get('undecided'):
-            found.append(f'{name} has open questions: ' + ', '.join(entry['undecided']))
-        if len(own) >= 3 and not entry.get('template') and not str(entry.get('why') or '').strip():
-            found.append(f'{name} has {len(own)} pages and no template; add one, or write why')
         fields = [field.get('name') for field in entry.get('fields') or []]
         if len(fields) != len(set(fields)):
             found.append(f'{name} has two fields with one name')
-        found += [f'{name}: no reading rule for {field}' for field in fields if field not in entry['read']['rules']]
-        if not entry.get('route_template'):
-            found.append(f'{name} has no route_template')
+        if own and entry.get('own_pages', True):
+            if len(own) >= 3 and not entry.get('template') and not str(entry.get('why') or '').strip():
+                found.append(f'{name} has {len(own)} pages and no template; add one, or write why')
+            if not entry.get('route_template'):
+                found.append(f'{name} has no route_template; set one, or own_pages to false for records without pages')
+        found += [f"{name}: {field['name']} points at records, so it needs ref_content_type" for field in entry.get('fields') or []
+                  if field.get('type') in ('page_ref', 'page_ref_list') and field.get('ref_content_type') not in entries]
     return found
-
-
-def reading_problem():
-    """The rules must have been tried on the pages, with the model as it is now."""
-    reading = read_json(folder() / 'reading.json')
-    if not reading or reading.get('model') != subject('model'):
-        return 'the reading rules were not tried on this model; run read_records.py'
-    return None if reading['ok'] else f"read_records.py found {len(reading['problems'])} problems and {len(reading['text_left'])} pages with text that no rule takes"
 
 
 def status():

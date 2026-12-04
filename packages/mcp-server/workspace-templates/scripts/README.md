@@ -44,18 +44,18 @@ own crawling or copying of the old site.
 
 ## Migration
 
-The skill typeroll-migrate says how to use these. They are run in order, and each
-saves `qa/migration/<step>.json`; page text stays in the ignored `sources/private/`.
+The migrating agent reads, decides and builds. These scripts fetch material, write
+what the agent decided and check the result; none of them judges content. The skill
+typeroll-migrate says how to use them. Each step saves `qa/migration/<step>.json`; page text stays in the ignored `sources/private/`.
 
 | Script | What it does | Writes to the CMS |
 | --- | --- | --- |
 | `migration.py status` | what is done, what comes next, whether the files are old | no |
-| `inventory.py` | reads every page of the old site in a browser (`read_pages.cjs`): addresses, redirects, content, lists, media, forms and videos | no |
-| `propose_model.py` | groups pages that look like a series and proposes content types | no |
-| `decide.py` | asks for the content type and template of every page and list | no |
-| `read_records.py` | tries the reading rules on the saved pages (`extract.cjs`) and reports lost text | no |
+| `inventory.py` | saves every page of the old site as visitors see it (`read_pages.cjs`): pictures, texts, links, media, forms, videos and redirects | no |
+| `pages.py` | the agent's worksheet: what each page is, and that each new page was looked at | no |
+| `page_source.py` | shows one saved page, or hands out one exact part of it (`page_part.cjs`) | no |
 | `migration.py approve` | records the owner's approval of the model or the prototype | no |
-| `import_content.py` | creates content types and drafts; only with `--apply` | drafts |
+| `write_pages.py` | writes the page files the agent made; only with `--apply` | drafts |
 | `verify_migration.py` | compares the published test site with the old one | no |
 | `css_report.py` | site CSS and deviations from the design, each with a reason | no |
 | `migration.py handover` | reads the launch report and writes handover.md | no |

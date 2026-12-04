@@ -45,7 +45,7 @@ function retryDelay(attempt, status, header, now) {
 let active = null;
 const nextStart = new Map();
 function requestProfile() {
-  if (!active) { active = selectProfile(); console.error(describeProfile(active)); }
+  if (!active) { active = selectProfile(); if (!isSet(process.env.TYPEROLL_PROFILE_SHOWN)) console.error(describeProfile(active)); }
   return active;
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

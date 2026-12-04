@@ -12,16 +12,14 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / 'packages/mcp-server/workspace-templates/scripts/typeroll'
 sys.path.insert(0, str(ROOT))
-import convert_text
 import css_report
-import decide
-import import_content
 import inventory
 import migration
-import propose_model
-import read_records
+import page_source
+import pages
 import trlib
 import verify_migration
+import write_pages
 
 BASE = 'https://old.example.com'
 CONFIG = {'portal': 'https://cms.example.test', 'organization_id': 'org', 'site_id': 'site', 'version': 'main'}
@@ -49,7 +47,7 @@ class Cms:
             self.types[args['name']] = args
             return {}
         if tool == 'read_block_type':
-            return {'block_type': {'schema': [{'name': name} for name in ('html', 'src', 'alt', 'caption', 'source', 'video_url', 'click_to_load', 'text', 'level')]}}
+            return {'block_type': {'schema': [{'name': name} for name in ('html', 'src', 'alt')]}}
         if tool == 'upload_media_batch_from_urls':
             return {'results': [{'ok': False} if item['source_url'] in self.fail_media else
                                 {'ok': True, 'media_id': item['source_url'][-8:], 'cdn_url': 'https://media.example.test/' + item['source_url'].rsplit('/', 1)[1]} for item in args['items']]}
@@ -74,6 +72,8 @@ PEOPLE = [{'id': number, 'slug': f'person-{number}', 'date': '2021-02-03T10:00:0
            'content': {'rendered': f'<p>About <strong>{number}</strong></p><figure><img src="{BASE}/wp-content/uploads/p{number}-300x200.jpg" alt="P"></figure>'},
            'excerpt': {'rendered': ''}, 'link': f'{BASE}/people/person-{number}/', 'acf': {'email': f'p{number}@example.com', 'start': '20210203', 'phone': ''}} for number in range(1, 6)]
 
+PEOPLE_PATHS = [f'/people/person-{number}/' for number in range(1, 6)]
+
 
 def site(url, method='GET'):
     path = url.removeprefix(BASE)
@@ -97,32 +97,32 @@ def site(url, method='GET'):
 def page(url, title, html, **more):
     """A page as read_pages.cjs saves it."""
     return {'url': url, 'title': title + ' | Old', 'lang': 'en', 'description': 'About ' + title, 'share_image': '', 'published': '', 'kind': '', 'noindex': False,
-            'h1': 1, 'forms': 0, 'videos': [], 'data': [], 'links': [], 'outline': [{'kind': 'h1', 'text': title}], 'shape': ['h1', 'text'], 'repeats': [], 'html': html, **more}
+            'h1': 1, 'forms': 0, 'videos': [], 'links': [], 'outline': [{'kind': 'h1', 'at': 'h1', 'text': title}], 'screens': [], 'html': html, **more}
 
 
-PEOPLE_LIST = {'selector': 'main > ul > li', 'count': 5, 'parts': ['heading', 'link'], 'links': [f'{BASE}/people/person-{n}/' for n in range(1, 6)], 'samples': ['Person 1']}
-
-
-def look(pages):
+def look(wanted):
     """What the browser would have saved for these addresses."""
-    for item in pages:
+    for item in wanted:
         path = item['url'].removeprefix(BASE)
         if path == '/':
             full = page(item['url'], 'Hi', '<main><h1>Hi</h1><p>Old words</p><iframe src="https://www.youtube.com/embed/abcdef1"></iframe></main>', links=[BASE + '/old'], forms=1,
-                        videos=['https://www.youtube.com/embed/abcdef1'], outline=[{'kind': 'h1', 'text': 'Hi'}, {'kind': 'image', 'src': BASE + '/a.png'}])
+                        videos=['https://www.youtube.com/embed/abcdef1'], outline=[{'kind': 'h1', 'at': 'h1', 'text': 'Hi'}, {'kind': 'image', 'at': 'img', 'src': BASE + '/a.png'}])
         elif path == '/about/':
-            full = page(item['url'], 'Page', '<nav data-tr-chrome="">Menu</nav><main><h1>Page</h1><p>Same text here</p></main>', repeats=[PEOPLE_LIST])
+            full = page(item['url'], 'Page', '<nav data-tr-chrome="">Menu</nav><main><h1>Page</h1><p>Same text here</p></main>')
         else:
-            number = path[-2]
-            full = page(item['url'], f'Person & {number}', f'<main><h1>Person &amp; {number}</h1><p>About {number}</p></main>', published='2021-02-03T10:00:00', shape=['h1', 'text', 'image'])
+            full = page(item['url'], f'Person & {path[-2]}', f'<main><h1>Person &amp; {path[-2]}</h1><p>About {path[-2]}</p></main>')
         migration.write_json(migration.private() / 'pages' / f"{item['key']}.json", full)
 
 
-def extracted(work):
-    """What extract.cjs would have found."""
-    return {item['name']: [{'path': found['path'], 'found': [{'fields': {'title': f"Person & {found['path'][-2]}"}, 'problems': [], 'left': ['Contact us'], 'images': [],
-            'body': f"<p>About <strong>{found['path'][-2]}</strong></p><figure><img src=\"{BASE}/wp-content/uploads/p{found['path'][-2]}-300x200.jpg\" alt=\"P\"></figure>"}]} for found in item['pages']]
-            for item in work}
+def part(html, **more):
+    return {'html': html, 'text': re.sub(r'<[^>]+>', '', html), 'image': '', 'alt': '', 'link': '', **more}
+
+
+def handed_out(wanted):
+    """What page_part.cjs would have handed out."""
+    answers = {'main p': lambda url: part(f'About <b>{url[-2]}</b> <a href="{BASE}/about/">us</a>'), 'main img': lambda url: part('<img>', image=f'{BASE}/wp-content/uploads/p{url[-2]}-300x200.jpg', alt='P'),
+               'main': lambda url: part('<p>a</p><form></form>'), 'none': lambda url: {'error': 'fits 0 places; it must fit one'}}
+    return {url: {selector: answers[selector](url) for selector in selectors} for url, selectors in wanted.items()}
 
 
 class Migration(unittest.TestCase):
@@ -139,42 +139,53 @@ class Migration(unittest.TestCase):
     def inventory(self):
         return inventory.build(BASE, 100, False, get=site, reader=look)
 
-    def propose(self):
+    def sheet(self):
         self.inventory()
-        migration.save('model', True, **propose_model.propose(migration.result('inventory')))
+        pages.start()
         return migration.result('model')
 
     def answered(self, home='page'):
-        """A model in which the owner's agent has answered everything."""
-        model = self.propose()
-        model['types'][0]['undecided'] = []
-        for path in ('/', '/about/'):
-            decide.decide_page(model, path, home if path == '/' else 'page', why='Reason' if home == 'skip' else '')
-        decide.decide_page(model, '/people/person-1/', 'people', also='/people/*')
-        for key in model['lists']:
-            decide.decide_list(model, key, 'design')
+        model = self.sheet()
+        pages.add_type(model, 'people', 'Person', 'People')
+        model['types'][0].update(template='people', fields=[{'name': 'email', 'label': 'Email', 'type': 'email'}, {'name': 'photo', 'label': 'Photo', 'type': 'image'}, {'name': 'boss', 'label': 'Boss', 'type': 'page_ref', 'ref_content_type': 'people'}])
+        for path in list(model['pages']):
+            kind = 'people' if path.startswith('/people/') else home if path == '/' else 'page'
+            pages.note(model, path, kind, f'I saw {path} there')
         return model
 
-    def read(self, reader=extracted):
-        return read_records.build(migration.result('model'), migration.result('inventory'), reader)
+    def write(self, path, **more):
+        """A page file as the agent writes it."""
+        person = path.startswith('/people/')
+        value = {'path': path, 'title': f'Person {path[-2]}' if person else 'Page', 'content_type': 'people' if person else 'page',
+                 'blocks': [{'type': 'core/prose', 'data': {'html': {'copy': 'main p'}}}], **more}
+        migration.write_json(write_pages.folder() / (path.strip('/').replace('/', '-') + '.json' if path != '/' else 'home.json'), value)
+
+    def files(self):
+        for path in migration.result('model')['pages']:
+            if migration.result('model')['pages'][path]['type'] != 'skip':
+                self.write(path, **({'fields': {'email': 'p@example.com', 'photo': {'copy': 'main img', 'as': 'image'}}, 'date': '2021-02-03T10:00:00'} if 'people' in path else {}))
 
     def model(self, **options):
         self.answered(**options)
-        self.read()
         migration.approve('model', 'Owner')
+        self.files()
+
+    PROTOTYPE = ['/', '/people/person-1/']
+
+    def run_import(self, cms, step, apply=True):
+        with patch.object(trlib, 'call', cms), patch.object(page_source, 'parts', handed_out):
+            return write_pages.run(step, self.PROTOTYPE if step == 'prototype' else None, apply)
 
     def test_steps_wait_for_the_one_before_and_for_the_owner(self):
         with self.assertRaisesRegex(migration.StepError, 'inventory has no saved result'):
             migration.require('model')
-        self.propose()
-        with self.assertRaisesRegex(migration.StepError, 'not approved'):
-            migration.require('prototype')
-        with self.assertRaisesRegex(migration.StepError, '7 pages have no answer.*1 lists have no answer'):
+        self.sheet()
+        with self.assertRaisesRegex(migration.StepError, '7 pages have no answer'):
             migration.approve('model', 'Owner')
         self.answered()
-        with self.assertRaisesRegex(migration.StepError, 'not tried'):
-            migration.approve('model', 'Owner')
-        self.model()
+        with self.assertRaisesRegex(migration.StepError, 'not approved'):
+            migration.require('prototype')
+        migration.approve('model', 'Owner')
         migration.require('prototype')
         # An edit after the approval voids it.
         value = migration.result('model')
@@ -193,67 +204,35 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'older than the current inventory'):
             migration.approve('model', 'Owner')
 
-    def test_every_page_is_asked_about_with_its_look_alikes(self):
-        model = self.propose()
-        item = decide.following(model)
-        self.assertEqual((item['path'], item['suggested'], item['left']), ('/', 'page', 7))
-        decide.decide_page(model, '/', 'page')
-        decide.decide_page(model, '/about/', 'page')
-        item = decide.following(model)
-        self.assertEqual((item['path'], item['suggested'], len(item['like_it']), item['says_it_is']), ('/people/person-1/', 'people', 4, []))
-        self.assertEqual(decide.decide_page(model, '/people/person-1/', 'people', also='/people/*'), 5)
-        item = decide.following(model)
-        self.assertEqual((item['on'], item['samples'], item['suggested'], item['links_to_own_pages']), ('/about/', ['Person 1'], 'people', True))
-        decide.decide_list(model, next(iter(model['lists'])), 'people')
-        self.assertIsNone(decide.following(model))
+    def test_the_agent_answers_for_every_page_and_nothing_is_proposed(self):
+        model = self.sheet()
+        self.assertEqual((model['types'], {page['type'] for page in model['pages'].values()}), ([], {None}))
+        (migration.private() / 'screens').mkdir()
+        (migration.private() / 'screens/home.jpg').write_text('x')
+        file = migration.private() / 'pages' / f"{inventory.page_key(BASE + '/')}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), 'screens': ['home.jpg']}))
+        item = pages.following(model)
+        self.assertEqual((item['path'], item['left'], item['look_at'], item['shows'][0]), ('/', 7, ['sources/private/migration/screens/home.jpg'], 'h1: Hi   [h1]'))
+        with self.assertRaisesRegex(migration.StepError, 'not a content type yet'):
+            pages.note(model, '/', 'events', 'A page with events')
+        with self.assertRaisesRegex(migration.StepError, 'Say in a few words'):
+            pages.note(model, '/', 'skip', 'no')
+        pages.note(model, '/', 'page', 'The start page with news')
+        self.assertEqual(pages.following(model)['path'], '/about/')
+        # Reading the inventory again keeps the answers.
+        pages.start()
+        self.assertEqual(migration.result('model')['pages']['/']['saw'], 'The start page with news')
 
-    def test_a_series_is_not_made_ordinary_pages_without_a_reason(self):
+    def test_the_model_is_checked_before_the_owner_is_asked(self):
         model = self.answered()
-        for path in model['pages']:
-            decide.decide_page(model, path, 'page')
-        self.assertIn('5 pages that look like people are answered as ordinary pages without a reason (--why)', migration.model_problems(model))
-        with self.assertRaisesRegex(migration.StepError, 'not a content type of the model'):
-            decide.decide_page(model, '/', 'events')
-        with self.assertRaisesRegex(migration.StepError, 'Say why'):
-            decide.decide_page(model, '/', 'skip')
-        model = self.answered()
-        model['types'][0].update(template=None, route_template='', fields=[{'name': 'x', 'label': 'X', 'type': 'text'}])
-        self.assertEqual(migration.model_problems(model), ['people has 5 pages and no template; add one, or write why', 'people: no reading rule for x', 'people has no route_template'])
-
-    def test_series_are_found_without_an_api(self):
-        plain = lambda url, method='GET': (404, None, b'') if '/wp-json/' in url else site(url)
-        linked = lambda pages: look(pages) or [migration.write_json(file, {**json.loads(file.read_text()), 'links': PEOPLE_LIST['links']}) for file in [migration.private() / 'pages' / f"{item['key']}.json" for item in pages] if '/about/' in file.read_text()]
-        inventory.build(BASE, 100, False, get=plain, reader=linked)
-        model = propose_model.propose(migration.result('inventory'))
-        entry = model['types'][0]
-        self.assertEqual((entry['content_type'], entry['route_template'], len(model['pages'])), ('people', '/people/{slug}/', 7))
-        self.assertIn('linked from one list on /about/', entry['evidence'][0])
-        row = lambda path, kinds, shape: {'path': path, 'url': BASE + path, 'kinds': kinds, 'shape': shape, 'lists': []}
-        found = propose_model.groups([*(row(f'/e/{n}/', ['Event'], ['h1']) for n in range(3)), *(row(f'/s/{n}/', [], ['h1', 'text']) for n in range(3)), row('/x/', [], ['h1'])])
-        self.assertEqual({name: len(group['paths']) for name, group in found.items()}, {'event': 3, 's': 3})
-
-    def test_reading_reports_lost_text_missing_values_and_items_without_pages(self):
-        model = self.answered()
-        ok, summary = self.read()
-        # A text that every page has belongs to the template.
-        self.assertEqual((ok, summary['text_left'], summary['types']['people']['records']), (True, [], 5))
-
-        def odd(work):
-            found = extracted(work)
-            found['0'][0]['found'][0]['left'].append('Only here')
-            return found
-        ok, summary = self.read(odd)
-        self.assertEqual((ok, summary['text_left']), (False, [{'type': 'people', 'path': '/people/person-1/', 'words': 2}]))
-        with self.assertRaisesRegex(migration.StepError, '1 pages with text that no rule takes'):
-            migration.approve('model', 'Owner')
-        self.assertNotIn('Only here', (migration.folder() / 'reading.json').read_text())
-        model['types'][0]['fields'].append({'name': 'room', 'label': 'Room', 'type': 'text'})
-        model['types'][0]['read']['rules']['room'] = {'selector': '.room'}
-        ok, summary = read_records.build(model, migration.result('inventory'), extracted)
-        self.assertEqual(summary['problems'], ['people: no page gave a value for room'])
-        item = next(iter(model['lists'].values()))
-        item.update(type='people', linked=False)
-        self.assertEqual([work['items'] for work in read_records.plan(model)], [None, 'main > ul > li'])
+        self.assertEqual(migration.model_problems(model), [])
+        model['types'][0].update(template=None, route_template='', fields=[{'name': 'x', 'label': 'X', 'type': 'page_ref'}] * 2)
+        model['pages']['/about/']['saw'] = ''
+        self.assertEqual(migration.model_problems(model), ['/about/ has an answer but nothing says what was seen', 'people has two fields with one name', 'people has 5 pages and no template; add one, or write why',
+                                                           'people has no route_template; set one, or own_pages to false for records without pages', *['people: x points at records, so it needs ref_content_type'] * 2])
+        model['types'][0].update(own_pages=False, fields=[])
+        model['pages']['/about/']['saw'] = 'About the company'
+        self.assertEqual(migration.model_problems(model), [])
 
     def test_inventory_lists_addresses_redirects_types_fields_media_forms_and_videos(self):
         ok, summary = self.inventory()
@@ -263,7 +242,6 @@ class Migration(unittest.TestCase):
         self.assertEqual(rows['/old']['redirects_to'], BASE + '/about/')
         self.assertEqual(rows['/people/person-1/']['source_type'], 'people')
         self.assertEqual(result['types']['people']['count'], 5)
-        self.assertEqual({field['name']: field['type'] for field in result['types']['people']['fields']}, {'email': 'email', 'start': 'date'})
         self.assertEqual(len(result['videos']), 1)
         self.assertEqual(len(result['forms']), 1)
         self.assertIn(BASE + '/a.png', [item['url'] for item in result['media']])
@@ -293,71 +271,95 @@ class Migration(unittest.TestCase):
         with patch.dict(os.environ, {'TYPEROLL_API_KEY': 'x'}), patch.object(trlib, 'server_version', lambda: '0.45.9'):
             self.assertIsNone(migration.version_warning())
 
-    def run_import(self, cms, step, apply=True):
-        with patch.object(trlib, 'call', cms):
-            return import_content.run(step, apply)
-
-    def test_import_needs_approvals_writes_drafts_and_can_run_again(self):
+    def test_writing_needs_approvals_makes_drafts_and_can_run_again(self):
         self.model()
         cms = Cms()
-        ok, data = self.run_import(cms, 'prototype', apply=False)
+        self.run_import(cms, 'prototype', apply=False)
         self.assertEqual((cms.pages, cms.types, migration.result('prototype')), ({}, {}, None))
         with self.assertRaisesRegex(migration.StepError, 'prototype has no saved result'):
             self.run_import(cms, 'import')
         ok, data = self.run_import(cms, 'prototype')
         self.assertTrue(ok, data)
-        self.assertEqual(sorted(cms.pages), ['home', 'page-about', 'people-person-1', 'people-person-3', 'people-person-5'])
-        self.assertEqual([block['type'] for block in cms.pages['home']['blocks']], ['core/heading', 'core/prose', 'core/video'])
-        self.assertEqual(cms.pages['page-about']['blocks'][-1]['data'], {'html': '<p>Same text here</p>'})
+        self.assertEqual(sorted(cms.pages), ['home', 'people-people-person-1'])
         with self.assertRaisesRegex(migration.StepError, 'prototype is not approved'):
             self.run_import(cms, 'import')
         migration.approve('prototype', 'Owner')
         ok, data = self.run_import(cms, 'import')
         self.assertTrue(ok, data)
-        self.assertEqual((data['counts']['created'], data['counts']['unchanged']), (2, 5))
-        page = cms.pages['people-person-1']
-        self.assertEqual((page['title'], page['slug'], page['template'], page['date_published']), ('Person & 1', 'person-1', 'people', '2021-02-03T10:00:00'))
-        self.assertEqual(page['fields'], {'email': 'p1@example.com', 'start': '2021-02-03'})
-        self.assertNotIn('path', page)
-        # The original file was copied, not the resized one.
-        self.assertEqual(page['blocks'][1]['data']['src'], 'https://media.example.test/p1.jpg')
-        ok, data = self.run_import(cms, 'import')
-        self.assertEqual(data['counts']['unchanged'], 7)
-        self.assertEqual(page['seo_title'], 'Person & 1 | Old')
+        self.assertEqual((data['counts']['created'], data['counts']['unchanged']), (5, 2))
+        person = cms.pages['people-people-person-1']
+        self.assertEqual((person['slug'], person['template'], person['date_published'], 'path' in person), ('person-1', 'people', '2021-02-03T10:00:00', False))
+        # Exact text, links to the old site as paths, and the original file instead of the resized one.
+        self.assertEqual(person['blocks'][0]['data']['html'], '<p>About <strong>1</strong> <a href="/about/">us</a></p>')
+        self.assertEqual(person['fields'], {'email': 'p@example.com', 'photo': 'https://media.example.test/p1.jpg'})
+        self.assertEqual(self.run_import(cms, 'import')[1]['counts']['unchanged'], 7)
 
-    def test_import_never_replaces_a_page_changed_in_the_cms_or_made_by_somebody_else(self):
+    def test_a_prototype_has_every_kind_and_an_import_has_every_page(self):
         self.model()
+        with patch.object(Migration, 'PROTOTYPE', ['/']):
+            ok, data = self.run_import(Cms(), 'prototype')
+        self.assertEqual((ok, data['missing']), (False, ['people']))
         cms = Cms()
-        cms.pages['people-person-1'] = {'id': 'people-person-1', 'title': 'Already here'}
-        ok, data = self.run_import(cms, 'prototype')
-        self.assertFalse(ok)
-        self.assertEqual(cms.pages['people-person-1'], {'id': 'people-person-1', 'title': 'Already here'})
-        self.assertEqual(data['taken'], ['people-person-1'])
-        del cms.pages['people-person-1']
         self.run_import(cms, 'prototype')
-        cms.pages['people-person-1']['title'] = 'Edited by the owner'
-        records = migration.private() / 'read/people.json'
-        records.write_text(records.read_text().replace('About', 'New'))
-        ok, data = self.run_import(cms, 'prototype')
-        self.assertEqual(data['changed_in_cms'], ['people-person-1'])
-        self.assertEqual(cms.pages['people-person-1']['title'], 'Edited by the owner')
-        self.assertEqual(data['counts']['updated'], 2)
+        migration.approve('prototype', 'Owner')
+        (write_pages.folder() / 'about.json').unlink()
+        ok, data = self.run_import(cms, 'import')
+        self.assertEqual((ok, data['missing']), (False, ['/about/']))
 
-    def test_import_continues_after_a_failed_page_and_a_failed_file(self):
+    def test_what_is_not_plain_is_refused_and_never_half_made(self):
+        self.model()
+        self.write('/', blocks=[{'type': 'core/prose', 'data': {'html': {'copy': 'main'}}}, {'type': 'core/prose', 'data': {'html': {'copy': 'none'}, 'nothing': 1}}], fields={'x': 1})
+        cms = Cms()
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertEqual((ok, 'home' in cms.pages), (False, False))
+        self.assertEqual(data['refused']['/'], ['page has no field x', 'copy main holds <form>: choose a smaller part, and make the rest as blocks', 'copy none fits 0 places; it must fit one', 'core/prose has no field nothing'])
+        self.write('/', content_type='people')
+        self.assertIn('the note says page, the page file says people', self.run_import(cms, 'prototype')[1]['refused']['/'])
+        (write_pages.folder() / 'broken.json').write_text('{"path": "/x/", "titel": "X"}')
+        with self.assertRaisesRegex(migration.StepError, 'broken.json: check title, content_type, titel'):
+            write_pages.files()
+
+    def test_records_point_at_each_other_and_can_do_without_pages(self):
+        model = self.answered()
+        model['types'][0]['own_pages'] = False
+        pages.store(model)
+        migration.approve('model', 'Owner')
+        self.files()
+        self.write('/people/person-1/', fields={'boss': {'ref': '/people/person-2/'}})
+        migration.write_json(write_pages.folder() / 'kim.json', {'path': None, 'id': 'kim', 'title': 'Kim', 'content_type': 'people', 'fields': {'boss': {'ref': 'nobody'}}})
+        cms = Cms()
+        with patch.object(Migration, 'PROTOTYPE', [*self.PROTOTYPE, 'kim']):
+            ok, data = self.run_import(cms, 'prototype')
+        self.assertEqual((data['refused'], data['redirects_needed']), ({'kim': ['nobody is no page file']}, ['/people/person-1/']))
+        person = cms.pages['people-people-person-1']
+        self.assertEqual((person['fields'], person['own_page'], person['slug']), ({'boss': 'people-people-person-2'}, False, 'people-people-person-1'))
+
+    def test_a_page_changed_in_the_cms_or_made_by_somebody_else_is_never_replaced(self):
         self.model()
         cms = Cms()
-        cms.fail_create = {'people-person-1'}
-        cms.fail_media = {BASE + '/wp-content/uploads/p5.jpg', BASE + '/wp-content/uploads/p5-300x200.jpg', BASE + '/wp-content/uploads/p1.jpg'}
+        cms.pages['home'] = {'id': 'home', 'title': 'Already here'}
         ok, data = self.run_import(cms, 'prototype')
-        self.assertFalse(ok)
-        self.assertEqual(data['failed'], ['people-person-1'])
-        # p1 has no original without a size: the shown file is used. p5 has neither.
-        self.assertEqual(data['failed_media'], [BASE + '/wp-content/uploads/p5-300x200.jpg'])
-        cms.fail_create, cms.fail_media = set(), set()
+        self.assertEqual((ok, cms.pages['home'], data['taken']), (False, {'id': 'home', 'title': 'Already here'}, ['home']))
+        del cms.pages['home']
+        self.run_import(cms, 'prototype')
+        cms.pages['people-people-person-1']['title'] = 'Edited by the owner'
+        for path in self.PROTOTYPE:
+            self.write(path, seo_title='New')
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertEqual((data['changed_in_cms'], cms.pages['people-people-person-1']['title'], data['counts']['updated']), (['people-people-person-1'], 'Edited by the owner', 1))
+
+    def test_writing_continues_after_a_failed_page_and_a_failed_file(self):
+        self.model()
+        cms = Cms()
+        cms.fail_create = {'home'}
+        cms.fail_media = {BASE + '/wp-content/uploads/p1.jpg', BASE + '/wp-content/uploads/p1-300x200.jpg'}
+        ok, data = self.run_import(cms, 'prototype')
+        self.assertEqual((ok, data['failed'], data['failed_media']), (False, ['home'], [BASE + '/wp-content/uploads/p1-300x200.jpg']))
+        # Without an original the file that was shown is used.
+        cms.fail_create, cms.fail_media = set(), {BASE + '/wp-content/uploads/p1.jpg'}
         ok, data = self.run_import(cms, 'prototype')
         self.assertTrue(ok, data)
         self.assertEqual(data['counts']['created'], 1)
-        self.assertEqual(cms.pages['people-person-5']['blocks'][1]['data']['src'], 'https://media.example.test/p5.jpg')
 
     def test_a_lost_answer_does_not_make_the_page_foreign(self):
         self.model()
@@ -371,50 +373,15 @@ class Migration(unittest.TestCase):
         self.run_import(lose, 'prototype')
         ok, data = self.run_import(cms, 'prototype')
         self.assertTrue(ok, data)
-        self.assertEqual((data['counts']['created'], data['taken'], len(cms.pages)), (0, [], 5))
-        self.assertEqual(cms.pages['people-person-1']['date_published'], '2021-02-03T10:00:00')
+        self.assertEqual((data['counts']['created'], data['taken'], len(cms.pages)), (0, [], 2))
 
-    def test_import_stops_on_an_existing_type_that_differs_and_on_a_missing_template(self):
+    def test_writing_stops_on_an_existing_type_that_differs(self):
         self.model()
         cms = Cms()
         cms.types['people'] = {'name': 'people', 'fields': [{'name': 'email', 'type': 'text'}]}
-        with self.assertRaisesRegex(migration.StepError, 'another type: email, start'):
+        with self.assertRaisesRegex(migration.StepError, 'another type: email, photo, boss'):
             self.run_import(cms, 'prototype')
         self.assertEqual(cms.pages, {})
-
-    def test_a_page_with_something_the_converter_refuses_is_reported(self):
-        self.model()
-        records = migration.private() / 'read/people.json'
-        records.write_text(records.read_text().replace('<p>About', '<script>x()</script><form></form><p>About'))
-        ok, data = self.run_import(Cms(), 'prototype')
-        self.assertFalse(ok)
-        self.assertEqual(data['by_hand']['people-person-1'], ['script', '<form>'])
-
-    def test_a_page_that_cannot_be_converted_is_built_by_hand_and_never_half_made(self):
-        self.model()
-        file = next(file for file in (migration.private() / 'pages').iterdir() if 'Same text' in file.read_text())
-        file.write_text(file.read_text().replace('<p>Same', '<div data-tr-columns=\\"2\\"></div><p>Same'))
-        cms = Cms()
-        ok, data = self.run_import(cms, 'prototype')
-        self.assertEqual((ok, data['build_by_hand'], 'page-about' in cms.pages), (False, [{'path': '/about/', 'because': ['parts side by side']}], False))
-        cms.others = [{'id': 'mine', 'path': '/about'}]
-        ok, data = self.run_import(cms, 'prototype')
-        self.assertEqual((ok, data['build_by_hand'], data['already_there']), (True, [], ['/about/']))
-
-    def test_a_page_with_a_list_of_records_needs_a_list_block(self):
-        model = self.answered()
-        decide.decide_list(model, next(iter(model['lists'])), 'people')
-        self.read()
-        migration.approve('model', 'Owner')
-        ok, data = self.run_import(Cms(), 'prototype')
-        self.assertEqual(data['build_by_hand'], [{'path': '/about/', 'because': ['shows a list of people: use a list block']}])
-
-    def test_items_without_pages_become_records_without_addresses(self):
-        self.model()
-        builder = import_content.Builder(migration.result('model'), migration.result('inventory'), import_content.Journal())
-        entry = {'content_type': 'person', 'route_template': '/person/{slug}/', 'template': None, 'fields': [{'name': name, 'type': kind} for name, kind in (('email', 'email'), ('born', 'date'))]}
-        page, problems = builder.page(entry, {'id': 'person-kim', 'path': None, 'title': 'Kim', 'body': '', 'template': None, 'fields': {'email': 'mailto:kim@example.com', 'born': '1 maj 2020'}})
-        self.assertEqual((page['own_page'], page['slug'], page['fields'], problems), (False, 'person-kim', {'email': 'kim@example.com'}, ['field born: not a date like 2026-12-31']))
 
     def test_the_journal_belongs_to_one_site(self):
         self.model()
@@ -423,26 +390,24 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(migration.StepError, 'another site'):
             self.run_import(Cms(), 'prototype')
 
-    def test_text_becomes_text_images_and_videos(self):
-        blocks, problems = convert_text.convert(
-            '<div class="x"><h1>Title</h1><p>One <b>two</b> &amp; <a href="/a" onclick="x()">three</a><br>four</p>'
-            '<p><img src="/i.jpg" alt="I"></p><figure><img src="/j.jpg"><figcaption>Cap</figcaption></figure>'
-            '<iframe src="https://www.youtube.com/embed/abc_DEF1"></iframe><ul><li>A</li><li>B</li></ul></div>',
-            lambda url: 'cdn' + url, lambda url: 'new' + url)
-        self.assertEqual(problems, [])
-        self.assertEqual([block['type'] for block in blocks], ['core/prose', 'core/image', 'core/image', 'core/video', 'core/prose'])
-        self.assertEqual(blocks[0]['data']['html'], '<h2>Title</h2><p>One <strong>two</strong> &amp; <a href="new/a">three</a><br>four</p>')
-        self.assertEqual(blocks[2]['data'], {'src': 'cdn/j.jpg', 'alt': '', 'caption': 'Cap'})
-        self.assertEqual(blocks[3]['data']['video_url'], 'https://www.youtube.com/watch?v=abc_DEF1')
-        self.assertEqual(blocks[4]['data']['html'], '<ul><li>A</li><li>B</li></ul>')
+    def test_copied_text_is_exact_and_clean(self):
+        text, other = page_source.clean('<div class="x"><h1>Title</h1><p>One <b>two</b> &amp; <a href="/a" onclick="x()">three</a><br>four</p><p data-tr-hidden="">Secret <img src="/s.jpg"></p><p> </p></div>', lambda url: 'new' + url)
+        self.assertEqual((text, other), ('<h2>Title</h2><p>One <strong>two</strong> &amp; <a href="new/a">three</a><br>four</p>', []))
+        for source, expected in (('<img src="/a.jpg">', '<img>'), ('<form></form>', '<form>'), ('<div data-tr-bg="/a.jpg">x</div>', 'a background picture'), ('<custom-tag>x</custom-tag>', '<custom-tag>'), ('<iframe></iframe>', '<iframe>')):
+            self.assertEqual(page_source.clean(source)[1], [expected], source)
 
-    def test_text_converter_reports_what_it_does_not_know(self):
-        for source, expected in (('<form><input></form>', '<form>'), ('<div data-tr-columns="2">x</div>', 'parts side by side'), ('<div data-tr-bg="/a.jpg">x</div>', 'background picture'),
-                                 ('<iframe src="https://maps.example.com/x"></iframe>', 'embedded maps.example.com'),
-                                 ('<p><a href="/x"><img src="/a.jpg"></a></p>', 'image inside a link, list or table'), ('<p onclick="a">x</p><custom-tag>y</custom-tag>', '<custom-tag>')):
-            self.assertIn(expected, convert_text.convert(source)[1], source)
-        self.assertEqual(convert_text.convert('<p>See <a data-tr-button href="/x"><span>Go</span></a></p><p data-tr-hidden="">Secret <img src="/s.jpg"></p><nav data-tr-chrome="">Menu</nav><p>End</p>'),
-                         ([{'type': 'core/prose', 'data': {'html': '<p>See </p>'}}, {'type': 'core/button', 'data': {'label': 'Go', 'href': '/x'}}, {'type': 'core/prose', 'data': {'html': '<p>End</p>'}}], []))
+    def test_a_failed_call_says_why_without_addresses(self):
+        client = trlib.Client(CONFIG)
+        client.tools = {'x': {'inputSchema': {}}}
+        with patch.object(client, 'rpc', return_value={'isError': True, 'content': [{'type': 'text', 'text': 'Unknown field a, see https://signed.example.test/?token=1'}]}), self.assertRaisesRegex(RuntimeError, r'^x failed \(no retry\): Unknown field a, see \(address\)$'):
+            client.invoke('x', {})
+
+    def test_the_journal_belongs_to_one_site(self):
+        self.model()
+        self.run_import(Cms(), 'prototype')
+        Path('typeroll.json').write_text(json.dumps({**CONFIG, 'site_id': 'other'}))
+        with self.assertRaisesRegex(migration.StepError, 'another site'):
+            self.run_import(Cms(), 'prototype')
 
     def compare(self, old, new, kind=None, **row):
         answers = {'ok': True, 'hops': [], 'final_url': 'https://new.example.com/about/'}
@@ -485,6 +450,14 @@ class Migration(unittest.TestCase):
         self.run_import(cms, 'prototype')
         migration.approve('prototype', 'Owner')
         self.run_import(cms, 'import')
+        with self.assertRaisesRegex(migration.StepError, '7 new pages have not been looked at'):
+            verify_migration.verify('https://new.example.com')
+        for path in migration.result('model')['pages']:
+            pages.check(path, 'Same texts and pictures')
+        # A page file that changes has to be looked at again.
+        self.write('/about/', seo_title='Other')
+        self.assertEqual(pages.left(migration.result('model'))['not_checked'], ['/about/'])
+        pages.check('/about/', 'Same texts and pictures')
 
         def new(url, method='GET'):
             path = url.removeprefix('https://new.example.com')

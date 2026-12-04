@@ -5,9 +5,14 @@ description: Move an existing website to Typeroll in six steps with saved result
 
 # Move a website to Typeroll
 
-Work in this order. Every step saves a result in `qa/migration/`, and the scripts
-refuse a step until the one before it has passed. Do not edit results to get past a
-stop. See where you are and what comes next at any time:
+You drive the migration. You look at every page, decide what it is and build it. The
+scripts only fetch material, write what you decided and check the result. Do not
+write scripts that sort pages, pull out fields or turn pages into blocks by rules:
+that has been tried, and it fails. A small script for a chore you have decided on
+is fine, and you read its result page by page.
+
+Every step saves a result in `qa/migration/`, and the scripts refuse a step until the
+one before it has passed. Do not edit results to get past a stop. What comes next:
 
 ```sh
 python3 scripts/typeroll/migration.py status
@@ -17,74 +22,69 @@ Before you start:
 
 - Read AGENTS.md, brief/migration.md and `tr-migration-evidence` (`read_skill`).
   Record `text_intent` and `design_intent`, each preserve or renew. Ask if unclear.
-- Compare versions: `migration.py status` warns when these files are older than
-  the Typeroll you are connected to. Then run `npx @typeroll/mcp-server init . --update`.
-- Read block fields from the CMS (`read_block_type`). Never rely on a list of
-  fields in a file, including this one.
+- `migration.py status` warns when these files are older than the Typeroll you are
+  connected to. Then run `npx @typeroll/mcp-server init . --update`.
+- Read block fields from the CMS (`read_block_type`), never from a file.
 - Check `get_import_readiness` and `get_migration_readiness`. Stop on a blocker.
-- Start from what visitors see. Exports and public lists only fill gaps: see
-  `typeroll-migrate-sources`.
-- Several sites at once: read `tr-migrate-multisite` first, then do one site at a time.
+- Several sites at once: read `tr-migrate-multisite` first, then do one at a time.
 
-| Step | Do | Passes when |
+| Step | You do | Passes when |
 | --- | --- | --- |
-| 1 Inventory | `inventory.py https://old-site.example` | every page was read in a browser |
-| 2 Model | `propose_model.py`, `decide.py`, `read_records.py` | every page has an answer, no text is lost, and the **owner approved it** |
-| 3 Prototype | `import_content.py prototype --apply` | one page per layout is right, and the **owner approved it** |
-| 4 Import | `import_content.py all --apply` | everything is a draft in the CMS, nothing failed |
-| 5 Compare | `verify_migration.py https://test-address.example` | no differences, or the owner accepted them |
+| 1 Inventory | `inventory.py https://old-site.example` | every page was saved |
+| 2 Model | look at every page, `pages.py note` | every page has an answer, and the **owner approved it** |
+| 3 Prototype | build one page of every kind, `write_pages.py prototype` | it is right, and the **owner approved it** |
+| 4 Import | build the rest, `write_pages.py all` | every page is a draft, nothing was refused |
+| 5 Compare | look at every new page, then `verify_migration.py` | no differences, or the owner accepted them |
 | 6 Hand over | `migration.py handover` | the launch report is ready |
 
-All scripts are in `scripts/typeroll/`. Set `TYPEROLL_API_KEY` privately.
+All scripts are in `scripts/typeroll/`. Set `TYPEROLL_API_KEY` privately. Playwright is
+needed; the two install commands are in `scripts/README.md`.
 
 ## 1. Inventory
 
-Opens every page in a browser and saves what it shows: texts, order, what stands
-side by side, things that repeat, and what the page says it is. It is slow on
-purpose. Run it again to continue. It does not pass while a page is unread; see
-`notes`. Page text stays in the ignored `sources/private/`.
+Saves every page as a visitor sees it, with pictures at two widths, in the ignored
+`sources/private/`. Slow on purpose; run it again to continue. See `notes`.
 
 ## 2. Model
 
-This comes before any page is made: a hundred events found after they became a
-hundred separate pages have to be made again.
+Before any page is made: a hundred events found after they became a hundred separate
+pages have to be made again.
 
-1. `propose_model.py` groups pages that look like a series. These are suggestions.
-2. `decide.py next` shows one page at a time. Look at it and ask: is it one of
-   several of the same kind (article, event, person, service, case, product)?
-   Should it share a template? Answer with a content type, `page` (one of a kind)
-   or `skip` with a reason. Use `--also` only for pages you have looked at. Add a
-   missing type with `decide.py type`.
-3. Then it asks about lists on pages. Staff on one page are records too: they get
-   a content type but no pages of their own. `design` is for parts of one page.
-4. In `qa/migration/model.json`, set each type's fields, `route_template`,
-   `template`, and how to read them: `read.rules` (kinds: `read_records.py --help`),
-   `read.body` and `read.ignore`. A field is what differs between the pages; the
-   template holds the rest. Empty `undecided`.
-5. `read_records.py` tries the rules on every saved page. It reports values it
-   did not find and text that no rule took.
+1. `pages.py start`, then `pages.py next`. Open the pictures under `look_at`. Is the
+   page one of several of the same kind (article, event, person, case, product)?
+   Should it share a template? Are there lists of things that should be records?
+   Add kinds with `pages.py type` (`--no-pages` for records only shown in lists).
+2. Answer with `pages.py note PATH TYPE "what you saw"`: a content type, `page` (one
+   of a kind) or `skip` with the reason. One page at a time. Go back and change
+   earlier answers when a later page shows a pattern.
+3. In `qa/migration/model.json`, set fields, `route_template` and `template` of each
+   type. A field is what differs between the pages; the template holds the rest.
+   Link records with `page_ref` or `page_ref_list` and `ref_content_type`.
 
-Show the owner the types, what each page becomes and an example record in plain
-words. Then run `migration.py approve model "NAME"`. Only the owner approves, and a
-later edit voids it. Create the templates with `create_page_template`.
+Ask the owner about pages that show nothing. Show the types, what each page becomes
+and an example in plain words, then run `migration.py approve model "NAME"`. Only the
+owner approves, and a later edit voids it.
 
 ## 3. Prototype
 
-Run without `--apply` first to see what would happen. Finish the design on the
-prototype pages: site settings, header, footer and templates before single pages.
-Plain text, images, videos and buttons are converted; everything else is not guessed.
-`build_by_hand` lists pages that were not made: build them with blocks at the same
-address, from the saved page and its screenshot. `by_hand` lists records with one
-part left. A page you change in the CMS is never overwritten. Show the owner the previews, then run `migration.py approve prototype "NAME"`.
+Build the design first: site settings, header, footer, and a template per type
+(`create_page_template`). Then write one page file per page; the format is in
+`write_pages.py --help`. Choose the blocks yourself from the picture. Copy long text
+with `{"copy": "SELECTOR"}` from `page_source.py PATH`, so it is exact. Start with one
+page of every kind: `write_pages.py prototype PATH PATH --apply`. Look at each preview
+beside the old picture, show the owner, then `migration.py approve prototype "NAME"`.
 
 ## 4. Import
 
-Drafts only. It can be run again: finished records are skipped, and pages changed
-in the CMS are reported and left alone. Fix what is listed under `failed`,
-`failed_media`, `taken`, `by_hand` and `build_by_hand`. Create redirects for every old address
-that changes. Never send removed pages to the home page.
+Write the remaining page files, reading each old page. `write_pages.py all --apply`
+makes drafts, can be run again and leaves pages changed in the CMS alone. Fix what is
+under `refused`, `missing`, `failed` and `taken`. Create redirects for every address
+under `redirects_needed`. Never send removed pages to the home page.
 
 ## 5. Compare
+
+Look at every new page beside the old picture, at both widths. Say what you compared:
+`pages.py checked PATH "..."`. `pages.py left` lists what remains.
 
 Publish to the test address only with the owner's permission, and read
 `get_publication_impact` first. The comparison covers texts, addresses, headings,
