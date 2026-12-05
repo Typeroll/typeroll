@@ -20,6 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
+import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -133,9 +134,16 @@ const timeline: BlockType = {
       { name: 'text', type: 'richtext', label: 'Text' },
       { name: 'image', type: 'image', label: 'Image' },
       { name: 'image_alt', type: 'text', label: 'Image description' },
+      { name: 'color', type: 'color', label: 'Marker colour', min_render_version: 26 },
     ] },
     { name: 'layout', type: 'select', label: 'Layout', options: ['line', 'alternate'], option_labels: ['One line', 'Alternating sides on wide screens'], default: 'line' },
     { name: 'heading_level', type: 'select', label: 'Heading level', options: ['h2', 'h3', 'h4', 'h5'], default: 'h3', min_render_version: 16 },
+    // Render version 26: steps that fill in as the visitor scrolls, and numbered markers.
+    { name: 'progress', type: 'select', label: 'Progress', options: ['none', 'scroll'], option_labels: ['None', 'The line and markers fill in as the visitor scrolls'], default: 'none', min_render_version: 26,
+      help: 'With scroll, the line fills with colour as each event passes the middle of the screen and its marker fills when reached. Browsers without scroll-driven animations, visitors who prefer reduced motion and sites with reduced motion show it filled.' },
+    { name: 'markers', type: 'select', label: 'Markers', options: ['dot', 'number'], option_labels: ['Dot', 'Step number in a circle'], default: 'dot', min_render_version: 26 },
+    { name: 'progress_color', type: 'color', label: 'Line and marker colour', min_render_version: 26, help: 'The colour the line fills with and the markers take. Default: the primary colour. An event\'s own marker colour wins for its marker.' },
+    { name: 'marker_text_color', type: 'color', label: 'Number colour on a filled marker', min_render_version: 26, help: 'Default: the text colour on the primary colour. Choose a dark colour for light markers such as yellow.' },
   ],
   template: `<div data-block="timeline" data-layout="{{layout}}"><ol class="block-timeline-list">{{#each items}}<li class="block-timeline-item"><span class="block-timeline-marker" aria-hidden="true"></span><div class="block-timeline-body">{{#date}}<p class="block-timeline-date">{{date}}</p>{{/date}}{{#title}}<h3 class="block-timeline-title">{{title}}</h3>{{/title}}{{#image}}<img class="block-timeline-image" src="{{image}}" alt="{{image_alt}}" loading="lazy" decoding="async" />{{/image}}<div class="block-timeline-text">{{{text}}}</div></div></li>{{/each}}</ol></div>`,
   styles: `
@@ -459,6 +467,10 @@ const scrollFilm: BlockType = {
     { name: 'length', type: 'select', label: 'Scroll length', options: ['short', 'medium', 'long'], option_labels: ['Short (2½ screens)', 'Medium (4 screens)', 'Long (6 screens)'], default: 'medium' },
     { name: 'fit', type: 'select', label: 'Fit', options: ['cover', 'contain'], default: 'cover' },
     { name: 'background', type: 'color', label: 'Background color' },
+    { name: 'caption_look', type: 'select', label: 'Caption look', options: ['panel', 'headline'], option_labels: ['Panel', 'Headline'], default: 'panel', min_render_version: 26,
+      help: 'Panel: text on a dark, blurred panel. Headline: large text in the heading font straight on the film, for a few words at a time.' },
+    { name: 'caption_tone', type: 'select', label: 'Caption colour', options: ['light', 'dark'], option_labels: ['Light', 'Dark'], default: 'light', min_render_version: 26,
+      help: 'Light: white text, for a dark film. Dark: the site\'s text colour, for a light film; a panel turns light. Without a background colour the film then sits on the page background.' },
     { name: 'captions', type: 'array', label: 'Captions', fields: [
       { name: 'text', type: 'richtext', label: 'Text' },
       { name: 'start', type: 'number', label: 'Show from (% of the film)', min: 0, max: 100 },
@@ -564,14 +576,44 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
     var video = document.createElement('video');
     video.className = 'block-film-canvas';
     video.muted = true; video.playsInline = true; video.preload = 'auto';
+    video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
     video.setAttribute('aria-hidden', 'true');
     poster.insertAdjacentElement('afterend', video);
-    var seeking = false, want = 0;
+    // The poster stays until the video has painted a frame: iOS Safari finishes
+    // a seek in a video that never played without decoding anything to show.
+    var seeking = false, want = 0, painted = false, primed = false, whole = false, waiting = 0;
+    var frameCallback = typeof video.requestVideoFrameCallback === 'function';
+    var apple = /iP(hone|ad|od)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /^((?!chrome|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent || '');
+    var shown = function () { if (painted) return; painted = true; clearTimeout(waiting); el.setAttribute('data-film-drawn', ''); };
     var seek = function () { if (!video.duration || seeking) return; seeking = true; video.currentTime = want; };
-    video.addEventListener('seeked', function () { seeking = false; el.setAttribute('data-film-drawn', ''); if (Math.abs(video.currentTime - want) > 0.04) seek(); });
-    video.addEventListener('loadedmetadata', function () { draw(); });
+    // Safari scrubs smoothly only through a file it holds whole, so it gets
+    // one; so does a browser whose first seek paints nothing. Without the
+    // file (a server that refuses, say) the video loads as usual.
+    var download = function () {
+      if (whole || typeof fetch !== 'function' || !window.URL || typeof URL.createObjectURL !== 'function') return false;
+      whole = true;
+      fetch(videoSrc).then(function (response) { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
+        .then(function (file) { seeking = false; primed = false; video.src = URL.createObjectURL(file); })
+        .catch(function () { if (!video.getAttribute('src')) video.src = videoSrc; });
+      return true;
+    };
+    video.addEventListener('seeked', function () {
+      seeking = false;
+      if (!frameCallback && video.readyState >= 2) shown();
+      if (!painted && !waiting) waiting = setTimeout(function () { if (!painted) download(); }, 1500);
+      if (Math.abs(video.currentTime - want) > 0.04) seek();
+    });
+    video.addEventListener('loadedmetadata', function () {
+      if (frameCallback && !painted) video.requestVideoFrameCallback(shown);
+      draw();
+      // Playing once, muted, makes the decoder start; a refusal (Low Power Mode) keeps the poster.
+      if (primed) return;
+      primed = true;
+      var playing = video.play();
+      if (playing && typeof playing.then === 'function') playing.then(function () { video.pause(); draw(); }, function () {});
+    });
     draw = function () { if (!video.duration) return; want = progress * Math.max(0, video.duration - 0.05); frame = want; seek(); };
-    start = function () { video.src = videoSrc; };
+    start = function () { if (!(apple && download())) video.src = videoSrc; };
   }
   function update() {
     scheduled = false;
@@ -799,6 +841,159 @@ announcementBar.render_versions = [{
 [data-block="announcement_bar"][data-text-color] { color:var(--announcement-fg); }`,
 }];
 
+// ─── Render version 26 ─────────────────────────────────────────────────
+
+/**
+ * Timeline progress and numbered markers (render version 26). Colours are
+ * custom properties: --timeline-progress (the fill; progress_color sets it),
+ * --timeline-marker-1..3 (cycled over the markers), --timeline-marker (one
+ * event's marker; the item's color sets it) and --timeline-marker-text.
+ * Scroll progress is a pure CSS scroll-driven animation; without support, with
+ * reduced motion or on a site with reduced motion (data-still) the finished
+ * state shows.
+ */
+const TIMELINE_V26_CSS = `
+/* Render version 26: progress, numbered markers and marker colours */
+[data-block="timeline"] { --timeline-fill:var(--timeline-progress, var(--color-primary, #111)); }
+[data-block="timeline"] .block-timeline-list { counter-reset:timeline-step; }
+[data-block="timeline"] .block-timeline-item { counter-increment:timeline-step; }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+1) { --timeline-cycle:var(--timeline-marker-1, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+2) { --timeline-cycle:var(--timeline-marker-2, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n) { --timeline-cycle:var(--timeline-marker-3, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-marker { --timeline-marker-color:var(--timeline-marker, var(--timeline-cycle, var(--timeline-fill))); box-shadow:inset 0 0 0 3px var(--timeline-marker-color); }
+[data-block="timeline"][data-markers="number"] { --timeline-marker-size:2.25rem; --timeline-indent:3.25rem; }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker { inset-block-start:0; inline-size:var(--timeline-marker-size); block-size:var(--timeline-marker-size); display:grid; place-items:center; font-weight:700; font-size:1rem; line-height:1; font-variant-numeric:tabular-nums; background:var(--timeline-marker-color); color:var(--timeline-marker-text, var(--color-on-primary, #fff)); }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker::before { content:counter(timeline-step); }
+[data-block="timeline"][data-markers="number"] .block-timeline-item:not(:last-child)::before { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-marker { background:var(--timeline-marker-color); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { content:""; position:absolute; inset-block:.8rem calc(-1 * var(--timeline-gap, 2rem) - .3rem); inset-inline-start:.5rem; inline-size:2px; translate:-50% 0; background:var(--timeline-fill); transform-origin:50% 0; }
+[data-block="timeline"][data-progress="scroll"][data-markers="number"] .block-timeline-item:not(:last-child)::after { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+@container (min-width: 46rem) {
+  [data-block="timeline"][data-layout="alternate"] .block-timeline-item:not(:last-child)::before,
+  [data-block="timeline"][data-layout="alternate"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { inset-inline-start:50%; }
+  [data-block="timeline"][data-layout="alternate"][data-markers="number"] .block-timeline-marker { margin-block-start:0; }
+}
+@keyframes typeroll-timeline-line { from { scale:1 0; } to { scale:1 1; } }
+@keyframes typeroll-timeline-marker { from { background-color:var(--color-background, #fff); color:currentColor; } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item { view-timeline-name:--typeroll-timeline-item; view-timeline-axis:block; view-timeline-inset:0% 50%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item:not(:last-child)::after { animation-name:typeroll-timeline-line; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 100%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-marker { animation-name:typeroll-timeline-marker; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 2%; }
+  }
+}`.trim();
+
+const timelineV25 = blockOutputForVersion(timeline, TIMELINE_PROGRESS_RENDER_VERSION - 1);
+timeline.render_versions = [...(timeline.render_versions ?? []), {
+  from: TIMELINE_PROGRESS_RENDER_VERSION,
+  template: swap(swap(timelineV25.template,
+    '<div data-block="timeline" data-layout="{{layout}}">', '<div data-block="timeline" data-layout="{{layout}}" data-progress="{{progress}}" data-markers="{{markers}}"{{#timeline_still}} data-still{{/timeline_still}}{{#timeline_colors}} style="{{timeline_colors}}"{{/timeline_colors}}>'),
+    '<li class="block-timeline-item">', '<li class="block-timeline-item"{{#color}} style="--timeline-marker:{{color}}"{{/color}}>'),
+  styles: `${timelineV25.styles}\n${TIMELINE_V26_CSS}`,
+}];
+
+/**
+ * Before and after on touch screens (render version 26). iOS Safari drags a
+ * range only by its own thumb, which is invisible here, and a tap on the track
+ * does not move it. The stage now takes the pointer: a press or tap anywhere
+ * moves the divider there, and a sideways drag follows the finger, while an
+ * upward or downward swipe still scrolls the page (touch-action: pan-y). The
+ * range stays for the keyboard and assistive technology and is kept in step,
+ * and the knob is a 44px touch target.
+ */
+const BEFORE_AFTER_V26_CSS = `
+/* Render version 26: the stage takes the pointer; the range is for the keyboard. */
+[data-block="before_after"][data-enhanced] .block-ba-stage { cursor:ew-resize; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+[data-block="before_after"][data-enhanced] .block-ba-range { pointer-events:none; }
+[data-block="before_after"][data-enhanced] .block-ba-pane img { pointer-events:none; -webkit-user-drag:none; }
+[data-block="before_after"][data-enhanced] .block-ba-handle::after { inline-size:var(--ba-knob-size, 2.75rem); block-size:var(--ba-knob-size, 2.75rem); min-inline-size:44px; min-block-size:44px; }`.trim();
+
+const BEFORE_AFTER_V26_SCRIPT = `${RUNTIME_GUARD}
+window.TyperollBlocks.register('core/before_after', function (el) {
+  var range = el.querySelector('.block-ba-range');
+  var stage = el.querySelector('.block-ba-stage');
+  if (!range) return;
+  el.setAttribute('data-enhanced', '');
+  range.hidden = false;
+  function update() { el.style.setProperty('--ba-position', range.value + '%'); }
+  range.addEventListener('input', update);
+  update();
+  if (!stage) return;
+  var pointer = null, startX = 0, startY = 0, dragging = false;
+  function moveTo(clientX) {
+    var rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    var value = String(Math.round(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * 100));
+    if (value === range.value) return;
+    range.value = value;
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function start(event) {
+    dragging = true;
+    el.setAttribute('data-dragging', '');
+    try { stage.setPointerCapture(event.pointerId); } catch (e) { /* The pointer is already gone. */ }
+    moveTo(event.clientX);
+  }
+  function stop() {
+    if (dragging) range.dispatchEvent(new Event('change', { bubbles: true }));
+    pointer = null; dragging = false;
+    el.removeAttribute('data-dragging');
+  }
+  stage.addEventListener('pointerdown', function (event) {
+    if (pointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    pointer = event.pointerId; startX = event.clientX; startY = event.clientY;
+    // A mouse or pen moves the divider at once; a finger waits to tell a tap
+    // or sideways drag from a swipe that scrolls the page.
+    if (event.pointerType !== 'touch') {
+      event.preventDefault();
+      if (range.focus) range.focus({ preventScroll: true });
+      start(event);
+    }
+  });
+  stage.addEventListener('pointermove', function (event) {
+    if (event.pointerId !== pointer) return;
+    if (dragging) { moveTo(event.clientX); return; }
+    var dx = Math.abs(event.clientX - startX), dy = Math.abs(event.clientY - startY);
+    if (dx < 6 && dy < 6) return;
+    if (dy >= dx) { pointer = null; return; }
+    start(event);
+  });
+  stage.addEventListener('pointerup', function (event) {
+    if (event.pointerId !== pointer) return;
+    if (!dragging) { dragging = true; moveTo(event.clientX); }
+    stop();
+  });
+  stage.addEventListener('pointercancel', function (event) { if (event.pointerId === pointer) stop(); });
+});`;
+
+const beforeAfterV25 = blockOutputForVersion(beforeAfter, BEFORE_AFTER_POINTER_RENDER_VERSION - 1);
+beforeAfter.render_versions = [...(beforeAfter.render_versions ?? []), {
+  from: BEFORE_AFTER_POINTER_RENDER_VERSION,
+  styles: `${beforeAfterV25.styles}\n${BEFORE_AFTER_V26_CSS}`,
+  script: BEFORE_AFTER_V26_SCRIPT,
+}];
+
+// Render version 26: headline captions and a dark caption tone. Both read the
+// caption_look and caption_tone data attributes on the film (added because
+// this CSS names them), so earlier versions keep their markup.
+const SCROLL_FILM_V26_CSS = `
+[data-block="scroll_film"][data-caption-tone="dark"] { --film-default-bg:var(--color-background, #fff); color:var(--film-fg, var(--color-text, #0e1110)); --color-text-light:color-mix(in srgb, currentColor 72%, transparent); }
+[data-block="scroll_film"][data-caption-tone="dark"][data-film-ready]:not([data-caption-look="headline"]) .block-film-caption { background:rgb(255 255 255 / .6); }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption { font-family:var(--font-heading, inherit); font-weight:var(--h1-weight, 700); letter-spacing:var(--h1-tracking, normal); font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; text-wrap:balance; }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption :is(h1, h2, h3, h4, h5, h6) { font:inherit; letter-spacing:inherit; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { max-inline-size:none; padding:0; border-radius:0; background:none; -webkit-backdrop-filter:none; backdrop-filter:none; font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready]:not([data-caption-tone="dark"]) .block-film-caption { text-shadow:0 2px 24px rgb(0 0 0 / .35); }
+`.trim();
+
+// The white text moves to its own rule so that a dark tone keeps the site's text colour.
+const SCROLL_FILM_LIGHT_TEXT = ' color:var(--film-fg, #fff); --color-text:#fff; --color-text-light:rgb(255 255 255 / .8); }';
+const scrollFilmV25 = blockOutputForVersion(scrollFilm, SCROLL_FILM_CAPTIONS_RENDER_VERSION - 1);
+if (!scrollFilmV25.styles.includes(SCROLL_FILM_LIGHT_TEXT)) throw new Error('scroll_film: the light caption text rule moved');
+scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
+  from: SCROLL_FILM_CAPTIONS_RENDER_VERSION,
+  styles: `${scrollFilmV25.styles.replace(SCROLL_FILM_LIGHT_TEXT, ` }\n[data-block="scroll_film"]:not([data-caption-tone="dark"]) {${SCROLL_FILM_LIGHT_TEXT}`)}\n${SCROLL_FILM_V26_CSS}`,
+}];
+
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];
 
 const STORY_BLOCK_IDS = new Set(STORY_BLOCK_TYPES.map(type => type.id));
@@ -843,6 +1038,12 @@ export function prepareStoryBlock(blockType: BlockType, data: Record<string, unk
     }
   }
   if (type === 'core/stats' && options.reduced) data.count_up = false;
+  if (type === 'core/timeline') {
+    // Render version 26 (read only by its template): a site with reduced motion shows the filled state.
+    data.timeline_still = options.reduced && data.progress === 'scroll' ? 'true' : '';
+    const progress = String(data.progress_color ?? '').trim(), text = String(data.marker_text_color ?? '').trim();
+    data.timeline_colors = `${progress ? `--timeline-progress:${progress};` : ''}${text ? `--timeline-marker-text:${text};` : ''}`;
+  }
   if (type === 'core/svg_animation') {
     data.svg_static = options.reduced ? 'true' : 'false';
     data.pause_label = uiLabel(options.language, 'pause_animation');

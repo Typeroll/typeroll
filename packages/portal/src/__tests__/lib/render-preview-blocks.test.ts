@@ -166,6 +166,24 @@ describe('renderPreview — blocks mode', () => {
     }
   });
 
+  it('lets the editor canvas select the blocks inside a clickable card (render version 26)', async () => {
+    await seedSite();
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.settings(ORG, SITE, MAIN_VERSION_ID), { render_version: 26 });
+    await seedBlockPage([{ id: 'g', type: 'core/grid', data: { cols: 2 }, children: [{ id: 'c', type: 'core/container', data: {}, children: [
+      { id: 'h', type: 'core/heading', data: { text: 'Directory', level: 'h3' } },
+      { id: 'p', type: 'core/prose', data: { html: '<p><a href="/apps/directory/">About Directory</a></p>' } },
+    ] }] }]);
+    const { renderPreview } = await import('../../lib/render-preview');
+    const { CLICKABLE_CARD_EDITOR_CSS } = await import('@typeroll/shared');
+    const preview = (await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID, { allowScripts: true }))!;
+    expect(preview).toContain('data-clickable-card');
+    expect(preview).toMatch(/<a data-card-link(="")? href="\/apps\/directory\/">/);
+    expect(preview).not.toContain(CLICKABLE_CARD_EDITOR_CSS);
+    const canvas = (await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID, { allowScripts: false, editorCanvasId: 'canvas-0123456789abcdef' }))!;
+    expect(canvas).toContain(CLICKABLE_CARD_EDITOR_CSS);
+  });
+
   it('emits no Extension placeholder CSS on preview pages without a mount', async () => {
     await seedSite();
     await seedBlockPage([{ id: 'h', type: 'core/heading', data: { text: 'Home', level: 'h2' } }]);

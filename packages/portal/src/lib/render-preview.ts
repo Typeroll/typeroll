@@ -84,6 +84,7 @@ import {
   routeKind,
   type FormBlockOptions,
   queryDerivedSource,
+  CLICKABLE_CARD_EDITOR_CSS,
 } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { paths } from '@typeroll/shared';
@@ -740,6 +741,7 @@ ${fonts.googleCdn ? '<link rel="preconnect" href="https://fonts.googleapis.com">
         : `<link rel="stylesheet" href="${escapeAttr(url)}">`).join('')
     }${fonts.services.map(url => `<link rel="stylesheet" href="${escapeAttr(url)}">`).join('')}${fonts.plan.families.length ? `<style>${webfontFallbackCss(renderVersion, fonts.plan)}</style>` : ''}
 ${blockCss ? `<style data-blocks="1">${blockCss}</style>` : ''}
+${editorCanvasId && blockCss?.includes('[data-clickable-card]') ? `<style data-editor-canvas-cards="1">${CLICKABLE_CARD_EDITOR_CSS}</style>` : ''}
 ${hideExtensionPlaceholders ? `<style data-tr-extension-mounts="1">${EXTENSION_PLACEHOLDER_HIDDEN_CSS}</style>` : ''}
 ${direction === 'rtl' ? `<style data-direction>${directionCss(direction, renderVersion)}</style>` : ''}
 ${siteStyles ? `<style data-site-styles="1">${platformLayer('styles', siteStyles, renderVersion)}</style>` : ''}
