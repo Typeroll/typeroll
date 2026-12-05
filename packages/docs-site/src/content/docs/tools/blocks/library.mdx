@@ -152,7 +152,25 @@ New blocks (any render version):
   item, up to `cols` per row, `plain`, `cards` or `divided`. Numbers count up
   once as they scroll in (`count_up`); the final figure is in the page.
 - `core/timeline`: date, title, text and an optional image per event, as one
-  line or alternating sides on wide screens.
+  line or alternating sides on wide screens. From render version 26:
+  - `progress: "scroll"` fills the line with colour as each event passes the
+    middle of the screen, and fills each marker when it is reached. It uses the
+    browser's scroll-driven animations without script; browsers without them,
+    visitors who prefer reduced motion and sites with `motion: "reduced"` see
+    the timeline filled. The default `none` keeps a still line.
+  - `markers: "number"` shows each step's number in a larger circle instead of
+    a dot, for process and how-it-works steps. The list stays a numbered list
+    for screen readers; the circles are decorative.
+  - `progress_color` sets the colour the line fills with and the markers take
+    (default: the primary colour), an event's `color` gives its own marker a
+    colour, and `marker_text_color` is the number colour on a filled marker
+    (default: the text colour on the primary colour; choose a dark colour for
+    light markers such as yellow). Colour fields accept theme and palette names,
+    so a site with `colors.cyan`, `colors.magenta` and `colors.yellow` can set
+    `"color": "cyan"` per event. Site CSS can instead set
+    `--timeline-progress`, `--timeline-marker-1`, `--timeline-marker-2` and
+    `--timeline-marker-3` (used in turn) and `--timeline-marker-text` on the
+    block.
 - `core/audio`: an audio file with title, description, cover and a
   transcript link.
 - `core/before_after`: two images with a draggable, keyboard-operable divider;

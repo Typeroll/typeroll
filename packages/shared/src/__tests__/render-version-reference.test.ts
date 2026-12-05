@@ -194,6 +194,11 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     ] },
   },
   {
+    name: 'core__timeline--progress-numbers', from: 26,
+    block: { id: 'ref', type: 'core/timeline', data: { progress: 'scroll', markers: 'number', progress_color: 'accent', marker_text_color: 'text',
+      items: [{ title: 'Brief', text: '<p>What we make</p>', color: 'primary' }, { title: 'Draft' }, { title: 'Publish' }] } },
+  },
+  {
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
     block: { id: 'ref', type: 'core/show_if', data: { condition: 'site.fields.show_booking' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Book a time</p>' } }] },
   },

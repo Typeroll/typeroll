@@ -20,6 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
+import { blockOutputForVersion, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -133,9 +134,16 @@ const timeline: BlockType = {
       { name: 'text', type: 'richtext', label: 'Text' },
       { name: 'image', type: 'image', label: 'Image' },
       { name: 'image_alt', type: 'text', label: 'Image description' },
+      { name: 'color', type: 'color', label: 'Marker colour', min_render_version: 26 },
     ] },
     { name: 'layout', type: 'select', label: 'Layout', options: ['line', 'alternate'], option_labels: ['One line', 'Alternating sides on wide screens'], default: 'line' },
     { name: 'heading_level', type: 'select', label: 'Heading level', options: ['h2', 'h3', 'h4', 'h5'], default: 'h3', min_render_version: 16 },
+    // Render version 26: steps that fill in as the visitor scrolls, and numbered markers.
+    { name: 'progress', type: 'select', label: 'Progress', options: ['none', 'scroll'], option_labels: ['None', 'The line and markers fill in as the visitor scrolls'], default: 'none', min_render_version: 26,
+      help: 'With scroll, the line fills with colour as each event passes the middle of the screen and its marker fills when reached. Browsers without scroll-driven animations, visitors who prefer reduced motion and sites with reduced motion show it filled.' },
+    { name: 'markers', type: 'select', label: 'Markers', options: ['dot', 'number'], option_labels: ['Dot', 'Step number in a circle'], default: 'dot', min_render_version: 26 },
+    { name: 'progress_color', type: 'color', label: 'Line and marker colour', min_render_version: 26, help: 'The colour the line fills with and the markers take. Default: the primary colour. An event\'s own marker colour wins for its marker.' },
+    { name: 'marker_text_color', type: 'color', label: 'Number colour on a filled marker', min_render_version: 26, help: 'Default: the text colour on the primary colour. Choose a dark colour for light markers such as yellow.' },
   ],
   template: `<div data-block="timeline" data-layout="{{layout}}"><ol class="block-timeline-list">{{#each items}}<li class="block-timeline-item"><span class="block-timeline-marker" aria-hidden="true"></span><div class="block-timeline-body">{{#date}}<p class="block-timeline-date">{{date}}</p>{{/date}}{{#title}}<h3 class="block-timeline-title">{{title}}</h3>{{/title}}{{#image}}<img class="block-timeline-image" src="{{image}}" alt="{{image_alt}}" loading="lazy" decoding="async" />{{/image}}<div class="block-timeline-text">{{{text}}}</div></div></li>{{/each}}</ol></div>`,
   styles: `
@@ -799,6 +807,57 @@ announcementBar.render_versions = [{
 [data-block="announcement_bar"][data-text-color] { color:var(--announcement-fg); }`,
 }];
 
+// ─── Render version 26 ─────────────────────────────────────────────────
+
+/**
+ * Timeline progress and numbered markers (render version 26). Colours are
+ * custom properties: --timeline-progress (the fill; progress_color sets it),
+ * --timeline-marker-1..3 (cycled over the markers), --timeline-marker (one
+ * event's marker; the item's color sets it) and --timeline-marker-text.
+ * Scroll progress is a pure CSS scroll-driven animation; without support, with
+ * reduced motion or on a site with reduced motion (data-still) the finished
+ * state shows.
+ */
+const TIMELINE_V26_CSS = `
+/* Render version 26: progress, numbered markers and marker colours */
+[data-block="timeline"] { --timeline-fill:var(--timeline-progress, var(--color-primary, #111)); }
+[data-block="timeline"] .block-timeline-list { counter-reset:timeline-step; }
+[data-block="timeline"] .block-timeline-item { counter-increment:timeline-step; }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+1) { --timeline-cycle:var(--timeline-marker-1, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+2) { --timeline-cycle:var(--timeline-marker-2, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n) { --timeline-cycle:var(--timeline-marker-3, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-marker { --timeline-marker-color:var(--timeline-marker, var(--timeline-cycle, var(--timeline-fill))); box-shadow:inset 0 0 0 3px var(--timeline-marker-color); }
+[data-block="timeline"][data-markers="number"] { --timeline-marker-size:2.25rem; --timeline-indent:3.25rem; }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker { inset-block-start:0; inline-size:var(--timeline-marker-size); block-size:var(--timeline-marker-size); display:grid; place-items:center; font-weight:700; font-size:1rem; line-height:1; font-variant-numeric:tabular-nums; background:var(--timeline-marker-color); color:var(--timeline-marker-text, var(--color-on-primary, #fff)); }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker::before { content:counter(timeline-step); }
+[data-block="timeline"][data-markers="number"] .block-timeline-item:not(:last-child)::before { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-marker { background:var(--timeline-marker-color); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { content:""; position:absolute; inset-block:.8rem calc(-1 * var(--timeline-gap, 2rem) - .3rem); inset-inline-start:.5rem; inline-size:2px; translate:-50% 0; background:var(--timeline-fill); transform-origin:50% 0; }
+[data-block="timeline"][data-progress="scroll"][data-markers="number"] .block-timeline-item:not(:last-child)::after { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+@container (min-width: 46rem) {
+  [data-block="timeline"][data-layout="alternate"] .block-timeline-item:not(:last-child)::before,
+  [data-block="timeline"][data-layout="alternate"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { inset-inline-start:50%; }
+  [data-block="timeline"][data-layout="alternate"][data-markers="number"] .block-timeline-marker { margin-block-start:0; }
+}
+@keyframes typeroll-timeline-line { from { scale:1 0; } to { scale:1 1; } }
+@keyframes typeroll-timeline-marker { from { background-color:var(--color-background, #fff); color:currentColor; } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item { view-timeline-name:--typeroll-timeline-item; view-timeline-axis:block; view-timeline-inset:0% 50%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item:not(:last-child)::after { animation-name:typeroll-timeline-line; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 100%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-marker { animation-name:typeroll-timeline-marker; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 2%; }
+  }
+}`.trim();
+
+const timelineV25 = blockOutputForVersion(timeline, TIMELINE_PROGRESS_RENDER_VERSION - 1);
+timeline.render_versions = [...(timeline.render_versions ?? []), {
+  from: TIMELINE_PROGRESS_RENDER_VERSION,
+  template: swap(swap(timelineV25.template,
+    '<div data-block="timeline" data-layout="{{layout}}">', '<div data-block="timeline" data-layout="{{layout}}" data-progress="{{progress}}" data-markers="{{markers}}"{{#timeline_still}} data-still{{/timeline_still}}{{#timeline_colors}} style="{{timeline_colors}}"{{/timeline_colors}}>'),
+    '<li class="block-timeline-item">', '<li class="block-timeline-item"{{#color}} style="--timeline-marker:{{color}}"{{/color}}>'),
+  styles: `${timelineV25.styles}\n${TIMELINE_V26_CSS}`,
+}];
+
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];
 
 const STORY_BLOCK_IDS = new Set(STORY_BLOCK_TYPES.map(type => type.id));
@@ -843,6 +902,12 @@ export function prepareStoryBlock(blockType: BlockType, data: Record<string, unk
     }
   }
   if (type === 'core/stats' && options.reduced) data.count_up = false;
+  if (type === 'core/timeline') {
+    // Render version 26 (read only by its template): a site with reduced motion shows the filled state.
+    data.timeline_still = options.reduced && data.progress === 'scroll' ? 'true' : '';
+    const progress = String(data.progress_color ?? '').trim(), text = String(data.marker_text_color ?? '').trim();
+    data.timeline_colors = `${progress ? `--timeline-progress:${progress};` : ''}${text ? `--timeline-marker-text:${text};` : ''}`;
+  }
   if (type === 'core/svg_animation') {
     data.svg_static = options.reduced ? 'true' : 'false';
     data.pause_label = uiLabel(options.language, 'pause_animation');

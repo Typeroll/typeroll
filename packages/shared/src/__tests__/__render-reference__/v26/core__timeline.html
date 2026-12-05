@@ -1,4 +1,4 @@
-<div data-block="timeline" data-layout="line"><ol class="block-timeline-list"></ol></div>
+<div data-block="timeline" data-layout="line" data-progress="none" data-markers="dot"><ol class="block-timeline-list"></ol></div>
 
 /* css */
 @layer typeroll.platform{
@@ -45,6 +45,35 @@
   [data-block="timeline"][data-layout="alternate"] .block-timeline-item:nth-child(odd) .block-timeline-body { grid-column:1; grid-row:1; text-align:end; }
   [data-block="timeline"][data-layout="alternate"] .block-timeline-item:nth-child(odd) .block-timeline-image { margin-inline-start:auto; }
   [data-block="timeline"][data-layout="alternate"] .block-timeline-item:nth-child(even) .block-timeline-body { grid-column:3; grid-row:1; }
+}
+/* Render version 26: progress, numbered markers and marker colours */
+[data-block="timeline"] { --timeline-fill:var(--timeline-progress, var(--color-primary, #111)); }
+[data-block="timeline"] .block-timeline-list { counter-reset:timeline-step; }
+[data-block="timeline"] .block-timeline-item { counter-increment:timeline-step; }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+1) { --timeline-cycle:var(--timeline-marker-1, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n+2) { --timeline-cycle:var(--timeline-marker-2, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-item:nth-child(3n) { --timeline-cycle:var(--timeline-marker-3, var(--timeline-fill)); }
+[data-block="timeline"] .block-timeline-marker { --timeline-marker-color:var(--timeline-marker, var(--timeline-cycle, var(--timeline-fill))); box-shadow:inset 0 0 0 3px var(--timeline-marker-color); }
+[data-block="timeline"][data-markers="number"] { --timeline-marker-size:2.25rem; --timeline-indent:3.25rem; }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker { inset-block-start:0; inline-size:var(--timeline-marker-size); block-size:var(--timeline-marker-size); display:grid; place-items:center; font-weight:700; font-size:1rem; line-height:1; font-variant-numeric:tabular-nums; background:var(--timeline-marker-color); color:var(--timeline-marker-text, var(--color-on-primary, #fff)); }
+[data-block="timeline"][data-markers="number"] .block-timeline-marker::before { content:counter(timeline-step); }
+[data-block="timeline"][data-markers="number"] .block-timeline-item:not(:last-child)::before { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-marker { background:var(--timeline-marker-color); }
+[data-block="timeline"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { content:""; position:absolute; inset-block:.8rem calc(-1 * var(--timeline-gap, 2rem) - .3rem); inset-inline-start:.5rem; inline-size:2px; translate:-50% 0; background:var(--timeline-fill); transform-origin:50% 0; }
+[data-block="timeline"][data-progress="scroll"][data-markers="number"] .block-timeline-item:not(:last-child)::after { inset-inline-start:calc(var(--timeline-marker-size) / 2); }
+@container (min-width: 46rem) {
+  [data-block="timeline"][data-layout="alternate"] .block-timeline-item:not(:last-child)::before,
+  [data-block="timeline"][data-layout="alternate"][data-progress="scroll"] .block-timeline-item:not(:last-child)::after { inset-inline-start:50%; }
+  [data-block="timeline"][data-layout="alternate"][data-markers="number"] .block-timeline-marker { margin-block-start:0; }
+}
+@keyframes typeroll-timeline-line { from { scale:1 0; } to { scale:1 1; } }
+@keyframes typeroll-timeline-marker { from { background-color:var(--color-background, #fff); color:currentColor; } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item { view-timeline-name:--typeroll-timeline-item; view-timeline-axis:block; view-timeline-inset:0% 50%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-item:not(:last-child)::after { animation-name:typeroll-timeline-line; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 100%; }
+    [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-marker { animation-name:typeroll-timeline-marker; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 2%; }
+  }
 }
 
 /* block defaults */
