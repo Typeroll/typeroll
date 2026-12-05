@@ -26,7 +26,7 @@ import { resolveExtensionVersion } from '../../lib/extensions/resolution';
 import { buildExtensionRuntimeSnapshot } from '../../lib/extensions/runtime-snapshot';
 import { verifyExtensionAssets } from '../../lib/extensions/assets';
 import { ContractCallError, listExtensionVariants } from '../../lib/extensions/contract-calls';
-import { collectContractMounts, prepareExtensionMarkup } from '../../lib/extensions/contract-markup';
+import { collectContractMounts, ContractMarkupUnavailableError, prepareExtensionMarkup } from '../../lib/extensions/contract-markup';
 import { extensionBlockType } from '../../lib/extensions/provision';
 import { resolveAppFormEndpoint } from '../../lib/apps/form-endpoint';
 import { publicationConfigDigest } from '../../lib/publishing/derivation-providers';
@@ -231,7 +231,7 @@ describe('default markup at publication', () => {
     const frozen = {
       settings: { language: 'sv' },
       pages: [
-        { id: 'p1', language: 'sv', blocks: [{ id: 'b', type: 'core/section', data: {}, children: [{ id: 'm', type, data: { variant: 'lunch-page' } }] }] },
+        { id: 'p1', language: 'sv', slug: 'advanced-design', path: '/apps/advanced-design', blocks: [{ id: 'b', type: 'core/section', data: {}, children: [{ id: 'm', type, data: { variant: 'lunch-page' } }] }] },
         { id: 'p2', language: 'en', content_mode: 'html', html_content: `<x-extension block="${type}" variant="series-7" />` },
       ],
       partials: [{ id: 'footer', blocks: [{ id: 'f', type, data: {} }] }],
@@ -247,6 +247,14 @@ describe('default markup at publication', () => {
     expect([...[...mounts.values()][0]!.keys()].sort()).toEqual([
       'next-occurrence|lunch-page|sv', 'next-occurrence|series-7|en', 'next-occurrence|standard|en', 'next-occurrence|standard|sv',
     ]);
+  });
+
+  it('records where each mount is used', async () => {
+    const { installation, snapshot, frozen } = await site();
+    const { locations } = collectContractMounts(frozen, snapshot);
+    expect(locations.get(`${installation.id}\nnext-occurrence|lunch-page|sv`)).toEqual(['/apps/advanced-design']);
+    expect(locations.get(`${installation.id}\nnext-occurrence|series-7|en`)).toEqual(['/']);
+    expect(locations.get(`${installation.id}\nnext-occurrence|standard|en`)).toEqual(['partial footer']);
   });
 
   it('calls the app once and freezes markup, content-addressed files and styles', async () => {
@@ -274,26 +282,77 @@ describe('default markup at publication', () => {
     ['an unsupported type', { name: 'x.html', content_type: 'text/html', body_base64: js }],
     ['a path as name', { name: '../x.js', content_type: 'text/javascript', body_base64: js }],
     ['an oversized file', { name: 'big.js', content_type: 'text/javascript', body_base64: Buffer.alloc(2 * 1024 * 1024 + 1).toString('base64') }],
-  ])('treats %s as a failed answer', async (_label, asset) => {
+  ])('fails the publication on %s without retrying it', async (_label, asset) => {
     const { snapshot, frozen } = await site();
+    const sleep = vi.fn(async () => {});
     transport.answer.mockResolvedValue({ status: 200, data: { markup: {}, assets: [asset] } });
-    const result = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null });
-    expect(result.warnings[0]).toMatch(/^extension_default_markup_unavailable: com\.typeroll\.recurring-events/);
+    await expect(prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null, sleep })).rejects.toBeInstanceOf(ContractMarkupUnavailableError);
+    expect(transport.calls).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
-  it('reuses the previous publication\'s markup, files and styles when the app fails, else leaves mounts empty', async () => {
+  const answerAll = async (_url: string, body: { mounts: Array<{ key: string }> }) => ({ status: 200, data: {
+    markup: Object.fromEntries(body.mounts.map((mount) => [mount.key, `<div>${mount.key}</div>`])) } });
+  const dnsFailure = () => Object.assign(new Error('queryA ENOTFOUND typeroll-advanced-design-production-c1.example.workers.dev'), { code: 'ENOTFOUND' });
+
+  it('retries a transient failure with a short backoff and publishes what the app then answers', async () => {
+    const { installation, snapshot, frozen } = await site();
+    const sleep = vi.fn(async () => {});
+    transport.answer.mockRejectedValueOnce(dnsFailure()).mockImplementation(answerAll);
+    const result = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null, sleep });
+    expect(transport.calls).toHaveLength(2);
+    expect(sleep.mock.calls).toEqual([[500]]);
+    expect(result.warnings).toEqual([]);
+    expect(Object.keys(result.markup!.apps[installation.id]!.markup)).toHaveLength(4);
+    expect(result.markup!.apps[installation.id]!.markup['next-occurrence|lunch-page|sv']).toBe('<div>next-occurrence|lunch-page|sv</div>');
+  });
+
+  it('retries HTTP 503 but not HTTP 404', async () => {
+    const { snapshot, frozen } = await site();
+    const sleep = vi.fn(async () => {});
+    transport.answer.mockResolvedValueOnce({ status: 503, data: {} }).mockImplementation(answerAll);
+    expect((await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null, sleep })).warnings).toEqual([]);
+    expect(transport.calls).toHaveLength(2);
+    transport.calls.length = 0;
+    transport.answer.mockReset().mockResolvedValue({ status: 404, data: {} });
+    await expect(prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null, sleep })).rejects.toThrow('The app answered HTTP 404');
+    expect(transport.calls).toHaveLength(1);
+  });
+
+  it('fails the publication, naming page, component and cause, when the app keeps failing', async () => {
+    const { installation, snapshot, frozen } = await site();
+    const sleep = vi.fn(async () => {});
+    transport.answer.mockRejectedValue(dnsFailure());
+    const failure = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null, sleep }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ContractMarkupUnavailableError);
+    expect(transport.calls).toHaveLength(4);
+    expect(sleep.mock.calls).toEqual([[500], [1500], [4000]]);
+    const error = failure as ContractMarkupUnavailableError;
+    expect(error.code).toBe('extension_default_markup_unavailable');
+    expect(error.message).toContain(`The app ${ID} could not provide the default markup of component next-occurrence (variant lunch-page) on /apps/advanced-design: queryA ENOTFOUND`);
+    expect(error.message).toContain('(after 4 attempts)');
+    expect(error.message).toContain('3 other app mounts are affected too.');
+    expect(error.message).toContain('the live site has not changed');
+    expect(error.missing).toHaveLength(4);
+    expect(error.missing[0]).toMatchObject({ installation_id: installation.id, extension_id: ID, component_id: 'next-occurrence', variant: 'lunch-page', language: 'sv', locations: ['/apps/advanced-design'] });
+  });
+
+  it('reuses the previous publication\'s markup, files and styles when the app fails, and fails for mounts it does not cover', async () => {
     const { installation, snapshot, frozen } = await site();
     const asset = { path: '/_assets/apps/com-typeroll-recurring-events/0123456789abcdef/ev.css', content_type: 'text/css', body_base64: css };
-    const prior: { extension_markup: FrozenExtensionMarkup } = { extension_markup: { format: 1, default_language: 'sv', apps: { [installation.id]: {
-      extension_id: ID, markup: { [extensionMarkupKey('next-occurrence', 'lunch-page', 'sv')]: '<p>Förra</p>', 'next-occurrence|gone|sv': '<p>Gammal</p>' },
-      assets: [asset], styles: [asset.path] } } } };
+    const keys = ['next-occurrence|lunch-page|sv', 'next-occurrence|series-7|en', 'next-occurrence|standard|en', 'next-occurrence|standard|sv'];
+    const prior = (covered: string[]): { extension_markup: FrozenExtensionMarkup } => ({ extension_markup: { format: 1, default_language: 'sv', apps: { [installation.id]: {
+      extension_id: ID, markup: { ...Object.fromEntries(covered.map((key) => [key, `<p>Förra ${key}</p>`])), 'next-occurrence|gone|sv': '<p>Gammal</p>' },
+      assets: [asset], styles: [asset.path] } } } });
     transport.answer.mockRejectedValue(new Error('timeout'));
-    const reused = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior });
-    expect(reused.markup!.apps[installation.id]).toEqual({ extension_id: ID, markup: { 'next-occurrence|lunch-page|sv': '<p>Förra</p>' }, assets: [asset], styles: [asset.path] });
-    expect(reused.warnings).toEqual([`extension_default_markup_unavailable: ${ID} (${installation.id}): timeout. Reused the previous publication's markup for 1 of 4 mounts.`]);
-    const empty = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null });
-    expect(empty.markup!.apps).toEqual({});
-    expect(empty.warnings[0]).toContain('Its 4 mounts stay empty until the app answers.');
+    const reused = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: prior(keys) });
+    expect(reused.markup!.apps[installation.id]).toEqual({ extension_id: ID, markup: Object.fromEntries(keys.map((key) => [key, `<p>Förra ${key}</p>`])), assets: [asset], styles: [asset.path] });
+    expect(reused.warnings).toEqual([`extension_default_markup_unavailable: ${ID} (${installation.id}): timeout. Reused the previous publication's markup for 4 of 4 mounts.`]);
+    const partial = await prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: prior([extensionMarkupKey('next-occurrence', 'lunch-page', 'sv')]) })
+      .catch((error: unknown) => error) as ContractMarkupUnavailableError;
+    expect(partial).toBeInstanceOf(ContractMarkupUnavailableError);
+    expect(partial.missing.map((item) => `${item.component_id}|${item.variant}|${item.language}`).sort()).toEqual(keys.slice(1));
+    await expect(prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null })).rejects.toThrow('could not provide the default markup');
   });
 
   it('changes nothing for a site without contract mounts', async () => {

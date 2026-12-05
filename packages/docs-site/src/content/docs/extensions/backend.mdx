@@ -402,10 +402,15 @@ POST {api.base_url}{default_markup.path}
   every page with a mount of your app, before the site's own CSS, so the base
   look is in place before any JavaScript runs.
 
-If you do not answer (or answer something invalid) the previous publication's
-markup, files and styles are reused, else the mounts stay empty, and the
-publication records an `extension_default_markup_unavailable` warning. It never
-fails. New default markup reaches a site at its next ordinary publication.
+A publication retries a transient failure (name resolution, connection,
+timeout, HTTP 408, 429 or 5xx) up to three times within about six seconds. If
+you still do not answer (or answer something invalid) the previous
+publication's markup, files and styles are reused and the publication records an
+`extension_default_markup_unavailable` warning. From Core 0.3.90, a mount the
+previous publication cannot fill (a new page, component or variant) stops the
+publication before anything goes live instead of publishing an empty component:
+the job fails with the same code and names the page, component and cause. New
+default markup reaches a site at its next ordinary publication.
 
 ## Authenticated product guides (Core 0.2.9)
 

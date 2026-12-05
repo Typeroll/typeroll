@@ -15,7 +15,8 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION } from './render-version.js';
+import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
 import { navigationForm } from './navigation-form.js';
@@ -171,6 +172,9 @@ const container: BlockType = {
     { name: 'background_image', type: 'image', label: 'Background image' },
     { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], default: 'auto' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
+    // Render version 26: a card in a grid with one link destination opens it from anywhere (clickable-cards.ts).
+    { name: 'clickable', type: 'select', label: 'Clickable card', options: ['auto', 'off'], option_labels: ['Automatic (in a grid, a card whose links all go to one address opens it from anywhere on the card)', 'Off (only the links themselves are clickable)'], default: 'auto', min_render_version: 26,
+      help: 'Applies to a container placed directly in a grid. With Automatic, when every link in the card goes to the same address, the whole card, including its image and heading, opens that address. Its own link stays the one link for keyboard and screen reader users, and buttons in the card keep working. Cards with links to several addresses, form fields or embedded players stay as they are.' },
     { name: 'icon_pairing', type: 'select', label: 'Icon beside content', options: ['auto', 'off'], option_labels: ['Automatic (an icon followed by content sits beside it)', 'Off (every block stacks)'], default: 'auto', min_render_version: 16 },
   ],
   // Convention: every `responsive: true` field is exposed as a CSS var
@@ -2379,6 +2383,9 @@ atVersion16(search, ({ styles }) => ({
 atVersion16(tableOfContents, ({ template }) => ({
   template: edit(template, ['<strong>{{title}}</strong><ol>', '<strong class="block-toc-title">{{title}}</strong><ol class="block-toc-list">']),
 }));
+
+// Render version 26: the styles of clickable cards travel with the grid (clickable-cards.ts).
+grid.render_versions = [...(grid.render_versions ?? []), { from: CLICKABLE_CARDS_RENDER_VERSION, styles: `${blockOutputForVersion(grid, CLICKABLE_CARDS_RENDER_VERSION - 1).styles}\n${CLICKABLE_CARD_CSS}` }];
 
 export const TIER1_BLOCK_TYPES: readonly BlockType[] = [
   // Layout

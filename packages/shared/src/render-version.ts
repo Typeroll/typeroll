@@ -274,7 +274,34 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Background images of sections, containers and calls to action load in the smaller AVIF and WebP versions that image blocks use, sized for phones and for larger screens, and the first section\'s background is preloaded in that version. Site CSS that matches [style*="--bg-image:url("] no longer matches backgrounds that have such versions.',
     ],
   },
+  {
+    version: 26, core_version: '0.3.90', title: 'Clickable cards, timeline progress, a before/after slider for touch and headline film captions',
+    changes: [
+      'A card in a grid (a container that is a direct child of a grid) opens its link from anywhere on the card, including its image and heading, when everything that links in it goes to one address. The card\'s own link is stretched over the card; no link is added, so keyboard and screen reader users meet the same links as before. Buttons and other controls in the card keep working, and the card shows a focus outline while its link has keyboard focus. A hover zoom on an image in the card follows the whole card.',
+      'A card stays as it was when it links to two or more addresses or to none, is itself a link, holds form fields, a player or an embedded frame, or its container sets clickable: "off". As with any link, dragging over the text of a clickable card follows the link instead of selecting the text.',
+      'A timeline can fill in as the visitor scrolls (progress: "scroll"): the line between the markers fills with colour as each event passes the middle of the screen, and each marker fills when it is reached. Browsers without scroll-driven animations, visitors who prefer reduced motion and sites with reduced motion see it filled. Without the setting a timeline looks as before.',
+      'A timeline can show step numbers in larger circles instead of dots (markers: "number"). The line and markers take progress_color (default: the primary colour), an event can have its own marker colour (color), and the number colour on a filled marker is marker_text_color. Site CSS can set --timeline-progress, --timeline-marker-1, --timeline-marker-2 and --timeline-marker-3 (used in turn) and --timeline-marker-text.',
+      'Before and after: a press or tap anywhere on the images moves the divider there, and dragging sideways follows the finger or pointer, also on iPhone and iPad, where the divider could only be moved by an invisible thumb before. Swiping up or down still scrolls the page. The knob is at least 44px (--ba-knob-size), and the arrow keys still move the divider.',
+      'A scroll film\'s captions can be large headlines straight on the film (caption_look: "headline"): the heading font and weight at up to 7rem, without the dark panel. caption_tone: "dark" sets them in the site\'s text colour for a light film; the default light tone is white with a soft shadow. A film with a dark tone and no background colour of its own sits on the page background. Without script and for reduced motion the captions follow the still image in the same look.',
+      'Key figures follow the text colour of the section or container around them when it sets one: the figure takes that colour instead of the theme\'s primary colour, so white text over a dark background or video keeps white figures too. A figure colour of their own (value_color) and the cards look, which has its own background, keep their colours. A section with its own text colour carries data-text-color.',
+    ],
+  },
 ];
+
+/** Render version from which a card in a grid with one link destination is clickable everywhere (clickable-cards.ts). */
+export const CLICKABLE_CARDS_RENDER_VERSION = 26;
+
+/** Render version from which the before/after stage follows the pointer and its knob is a 44px touch target (story-blocks.ts). */
+export const BEFORE_AFTER_POINTER_RENDER_VERSION = 26;
+
+/** Render version from which a timeline can fill in on scroll and number its markers (story-blocks.ts). */
+export const TIMELINE_PROGRESS_RENDER_VERSION = 26;
+
+/** Render version from which a scroll film's captions can be large headlines and dark text (story-blocks.ts). */
+export const SCROLL_FILM_CAPTIONS_RENDER_VERSION = 26;
+
+/** Render version from which a section with its own text colour marks it (data-text-color) and key figures follow it (core-blocks.ts, story-blocks.ts). */
+export const SECTION_TEXT_COLOR_RENDER_VERSION = 26;
 
 /** Render version from which background images use their AVIF/WebP variants. */
 export const BACKGROUND_VARIANTS_RENDER_VERSION = 25;

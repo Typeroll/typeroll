@@ -503,7 +503,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           frozen.derivation = { receipts: derivation.receipts, cache_keys: derivation.cache_keys,
             ...(derivation.skipped.length > 0 ? { skipped: derivation.skipped } : {}) };
         }
-        // App contract default markup: asked once per build, frozen (the next build's fallback), never fatal.
+        // App contract default markup: asked once per build (transient failures retried), frozen as the next build's
+        // fallback. A mount neither the app nor the previous publication fills stops the publication before deployment.
         const appMarkup = await measurePublicationStep('extension_markup', () => prepareExtensionMarkup({ orgId: args.orgId, siteId: args.siteId, frozen, snapshot: publicRuntime.extensions, prior }));
         if (appMarkup.markup) frozen.extension_markup = appMarkup.markup;
         markupWarnings = appMarkup.warnings;
@@ -1220,6 +1221,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       ...(error instanceof ProviderError ? { provider: error.provider, http_status: error.status, provider_codes: error.codes, provider_reason: error.reason, provider_operation: error.operation, provider_error_types: error.errorTypes } : {}),
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
+      ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
       ...(failedJob?.git_publication ? { hosting_group_id: failedJob.git_publication.hosting_group_id ?? 'default', hosting_account_id: failedJob.git_publication.account_id, project: failedJob.git_publication.project } : {}) };
     // An unclassified error reaches the job only as publication_internal_error: log what it was (ECH7F4UqvST8aaG2uMrB).
     const errorCode = (error as { code?: unknown } | null)?.code;

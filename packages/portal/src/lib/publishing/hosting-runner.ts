@@ -203,7 +203,8 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       if (derivation.receipts.length > 0 || derivation.skipped.length > 0) {
         frozen.derivation = { receipts: derivation.receipts, cache_keys: derivation.cache_keys, ...(derivation.skipped.length > 0 ? { skipped: derivation.skipped } : {}) };
       }
-      // App contract default markup: asked once per build, frozen (the next build's fallback), never fatal.
+      // App contract default markup: asked once per build (transient failures retried), frozen as the next build's
+      // fallback. A mount neither the app nor the previous publication fills stops the publication before deployment.
       const appMarkup = await prepareExtensionMarkup({ orgId: args.orgId, siteId: args.siteId, frozen, snapshot: publicRuntime.extensions, prior });
       if (appMarkup.markup) frozen.extension_markup = appMarkup.markup;
       const markupWarnings = appMarkup.warnings;
@@ -378,6 +379,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       ...(error instanceof DerivationError ? { provider: error.provider } : {}),
       ...(error instanceof ConnectionError && error.details?.build_diagnostic ? { diagnostic: error.details.build_diagnostic } : {}),
       ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_media) ? { missing_media: error.details.missing_media, missing_media_total: error.details.missing_media_total } : {}),
+      ...(error instanceof ConnectionError && Array.isArray(error.details?.missing_extension_markup) ? { missing_extension_markup: error.details.missing_extension_markup } : {}),
       ...(error instanceof ConnectionError && error.details?.cloudflare_errors ? { provider: 'Cloudflare', provider_operation: error.details.operation, http_status: error.details.http_status } : {}) };
     const internal = failure.code === 'publication_internal_error' && error instanceof Error
       ? { error_name: error.name, error_message: redactFailureText(error.message) } : {};

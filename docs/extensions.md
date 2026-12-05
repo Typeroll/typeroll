@@ -365,11 +365,19 @@ Authorization: Bearer <assertion, token_use "default_markup", body_sha256>
 
 The answer is frozen with the publication (`extension_markup`), so default
 markup changes reach a site at its next ordinary build and never trigger one.
-When the app does not answer, answers with an error or answers something
+A publication retries a transient failure (name resolution, connection,
+timeout, HTTP 408, 429 or 5xx) up to three times within about six seconds.
+When the app still does not answer, answers with an error or answers something
 invalid, the previous publication's markup for those mounts is reused together
-with its assets and styles, else the mounts stay empty. The publication never
-fails on it: each fallback is a non-blocking `extension_default_markup_unavailable`
-warning in `job.warnings`.
+with its assets and styles, with a non-blocking
+`extension_default_markup_unavailable` warning in `job.warnings`. A mount the
+previous publication cannot fill stops the publication before anything goes
+live (Core 0.3.90): the job fails with `job.failure.code`
+`extension_default_markup_unavailable`, `job.error` names the app, component,
+page and cause, and `job.failure.missing_extension_markup` lists the affected
+mounts (`installation_id`, `extension_id`, `component_id`, `variant`,
+`language`, `locations`, `reason`; at most 20). Publish again once the app
+answers. Empty app components are never published.
 
 Previews that run scripts (preview links and revision previews) make the same
 call for the mounts of the page they show, in its language, with the same

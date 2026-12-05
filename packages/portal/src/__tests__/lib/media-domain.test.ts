@@ -4,13 +4,19 @@ import { shareCopyTarget } from '../../../../../scripts/fixtures/static-publicat
 
 // An isolated media host on a synthetic zone; no request leaves the test.
 const state = vi.hoisted(() => ({ domains: new Map<string, any>(), rules: null as any[] | null, writes: [] as Array<{ path: string; body: any }>,
-  organization: { media_host: null as string | null, dns_mode: 'automatic' as 'automatic' | 'external' }, responses: new Map<string, () => Response>() }));
+  organization: { media_host: null as string | null, dns_mode: 'automatic' as 'automatic' | 'external' }, responses: new Map<string, () => Response>(),
+  cors: null as { rules: any[] } | null, corsPuts: [] as any[], corsFails: false }));
 vi.mock('../../lib/publishing/connections', async original => ({ ...await original<object>(),
   getConnection: vi.fn(async () => ({ cloudflare: { account_id: 'acct', public_bucket: 'public' }, revision: 'r1' })) }));
 vi.mock('../../lib/publishing/domain-config', () => ({ getOrganizationDomains: vi.fn(async () => state.organization) }));
 vi.mock('../../lib/publishing/domain-provider', () => ({ findPublishingZone: vi.fn(async () => ({ id: 'zone', name: 'example.test' })) }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: vi.fn(async () => async (path: string, options: any = {}) => {
   const domain = path.match(/\/domains\/custom\/(.+)$/)?.[1];
+  if (path === '/accounts/acct/r2/buckets/public/cors') {
+    if (state.corsFails) throw new Error('CORS write denied');
+    if (options.method === 'PUT') { state.corsPuts.push(options.body); state.cors = options.body; return {}; }
+    return state.cors ?? (options.missing ? null : Promise.reject(new Error('no CORS policy')));
+  }
   if (options.method === 'POST') {
     state.writes.push({ path, body: options.body });
     if (path.endsWith('/domains/custom')) state.domains.set(options.body.domain, { domain: options.body.domain, enabled: true, zoneId: 'zone', status: { ownership: 'active', ssl: 'active' } });
@@ -57,6 +63,7 @@ beforeEach(async () => {
   vi.mocked(getConnection).mockReset().mockResolvedValue(connected());
   vi.mocked(cloudflareClient).mockReset().mockImplementation(defaultClient);
   state.domains.clear(); state.rules = null; state.writes.length = 0; state.responses.clear();
+  state.cors = null; state.corsPuts.length = 0; state.corsFails = false;
   state.organization = { media_host: null, dns_mode: 'automatic' };
   vi.mocked(safeFetch).mockClear();
 });
@@ -140,6 +147,27 @@ it('provisions a new site media host, its namespace rule, and proves the bytes',
   expect(state.writes.map(write => write.path)).toEqual([
     '/accounts/acct/r2/buckets/public/domains/custom', '/zones/zone/rulesets']);
   expect(state.rules).toEqual([rule('media/site123')]);
+});
+
+it('gives the public bucket a read-only CORS rule first, keeps other rules, and writes it once', async () => {
+  const live = { id: 'typeroll-live-0123456789abcdef', allowed: { origins: ['https://www.isolated-fixture.test'], methods: ['GET', 'HEAD'] }, maxAgeSeconds: 3600 };
+  state.cors = { rules: [live] };
+  serve(manifest().entries[0].cdn_url, bytes);
+  expect(await preparePublicMediaDelivery('org', manifest())).toMatchObject({ ready: true });
+  expect(state.corsPuts).toEqual([{ rules: [{ id: 'typeroll-public-media-read', allowed: { origins: ['*'], methods: ['GET', 'HEAD'], headers: ['range'] },
+    exposeHeaders: ['Content-Range', 'Content-Length', 'Accept-Ranges'], maxAgeSeconds: 86400 }, live] }]);
+  expect(await preparePublicMediaDelivery('org', manifest())).toMatchObject({ ready: true });
+  expect(state.corsPuts).toHaveLength(1);
+});
+
+it('delivers media when the CORS rule cannot be written', async () => {
+  state.corsFails = true;
+  serve(manifest().entries[0].cdn_url, bytes);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(await preparePublicMediaDelivery('org', manifest())).toMatchObject({ ready: true });
+    expect(warn.mock.calls[0]![0]).toContain('public_media_cors_not_updated');
+  } finally { warn.mockRestore(); }
 });
 
 it('finishes a partially failed provisioning without recreating what exists', async () => {

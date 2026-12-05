@@ -21,9 +21,40 @@ The AI agent calls `list_block_types` first to see the built-in and custom types
   kept. `lang` (**Language of this part**) marks a part written in another
   language than the page; see
   [a part of a page in another language](#a-part-of-a-page-in-another-language).
-- `core/grid` — N-column grid that wraps automatically
+- `core/grid` — N-column grid that wraps automatically. From render version
+  26 its containers are cards that can be clickable everywhere; see
+  [clickable cards](#clickable-cards-render-version-26).
 - `core/columns` — 2-slot Left/Right container for asymmetric layouts
 - `core/spacer`, `core/divider`
+
+### Clickable cards (render version 26)
+
+From [render version 26](../../settings/#render-versions), a container placed
+directly in a `core/grid` is a card. When every link in the card goes to the
+same address, the whole card opens that address: a click on its image, heading,
+text or background follows the link, as on an overview of apps or services
+where each card ends with "About …" or "Read more".
+
+- Nothing is added to the content. The card's own link (preferably a text or
+  button link rather than a linked image) is stretched over the card, so
+  keyboard and screen reader users meet the same links and tab stops as
+  before. While that link has keyboard focus, the card shows a focus outline;
+  pointing at the card shows the link's hover style, and a `hover_zoom` image
+  in the card zooms with it.
+- Buttons and other focusable controls in the card stay above the stretched
+  link and keep working.
+- A card stays as it was when it links to two or more addresses or to none,
+  is itself a link (`tag: "a"`), holds form fields, an embedded frame or a
+  video or audio player, or holds a clickable card of its own.
+- `clickable` (**Clickable card**) on the container: `auto` (default) or
+  `off`, which keeps only the links themselves clickable.
+- As with any link, dragging over the text of a clickable card follows the
+  link instead of selecting the text.
+- In the editor canvas a click still selects the block under the pointer.
+
+Do not wrap such a card in a link container or repeat its link on the image or
+heading to make it clickable; on version 26 it already is. Sites on earlier
+versions render their cards as before.
 
 ### Content + marketing
 
@@ -120,12 +151,37 @@ New blocks (any render version):
 - `core/stats` (key figures): a figure, label and optional description per
   item, up to `cols` per row, `plain`, `cards` or `divided`. Numbers count up
   once as they scroll in (`count_up`); the final figure is in the page.
+  Figures use the primary colour, or `value_color`. From render version 26
+  they take the text colour of a section or container that sets one
+  (`text_color`), such as white over a video; `value_color` and the `cards`
+  look keep their own colours.
 - `core/timeline`: date, title, text and an optional image per event, as one
-  line or alternating sides on wide screens.
+  line or alternating sides on wide screens. From render version 26:
+  - `progress: "scroll"` fills the line with colour as each event passes the
+    middle of the screen, and fills each marker when it is reached. It uses the
+    browser's scroll-driven animations without script; browsers without them,
+    visitors who prefer reduced motion and sites with `motion: "reduced"` see
+    the timeline filled. The default `none` keeps a still line.
+  - `markers: "number"` shows each step's number in a larger circle instead of
+    a dot, for process and how-it-works steps. The list stays a numbered list
+    for screen readers; the circles are decorative.
+  - `progress_color` sets the colour the line fills with and the markers take
+    (default: the primary colour), an event's `color` gives its own marker a
+    colour, and `marker_text_color` is the number colour on a filled marker
+    (default: the text colour on the primary colour; choose a dark colour for
+    light markers such as yellow). Colour fields accept theme and palette names,
+    so a site with `colors.cyan`, `colors.magenta` and `colors.yellow` can set
+    `"color": "cyan"` per event. Site CSS can instead set
+    `--timeline-progress`, `--timeline-marker-1`, `--timeline-marker-2` and
+    `--timeline-marker-3` (used in turn) and `--timeline-marker-text` on the
+    block.
 - `core/audio`: an audio file with title, description, cover and a
   transcript link.
 - `core/before_after`: two images with a draggable, keyboard-operable divider;
-  side by side without script.
+  side by side without script. From render version 26 a tap or press anywhere
+  on the images moves the divider there and a sideways drag follows the finger,
+  also on iPhone and iPad; swiping up or down still scrolls the page. The knob
+  is at least 44px (`--ba-knob-size`).
 - `core/announcement_bar`: a short message with a link, in primary, surface or
   dark colors. Visitors can close it; it stays closed in that browser until the
   message changes. Put it at the top of the header template.
@@ -138,9 +194,22 @@ New blocks (any render version):
   `/media/film/frame-{nnnn}.webp` with `frame_count`, optionally a phone
   pattern) or a list (`frames`, with `frames_phone` for phones), or a `video` file. Frames are smoothest:
   export 60–200 WebP or AVIF frames about 1600–2000 px wide. A video plays
-  smoothly when every frame is a keyframe. Without script and for reduced
+  smoothly when every frame is a keyframe; give it a `poster`, which shows
+  until the video has painted its first frame. Safari, and any browser whose
+  first frame does not appear, downloads the whole video before scrubbing it
+  (keep it under about 25 MB); a video on another domain needs CORS for that
+  and otherwise streams as before. Media on the organization's media host has
+  it: from Core 0.3.90 Typeroll gives the public media bucket a read-only CORS
+  rule (GET and HEAD from any origin, with `Range`) when the media host is set
+  up and when a site is published. Without script and for reduced
   motion the block is its still image (`poster`, or the first frame) followed
-  by the captions.
+  by the captions. From render version 26, `caption_look: "headline"` sets
+  the captions as large headlines in the heading font straight on the film,
+  without the dark panel (also in the still version), and
+  `caption_tone: "dark"` sets them in the site's text colour for a light film
+  (a panel turns light; without a `background` the film sits on the page
+  background). The default light tone is white, with a soft shadow on
+  headlines.
 
 - `core/svg_animation`: an SVG drawing (`svg`, pasted markup; scripts and
   event attributes are removed) that animates. `effect`: `draw` (all lines

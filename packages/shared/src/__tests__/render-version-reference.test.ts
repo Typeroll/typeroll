@@ -101,6 +101,16 @@ const SNIPPETS: Partial<RenderBlocksOptions> = {
   context: { site: { language: 'en', live_base_url: 'https://media.example.invalid/live' } },
 };
 
+/** A card like those on an overview page: image, heading and text. */
+function sampleCard(id: string, html: string, data: Record<string, unknown> = {}, extra: Block[] = []): Block {
+  return { id, type: 'core/container', data, children: [
+    { id: `${id}-image`, type: 'core/image', data: { src: '/media/sample.jpg', alt: 'Sample', width: 'full', fit: 'cover' } },
+    { id: `${id}-heading`, type: 'core/heading', data: { text: 'Sample card', level: 'h3' } },
+    { id: `${id}-text`, type: 'core/prose', data: { html } },
+    ...extra,
+  ] };
+}
+
 /** Extra samples for parts of a block that the default sample leaves empty. */
 const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?: Partial<RenderBlocksOptions> }> = [
   {
@@ -166,6 +176,37 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
   {
     name: 'core__button--icon-before', from: 23,
     block: { id: 'ref', type: 'core/button', data: { label: 'Download', href: '/sample.pdf', icon: 'arrow-right', icon_position: 'before' } },
+  },
+  // Render version 26: cards in a grid (clickable-cards.ts).
+  {
+    name: 'core__grid--clickable-cards', from: 26,
+    block: { id: 'ref', type: 'core/grid', data: { cols: 2 }, children: [
+      sampleCard('one-link', '<p>Short description.</p><p><a href="/apps/directory/">About Directory</a></p>'),
+      sampleCard('with-button', '<p><a href="/apps/forms/">About Forms</a></p>', {}, [{ id: 'with-button-html', type: 'core/html', data: { html: '<button type="button">Copy</button>' } }]),
+    ] },
+  },
+  {
+    name: 'core__grid--plain-cards', from: 26,
+    block: { id: 'ref', type: 'core/grid', data: { cols: 3 }, children: [
+      sampleCard('two-links', '<p><a href="/apps/directory/">Directory</a> or <a href="/apps/forms/">Forms</a></p>'),
+      sampleCard('opt-out', '<p><a href="/apps/directory/">About Directory</a></p>', { clickable: 'off' }),
+      sampleCard('no-link', '<p>No link</p>'),
+    ] },
+  },
+  {
+    name: 'core__timeline--progress-numbers', from: 26,
+    block: { id: 'ref', type: 'core/timeline', data: { progress: 'scroll', markers: 'number', progress_color: 'accent', marker_text_color: 'text',
+      items: [{ title: 'Brief', text: '<p>What we make</p>', color: 'primary' }, { title: 'Draft' }, { title: 'Publish' }] } },
+  },
+  {
+    name: 'core__section--text-colour-stats', from: 26,
+    block: { id: 'ref', type: 'core/section', data: { text_color: '#ffffff', background: '#111111' }, children: [
+      { id: 'ref-stats', type: 'core/stats', data: { items: [{ value: '4 GB', label: 'Largest upload' }, { value: '20', label: 'Clips joined' }], count_up: false } }] },
+  },
+  {
+    name: 'core__scroll_film--headline-dark', from: 26,
+    block: { id: 'ref', type: 'core/scroll_film', data: { video: '/media/film.mp4', poster: '/media/still.jpg', caption_look: 'headline', caption_tone: 'dark',
+      captions: [{ text: '<p>Write once</p>' }, { text: '<p>Publish everywhere</p>', start: 50, position: 'center', align: 'center' }] } },
   },
   {
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
