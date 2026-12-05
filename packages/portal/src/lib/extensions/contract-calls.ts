@@ -21,7 +21,8 @@ import { extensionIssuer, signInstallationAssertion } from './auth';
 import { resolveExtensionVersion } from './resolution';
 
 export class ContractCallError extends Error {
-  constructor(message: string, readonly status = 502, readonly code = 'contract_app_unavailable') {
+  /** `transient`: the app may answer on a later attempt (HTTP 408, 429 or 5xx). */
+  constructor(message: string, readonly status = 502, readonly code = 'contract_app_unavailable', readonly transient = false) {
     super(message);
     this.name = 'ContractCallError';
   }
@@ -45,7 +46,9 @@ export async function callContractApp(
     bodySha256: createHash('sha256').update(JSON.stringify(body)).digest('hex'),
   });
   const response = await requestApprovedAdmin(url, request, token, extensionIssuer(), limits);
-  if (response.status < 200 || response.status >= 300) throw new ContractCallError(`The app answered HTTP ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    throw new ContractCallError(`The app answered HTTP ${response.status}`, 502, 'contract_app_unavailable', response.status === 408 || response.status === 429 || response.status >= 500);
+  }
   if (!response.data || typeof response.data !== 'object' || Array.isArray(response.data)) throw new ContractCallError('The app returned no JSON object');
   return response.data as Record<string, unknown>;
 }

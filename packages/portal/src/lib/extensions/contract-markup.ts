@@ -5,15 +5,19 @@
 // collected from the projected publication, each app is called once per
 // declared `default_markup` path with all of its mounts, and the answer is
 // frozen as `extension_markup` (shared/extension-markup.ts writes it into the
-// built pages). The frozen value doubles as the fallback store: when an app
-// does not answer, or answers something invalid, the previous publication's
-// markup, files and styles for that app are reused, else its mounts stay
-// empty. A publication never fails on default markup; each fallback becomes
-// a non-blocking warning on the job. A preview asks the same way for the
-// mounts of the page it renders (preview-markup.ts).
+// built pages). A publication retries transient network failures (DNS,
+// connection, timeout, HTTP 408/429/5xx) a few times with a short backoff.
+// The frozen value doubles as the fallback store: when an app still does not
+// answer, or answers something invalid, the previous publication's markup,
+// files and styles for those mounts are reused with a non-blocking warning on
+// the job. A mount the previous publication cannot fill fails the publication
+// (fail closed) instead of publishing an empty app component. A preview asks
+// the same way for the mounts of the page it renders (preview-markup.ts),
+// without retries, and never fails on it.
 
 import { createHash } from 'node:crypto';
 import {
+  EXTENSION_DEFAULT_VARIANT,
   EXTENSION_MARKUP_FORMAT,
   extensionContractVariant,
   extensionMarkupKey,
@@ -27,7 +31,9 @@ import {
   type FrozenExtensionMarkupApp,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
-import { callContractApp } from './contract-calls';
+import { ConnectionError } from '../publishing/connections';
+import { pagePathSegment } from '../site-urls';
+import { callContractApp, ContractCallError } from './contract-calls';
 
 export const MAX_MARKUP_BYTES = 256 * 1024;
 export const MAX_ASSET_BYTES = 2 * 1024 * 1024;
@@ -40,11 +46,21 @@ export interface Mount { key: string; component_id: string; variant: string; lan
 export const LANGUAGE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const language = (value: unknown, fallback: string) => typeof value === 'string' && LANGUAGE.test(value) ? value : fallback;
 
+/** Where a mount is used, for error messages: `{installation id}\n{mount key}` → page paths and global content. */
+export type MountLocations = Map<string, string[]>;
+const locationKey = (installationId: string, key: string) => `${installationId}\n${key}`;
+
+const GLOBAL_CONTENT: Record<string, string> = { partials: 'partial', pageTemplates: 'page template', blockTypes: 'block type', contentTypes: 'content type' };
+
+function pageLocation(page: any): string {
+  try { return `/${pagePathSegment(page)}`; } catch { return typeof page?.id === 'string' ? `page ${page.id}` : 'a page'; }
+}
+
 /** Every contract mount in the frozen content, keyed by installation. Global content (partials, templates) mounts in every site language. */
 export function collectContractMounts(
   frozen: Record<string, any>,
   snapshot: Pick<ExtensionRuntimeSnapshot, 'installations'>,
-): { mounts: Map<string, Map<string, Mount>>; defaultLanguage: string } {
+): { mounts: Map<string, Map<string, Mount>>; defaultLanguage: string; locations: MountLocations } {
   const byBlockType = new Map<string, { installation: string; component: string }>();
   for (const installation of snapshot.installations ?? []) {
     for (const component of installation.components ?? []) {
@@ -55,6 +71,8 @@ export function collectContractMounts(
   const languages = new Set([defaultLanguage, ...(frozen.pages ?? []).map((page: any) => language(page?.language, defaultLanguage)),
     ...(frozen.settings?.language_sections ?? []).map((section: any) => language(section?.language, defaultLanguage))]);
   const mounts = new Map<string, Map<string, Mount>>();
+  const locations: MountLocations = new Map();
+  let location = '';
   const add = (blockTypeId: string, rawVariant: unknown, inLanguages: Iterable<string>) => {
     const found = byBlockType.get(blockTypeId);
     if (!found) return;
@@ -64,6 +82,9 @@ export function collectContractMounts(
     for (const lang of inLanguages) {
       const key = extensionMarkupKey(found.component, variant, lang);
       forApp.set(key, { key, component_id: found.component, variant, language: lang });
+      const where = locations.get(locationKey(found.installation, key)) ?? [];
+      if (!where.includes(location)) where.push(location);
+      locations.set(locationKey(found.installation, key), where);
     }
   };
   const directive = /<x-extension\b([^>]*)>/gi;
@@ -87,9 +108,17 @@ export function collectContractMounts(
     }
     for (const child of Object.values(record)) walk(child, inLanguages, depth + 1);
   };
-  for (const page of frozen.pages ?? []) walk(page, [language(page?.language, defaultLanguage)]);
-  for (const field of ['partials', 'pageTemplates', 'blockTypes', 'contentTypes']) walk(frozen[field], languages);
-  return { mounts, defaultLanguage };
+  for (const page of frozen.pages ?? []) {
+    location = pageLocation(page);
+    walk(page, [language(page?.language, defaultLanguage)]);
+  }
+  for (const [field, label] of Object.entries(GLOBAL_CONTENT)) {
+    for (const entry of Array.isArray(frozen[field]) ? frozen[field] : frozen[field] ? [frozen[field]] : []) {
+      location = `${label} ${typeof entry?.name === 'string' && entry.name ? entry.name : typeof entry?.id === 'string' ? entry.id : ''}`.trim();
+      walk(entry, languages);
+    }
+  }
+  return { mounts, defaultLanguage, locations };
 }
 
 /** Validate an app's answer for one call; throws on anything Core cannot freeze. */
@@ -164,7 +193,56 @@ export function validatedAnswer(extensionId: string, request: ContractMarkupRequ
     await request(installation, release, path, { mounts: requested.map(({ key, component_id, variant, language }) => ({ key, component_id, variant, language })) }));
 }
 
-/** Call each app once per declared `default_markup` path for its mounts; failures fall back to `prior`, else empty. */
+const TRANSIENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENODATA', 'ESERVFAIL', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED',
+  'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'dns_failed']);
+const TRANSIENT_MESSAGE = /\b(?:ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b/;
+
+/**
+ * A failure another attempt may not repeat: name resolution (an app's new
+ * hostname can miss briefly after a deploy), connection, timeout, or HTTP
+ * 408/429/5xx. Invalid answers and other HTTP errors are not retried.
+ */
+export function isTransientMarkupFailure(error: unknown): boolean {
+  if (error instanceof ContractCallError) return error.transient;
+  const failure = error as { name?: unknown; code?: unknown; message?: unknown; cause?: { code?: unknown } } | null;
+  if (!failure || typeof failure !== 'object') return false;
+  if (failure.name === 'AbortError' || failure.name === 'TimeoutError') return true;
+  if (TRANSIENT_CODES.has(String(failure.code)) || TRANSIENT_CODES.has(String(failure.cause?.code))) return true;
+  // undici reports network failures as TypeError('fetch failed') with the reason in `cause`.
+  if (error instanceof TypeError && failure.message === 'fetch failed') return true;
+  return typeof failure.message === 'string' && TRANSIENT_MESSAGE.test(failure.message);
+}
+
+/** Pauses between attempts of one publication call: four attempts within about six seconds. */
+export const PUBLICATION_RETRY_DELAYS_MS = [500, 1500, 4000];
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A mount the app could not fill and no earlier publication covers. */
+export interface MissingContractMarkup { installation_id: string; extension_id: string; component_id: string; variant: string; language: string; locations: string[]; reason: string }
+
+/** Thrown instead of publishing empty app components; the live site keeps serving. */
+export class ContractMarkupUnavailableError extends ConnectionError {
+  constructor(readonly missing: MissingContractMarkup[]) {
+    const [first] = missing;
+    const where = (item: MissingContractMarkup) => item.locations.length ? item.locations.slice(0, 3).join(', ') + (item.locations.length > 3 ? ` and ${item.locations.length - 3} more` : '') : 'the site';
+    const others = missing.length - 1;
+    super(`The app ${first!.extension_id} could not provide the default markup of component ${first!.component_id}` +
+      `${first!.variant === EXTENSION_DEFAULT_VARIANT ? '' : ` (variant ${first!.variant})`} on ${where(first!)}: ${first!.reason}.` +
+      `${others ? ` ${others} other app ${others === 1 ? 'mount is' : 'mounts are'} affected too.` : ''}` +
+      ' The publication stopped instead of publishing empty app components; the live site has not changed. Publish again once the app answers.',
+    502, 'extension_default_markup_unavailable', { missing_extension_markup: missing.slice(0, 20) });
+    this.name = 'ContractMarkupUnavailableError';
+  }
+}
+
+/**
+ * Call each app once per declared `default_markup` path for its mounts.
+ * Transient failures are retried after each of `retryDelaysMs`; what still
+ * fails falls back to `prior`. With `failClosed`, a mount neither the app nor
+ * `prior` fills throws ContractMarkupUnavailableError; otherwise it stays
+ * empty with a warning.
+ */
 export async function requestContractMarkup(args: {
   orgId: string;
   siteId: string;
@@ -174,10 +252,16 @@ export async function requestContractMarkup(args: {
   prior?: { extension_markup?: FrozenExtensionMarkup } | null;
   request?: ContractMarkupRequest;
   answer?: (extensionId: string, request: ContractMarkupRequest) => ContractMarkupAnswer;
+  retryDelaysMs?: number[];
+  sleep?: (ms: number) => Promise<void>;
+  failClosed?: { locations: MountLocations };
 }): Promise<{ markup: FrozenExtensionMarkup; warnings: string[] }> {
   const request = args.request ?? defaultRequest;
+  const delays = args.retryDelaysMs ?? [];
+  const sleep = args.sleep ?? wait;
   const store = getStore();
   const warnings: string[] = [];
+  const missing: MissingContractMarkup[] = [];
   const apps: FrozenExtensionMarkup['apps'] = {};
   for (const [installationId, appMounts] of args.mounts) {
     const runtime = args.snapshot.installations.find((item) => item.installation_id === installationId)!;
@@ -185,7 +269,15 @@ export async function requestContractMarkup(args: {
       const previous = previousApp(args.prior?.extension_markup, installationId, requested);
       const reused = previous ? Object.keys(previous.markup).length : 0;
       if (previous) mergeApp(apps[installationId] ??= { extension_id: runtime.extension_id, markup: {}, assets: [], styles: [] }, previous);
-      warnings.push(`extension_default_markup_unavailable: ${runtime.extension_id} (${installationId}): ${reason.replace(/[\r\n]+/g, ' ').slice(0, 300)}. ` +
+      const text = reason.replace(/[\r\n]+/g, ' ').slice(0, 300);
+      if (args.failClosed) {
+        for (const mount of requested) {
+          if (previous && typeof previous.markup[mount.key] === 'string') continue;
+          missing.push({ installation_id: installationId, extension_id: runtime.extension_id, component_id: mount.component_id, variant: mount.variant,
+            language: mount.language, locations: args.failClosed.locations.get(locationKey(installationId, mount.key)) ?? [], reason: text });
+        }
+      }
+      warnings.push(`extension_default_markup_unavailable: ${runtime.extension_id} (${installationId}): ${text}. ` +
         (reused ? `Reused the previous publication's markup for ${reused} of ${requested.length} mounts.` : `Its ${requested.length} ${requested.length === 1 ? 'mount stays' : 'mounts stay'} empty until the app answers.`));
     };
     const installation = await store.getDoc<ExtensionInstallation>(paths.extensionInstallation(args.orgId, args.siteId, installationId));
@@ -200,21 +292,29 @@ export async function requestContractMarkup(args: {
     }
     const answer = (args.answer ?? validatedAnswer)(runtime.extension_id, request);
     for (const [path, requested] of byPath) {
-      try {
-        const app = await answer(installation, release, path, requested);
-        mergeApp(apps[installationId] ??= { extension_id: runtime.extension_id, markup: {}, assets: [], styles: [] }, app);
-      } catch (error) {
-        fail(requested, error instanceof Error ? error.message : 'the app did not answer');
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const app = await answer(installation, release, path, requested);
+          mergeApp(apps[installationId] ??= { extension_id: runtime.extension_id, markup: {}, assets: [], styles: [] }, app);
+          break;
+        } catch (error) {
+          if (attempt < delays.length && isTransientMarkupFailure(error)) { await sleep(delays[attempt]!); continue; }
+          const reason = error instanceof Error ? error.message : 'the app did not answer';
+          fail(requested, attempt ? `${reason} (after ${attempt + 1} attempts)` : reason);
+          break;
+        }
       }
     }
   }
+  if (missing.length) throw new ContractMarkupUnavailableError(missing);
   return { markup: { format: EXTENSION_MARKUP_FORMAT, default_language: args.defaultLanguage, apps }, warnings };
 }
 
 /**
  * Ask every contract app for its mounts' default markup. Returns undefined
  * markup when the site has no contract mount, so other publications do not
- * change shape.
+ * change shape. Fails closed: throws ContractMarkupUnavailableError rather
+ * than freeze a mount that neither the app nor the previous publication fills.
  */
 export async function prepareExtensionMarkup(args: {
   orgId: string;
@@ -223,8 +323,10 @@ export async function prepareExtensionMarkup(args: {
   snapshot: Pick<ExtensionRuntimeSnapshot, 'installations'>;
   prior?: { extension_markup?: FrozenExtensionMarkup } | null;
   request?: ContractMarkupRequest;
+  retryDelaysMs?: number[];
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<{ markup?: FrozenExtensionMarkup; warnings: string[] }> {
-  const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
+  const { mounts, defaultLanguage, locations } = collectContractMounts(args.frozen, args.snapshot);
   if (!mounts.size) return { warnings: [] };
-  return requestContractMarkup({ ...args, mounts, defaultLanguage });
+  return requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: args.retryDelaysMs ?? PUBLICATION_RETRY_DELAYS_MS, failClosed: { locations } });
 }
