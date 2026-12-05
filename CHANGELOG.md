@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.90
+
+- Publish MCP 0.45.174 with the new block fields `clickable` (container) and `progress`, `markers`, `progress_color`, `marker_text_color` and the event `color` (timeline), and `caption_look` and `caption_tone` (scroll film); existing tool contracts remain compatible.
+- Add render version 26: a card in a grid (a container directly in a `core/grid`) whose links all go to one address opens it from anywhere on the card, including its image and heading. The card's own link is stretched over the card, so keyboard and screen reader users meet the same links as before; buttons in the card keep working, and the card shows a focus outline while its link has keyboard focus. Cards with links to several addresses, form fields or embedded players stay as they are, and `clickable: "off"` turns it off for one container. The editor canvas still selects the block under the pointer.
+- Render version 26: a timeline can fill in as the visitor scrolls (`progress: "scroll"`): the line fills with colour as each event passes the middle of the screen and each marker fills when reached, with the browser's scroll-driven animations and no script. Without them, with reduced motion or on a site with reduced motion it shows filled. `markers: "number"` shows step numbers in larger circles. `progress_color`, an event's `color` and `marker_text_color` set the colours; site CSS can set `--timeline-progress` and `--timeline-marker-1` to `--timeline-marker-3`.
+- Render version 26: the before/after divider moves to where a finger taps or a mouse presses on the images and follows a sideways drag, also on iPhone and iPad, where only the range's invisible thumb could move it. Swiping up or down still scrolls the page, the arrow keys still work and the knob is at least 44px.
+- Render version 26: a scroll film's captions can be large headlines in the heading font straight on the film (`caption_look: "headline"`, up to 7rem, without the dark panel, also in the still version without script or with reduced motion), and `caption_tone: "dark"` sets captions in the site's text colour for a light film. The default stays the white panel.
+- Sites change only when they upgrade, with one fix that applies to every render version when a site is next published: a scroll film with a video keeps its still image until the video has painted a frame. iOS Safari reported a seek as done before it had decoded anything, so the film showed only its dark background on iPhone. The film now starts the decoder with one muted play and pause, and Safari, or a browser whose first seek paints nothing within 1.5 seconds, downloads the whole video before scrubbing it; if that download fails the video streams as before.
+
 ## 0.3.89
 
 - Publish MCP 0.45.173 with clearer descriptions for `install_extension` and `call_extension_admin`; existing tool contracts remain compatible.
