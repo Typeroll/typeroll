@@ -196,7 +196,13 @@ New blocks (any render version):
   (keep it under about 25 MB); a video on another domain needs CORS for that
   and otherwise streams as before. Without script and for reduced
   motion the block is its still image (`poster`, or the first frame) followed
-  by the captions.
+  by the captions. From render version 26, `caption_look: "headline"` sets
+  the captions as large headlines in the heading font straight on the film,
+  without the dark panel (also in the still version), and
+  `caption_tone: "dark"` sets them in the site's text colour for a light film
+  (a panel turns light; without a `background` the film sits on the page
+  background). The default light tone is white, with a soft shadow on
+  headlines.
 
 - `core/svg_animation`: an SVG drawing (`svg`, pasted markup; scripts and
   event attributes are removed) that animates. `effect`: `draw` (all lines

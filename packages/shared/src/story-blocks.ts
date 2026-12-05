@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -467,6 +467,10 @@ const scrollFilm: BlockType = {
     { name: 'length', type: 'select', label: 'Scroll length', options: ['short', 'medium', 'long'], option_labels: ['Short (2½ screens)', 'Medium (4 screens)', 'Long (6 screens)'], default: 'medium' },
     { name: 'fit', type: 'select', label: 'Fit', options: ['cover', 'contain'], default: 'cover' },
     { name: 'background', type: 'color', label: 'Background color' },
+    { name: 'caption_look', type: 'select', label: 'Caption look', options: ['panel', 'headline'], option_labels: ['Panel', 'Headline'], default: 'panel', min_render_version: 26,
+      help: 'Panel: text on a dark, blurred panel. Headline: large text in the heading font straight on the film, for a few words at a time.' },
+    { name: 'caption_tone', type: 'select', label: 'Caption colour', options: ['light', 'dark'], option_labels: ['Light', 'Dark'], default: 'light', min_render_version: 26,
+      help: 'Light: white text, for a dark film. Dark: the site\'s text colour, for a light film; a panel turns light. Without a background colour the film then sits on the page background.' },
     { name: 'captions', type: 'array', label: 'Captions', fields: [
       { name: 'text', type: 'richtext', label: 'Text' },
       { name: 'start', type: 'number', label: 'Show from (% of the film)', min: 0, max: 100 },
@@ -967,6 +971,27 @@ beforeAfter.render_versions = [...(beforeAfter.render_versions ?? []), {
   from: BEFORE_AFTER_POINTER_RENDER_VERSION,
   styles: `${beforeAfterV25.styles}\n${BEFORE_AFTER_V26_CSS}`,
   script: BEFORE_AFTER_V26_SCRIPT,
+}];
+
+// Render version 26: headline captions and a dark caption tone. Both read the
+// caption_look and caption_tone data attributes on the film (added because
+// this CSS names them), so earlier versions keep their markup.
+const SCROLL_FILM_V26_CSS = `
+[data-block="scroll_film"][data-caption-tone="dark"] { --film-default-bg:var(--color-background, #fff); color:var(--film-fg, var(--color-text, #0e1110)); --color-text-light:color-mix(in srgb, currentColor 72%, transparent); }
+[data-block="scroll_film"][data-caption-tone="dark"][data-film-ready]:not([data-caption-look="headline"]) .block-film-caption { background:rgb(255 255 255 / .6); }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption { font-family:var(--font-heading, inherit); font-weight:var(--h1-weight, 700); letter-spacing:var(--h1-tracking, normal); font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; text-wrap:balance; }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption :is(h1, h2, h3, h4, h5, h6) { font:inherit; letter-spacing:inherit; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { max-inline-size:none; padding:0; border-radius:0; background:none; -webkit-backdrop-filter:none; backdrop-filter:none; font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready]:not([data-caption-tone="dark"]) .block-film-caption { text-shadow:0 2px 24px rgb(0 0 0 / .35); }
+`.trim();
+
+// The white text moves to its own rule so that a dark tone keeps the site's text colour.
+const SCROLL_FILM_LIGHT_TEXT = ' color:var(--film-fg, #fff); --color-text:#fff; --color-text-light:rgb(255 255 255 / .8); }';
+const scrollFilmV25 = blockOutputForVersion(scrollFilm, SCROLL_FILM_CAPTIONS_RENDER_VERSION - 1);
+if (!scrollFilmV25.styles.includes(SCROLL_FILM_LIGHT_TEXT)) throw new Error('scroll_film: the light caption text rule moved');
+scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
+  from: SCROLL_FILM_CAPTIONS_RENDER_VERSION,
+  styles: `${scrollFilmV25.styles.replace(SCROLL_FILM_LIGHT_TEXT, ` }\n[data-block="scroll_film"]:not([data-caption-tone="dark"]) {${SCROLL_FILM_LIGHT_TEXT}`)}\n${SCROLL_FILM_V26_CSS}`,
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];

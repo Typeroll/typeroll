@@ -1,4 +1,4 @@
-<section data-block="scroll_film" data-length="medium" data-fit="cover" style="--film-bg:var(--film-default-bg, #0b0b0d)" data-block-type="core/scroll_film"><div class="block-film-stage"><img class="block-film-poster" src="" alt="" loading="lazy" decoding="async" /><div class="block-film-captions"></div></div></section>
+<section data-block="scroll_film" data-length="medium" data-fit="cover" style="--film-bg:var(--film-default-bg, #0b0b0d)" data-caption-look="panel" data-caption-tone="light" data-block-type="core/scroll_film"><div class="block-film-stage"><img class="block-film-poster" src="" alt="" loading="lazy" decoding="async" /><div class="block-film-captions"></div></div></section>
 
 /* css */
 @layer typeroll.platform{
@@ -29,7 +29,8 @@
 /* core/scroll_film */
 /* A film placed directly in the page runs edge to edge, like a section. */
 .page-content--blocks > [data-block="scroll_film"][data-length][data-fit] { max-width:none; margin-inline:0; padding-inline:0; }
-[data-block="scroll_film"] { --film-length:4; position:relative; background:var(--film-bg); color:var(--film-fg, #fff); --color-text:#fff; --color-text-light:rgb(255 255 255 / .8); }
+[data-block="scroll_film"] { --film-length:4; position:relative; background:var(--film-bg); }
+[data-block="scroll_film"]:not([data-caption-tone="dark"]) { color:var(--film-fg, #fff); --color-text:#fff; --color-text-light:rgb(255 255 255 / .8); }
 [data-block="scroll_film"][data-length="short"] { --film-length:2.5; }
 [data-block="scroll_film"][data-length="long"] { --film-length:6; }
 /* The still version: the image, then the captions in order. */
@@ -50,6 +51,12 @@
 [data-block="scroll_film"][data-film-ready] .block-film-caption[data-position="center"] { align-self:center; }
 [data-block="scroll_film"][data-film-ready] .block-film-caption[data-align="center"] { justify-self:center; text-align:center; }
 [data-block="scroll_film"][data-film-ready] .block-film-caption[data-align="end"] { justify-self:end; }
+[data-block="scroll_film"][data-caption-tone="dark"] { --film-default-bg:var(--color-background, #fff); color:var(--film-fg, var(--color-text, #0e1110)); --color-text-light:color-mix(in srgb, currentColor 72%, transparent); }
+[data-block="scroll_film"][data-caption-tone="dark"][data-film-ready]:not([data-caption-look="headline"]) .block-film-caption { background:rgb(255 255 255 / .6); }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption { font-family:var(--font-heading, inherit); font-weight:var(--h1-weight, 700); letter-spacing:var(--h1-tracking, normal); font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; text-wrap:balance; }
+[data-block="scroll_film"][data-caption-look="headline"] .block-film-caption :is(h1, h2, h3, h4, h5, h6) { font:inherit; letter-spacing:inherit; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { max-inline-size:none; padding:0; border-radius:0; background:none; -webkit-backdrop-filter:none; backdrop-filter:none; font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready]:not([data-caption-tone="dark"]) .block-film-caption { text-shadow:0 2px 24px rgb(0 0 0 / .35); }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

@@ -199,6 +199,11 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
       items: [{ title: 'Brief', text: '<p>What we make</p>', color: 'primary' }, { title: 'Draft' }, { title: 'Publish' }] } },
   },
   {
+    name: 'core__scroll_film--headline-dark', from: 26,
+    block: { id: 'ref', type: 'core/scroll_film', data: { video: '/media/film.mp4', poster: '/media/still.jpg', caption_look: 'headline', caption_tone: 'dark',
+      captions: [{ text: '<p>Write once</p>' }, { text: '<p>Publish everywhere</p>', start: 50, position: 'center', align: 'center' }] } },
+  },
+  {
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
     block: { id: 'ref', type: 'core/show_if', data: { condition: 'site.fields.show_booking' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Book a time</p>' } }] },
   },
