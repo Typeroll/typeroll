@@ -85,7 +85,8 @@ import { comparePageValues, pageSort } from './page-options.js';
 import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-policy.js';
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { clickableCardContent } from './clickable-cards.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -278,6 +279,12 @@ export interface RenderBlocksOptions {
   globalBlockStack?: string[];
   /** Internal: composed block types being rendered, outermost first, to stop cycles. */
   compositionStack?: string[];
+  /**
+   * Internal: the blocks being rendered are the cells of a core/grid. A
+   * container there is a card (clickable-cards.ts). Global blocks,
+   * conditionals and composed blocks pass it to their own blocks.
+   */
+  gridCell?: boolean;
 }
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -375,6 +382,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     return fallback(block.type, block);
   }
   const { block: effectiveBlock, blockType } = expanded;
+  // Only the grid's own cells are cards; transparent blocks pass that on.
+  const gridCell = options.gridCell === true;
+  if (gridCell && effectiveBlock.type !== GLOBAL_BLOCK_TYPE_ID && blockType.container !== 'conditional' && !isComposedBlockType(blockType)) {
+    options = { ...options, gridCell: undefined };
+  }
 
   // (1a) A global block reference renders the referenced blocks in place.
   if (effectiveBlock.type === GLOBAL_BLOCK_TYPE_ID) return renderGlobalBlockRef(block, effectiveBlock, options);
@@ -746,7 +758,17 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     return value === undefined ? [] : [`--${field.name}:${value}`];
   });
   if (numericStyles.length) html = mergeAttrsIntoFirstTag(html, { style: numericStyles.join(';') }) ?? html;
-  html = substituteChildren(html, effectiveBlock, options, blockType);
+  // Render version 26: a card in a grid with one link destination is
+  // clickable everywhere (clickable-cards.ts).
+  let clickableCard = false;
+  const cardCandidate = gridCell && effectiveBlock.type === 'core/container' && compiled.flatData.tag !== 'a'
+    && compiled.flatData.clickable !== 'off' && resolveRenderVersion(options.renderVersion) >= CLICKABLE_CARDS_RENDER_VERSION;
+  html = substituteChildren(html, effectiveBlock, options, blockType, cardCandidate ? (inner) => {
+    const marked = clickableCardContent(inner);
+    if (marked === null) return inner;
+    clickableCard = true;
+    return marked;
+  } : undefined);
   html = substituteSlots(html, effectiveBlock, blockType, options);
   // Insert prepared field rows after all template passes. Authored values and
   // row markup must never become a second Page-context template evaluation.
@@ -766,6 +788,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   const zoom = hoverZoom(blockType, compiled.flatData, effects);
   if (zoom.style) html = mergeAttrsIntoFirstTag(html, { style: zoom.style }) ?? html;
   const rootAttrs: Record<string, string> = { ...background.attrs, ...overText.attrs, ...zoom.attrs, ...motionAttributes(blockType, compiled.flatData, effects), ...storyAttrs };
+  if (clickableCard) rootAttrs['data-clickable-card'] = '';
   if (blockType.id === 'core/grid' && isResponsiveValue(effectiveBlock.data.cols)) rootAttrs['data-responsive-cols'] = 'true';
   if (consentGated) rootAttrs['data-tr-consent-embed'] = 'optional';
   // Render version 25: a block's own text size wins over its style's size (site-styles.ts).
@@ -1955,12 +1978,16 @@ function substituteChildren(
   block: Block,
   options: RenderBlocksOptions,
   blockType?: BlockType,
+  transformChildren?: (inner: string) => string,
 ): string {
   if (!html.includes('{{children}}')) return html;
-  let inner = block.children ? renderBlocks(block.children, options) : '';
+  // The cells of a grid know they are cells (clickable cards, render version 26).
+  const childOptions = blockType?.id === 'core/grid' && resolveRenderVersion(options.renderVersion) >= CLICKABLE_CARDS_RENDER_VERSION ? { ...options, gridCell: true } : options;
+  let inner = block.children ? renderBlocks(block.children, childOptions) : '';
   // Any container that lays out its children in `cols` columns (core/grid,
   // and custom block types that follow the same field convention).
   if (blockType && block.type !== 'core/columns') inner = withImageSizes(inner, columnFieldSizes(blockType, block.data ?? {}));
+  if (transformChildren) inner = transformChildren(inner);
   return html.split('{{children}}').join(inner);
 }
 

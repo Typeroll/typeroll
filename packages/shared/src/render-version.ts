@@ -274,7 +274,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Background images of sections, containers and calls to action load in the smaller AVIF and WebP versions that image blocks use, sized for phones and for larger screens, and the first section\'s background is preloaded in that version. Site CSS that matches [style*="--bg-image:url("] no longer matches backgrounds that have such versions.',
     ],
   },
+  {
+    version: 26, core_version: '0.3.90', title: 'Clickable cards',
+    changes: [
+      'A card in a grid (a container that is a direct child of a grid) opens its link from anywhere on the card, including its image and heading, when everything that links in it goes to one address. The card\'s own link is stretched over the card; no link is added, so keyboard and screen reader users meet the same links as before. Buttons and other controls in the card keep working, and the card shows a focus outline while its link has keyboard focus. A hover zoom on an image in the card follows the whole card.',
+      'A card stays as it was when it links to two or more addresses or to none, is itself a link, holds form fields, a player or an embedded frame, or its container sets clickable: "off". As with any link, dragging over the text of a clickable card follows the link instead of selecting the text.',
+    ],
+  },
 ];
+
+/** Render version from which a card in a grid with one link destination is clickable everywhere (clickable-cards.ts). */
+export const CLICKABLE_CARDS_RENDER_VERSION = 26;
 
 /** Render version from which background images use their AVIF/WebP variants. */
 export const BACKGROUND_VARIANTS_RENDER_VERSION = 25;

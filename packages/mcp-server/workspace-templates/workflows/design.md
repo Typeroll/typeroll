@@ -18,6 +18,9 @@ starting points, not permission to overwrite an approved design.
   instead of working around it in content.
 - Give cards one clear destination. Use whole_card_link without action_label
   or download actions. Check excerpt, image, whitespace and keyboard activation.
+  From render version 26 a container card directly in a grid whose links all go
+  to one address is clickable everywhere on its own; do not wrap it in a link
+  container or duplicate the link. `clickable: "off"` keeps only the links.
 - Do not fade body text with opacity. Verify actual text/background contrast,
   current links on light/dark navigation, and all states.
 - Preserve image subjects across widths. Choose contain/original sizing when
