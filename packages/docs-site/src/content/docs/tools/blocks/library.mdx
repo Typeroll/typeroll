@@ -151,6 +151,10 @@ New blocks (any render version):
 - `core/stats` (key figures): a figure, label and optional description per
   item, up to `cols` per row, `plain`, `cards` or `divided`. Numbers count up
   once as they scroll in (`count_up`); the final figure is in the page.
+  Figures use the primary colour, or `value_color`. From render version 26
+  they take the text colour of a section or container that sets one
+  (`text_color`), such as white over a video; `value_color` and the `cards`
+  look keep their own colours.
 - `core/timeline`: date, title, text and an optional image per event, as one
   line or alternating sides on wide screens. From render version 26:
   - `progress: "scroll"` fills the line with colour as each event passes the

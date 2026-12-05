@@ -37,6 +37,8 @@
 [data-block="stats"][data-style="cards"] .block-stats-item { padding:1.5rem 1.25rem; border-radius:.75rem; background:var(--color-surface, #f8fafc); }
 [data-block="stats"][data-style="divided"] .block-stats-item { padding-block-start:1rem; border-block-start:2px solid var(--color-primary, #111); }
 [data-block="stats"][data-value-color] .block-stats-value { color:var(--stats-value-color); }
+/* Render version 26: figures follow an explicit text colour around them */
+:is([data-block="section"][data-text-color], :is([data-block="container"], [data-block="semantic-container"])[data-text-color]:not([data-text-color=""])) [data-block="stats"]:not([data-value-color], [data-style="cards"]) .block-stats-value { color:inherit; }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

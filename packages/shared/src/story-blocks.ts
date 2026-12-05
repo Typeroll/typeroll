@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -992,6 +992,16 @@ if (!scrollFilmV25.styles.includes(SCROLL_FILM_LIGHT_TEXT)) throw new Error('scr
 scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
   from: SCROLL_FILM_CAPTIONS_RENDER_VERSION,
   styles: `${scrollFilmV25.styles.replace(SCROLL_FILM_LIGHT_TEXT, ` }\n[data-block="scroll_film"]:not([data-caption-tone="dark"]) {${SCROLL_FILM_LIGHT_TEXT}`)}\n${SCROLL_FILM_V26_CSS}`,
+}];
+
+// Key figures in the text colour of a section or container that sets one (render version 26).
+// A figure colour of its own and the cards look, which has its own background, keep theirs.
+const statsV25 = blockOutputForVersion(stats, SECTION_TEXT_COLOR_RENDER_VERSION - 1);
+stats.render_versions = [...(stats.render_versions ?? []), {
+  from: SECTION_TEXT_COLOR_RENDER_VERSION,
+  styles: `${statsV25.styles}
+/* Render version 26: figures follow an explicit text colour around them */
+:is([data-block="section"][data-text-color], :is([data-block="container"], [data-block="semantic-container"])[data-text-color]:not([data-text-color=""])) [data-block="stats"]:not([data-value-color], [data-style="cards"]) .block-stats-value { color:inherit; }`,
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];

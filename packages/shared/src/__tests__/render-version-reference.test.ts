@@ -199,6 +199,11 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
       items: [{ title: 'Brief', text: '<p>What we make</p>', color: 'primary' }, { title: 'Draft' }, { title: 'Publish' }] } },
   },
   {
+    name: 'core__section--text-colour-stats', from: 26,
+    block: { id: 'ref', type: 'core/section', data: { text_color: '#ffffff', background: '#111111' }, children: [
+      { id: 'ref-stats', type: 'core/stats', data: { items: [{ value: '4 GB', label: 'Largest upload' }, { value: '20', label: 'Clips joined' }], count_up: false } }] },
+  },
+  {
     name: 'core__scroll_film--headline-dark', from: 26,
     block: { id: 'ref', type: 'core/scroll_film', data: { video: '/media/film.mp4', poster: '/media/still.jpg', caption_look: 'headline', caption_tone: 'dark',
       captions: [{ text: '<p>Write once</p>' }, { text: '<p>Publish everywhere</p>', start: 50, position: 'center', align: 'center' }] } },

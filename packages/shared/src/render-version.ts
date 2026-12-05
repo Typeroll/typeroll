@@ -283,6 +283,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A timeline can show step numbers in larger circles instead of dots (markers: "number"). The line and markers take progress_color (default: the primary colour), an event can have its own marker colour (color), and the number colour on a filled marker is marker_text_color. Site CSS can set --timeline-progress, --timeline-marker-1, --timeline-marker-2 and --timeline-marker-3 (used in turn) and --timeline-marker-text.',
       'Before and after: a press or tap anywhere on the images moves the divider there, and dragging sideways follows the finger or pointer, also on iPhone and iPad, where the divider could only be moved by an invisible thumb before. Swiping up or down still scrolls the page. The knob is at least 44px (--ba-knob-size), and the arrow keys still move the divider.',
       'A scroll film\'s captions can be large headlines straight on the film (caption_look: "headline"): the heading font and weight at up to 7rem, without the dark panel. caption_tone: "dark" sets them in the site\'s text colour for a light film; the default light tone is white with a soft shadow. A film with a dark tone and no background colour of its own sits on the page background. Without script and for reduced motion the captions follow the still image in the same look.',
+      'Key figures follow the text colour of the section or container around them when it sets one: the figure takes that colour instead of the theme\'s primary colour, so white text over a dark background or video keeps white figures too. A figure colour of their own (value_color) and the cards look, which has its own background, keep their colours. A section with its own text colour carries data-text-color.',
     ],
   },
 ];
@@ -298,6 +299,9 @@ export const TIMELINE_PROGRESS_RENDER_VERSION = 26;
 
 /** Render version from which a scroll film's captions can be large headlines and dark text (story-blocks.ts). */
 export const SCROLL_FILM_CAPTIONS_RENDER_VERSION = 26;
+
+/** Render version from which a section with its own text colour marks it (data-text-color) and key figures follow it (core-blocks.ts, story-blocks.ts). */
+export const SECTION_TEXT_COLOR_RENDER_VERSION = 26;
 
 /** Render version from which background images use their AVIF/WebP variants. */
 export const BACKGROUND_VARIANTS_RENDER_VERSION = 25;

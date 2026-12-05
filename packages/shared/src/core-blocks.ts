@@ -26,6 +26,7 @@ import { SITE_FIELD_BLOCK_TYPES } from './site-field-blocks.js';
 import { SNIPPET_BLOCK_TYPES } from './snippet-blocks.js';
 import { SHARE_BLOCK_TYPES } from './share-blocks.js';
 import type { BlockType } from './types.js';
+import { SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -111,6 +112,17 @@ const section: BlockType = {
   origin: 'core',
   created_at: ISO_EPOCH,
 };
+
+// Render version 26: a section with its own text colour says so, so blocks
+// inside that otherwise use the theme accent (key figures) can follow it.
+section.render_versions = [...(section.render_versions ?? []), {
+  from: SECTION_TEXT_COLOR_RENDER_VERSION,
+  template: (() => {
+    const from = ' style="--block-bg:{{background}};--block-fg:{{text_color}};';
+    if (!section.template!.includes(from)) throw new Error('core/section: render version 26 source changed');
+    return section.template!.replace(from, `{{#text_color}} data-text-color{{/text_color}}${from}`);
+  })(),
+}];
 
 /**
  * `columns` — slot-based two-column layout. The editor sees two named
