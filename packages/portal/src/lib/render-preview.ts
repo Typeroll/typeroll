@@ -169,6 +169,8 @@ export interface PreviewOptions {
   onImageSizes?: (sizes: string | undefined) => void;
   /** Told the render version the page rendered with. */
   onRenderVersion?: (version: number) => void;
+  /** Told why app contract components stay empty (their default markup could not be loaded). */
+  onExtensionMarkupWarnings?: (warnings: string[]) => void;
 }
 
 /** Request-local inputs already read while resolving a preview route. */
@@ -445,7 +447,7 @@ async function renderPreviewDocument(
 
   opts.onImageSizes?.(page.image_sizes_default || settings.image_sizes_default || undefined);
   opts.onRenderVersion?.(renderVersion);
-  return resolvePreviewMedia(buildHtml({
+  const documentHtml = buildHtml({
     page,
     versionId,
     settings,
@@ -492,7 +494,17 @@ async function renderPreviewDocument(
       liveUrl: opts.liveBase && (page.status === 'published' || page.status === 'unlisted') && isContentDeployed(opts.deployedVersion ?? null, page) ? joinUrl(opts.liveBase, pagePathSegment(page)) : null,
       editorUrl: `/app/sites/${siteId}/pages/${page.id}`,
     } : null,
-  }), orgId, siteId, opts);
+  });
+  // App contract components get the default markup and files the published
+  // page gets, where the preview runs scripts as the published page does.
+  // The script-free editor canvas keeps their placeholders.
+  if (!opts.editorCanvasId && opts.allowScripts === true && documentHtml.includes('data-tr-extension-variant=')) {
+    const { previewExtensionMarkup } = await import('./extensions/preview-markup');
+    const appMarkup = await measureRequestStep('preview_extension_markup', () => previewExtensionMarkup({ orgId, siteId, versionId, html: documentHtml, rewriteMarkup: rewriteIf }));
+    if (appMarkup.warnings.length) opts.onExtensionMarkupWarnings?.(appMarkup.warnings);
+    return resolvePreviewMedia(appMarkup.html, orgId, siteId, opts);
+  }
+  return resolvePreviewMedia(documentHtml, orgId, siteId, opts);
 }
 
 export interface BlockTypePreviewInput {

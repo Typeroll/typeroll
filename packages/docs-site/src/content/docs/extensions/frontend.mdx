@@ -324,6 +324,9 @@ inside its opaque-origin frame. Serve the module and everything it imports with
 `Access-Control-Allow-Origin: *`. The mount holds the default markup the app
 returned at the last build until the component replaces it, and keeps it when
 the module cannot load; a component without `module_url` is never mounted.
+Preview links ask the app for the default markup of the page they show and
+inline its assets as `data:` URLs, so a preview shows and runs the same markup
+and files as the published page. The editor canvas shows a placeholder.
 The mount carries `data-tr-extension-variant` and an optional
 `style="min-height:…px"`, never `data-block-data`. In HTML mode write
 `<x-extension block="…" variant="lunch-talks" reserve="160" />`.
