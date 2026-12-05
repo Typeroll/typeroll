@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.89
+
+- Publish MCP 0.45.173 with clearer descriptions for `install_extension` and `call_extension_admin`; existing tool contracts remain compatible.
+- Show app components in previews. Preview links and revision previews now ask the app for the markup of its component mounts, as a publication does, so morphing shapes, Lottie animations and parallax layers are visible before publishing. When the app does not answer, the mounts stay empty and the preview shows an `app-markup-unavailable` notice. The editor canvas still shows the placeholder.
+- Name the release that was asked for when an Extension cannot be installed, and say that it takes a release version such as 1.2.0, not a site version such as `main`.
+- Stop the workspace's `trlib` binding from filling or checking `version` on tools where it names an Extension release or a package (`install_extension`, `activate_extension_release`, `publish_extension_version`, `set_extension_version_lifecycle`, `export_block_types`). Before, it replaced the release with the site version, such as `main`.
+- Record each source video's role in the migration workflow, and send large and background videos through a video Extension.
+
 ## 0.3.88
 
 - Let a file reach an upload link: the PUT to `/upload/{id}.{secret}` no longer needs the portal's Origin. Agents sending it with curl and the link's own page (which sends `Origin: null`) were refused with 403 by the CSRF check. The secret in the address is the authorization; other methods still need the portal Origin.
