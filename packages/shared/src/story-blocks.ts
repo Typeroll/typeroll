@@ -572,14 +572,44 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
     var video = document.createElement('video');
     video.className = 'block-film-canvas';
     video.muted = true; video.playsInline = true; video.preload = 'auto';
+    video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
     video.setAttribute('aria-hidden', 'true');
     poster.insertAdjacentElement('afterend', video);
-    var seeking = false, want = 0;
+    // The poster stays until the video has painted a frame: iOS Safari finishes
+    // a seek in a video that never played without decoding anything to show.
+    var seeking = false, want = 0, painted = false, primed = false, whole = false, waiting = 0;
+    var frameCallback = typeof video.requestVideoFrameCallback === 'function';
+    var apple = /iP(hone|ad|od)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /^((?!chrome|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent || '');
+    var shown = function () { if (painted) return; painted = true; clearTimeout(waiting); el.setAttribute('data-film-drawn', ''); };
     var seek = function () { if (!video.duration || seeking) return; seeking = true; video.currentTime = want; };
-    video.addEventListener('seeked', function () { seeking = false; el.setAttribute('data-film-drawn', ''); if (Math.abs(video.currentTime - want) > 0.04) seek(); });
-    video.addEventListener('loadedmetadata', function () { draw(); });
+    // Safari scrubs smoothly only through a file it holds whole, so it gets
+    // one; so does a browser whose first seek paints nothing. Without the
+    // file (a server that refuses, say) the video loads as usual.
+    var download = function () {
+      if (whole || typeof fetch !== 'function' || !window.URL || typeof URL.createObjectURL !== 'function') return false;
+      whole = true;
+      fetch(videoSrc).then(function (response) { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
+        .then(function (file) { seeking = false; primed = false; video.src = URL.createObjectURL(file); })
+        .catch(function () { if (!video.getAttribute('src')) video.src = videoSrc; });
+      return true;
+    };
+    video.addEventListener('seeked', function () {
+      seeking = false;
+      if (!frameCallback && video.readyState >= 2) shown();
+      if (!painted && !waiting) waiting = setTimeout(function () { if (!painted) download(); }, 1500);
+      if (Math.abs(video.currentTime - want) > 0.04) seek();
+    });
+    video.addEventListener('loadedmetadata', function () {
+      if (frameCallback && !painted) video.requestVideoFrameCallback(shown);
+      draw();
+      // Playing once, muted, makes the decoder start; a refusal (Low Power Mode) keeps the poster.
+      if (primed) return;
+      primed = true;
+      var playing = video.play();
+      if (playing && typeof playing.then === 'function') playing.then(function () { video.pause(); draw(); }, function () {});
+    });
     draw = function () { if (!video.duration) return; want = progress * Math.max(0, video.duration - 0.05); frame = want; seek(); };
-    start = function () { video.src = videoSrc; };
+    start = function () { if (!(apple && download())) video.src = videoSrc; };
   }
   function update() {
     scheduled = false;

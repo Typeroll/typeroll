@@ -190,7 +190,11 @@ New blocks (any render version):
   `/media/film/frame-{nnnn}.webp` with `frame_count`, optionally a phone
   pattern) or a list (`frames`, with `frames_phone` for phones), or a `video` file. Frames are smoothest:
   export 60–200 WebP or AVIF frames about 1600–2000 px wide. A video plays
-  smoothly when every frame is a keyframe. Without script and for reduced
+  smoothly when every frame is a keyframe; give it a `poster`, which shows
+  until the video has painted its first frame. Safari, and any browser whose
+  first frame does not appear, downloads the whole video before scrubbing it
+  (keep it under about 25 MB); a video on another domain needs CORS for that
+  and otherwise streams as before. Without script and for reduced
   motion the block is its still image (`poster`, or the first frame) followed
   by the captions.
 
