@@ -1542,7 +1542,7 @@ Call an enabled app’s approved admin API using the current site administrator 
 | --- | --- | --- | --- | --- |
 | `installation_id` | path | string | yes |  |
 | `page_id` | body | string | yes |  |
-| `path` | body | string | yes | Relative operation below the approved native API base, from the installed app guide. |
+| `path` | body | string | yes | Operation below the approved native API base, from the installed app guide. Starts with a slash, for example /admin/jobs. |
 | `method` | body | "GET" \| "POST" | yes |  |
 | `query` | body | object | no |  |
 | `body` | body | object | no |  |
@@ -1616,7 +1616,7 @@ Install an Extension release on this site, as the portal's install action does. 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `extension_id` | body | string | yes |  |
-| `version` | body | string | yes | Release version to install. |
+| `version` | body | string | yes | Release of the Extension to install, for example 1.2.0 (see read_developer_extension or the catalog). Not the site version such as main. |
 | `granted_scopes` | body | string[] | no | Approved scopes; defaults to none. |
 | `config` | body | object | no |  |
 | `developer_org_id` | body | string | no | Organization that publishes the Extension. Defaults to the key's own organization. |

@@ -126,3 +126,14 @@ describe('installation version changes and app form endpoints', () => {
     for (const part of ['"Booking" (booking)', '/leads', installation.id, 'active version 2.0.0']) expect(error.message).toContain(part);
   });
 });
+
+describe('a release that cannot be installed', () => {
+  it('names the requested release, so a site version passed by mistake is plain', async () => {
+    const installation = await install();
+    await expect(installExtension({ developerOrgId: DEV_ORG, ownerOrgId: OWNER_ORG, siteId: SITE, actorId: 'customer-admin',
+      extensionId: APP, version: 'main', grantedScopes: SCOPES, config: {} }))
+      .rejects.toMatchObject({ status: 404, message: expect.stringContaining('No installable release "main" of se.vendor.events') });
+    await expect(updateExtensionInstallation({ ownerOrgId: OWNER_ORG, siteId: SITE, installationId: installation.id, actorId: 'admin', version: '9.9.9' }))
+      .rejects.toMatchObject({ status: 404, message: expect.stringContaining('"9.9.9"') });
+  });
+});
