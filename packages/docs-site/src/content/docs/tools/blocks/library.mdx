@@ -198,7 +198,10 @@ New blocks (any render version):
   until the video has painted its first frame. Safari, and any browser whose
   first frame does not appear, downloads the whole video before scrubbing it
   (keep it under about 25 MB); a video on another domain needs CORS for that
-  and otherwise streams as before. Without script and for reduced
+  and otherwise streams as before. Media on the organization's media host has
+  it: from Core 0.3.90 Typeroll gives the public media bucket a read-only CORS
+  rule (GET and HEAD from any origin, with `Range`) when the media host is set
+  up and when a site is published. Without script and for reduced
   motion the block is its still image (`poster`, or the first frame) followed
   by the captions. From render version 26, `caption_look: "headline"` sets
   the captions as large headlines in the heading font straight on the film,

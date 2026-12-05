@@ -3,6 +3,7 @@ import { mediaDeliveryReceiptPath, mediaRemovalGenerationPath, reusableMediaChec
 import { createHash } from 'node:crypto';
 import { getConnection, ConnectionError } from './connections';
 import { cloudflareClient } from './cloudflare-oauth';
+import { ensurePublicMediaCors } from './public-media-cors';
 import { findPublishingZone } from './domain-provider';
 import { getOrganizationDomains } from './domain-config';
 import { parsePublicHttpsUrl } from '../extensions/public-http';
@@ -196,6 +197,9 @@ export async function preparePublicMediaDelivery(orgId: string, manifest: Public
   const organizationHost = organization.media_host;
   const scope = mediaDeliveryScope(manifest, organizationHost);
   const root = `/accounts/${manifest.account_id}/r2/buckets/${manifest.public_bucket}/domains/custom`;
+  // Pages read media with fetch() too (a scroll film's whole-file download); never blocks delivery.
+  try { await ensurePublicMediaCors(provider, manifest.account_id, manifest.public_bucket); }
+  catch (error) { console.warn(JSON.stringify({ event: 'public_media_cors_not_updated', org_id: orgId, bucket: manifest.public_bucket, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown error' })); }
   for (const host of provisionedHosts(manifest, organizationHost)) {
     let current = await provider(`${root}/${host}`, { missing: true });
     const mode = host === organizationHost ? organization.dns_mode : manifest.dns_mode ?? organization.dns_mode;

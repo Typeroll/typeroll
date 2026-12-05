@@ -24,6 +24,8 @@
 // into an opaque origin, so the portal is not one of those addresses. The rule is merged into the bucket's existing rules,
 // refreshed when the site's addresses change (checked before every write)
 // and when the organization's media storage is prepared or connected.
+// The read-only rule for all media (public-media-cors.ts) stays first in the
+// policy and answers for every origin; these rules are kept beside it.
 
 import { createHash } from 'node:crypto';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../net/s3';
