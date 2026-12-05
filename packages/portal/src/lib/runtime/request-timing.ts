@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { StoreTransport } from '../store/sql-store';
 
 // Fixed labels only: never put paths, IDs, payloads or credentials in telemetry.
-type Step = 'preview_route' | 'preview_inputs' | 'preview_render' | 'preview_media' | 'preview_responsive_media' | 'preview_fonts' | 'preview_derivation' | 'schema' | 'authentication' | 'read_page' | 'readback' | 'request_body'
+type Step = 'preview_route' | 'preview_inputs' | 'preview_render' | 'preview_media' | 'preview_responsive_media' | 'preview_fonts' | 'preview_derivation' | 'preview_extension_markup' | 'schema' | 'authentication' | 'read_page' | 'readback' | 'request_body'
   | 'content_write' | 'content_validation' | 'draft_write' | 'commit'
   | 'revision' | 'page_write' | 'response'
   | 'store_get' | 'store_getMany' | 'store_list' | 'store_commit'

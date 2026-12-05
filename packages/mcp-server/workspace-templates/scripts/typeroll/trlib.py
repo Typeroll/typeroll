@@ -57,6 +57,16 @@ def trusted_portal(config):
     return portal
 
 
+# Tools whose `version` names an Extension release or a package, not the site
+# version: the binding never fills or checks it. They act on main, like tools
+# without a version. (tests/workspace-release-version-tools.test.ts keeps this
+# list in step with the MCP tools.)
+RELEASE_VERSION_TOOLS = frozenset({
+    'activate_extension_release', 'export_block_types', 'install_extension',
+    'publish_extension_version', 'set_extension_version_lifecycle',
+})
+
+
 class Client:
     def __init__(self, config=None):
         self.config = config or workspace()
@@ -145,13 +155,15 @@ class Client:
 
     def invoke(self, tool, args):
         props = self.tools[tool]['inputSchema'].get('properties', {})
+        site_version = 'version' in props and tool not in RELEASE_VERSION_TOOLS
         data = dict(args)
-        for key, wanted in [('site_id', self.config['site_id']), ('version', self.config['version'])]:
+        bound = [('site_id', self.config['site_id'])] + ([('version', self.config['version'])] if site_version else [])
+        for key, wanted in bound:
             if key in data and data[key] != wanted:
                 raise ValueError(f'{key} differs from typeroll.json; change the binding explicitly')
             if key in props:
                 data[key] = wanted
-        if 'version' not in props and self.config['version'] != 'main' and tool != 'get_site':
+        if not site_version and self.config['version'] != 'main' and tool != 'get_site':
             raise ValueError(f'{tool} has no version parameter; refusing an implicit main-version operation')
         for attempt in range(4):
             result = self.rpc('tools/call', {'name': tool, 'arguments': data})

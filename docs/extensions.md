@@ -369,8 +369,17 @@ When the app does not answer, answers with an error or answers something
 invalid, the previous publication's markup for those mounts is reused together
 with its assets and styles, else the mounts stay empty. The publication never
 fails on it: each fallback is a non-blocking `extension_default_markup_unavailable`
-warning in `job.warnings`. Previews and the editor canvas do not call the app:
-their mounts are empty until the component loads.
+warning in `job.warnings`.
+
+Previews that run scripts (preview links and revision previews) make the same
+call for the mounts of the page they show, in its language, with the same
+limits and validation. The assets are written into the page as `data:` URLs,
+since a preview has no publication to hold them; the stylesheets are linked in
+its `<head>` as on the published page. An answer is reused for about a minute
+per installation, release and mount set. When the app fails or answers
+something invalid, the mounts stay empty and the preview shows an
+`app-markup-unavailable` notice; the preview itself never fails on it. The
+editor canvas does not call the app and keeps the mount placeholder.
 
 ### Runtime
 

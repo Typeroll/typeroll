@@ -514,6 +514,11 @@ async function narrowInstallationCredentials(
   return narrowed;
 }
 
+/** Names the release that was asked for: a site version such as `main` passed as the release is the usual mistake. */
+function notInstallable(extensionId: string, release: string): string {
+  return `No installable release "${release.slice(0, 64)}" of ${extensionId}: give a published release version (for example 1.2.0), not a site version.`;
+}
+
 export async function installExtension(args: {
   developerOrgId: string;
   ownerOrgId: string;
@@ -532,7 +537,7 @@ export async function installExtension(args: {
   const installableStatus = version?.status === 'published'
     || (developerInstalling && (version?.status === 'draft' || version?.status === 'review'));
   if (!version || !installableStatus || version.manifest.distribution !== extension.distribution) {
-    throw new ExtensionRegistryError('Installable extension version not found', 404);
+    throw new ExtensionRegistryError(notInstallable(args.extensionId, args.version), 404);
   }
   assertContractDeveloper(version.manifest, args.developerOrgId);
   if (extension.distribution === 'private') {
@@ -667,7 +672,7 @@ export async function updateExtensionInstallation(args: {
   const installableStatus = nextVersion?.status === 'published'
     || (developerOwned && (nextVersion?.status === 'draft' || nextVersion?.status === 'review'));
   if (!nextVersion || !extension || !installableStatus || nextVersion.manifest.distribution !== extension.distribution) {
-    throw new ExtensionRegistryError('Installable extension version not found', 404);
+    throw new ExtensionRegistryError(notInstallable(current.extension_id, nextVersionName), 404);
   }
   if (!isRuntimeCompatible(nextVersion.compatibility, EXTENSION_RUNTIME_VERSION) ||
       !isRuntimeCompatible(nextVersion.manifest.runtime_compatibility, EXTENSION_RUNTIME_VERSION)) {

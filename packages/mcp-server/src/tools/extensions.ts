@@ -7,7 +7,7 @@ export const extensionTools: ToolDef[] = [
     description: 'Call an enabled app’s approved admin API using the current site administrator identity. Read that installed app’s guide first for supported paths and effects. GET reads; POST can change app settings. No deployment is queued by Core. Ordinary admin credentials only; installation credentials cannot delegate. Tokens stay server-side.',
     inputSchema: {
       installation_id: z.string().min(1), page_id: z.string().min(1),
-      path: z.string().describe('Relative operation below the approved native API base, from the installed app guide.'),
+      path: z.string().describe('Operation below the approved native API base, from the installed app guide. Starts with a slash, for example /admin/jobs.'),
       method: z.enum(['GET', 'POST']), query: z.record(z.string(), z.string()).optional(), body: z.record(z.string(), z.unknown()).optional(),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
@@ -89,7 +89,7 @@ export const extensionTools: ToolDef[] = [
       'Install an Extension release on this site, as the portal\'s install action does. Pass the Extension id and a published release (developer organizations may also install their own draft or review releases on their own sites). granted_scopes must be a subset of the manifest\'s requested permissions — grant only what the user approved. config must satisfy manifest.config_schema; secret values are encrypted and never returned. Does not deploy: trigger_deploy afterwards to publish provisioned components. When the manifest declares auth.provisioning_url, Typeroll also connects the installation to its provider and reports `credential_provisioning` { status: "connected" | "failed", error? }; on failure, fix the cause and call connect_extension. Admin permission required.',
     inputSchema: {
       extension_id: z.string().min(1),
-      version: z.string().min(1).describe('Release version to install.'),
+      version: z.string().min(1).describe('Release of the Extension to install, for example 1.2.0 (see read_developer_extension or the catalog). Not the site version such as main.'),
       granted_scopes: z.array(z.string()).optional().describe('Approved scopes; defaults to none.'),
       config: z.record(z.string(), z.unknown()).optional(),
       developer_org_id: z.string().optional().describe('Organization that publishes the Extension. Defaults to the key\'s own organization.'),

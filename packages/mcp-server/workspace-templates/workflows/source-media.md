@@ -10,6 +10,9 @@ the CMS. Do not delete source files or cancel old hosting as part of this routin
 2. Compare with the new site's references, including templates, partials and
    retained URLs. Record used, unused and uncertain files. "Unused" is not an
    instruction to delete. Preserve print originals even when a web derivative exists.
+   For each video also record its role (background loop, player with controls,
+   YouTube/Vimeo embed) and the pages it appears on, so where a video is used
+   can be answered without a new crawl.
 3. Agree a private archive destination, its owning account, retention and access.
    Verify account/bucket identity and that public bucket/custom-domain access is
    disabled. Use the owner's credentials through their secret manager; never put

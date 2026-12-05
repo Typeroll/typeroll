@@ -9,7 +9,8 @@
 // does not answer, or answers something invalid, the previous publication's
 // markup, files and styles for that app are reused, else its mounts stay
 // empty. A publication never fails on default markup; each fallback becomes
-// a non-blocking warning on the job.
+// a non-blocking warning on the job. A preview asks the same way for the
+// mounts of the page it renders (preview-markup.ts).
 
 import { createHash } from 'node:crypto';
 import {
@@ -34,9 +35,9 @@ export const MAX_APP_ASSET_BYTES = 10 * 1024 * 1024;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ASSET_TYPES = new Set(['text/javascript', 'application/javascript', 'text/css', 'application/json', 'image/svg+xml', 'image/png', 'image/webp', 'font/woff2']);
 
-interface Mount { key: string; component_id: string; variant: string; language: string }
+export interface Mount { key: string; component_id: string; variant: string; language: string }
 
-const LANGUAGE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
+export const LANGUAGE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const language = (value: unknown, fallback: string) => typeof value === 'string' && LANGUAGE.test(value) ? value : fallback;
 
 /** Every contract mount in the frozen content, keyed by installation. Global content (partials, templates) mounts in every site language. */
@@ -153,26 +154,32 @@ export type ContractMarkupRequest = (
 const defaultRequest: ContractMarkupRequest = (installation, release, path, body) => callContractApp(installation, release, 'default_markup', path, body,
   { requestBytes: 1024 * 1024, responseBytes: 16 * 1024 * 1024 });
 
-/**
- * Ask every contract app for its mounts' default markup. Returns undefined
- * markup when the site has no contract mount, so other publications do not
- * change shape.
- */
-export async function prepareExtensionMarkup(args: {
+/** One app call's validated answer for the mounts it was asked about. */
+export type ContractMarkupAnswer = (
+  installation: ExtensionInstallation, release: ExtensionVersion, path: string, requested: Mount[],
+) => Promise<FrozenExtensionMarkupApp>;
+
+export function validatedAnswer(extensionId: string, request: ContractMarkupRequest): ContractMarkupAnswer {
+  return async (installation, release, path, requested) => frozenAppMarkup(extensionId, requested,
+    await request(installation, release, path, { mounts: requested.map(({ key, component_id, variant, language }) => ({ key, component_id, variant, language })) }));
+}
+
+/** Call each app once per declared `default_markup` path for its mounts; failures fall back to `prior`, else empty. */
+export async function requestContractMarkup(args: {
   orgId: string;
   siteId: string;
-  frozen: Record<string, any>;
+  mounts: Map<string, Map<string, Mount>>;
+  defaultLanguage: string;
   snapshot: Pick<ExtensionRuntimeSnapshot, 'installations'>;
   prior?: { extension_markup?: FrozenExtensionMarkup } | null;
   request?: ContractMarkupRequest;
-}): Promise<{ markup?: FrozenExtensionMarkup; warnings: string[] }> {
-  const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
-  if (!mounts.size) return { warnings: [] };
+  answer?: (extensionId: string, request: ContractMarkupRequest) => ContractMarkupAnswer;
+}): Promise<{ markup: FrozenExtensionMarkup; warnings: string[] }> {
   const request = args.request ?? defaultRequest;
   const store = getStore();
   const warnings: string[] = [];
   const apps: FrozenExtensionMarkup['apps'] = {};
-  for (const [installationId, appMounts] of mounts) {
+  for (const [installationId, appMounts] of args.mounts) {
     const runtime = args.snapshot.installations.find((item) => item.installation_id === installationId)!;
     const fail = (requested: Mount[], reason: string) => {
       const previous = previousApp(args.prior?.extension_markup, installationId, requested);
@@ -191,14 +198,33 @@ export async function prepareExtensionMarkup(args: {
       const path = release.manifest.frontend?.components.find((component) => component.id === mount.component_id)?.default_markup?.path;
       if (path) byPath.set(path, [...byPath.get(path) ?? [], mount]);
     }
+    const answer = (args.answer ?? validatedAnswer)(runtime.extension_id, request);
     for (const [path, requested] of byPath) {
       try {
-        const data = await request(installation, release, path, { mounts: requested.map(({ key, component_id, variant, language }) => ({ key, component_id, variant, language })) });
-        mergeApp(apps[installationId] ??= { extension_id: runtime.extension_id, markup: {}, assets: [], styles: [] }, frozenAppMarkup(runtime.extension_id, requested, data));
+        const app = await answer(installation, release, path, requested);
+        mergeApp(apps[installationId] ??= { extension_id: runtime.extension_id, markup: {}, assets: [], styles: [] }, app);
       } catch (error) {
         fail(requested, error instanceof Error ? error.message : 'the app did not answer');
       }
     }
   }
-  return { markup: { format: EXTENSION_MARKUP_FORMAT, default_language: defaultLanguage, apps }, warnings };
+  return { markup: { format: EXTENSION_MARKUP_FORMAT, default_language: args.defaultLanguage, apps }, warnings };
+}
+
+/**
+ * Ask every contract app for its mounts' default markup. Returns undefined
+ * markup when the site has no contract mount, so other publications do not
+ * change shape.
+ */
+export async function prepareExtensionMarkup(args: {
+  orgId: string;
+  siteId: string;
+  frozen: Record<string, any>;
+  snapshot: Pick<ExtensionRuntimeSnapshot, 'installations'>;
+  prior?: { extension_markup?: FrozenExtensionMarkup } | null;
+  request?: ContractMarkupRequest;
+}): Promise<{ markup?: FrozenExtensionMarkup; warnings: string[] }> {
+  const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
+  if (!mounts.size) return { warnings: [] };
+  return requestContractMarkup({ ...args, mounts, defaultLanguage });
 }

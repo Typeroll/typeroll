@@ -1,5 +1,6 @@
 // Notices about a navigable preview (content changed since the link was made,
-// app data that could not be derived) without touching the page's layout.
+// app data that could not be derived, app components without their markup)
+// without touching the page's layout.
 //
 // The frame response is what rendering QA, screenshots and visual comparison
 // capture, so a notice must never be part of its document flow: it would push
@@ -8,7 +9,7 @@
 // and hands the notices to the trusted shell over the preview bridge, which
 // shows them as a fixed overlay outside the frame.
 
-export type PreviewNoticeKind = 'derivation-failed' | 'content-changed';
+export type PreviewNoticeKind = 'derivation-failed' | 'content-changed' | 'app-markup-unavailable';
 
 export interface PreviewNotice {
   kind: PreviewNoticeKind;

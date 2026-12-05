@@ -124,9 +124,11 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   let imageSizes: string | undefined;
   let renderVersion: number | undefined;
+  let appMarkupWarnings: string[] = [];
   const options: PreviewOptions = {
     onImageSizes: sizes => { imageSizes = sizes; },
     onRenderVersion: version => { renderVersion = version; },
+    onExtensionMarkupWarnings: warnings => { appMarkupWarnings = warnings; },
     sharedMediaToken: token!,
       browseRoot,
       showBanner: false,
@@ -164,6 +166,9 @@ export const GET: APIRoute = async ({ params, request }) => {
   const notices: PreviewNotice[] = [];
   if (derivation.status === 'failed') {
     notices.push({ kind: 'derivation-failed', message: `App data could not be derived for this preview, so lists, counts and filters that use it are missing. ${derivation.error?.message ?? ''}`.trim() });
+  }
+  if (appMarkupWarnings.length) {
+    notices.push({ kind: 'app-markup-unavailable', message: `An app could not provide its components for this preview, so they stay empty. ${appMarkupWarnings.map((warning) => warning.replace(/^extension_default_markup_unavailable: /, '')).join(' ')}`.slice(0, 1500) });
   }
   if (ticket.cr && derivation.content_revision && derivation.content_revision !== ticket.cr) {
     notices.push({ kind: 'content-changed', message: `Content changed since this preview link was created (revision ${ticket.cr.slice(0, 12)}, now ${derivation.content_revision.slice(0, 12)}). This page shows the current content; create new links to compare render versions on identical content.` });
