@@ -87,6 +87,24 @@ not `base`. For vertical-only spacing, do not reset horizontal padding with CSS
 shorthand. Optional `click_to_load` videos need an explicit poster if desired;
 choose a first-party poster to avoid early provider requests.
 
+## Video
+
+Record every source video in brief/migration.md as a table: source page, role
+(background loop, player with controls, YouTube/Vimeo embed or unused), size and
+decision. Mark a video unused only after checking it against every page, not by
+assumption. The source-media inventory keeps each video's role and pages, so
+"where is this video used?" needs no new crawl.
+
+Send every background video, and every video over 25 MiB, through a video
+Extension where the organization can install one (on Typeroll Cloud: Advanced
+Design, recipes `background_video` and `optimize_video`). It takes files up to
+4 GB, stores results under the media library limit and returns the block fields.
+Do not upload such a video unchanged, compress it by hand or leave it out.
+Follow the Extension's guide for the upload and job calls. Where no such
+Extension is available, record the video as an open decision for the owner.
+YouTube and Vimeo embeds keep the source title (the iframe `title` or oEmbed),
+not a generic "Video".
+
 `import_sitemap` can include public WordPress REST (`include_wordpress: true`)
 and a bounded crawl (`crawl_pages: 10`). Record truncation and access warnings.
 A `matched_draft` URL is accounted for in the CMS but not ready for launch.

@@ -106,8 +106,24 @@ class QA(unittest.TestCase):
             'get_site': {'inputSchema': {'properties': {'site_id': {}}}},
             'update_page': {'inputSchema': {'properties': {'site_id': {}, 'version': {}}}},
             'create_upload_url': {'inputSchema': {'properties': {'site_id': {}}}},
+            'install_extension': {'inputSchema': {'properties': {'site_id': {}, 'extension_id': {}, 'version': {}}}},
         }
         return client
+
+    def test_a_release_version_is_passed_as_given_and_only_on_main(self):
+        client = trlib.Client({**CONFIG, 'version': 'main'})
+        client.tools = self.client().tools
+        calls = []
+        client.rpc = lambda method, params: calls.append(params) or {'structuredContent': {'id':'site', 'organization_id':'org'}}
+        client.call('install_extension', {'extension_id': 'com.example.app', 'version': '0.2.8'})
+        client.call('update_page', {'page_id': 'p'})
+        self.assertEqual(calls[1]['arguments'], {'extension_id': 'com.example.app', 'version': '0.2.8', 'site_id': 'site'})
+        self.assertEqual(calls[2]['arguments']['version'], 'main')
+        # On another working version an Extension release is not installed on main by accident.
+        review = self.client()
+        review.rpc = client.rpc
+        with self.assertRaisesRegex(ValueError, 'implicit main-version'): review.call('install_extension', {'extension_id': 'x', 'version': '0.2.8'})
+        self.assertEqual(len(calls), 4)
 
     def test_binding_before_mutation(self):
         client = self.client()
