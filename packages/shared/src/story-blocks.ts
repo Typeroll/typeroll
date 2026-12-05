@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { blockOutputForVersion, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -856,6 +856,87 @@ timeline.render_versions = [...(timeline.render_versions ?? []), {
     '<div data-block="timeline" data-layout="{{layout}}">', '<div data-block="timeline" data-layout="{{layout}}" data-progress="{{progress}}" data-markers="{{markers}}"{{#timeline_still}} data-still{{/timeline_still}}{{#timeline_colors}} style="{{timeline_colors}}"{{/timeline_colors}}>'),
     '<li class="block-timeline-item">', '<li class="block-timeline-item"{{#color}} style="--timeline-marker:{{color}}"{{/color}}>'),
   styles: `${timelineV25.styles}\n${TIMELINE_V26_CSS}`,
+}];
+
+/**
+ * Before and after on touch screens (render version 26). iOS Safari drags a
+ * range only by its own thumb, which is invisible here, and a tap on the track
+ * does not move it. The stage now takes the pointer: a press or tap anywhere
+ * moves the divider there, and a sideways drag follows the finger, while an
+ * upward or downward swipe still scrolls the page (touch-action: pan-y). The
+ * range stays for the keyboard and assistive technology and is kept in step,
+ * and the knob is a 44px touch target.
+ */
+const BEFORE_AFTER_V26_CSS = `
+/* Render version 26: the stage takes the pointer; the range is for the keyboard. */
+[data-block="before_after"][data-enhanced] .block-ba-stage { cursor:ew-resize; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+[data-block="before_after"][data-enhanced] .block-ba-range { pointer-events:none; }
+[data-block="before_after"][data-enhanced] .block-ba-pane img { pointer-events:none; -webkit-user-drag:none; }
+[data-block="before_after"][data-enhanced] .block-ba-handle::after { inline-size:var(--ba-knob-size, 2.75rem); block-size:var(--ba-knob-size, 2.75rem); min-inline-size:44px; min-block-size:44px; }`.trim();
+
+const BEFORE_AFTER_V26_SCRIPT = `${RUNTIME_GUARD}
+window.TyperollBlocks.register('core/before_after', function (el) {
+  var range = el.querySelector('.block-ba-range');
+  var stage = el.querySelector('.block-ba-stage');
+  if (!range) return;
+  el.setAttribute('data-enhanced', '');
+  range.hidden = false;
+  function update() { el.style.setProperty('--ba-position', range.value + '%'); }
+  range.addEventListener('input', update);
+  update();
+  if (!stage) return;
+  var pointer = null, startX = 0, startY = 0, dragging = false;
+  function moveTo(clientX) {
+    var rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    var value = String(Math.round(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * 100));
+    if (value === range.value) return;
+    range.value = value;
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function start(event) {
+    dragging = true;
+    el.setAttribute('data-dragging', '');
+    try { stage.setPointerCapture(event.pointerId); } catch (e) { /* The pointer is already gone. */ }
+    moveTo(event.clientX);
+  }
+  function stop() {
+    if (dragging) range.dispatchEvent(new Event('change', { bubbles: true }));
+    pointer = null; dragging = false;
+    el.removeAttribute('data-dragging');
+  }
+  stage.addEventListener('pointerdown', function (event) {
+    if (pointer !== null || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    pointer = event.pointerId; startX = event.clientX; startY = event.clientY;
+    // A mouse or pen moves the divider at once; a finger waits to tell a tap
+    // or sideways drag from a swipe that scrolls the page.
+    if (event.pointerType !== 'touch') {
+      event.preventDefault();
+      if (range.focus) range.focus({ preventScroll: true });
+      start(event);
+    }
+  });
+  stage.addEventListener('pointermove', function (event) {
+    if (event.pointerId !== pointer) return;
+    if (dragging) { moveTo(event.clientX); return; }
+    var dx = Math.abs(event.clientX - startX), dy = Math.abs(event.clientY - startY);
+    if (dx < 6 && dy < 6) return;
+    if (dy >= dx) { pointer = null; return; }
+    start(event);
+  });
+  stage.addEventListener('pointerup', function (event) {
+    if (event.pointerId !== pointer) return;
+    if (!dragging) { dragging = true; moveTo(event.clientX); }
+    stop();
+  });
+  stage.addEventListener('pointercancel', function (event) { if (event.pointerId === pointer) stop(); });
+});`;
+
+const beforeAfterV25 = blockOutputForVersion(beforeAfter, BEFORE_AFTER_POINTER_RENDER_VERSION - 1);
+beforeAfter.render_versions = [...(beforeAfter.render_versions ?? []), {
+  from: BEFORE_AFTER_POINTER_RENDER_VERSION,
+  styles: `${beforeAfterV25.styles}\n${BEFORE_AFTER_V26_CSS}`,
+  script: BEFORE_AFTER_V26_SCRIPT,
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];

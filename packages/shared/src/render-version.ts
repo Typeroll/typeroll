@@ -275,18 +275,22 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 26, core_version: '0.3.90', title: 'Clickable cards and timeline progress',
+    version: 26, core_version: '0.3.90', title: 'Clickable cards, timeline progress and a before/after slider for touch',
     changes: [
       'A card in a grid (a container that is a direct child of a grid) opens its link from anywhere on the card, including its image and heading, when everything that links in it goes to one address. The card\'s own link is stretched over the card; no link is added, so keyboard and screen reader users meet the same links as before. Buttons and other controls in the card keep working, and the card shows a focus outline while its link has keyboard focus. A hover zoom on an image in the card follows the whole card.',
       'A card stays as it was when it links to two or more addresses or to none, is itself a link, holds form fields, a player or an embedded frame, or its container sets clickable: "off". As with any link, dragging over the text of a clickable card follows the link instead of selecting the text.',
       'A timeline can fill in as the visitor scrolls (progress: "scroll"): the line between the markers fills with colour as each event passes the middle of the screen, and each marker fills when it is reached. Browsers without scroll-driven animations, visitors who prefer reduced motion and sites with reduced motion see it filled. Without the setting a timeline looks as before.',
       'A timeline can show step numbers in larger circles instead of dots (markers: "number"). The line and markers take progress_color (default: the primary colour), an event can have its own marker colour (color), and the number colour on a filled marker is marker_text_color. Site CSS can set --timeline-progress, --timeline-marker-1, --timeline-marker-2 and --timeline-marker-3 (used in turn) and --timeline-marker-text.',
+      'Before and after: a press or tap anywhere on the images moves the divider there, and dragging sideways follows the finger or pointer, also on iPhone and iPad, where the divider could only be moved by an invisible thumb before. Swiping up or down still scrolls the page. The knob is at least 44px (--ba-knob-size), and the arrow keys still move the divider.',
     ],
   },
 ];
 
 /** Render version from which a card in a grid with one link destination is clickable everywhere (clickable-cards.ts). */
 export const CLICKABLE_CARDS_RENDER_VERSION = 26;
+
+/** Render version from which the before/after stage follows the pointer and its knob is a 44px touch target (story-blocks.ts). */
+export const BEFORE_AFTER_POINTER_RENDER_VERSION = 26;
 
 /** Render version from which a timeline can fill in on scroll and number its markers (story-blocks.ts). */
 export const TIMELINE_PROGRESS_RENDER_VERSION = 26;

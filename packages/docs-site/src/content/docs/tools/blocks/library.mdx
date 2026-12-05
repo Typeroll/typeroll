@@ -174,7 +174,10 @@ New blocks (any render version):
 - `core/audio`: an audio file with title, description, cover and a
   transcript link.
 - `core/before_after`: two images with a draggable, keyboard-operable divider;
-  side by side without script.
+  side by side without script. From render version 26 a tap or press anywhere
+  on the images moves the divider there and a sideways drag follows the finger,
+  also on iPhone and iPad; swiping up or down still scrolls the page. The knob
+  is at least 44px (`--ba-knob-size`).
 - `core/announcement_bar`: a short message with a link, in primary, surface or
   dark colors. Visitors can close it; it stays closed in that browser until the
   message changes. Put it at the top of the header template.

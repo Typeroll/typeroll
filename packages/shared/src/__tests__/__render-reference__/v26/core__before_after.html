@@ -55,6 +55,11 @@
 [data-block="before_after"][data-width="wide"] { max-inline-size:64rem; }
 [data-block="before_after"][data-align="center"] { margin-inline:auto; }
 [data-block="before_after"][data-align="right"] { margin-inline:auto 0; }
+/* Render version 26: the stage takes the pointer; the range is for the keyboard. */
+[data-block="before_after"][data-enhanced] .block-ba-stage { cursor:ew-resize; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+[data-block="before_after"][data-enhanced] .block-ba-range { pointer-events:none; }
+[data-block="before_after"][data-enhanced] .block-ba-pane img { pointer-events:none; -webkit-user-drag:none; }
+[data-block="before_after"][data-enhanced] .block-ba-handle::after { inline-size:var(--ba-knob-size, 2.75rem); block-size:var(--ba-knob-size, 2.75rem); min-inline-size:44px; min-block-size:44px; }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */
