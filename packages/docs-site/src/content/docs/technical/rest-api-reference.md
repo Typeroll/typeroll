@@ -2305,7 +2305,7 @@ Compatibility endpoint that reports pending build-time responsive image work. It
 
 Permission: `write`
 
-Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs need no variants. This does not publish the file. Use publish_media_file for a public PDF sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes.
+Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs need no variants. This does not publish the file. Use publish_media_file for a public PDF sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes. A picture whose bytes are not image data (a text file named .jpg) is refused with 422 media_not_an_image, and a HEIC photo uploaded as another picture type with 422 media_heic_renamed. HEIC itself is accepted, but most browsers cannot show it and no web versions are prepared: ask for a JPEG instead.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

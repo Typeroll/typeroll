@@ -1,5 +1,6 @@
 import { canonicalMediaType, UPLOAD_MAX_BYTES, UPLOADABLE_MEDIA_TYPE, unsupportedUploadReason, type Media } from '@typeroll/shared';
 import { finalizedMediaRecord, finalizeUpload, type UploadInfo } from './client-upload';
+import { fileImageContentProblem } from './image-content';
 
 /** The media library's per-file limit (the upload route refuses larger files). */
 export const LIBRARY_MAX_BYTES = UPLOAD_MAX_BYTES;
@@ -56,6 +57,9 @@ export async function sendToLibrary(siteId: string, file: File, options: { filen
   const problem = uploadProblem(file);
   if (problem) throw new Error(problem);
   const contentType = uploadContentType(file);
+  // A picture whose bytes are not image data (a renamed text file) is refused here too, without sending it.
+  const notAnImage = await fileImageContentProblem(file, contentType);
+  if (notAnImage) throw new Error(notAnImage.message);
   const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
 import { thumbnailSource } from '../lib/media/thumbnail-source';
@@ -31,14 +31,28 @@ const AUDIO_ICON = (
  */
 export function MediaThumb({ item, size = 160 }: { item: Media; size?: number }) {
   const video = useRef<HTMLVideoElement>(null);
+  const image = useRef<HTMLImageElement>(null);
   const kind = mediaKind(item);
   const readiness = mediaReadiness(item);
+  const source = kind === 'image' && readiness.selectable ? thumbnailSource(item, size) : '';
+  // Which source has loaded or failed: a placeholder shows until the picture arrives.
+  const [loaded, setLoaded] = useState('');
+  const [failed, setFailed] = useState('');
+  useEffect(() => {
+    // A cached picture can finish before the page is interactive, without a load event to hear.
+    const node = image.current;
+    if (node?.complete && node.naturalWidth > 0 && source) setLoaded(source);
+  }, [source]);
   if (!readiness.selectable) return <span className="mthumb mthumb--file" role="img" aria-label={readiness.state === 'failed' ? 'File unavailable' : 'File awaiting verification'} title={readiness.message ?? undefined}>
     {DOCUMENT_ICON}<span className="mthumb__type">{readiness.state === 'failed' ? 'Unavailable' : 'Pending'}</span>
   </span>;
   // Logos and graphics (often transparent) show whole on a light ground; photos fill the square.
   const graphic = /\.(png|svg|gif|ico)$/i.test(item.filename) || /svg|png|gif|icon/.test(item.mime_type ?? '');
-  if (kind === 'image') return <img className={`mthumb mthumb--image${graphic ? ' mthumb--graphic' : ''}`} src={thumbnailSource(item, size)} alt="" loading="lazy" decoding="async" />;
+  if (kind === 'image' && failed === source) return <span className="mthumb mthumb--file" role="img" aria-label="No preview" title="This browser cannot show this picture.">
+    {DOCUMENT_ICON}<span className="mthumb__type">{extension(item)}</span><span className="mthumb__note">No preview</span>
+  </span>;
+  if (kind === 'image') return <img ref={image} className={`mthumb mthumb--image${graphic ? ' mthumb--graphic' : ''}${loaded === source ? '' : ' mthumb--loading'}`} src={source} alt="" loading="lazy" decoding="async"
+    onLoad={() => setLoaded(source)} onError={() => setFailed(source)} />;
   if (kind === 'video') {
     const play = () => { const node = video.current; if (node) { node.muted = true; void node.play().catch(() => {}); } };
     const stop = () => { const node = video.current; if (node) { node.pause(); node.currentTime = 0.5; } };
@@ -96,6 +110,10 @@ img.mthumb.mthumb--graphic { object-fit:contain; padding:10%; box-sizing:border-
 .mthumb--pdf { color:#b91c1c; background:#fef2f2; }
 .mthumb--audio { color:#6d28d9; background:#f5f3ff; }
 .mthumb__type { font:600 11px/1 system-ui, sans-serif; letter-spacing:.04em; }
+.mthumb__note { font:400 11px/1.2 system-ui, sans-serif; }
+img.mthumb.mthumb--loading { background:linear-gradient(100deg, #ececef 40%, #f6f6f7 50%, #ececef 60%) #ececef; background-size:200% 100%; animation:mthumb-loading 1.4s ease-in-out infinite; }
+@keyframes mthumb-loading { from { background-position:100% 0; } to { background-position:-100% 0; } }
+@media (prefers-reduced-motion: reduce) { img.mthumb.mthumb--loading { animation:none; } }
 .mfilter { display:flex; flex-wrap:wrap; gap:6px; }
 .mfilter__btn { display:inline-flex; align-items:center; gap:6px; padding:.3rem .65rem; border-radius:999px; border:1px solid var(--color-border, #d4d4d8); background:transparent; color:inherit; font-size:.8rem; cursor:pointer; }
 .mfilter__btn[aria-pressed=true] { background:var(--color-primary, #4f46e5); border-color:var(--color-primary, #4f46e5); color:#fff; }

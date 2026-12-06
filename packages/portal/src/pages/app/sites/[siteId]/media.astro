@@ -5,6 +5,7 @@ import { getStore } from '../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { Media, Site } from '@typeroll/shared';
 import { loadSiteContext } from '../../../../lib/access';
+import { libraryFiles, mediaCountLabel } from '../../../../lib/media/library-status';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -20,7 +21,7 @@ media.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
   <div class="app-header">
     <div>
       <h1>Media library</h1>
-      <p class="muted">{media.length} item{media.length === 1 ? '' : 's'}</p>
+      <p class="muted" data-media-count={siteId}>{mediaCountLabel(libraryFiles(media).length)}</p>
     </div>
   </div>
 

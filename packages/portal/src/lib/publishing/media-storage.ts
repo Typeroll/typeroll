@@ -10,6 +10,7 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 import { r2Endpoint } from '../r2-endpoint';
 
 import { requiresSvgSanitization, withMediaExtension } from '../media/file-types';
+import { checksImageContent, IMAGE_HEADER_BYTES, imageContentProblem } from '../media/image-content';
 import { preparedImageReceiptKey, validPreparedImageReceipt } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 type Location = NonNullable<Media['storage']>;
@@ -123,15 +124,30 @@ export async function finalizeStoredMedia(orgId: string, siteId: string, mediaId
     if (await remoteTransfersEnabled(orgId)) {
       const receipt = await verifyWithTransferService(orgId, r2, location.bucket, location.key, expectedSha256, media.size_bytes);
       ({ sha256, size, etag } = receipt);
+      // The transfer service hashed the file; a picture's header is read here, pinned to the verified version.
+      if (checksImageContent(media.mime_type)) {
+        const head = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=0-${IMAGE_HEADER_BYTES - 1}`, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
+        assertImageContent(media, head.Body ? await head.Body.transformToByteArray() : new Uint8Array());
+      }
     } else {
       const object = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key }), { abortSignal: AbortSignal.timeout(30_000) });
       if (!object.Body || !object.ETag || !object.ContentLength || object.ContentLength > MAX_BYTES || (media.size_bytes && media.size_bytes !== object.ContentLength)) throw new ConnectionError('The uploaded file has an unexpected size. Upload it again.', 422, 'media_integrity_failed');
       const bytes = await object.Body.transformToByteArray();
       sha256 = createHash('sha256').update(bytes).digest('hex'); size = bytes.length; etag = object.ETag;
       if (expectedSha256 && expectedSha256.toLowerCase() !== sha256) throw new ConnectionError('The stored image does not match expected_sha256. Upload it again.', 422, 'media_integrity_failed');
+      assertImageContent(media, bytes);
     }
     return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, { sha256, size, etag });
   } finally { r2.destroy(); }
+}
+
+/**
+ * A picture whose bytes are not image data (a text file named photo.jpg) is
+ * refused before it is frozen: 422, and the uploaders delete the record again.
+ */
+function assertImageContent(media: Media, bytes: Uint8Array): void {
+  const problem = imageContentProblem(media.mime_type, media.filename, bytes.subarray(0, IMAGE_HEADER_BYTES));
+  if (problem) throw new ConnectionError(problem.message, 422, problem.code);
 }
 
 /** Internal importer entry point: callers must obtain the receipt from the authenticated transfer service. */

@@ -117,7 +117,7 @@ describe('platform storage finalize', () => {
     await getStore().setDoc(`${paths.media('org', 'site')}/m1`, { filename: 'photo.png', mime_type: 'image/png', r2_key: 'media/abcdefghij/1-photo.png',
       cdn_url: 'https://cdn.example.com/media/abcdefghij/1-photo.png', size_bytes: 3, created_at: new Date().toISOString() });
     const send = vi.spyOn(S3Client.prototype, 'send').mockImplementation(async (command: any) => {
-      if (command instanceof GetObjectCommand) return { Body: { transformToByteArray: async () => new Uint8Array([1, 2, 3]) }, ContentLength: 3, ContentType: 'text/html', ETag: '"e"' } as never;
+      if (command instanceof GetObjectCommand) return { Body: { transformToByteArray: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }, ContentLength: 8, ContentType: 'text/html', ETag: '"e"' } as never;
       return {} as never;
     });
     await finalizeMedia('org', 'site', 'm1', config);

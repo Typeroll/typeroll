@@ -11,6 +11,8 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 
 const account = 'a'.repeat(32);
+/** A picture's first bytes (finalize checks that an image is image data); any image format passes for image/png. */
+const PICTURE = 'GIF89a';
 const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 type Context = Parameters<APIRoute>[0];
 const call = async (handler: APIRoute, request: Request, params: Record<string, string>) =>
@@ -33,7 +35,7 @@ beforeEach(async () => {
   // The storage host: the PUT Typeroll sends on, and the reads of finalize.
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => { puts.push(new Request(input as RequestInfo)); return new Response(null, { status: 200 }); });
   vi.spyOn(S3Client.prototype, 'send').mockImplementation(async command =>
-    command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => Buffer.from('abc') }, ContentLength: 3, ETag: 'etag' } : {});
+    command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => Buffer.from(PICTURE) }, ContentLength: PICTURE.length, ETag: 'etag' } : {});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -65,30 +67,30 @@ it('takes one file through a link on the portal, checks its sha256 and records i
   expect(shown.headers.get('Cache-Control')).toBe('no-store');
   expect(await shown.text()).toContain('Upload a file to Ergo &amp; Co');
 
-  const response = await put(`${link.upload_url}?filename=chair.png`, 'abc', { 'Content-Type': 'image/png', 'X-Content-SHA256': sha('abc') });
+  const response = await put(`${link.upload_url}?filename=chair.png`, PICTURE, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE) });
   if (response.status !== 200) throw new Error(await response.text());
   const done = await response.json();
-  expect(done).toMatchObject({ link_id: link.link_id, status: 'uploaded', stored_filename: 'chair.png', content_type: 'image/png', size_bytes: 3, sha256: sha('abc') });
+  expect(done).toMatchObject({ link_id: link.link_id, status: 'uploaded', stored_filename: 'chair.png', content_type: 'image/png', size_bytes: PICTURE.length, sha256: sha(PICTURE) });
   expect(new URL(puts[0]!.url).hostname).toBe(`${account}.r2.cloudflarestorage.com`);
   const media = await getStore().getDoc<Media>(`${paths.media('owner', 'site')}/${done.media_id}`);
-  expect(media).toMatchObject({ filename: 'chair.png', alt_text: 'A chair', sha256: sha('abc') });
+  expect(media).toMatchObject({ filename: 'chair.png', alt_text: 'A chair', sha256: sha(PICTURE) });
   expect(String(media?.uploaded_by)).toMatch(/^upload-link:api-key:/);
 
   const { GET: status } = await import('../../pages/api/v1/sites/[siteId]/media/upload-links/[linkId]');
   const read = await call(status, new Request('https://cms.example.com/x', { headers: { Authorization: `Bearer ${token}` } }), { siteId: 'site', linkId: link.link_id });
   expect(await read.json()).toMatchObject({ status: 'uploaded', media_id: done.media_id });
 
-  const again = await put(link.upload_url, 'abc', { 'Content-Type': 'image/png' });
+  const again = await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png' });
   expect(again.status).toBe(409);
 });
 
 it('refuses a file whose sha256 differs and keeps the link for another try', async () => {
   const link = await makeLink();
-  const refused = await put(link.upload_url, 'abd', { 'Content-Type': 'image/png', 'X-Content-SHA256': sha('abc') });
+  const refused = await put(link.upload_url, 'abd', { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE) });
   expect(refused.status).toBe(422);
   expect((await refused.json()).code).toBe('media_integrity_failed');
   expect(puts).toHaveLength(0);
-  const retried = await put(link.upload_url, 'abc', { 'Content-Type': 'image/png', 'X-Content-SHA256': sha('abc'), 'X-Filename': encodeURIComponent('stol bild.png') });
+  const retried = await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE), 'X-Filename': encodeURIComponent('stol bild.png') });
   expect(retried.status).toBe(200);
   expect((await retried.json()).stored_filename).toBe('stol bild.png');
 });
@@ -96,10 +98,10 @@ it('refuses a file whose sha256 differs and keeps the link for another try', asy
 it('refuses an unknown secret, an expired link and an unsupported type', async () => {
   const link = await makeLink({ minutes: 1 });
   const wrong = link.upload_url.replace(/\.[A-Za-z0-9_-]{32}$/, `.${'x'.repeat(32)}`);
-  expect((await put(wrong, 'abc', { 'Content-Type': 'image/png' })).status).toBe(404);
-  expect((await put(link.upload_url, 'abc', { 'Content-Type': 'text/html' })).status).toBe(415);
+  expect((await put(wrong, PICTURE, { 'Content-Type': 'image/png' })).status).toBe(404);
+  expect((await put(link.upload_url, PICTURE, { 'Content-Type': 'text/html' })).status).toBe(415);
   await getStore().updateDoc(`media_upload_links/${link.link_id}`, { expires_at: new Date(Date.now() - 1000).toISOString() });
-  expect((await put(link.upload_url, 'abc', { 'Content-Type': 'image/png' })).status).toBe(410);
+  expect((await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png' })).status).toBe(410);
 });
 
 it('reads only links of the site it was made for', async () => {

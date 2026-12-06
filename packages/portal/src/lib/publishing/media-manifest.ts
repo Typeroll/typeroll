@@ -11,6 +11,7 @@ import { siteMediaPrefix } from '../media-keys';
 import { allowedMediaExtensions, isScriptableMediaType, mediaNameMatchesType, mediaTypeEssence, passiveTypeForName, SVG_MEDIA_TYPE } from '../media/file-types';
 import type { ImportingMedia } from '../media/import-retry';
 import { privateMediaReferences } from '../media/readiness';
+import { publicationHeicWarnings } from '../media/image-content';
 import { allocatePublicMediaPaths, wordpressMediaPath } from '../media/public-path';
 export { privateMediaReferences } from '../media/readiness';
 
@@ -162,7 +163,8 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   const publicPrefix = sharedHost ? `/${prefix}` : domains.desired.media_path_prefix || (host === websiteHost ? '/media' : '');
   const replacements = new Map<string, string>();
   const pathsSeen = new Set<string>();
-  const warnings: string[] = [...forwardWarnings];
+  // HEIC is published as it is, but most browsers cannot show it (lib/media/image-content.ts).
+  const warnings: string[] = [...forwardWarnings, ...publicationHeicWarnings(media)];
   // The one media preflight of a publication (dry runs included): every
   // referenced file must be ready in the connected organization storage.
   const missing: Array<MissingMedia & { item: MarkedMedia }> = [];

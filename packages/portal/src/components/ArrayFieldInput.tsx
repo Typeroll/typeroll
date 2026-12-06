@@ -5,7 +5,10 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { ChevronDown, ChevronRight, Copy, GripVertical, Trash2, ArrowUp, ArrowDown, Plus } from 'lucide-react';
 import FieldInput from './FieldInput';
-import { arrayItemTitle, arrayLimits, duplicateArrayItem, moveArrayItem, newArrayItem, removeArrayItem } from '../lib/array-field-ops';
+import { arrayItemMediaField, arrayItemTitle, arrayLimits, duplicateArrayItem, moveArrayItem, newArrayItem, removeArrayItem } from '../lib/array-field-ops';
+import { knownMedia, loadMediaRecord, mediaAddressName } from '../lib/media/media-records';
+import { thumbnailSource } from '../lib/media/thumbnail-source';
+import { mediaKind } from '../lib/media/media-search';
 
 let keySeed = 0;
 const nextKey = () => `item-${++keySeed}`;
@@ -50,8 +53,33 @@ export default function ArrayFieldInput({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  // An item with a picture (a gallery image) is titled and shown by its file
+  // when it has no text of its own: the library's alt text, else the file name.
+  const mediaField = arrayItemMediaField(field);
+  const addressOf = (raw: unknown): string => {
+    const address = mediaField && raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>)[mediaField] : '';
+    return typeof address === 'string' ? address : '';
+  };
+  const addresses = value.map(addressOf);
+  const [, setLoaded] = useState(0);
+  useEffect(() => {
+    if (!siteId || !mediaField) return;
+    let live = true;
+    for (const address of new Set(addresses)) {
+      if (address && !knownMedia(address)) void loadMediaRecord(siteId, address).then(item => { if (live && item) setLoaded(count => count + 1); });
+    }
+    return () => { live = false; };
+  }, [siteId, mediaField, addresses.join('\n')]);
+  const mediaLabel = (address: unknown) => { const item = knownMedia(address); return item?.alt_text?.trim() || item?.filename || mediaAddressName(address); };
+  const thumbnailOf = (index: number): string | null => {
+    const address = addresses[index];
+    if (!address) return null;
+    const item = knownMedia(address);
+    if (item) return mediaKind(item) === 'image' ? thumbnailSource(item, 64) : null;
+    return mediaField && field.fields?.find(sub => sub.name === mediaField)?.type === 'image' ? address : null;
+  };
   const limits = arrayLimits(field, value.length);
-  const titleOf = (index: number) => arrayItemTitle(field, value[index], index);
+  const titleOf = (index: number) => arrayItemTitle(field, value[index], index, mediaLabel);
   const toggleId = (key: string) => `${groupId}-${key}-toggle`;
 
   if (children.length === 0) return null;
@@ -119,7 +147,7 @@ export default function ArrayFieldInput({
               const row = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
               const title = titleOf(index);
               return (
-                <ArrayItem key={key} id={key} expanded={open.has(key)} title={title} toggleId={toggleId(key)} upId={`${groupId}-${key}-up`} downId={`${groupId}-${key}-down`}
+                <ArrayItem key={key} id={key} expanded={open.has(key)} title={title} thumbnail={thumbnailOf(index)} toggleId={toggleId(key)} upId={`${groupId}-${key}-up`} downId={`${groupId}-${key}-down`}
                   first={index === 0} last={index === value.length - 1} canAdd={limits.canAdd} canRemove={limits.canRemove}
                   onToggle={() => setOpen(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })}
                   onUp={() => move(index, index - 1, 'up')} onDown={() => move(index, index + 1, 'down')}
@@ -154,8 +182,8 @@ export default function ArrayFieldInput({
   );
 }
 
-function ArrayItem({ id, expanded, title, toggleId, upId, downId, first, last, canAdd, canRemove, onToggle, onUp, onDown, onDuplicate, onRemove, children }: {
-  id: string; expanded: boolean; title: string; toggleId: string; upId: string; downId: string;
+function ArrayItem({ id, expanded, title, thumbnail, toggleId, upId, downId, first, last, canAdd, canRemove, onToggle, onUp, onDown, onDuplicate, onRemove, children }: {
+  id: string; expanded: boolean; title: string; thumbnail?: string | null; toggleId: string; upId: string; downId: string;
   first: boolean; last: boolean; canAdd: boolean; canRemove: boolean;
   onToggle: () => void; onUp: () => void; onDown: () => void; onDuplicate: () => void; onRemove: () => void;
   children: React.ReactNode;
@@ -174,6 +202,7 @@ function ArrayItem({ id, expanded, title, toggleId, upId, downId, first, last, c
         </button>
         <button id={toggleId} type="button" className="array-input__toggle" aria-expanded={expanded} onClick={onToggle}>
           {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          {thumbnail && <img className="array-input__thumb" src={thumbnail} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.visibility = 'hidden'; }} />}
           <span>{title}</span>
         </button>
         <span className="array-input__actions">
@@ -199,6 +228,7 @@ const ARRAY_INPUT_CSS = `
 .array-input__handle { display: inline-grid; place-items: center; width: 28px; height: 32px; padding: 0; border: 0; background: none; color: #d4d4d8; cursor: grab; touch-action: none; border-radius: 4px; }
 .array-input__toggle { flex: 1 1 7rem; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px 4px; border: 0; background: none; color: #fafafa; cursor: pointer; text-align: left; font-size: .85rem; border-radius: 4px; }
 .array-input__toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.array-input__thumb { flex: none; width: 28px; height: 28px; object-fit: cover; border-radius: 4px; background: #27272a; }
 .array-input__actions { display: inline-flex; gap: 2px; flex-shrink: 0; margin-left: auto; }
 .array-input__actions button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; background: none; color: #e4e4e7; cursor: pointer; border-radius: 4px; }
 .array-input__actions button:hover:not(:disabled) { border-color: #52525b; background: #27272a; }

@@ -173,6 +173,11 @@ export async function finalizeMedia(
     );
   }
 
+  // A picture whose bytes are not image data is never given immutable cache headers.
+  const { imageContentProblem } = await import('./media/image-content');
+  const notAnImage = imageContentProblem(media.mime_type, media.filename, bytes);
+  if (notAnImage) throw new MediaIntegrityError(notAnImage.message);
+
   await r2.send(new CopyObjectCommand({
     Bucket: config.bucket,
     Key: media.r2_key,

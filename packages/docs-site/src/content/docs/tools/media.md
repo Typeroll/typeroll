@@ -514,6 +514,12 @@ no image variants. Finalize does not encode images synchronously, publish a
 public URL or build the website. Repeating it is safe. A file that cannot be
 verified is not ready to select.
 
+A picture whose bytes are not image data, such as a text file named
+`photo.jpg`, is refused with HTTP 422 and `media_not_an_image`; a HEIC photo
+uploaded under another picture type (an iPhone photo renamed to `.jpg`) is
+refused with 422 and `media_heic_renamed`. Finalize reads only the first 64
+bytes for this check. Upload the picture again as JPEG, PNG, WebP, AVIF or GIF.
+
 Legacy files without a storage receipt use the compatibility finalize path to
 verify bytes and apply immutable cache metadata, then request migration to
 Organization storage. That compatibility behavior is not a reason to skip
@@ -812,6 +818,13 @@ AVIF, GIF and TIFF, including their supported MIME aliases. SVG stays vector.
 Other accepted storage types, such as HEIC, BMP and JPEG XL, do not gain
 automatic website-image conversion from the bundled build engine. Storage
 acceptance alone is not a guarantee of browser display or an installed decoder.
+
+HEIC (the iPhone camera's default) is the common case: only Safari shows it, so
+visitors using Chrome, Firefox or an Android phone see a broken image, and the
+build engine's image library cannot decode it to make web versions. The portal
+warns when a HEIC picture is uploaded, opened in the media library or chosen in
+an image field, and a publication that contains one lists it among its
+warnings. Export the picture as JPEG and upload that instead.
 
 ## Background preparation
 

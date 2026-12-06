@@ -246,9 +246,10 @@ describe('finalizeStoredMedia', () => {
     await getStore().updateDoc(mediaPath(created.mediaId), { svg_sanitized: { source_sha256: sha(MALICIOUS), sha256: 'f'.repeat(64), removed: [] } });
     await expect(finalizeStoredMedia('org', 'site', created.mediaId)).rejects.toMatchObject({ code: 'media_svg_unsanitized' });
     expect((await getStore().getDoc<Media>(mediaPath(created.mediaId)))?.storage?.state).toBe('uploading');
-    const png = await createMediaUpload('org', 'site', { filename: 'a.png', contentType: 'image/png', size: 3, actor: 'test' });
-    objects.set(`customer-private/${png.key}`, { body: Buffer.from('png'), etag: '"put"' });
-    await expect(finalizeStoredMedia('org', 'site', png.mediaId)).resolves.toMatchObject({ sha256: sha('png') });
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const png = await createMediaUpload('org', 'site', { filename: 'a.png', contentType: 'image/png', size: pngBytes.length, actor: 'test' });
+    objects.set(`customer-private/${png.key}`, { body: pngBytes, etag: '"put"' });
+    await expect(finalizeStoredMedia('org', 'site', png.mediaId)).resolves.toMatchObject({ sha256: sha(pngBytes) });
   });
 });
 

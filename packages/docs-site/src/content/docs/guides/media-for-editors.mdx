@@ -30,6 +30,15 @@ is sent.
   other sound formats: export them as MP3, M4A or OGG. The upload says what
   works instead of only refusing the file.
 - **Size:** up to 25 MB per file. Compress a long video first.
+- **HEIC photos** (the iPhone camera's default) upload, but most browsers
+  cannot show them: visitors using Chrome, Firefox or an Android phone see a
+  broken image, and no smaller web versions are made. The upload, the file's
+  details, the image field and the publication warn about it. Export the photo
+  as JPEG and upload that; on an iPhone, **Settings → Camera → Formats → Most
+  Compatible** saves new photos as JPEG.
+- **Not a picture:** a file whose content is not image data, for example a
+  document renamed to `.jpg`, is refused with a message instead of showing a
+  broken image.
 
 Choose **Upload** or **Choose image** in an image field. The selected image is
 shown as a preview; using an external address is an optional advanced choice.
@@ -201,9 +210,14 @@ engines.
   image blocks) for every image that carries meaning. Describe what the image
   shows in its context, in one sentence, without "Image of".
 - Leave it empty for purely decorative images, so screen readers skip them.
+  From render version 31, leave the file's alt text in the media library empty
+  too, or the page uses that.
 - The media library's own **Alt text** field (open a file to edit it) stores a
   description with the file. AI agents and imports reuse it; check it when you
-  place the image.
+  place the image. From render version 31, an Image block or a Gallery picture
+  whose own **Alt text** is empty is published with the library's alt text;
+  alt text written in the block still wins. On older render versions the
+  library's alt text is not used on the page.
 
 An AI agent can propose alt text with the context of where an image is used
 (`suggest_alt_text_context`); review its suggestions before saving.

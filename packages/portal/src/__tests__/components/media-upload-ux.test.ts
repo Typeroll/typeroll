@@ -6,6 +6,9 @@ import type { Media } from '@typeroll/shared';
 import MediaPicker from '../../components/MediaPicker';
 import MediaLibrary from '../../components/MediaLibrary';
 
+/** The first bytes of a JPEG: uploads check that a picture is image data. */
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]);
+
 let root: Root;
 const ready = (id: string) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`, storage: { state: 'ready' }, created_at: '2026-01-01T00:00:00Z' }) as Media;
 const pending = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
@@ -86,7 +89,7 @@ it('names, describes and verifies a field upload in the picker before choosing t
   });
   vi.stubGlobal('fetch', fetcher);
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  await chooseFiles(container, [new File(['image'], 'image.jpg', { type: 'image/jpeg' })]);
+  await chooseFiles(container, [new File([JPEG], 'image.jpg', { type: 'image/jpeg' })]);
   const dialog = pickerDialog();
   const name = dialog.querySelector<HTMLInputElement>('.tr-mp__name-row input')!;
   // A phone calls the photo "image.jpg": the name is offered without its extension, to be replaced.
@@ -124,7 +127,7 @@ it('retries verification for the same picker upload after temporary failure with
   });
   vi.stubGlobal('fetch', fetcher);
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  await chooseFiles(container, [new File(['image'], 'one.jpg', { type: 'image/jpeg' })]);
+  await chooseFiles(container, [new File([JPEG], 'one.jpg', { type: 'image/jpeg' })]);
   const dialog = pickerDialog();
   await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
   await act(async () => vi.advanceTimersByTimeAsync(0));
@@ -154,7 +157,7 @@ it('uploads one file chosen in the library through the naming form, and several 
     throw Error('unexpected test request');
   }));
   const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
-  await chooseFiles(container, [new File(['image'], 'IMG_0001.jpg', { type: 'image/jpeg' })]);
+  await chooseFiles(container, [new File([JPEG], 'IMG_0001.jpg', { type: 'image/jpeg' })]);
   const dialog = pickerDialog();
   // Only the form: no library to choose from around it.
   expect(dialog.querySelector('.tr-mp__grid')?.closest('[hidden]')).toBeTruthy();
@@ -167,7 +170,7 @@ it('uploads one file chosen in the library through the naming form, and several 
   expect(presigns).toEqual(['hall.jpg']);
   expect(document.querySelector('dialog.tr-mp')).toBeNull();
   expect(container.querySelector('.mthumb--image')?.getAttribute('src')).toBe(ready('hall').cdn_url);
-  await chooseFiles(container, ['a', 'b'].map(id => new File(['image'], `${id}.jpg`, { type: 'image/jpeg' })));
+  await chooseFiles(container, ['a', 'b'].map(id => new File([JPEG], `${id}.jpg`, { type: 'image/jpeg' })));
   expect(document.querySelector('dialog.tr-mp')).toBeNull();
   expect(presigns).toEqual(['hall.jpg', 'a.jpg', 'b.jpg']);
 });
@@ -196,7 +199,7 @@ it('shows a finished library image while a later file is still being verified', 
     throw Error('unexpected test request');
   }));
   const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
-  await chooseFiles(container, ['fast', 'slow'].map(id => new File(['image'], `${id}.jpg`, { type: 'image/jpeg' })));
+  await chooseFiles(container, ['fast', 'slow'].map(id => new File([JPEG], `${id}.jpg`, { type: 'image/jpeg' })));
   expect(Upload.instances).toHaveLength(2);
   await act(async () => Upload.instances.forEach(upload => upload.complete()));
   expect(container.querySelector('img')?.getAttribute('src')).toBe(ready('fast').cdn_url);
@@ -234,7 +237,7 @@ it('bounds library uploads across drops, shows queued files and continues after 
     throw Error('unexpected test request');
   }));
   const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
-  const file = (id: string) => new File(['image'], `${id}.jpg`, { type: 'image/jpeg' });
+  const file = (id: string) => new File([JPEG], `${id}.jpg`, { type: 'image/jpeg' });
   await chooseFiles(container, ['one', 'two', 'three', 'four', 'five'].map(file));
   await act(async () => { const drop = new Event('drop', { cancelable: true }); Object.defineProperty(drop, 'dataTransfer', { value: { files: [file('six')] } }); window.dispatchEvent(drop); });
   expect(presigned).toEqual(['one', 'two', 'three', 'four']);

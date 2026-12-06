@@ -6,6 +6,8 @@ import { openMediaPicker } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { replaceDeletedFile } from '../lib/media/media-actions';
 import { LIBRARY_ACCEPT, LIBRARY_ACCEPT_ALL } from '../lib/media/library-upload';
+import { heicWarning } from '../lib/media/image-content';
+import { rememberMedia } from '../lib/media/media-records';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -40,6 +42,8 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   const selected = items.find(item => item.cdn_url === value);
   const noun = kind === 'any' ? 'file' : kind;
   const action = `${value ? 'Change' : 'Choose'} ${noun}`;
+  // A HEIC picture is chosen: most visitors' browsers cannot show it.
+  const heic = value ? heicWarning(selected ?? { name: value.split(/[?#]/)[0] }) : null;
   const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : 'File'} address`;
 
   // The chosen library file's own record, for its thumbnail and readiness.
@@ -61,6 +65,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         if (result.removed) { setDeleted(result.removed); return; }
         const item = result.item;
         if (!item?.id || item.cdn_url !== value) return;
+        rememberMedia(item);
         setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       })
       .catch(() => {});
@@ -87,6 +92,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const [item] = await openMediaPicker({ siteId, kinds: KINDS[kind], title: `${action} from the media library`, selected: value ? [value] : [] }) ?? [];
       if (!item) return;
+      rememberMedia(item);
       setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       onChange(item.cdn_url);
     } finally { setOpen(false); }
@@ -98,8 +104,8 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
         pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
-      if (outcome.action === 'closed' && outcome.changed) setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other));
-      else if (outcome.action === 'created') { setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
+      if (outcome.action === 'closed' && outcome.changed) { rememberMedia(outcome.item); setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other)); }
+      else if (outcome.action === 'created') { rememberMedia(outcome.item); setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
       else if (outcome.action === 'deleted') {
         const next = outcome.usages;
         if (next && typeof next !== 'string') { setItems(current => [next, ...current.filter(other => other.id !== next.id)]); onChange(next.cdn_url); }
@@ -114,6 +120,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const [item] = await openMediaPicker({ siteId, kinds: KINDS[kind], file, title: `${action} from the media library` }) ?? [];
       if (!item) return;
+      rememberMedia(item);
       setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       onChange(item.cdn_url);
     } catch (e) {
@@ -153,6 +160,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
       {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted, so the published site shows no file here. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
       {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
       {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
+      {heic && <p className="media-picker__warning" role="note">{heic}</p>}
       <details className="media-picker__advanced">
         <summary>Use a URL instead</summary>
         <label htmlFor={addressId}>{addressLabel}</label>
@@ -178,6 +186,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         .media-picker__file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
         .media-picker__preview { max-height: 80px; max-width: 100%; width: auto; border-radius: 6px; border: 1px solid #52525b; }
         .media-picker__error { margin: 0; font-size: .8rem; color: ${theme === 'dark' ? '#fca5a5' : '#b91c1c'}; }
+        .media-picker__warning { margin: 0; padding: .4rem .55rem; border-radius: 6px; font-size: .8rem; line-height: 1.4; ${theme === 'dark' ? 'background: #422006; color: #fde68a; border: 1px solid #854d0e;' : 'background: #fffbeb; color: #92400e; border: 1px solid #fcd34d;'} }
         .media-picker__note { margin: 0; font-size: .85rem; }
         .media-picker--light .media-picker__note { color: var(--color-text-muted); }
         .media-picker--dark .media-picker__note { color: #d4d4d8; }

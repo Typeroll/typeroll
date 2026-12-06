@@ -18,7 +18,7 @@
 import type { Media, MediaVariant } from '@typeroll/shared';
 import { Parser } from 'htmlparser2';
 import { efficientImageVariants, verifiedImageByteCost } from './image-variant-selection.js';
-import { BACKGROUND_VARIANTS_RENDER_VERSION } from './render-version.js';
+import { BACKGROUND_VARIANTS_RENDER_VERSION, LIBRARY_ALT_MARKER } from './render-version.js';
 
 interface MediaLookupEntry {
   width?: number;
@@ -312,6 +312,13 @@ function transformActiveBodyForSeo(html: string, lookup: MediaLookup, opts: Tran
 
     // 2. width/height + alt injection from Media lookup.
     const src = attrs.src;
+    // A block image without alt text of its own (render version 31) takes the
+    // media library's; the marker never reaches the page.
+    if (LIBRARY_ALT_MARKER in attrs) {
+      delete attrs[LIBRARY_ALT_MARKER];
+      const libraryAlt = src ? lookup.byUrl.get(src)?.alt?.trim() : '';
+      if (libraryAlt && !attrs.alt) attrs.alt = libraryAlt;
+    }
     if (src) {
       const meta = lookup.byUrl.get(src);
       if (meta) {

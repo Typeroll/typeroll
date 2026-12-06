@@ -6,6 +6,7 @@ import { button, el, injectMediaDialogStyles } from './dialog-kit';
 import { openMediaDetail } from './media-detail-dialog';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
 import { describeLibraryFile, LIBRARY_ACCEPT, libraryFilename, sendToLibrary, uploadContentType, uploadProblem, verifyLibraryUpload } from './library-upload';
+import { fileImageContentProblem, heicWarning } from './image-content';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -391,7 +392,15 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const send = el('button', 'tr-mp__primary', uploadOnly || multiple ? 'Upload' : 'Upload and choose'); send.type = 'submit';
     send.disabled = Boolean(problem);
     const actions = el('div', 'tr-mp__actions'); actions.append(back, skip, send);
-    panel.replaceChildren(preview, ...(problem ? [] : fields), problemBox, progressBox, actions);
+    // HEIC uploads, but most visitors' browsers cannot show it: say so before it is sent.
+    const heic = problem ? null : heicWarning({ type, name: file.name });
+    const warningBox = el('p', 'tr-mp__warning', heic ?? ''); warningBox.setAttribute('role', 'note');
+    panel.replaceChildren(preview, ...(heic ? [warningBox] : []), ...(problem ? [] : fields), problemBox, progressBox, actions);
+    // A picture whose bytes are not image data is refused before it is sent (the server checks again).
+    if (!problem) void fileImageContentProblem(file, type).then((found) => {
+      if (!found || done || !problemBox.isConnected || sending) return;
+      problemBox.textContent = found.message; problemBox.hidden = false; send.disabled = true;
+    });
 
     let pending: UploadInfo | null = null;
     let uploaded: Media | null = null;
