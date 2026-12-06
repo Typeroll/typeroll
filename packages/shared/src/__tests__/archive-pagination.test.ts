@@ -115,6 +115,11 @@ describe('findPaginatedListing', () => {
     expect(alias).toMatchObject({ content_type: 'blog', per_page: 6 });
   });
 
+  it('offers pagination on the Content type List in the editor', () => {
+    const fields = registry.get('core/page_list')!.schema.map(field => field.name);
+    expect(fields).toEqual(expect.arrayContaining(['paginate', 'pager_link_style_id']));
+  });
+
   it('returns null for unpaginated listings and static repeaters', () => {
     expect(findPaginatedListing([repeaterBlock({})], registry)).toBeNull();
     expect(findPaginatedListing([

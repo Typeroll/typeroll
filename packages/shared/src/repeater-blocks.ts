@@ -454,6 +454,9 @@ const collectionList: BlockType = {
   schema: [
     { name: 'content_type', type: 'content_type_ref', label: 'Content type', required: true },
     { name: 'limit', type: 'number', label: 'Max items', default: 12 },
+    // The repeater's archive pagination, offered here so the editor shows it.
+    { name: 'paginate', type: 'number', label: 'Items per page (archive)', min: 1 },
+    { name: 'pager_link_style_id', type: 'style', label: 'Page link style (archive)', style_target: 'button' },
     { name: 'sort_by', type: 'text', label: 'Sort field (empty = content type default)', default: '' },
     { name: 'sort_order', type: 'select', label: 'Sort direction', options: ['', 'asc', 'desc'], default: '' },
     { name: 'filter_field', type: 'text', label: 'Filter field' },
