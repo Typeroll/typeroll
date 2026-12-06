@@ -39,7 +39,7 @@ export type MediaDetailOutcome =
   | { action: 'closed'; item: Media; changed: boolean }
   | { action: 'chosen'; item: Media }
   | { action: 'created'; item: Media; original: Media }
-  | { action: 'deleted'; item: Media; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget };
+  | { action: 'deleted'; item: Media; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget; publication?: { job_id: string } };
 
 const sizeText = (bytes?: number) => !bytes ? '' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;

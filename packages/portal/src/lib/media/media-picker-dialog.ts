@@ -301,8 +301,9 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     if (outcome.action === 'chosen') { if (outcome.item !== item) redraw(outcome.item); const tile = tileOf(item.id); if (tile) choose(outcome.item, tile); return; }
     if (outcome.action === 'created') { added(outcome.item); return; }
     forget(item.id);
-    const shown = outcome.usages ? ` Pages that used it show ${typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages)} from the next publication.` : '';
-    status.textContent = `${mediaLabel(item)} is deleted.${shown}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
+    const shown = outcome.usages ? ` Pages that used it show ${typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages)}.` : '';
+    const publishing = outcome.publication ? ' The site is being built and published; follow it under Publish.' : '';
+    status.textContent = `${mediaLabel(item)} is deleted.${shown}${publishing}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
   }
 
   function choose(item: Media, tile: HTMLButtonElement) {

@@ -1,5 +1,6 @@
 import type { Media } from '@typeroll/shared';
 import { button, el, modal } from './dialog-kit';
+import { postDeploy, type PublicationTargetsView } from '../../components/liveDomainConfirmation';
 import { mediaKind, type MediaKind } from './media-search';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaReadiness } from './readiness';
@@ -140,7 +141,7 @@ interface References {
 
 /** Where the deleted file's usages or its old address lead: another library file, or an address. */
 export type DeleteTarget = Media | string;
-export interface DeleteOutcome { deleted: true; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget }
+export interface DeleteOutcome { deleted: true; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget; publication?: { job_id: string } }
 
 const KIND_WORDS: Record<string, string> = { page: 'Page', partial: 'Partial', menu: 'Menu', settings: 'Site settings' };
 const targetBody = (target: DeleteTarget) => typeof target === 'string' ? { url: target } : { media_id: target.id };
@@ -187,21 +188,32 @@ function targetChooser(item: Media, pick: ((kind: MediaKind) => Promise<Media | 
 
 /** Whether the file has had a public address that links and bookmarks may use. */
 const published = (item: Media) => Boolean(item.published_url || item.public_path_allocation || item.public_path_history?.length || item.file_publication);
+const describeTarget = (target: DeleteTarget) => typeof target === 'string' ? target : label(target);
+
+interface PublicationSetup { ready: boolean; required: Array<{ message: string }>; publication?: PublicationTargetsView }
 
 /**
- * Deletes a file after showing where it is used. The person can forward its
- * old public address to another file or address, and make the places that
- * use it show another file or address instead (by default where it is
- * forwarded). Resolves with what happened, or null when cancelled.
+ * The delete screen. It shows where the file is used and lets the person
+ * forward its old public address to another file or address, and make the
+ * places that use it show another file or address instead (by default where
+ * it is forwarded). Nothing happens until the summary is confirmed. Either
+ * choice only takes effect when the site is published, so it is confirmed
+ * together with a build and publication that start straight away.
+ * Resolves with what happened, or null when cancelled.
  */
 export async function deleteMediaFile({ siteId, item, signal, pickReplacement }: MediaActionOptions & { pickReplacement?: (kind: MediaKind) => Promise<Media | null> }): Promise<DeleteOutcome | null> {
-  const ui = shell(`Delete ${label(item)}?`);
+  const ui = shell(`Delete ${label(item)}`);
+  ui.dialog.classList.add('tr-del');
   const status = el('p', 'tr-mp__note', 'Checking where it is used…'); status.setAttribute('role', 'status');
-  const details = el('div', 'tr-mp__field');
+  const usedBox = el('div', 'tr-mp__field');
+  const choices = el('div', 'tr-del__choices');
+  const summary = el('section', 'tr-del__summary'); summary.setAttribute('aria-live', 'polite');
   const cancel = button('Cancel');
   const confirm = el('button', 'tr-mp__danger', 'Delete'); confirm.type = 'submit'; confirm.disabled = true;
   ui.actions.append(cancel, confirm);
-  ui.form.append(preview(item), status, details, ui.problem, ui.actions);
+  const side = el('div', 'tr-del__file'); side.append(preview(item), el('p', 'tr-del__name', item.filename ?? label(item)), status, usedBox);
+  const columns = el('div', 'tr-del__columns'); columns.append(side, choices);
+  ui.form.append(columns, summary, ui.problem, ui.progress.box, ui.actions);
   const { result, settle } = modal<DeleteOutcome | null>(ui.dialog, null, signal);
   ui.close.addEventListener('click', () => settle(null));
   cancel.addEventListener('click', () => settle(null));
@@ -212,20 +224,56 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
   let other: ReturnType<typeof targetChooser> | null = null;
   let used = false;
   let checked = false;
-  const update = () => {
+  let setup: PublicationSetup | null = null;
+  let otherChanges = 0;
+  const publishConsent = el('input'); publishConsent.type = 'checkbox';
+  publishConsent.addEventListener('change', () => update());
+
+  const chosen = () => {
+    const forwardTo = forwardOn ? forward?.value() ?? undefined : undefined;
+    const usagesTo = !used ? undefined : usagesMode === 'forward' ? forwardTo : usagesMode === 'other' ? other?.value() ?? undefined : undefined;
+    return { forwardTo, usagesTo };
+  };
+
+  function update() {
     if (!checked) return;
-    const forwardSame = details.querySelector<HTMLElement>('.tr-mp__same');
-    if (forwardSame) forwardSame.hidden = !forwardOn;
+    const same = choices.querySelector<HTMLElement>('.tr-mp__same');
+    if (same) same.hidden = !forwardOn;
     if (!forwardOn && usagesMode === 'forward') {
       usagesMode = 'other';
-      const radio = details.querySelector<HTMLInputElement>('input[data-usages="other"]'); if (radio) radio.checked = true;
+      const radio = choices.querySelector<HTMLInputElement>('input[data-usages="other"]'); if (radio) radio.checked = true;
     }
     if (forward) forward.element.hidden = !forwardOn;
     if (other) other.element.hidden = usagesMode !== 'other';
     const problem = (forwardOn && forward?.problem()) || (used && usagesMode === 'other' && other?.problem()) || '';
-    confirm.disabled = Boolean(problem);
-    confirm.title = problem;
-  };
+    const { forwardTo, usagesTo } = chosen();
+    const publish = Boolean(forwardTo || usagesTo);
+
+    // What will happen, in order, before anything does.
+    const steps: string[] = [`${item.filename ?? label(item)} is deleted from the library, with its stored copies.`];
+    if (forwardTo) steps.push(`Its address forwards to ${describeTarget(forwardTo)}.`);
+    else if (published(item)) steps.push('Its address stops working.');
+    if (usagesTo) steps.push(`The places that use it show ${describeTarget(usagesTo)} instead.`);
+    else if (used) steps.push('The places that use it show a missing file after the next publication.');
+    const where = setup?.publication?.live_domains.length ? setup.publication.live_domains.join(', ') : setup?.publication?.targets.join(', ') ?? '';
+    if (publish) steps.push(`The site is built and published${where ? ` to ${where}` : ''} straight away${otherChanges ? `, together with ${otherChanges} other saved ${otherChanges === 1 ? 'change' : 'changes'} not yet published` : ''}.`);
+    const list = el('ol', 'tr-mp__list'); for (const step of steps) list.append(el('li', '', step));
+    summary.replaceChildren(el('h3', '', 'What happens'), list);
+    let blocked = '';
+    if (publish) {
+      if (!setup) blocked = 'Publishing could not be checked, so this cannot be done together with a publication now. Try again in a moment.';
+      else if (!setup.ready) blocked = `The site cannot be published yet: ${setup.required.map(need => need.message).join(' ')} Choose “Nothing” for the places that use it and no forwarding, or finish the publishing setup first.`;
+      if (blocked) summary.append(el('p', 'tr-mp__problem', blocked));
+      else {
+        const consent = el('label', 'tr-mp__check-row tr-del__consent');
+        consent.append(publishConsent, el('span', '', `Start a new build and publish the site${where ? ` to ${where}` : ''} as part of this deletion.`));
+        summary.append(consent);
+      }
+    }
+    confirm.textContent = publish ? 'Delete and publish' : 'Delete';
+    confirm.disabled = Boolean(problem || blocked || (publish && !publishConsent.checked));
+    confirm.title = problem || blocked || (publish && !publishConsent.checked ? 'Confirm the publication first.' : '');
+  }
 
   try {
     const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/references`), { credentials: 'same-origin' });
@@ -244,13 +292,13 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
       const list = el('ul', 'tr-mp__list');
       for (const place of references.content) list.append(el('li', '', `${KIND_WORDS[place.kind] ?? place.kind}: ${place.title || place.id}`));
       if (references.content_total > references.content.length) list.append(el('li', '', `and ${references.content_total - references.content.length} more`));
-      details.append(list);
+      usedBox.append(list);
     }
     if (references.redirects.length) {
-      details.append(el('p', 'tr-mp__note', `${references.redirects.length === 1 ? 'A redirect leads' : `${references.redirects.length} redirects lead`} to it; change ${references.redirects.length === 1 ? 'it' : 'them'} under Redirects afterwards:`));
+      usedBox.append(el('p', 'tr-mp__note', `${references.redirects.length === 1 ? 'A redirect leads' : `${references.redirects.length} redirects lead`} to it; change ${references.redirects.length === 1 ? 'it' : 'them'} under Redirects afterwards:`));
       const list = el('ul', 'tr-mp__list');
       for (const rule of references.redirects.slice(0, 10)) list.append(el('li', '', `${rule.from_path} → ${rule.to_path}`));
-      details.append(list);
+      usedBox.append(list);
     }
 
     if (published(item)) {
@@ -260,13 +308,13 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
       const box = el('input'); box.type = 'checkbox';
       box.addEventListener('change', () => {
         forwardOn = box.checked;
-        if (forwardOn && used && usagesMode === 'other' && !other?.value()) { usagesMode = 'forward'; const radio = details.querySelector<HTMLInputElement>('input[data-usages="forward"]'); if (radio) radio.checked = true; }
+        if (forwardOn && used && usagesMode === 'other' && !other?.value()) { usagesMode = 'forward'; const radio = choices.querySelector<HTMLInputElement>('input[data-usages="forward"]'); if (radio) radio.checked = true; }
         update();
       });
       toggle.append(box, el('span', '', 'Forward visitors who open its address, from old links or bookmarks, to:'));
       forward = targetChooser(item, pickReplacement, update);
-      group.append(toggle, forward.element, el('small', '', 'From the next publication. Without forwarding, its address stops working.'));
-      details.append(group);
+      group.append(toggle, forward.element, el('small', '', 'Without forwarding, its address stops working.'));
+      choices.append(group);
     }
 
     if (used) {
@@ -284,11 +332,19 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
       const otherOption = option('other', 'Another file or address');
       otherOption.append(other.element);
       group.append(option('forward', 'The same as its address is forwarded to', 'tr-mp__same'), otherOption,
-        option('leave', 'Nothing: they show a missing file'), el('small', '', 'From the next publication. Saved pages keep their text and alt text.'));
-      details.append(group);
+        option('leave', 'Nothing: they show a missing file'), el('small', '', 'Saved pages keep their text and alt text; the change is made when the site is built.'));
+      choices.append(group);
       usagesMode = 'other';
       group.querySelector<HTMLInputElement>('input[data-usages="other"]')!.checked = true;
     }
+    if (!choices.childElementCount) choices.append(el('p', 'tr-mp__note', 'It has never been published and nothing uses it, so there is nothing to forward or change.'));
+    // Only needed when the choices start a publication; fetched once, up front.
+    const [publishing, changes] = await Promise.all([
+      fetch(`/api/sites/${encodeURIComponent(siteId)}/publishing`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch(`/api/sites/${encodeURIComponent(siteId)}/changes-since-deploy`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
+    ]) as [PublicationSetup | null, { total?: number } | null];
+    setup = publishing && typeof publishing.ready === 'boolean' && Array.isArray(publishing.required) ? publishing : null;
+    otherChanges = typeof changes?.total === 'number' ? changes.total : 0;
     checked = true;
     update();
   } catch {
@@ -299,22 +355,44 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
   ui.form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (confirm.disabled) return;
-    const forwardTo = forwardOn ? forward?.value() ?? undefined : undefined;
-    const usagesTo = !used ? undefined : usagesMode === 'forward' ? forwardTo : usagesMode === 'other' ? other?.value() ?? undefined : undefined;
-    confirm.disabled = true; ui.problem.hidden = true; ui.dialog.dataset.busy = '1';
+    const { forwardTo, usagesTo } = chosen();
+    const publish = Boolean(forwardTo || usagesTo);
+    confirm.disabled = true; cancel.disabled = true; ui.problem.hidden = true; ui.dialog.dataset.busy = '1';
+    ui.progress.box.hidden = false; ui.progress.bar.removeAttribute('value'); ui.progress.text.textContent = 'Deleting…';
+    let outcome: DeleteOutcome;
     try {
       const body = { ...(forwardTo ? { forward: targetBody(forwardTo) } : {}), ...(usagesTo ? { usages: targetBody(usagesTo) } : {}) };
-      const response = Object.keys(body).length
+      const response = publish
         ? await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/delete`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         : await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}`), { method: 'DELETE' });
       if (!response.ok && response.status !== 207) throw new Error(await errorText(response, 'The file could not be deleted.'));
       const data = await response.json().catch(() => ({})) as { warnings?: unknown };
       const warnings = (Array.isArray(data.warnings) ? data.warnings : []).filter((note): note is string => typeof note === 'string');
       if (response.status === 207 && !warnings.length) warnings.push('Some copies of this file were not removed yet. Retry with remove_published_media_copies for this media id.');
-      settle({ deleted: true, warnings, ...(forwardTo ? { forward: forwardTo } : {}), ...(usagesTo ? { usages: usagesTo } : {}) });
+      outcome = { deleted: true, warnings, ...(forwardTo ? { forward: forwardTo } : {}), ...(usagesTo ? { usages: usagesTo } : {}) };
     } catch (error) {
+      ui.progress.box.hidden = true;
       ui.problem.textContent = error instanceof Error ? error.message : 'The file could not be deleted.'; ui.problem.hidden = false;
-      confirm.disabled = false; delete ui.dialog.dataset.busy;
+      confirm.disabled = false; cancel.disabled = false; delete ui.dialog.dataset.busy;
+      return;
+    }
+    if (!publish) return settle(outcome);
+    // The deletion is done; the publication was confirmed with it.
+    ui.progress.text.textContent = 'Starting the build and publication…';
+    try {
+      const live = setup?.publication?.production ? { confirm_live_domains: true } : {};
+      const { res, data, cancelled } = await postDeploy(siteId, { environment: 'production', ...live });
+      if (cancelled) throw new Error('The publication was not started.');
+      if (!res.ok && data?.code === 'unsaved_content') {
+        const targets = (data.unsaved ?? []).map((target: { kind: string; id: string }) => `${target.kind} ${target.id}`).join(', ');
+        throw new Error(`Some edits are not saved (${targets}), so the publication did not start. Save or discard them, then publish from Publish.`);
+      }
+      const jobId = (data?.jobId ?? data?.job_id) as string | undefined;
+      if (!res.ok || !jobId) throw new Error(data?.error ?? 'The publication could not be started.');
+      settle({ ...outcome, publication: { job_id: jobId } });
+    } catch (error) {
+      // The file is deleted either way: say so, and what is left to do.
+      settle({ ...outcome, warnings: [...outcome.warnings, `${error instanceof Error ? error.message : 'The publication could not be started.'} The file is deleted; publish the site to apply the forwarding and the new file.`] });
     }
   });
   return result;

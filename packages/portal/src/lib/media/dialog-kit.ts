@@ -133,6 +133,16 @@ const CSS = `
 .tr-mp__targets .tr-mp__choice{border-style:dashed}
 .tr-mp__targets input[type=url]{grid-column:2;font:inherit;border:1px solid #d4d4d8;border-radius:8px;padding:.5rem .625rem;width:100%}
 @media (pointer:coarse){.tr-mp__targets input[type=url]{font-size:16px}}
+.tr-mp--form.tr-del{width:min(64rem,calc(100vw - 2rem));height:min(50rem,calc(100vh - 2rem))}
+.tr-del .tr-mp__up{max-width:none}
+.tr-del__columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:1.25rem;align-items:start}
+.tr-del__file,.tr-del__choices{display:grid;gap:.75rem}
+.tr-del__name{margin:0;font-weight:600;overflow-wrap:anywhere}
+.tr-del__summary{display:grid;gap:.5rem;padding:.75rem 1rem;border-radius:10px;background:#fafafa;border:1px solid #e4e4e7}
+.tr-del__summary h3{margin:0;font-size:1rem}
+.tr-del__summary ol{margin:0}
+.tr-del__consent{font-weight:600}
+@media (max-width:48rem){.tr-del__columns{grid-template-columns:1fr}.tr-mp--form.tr-del{height:100dvh}}
 .tr-crop{display:grid;gap:.5rem}
 .tr-crop__stage{position:relative;overflow:hidden;border-radius:8px;background:#27272a;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .tr-crop__stage:active{cursor:grabbing}
