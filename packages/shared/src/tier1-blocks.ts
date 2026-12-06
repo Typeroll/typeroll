@@ -20,7 +20,7 @@ import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
 import { navigationForm } from './navigation-form.js';
-import { HERO_VIDEO_RUNTIME, VIDEO_FACADE_RUNTIME } from './block-media.js';
+import { HERO_VIDEO_OPTIONAL_PAUSE_RUNTIME, HERO_VIDEO_RUNTIME, VIDEO_FACADE_RUNTIME } from './block-media.js';
 import { navigationMenu, navigationLinks } from './navigation-menu.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -2082,6 +2082,8 @@ hero.render_versions = [{
 postCard.render_versions = [...(postCard.render_versions ?? []), { from: 14, template: postCard.template!.replace('<time class="block-postcard-date">{{date}}</time>', '<time class="block-postcard-date" datetime="{{date_iso}}">{{date}}</time>') }];
 // From version 14 the hero and call to action name their content width, so they line up with sections.
 hero.render_versions.push({ from: 14, template: hero.render_versions[0]!.template!.replace('<section data-block="hero" ', '<section data-block="hero" data-width="{{width}}" ') });
+// From version 27 the pause button is optional, and reduced motion stops the video without one.
+hero.render_versions.push({ from: 27, script: HERO_VIDEO_OPTIONAL_PAUSE_RUNTIME });
 cta.render_versions = [{ from: 14, template: cta.template!.replace('<section data-block="cta" ', '<section data-block="cta" data-width="{{width}}" ') }];
 testimonial.render_versions = [{
   from: 7,

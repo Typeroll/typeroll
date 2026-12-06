@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.91
+
+- Publish MCP 0.45.175 with the new block fields `background_video_pause`, `background_video_sound` and `background_video_start_muted` (section, container, call to action and hero); existing tool contracts remain compatible.
+- Add render version 27: a background video (a hero's video file and the background video of sections, containers and calls to action) has no pause button unless its block turns one on with `background_video_pause: true`. A decorative, silent loop plays without a control on top. Visitors who prefer reduced motion still never see it play, a section's video still pauses out of view, and the button's styles and script ship only on pages where a video has one. On earlier render versions a video keeps its pause button unless `background_video_pause` is `false`; the editor shows the default of the site's render version.
+- Render version 27: a background video stays silent unless its block turns sound on (`background_video_sound: true`). Then it gets a mute button (`aria-pressed` while muted) and a labelled volume slider in the corner, beside the pause button when there is one. It still starts muted, because browsers block autoplay with sound; `background_video_start_muted: false` turns the sound on at the visitor's first click, tap or key press. The controls are hidden for reduced motion, and their styles and script ship only on pages that use them. Earlier render versions are unchanged.
+
 ## 0.3.90
 
 - Publish MCP 0.45.174 with the new block fields `clickable` (container) and `progress`, `markers`, `progress_color`, `marker_text_color` and the event `color` (timeline), and `caption_look` and `caption_tone` (scroll film); existing tool contracts remain compatible.

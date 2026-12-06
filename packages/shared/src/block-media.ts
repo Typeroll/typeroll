@@ -202,19 +202,61 @@ export function videoPlayerHtml(data: Data): string {
 
 export const PAUSE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 export const PLAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>';
+export const SOUND_ON_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+export const SOUND_OFF_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="m16 9 6 6M22 9l-6 6"/></svg>';
+
+/** The labels of a background video's sound controls: the mute button, the volume slider and the group. */
+const SOUND_TEXT: Readonly<Record<Lang, readonly [mute: string, volume: string, sound: string]>> = {
+  en: ['Mute', 'Volume', 'Sound'], sv: ['Stäng av ljudet', 'Volym', 'Ljud'], nb: ['Demp lyden', 'Volum', 'Lyd'], da: ['Slå lyden fra', 'Lydstyrke', 'Lyd'],
+  de: ['Stummschalten', 'Lautstärke', 'Ton'], nl: ['Dempen', 'Volume', 'Geluid'], fi: ['Mykistä', 'Äänenvoimakkuus', 'Ääni'], fr: ['Couper le son', 'Volume', 'Son'],
+  pl: ['Wycisz', 'Głośność', 'Dźwięk'], it: ['Disattiva l’audio', 'Volume', 'Audio'], es: ['Silenciar', 'Volumen', 'Sonido'], pt: ['Desativar som', 'Volume', 'Som'],
+  ru: ['Выключить звук', 'Громкость', 'Звук'], uk: ['Вимкнути звук', 'Гучність', 'Звук'], cs: ['Ztlumit', 'Hlasitost', 'Zvuk'], sk: ['Stlmiť', 'Hlasitosť', 'Zvuk'],
+  hu: ['Némítás', 'Hangerő', 'Hang'], ro: ['Dezactivează sunetul', 'Volum', 'Sunet'], bg: ['Без звук', 'Сила на звука', 'Звук'], hr: ['Isključi zvuk', 'Glasnoća', 'Zvuk'],
+  sr: ['Искључи звук', 'Јачина звука', 'Звук'], bs: ['Isključi zvuk', 'Jačina zvuka', 'Zvuk'], sl: ['Utišaj', 'Glasnost', 'Zvok'], mk: ['Исклучи го звукот', 'Јачина на звукот', 'Звук'],
+  sq: ['Hiq zërin', 'Volumi', 'Zëri'], el: ['Σίγαση', 'Ένταση', 'Ήχος'], lt: ['Nutildyti', 'Garsumas', 'Garsas'], lv: ['Izslēgt skaņu', 'Skaļums', 'Skaņa'],
+  et: ['Vaigista', 'Helitugevus', 'Heli'], is: ['Slökkva á hljóði', 'Hljóðstyrkur', 'Hljóð'], tr: ['Sesi kapat', 'Ses düzeyi', 'Ses'], az: ['Səsi bağla', 'Səs səviyyəsi', 'Səs'],
+  kk: ['Дыбысты өшіру', 'Дыбыс деңгейі', 'Дыбыс'], ka: ['ხმის გათიშვა', 'ხმის სიმძლავრე', 'ხმა'], ar: ['كتم الصوت', 'مستوى الصوت', 'الصوت'], he: ['השתקה', 'עוצמת שמע', 'שמע'],
+  fa: ['بی‌صدا کردن', 'میزان صدا', 'صدا'], ur: ['آواز بند کریں', 'آواز کی سطح', 'آواز'], hi: ['म्यूट करें', 'आवाज़ का स्तर', 'आवाज़'], bn: ['মিউট করুন', 'ভলিউম', 'শব্দ'],
+  ta: ['ஒலியடக்கு', 'ஒலியளவு', 'ஒலி'], th: ['ปิดเสียง', 'ระดับเสียง', 'เสียง'], vi: ['Tắt tiếng', 'Âm lượng', 'Âm thanh'], id: ['Bisukan', 'Volume', 'Suara'],
+  ms: ['Senyapkan', 'Kelantangan', 'Bunyi'], ja: ['ミュート', '音量', '音声'], ko: ['음소거', '볼륨', '소리'], zh: ['静音', '音量', '声音'], 'zh-Hant': ['靜音', '音量', '聲音'],
+  ca: ['Silencia', 'Volum', 'So'],
+};
+
+/**
+ * Sound controls for a background video (render version 27): a mute button
+ * (aria-pressed while muted) and a volume slider, hidden until the runtime has
+ * a playing video to control. The video always starts muted; with
+ * `startMuted` false the runtime turns the sound on at the visitor's first
+ * click, tap or key press, because browsers allow sound only after one.
+ */
+export function videoSoundControlsHtml(language: unknown, startMuted: boolean): string {
+  const [mute, volume, sound] = SOUND_TEXT[blockUiLanguage(language)];
+  return `<div class="tr-video-sound" role="group" aria-label="${escapeAttr(sound)}"${startMuted ? '' : ' data-sound-start="on"'} hidden>`
+    + `<button type="button" class="tr-video-mute" aria-pressed="true" aria-label="${escapeAttr(mute)}">${SOUND_OFF_ICON}</button>`
+    + `<input type="range" class="tr-video-volume" min="0" max="100" step="5" value="0" aria-label="${escapeAttr(volume)}"></div>`;
+}
+
+/** A hero's background video file, or '' (YouTube and Vimeo addresses are not background videos). */
+export function heroVideoFile(value: unknown): string {
+  const address = mediaAddress(value);
+  return !address || YOUTUBE.test(address) || VIMEO.test(address) ? '' : address;
+}
 
 /**
  * A hero's background video: a video file, muted and looping behind the text,
- * with the hero image as its poster and a pause button the runtime reveals.
+ * with the hero image as its poster and, with `pauseButton`, a pause button
+ * the runtime reveals (from render version 27 only when the hero turns it on),
+ * and with `sound` the sound controls (render version 27).
  * YouTube and Vimeo addresses are not background videos and render nothing.
  */
-export function heroVideoHtml(data: Data, language: unknown): string {
-  const address = mediaAddress(data.video_url);
-  if (!address || YOUTUBE.test(address) || VIMEO.test(address)) return '';
+export function heroVideoHtml(data: Data, language: unknown, pauseButton = true, sound?: { startMuted: boolean }): string {
+  const address = heroVideoFile(data.video_url);
+  if (!address) return '';
   const text = TEXT[blockUiLanguage(language)];
   const poster = mediaAddress(data.image);
   return `<video class="block-hero-video" src="${escapeAttr(address)}"${poster ? ` poster="${escapeAttr(poster)}"` : ''} autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>`
-    + `<button type="button" class="block-hero-video-toggle" data-label-pause="${escapeAttr(text.pause)}" data-label-play="${escapeAttr(text.play)}" aria-label="${escapeAttr(text.pause)}" hidden>${PAUSE_ICON}</button>`;
+    + (!pauseButton ? '' : `<button type="button" class="block-hero-video-toggle" data-label-pause="${escapeAttr(text.pause)}" data-label-play="${escapeAttr(text.play)}" aria-label="${escapeAttr(text.pause)}" hidden>${PAUSE_ICON}</button>`)
+    + (sound ? videoSoundControlsHtml(language, sound.startMuted) : '');
 }
 
 /**
@@ -266,6 +308,29 @@ window.TyperollBlocks.register('core/hero', function (el) {
   if (!video || !toggle) return;
   // Reduced motion: CSS hides the video; stop it downloading and playing too.
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { video.removeAttribute('autoplay'); video.pause(); return; }
+  var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
+  function show(paused) { toggle.setAttribute('aria-label', paused ? toggle.dataset.labelPlay : toggle.dataset.labelPause); toggle.innerHTML = paused ? PLAY : PAUSE; }
+  toggle.hidden = false;
+  toggle.addEventListener('click', function () {
+    if (video.paused) { var played = video.play(); if (played && played.catch) played.catch(function () {}); show(false); }
+    else { video.pause(); show(true); }
+  });
+});
+`;
+
+/**
+ * Runtime for the hero background video from render version 27, where the
+ * pause button is optional: reduced motion stops the video with or without
+ * a button.
+ */
+export const HERO_VIDEO_OPTIONAL_PAUSE_RUNTIME = String.raw`
+window.TyperollBlocks.register('core/hero', function (el) {
+  var video = el.querySelector(':scope > .block-hero-video');
+  if (!video) return;
+  // Reduced motion: CSS hides the video; stop it downloading and playing too.
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { video.removeAttribute('autoplay'); video.pause(); return; }
+  var toggle = el.querySelector(':scope > .block-hero-video-toggle');
+  if (!toggle) return;
   var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
   function show(paused) { toggle.setAttribute('aria-label', paused ? toggle.dataset.labelPlay : toggle.dataset.labelPause); toggle.innerHTML = paused ? PLAY : PAUSE; }
   toggle.hidden = false;

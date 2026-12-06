@@ -18,9 +18,9 @@
 // - events: `typeroll:motion-in` (bubbles) on each element that enters.
 
 import type { Block, BlockType, FieldDefinition } from './types.js';
-import { mediaAddress, videoFileAddress, videoSources, PAUSE_ICON, PLAY_ICON } from './block-media.js';
+import { heroVideoFile, mediaAddress, videoFileAddress, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { HOVER_ZOOM_RENDER_VERSION } from './render-version.js';
+import { BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, BACKGROUND_VIDEO_SOUND_RENDER_VERSION, HOVER_ZOOM_RENDER_VERSION, LATEST_RENDER_VERSION, fieldDefaultAt } from './render-version.js';
 
 const escapeAttr = (value: unknown) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -58,6 +58,46 @@ export const hoverZoomField: FieldDefinition = {
   help: 'How much the image grows inside its frame when a visitor points at the block or reaches it with the keyboard, for example 15. The frame and the text stay still. 0 turns it off. Visitors who prefer reduced motion, and sites with reduced motion, see no zoom.',
 };
 
+/**
+ * The pause button switch for a background video. It has no stored default:
+ * the default depends on the site's render version (versioned_default), so a
+ * site that upgrades gets the new default unless it chose one.
+ */
+export function backgroundVideoPauseField(minRenderVersion: number): FieldDefinition {
+  return {
+    name: 'background_video_pause', type: 'boolean', label: 'Pause button on the video', min_render_version: minRenderVersion, editor_group: 'appearance',
+    versioned_default: { render_version: BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, before: true, from: false },
+    help: 'Shows a button that pauses and plays the video. Off by default from render version 27, on before it. A decorative, silent loop needs none: it never plays for visitors who prefer reduced motion. Turn the button on when the video carries content or runs longer than a few seconds.',
+  };
+}
+
+/**
+ * Whether a background video has a pause button: background_video_pause when
+ * it is true or false, else the default for the render version (on below 27,
+ * off from it).
+ */
+export function backgroundVideoPauseButton(data: Record<string, unknown>, renderVersion: number): boolean {
+  const value = data.background_video_pause;
+  return typeof value === 'boolean' ? value : fieldDefaultAt(backgroundVideoPauseField(14), renderVersion) === true;
+}
+
+/**
+ * Sound for a background video (render version 27): off by default, so the
+ * video stays muted and has no sound controls. On, it still starts muted,
+ * because browsers block autoplay with sound.
+ */
+export const backgroundVideoSoundFields: readonly FieldDefinition[] = [
+  { name: 'background_video_sound', type: 'boolean', label: 'Sound', default: false, min_render_version: BACKGROUND_VIDEO_SOUND_RENDER_VERSION, editor_group: 'appearance',
+    help: 'Lets visitors hear the video\'s own sound, with a mute button and a volume slider beside the pause button. Off, the video is always silent and has no sound controls. The video still starts muted: browsers do not let a page play sound on its own.' },
+  { name: 'background_video_start_muted', type: 'boolean', label: 'Start with the sound off', default: true, min_render_version: BACKGROUND_VIDEO_SOUND_RENDER_VERSION, editor_group: 'appearance',
+    help: 'Applies when Sound is on. Turned off, the sound comes on at the visitor\'s first click, tap or key press on the page, since browsers allow sound only after the visitor has interacted with it. Visitors can always mute it again.' },
+];
+
+/** Whether a background video has sound controls: from render version 27, when background_video_sound is true. */
+export function backgroundVideoSound(data: Record<string, unknown>, renderVersion: number): boolean {
+  return renderVersion >= BACKGROUND_VIDEO_SOUND_RENDER_VERSION && data.background_video_sound === true;
+}
+
 /** Fields for media behind a block; `withImage` adds the image itself (the section has none yet). */
 export function backgroundMediaFields(withImage: boolean): FieldDefinition[] {
   return [
@@ -69,13 +109,15 @@ export function backgroundMediaFields(withImage: boolean): FieldDefinition[] {
       })),
     ] : []),
     { name: 'background_video', type: 'url', label: 'Background video (MP4 or WebM file)', min_render_version: 14, editor_group: 'appearance', media: 'video',
-      help: 'A muted, looping video file behind the content. It starts when the block is in view, has a pause button and never plays for visitors who prefer reduced motion. YouTube and Vimeo addresses are not used as backgrounds.' },
+      help: 'A muted, looping video file behind the content. It starts when the block is in view, pauses out of view and never plays for visitors who prefer reduced motion. It has a pause button when "Pause button on the video" is on, and plays without sound unless "Sound" is on. YouTube and Vimeo addresses are not used as backgrounds.' },
     { name: 'background_video_sources', type: 'array', label: 'Background video sizes and formats', min_render_version: 14, editor_group: 'appearance',
       help: 'The same loop in several widths and formats (MP4, WebM); the smallest that fills the block is played. Advanced Design fills this in.',
       fields: [{ name: 'src', type: 'url', label: 'File', media: 'video' }, { name: 'width', type: 'number', label: 'Width (px)', min: 1, max: 7680 }, { name: 'type', type: 'select', label: 'Format', options: ['video/mp4', 'video/webm'] }] },
     { name: 'background_overlay', type: 'number', label: 'Background darkening (0-100)', min: 0, max: 100, default: 40, min_render_version: 14, editor_group: 'appearance',
       help: 'Darkens a background image or video so white text stays readable. 0 turns it off; then set a text color that suits the image.' },
     { name: 'background_video_phones', type: 'select', label: 'Background video on phones', options: ['poster', 'play'], option_labels: ['Show the image only', 'Play the video'], default: 'poster', min_render_version: 14, editor_group: 'appearance' },
+    backgroundVideoPauseField(14),
+    ...backgroundVideoSoundFields,
   ];
 }
 
@@ -173,6 +215,11 @@ export function withPresentationEffectFields(block: BlockType): BlockType {
   }
   if (MOTION_BLOCK_TYPES.has(block.id) && !has('motion')) extra.push(motionField);
   if (HOVER_ZOOM_TYPES.has(block.id) && !has('hover_zoom')) extra.push(hoverZoomField);
+  // The hero's own background video (video_url) plays from render version 7.
+  if (block.id === 'core/hero') {
+    if (!has('background_video_pause')) extra.push(backgroundVideoPauseField(7));
+    for (const field of backgroundVideoSoundFields) if (!has(field.name)) extra.push(field);
+  }
   return extra.length ? { ...block, schema: [...block.schema, ...extra] } : block;
 }
 
@@ -241,14 +288,15 @@ export function backgroundMedia(blockType: BlockType, data: Record<string, unkno
     ownImage ? `<img src="${escapeAttr(ownImage)}" alt="" loading="lazy" decoding="async" />` : '',
     video ? `<video data-src="${escapeAttr(video)}"${sources.length ? ` data-sources="${escapeAttr(JSON.stringify(sources))}"` : ''}${poster ? ` poster="${escapeAttr(poster)}"` : ''} data-phones="${phones}" muted loop playsinline preload="none"></video>` : '',
   ].join('');
-  const toggle = video
+  const toggle = video && backgroundVideoPauseButton(data, context.renderVersion)
     ? `<button type="button" class="tr-bg-media-toggle" data-label-pause="${escapeAttr(uiLabel(context.language, 'pause_animation'))}" data-label-play="${escapeAttr(uiLabel(context.language, 'play_animation'))}" aria-label="${escapeAttr(uiLabel(context.language, 'pause_animation'))}" hidden>${PAUSE_ICON}</button>`
     : '';
+  const sound = video && backgroundVideoSound(data, context.renderVersion) ? videoSoundControlsHtml(context.language, data.background_video_start_muted !== false) : '';
   const focal = (axis: 'x' | 'y') => {
     const value = Number(data[`background_focal_${axis}`]);
     return Number.isFinite(value) && value >= 0 && value <= 100 && value !== 50 ? `;--focal_${axis}:${value}` : '';
   };
-  return { attrs, html: `<div class="tr-bg-media" aria-hidden="true" style="--bg-overlay:${overlay / 100}${focal('x')}${focal('y')}">${layers}</div>${toggle}` };
+  return { attrs, html: `<div class="tr-bg-media" aria-hidden="true" style="--bg-overlay:${overlay / 100}${focal('x')}${focal('y')}">${layers}</div>${toggle}${sound}` };
 }
 
 /**
@@ -312,18 +360,24 @@ export function lightboxAttributes(language: unknown): Record<string, string> {
 
 const boundValue = (value: unknown) => typeof value === 'string' && /\{\{[^}]+\}\}/.test(value);
 
-/** Which shared effects a block tree uses, so only their CSS and runtimes ship. */
-export function usedEffects(blocks: readonly Block[]): { motion: boolean; backgroundVideo: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean; hoverZoom: boolean } {
-  const used = { motion: false, backgroundVideo: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false, hoverZoom: false };
+/** Which shared effects a block tree uses at a render version, so only their CSS and runtimes ship. */
+export function usedEffects(blocks: readonly Block[], renderVersion: number = LATEST_RENDER_VERSION): { motion: boolean; backgroundVideo: boolean; backgroundVideoPause: boolean; videoSound: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean; hoverZoom: boolean } {
+  const used = { motion: false, backgroundVideo: false, backgroundVideoPause: false, videoSound: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false, hoverZoom: false };
   const visit = (list: readonly Block[] | undefined) => {
     for (const block of list ?? []) {
       const data = block.data ?? {};
       if (MOTION_BLOCK_TYPES.has(block.type) && MOTION_VALUES.has(String(data.motion ?? ''))) used.motion = true;
       if (block.type in BACKGROUND_MEDIA_TYPES) {
-        if (videoFileAddress(data.background_video) || videoSources(data.background_video_sources).length) { used.backgroundVideo = true; used.backgroundMedia = true; }
+        if (videoFileAddress(data.background_video) || videoSources(data.background_video_sources).length) {
+          used.backgroundVideo = true;
+          used.backgroundMedia = true;
+          if (backgroundVideoPauseButton(data, renderVersion)) used.backgroundVideoPause = true;
+          if (backgroundVideoSound(data, renderVersion)) used.videoSound = true;
+        }
         // A template can bind the picture to a page field ({{page.hero_image}}); it is known only per page, so its styles ship.
         if (BACKGROUND_MEDIA_TYPES[block.type] && (mediaAddress(data.background_image) || boundValue(data.background_image))) used.backgroundMedia = true;
       }
+      if (block.type === 'core/hero' && heroVideoFile(data.video_url) && backgroundVideoSound(data, renderVersion)) used.videoSound = true;
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;
       if (block.type === 'core/gallery' && data.lightbox !== false) used.lightbox = true;
@@ -376,7 +430,8 @@ export const HOVER_ZOOM_CSS = `
   :is([data-block="image"], [data-block="post_card"])[data-hover-zoom]:is(:hover, a:hover *) :is(.block-image-frame img, .block-postcard-image) { scale:var(--hover-zoom); }
 }`.trim();
 
-export const BACKGROUND_MEDIA_CSS = `
+/** Media layers behind a block, and the white text over them. */
+const BACKGROUND_MEDIA_LAYER_CSS = `
 [data-bg-media] { position:relative; isolation:isolate; }
 /* White text over the darkened media, unless the block sets its own text color. */
 [data-bg-media]:not([data-bg-own-fg]) { color:#fff; --color-text:#fff; --color-text-light:rgb(255 255 255 / .82); }
@@ -385,13 +440,104 @@ export const BACKGROUND_MEDIA_CSS = `
 .tr-bg-media > :is(img, video), .tr-bg-media > picture > img { position:absolute; inset:0; inline-size:100%; block-size:100%; max-inline-size:none; object-fit:cover; object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 .tr-bg-media > video { opacity:0; transition:opacity .4s ease; }
 .tr-bg-media > video[data-playing] { opacity:1; }
-.tr-bg-media::after { content:""; position:absolute; inset:0; background:var(--bg-overlay-color, #000); opacity:var(--bg-overlay, .4); }
+.tr-bg-media::after { content:""; position:absolute; inset:0; background:var(--bg-overlay-color, #000); opacity:var(--bg-overlay, .4); }`.trim();
+
+const BACKGROUND_VIDEO_TOGGLE_RULES = `
 .tr-bg-media-toggle { position:absolute; inset-block-end:.75rem; inset-inline-end:.75rem; z-index:1; display:inline-grid; place-items:center; inline-size:2.5rem; block-size:2.5rem; padding:0; border:0; border-radius:999px; background:rgb(0 0 0 / .55); color:#fff; cursor:pointer; }
 .tr-bg-media-toggle[hidden] { display:none; }
-.tr-bg-media-toggle:focus-visible { outline:2px solid #fff; outline-offset:2px; }
-@media (prefers-reduced-motion: reduce) { .tr-bg-media > video, .tr-bg-media-toggle { display:none; } }
+.tr-bg-media-toggle:focus-visible { outline:2px solid #fff; outline-offset:2px; }`.trim();
+
+const BACKGROUND_MEDIA_EYEBROW_CSS = `
 /* An eyebrow in the accent color does not read on darkened media; it takes the text color there. */
 [data-bg-media]:not([data-bg-own-fg], [data-panel="solid"], [data-panel="light_translucent"], [data-panel="light_glass"]) .tr-role-eyebrow:not(#\\#) { color:var(--on-media-accent, inherit); }`.trim();
+
+/** Background media styles before render version 27: the pause button always ships with them. */
+export const BACKGROUND_MEDIA_CSS = [
+  BACKGROUND_MEDIA_LAYER_CSS,
+  BACKGROUND_VIDEO_TOGGLE_RULES,
+  '@media (prefers-reduced-motion: reduce) { .tr-bg-media > video, .tr-bg-media-toggle { display:none; } }',
+  BACKGROUND_MEDIA_EYEBROW_CSS,
+].join('\n');
+
+/** Background media styles from render version 27, without the pause button. */
+export const BACKGROUND_MEDIA_V27_CSS = [
+  BACKGROUND_MEDIA_LAYER_CSS,
+  '@media (prefers-reduced-motion: reduce) { .tr-bg-media > video { display:none; } }',
+  BACKGROUND_MEDIA_EYEBROW_CSS,
+].join('\n');
+
+/** The pause button's styles from render version 27, only where a background video has one. */
+export const BACKGROUND_VIDEO_TOGGLE_CSS = [
+  BACKGROUND_VIDEO_TOGGLE_RULES,
+  '@media (prefers-reduced-motion: reduce) { .tr-bg-media-toggle { display:none; } }',
+].join('\n');
+
+/*
+ * Sound controls (render version 27): in the corner of the pause button, next
+ * to it when the block has one, for section, container and CTA videos and
+ * the hero's video alike.
+ */
+export const VIDEO_SOUND_CSS = `
+.tr-video-sound { position:absolute; z-index:3; display:flex; align-items:center; gap:.375rem; box-sizing:border-box; block-size:2.5rem; padding-block:.25rem; padding-inline:.25rem .75rem; border-radius:999px; background:rgb(0 0 0 / .55); color:#fff; }
+.tr-video-sound[hidden] { display:none; }
+[data-bg-media] > .tr-video-sound { inset-block-end:.75rem; inset-inline-end:.75rem; }
+[data-bg-media] > .tr-bg-media-toggle + .tr-video-sound { inset-inline-end:3.75rem; }
+[data-block="hero"] > .tr-video-sound { inset-block-end:1rem; inset-inline-end:1rem; block-size:2.75rem; }
+[data-block="hero"] > .block-hero-video-toggle + .tr-video-sound { inset-inline-end:4.25rem; }
+.tr-video-mute { display:inline-grid; place-items:center; inline-size:2rem; block-size:2rem; padding:0; border:0; border-radius:999px; background:transparent; color:inherit; cursor:pointer; }
+.tr-video-volume { inline-size:6rem; margin:0; accent-color:#fff; cursor:pointer; }
+.tr-video-sound :focus-visible { outline:2px solid #fff; outline-offset:2px; }
+@media (prefers-reduced-motion: reduce) { .tr-video-sound { display:none; } }`.trim();
+
+/*
+ * The sound controls' runtime (render version 27). A video always starts
+ * muted: browsers block autoplay with sound. The mute button and the slider
+ * are visitor gestures, so they may turn the sound on; a block that does not
+ * start muted turns it on at the visitor's first click, tap or key press on
+ * the page. Nothing shows where the video does not play (reduced motion, a
+ * section's poster on phones).
+ */
+export const VIDEO_SOUND_RUNTIME = String.raw`
+(function () {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var phone = window.matchMedia && matchMedia('(max-width: 767px)');
+  var ON = ${JSON.stringify(SOUND_ON_ICON)}, OFF = ${JSON.stringify(SOUND_OFF_ICON)};
+  document.querySelectorAll('[data-bg-media] > .tr-video-sound, [data-block="hero"] > .tr-video-sound').forEach(function (group) {
+    var host = group.parentElement;
+    var video = host.querySelector(':scope > .block-hero-video, :scope > .tr-bg-media > video');
+    var mute = group.querySelector('.tr-video-mute'), volume = group.querySelector('.tr-video-volume');
+    if (!video || !mute || !volume) return;
+    // A section's video plays only with IntersectionObserver, and on phones only when asked.
+    if (video.hasAttribute('data-src') && (!('IntersectionObserver' in window) || (video.getAttribute('data-phones') !== 'play' && phone && phone.matches))) return;
+    var level = 1, chosen = false;
+    function show() {
+      mute.setAttribute('aria-pressed', video.muted ? 'true' : 'false');
+      mute.innerHTML = video.muted ? OFF : ON;
+      volume.value = String(video.muted ? 0 : Math.round(level * 100));
+    }
+    function set(muted) { video.muted = muted; if (!muted) video.volume = level; show(); }
+    mute.addEventListener('click', function () { chosen = true; set(!video.muted); });
+    volume.addEventListener('input', function () {
+      chosen = true;
+      var value = Number(volume.value) / 100;
+      if (value > 0) level = value;
+      set(value === 0);
+    });
+    if (group.hasAttribute('data-sound-start')) {
+      var events = ['click', 'keydown', 'touchend'];
+      var first = function (event) {
+        // Escape does not count as an interaction that allows sound.
+        if (event.key === 'Escape') return;
+        events.forEach(function (name) { document.removeEventListener(name, first, true); });
+        if (!chosen && !group.contains(event.target)) set(false);
+      };
+      events.forEach(function (name) { document.addEventListener(name, first, true); });
+    }
+    group.hidden = false;
+    show();
+  });
+})();
+`.trim();
 
 const PANEL_TARGETS = (root: string) => `${root}[data-block="hero"] .block-hero-text, ${root}[data-block="cta"] .block-cta-inner, ${root}[data-block="section"] > .block-section-inner`;
 
@@ -521,16 +667,22 @@ export const MOTION_RUNTIME = String.raw`
 })();
 `.trim();
 
-export const BACKGROUND_MEDIA_RUNTIME = String.raw`
+/**
+ * The background video runtime: plays a video while its block is in view.
+ * With `withToggle` it also wires the pause button; from render version 27
+ * that part ships only where a background video has a button.
+ */
+function backgroundMediaRuntime(withToggle: boolean): string {
+  return String.raw`
 (function () {
   if (!('IntersectionObserver' in window) || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
   var phone = window.matchMedia && matchMedia('(max-width: 767px)');
-  var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
-  document.querySelectorAll('[data-bg-media] > .tr-bg-media > video[data-src]').forEach(function (video) {
+${withToggle ? `  var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
+` : ''}  document.querySelectorAll('[data-bg-media] > .tr-bg-media > video[data-src]').forEach(function (video) {
     var host = video.parentElement.parentElement;
     if (video.getAttribute('data-phones') !== 'play' && phone && phone.matches) return;
-    var toggle = host.querySelector(':scope > .tr-bg-media-toggle');
-    var paused = false;
+${withToggle ? `    var toggle = host.querySelector(':scope > .tr-bg-media-toggle');
+` : ''}    var paused = false;
     // Of several sizes and formats: the smallest playable one at least as wide as the block on this screen.
     function choose() {
       var list = []; try { list = JSON.parse(video.getAttribute('data-sources') || '[]'); } catch (e) {}
@@ -549,7 +701,7 @@ export const BACKGROUND_MEDIA_RUNTIME = String.raw`
     new IntersectionObserver(function (entries) {
       if (entries[0].isIntersecting && !paused) play(); else video.pause();
     }, { rootMargin: '200px 0px' }).observe(host);
-    if (!toggle) return;
+${withToggle ? String.raw`    if (!toggle) return;
     toggle.hidden = false;
     toggle.addEventListener('click', function () {
       paused = !paused;
@@ -557,9 +709,15 @@ export const BACKGROUND_MEDIA_RUNTIME = String.raw`
       toggle.setAttribute('aria-label', paused ? toggle.dataset.labelPlay : toggle.dataset.labelPause);
       toggle.innerHTML = paused ? PLAY : PAUSE;
     });
-  });
+` : ''}  });
 })();
 `.trim();
+}
+
+export const BACKGROUND_MEDIA_RUNTIME = backgroundMediaRuntime(true);
+
+/** From render version 27, for pages where no background video has a pause button. */
+export const BACKGROUND_MEDIA_RUNTIME_WITHOUT_TOGGLE = backgroundMediaRuntime(false);
 
 const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 const LEFT_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg>';
@@ -674,15 +832,23 @@ export const MARQUEE_RUNTIME = String.raw`
 })();
 `.trim();
 
-/** The shared effect CSS and runtimes a block tree needs at render version 14. */
+/** The shared effect CSS and runtimes a block tree needs from render version 14. */
 export function effectAssets(blocks: readonly Block[], renderVersion: number): { css: string[]; js: string[] } {
   if (renderVersion < 14) return { css: [], js: [] };
-  const used = usedEffects(blocks);
+  const used = usedEffects(blocks, renderVersion);
   const css: string[] = [];
   const js: string[] = [];
   if (used.motion) { css.push(`/* motion */\n${MOTION_CSS}`); js.push(`/* motion */\n${MOTION_RUNTIME}`); }
-  if (used.backgroundMedia) css.push(`/* background media */\n${BACKGROUND_MEDIA_CSS}`);
-  if (used.backgroundVideo) js.push(`/* background video */\n${BACKGROUND_MEDIA_RUNTIME}`);
+  if (renderVersion < BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION) {
+    if (used.backgroundMedia) css.push(`/* background media */\n${BACKGROUND_MEDIA_CSS}`);
+    if (used.backgroundVideo) js.push(`/* background video */\n${BACKGROUND_MEDIA_RUNTIME}`);
+  } else {
+    // The pause button's styles and script ship only where a video has one.
+    if (used.backgroundMedia) css.push(`/* background media */\n${used.backgroundVideoPause ? `${BACKGROUND_MEDIA_V27_CSS}\n${BACKGROUND_VIDEO_TOGGLE_CSS}` : BACKGROUND_MEDIA_V27_CSS}`);
+    if (used.backgroundVideo) js.push(`/* background video */\n${used.backgroundVideoPause ? BACKGROUND_MEDIA_RUNTIME : BACKGROUND_MEDIA_RUNTIME_WITHOUT_TOGGLE}`);
+    // Sound controls of section, container, call to action and hero videos alike.
+    if (used.videoSound) { css.push(`/* video sound */\n${VIDEO_SOUND_CSS}`); js.push(`/* video sound */\n${VIDEO_SOUND_RUNTIME}`); }
+  }
   if (used.textOverMedia) css.push(`/* text over media */\n${TEXT_OVER_MEDIA_CSS}`);
   if (used.lightbox) { css.push(`/* lightbox */\n${LIGHTBOX_CSS}`); js.push(`/* lightbox */\n${LIGHTBOX_RUNTIME}`); }
   if (used.marquee) { css.push(`/* marquee */\n${MARQUEE_CSS}`); js.push(`/* marquee */\n${MARQUEE_RUNTIME}`); }
