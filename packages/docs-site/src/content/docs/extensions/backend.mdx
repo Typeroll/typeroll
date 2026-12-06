@@ -520,8 +520,12 @@ The version 1 SDK provides:
 library, searched as you type, filtered by kind, loaded as you scroll and usable
 with the keyboard. Options, all optional: `kinds` (`image`, `video`, `pdf`,
 `audio`, `other`), `multiple`, `title`, `confirmLabel`, `selected` (ids or
-library addresses already chosen) and `marks` (a short label per media id, such
-as `{ "abc123": "Print" }`). Each file has `id`, `url` (the library address
+library addresses already chosen), `marks` (a short label per media id, such
+as `{ "abc123": "Print" }`) and `upload` (from Core 0.3.95; `false` hides the
+picker's Upload button). With upload on, a person can send a picture, an MP4 or
+WebM video or a PDF from their device, a phone's camera roll included, name it
+and give a picture alt text before it reaches the library; the new file is then
+chosen. Each file has `id`, `url` (the library address
 content and block fields use), `filename`, `title`, `alt_text`, `caption`,
 `mime_type`, `kind`, `width`, `height`, `size_bytes` and `created_at`. Check that
 `sdk.media` exists before calling it: an older Core has no picker for apps.

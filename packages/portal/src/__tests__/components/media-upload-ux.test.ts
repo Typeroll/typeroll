@@ -56,34 +56,68 @@ it('uses the selected library thumbnail without changing its original field addr
   expect(change).not.toHaveBeenCalled();
 });
 
-it('selects only the actual finalized picker record and distinguishes upload from verification', async () => {
-  const put = pending<Response>(), record = pending<Response>(), change = vi.fn();
+class Upload {
+  static instances: Upload[] = [];
+  static bodies: unknown[] = [];
+  upload = { onprogress: null as null | ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) };
+  onload: null | (() => void) = null; onerror: null | (() => void) = null; onabort: null | (() => void) = null;
+  status = 200; statusText = 'OK';
+  constructor() { Upload.instances.push(this); }
+  open() {} setRequestHeader() {} abort() { this.onabort?.(); }
+  send(body: unknown) { Upload.bodies.push(body); }
+  progress(loaded: number) { this.upload.onprogress?.({ lengthComputable: true, loaded, total: 10 }); }
+  complete() { this.progress(10); this.onload?.(); }
+}
+const pickerDialog = () => document.querySelector<HTMLDialogElement>('dialog.tr-mp')!;
+const typeInto = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => { field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); };
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+it('names, describes and verifies a field upload in the picker before choosing the finalized record', async () => {
+  Upload.instances = []; vi.stubGlobal('XMLHttpRequest', Upload);
+  const record = pending<Response>(), change = vi.fn(), presigns: unknown[] = [], described: unknown[] = [];
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
-    if (url.endsWith('/upload-url')) return Response.json({ uploadUrl: 'https://upload.example/one', finalizeUrl: '/api/sites/site/media/one/finalize', mediaId: 'one', cdnUrl: 'https://stale.example/not-finalized' });
-    if (init?.method === 'PUT') return put.promise;
+    if (url.includes('/media/search')) return Response.json({ media: [], next_cursor: null });
+    if (url.endsWith('/upload-url')) { presigns.push(JSON.parse(String(init?.body))); return Response.json({ uploadUrl: 'https://upload.example/one', finalizeUrl: '/api/sites/site/media/one/finalize', mediaId: 'one', cdnUrl: 'https://stale.example/not-finalized' }); }
     if (url.endsWith('/finalize')) return Response.json({ result: { sha256: 'verified' } });
+    if (url === '/api/sites/site/media/one' && init?.method === 'PUT') { described.push(JSON.parse(String(init.body))); return Response.json({ ok: true }); }
     if (url === '/api/sites/site/media/one') return record.promise;
     throw Error('unexpected test request');
   });
   vi.stubGlobal('fetch', fetcher);
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  await chooseFiles(container, [new File(['image'], 'one.jpg', { type: 'image/jpeg' })]);
-  expect(container.textContent).toContain('Uploading…'); expect(change).not.toHaveBeenCalled();
-  await act(async () => put.resolve(new Response(null, { status: 200 })));
-  expect(container.textContent).toContain('Verifying upload…'); expect(change).not.toHaveBeenCalled();
+  await chooseFiles(container, [new File(['image'], 'image.jpg', { type: 'image/jpeg' })]);
+  const dialog = pickerDialog();
+  const name = dialog.querySelector<HTMLInputElement>('.tr-mp__name-row input')!;
+  // A phone calls the photo "image.jpg": the name is offered without its extension, to be replaced.
+  expect(name.value).toBe('image'); expect(dialog.querySelector('.tr-mp__ext')?.textContent).toBe('.jpg');
+  expect(dialog.querySelector('.tr-mp__preview img')).toBeTruthy();
+  typeInto(name, 'red-bike');
+  typeInto(dialog.querySelector('textarea')!, '  A red bicycle against a white wall ');
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  await settle();
+  expect(presigns).toEqual([{ filename: 'red-bike.jpg', contentType: 'image/jpeg', size: 5 }]);
+  expect(dialog.textContent).toContain('Uploading…'); expect(change).not.toHaveBeenCalled();
+  await act(async () => Upload.instances[0]!.progress(4));
+  expect(dialog.querySelector('.tr-mp__progress [role="status"]')?.textContent).toBe('Uploading… 40 %');
+  await act(async () => Upload.instances[0]!.complete());
+  await settle();
+  expect(dialog.textContent).toContain('Verifying upload…'); expect(change).not.toHaveBeenCalled();
   await act(async () => record.resolve(Response.json(ready('one'))));
+  await settle();
+  expect(described).toEqual([{ alt_text: 'A red bicycle against a white wall' }]);
   expect(change).toHaveBeenCalledExactlyOnceWith(ready('one').cdn_url);
-  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
-  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/upload-url'))).toHaveLength(1);
+  expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  expect(Upload.instances).toHaveLength(1);
 });
 
 it('retries verification for the same picker upload after temporary failure without another PUT or media record', async () => {
+  Upload.instances = []; vi.stubGlobal('XMLHttpRequest', Upload);
   vi.useFakeTimers(); let finalizations = 0;
-  const change = vi.fn(), fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const change = vi.fn(), fetcher = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input);
+    if (url.includes('/media/search')) return Response.json({ media: [], next_cursor: null });
     if (url.endsWith('/upload-url')) return Response.json({ uploadUrl: 'https://upload.example/one', finalizeUrl: '/api/sites/site/media/one/finalize', mediaId: 'one' });
-    if (init?.method === 'PUT') return new Response(null, { status: 200 });
     if (url.endsWith('/finalize')) return ++finalizations <= 3 ? Response.json({ error: 'Temporary storage problem.' }, { status: 503 }) : Response.json({ result: { sha256: 'verified' } });
     if (url === '/api/sites/site/media/one') return Response.json(ready('one'));
     throw Error('unexpected test request');
@@ -91,14 +125,51 @@ it('retries verification for the same picker upload after temporary failure with
   vi.stubGlobal('fetch', fetcher);
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
   await chooseFiles(container, [new File(['image'], 'one.jpg', { type: 'image/jpeg' })]);
+  const dialog = pickerDialog();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  await act(async () => Upload.instances[0]!.complete());
   await act(async () => vi.advanceTimersByTimeAsync(2500));
-  expect(change).not.toHaveBeenCalled(); expect(container.querySelector('[role="alert"]')?.textContent).toContain('upload has been kept');
-  const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry verification')!;
-  expect(retry).toBeTruthy(); await act(async () => retry.click());
+  expect(change).not.toHaveBeenCalled(); expect(dialog.querySelector('.tr-mp__problem')?.textContent).toContain('upload has been kept');
+  const retry = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(retry.textContent).toBe('Retry verification');
+  await act(async () => retry.click());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(change).toHaveBeenCalledExactlyOnceWith(ready('one').cdn_url);
-  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  expect(Upload.instances).toHaveLength(1);
   expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/upload-url'))).toHaveLength(1);
-  expect(fetcher.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it('uploads one file chosen in the library through the naming form, and several at once without it', async () => {
+  Upload.instances = []; vi.stubGlobal('XMLHttpRequest', Upload);
+  const presigns: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (url.endsWith('/upload-status')) return Response.json({ enabled: true });
+    if (url.endsWith('/preparation')) return Response.json(null);
+    if (url.endsWith('/upload-url')) { const name = JSON.parse(String(init?.body)).filename; presigns.push(name); const id = name.split('.')[0]; return Response.json({ uploadUrl: `https://upload.example/${id}`, mediaId: id, finalizeUrl: `/api/sites/site/media/${id}/finalize` }); }
+    if (url.endsWith('/finalize')) return Response.json({ result: { sha256: 'verified' } });
+    const id = /^\/api\/sites\/site\/media\/([^/]+)$/.exec(url)?.[1];
+    if (id) return Response.json(ready(id));
+    throw Error('unexpected test request');
+  }));
+  const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
+  await chooseFiles(container, [new File(['image'], 'IMG_0001.jpg', { type: 'image/jpeg' })]);
+  const dialog = pickerDialog();
+  // Only the form: no library to choose from around it.
+  expect(dialog.querySelector('.tr-mp__grid')?.closest('[hidden]')).toBeTruthy();
+  expect([...dialog.querySelectorAll('button')].filter(button => !button.closest('[hidden]')).map(button => button.textContent)).toEqual(['Close', 'Cancel', 'Upload']);
+  typeInto(dialog.querySelector<HTMLInputElement>('.tr-mp__name-row input')!, 'hall');
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  await settle();
+  await act(async () => Upload.instances[0]!.complete());
+  await settle(); await settle();
+  expect(presigns).toEqual(['hall.jpg']);
+  expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  expect(container.querySelector('.mthumb--image')?.getAttribute('src')).toBe(ready('hall').cdn_url);
+  await chooseFiles(container, ['a', 'b'].map(id => new File(['image'], `${id}.jpg`, { type: 'image/jpeg' })));
+  expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  expect(presigns).toEqual(['hall.jpg', 'a.jpg', 'b.jpg']);
 });
 
 it('shows a finished library image while a later file is still being verified', async () => {
@@ -165,7 +236,7 @@ it('bounds library uploads across drops, shows queued files and continues after 
   const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
   const file = (id: string) => new File(['image'], `${id}.jpg`, { type: 'image/jpeg' });
   await chooseFiles(container, ['one', 'two', 'three', 'four', 'five'].map(file));
-  await chooseFiles(container, [file('six')]);
+  await act(async () => { const drop = new Event('drop', { cancelable: true }); Object.defineProperty(drop, 'dataTransfer', { value: { files: [file('six')] } }); window.dispatchEvent(drop); });
   expect(presigned).toEqual(['one', 'two', 'three', 'four']);
   expect(Upload.instances).toHaveLength(4);
   expect([...container.querySelectorAll('.media__upload-status')].map(row => row.textContent)).toEqual(['0%', '0%', '0%', '0%', 'Waiting to upload…', 'Waiting to upload…']);

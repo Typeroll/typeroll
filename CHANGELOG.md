@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.95
+
+- The media picker uploads too, made for phones: Upload opens the device's photos, camera or files, and a short form names the file (a phone calls most photos `image.jpg`), takes alt text for a picture, shows progress and verifies the upload before the new file is chosen. A temporary verification failure keeps the upload so it can be retried. A media field's Upload and a single file chosen in the media library go through the same form; several files at once upload as before.
+- The picker says why a file cannot be uploaded before sending it: a MOV video (what iPhones record), another unsupported type, or a file over 25 MB.
+- On a narrow screen the picker fills the screen, its inputs no longer make iOS zoom in, its buttons are large enough to tap, and opening it does not bring up the keyboard.
+- `sdk.media.pick` takes `upload: false` to hide Upload for an app.
+- Confirming several files in the picker could list a file twice when it had been chosen before the library reloaded.
+
 ## 0.3.94
 
 - Publish MCP 0.45.178, whose `list_media` accepts `q` and `type`; existing tool contracts remain compatible.

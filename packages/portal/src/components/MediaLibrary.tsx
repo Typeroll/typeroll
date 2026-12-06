@@ -4,7 +4,9 @@ import { mediaReadiness } from '../lib/media/readiness';
 import MediaDetail from './MediaDetail';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
-import { finalizedMediaRecord, finalizeUpload, MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
+import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
+import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
+import { openMediaUpload } from '../lib/media/media-picker-dialog';
 
 interface UploadState {
   id: string;
@@ -127,6 +129,11 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     drainUploads();
   }
 
+  async function uploadDescribed(file: File) {
+    const uploaded = await openMediaUpload({ siteId, file, title: 'Upload to the media library' });
+    if (uploaded) setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
+  }
+
   function drainUploads() {
     while (activeUploads.current < MAX_CONCURRENT_UPLOADS && queuedUploads.current.length) {
       const task = queuedUploads.current.shift()!;
@@ -162,8 +169,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     if (!upload.finalize || !upload.retryable) return;
     setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'verifying', error: undefined, retryable: false } : x));
     try {
-      await finalizeUpload(siteId, upload.finalize);
-      completeUpload(upload.id, await finalizedMediaRecord(siteId, upload.finalize));
+      completeUpload(upload.id, await verifyLibraryUpload(siteId, upload.finalize));
     } catch (error) {
       setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Verification failed' } : x));
     }
@@ -224,7 +230,9 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           style={{ display: 'none' }}
           onChange={(e) => {
             const files = e.target.files;
-            if (files && files.length) void uploadFiles(Array.from(files));
+            // One file chosen (a phone usually picks one): name and describe it first.
+            if (files?.length === 1) void uploadDescribed(files[0]!);
+            else if (files && files.length) void uploadFiles(Array.from(files));
             e.target.value = '';
           }}
         />
@@ -345,44 +353,11 @@ async function uploadOne(
   onProgress: (pct: number) => void,
   onVerifying: (upload: UploadInfo) => void
 ): Promise<Media> {
-  // 1. Request a signed URL.
-  const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      filename: file.name,
-      contentType: file.type || 'application/octet-stream',
-      size: file.size,
-    }),
-  });
-  const presignData = await presign.json();
-  if (!presign.ok) throw new Error(presignData.error ?? 'Could not get upload URL');
-
-  // 2. PUT to R2 with XHR so we get progress events.
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', presignData.uploadUrl);
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress((e.loaded / e.total) * 100);
-    };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
-    xhr.onerror = () => reject(new Error('Network error during upload'));
-    xhr.send(file);
-  });
-
-  // 3. Finalize: verify the upload (organization storage keeps it private
-  //    until then), sanitize SVG, and apply cache headers or queue variants.
-  //    A refused file (for example an SVG that cannot be made safe) is
-  //    deleted again and its reason shown in the upload list.
-  onVerifying({ finalizeUrl: presignData.finalizeUrl, mediaId: presignData.mediaId });
-  await finalizeUpload(siteId, presignData);
-
-  // Use the real, finalized record; a synthetic id makes details/save/delete return 404.
-  return finalizedMediaRecord(siteId, presignData);
+  const upload = await sendToLibrary(siteId, file, { onProgress });
+  // A refused file (for example an SVG that cannot be made safe) is deleted
+  // again and its reason shown in the upload list.
+  onVerifying(upload);
+  return verifyLibraryUpload(siteId, upload);
 }
 
 const styles = `

@@ -40,6 +40,8 @@ export interface AppMediaPickOptions {
   selected?: string[];
   /** A short label on some files' tiles, by media id. */
   marks?: Record<string, string>;
+  /** Offer uploading from this device, with a name and alt text. On unless false. */
+  upload?: boolean;
 }
 
 /** A chosen file as an app receives it: what it may show or store, nothing internal. */
@@ -64,6 +66,7 @@ export function appPickOptions(raw: unknown): Omit<MediaPickerOptions, 'siteId' 
     for (const [id, label] of Object.entries(value.marks as Record<string, unknown>).slice(0, 500)) { const mark = text(label, 24); if (mark && id.length <= 200) marks[id] = mark; }
   return {
     ...(kinds.length ? { kinds } : {}), multiple: value.multiple === true, title: text(value.title, 120), confirmLabel: text(value.confirmLabel, 40), selected, marks,
+    upload: value.upload !== false,
   };
 }
 

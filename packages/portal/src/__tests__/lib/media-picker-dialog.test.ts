@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Media } from '@typeroll/shared';
 import { openMediaPicker } from '../../lib/media/media-picker-dialog';
+import { libraryFilename, uploadProblem } from '../../lib/media/library-upload';
 import { appMediaFile, appPickOptions } from '../../lib/extensions/native-admin-client';
 
 const item = (id: string, extra: Partial<Media> = {}) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`,
@@ -103,11 +104,87 @@ describe('the media picker', () => {
   });
 });
 
+describe('uploading from the picker', () => {
+  const pickFile = async (file: File) => {
+    const input = document.querySelector<HTMLInputElement>('.tr-mp input[type="file"]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new Event('change'));
+    await settle();
+  };
+  const visibleButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.tr-mp button')].filter(node => !node.closest('[hidden]')).map(node => node.textContent);
+
+  it('offers upload for the kinds the library takes, accepting only those files', async () => {
+    library({});
+    void openMediaPicker({ siteId: 'site', kinds: ['video'] });
+    await settle();
+    expect(document.querySelector('.tr-mp button[aria-label="Upload from this device"]')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('.tr-mp input[type="file"]')!.accept).toBe('video/mp4,video/webm');
+    expect(document.querySelector('.tr-mp__status')?.textContent).toBe('There are no files here yet. Upload one from this device.');
+    document.body.replaceChildren();
+    void openMediaPicker({ siteId: 'site', kinds: ['audio'] });
+    void openMediaPicker({ siteId: 'site', kinds: ['image'], upload: false });
+    await settle();
+    expect(document.querySelector('.tr-mp button[aria-label="Upload from this device"]')).toBeNull();
+  });
+
+  it('explains what to do with a phone video the library cannot take, without sending it', async () => {
+    const asked = library({});
+    void openMediaPicker({ siteId: 'site' });
+    await settle();
+    await pickFile(new File(['x'], 'IMG_4410.MOV', { type: 'video/quicktime' }));
+    expect(document.querySelector('.tr-mp h2')?.textContent).toBe('Upload a video');
+    expect(document.querySelector('.tr-mp__problem')?.textContent).toContain('Save or export it as MP4');
+    expect(document.querySelector('.tr-mp__name-row')).toBeNull();
+    expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(true);
+    expect(asked.some(url => url.includes('upload-url'))).toBe(false);
+    // Escape goes back to the library, not out of the picker.
+    document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(document.querySelector('.tr-mp')).toBeTruthy();
+    expect(document.querySelector('.tr-mp h2')?.textContent).toBe('Choose a file');
+    expect(visibleButtons()).toContain('Upload');
+  });
+
+  it('adds an uploaded file to a multiple choice and returns to the library', async () => {
+    class Upload { static last: Upload; upload = { onprogress: null }; onload: null | (() => void) = null; onerror = null; onabort = null; status = 200; statusText = 'OK';
+      constructor() { Upload.last = this; } open() {} setRequestHeader() {} abort() {} send() { queueMicrotask(() => this.onload?.()); } }
+    vi.stubGlobal('XMLHttpRequest', Upload);
+    const uploaded = item('new', { filename: 'poster.pdf', mime_type: 'application/pdf' });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/upload-url')) return Response.json({ uploadUrl: 'https://upload.example/new', mediaId: 'new', finalizeUrl: '/api/sites/site/media/new/finalize' });
+      if (url.endsWith('/finalize')) return Response.json({ result: { sha256: 'verified' } });
+      if (url === '/api/sites/site/media/new') return Response.json(uploaded);
+      return Response.json({ media: url.includes('/search') ? [uploaded] : [], next_cursor: null });
+    }));
+    const result = openMediaPicker({ siteId: 'site', multiple: true });
+    await settle();
+    await pickFile(new File(['%PDF'], 'poster.pdf', { type: 'application/pdf' }));
+    // A PDF has a name but no alt text.
+    expect(document.querySelector('.tr-mp textarea')).toBeNull();
+    document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.click();
+    for (let i = 0; i < 6; i++) await settle();
+    expect(document.querySelector<HTMLElement>('.tr-mp__up')!.hidden).toBe(true);
+    expect(document.querySelector('.tr-mp__count')?.textContent).toBe('1 chosen');
+    expect(document.querySelector('.tr-mp__tile')?.getAttribute('aria-selected')).toBe('true');
+    [...document.querySelectorAll<HTMLButtonElement>('.tr-mp__foot button')].find(node => node.textContent === 'Choose')!.click();
+    expect((await result)?.map(file => file.id)).toEqual(['new']);
+  });
+
+  it('keeps the file\'s own extension and refuses files over the limit with a reason', () => {
+    expect(libraryFilename(' Red bike.JPG ', { name: 'IMG_1.jpeg' })).toBe('Red bike.jpeg');
+    expect(libraryFilename('', { name: 'image.png' })).toBe('image.png');
+    expect(libraryFilename('a/b', { name: 'x.webp' })).toBe('a-b.webp');
+    expect(uploadProblem({ name: 'clip.mp4', type: 'video/mp4', size: 80 * 1024 * 1024 })).toContain('up to 25 MB. Shorten the video');
+    expect(uploadProblem({ name: 'clip.mp4', type: 'video/mp4', size: 1024 })).toBeNull();
+    expect(uploadProblem({ name: 'song.mp3', type: 'audio/mpeg', size: 1024 })).toBe('The library takes pictures, PDFs and MP4 or WebM videos.');
+  });
+});
+
 describe('the picker for app admins', () => {
   it('keeps only options an app may set, within bounds', () => {
     expect(appPickOptions({ kinds: ['image', 'script', 'video'], multiple: 'yes', title: '  Pick  ', selected: ['a', 3, 'b'], marks: { a: 'Print', b: 7, c: 'x'.repeat(40) }, extra: true }))
-      .toEqual({ kinds: ['image', 'video'], multiple: false, title: 'Pick', confirmLabel: undefined, selected: ['a', 'b'], marks: { a: 'Print', c: 'x'.repeat(24) } });
-    expect(appPickOptions(null)).toEqual({ multiple: false, title: undefined, confirmLabel: undefined, selected: [], marks: {} });
+      .toEqual({ kinds: ['image', 'video'], multiple: false, title: 'Pick', confirmLabel: undefined, selected: ['a', 'b'], marks: { a: 'Print', c: 'x'.repeat(24) }, upload: true });
+    expect(appPickOptions(null)).toEqual({ multiple: false, title: undefined, confirmLabel: undefined, selected: [], marks: {}, upload: true });
+    expect(appPickOptions({ upload: false }).upload).toBe(false);
   });
 
   it('gives an app what a chosen file is, never its storage details', () => {
