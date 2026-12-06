@@ -527,7 +527,8 @@ content and block fields use), `filename`, `title`, `alt_text`, `caption`,
 `sdk.media` exists before calling it: an older Core has no picker for apps.
 
 ```js
-const [photo] = (await sdk.media?.pick({ kinds: ["image"], title: "Choose a photo" })) ?? [];
+const [photo] =
+  (await sdk.media?.pick({ kinds: ["image"], title: "Choose a photo" })) ?? [];
 if (photo) field.value = photo.url;
 ```
 
