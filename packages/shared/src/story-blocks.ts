@@ -462,6 +462,8 @@ const scrollFilm: BlockType = {
     { name: 'frames_phone', type: 'array', label: 'Phone frames (instead of a phone pattern)', help: 'Upright or smaller frames for phones, usually as many as the frames above.', fields: [{ name: 'src', type: 'image', label: 'Frame' }] },
     { name: 'video', type: 'url', label: 'Video file (instead of frames)', media: 'video',
       help: 'Plays as the page scrolls. It is smoothest when the video has a keyframe on every frame; frames are smoother still.' },
+    { name: 'video_phone', type: 'url', label: 'Video file on phones (optional)', media: 'video',
+      help: 'A smaller video with the same frames for screens up to 767 pixels wide, usually upright like phone frames (about 720 pixels wide). Without it phones load the video above.' },
     { name: 'poster', type: 'image', label: 'Still image', help: 'Shown before the film loads, without script and for reduced motion. Defaults to the first frame.' },
     { name: 'description', type: 'text', label: 'What the film shows', help: 'Read by screen readers.' },
     { name: 'length', type: 'select', label: 'Scroll length', options: ['short', 'medium', 'long'], option_labels: ['Short (2½ screens)', 'Medium (4 screens)', 'Long (6 screens)'], default: 'medium' },
@@ -519,7 +521,7 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
   if (!frames.length && pattern && count > 1) {
     for (var n = 0; n < count; n++) frames.push(pattern.replace(/\\{(n+)\\}/, function (_, pad) { var s = String(first + n); while (s.length < pad.length) s = '0' + s; return s; }));
   }
-  var videoSrc = el.getAttribute('data-film-video');
+  var videoSrc = (phone && el.getAttribute('data-film-video-phone')) || el.getAttribute('data-film-video');
   if (frames.length < 2 && !videoSrc) return;
   el.setAttribute('data-film-ready', '');
   var root = document.documentElement;
@@ -1103,7 +1105,10 @@ export function prepareStoryBlock(blockType: BlockType, data: Record<string, unk
       if (scrollFilmFrames(data.frames_pattern_phone, data.frame_count, data.frame_first ?? 1).length) attrs['data-film-pattern-phone'] = String(data.frames_pattern_phone).trim();
       return attrs;
     }
-    if (video) return { 'data-film-video': video };
+    if (video) {
+      const phone = videoFileAddress(data.video_phone);
+      return { 'data-film-video': video, ...(phone ? { 'data-film-video-phone': phone } : {}) };
+    }
   }
   return {};
 }
