@@ -136,9 +136,11 @@ it('preserves shared aliases across domains but refuses to resurrect a deleted l
   expect(next.manifest?.entries[0].aliases).toContainEqual({ url: organizationUrl, key: 'media/abcdefghij/archive/photo.png' });
   expect(next.manifest?.entries[0].source_key).toBe(first.manifest?.entries[0].source_key);
   await getStore().deleteDoc(mediaPath);
-  await expect(publicationMediaManifest('org', 'site', first.content, 'www.example.com',
-    { site_url: 'https://site.demos.example.com', media_manifest: first.manifest }))
-    .rejects.toMatchObject({ code: 'media_reference_deleted' });
+  // A file deleted since does not stop a domain-only rebuild: it is left out with a warning.
+  const without = await publicationMediaManifest('org', 'site', first.content, 'www.example.com',
+    { site_url: 'https://site.demos.example.com', media_manifest: first.manifest });
+  expect(without.media).toEqual([]);
+  expect(without.warnings.join(' ')).toContain('Content still uses the deleted file');
 });
 
 
@@ -360,6 +362,19 @@ it('rejects a private media identity that cannot be resolved in this site before
   await expect(publicationMediaManifest('org', 'site', { pages: [{ blocks: [{ type: 'core/image', data: { src: oldUrl } }] }] }, 'site.demos.example.com'))
     .rejects.toMatchObject({ status: 409, code: 'media_reference_unresolved', message: expect.stringContaining('image') });
 });
+it('publishes without a deleted file, leaving its references empty with a warning', async () => {
+  const { mediaRemovalPath } = await import('../../lib/media/public-copies');
+  await getStore().setDoc(mediaRemovalPath('org', 'site', 'image'), { media_id: 'image', created_at: '2026-12-01T00:00:00Z', identity: { id: 'image', filename: 'hall.jpg', cdn_url: oldUrl } });
+  const content = { pages: [{ blocks: [{ type: 'core/image', data: { src: oldUrl, alt: 'Hall' } }], html: `<img src="${oldUrl}?width=640">` }] };
+  for (const deferReferences of [false, true]) {
+    const result = await publicationMediaManifest('org', 'site', content, 'site.demos.example.com', undefined, { deferReferences });
+    expect(JSON.stringify(result.content)).not.toContain('/api/sites/');
+    expect(result.content.pages[0].blocks[0].data).toEqual({ src: '', alt: 'Hall' });
+    expect(result.content.pages[0].html).toBe('<img src="">');
+    expect(result.warnings).toEqual([expect.stringContaining('Content still uses the deleted file hall.jpg (image)')]);
+  }
+});
+
 it('rewrites image, srcset, background and download references without exposing private URLs', async () => {
   await getStore().setDoc(`${paths.media('org', 'site')}/image`, { filename: 'image.png', mime_type: 'image/png', cdn_url: oldUrl, sha256: sha,
     storage: { provider: 'organization_r2', account_id: 'a'.repeat(32), bucket: 'customer-private', key: 'private/image.png', state: 'ready' } });
@@ -386,8 +401,11 @@ it('resolves deferred media in the builder and keeps aliases across domain-only 
   expect(ready.pages[0].html).toContain('https://media.example.net/media/abcdefghij/');
   expect(ready.pages[0].html).not.toContain('/api/sites/');
   await getStore().deleteDoc(`${paths.media('org', 'site')}/image`);
-  await expect(publicationMediaManifest('org', 'site', frozen, 'next.example.com', frozen, { deferReferences: true }))
-    .rejects.toMatchObject({ code: 'media_reference_deleted' });
+  const { mediaRemovalPath } = await import('../../lib/media/public-copies');
+  await getStore().setDoc(mediaRemovalPath('org', 'site', 'image'), { media_id: 'image', created_at: '2026-12-01T00:00:00Z', identity: { id: 'image', filename: 'image.png', cdn_url: oldUrl } });
+  const without = await publicationMediaManifest('org', 'site', frozen, 'next.example.com', frozen, { deferReferences: true });
+  expect(without.media).toEqual([]);
+  expect(without.warnings.join(' ')).toContain('Content still uses the deleted file');
   const unused = { ...frozen, pages: [] };
   const omitted = await publicationMediaManifest('org', 'site', unused, 'next.example.com', frozen, { deferReferences: true });
   expect(omitted.media).toEqual([]);

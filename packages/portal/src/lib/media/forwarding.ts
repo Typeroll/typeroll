@@ -37,7 +37,7 @@ import { ConnectionError } from '../publishing/connections';
 import { getOrganizationDomains, publicMediaPath, type DomainConfiguration } from '../publishing/domain-config';
 import { siteMediaPrefix } from '../media-keys';
 import { privateMediaReferences } from './readiness';
-import { identityBases, identityPublicPaths, identityUrls, scopeFromDomains, urlsForKey, validMediaId,
+import { identityBases, identityPublicPaths, identityUrls, mediaRemovalPath, scopeFromDomains, urlsForKey, validMediaId,
   type CopyScope, type MediaIdentity, type MediaPointer, type MediaRemovalRecord } from './public-copies';
 import { resolvedMedia } from './replacement';
 
@@ -209,6 +209,38 @@ export function forwardedPrivateReferences(serialized: string, removals: MediaRe
       : `Content still uses the deleted file ${name}, which was never published. Those references were left empty (no file).`);
   }
   return { replacements, warnings };
+}
+
+/** A private library address with its origin and query, as it appears in saved content. */
+const PRIVATE_ADDRESS = /(?:https?:\/\/[^\s"'<>\\/]+)?\/api\/sites\/([a-zA-Z0-9_%.-]+)\/media\/([a-zA-Z0-9_%.-]+)\/content(?:\?[^\s"'<>\\#)]*)?(?=[#\s"'<>),\]\\]|$)/g;
+
+/**
+ * Private addresses of this site's deleted files that nothing points
+ * elsewhere. A deleted file does not stop a publication: its references are
+ * left empty (no file) and a warning names it, so it can be replaced under
+ * Media → Deleted files. Only files with a deletion record count; any other
+ * unknown private address still refuses (media_reference_unresolved).
+ */
+export async function deletedFileReferences(orgId: string, siteId: string, serialized: string, library: { has(id: string): boolean }) {
+  const found = new Map<string, string[]>();
+  for (const match of serialized.matchAll(PRIVATE_ADDRESS)) {
+    let site: string, media: string;
+    try { site = decodeURIComponent(match[1]); media = decodeURIComponent(match[2]); } catch { continue; }
+    if (site !== siteId || library.has(media)) continue;
+    found.set(media, [...(found.get(media) ?? []), match[0]]);
+  }
+  const replacements = new Map<string, string>();
+  const warnings: string[] = [];
+  const ids = new Set<string>();
+  const store = getStore();
+  for (const [media, urls] of found) {
+    const removal = validMediaId(media) ? await store.getDoc<MediaRemovalRecord>(mediaRemovalPath(orgId, siteId, media)) : null;
+    if (!removal) continue;
+    ids.add(media);
+    for (const url of urls) replacements.set(url, '');
+    warnings.push(`Content still uses the deleted file ${removal.identity?.filename ?? media} (${media}). It is left out where it was used; replace it under Media → Deleted files to show another file there.`);
+  }
+  return { replacements, warnings, ids };
 }
 
 export interface ForwardHostRedirect { media_id: string; host: string; from_path: string; to_path: string; status_code: 301 }

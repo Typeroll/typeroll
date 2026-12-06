@@ -95,6 +95,6 @@ it('tells the editor when the chosen file was deleted and offers to replace it',
   const container = await render(createElement(MediaPicker, { value, onChange: vi.fn(), siteId: 'site' }));
   await flush(); await flush();
   const status = container.querySelector('[role="status"]');
-  expect(status?.textContent).toContain('gone.jpg was deleted. The site cannot be published until it is replaced.');
+  expect(status?.textContent).toContain('gone.jpg was deleted, so the published site shows no file here.');
   expect([...status!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Replace…']);
 });

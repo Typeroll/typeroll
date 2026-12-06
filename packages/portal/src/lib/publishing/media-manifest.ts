@@ -1,5 +1,5 @@
 import { applyMediaReplacements } from '../media/replacement';
-import { forwardedPrivateReferences, forwardTargetIds, removalPointers } from '../media/forwarding';
+import { deletedFileReferences, forwardedPrivateReferences, forwardTargetIds, removalPointers } from '../media/forwarding';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { paths, type Media, type Redirect } from '@typeroll/shared';
@@ -118,6 +118,9 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     const kept = forwardedPrivateReferences(JSON.stringify(authoredMediaContent(content)), removals, findReferences);
     if (kept.replacements.size) { content = replacePublicationReferences(content, kept.replacements); forwardWarnings.push(...kept.warnings); }
   }
+  // Other deleted files are left out with a warning; they never stop a publication.
+  const dropped = await deletedFileReferences(orgId, siteId, JSON.stringify(authoredMediaContent(content)), stored);
+  if (dropped.replacements.size) { content = replacePublicationReferences(content, dropped.replacements); forwardWarnings.push(...dropped.warnings); }
   // Files that deleted files forward to are published even when no page uses them.
   const forwarded = fromPrevious ? new Set<string>() : forwardTargetIds(removals, stored);
   /** Deleted files whose old addresses forward: content may keep those addresses (selectRetainedMedia). */
@@ -133,12 +136,14 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   const serialized = JSON.stringify([authored, replacePublicationReferences(authored, new Map(content.reference_mapping?.media ?? []))]);
   const references = (item: Media) => [item.cdn_url, ...(item.source_aliases ?? []), ...(item.variants ?? []).map(variant => variant.cdn_url)].filter(Boolean);
   const found = findReferences(serialized, all.flatMap(references));
-  const media = all.filter(item => references(item).some(url => found.has(url)) || forwarded.has(item.id));
-  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, forwardedMediaIds, warnings: forwardWarnings, manifest: null }; }
+  let media = all.filter(item => references(item).some(url => found.has(url)) || forwarded.has(item.id));
   if (fromPrevious) {
-    const deleted = media.find(item => !stored.has(item.id));
-    if (deleted) throw new ConnectionError(`Cannot publish: saved content still references deleted media ${deleted.id}. Remove the reference or restore the file in the media library before changing domains.`, 409, 'media_reference_deleted');
+    // A domain-only rebuild cannot copy a file deleted since: it is left out, and its old address answers 404.
+    const deleted = media.filter(item => !stored.has(item.id));
+    for (const item of deleted) if (!dropped.ids.has(item.id)) forwardWarnings.push(`Content still uses the deleted file ${item.filename ?? item.id} (${item.id}). It is not published again, so its old address shows no file; replace it under Media → Deleted files.`);
+    if (deleted.length) media = media.filter(item => stored.has(item.id));
   }
+  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, forwardedMediaIds, warnings: forwardWarnings, manifest: null }; }
   if (!connection.cloudflare?.public_bucket || !connection.media_ready) throw new ConnectionError('Complete private and public R2 storage setup in Publishing.', 409, 'media_storage_required');
   const organizationHost = organization.media_host;
   // Images are served from the organization's public R2 bucket on a media
@@ -365,19 +370,20 @@ export function selectRetainedMedia(previous: any[], current: any, content: Reco
   const entries = previous.flatMap(manifest => manifest.entries ?? []);
   const found = findReferences(authored, entries.flatMap(urls));
   const privateIds = new Set(privateMediaReferences(authored).map(ref => ref.mediaId));
-  const deleted = new Set<string>(), unused = new Set<string>();
+  const deleted = new Set<string>(), unused = new Set<string>(), stillUsed = new Map<string, string>();
   const manifests = previous.map(manifest => ({ ...manifest, entries: (manifest.entries ?? []).filter((entry: any) => {
     const referenced = privateIds.has(entry.id) || authored.includes(JSON.stringify(entry.id)) || urls(entry).some(url => found.has(url));
     if (!library.has(entry.id)) {
       // A deleted file that forwards: its old address is a redirect now, not a file to keep.
-      if (referenced && !forwarded.has(entry.id)) throw new ConnectionError(`Cannot publish: saved content still references deleted media ${entry.id} at ${entry.public_path}. Remove the reference or restore the file in the media library.`, 409, 'media_reference_deleted');
+      // Any other deleted file is left out; its old address shows no file (a warning names it).
+      if (referenced && !forwarded.has(entry.id)) stillUsed.set(entry.id, entry.public_path);
       deleted.add(entry.id); return false;
     }
     if (used.has(entry.id) || referenced) return true;
     unused.add(entry.id); return false;
   }) })).filter(manifest => manifest.entries.length);
-  const warnings = deleted.size || unused.size
-    ? [`Skipped obsolete media from publication history: ${deleted.size} deleted and ${unused.size} unused file(s). No saved content references the omitted files.`] : [];
+  const warnings = [...stillUsed].map(([id, path]) => `Content still uses the deleted file ${id} at ${path}. It is no longer published, so that address shows no file; replace it under Media → Deleted files.`);
+  if (deleted.size > stillUsed.size || unused.size) warnings.push(`Skipped obsolete media from publication history: ${deleted.size - stillUsed.size} deleted and ${unused.size} unused file(s). No saved content references the omitted files.`);
   return { manifests, warnings, deleted: deleted.size, unused: unused.size };
 }
 

@@ -147,7 +147,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         {value && <button type="button" className="media-picker__btn" disabled={open} onClick={() => onChange('')}>Remove</button>}
       </div>
 
-      {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted. The site cannot be published until it is replaced. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
+      {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted, so the published site shows no file here. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
       {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
       {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
       <details className="media-picker__advanced">
