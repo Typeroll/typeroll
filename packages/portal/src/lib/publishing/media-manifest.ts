@@ -1,4 +1,5 @@
 import { applyMediaReplacements } from '../media/replacement';
+import { forwardedPrivateReferences, forwardTargetIds, removalPointers } from '../media/forwarding';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { paths, type Media, type Redirect } from '@typeroll/shared';
@@ -99,9 +100,9 @@ export function generatedVariantSources(item: Media) {
 
 /** Image bytes and temporary credentials are excluded; Git contains identity, hashes and public routing only. */
 export async function publicationMediaManifest<T extends Record<string, any>>(orgId: string, siteId: string, content: T, websiteHost: string, previousPublication?: Record<string, any>, options: { deferReferences?: boolean; domains?: DomainConfiguration; dryRun?: boolean; acceptMissingMedia?: boolean } = {}) {
-  const [all, connection, storedDomains, organization, prefix] = await Promise.all([
+  const [all, connection, storedDomains, organization, prefix, removals] = await Promise.all([
     getStore().listDocs<Media>(paths.media(orgId, siteId)), getConnection(orgId, 'cloudflare'), getSiteDomains(orgId, siteId),
-    getOrganizationDomains(orgId), siteMediaPrefix(orgId, siteId),
+    getOrganizationDomains(orgId), siteMediaPrefix(orgId, siteId), removalPointers(orgId, siteId),
   ]);
   const domains = options.domains ?? storedDomains;
   const stored = new Map<string, MarkedMedia>(all.map(item => [item.id, item]));
@@ -109,7 +110,18 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   const fromPrevious = Boolean(previousPublication?.media_manifest);
   // A domain-only rebuild preserves its frozen publication; normal builds resolve
   // current library replacements before discovering references and dependencies.
-  if (!fromPrevious) content = applyMediaReplacements(content, all);
+  // Deleted files whose usages point elsewhere resolve here too (lib/media/forwarding.ts).
+  const forwardWarnings: string[] = [];
+  if (!fromPrevious) {
+    content = applyMediaReplacements(content, all, removals);
+    // A deleted file that forwards, with its usages left alone, keeps its old public address.
+    const kept = forwardedPrivateReferences(JSON.stringify(authoredMediaContent(content)), removals, findReferences);
+    if (kept.replacements.size) { content = replacePublicationReferences(content, kept.replacements); forwardWarnings.push(...kept.warnings); }
+  }
+  // Files that deleted files forward to are published even when no page uses them.
+  const forwarded = fromPrevious ? new Set<string>() : forwardTargetIds(removals, stored);
+  /** Deleted files whose old addresses forward: content may keep those addresses (selectRetainedMedia). */
+  const forwardedMediaIds = removals.filter(removal => removal.forward_to).map(removal => removal.media_id);
   if (previousPublication?.media_manifest) {
     all.splice(0, all.length, ...previousPublication.media_manifest.entries.map((entry: any) => ({ ...entry,
       public_path: entry.public_path.slice(previousPublication.media_manifest.media_host === organization.media_host ? prefix.length + 1 : (previousPublication.media_manifest.media_path_prefix ?? '').length),
@@ -121,8 +133,8 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   const serialized = JSON.stringify([authored, replacePublicationReferences(authored, new Map(content.reference_mapping?.media ?? []))]);
   const references = (item: Media) => [item.cdn_url, ...(item.source_aliases ?? []), ...(item.variants ?? []).map(variant => variant.cdn_url)].filter(Boolean);
   const found = findReferences(serialized, all.flatMap(references));
-  const media = all.filter(item => references(item).some(url => found.has(url)));
-  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, warnings: [] as string[], manifest: null }; }
+  const media = all.filter(item => references(item).some(url => found.has(url)) || forwarded.has(item.id));
+  if (!media.length) { assertPublicMediaReferences(authored); return { content, media: [], sourceMedia: [], libraryIds, forwardedMediaIds, warnings: forwardWarnings, manifest: null }; }
   if (fromPrevious) {
     const deleted = media.find(item => !stored.has(item.id));
     if (deleted) throw new ConnectionError(`Cannot publish: saved content still references deleted media ${deleted.id}. Remove the reference or restore the file in the media library before changing domains.`, 409, 'media_reference_deleted');
@@ -145,7 +157,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
   const publicPrefix = sharedHost ? `/${prefix}` : domains.desired.media_path_prefix || (host === websiteHost ? '/media' : '');
   const replacements = new Map<string, string>();
   const pathsSeen = new Set<string>();
-  const warnings: string[] = [];
+  const warnings: string[] = [...forwardWarnings];
   // The one media preflight of a publication (dry runs included): every
   // referenced file must be ready in the connected organization storage.
   const missing: Array<MissingMedia & { item: MarkedMedia }> = [];
@@ -318,7 +330,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
     if (privateMediaReferences(authored).length) assertPublicMediaReferences(replacePublicationReferences(authored, replacements));
   } else assertPublicMediaReferences(authoredMediaContent(publicContent));
   await markOrganizationMediaHostUsed(orgId, organization);
-  return { content: publicContent, media: entries, sourceMedia: media, libraryIds, warnings,
+  return { content: publicContent, media: entries, sourceMedia: media, libraryIds, forwardedMediaIds, warnings,
     manifest: { delivery, media_recipe: MEDIA_RECIPE_VERSION, account_id: connection.cloudflare.account_id, original_bucket: connection.cloudflare.bucket, public_bucket: connection.cloudflare.public_bucket,
       media_host: host, website_host: websiteHost, dns_mode: domains.dns_mode, media_path_prefix: publicPrefix, site_prefix: prefix,
       // Share copies on a media host are keyed by their card background, so their exact objects can be granted before the build.
@@ -329,8 +341,9 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
 export function authoredMediaContent(publication: Record<string, any>): Record<string, any> {
   const { media: _media, media_manifest: _manifest, retained_media_manifests: _retained,
     source_impact_snapshot: _impact, reference_mapping: _mapping, media_replacement_redirects: _replacement,
-    media_host_redirects: _host, media_path_redirects: _paths, media_redirect_omissions: _omitted, ...content } = publication;
-  const generated = new Set([...(_replacement ?? []), ...(_host ?? []), ...(_paths ?? [])].map(rule => rule.id));
+    media_host_redirects: _host, media_path_redirects: _paths, media_redirect_omissions: _omitted, media_forward_redirects: _forward,
+    media_forward_host_redirects: _forwardHosts, ...content } = publication;
+  const generated = new Set([...(_replacement ?? []), ...(_host ?? []), ...(_paths ?? []), ...(_forward ?? [])].map(rule => rule.id));
   return { ...content, redirects: [...(content.redirects ?? []), ...(_omitted ?? [])].filter((rule: any) => !generated.has(rule.id)) };
 }
 
@@ -340,7 +353,8 @@ export function authoredMediaContent(publication: Record<string, any>): Record<s
  * omitted before grants, batches and totals are frozen; a real dangling saved
  * reference fails explicitly without weakening missing-media or byte checks.
  */
-export function selectRetainedMedia(previous: any[], current: any, content: Record<string, any>, libraryIds: string[]) {
+export function selectRetainedMedia(previous: any[], current: any, content: Record<string, any>, libraryIds: string[], forwardedIds: Iterable<string> = []) {
+  const forwarded = new Set(forwardedIds);
   const library = new Set(libraryIds), used = new Set<string>((current?.entries ?? []).map((entry: any) => entry.id));
   const saved = authoredMediaContent(content);
   // Mapped source URLs can predate the retained CDN address. Only mappings
@@ -355,7 +369,8 @@ export function selectRetainedMedia(previous: any[], current: any, content: Reco
   const manifests = previous.map(manifest => ({ ...manifest, entries: (manifest.entries ?? []).filter((entry: any) => {
     const referenced = privateIds.has(entry.id) || authored.includes(JSON.stringify(entry.id)) || urls(entry).some(url => found.has(url));
     if (!library.has(entry.id)) {
-      if (referenced) throw new ConnectionError(`Cannot publish: saved content still references deleted media ${entry.id} at ${entry.public_path}. Remove the reference or restore the file in the media library.`, 409, 'media_reference_deleted');
+      // A deleted file that forwards: its old address is a redirect now, not a file to keep.
+      if (referenced && !forwarded.has(entry.id)) throw new ConnectionError(`Cannot publish: saved content still references deleted media ${entry.id} at ${entry.public_path}. Remove the reference or restore the file in the media library.`, 409, 'media_reference_deleted');
       deleted.add(entry.id); return false;
     }
     if (used.has(entry.id) || referenced) return true;

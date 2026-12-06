@@ -269,7 +269,7 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     if (forwardTo) steps.push(`Its address forwards to ${describeTarget(forwardTo)}.`);
     else if (hasAddress) steps.push(replacing ? 'Its old address does not lead anywhere.' : 'Its address stops working.');
     if (usagesTo) steps.push(`The places that use it show ${describeTarget(usagesTo)} instead.`);
-    else if (used) steps.push(replacing ? 'The places that use it keep showing a missing file.' : 'The places that use it show a missing file after the next publication.');
+    else if (used) steps.push(replacing ? 'The places that use it still show a deleted file, so the site cannot be published until they show something else.' : 'The places that use it then show a deleted file, so the site cannot be published until you replace it under Deleted files or remove it from them.');
     if (!steps.length) steps.push('Nothing changes.');
     const where = setup?.publication?.live_domains.length ? setup.publication.live_domains.join(', ') : setup?.publication?.targets.join(', ') ?? '';
     if (publish) steps.push(`The site is built and published${where ? ` to ${where}` : ''} straight away${otherChanges ? `, together with ${otherChanges} other saved ${otherChanges === 1 ? 'change' : 'changes'} not yet published` : ''}.`);
@@ -348,7 +348,7 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
       const otherOption = option('other', 'Another file or address');
       otherOption.append(other.element);
       group.append(option('forward', 'The same as its address is forwarded to', 'tr-mp__same'), otherOption,
-        option('leave', replacing ? 'Nothing for now: they keep showing a missing file' : 'Nothing: they show a missing file (you can replace it later)'), el('small', '', 'Saved pages keep their text and alt text; the change is made when the site is built.'));
+        option('leave', replacing ? 'Nothing for now (the site cannot be published meanwhile)' : 'Nothing for now (the site cannot be published until you replace it)'), el('small', '', 'Saved pages keep their text and alt text; the change is made when the site is built.'));
       choices.append(group);
       usagesMode = 'other';
       group.querySelector<HTMLInputElement>('input[data-usages="other"]')!.checked = true;
@@ -364,7 +364,7 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     checked = true;
     update();
   } catch {
-    status.textContent = 'Where it is used could not be checked. Pages that use it show a missing file after the next publication.';
+    status.textContent = 'Where it is used could not be checked. If pages use it, the site cannot be published until you replace it under Deleted files.';
     confirm.disabled = false;
   }
 

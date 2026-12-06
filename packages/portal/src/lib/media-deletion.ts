@@ -44,6 +44,8 @@ import {
   scanPublicationMedia, splitCopyKey, unrecognizedWarning, urlsForKey, validMediaId, validScanCursor,
   type Claims, type CopyRemovalResult, type CopyScope, type CopySubject, type MediaIdentity, type MediaRemovalRecord, type PendingKey, type UrlRefusal,
 } from './media/public-copies';
+import { assertNoDanglingPointers, forwardSources, pointerFields, validateDeleteTargets, type MediaDeleteOptions } from './media/forwarding';
+import { getSiteDomains } from './publishing/domain-config';
 
 /** One object to remove, and where it lives. */
 export interface MediaObject {
@@ -229,12 +231,24 @@ function mergeKeys(...lists: Array<PendingKey[] | undefined>): PendingKey[] {
  * `pending`, so a run that dies after deleting and before purging leaves a
  * record whose retry purges and removes exactly the rest.
  */
-async function planTombstone(orgId: string, siteId: string, tombstone: MediaRemovalRecord, plan: Awaited<ReturnType<typeof findCopies>>): Promise<MediaRemovalRecord> {
+async function planTombstone(orgId: string, siteId: string, tombstone: MediaRemovalRecord, plan: Awaited<ReturnType<typeof findCopies>>, fresh = false): Promise<MediaRemovalRecord> {
   const planned: MediaRemovalRecord = { ...tombstone, state: 'pending', updated_at: new Date().toISOString(),
     unpurged_urls: [...new Set([...tombstone.unpurged_urls, ...plannedUrls(plan, tombstone.media_id)])],
     pending_keys: mergeKeys(tombstone.pending_keys, plannedKeys(plan, tombstone.media_id)) };
-  await getStore().setDoc(mediaRemovalPath(orgId, siteId, tombstone.media_id), planned);
+  await writeTombstone(orgId, siteId, planned, fresh);
   return planned;
+}
+
+/**
+ * A new tombstone is written whole. An existing one only gets its cleanup
+ * fields, so a retry never undoes forwarding or usages set on it meanwhile
+ * (POST …/media/{id}/forward).
+ */
+async function writeTombstone(orgId: string, siteId: string, next: MediaRemovalRecord, fresh: boolean) {
+  const store = getStore(), path = mediaRemovalPath(orgId, siteId, next.media_id);
+  if (fresh || !await store.getDoc(path)) { await store.setDoc(path, next); return; }
+  const { state, updated_at, unpurged_urls, pending_keys, attempts, last_result } = next;
+  await store.updateDoc(path, JSON.parse(JSON.stringify({ state, updated_at, unpurged_urls, pending_keys, attempts, last_result })));
 }
 
 /** Shrink a planned tombstone to what is really left after the run. */
@@ -248,7 +262,7 @@ async function updateTombstone(orgId: string, siteId: string, tombstone: MediaRe
   const complete = !own.failed && !own.unrecognized && !unpurged.length && !(privateObjects?.failed.length);
   const next: MediaRemovalRecord = { ...tombstone, state: complete ? 'complete' : 'pending', updated_at: new Date().toISOString(),
     attempts: tombstone.attempts + 1, unpurged_urls: unpurged, pending_keys: pendingKeys, last_result: resultCounts(result, privateObjects) };
-  await getStore().setDoc(mediaRemovalPath(orgId, siteId, tombstone.media_id), next);
+  await writeTombstone(orgId, siteId, next, false);
   return next;
 }
 
@@ -308,11 +322,20 @@ export interface MediaItemDeletion {
  * `remove_published_media_copies` with the same media id. Objects another
  * existing record still points at stay (also 207: the file stays public).
  */
-export async function deleteMediaItem(orgId: string, siteId: string, mediaId: string, options: { actor?: string | null } = {}): Promise<MediaItemDeletion | null> {
+/**
+ * `forward` and `usages` (POST …/media/{id}/delete, lib/media/forwarding.ts)
+ * keep the tombstone pointing elsewhere: usages show another file or address
+ * from now on (preview) and in every publication; forwarding redirects the old
+ * public addresses from the next publication. Both are recorded before
+ * anything is removed, so a publication started right after the response
+ * applies them.
+ */
+export async function deleteMediaItem(orgId: string, siteId: string, mediaId: string, options: { actor?: string | null } & Partial<MediaDeleteOptions> = {}): Promise<MediaItemDeletion | null> {
   if (!await getStore().getDoc(`${paths.media(orgId, siteId)}/${mediaId}`)) return null;
   return withMediaFileOperation(orgId, siteId, mediaId, () => deleteMediaItemLocked(orgId, siteId, mediaId, options));
 }
-async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: string, options: { actor?: string | null }): Promise<MediaItemDeletion | null> {
+async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: string, options: { actor?: string | null } & Partial<MediaDeleteOptions>): Promise<MediaItemDeletion | null> {
+  const pointers: MediaDeleteOptions = { forward: options.forward ?? null, usages: options.usages ?? null };
   const store = getStore();
   const docPath = `${paths.media(orgId, siteId)}/${mediaId}`;
   const media = await store.getDoc<Media>(docPath);
@@ -320,12 +343,14 @@ async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: str
   const record: Media = { ...media, id: mediaId };
   const [scope, records] = await Promise.all([copyScope(orgId, siteId), store.listDocs<Media>(paths.media(orgId, siteId))]);
   if (records.some(item => item.replacement_media_id === mediaId)) throw new ConnectionError('This file is a replacement for another library item. Clear or change those replacements before deleting it.', 409, 'media_replacement_in_use');
+  await assertNoDanglingPointers(orgId, siteId, mediaId, pointers);
+  validateDeleteTargets(mediaId, pointers, records);
   const claims = existingClaims(records, scope, new Set([mediaId]));
   const identity = mediaIdentity(record);
   const plan = await findCopies(orgId, siteId, { scope, subjects: [identitySubject(identity, scope)], claims });
   const now = new Date().toISOString();
   const tombstone = await planTombstone(orgId, siteId, { media_id: mediaId, state: 'pending', identity, created_at: now, updated_at: now,
-    attempts: 0, unpurged_urls: [], deleted_by: options.actor ?? null }, plan);
+    attempts: 0, unpurged_urls: [], deleted_by: options.actor ?? null, deleted_at: now, ...pointerFields(pointers, now) }, plan, true);
   await invalidateMediaDeliveryReceipts(orgId, scope.prefix);
   await store.deleteDoc(docPath);
 
@@ -337,9 +362,12 @@ async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: str
   const publicCopies = publicCopiesSummary(copies);
   const reasons = copyIncompleteReasons(copies, false, [privateObjects]);
   const complete = saved.state === 'complete' && reasons.size === 0;
-  const warnings = [...referenceWarnings(references, publicCopies.removed.length), ...('unavailable' in references ? [references.unavailable] : []), ...copies.cache.unavailable.map(entry => entry.message)];
+  // Content that uses the file is handled by usages, or keeps the forwarded old address: no removal is asked of anyone.
+  const pointed = pointers.usages || pointers.forward;
+  const warnings = [...referenceWarnings(pointed ? { ...references, content: [], content_total: 0 } : references, publicCopies.removed.length), ...('unavailable' in references ? [references.unavailable] : []), ...copies.cache.unavailable.map(entry => entry.message)];
   for (const note of [unrecognizedWarning(copies), protectedWarning(copies)]) if (note) warnings.push(note);
   if (saved.state === 'pending') warnings.push(`Some copies of this media were not removed${saved.unpurged_urls.length ? ' or their cache was not purged' : ''}. The record is deleted; run remove_published_media_copies with media_ids ["${mediaId}"] to retry exactly what is left.`);
+  const pointing = pointed ? await pointerReport(orgId, siteId, record, scope, pointers, 'content_total' in references ? references.content_total : 0, warnings) : {};
   return {
     status: complete ? 200 : 207,
     body: {
@@ -354,9 +382,30 @@ async function deleteMediaItemLocked(orgId: string, siteId: string, mediaId: str
       private_copies: privateCopiesSummary(copies),
       public_copies: publicCopies,
       removal: { state: saved.state, unpurged_urls: saved.unpurged_urls },
-      references, warnings,
+      references, warnings, ...pointing,
     },
   };
+}
+
+/** What a delete pointed elsewhere: the `usages` and `forward` of the response, and warnings for what cannot be forwarded. */
+export async function pointerReport(orgId: string, siteId: string, record: Media, scope: CopyScope, pointers: MediaDeleteOptions, used: number, warnings: string[]) {
+  const out: Record<string, unknown> = {};
+  if (pointers.usages) out.usages = { ...pointers.usages, content_total: used, applies: 'preview_now_and_every_publication', saved_content_changed: false, preserves_alt_text: true };
+  else if (pointers.forward && used) warnings.push(`${used} page(s), partial(s), menus or settings still use this file and were left alone. From the next publication they use its old address, which forwards to the chosen address where it can be redirected.`);
+  if (!pointers.forward) return out;
+  let domains: Awaited<ReturnType<typeof getSiteDomains>> | null = null;
+  try { domains = await getSiteDomains(orgId, siteId); } catch { /* Addresses on the website host are then not listed. */ }
+  const websiteHosts = new Set([domains?.desired?.website_host, domains?.active?.website_host, ...(domains?.media_aliases ?? []).map(alias => alias.website_host)].filter((host): host is string => !!host));
+  const sources = forwardSources(mediaIdentity(record), scope, websiteHosts);
+  const access = sources.media.length ? await import('./publishing/hosting-groups').then(({ siteHostingGroup }) => siteHostingGroup(orgId, siteId)).then(group => import('./publishing/cloudflare-capabilities')
+    .then(({ cloudflareCapabilityAccess }) => cloudflareCapabilityAccess(orgId, group.id, 'bulk_redirects'))).catch(() => 'unknown' as const) : 'unknown';
+  out.forward = { ...pointers.forward, applies_from: 'next_publication', status_code: 301,
+    addresses: { website: sources.website.map(url => url.href), media_hosts: sources.media.map(url => url.href) },
+    media_hosts_need: sources.media.length ? 'bulk_redirects' : null };
+  if (sources.media.length && access === 'missing') {
+    warnings.push(`${sources.media.length} old address(es) of this file are on a media host (${[...new Set(sources.media.map(url => url.hostname))].join(', ')}). They forward only through Cloudflare Bulk Redirects, which the hosting account's connection does not allow yet: approve Bulk Redirect access in Publishing → Cloudflare before publishing, or they answer 404.`);
+  }
+  return out;
 }
 
 export interface SiteMediaPurgeResult {

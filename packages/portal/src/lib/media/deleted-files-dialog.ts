@@ -3,7 +3,7 @@ import { button, el, modal } from './dialog-kit';
 import { replaceDeletedFile, siteUrl, type DeleteOutcome } from './media-actions';
 import type { MediaKind } from './media-search';
 
-/** A file deleted while it was used or published, kept so it can be replaced later. */
+/** A file deleted from the library, kept so it can be replaced later. */
 export interface DeletedMedia extends Pick<Media, 'id' | 'filename' | 'mime_type' | 'cdn_url'> {
   kind?: MediaKind;
   deleted_at?: string;
@@ -16,8 +16,7 @@ export interface DeletedMedia extends Pick<Media, 'id' | 'filename' | 'mime_type
 const targetText = (target: DeletedMedia['forward']) => target ? target.filename || target.url || target.media_id || '' : '';
 
 /**
- * The site's deleted files that pages still use or that had a public
- * address. Each can be replaced: its old address forwarded and the places
+ * The site's deleted files, newest first. Each can be replaced: its old address forwarded and the places
  * that use it pointed at a new file, another file or an address.
  * Resolves with the replacements made (empty when none).
  */
@@ -29,7 +28,7 @@ export async function openDeletedFiles({ siteId, signal, pickReplacement }: { si
   const close = button('Close');
   const head = el('div', 'tr-mp__head'); head.append(heading, close);
   const body = el('div', 'tr-mp__body');
-  const intro = el('p', 'tr-mp__note', 'Files deleted while pages used them or while they had a public address. Replace one to forward its old address and show a new file where it was used.');
+  const intro = el('p', 'tr-mp__note', 'Files deleted from the library, newest first. Replace one to forward its old address and show a new file where it is still used.');
   const status = el('p', 'tr-mp__status'); status.setAttribute('role', 'status');
   const list = el('ul', 'tr-del__deleted');
   const more = button('Show more', 'tr-mp__more'); more.hidden = true;
@@ -70,7 +69,7 @@ export async function openDeletedFiles({ siteId, signal, pickReplacement }: { si
       if (reset) list.replaceChildren();
       list.append(...page.media.map(row));
       cursor = page.next_cursor ?? null;
-      if (!quiet) status.textContent = list.childElementCount ? '' : 'No deleted files are waiting to be replaced.';
+      if (!quiet) status.textContent = list.childElementCount ? '' : 'No files have been deleted.';
     } catch {
       status.textContent = 'The deleted files could not be loaded. Try again in a moment.';
     } finally { more.disabled = false; more.hidden = !cursor; }

@@ -36,8 +36,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   const [error, setError] = useState<string | null>(null);
   // The chosen file was deleted (kept so it can be replaced).
   const [deleted, setDeleted] = useState<(Media & { deleted_at?: string; had_public_address?: boolean }) | null>(null);
-  const found = items.find(item => item.cdn_url === value);
-  const selected = found && !(found as { deleted_at?: string }).deleted_at ? found : undefined;
+  const selected = items.find(item => item.cdn_url === value);
   const noun = kind === 'any' ? 'file' : kind;
   const action = `${value ? 'Change' : 'Choose'} ${noun}`;
   const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'File'} address`;
@@ -47,12 +46,21 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     const [reference] = privateMediaReferences(value);
     if (!reference || reference.siteId !== siteId || items.some(item => item.cdn_url === value)) return;
     let cancelled = false;
-    fetch(`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(reference.mediaId)}`)
-      .then(response => response.ok ? response.json() as Promise<Media> : null)
-      .then(item => {
-        if (cancelled || !item?.id || item.cdn_url !== value) return;
-        if ((item as { deleted_at?: string }).deleted_at) setDeleted(item);
-        else setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
+    const base = `/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(reference.mediaId)}`;
+    fetch(base)
+      .then(async response => {
+        if (response.ok) return { item: await response.json() as Media, removed: null };
+        if (response.status !== 404) return null;
+        // A deleted file has no record; its references say whether it was kept.
+        const references = await fetch(`${base}/references`).then(answer => answer.ok ? answer.json() as Promise<{ deleted?: boolean; deleted_at?: string; filename?: string | null; had_public_address?: boolean }> : null);
+        return references?.deleted ? { item: null, removed: { id: reference.mediaId, filename: references.filename ?? undefined, cdn_url: value, deleted_at: references.deleted_at, had_public_address: references.had_public_address } as Media & { deleted_at?: string; had_public_address?: boolean } } : null;
+      })
+      .then(result => {
+        if (cancelled || !result) return;
+        if (result.removed) { setDeleted(result.removed); return; }
+        const item = result.item;
+        if (!item?.id || item.cdn_url !== value) return;
+        setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -139,7 +147,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         {value && <button type="button" className="media-picker__btn" disabled={open} onClick={() => onChange('')}>Remove</button>}
       </div>
 
-      {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted, so this shows a missing file. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
+      {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted. The site cannot be published until it is replaced. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
       {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
       {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
       <details className="media-picker__advanced">

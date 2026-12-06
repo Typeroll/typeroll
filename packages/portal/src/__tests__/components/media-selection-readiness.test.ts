@@ -83,3 +83,18 @@ it('also refuses unavailable files in the selectable library', async () => {
   expect(buttons.map(button => button.disabled)).toEqual([false, true, true]);
   await act(async () => { buttons[1].click(); buttons[2].click(); }); expect(select).not.toHaveBeenCalled();
 });
+
+it('tells the editor when the chosen file was deleted and offers to replace it', async () => {
+  const value = 'https://cms.example.com/api/sites/site/media/gone/content';
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === '/api/sites/site/media/gone') return Response.json({ error: 'not found' }, { status: 404 });
+    if (url === '/api/sites/site/media/gone/references') return Response.json({ deleted: true, deleted_at: '2026-12-01T00:00:00Z', filename: 'gone.jpg', had_public_address: true, content: [], redirects: [], replaced_media: [] });
+    return page([]);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const container = await render(createElement(MediaPicker, { value, onChange: vi.fn(), siteId: 'site' }));
+  await flush(); await flush();
+  const status = container.querySelector('[role="status"]');
+  expect(status?.textContent).toContain('gone.jpg was deleted. The site cannot be published until it is replaced.');
+  expect([...status!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Replace…']);
+});
