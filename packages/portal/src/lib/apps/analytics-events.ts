@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { paths } from "@typeroll/shared";
 import type { AnalyticsEvent } from "@typeroll/shared";
 import type { ReadWriteStore } from "../datastore";
+import { signatureMatches } from "../forms-secrets";
 
 // Event tokens share FORMS_HMAC_SECRET with form submission tokens. A v1
 // token signs `analytics-v1.<orgId>.<siteId>` with the secret itself, which
@@ -9,6 +10,7 @@ import type { ReadWriteStore } from "../datastore";
 // `analytics-v1` (see formTokenOrgAllowed). v2 tokens are signed with a key
 // derived for this purpose only, so no other token kind can verify as one.
 // v1 stays accepted for sites built before v2; a rebuild switches them.
+// Both verify against FORMS_HMAC_SECRET_PREVIOUS too (forms-secrets.ts).
 const PREFIX = "analytics-v2";
 const LEGACY_PREFIX = "analytics-v1";
 const SEPARATOR = ".";
@@ -21,14 +23,14 @@ function secret(): string {
   return value;
 }
 
-function signingKey(prefix: string): Buffer | string {
-  if (prefix === LEGACY_PREFIX) return secret();
-  return crypto.createHmac("sha256", secret()).update(KEY_PURPOSE).digest();
+function signingKey(prefix: string, base: string): Buffer | string {
+  if (prefix === LEGACY_PREFIX) return base;
+  return crypto.createHmac("sha256", base).update(KEY_PURPOSE).digest();
 }
 
-function signature(prefix: string, orgId: string, siteId: string): string {
+function signature(prefix: string, orgId: string, siteId: string, base = secret()): string {
   return crypto
-    .createHmac("sha256", signingKey(prefix))
+    .createHmac("sha256", signingKey(prefix, base))
     .update(`${prefix}${SEPARATOR}${orgId}${SEPARATOR}${siteId}`)
     .digest("base64url");
 }
@@ -51,16 +53,7 @@ export function verifyAnalyticsEventToken(
   if (parts.length !== 4 || (parts[0] !== PREFIX && parts[0] !== LEGACY_PREFIX)) return null;
   const [prefix, orgId, siteId, actual] = parts;
   if (!orgId || !siteId || !actual) return null;
-  let expected: string;
-  try {
-    expected = signature(prefix, orgId, siteId);
-  } catch {
-    return null;
-  }
-  const actualBuffer = Buffer.from(actual);
-  const expectedBuffer = Buffer.from(expected);
-  if (actualBuffer.length !== expectedBuffer.length) return null;
-  if (!crypto.timingSafeEqual(actualBuffer, expectedBuffer)) return null;
+  if (!signatureMatches(actual, base => signature(prefix, orgId, siteId, base))) return null;
   return { orgId, siteId };
 }
 

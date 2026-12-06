@@ -16,6 +16,7 @@
 // a removed member's way back in for up to 30 days.
 
 import crypto from 'node:crypto';
+import { signatureMatches } from './forms-secrets';
 import { ASSIGNABLE_ROLES, type MemberRole } from '@typeroll/shared';
 import { getStore } from './datastore';
 
@@ -76,12 +77,12 @@ function getSecret(): string {
 }
 
 /** Invite-only signing key: HMAC-SHA256(FORMS_HMAC_SECRET, label). */
-function inviteKey(): Buffer {
-  return crypto.createHmac('sha256', getSecret()).update(INVITE_KEY_LABEL).digest();
+function inviteKey(secret: string): Buffer {
+  return crypto.createHmac('sha256', secret).update(INVITE_KEY_LABEL).digest();
 }
 
-function sign(payload: string): string {
-  return crypto.createHmac('sha256', inviteKey()).update(payload).digest('base64url');
+function sign(payload: string, secret = getSecret()): string {
+  return crypto.createHmac('sha256', inviteKey(secret)).update(payload).digest('base64url');
 }
 
 /** The signed token for an invite record. */
@@ -101,15 +102,8 @@ export function verifyInviteToken(token: string): { orgId: string; inviteId: str
   if (parts.length !== 4) return null;
   const [version, orgId, inviteId, sig] = parts;
   if (version !== TOKEN_VERSION || !orgId || orgId.includes('/') || !INVITE_ID_RE.test(inviteId) || !sig) return null;
-  let expected: string;
-  try {
-    expected = sign([version, orgId, inviteId].join(SEPARATOR));
-  } catch {
-    return null; // secret not configured
-  }
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  const payload = [version, orgId, inviteId].join(SEPARATOR);
+  if (!signatureMatches(sig, secret => sign(payload, secret))) return null; // also null when no secret is configured
   return { orgId, inviteId };
 }
 

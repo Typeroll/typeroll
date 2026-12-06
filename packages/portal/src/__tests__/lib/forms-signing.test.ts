@@ -22,9 +22,9 @@ describe('form HMAC tokens', () => {
   it('rejects a tampered payload', () => {
     const token = signFormToken('org', 'site', 'form');
     // Change the orgId without re-signing.
-    const parts = token.split('|');
+    const parts = token.split('.');
     parts[0] = 'evilorg';
-    expect(verifyFormToken(parts.join('|'))).toBeNull();
+    expect(verifyFormToken(parts.join('.'))).toBeNull();
   });
 
   it('rejects a token signed with a different secret', () => {
