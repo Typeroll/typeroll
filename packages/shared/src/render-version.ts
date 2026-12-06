@@ -295,16 +295,20 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 28, core_version: '0.3.92', title: 'A style\'s own CSS keeps its text size; standard H1 and H2 get more line height',
+    version: 28, core_version: '0.3.92', title: 'A style\'s own CSS keeps its text size; headings hyphenate and standard H1 and H2 get more line height',
     changes: [
       'A text size written in a style\'s own CSS, such as a larger section title only between 381 and 767 pixels, applies again where the block has no size of its own. Since render version 25 the style\'s base size took precedence over that CSS, so such headings shrank to the base size on phones. A block\'s own text size (font_size_px) still wins over both.',
       'The standard Heading 1 and Heading 2 styles have line height 1.2 instead of 1.1 (tight), so headings that wrap onto several lines are easier to read. This applies to new sites and to standard styles restored or added at render version 28; a site\'s stored styles do not change when it upgrades.',
+      'Headings (H1 to H6) hyphenate long words in the page language, so a long word such as a Swedish compound wraps with a hyphen instead of breaking at an arbitrary letter or overflowing on phones. Only words of at least 10 letters break, with at least 4 letters on each side. A style\'s own CSS can turn it off with hyphens: manual.',
     ],
   },
 ];
 
 /** Render version from which a style's own CSS overrides the style's text size (site-styles.ts). */
 export const STYLE_CSS_SIZE_RENDER_VERSION = 28;
+
+/** Render version from which headings hyphenate long words in the page language (HEADING_HYPHENS_CSS in fonts.ts). */
+export const HEADING_HYPHENS_RENDER_VERSION = 28;
 
 /** Render version from which the standard H1 and H2 styles have line height 1.2 instead of tight (standardStylesFor in site-styles.ts). */
 export const HEADING_LEADING_RENDER_VERSION = 28;

@@ -218,7 +218,7 @@
   --spacing-xs:var(--space-xs);--spacing-sm:var(--space-sm);--spacing-md:var(--space-md);--spacing-lg:var(--space-lg);--spacing-xl:var(--space-xl);
   --font-size-base:16px;
   --content-narrow:42rem;--content-normal:65rem;--content-wide:80rem;
-}:where([data-block=prose]){max-inline-size:var(--measure-prose)}[data-font="display"]{font-family:var(--font-display)}[data-font="accent"]{font-family:var(--font-accent)}
+}:where([data-block=prose]){max-inline-size:var(--measure-prose)}[data-font="display"]{font-family:var(--font-display)}[data-font="accent"]{font-family:var(--font-accent)}:where(h1,h2,h3,h4,h5,h6){-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:10 4 4}
 
 /* site-template reset.css */
 /* Minimal modern CSS reset */
