@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.93
+
+- Publish MCP 0.45.177, which accepts render version 29 and the new scroll film field `video_phone`; existing tool contracts remain compatible.
+- Add render version 29: inactive scroll steps (`core/scroll_steps`) are faded only as far as their text keeps WCAG 2 AA contrast against the solid colour behind it, 4.5:1 or 3:1 for large text (24px, or 18.66px bold). The step script measures the page's own colours for each title, text and link and raises `--steps-inactive` to the faintest fade that passes; a fade from site CSS that already reads well is kept, and text over a picture, gradient or translucent layer keeps the fade. Before, inactive steps faded to 40%, which Lighthouse measured as #a0a0a0 on #fafaf7 (2.5:1). Render versions up to 28 are unchanged.
+- Render version 29: a scroll film with a video starts loading it a quarter of a screen before the film reaches the screen (`rootMargin: 25% 0px`) instead of a whole screen ahead, so a film right below the opening section is no longer part of the page's first download. The still image shows until the video has painted a frame, as before. Films made of frames still start loading a screen ahead.
+- Add `video_phone` to `core/scroll_film` on every render version: an optional smaller copy of the video for screens up to 767 px wide, usually upright and about 720 px wide, as phone frames are. Phones then download it, also on iOS, where the film downloads the whole file, instead of the large video. A film without it renders exactly as before.
+- Keep the pause button of a looping `core/svg_animation` reachable by screen readers on every render version: the button was added inside the drawing's wrapper, which is `aria-hidden` (no label) or `role="img"` (a label), so assistive technology could not announce it (Lighthouse `aria-hidden-focus`). The script now moves those attributes from the wrapper to the drawing when it adds the button. Nothing looks different, and the published markup before the script runs is unchanged.
+
 ## 0.3.92
 
 - Publish MCP 0.45.176, which accepts render version 28; existing tool contracts remain compatible.
