@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.92
+
+- Publish MCP 0.45.176, which accepts render version 28; existing tool contracts remain compatible.
+- Add render version 28: a text size in a style's own CSS (`css`), such as a larger section title between 381 and 767 pixels, applies again where the block has no size of its own. Render version 25 raised the specificity of the style's size rule (`:not([data-own-size])`), so the style's base size overrode its own CSS and such headings shrank to the base size on phones. The exclusion is now wrapped in `:where()` and adds no specificity. A block's own `font_size_px` still wins over both. Render versions 25 to 27 are unchanged.
+
 ## 0.3.91
 
 - Publish MCP 0.45.175 with the new block fields `background_video_pause`, `background_video_sound` and `background_video_start_muted` (section, container, call to action and hero); existing tool contracts remain compatible.
