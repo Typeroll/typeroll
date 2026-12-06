@@ -313,7 +313,24 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Self-hosted fonts start loading sooner: the page includes its @font-face rules in the head instead of linking fonts.css, and preloads the upright Latin file of the body and heading fonts (and of display or accent when they use a font of their own), at most three files. Text looks the same, and fonts.css is still published.',
     ],
   },
+  {
+    version: 30, core_version: '0.3.95', title: 'Video load buttons in the page language, a focus ring that shows everywhere, and select placeholders',
+    changes: [
+      'A YouTube or Vimeo video that loads only after a click (click_to_load) names its button in the page language: "Spela video: <title>" on a Swedish site instead of "Load video: <title>". Without a title, or with the English default "Video", the button reads "Play video" ("Spela video") and shows that text instead of "Video".',
+      'That button\'s keyboard focus ring is white inside and near-black outside, so it reaches 3:1 against a light or a dark page. Before, it was a white outline that disappeared on a light background.',
+      'A select field (form/select) shows its placeholder (placeholder, such as "Välj") as the first answer until the visitor chooses one; it cannot be chosen and sends nothing. A placeholder stored on a select before was not shown.',
+    ],
+  },
 ];
+
+/** Render version from which a click-to-load video's button is named in the page language (block-media.ts). */
+export const LOCALIZED_VIDEO_FACADE_RENDER_VERSION = 30;
+
+/** Render version from which a click-to-load video's focus ring is two-tone, so it shows on light and dark pages (tier1-blocks.ts). */
+export const VIDEO_FACADE_FOCUS_RENDER_VERSION = 30;
+
+/** Render version from which a form/select shows its placeholder as a first, unselectable answer (render-blocks.ts). */
+export const SELECT_PLACEHOLDER_RENDER_VERSION = 30;
 
 /** Render version from which inactive scroll steps keep WCAG AA contrast (story-blocks.ts). Apps can read it from `<html data-tr-render>`. */
 export const READABLE_DIMMING_RENDER_VERSION = 29;

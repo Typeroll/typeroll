@@ -86,7 +86,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -569,7 +569,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   if (effectiveBlock.type === 'core/tabs') prepareTabs(compiled.flatData, effectiveBlock.id, effectiveBlock.slots, { authored: effectiveBlock.data, language: options.context?.page?.language ?? options.context?.site?.language });
   // Read only by the render version 7 templates (block-media.ts).
-  if (effectiveBlock.type === 'core/video') compiled.flatData.video_html = videoPlayerHtml(compiled.flatData);
+  if (effectiveBlock.type === 'core/video') {
+    compiled.flatData.video_html = videoPlayerHtml(compiled.flatData, {
+      language: options.context?.page?.language ?? options.context?.site?.language,
+      renderVersion: resolveRenderVersion(options.renderVersion),
+    });
+  }
   if (effectiveBlock.type === 'core/hero') {
     // A site with reduced motion shows the hero image instead of its video (render version 14).
     const still = resolveRenderVersion(options.renderVersion) >= 14 && options.context?.site?.motion === 'reduced';
@@ -652,14 +657,23 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       );
     }
     if (field.type === 'choices') {
+      // Render version 30: a select's first, unselectable answer shows its placeholder.
+      const placeholder = field.choices_markup === 'select' && resolveRenderVersion(options.renderVersion) >= SELECT_PLACEHOLDER_RENDER_VERSION
+        ? String(effectiveBlock.data?.placeholder ?? '').trim() : '';
       compiled.flatData[`${field.name}_options_html`] = renderChoicesHtml(
         effectiveBlock.data?.[field.name],
         field.choices_markup ?? 'select',
         String(effectiveBlock.data?.name ?? ''),
         effectiveBlock.data?.required === true,
+        placeholder,
       );
     }
   }
+  // A required text field, text area or select says so in its markup
+  // (aria-required), as the server reads `required` (form-fields.ts). The
+  // runtime sets the native property; the attribute is additive and changes
+  // nothing visible, so it applies on every render version.
+  if (ARIA_REQUIRED_FIELD_TYPES.has(effectiveBlock.type)) compiled.flatData.aria_required = effectiveBlock.data?.required === true;
 
   // Style fields for a block part (`<part>_style_id`) derive `<part>_class`:
   // the chosen style, else the site's style with the field's standard role
@@ -2027,20 +2041,33 @@ function resolveSlotIndex(ref: string, blockType: BlockType): number {
  * is a separate per-block stylesheet concern and is collected by the build
  * pipeline, not inlined per-element.
  */
-/** Build the markup a 'choices' field derives ({name}_options_html). */
+/** Form fields whose control is one input, text area or select that takes aria-required. */
+const ARIA_REQUIRED_FIELD_TYPES: ReadonlySet<string> = new Set([
+  'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/textarea', 'form/select',
+]);
+
+/**
+ * Build the markup a 'choices' field derives ({name}_options_html). A select
+ * starts with an unselectable, empty answer, which shows `placeholder` when
+ * there is one (render version 30). An answer keeps its value as written, so
+ * a value of "" stays value="" and sends nothing; only an answer without a
+ * value sends its label.
+ */
 function renderChoicesHtml(
   raw: unknown,
   markup: 'select' | 'radio' | 'checkbox',
   inputName: string,
   required = false,
+  placeholderText = '',
 ): string {
-  if (!Array.isArray(raw)) return '';
+  const esc = escapeHtml;
+  const placeholderOption = `<option value="" selected disabled hidden>${esc(placeholderText)}</option>`;
+  if (!Array.isArray(raw)) return markup === 'select' && placeholderText ? placeholderOption : '';
   const items = raw.filter(
     (x): x is { value?: unknown; label?: unknown } => x !== null && typeof x === 'object',
   );
-  const esc = escapeHtml;
   if (markup === 'select') {
-    const placeholder = '<option value="" disabled selected hidden></option>';
+    const placeholder = placeholderText ? placeholderOption : '<option value="" disabled selected hidden></option>';
     return (
       placeholder +
       items

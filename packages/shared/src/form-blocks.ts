@@ -12,6 +12,11 @@
 //     engine (presence = true, so required="false" would still block).
 //     The forms runtime promotes data-required to the real property; the
 //     server validates regardless, so the no-JS path stays correct.
+//   - a required text field, text area or select also carries
+//     aria-required="true" (`aria_required`, derived in render-blocks.ts), so
+//     its static markup says so before the runtime runs. Not the native
+//     attribute: hidden steps stay in the one <form>, and only the runtime
+//     keeps their required controls out of validation.
 //   - every field carries an empty error slot the runtime/server fills:
 //     <p class="form-field-error" data-error-for="{name}" hidden></p>
 //
@@ -93,7 +98,7 @@ function inputBlock(args: {
     ],
     template: `<div data-block="${args.name}" class="form-field" data-field="{{name}}">
   <label for="ff-{{name}}">{{label}}</label>
-  <input class="form-input" id="ff-{{name}}" name="{{name}}" type="${args.inputType}" placeholder="{{placeholder}}" data-required="{{required}}"${args.extraAttrs ?? ''} />
+  <input class="form-input" id="ff-{{name}}" name="{{name}}" type="${args.inputType}" placeholder="{{placeholder}}" data-required="{{required}}"{{#aria_required}} aria-required="true"{{/aria_required}}${args.extraAttrs ?? ''} />
   <p class="form-field-help">{{help}}</p>
   <p class="form-field-error" data-error-for="{{name}}" hidden></p>
 </div>`,
@@ -138,7 +143,7 @@ const formTextarea: BlockType = {
   ],
   template: `<div data-block="form_textarea" class="form-field" data-field="{{name}}">
   <label for="ff-{{name}}">{{label}}</label>
-  <textarea class="form-input" id="ff-{{name}}" name="{{name}}" rows="{{rows}}" placeholder="{{placeholder}}" data-required="{{required}}"></textarea>
+  <textarea class="form-input" id="ff-{{name}}" name="{{name}}" rows="{{rows}}" placeholder="{{placeholder}}" data-required="{{required}}"{{#aria_required}} aria-required="true"{{/aria_required}}></textarea>
   <p class="form-field-help">{{help}}</p>
   <p class="form-field-error" data-error-for="{{name}}" hidden></p>
 </div>`,
@@ -181,15 +186,28 @@ function choicesBlock(args: {
   };
 }
 
-const formSelect = choicesBlock({
+const formSelectBase = choicesBlock({
   id: 'form/select', name: 'form_select', label: 'Select', icon: 'chevron-down', markup: 'select',
   template: `<div data-block="form_select" class="form-field" data-field="{{name}}">
   <label for="ff-{{name}}">{{label}}</label>
-  <select class="form-input" id="ff-{{name}}" name="{{name}}" data-required="{{required}}">{{{choices_options_html}}}</select>
+  <select class="form-input" id="ff-{{name}}" name="{{name}}" data-required="{{required}}"{{#aria_required}} aria-required="true"{{/aria_required}}>{{{choices_options_html}}}</select>
   <p class="form-field-help">{{help}}</p>
   <p class="form-field-error" data-error-for="{{name}}" hidden></p>
 </div>`,
 });
+/**
+ * Render version 30: the first, unselectable answer shows `placeholder`
+ * (renderChoicesHtml). Before, it was always empty, also when a form created
+ * from a `fields` list stored a placeholder on the select.
+ */
+const formSelect: BlockType = {
+  ...formSelectBase,
+  schema: [
+    ...formSelectBase.schema.slice(0, 2),
+    { name: 'placeholder', type: 'text', label: 'Placeholder', help: 'Shown until an answer is chosen, such as "Choose…". It cannot be chosen and sends nothing.', min_render_version: 30 },
+    ...formSelectBase.schema.slice(2),
+  ],
+};
 
 const GROUP_CSS = `
 .form-choice { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; }

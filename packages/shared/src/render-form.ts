@@ -12,6 +12,7 @@ import type { Block, Form, FormField, FormStep } from './types.js';
 import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29 } from './form-blocks.js';
 import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
 import { READABLE_TEXT_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { platformLayer } from './cascade-layers.js';
 
 export interface FormEmbed {
   submit_url: string;
@@ -239,6 +240,11 @@ export function renderFormHtml(form: Form, embed: FormEmbed, opts: RenderFormOpt
   const styles = form.styles
     ? `<style data-form-styles="${escapeHtml(form.id)}">${String(form.styles).replace(/<\/style/gi, '<\\/style')}</style>`
     : '';
+  // Opt-in, so forms without it render byte for byte as before on every version.
+  const requiredMarker = form.required_marker === true;
+  const markerStyles = requiredMarker
+    ? `<style data-form-required-marker>${platformLayer('blocks', REQUIRED_MARKER_CSS, renderVersion)}</style>`
+    : '';
 
   // Generic capability flags. Deliberately NOT the app's name — the runtime
   // implements "prefill from the endpoint" and "exchange a one-time token for
@@ -274,8 +280,8 @@ ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UP
   const presentation = v16 ? formPresentationAttrs(opts) : '';
   const submitHtml = `<button type="submit" class="form-submit">${escapeHtml(labelFor(steps[0]!))}</button>`;
   const actionsHtml = v16 ? `<div class="form-actions">${backHtml}${submitHtml}</div>` : `${backHtml}${submitHtml}`;
-  return `<div data-tr-form="${escapeHtml(form.id)}"${hydrate}${sessionParam} data-tr-context-params="${escapeHtml(JSON.stringify(form.target?.context_params ?? []))}"${presentation}>
-${styles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${preview ? 0 : (opts.pow_bits ?? 0)}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
+  return `<div data-tr-form="${escapeHtml(form.id)}"${hydrate}${sessionParam} data-tr-context-params="${escapeHtml(JSON.stringify(form.target?.context_params ?? []))}"${presentation}${requiredMarker ? ' data-required-marker="true"' : ''}>
+${styles}${markerStyles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${preview ? 0 : (opts.pow_bits ?? 0)}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
 ${previewHtml}<input type="hidden" name="_token" value="${escapeHtml(preview ? '' : (embed.submit_token ?? ''))}" />
 <input type="hidden" name="_state" value="" />
 <input type="hidden" name="_form_id" value="${escapeHtml(form.id)}" />
@@ -319,6 +325,20 @@ function localizeFormBlocks(blocks: Block[], lang: string | undefined): Block[] 
     return next;
   });
 }
+
+/**
+ * The marker after the label of a required field, for a form with
+ * `required_marker`: an asterisk in the error colour (--form-required-color
+ * changes it). It is hidden from screen readers where CSS alternative text
+ * works, because the field already says it is required (aria-required, and
+ * the native property the runtime sets). Fields mark themselves required with
+ * data-required="true", or data-required-group on a checkbox group, also in
+ * steps the submit endpoint renders.
+ */
+export const REQUIRED_MARKER_CSS = `
+[data-tr-form][data-required-marker] .form-field:has(> :is(input, select, textarea)[data-required="true"]) > label::after,
+[data-tr-form][data-required-marker] fieldset.form-field:has(input:is([data-required="true"], [data-required-group])) > legend::after { content: "\\00a0*"; content: "\\00a0*" / ""; color: var(--form-required-color, var(--form-error-color, #b3261e)); }
+`.trim();
 
 /** Shell styles shipped once per bundle (rides with the runtime include). */
 export const FORM_SHELL_CSS = `

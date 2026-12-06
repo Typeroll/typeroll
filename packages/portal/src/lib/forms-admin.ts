@@ -76,12 +76,14 @@ export function validSteps(steps: unknown): steps is FormStep[] {
 export const MAX_STEP_LABEL = 80;
 export const STEPS_ERROR = `steps must be a non-empty array of { id, blocks?, render?: static|dynamic, next?, submit_label? (at most ${MAX_STEP_LABEL} characters) } with unique ids`;
 
-/** Form-level step navigation options, as every write surface accepts them. */
+/** Form-level step navigation and field marker options, as every write surface accepts them. */
 export interface FormNavigationInput {
   /** null clears it (back to the render version's default). */
   allow_back?: boolean | null;
   /** false or null turns it off. */
   show_progress?: Form['show_progress'] | null;
+  /** false or null turns it off. */
+  required_marker?: true | null;
 }
 
 export function validateFormNavigation(body: Record<string, unknown>): FormNavigationInput | string {
@@ -95,13 +97,17 @@ export function validateFormNavigation(body: Record<string, unknown>): FormNavig
     if (value !== null && typeof value !== 'boolean' && value !== 'text' && value !== 'bar') return 'show_progress must be true, "text", "bar" or false';
     out.show_progress = value === false ? null : value;
   }
+  if (body.required_marker !== undefined) {
+    if (body.required_marker !== null && typeof body.required_marker !== 'boolean') return 'required_marker must be true, false or null (off)';
+    out.required_marker = body.required_marker === true ? true : null;
+  }
   return out;
 }
 
 /** Merge navigation options into a stored form; null removes the key. */
 export function applyFormNavigation<T extends Partial<Form>>(doc: T, input: FormNavigationInput): T {
   const next: Record<string, unknown> = { ...doc };
-  for (const key of ['allow_back', 'show_progress'] as const) {
+  for (const key of ['allow_back', 'show_progress', 'required_marker'] as const) {
     if (!(key in input)) continue;
     if (input[key] === null) delete next[key];
     else next[key] = input[key];

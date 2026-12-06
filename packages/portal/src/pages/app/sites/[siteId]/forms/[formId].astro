@@ -57,6 +57,7 @@ const hasConnector = Boolean(integrations?.email);
         steps: (form.steps ?? []).map((step) => ({ id: step.id, title: step.title ?? '', submit_label: step.submit_label ?? '' })),
         allow_back: typeof form.allow_back === 'boolean' ? form.allow_back : null,
         show_progress: form.show_progress === 'bar' ? 'bar' : form.show_progress ? 'text' : false,
+        required_marker: form.required_marker === true,
         // ALL actions, not just email. Filtering here used to be harmless
         // because the editor only understood email; now it would silently
         // drop an app-contributed action on the next save.

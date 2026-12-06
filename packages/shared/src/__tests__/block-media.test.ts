@@ -58,6 +58,41 @@ describe('core/video from render version 7', () => {
   });
 });
 
+describe('core/video click-to-load button from render version 30', () => {
+  const facade = (title?: string) => video({ source: 'youtube', video_url: 'https://youtu.be/dQw4w9WgXcQ', click_to_load: true, ...(title === undefined ? {} : { title }) });
+
+  it('names the button in the page language with the title', () => {
+    const html = render(facade('Produktvisning'), 30, 'sv');
+    expect(html).toContain('aria-label="Spela video: Produktvisning"><span>▶ Produktvisning</span></a>');
+    expect(render(facade('Product tour'), 30, 'en')).toContain('aria-label="Play video: Product tour"');
+    expect(render(facade('Rundgang'), 30, 'de-AT')).toContain('aria-label="Video abspielen: Rundgang"');
+  });
+
+  it('reads just "Play video" without a title or with the English default, on the button too', () => {
+    for (const title of [undefined, '', '  ', 'Video']) {
+      const html = render(facade(title), 30, 'sv');
+      expect(html, String(title)).toContain('aria-label="Spela video"><span>▶ Spela video</span></a>');
+      // The player that replaces the button keeps its title.
+      expect(html, String(title)).toContain('data-video-title="Video"');
+    }
+    expect(render(facade(''), 30)).toContain('aria-label="Play video"><span>▶ Play video</span></a>');
+  });
+
+  it('keeps the English name before render version 30', () => {
+    for (const version of [7, 25, 29]) {
+      expect(render(facade(''), version, 'sv'), String(version)).toContain('aria-label="Load video: Video"><span>▶ Video</span></a>');
+      expect(render(facade('Produktvisning'), version, 'sv'), String(version)).toContain('aria-label="Load video: Produktvisning"');
+    }
+  });
+
+  it('draws a two-tone focus ring from render version 30 and keeps the white outline before', () => {
+    const css = (version: number) => collectBlockAssets([facade('Tour')], registry, { renderVersion: version }).css;
+    expect(css(30)).toContain('.tr-video-facade:focus-visible { outline:3px solid #111;outline-offset:3px;box-shadow:0 0 0 3px #fff; }');
+    expect(css(30)).not.toContain('outline:3px solid currentColor');
+    for (const version of [7, 25, 29]) expect(css(version), String(version)).toContain('.tr-video-facade:focus-visible { outline:3px solid currentColor;outline-offset:3px; }');
+  });
+});
+
 describe('core/hero background video', () => {
   const hero = (data: Record<string, unknown>): Block => ({ id: 'h', type: 'core/hero', data: { heading: 'Hi', ...data } });
 
