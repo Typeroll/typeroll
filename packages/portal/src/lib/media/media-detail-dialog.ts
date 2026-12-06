@@ -8,6 +8,7 @@ import {
 import { describeLibraryFile, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { mediaKind, type MediaKind } from './media-search';
 import { mediaReadiness } from './readiness';
+import { announceSaved } from '../../components/saved-notice';
 import { thumbnailSource } from './thumbnail-source';
 import { publicMediaUrl } from './presentation';
 
@@ -108,7 +109,8 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
 
   const { result, settle } = modal<MediaDetailOutcome>(dialog, { action: 'closed', item, changed: false }, signal);
   const finish = (outcome: MediaDetailOutcome) => { stop.abort(); settle(outcome); };
-  const closed = () => finish({ action: 'closed', item, changed });
+  // Saved details reach visitors with the next publication: say so once the screen closes (SavedNotice).
+  const closed = () => { if (changed) announceSaved(); finish({ action: 'closed', item, changed }); };
   const stop = new AbortController();
   signal?.addEventListener('abort', () => stop.abort(), { once: true });
   close.addEventListener('click', closed);
@@ -224,7 +226,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     try {
       const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) });
       if (!response.ok) throw new Error(await errorText(response, 'The changes could not be saved.'));
-      item = { ...item, ...changes, public_path: (changes.public_path ?? item.public_path) || undefined } as Media; changed = true;
+      item = { ...item, ...changes, public_path: ('public_path' in changes ? changes.public_path : item.public_path) || undefined } as Media; changed = true;
       redraw(); status.textContent = 'Saved.';
     } catch (error) {
       status.textContent = ''; problem.textContent = error instanceof Error ? error.message : 'The changes could not be saved.'; problem.hidden = false;

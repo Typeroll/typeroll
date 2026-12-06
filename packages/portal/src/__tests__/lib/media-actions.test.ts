@@ -309,3 +309,28 @@ describe('file actions in the picker', () => {
     expect((await picked)?.map(file => file.id)).toEqual(['hall']);
   });
 });
+
+describe('detail screen saves', () => {
+  it('clears the public path and announces the save when the screen closes', async () => {
+    const { SAVED_EVENT } = await import('../../components/saved-notice');
+    const announced = vi.fn(); window.addEventListener(SAVED_EVENT, announced);
+    const item = { id: 'm1', filename: 'm1.jpg', mime_type: 'image/jpeg', cdn_url: '/api/sites/site/media/m1/content', created_at: '2026-01-01T00:00:00Z', public_path: '/old.jpg', storage: { state: 'ready' } } as unknown as Media;
+    const fetcher = vi.fn(async () => Response.json({}));
+    vi.stubGlobal('fetch', fetcher);
+    const pending = openMediaDetail({ siteId: 'site', item });
+    await Promise.resolve();
+    const path = [...document.querySelectorAll<HTMLInputElement>('dialog input')].find(input => input.placeholder === '/m1.jpg')!;
+    path.value = ''; path.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLFormElement>('dialog form')!.requestSubmit();
+    await vi.waitFor(() => expect(document.querySelector('dialog')!.textContent).toContain('Saved.'));
+    expect(JSON.parse(String((fetcher.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body))).toEqual({ public_path: null });
+    expect(path.value).toBe('');
+    expect(announced).not.toHaveBeenCalled();
+    [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(button => button.textContent === 'Close')!.click();
+    const outcome = await pending;
+    expect(outcome).toMatchObject({ action: 'closed', changed: true });
+    expect((outcome as { item: Media }).item.public_path).toBeUndefined();
+    expect(announced).toHaveBeenCalledTimes(1);
+    window.removeEventListener(SAVED_EVENT, announced);
+  });
+});

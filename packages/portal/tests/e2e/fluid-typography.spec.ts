@@ -49,9 +49,9 @@ test('settings preview is isolated and updates before save at three real widths'
   await expect(page.locator('#settings-save-status')).toContainText('Saved.');
   await page.reload();
   await expect(page.getByLabel('Spacing rhythm',{exact:true})).toHaveValue('1.4');
-  // The settings page lists every render version's changes, so it grows with each one; WebKit refuses screenshots over 32767px.
-  const height=await page.evaluate(()=>Math.min(document.documentElement.scrollHeight,30000));
-  await page.screenshot({path:info.outputPath('settings-fluid-preview.png'),fullPage:true,clip:{x:0,y:0,width:page.viewportSize()!.width,height}});
+  // The settings page lists every render version's changes and outgrows WebKit's 32767px screenshot limit; capture the preview in view.
+  await page.getByRole('heading',{name:'Typography at three widths'}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('settings-fluid-preview.png')});
   await page.setViewportSize({width:375,height:812});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole('heading',{name:'Typography at three widths'}).scrollIntoViewIfNeeded();
