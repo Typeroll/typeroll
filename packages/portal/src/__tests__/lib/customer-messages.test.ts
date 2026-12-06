@@ -67,7 +67,7 @@ describe('publication validation failures', () => {
     ], 'site');
     expect(groups).toEqual([
       { text: 'A link points to /kontakt/, but no published page has that address.', action: 'Change the link, or create and publish a page at that address.',
-        pages: [{ path: '/', href: '/app/sites/site/pages/home' }, { path: '/meny/', href: '/app/sites/site/pages/menu' }], more: 0 },
+        pages: [{ path: '/', href: '/app/sites/site/pages/home?block=b1' }, { path: '/meny/', href: '/app/sites/site/pages/menu?block=b1' }], more: 0 },
       { text: 'A link points to /, but no published page has that address.', action: 'Change the link, or create and publish a page at that address.',
         pages: [{ path: '/404.html', href: null }], more: 0 },
     ]);

@@ -34,7 +34,8 @@ export interface CustomerNotice {
 }
 
 export const publishingSettingsHref = (siteId: string) => `/app/sites/${encodeURIComponent(siteId)}/settings?section=publishing`;
-export const pageEditorHref = (siteId: string, pageId: string) => `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}`;
+/** The page in the editor; with `blockId`, that block is selected when it opens. */
+export const pageEditorHref = (siteId: string, pageId: string, blockId?: string) => `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}${blockId ? `?block=${encodeURIComponent(blockId)}` : ''}`;
 
 /**
  * Whether a website host is the address Typeroll assigned to the site
@@ -139,7 +140,7 @@ export function groupPublicationIssues(issues: SeoIssue[] | null | undefined, si
     const id = issue.source?.page_id ?? path;
     if (group.seen.has(id)) continue;
     group.seen.add(id);
-    if (group.pages.length < limit) group.pages.push({ path, href: issue.source?.page_id ? pageEditorHref(siteId, issue.source.page_id) : null });
+    if (group.pages.length < limit) group.pages.push({ path, href: issue.source?.page_id ? pageEditorHref(siteId, issue.source.page_id, issue.source.block_id) : null });
     else group.more++;
   }
   return [...groups.values()].map(({ seen: _seen, ...group }) => group);

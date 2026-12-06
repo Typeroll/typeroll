@@ -164,6 +164,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     setSelectedId(id);
     if (id) setMobilePane('fields');
   }
+  // A link to a block (a publication problem names it: ?block=<id>) opens with that block selected.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('block');
+    if (id && findBlock(draft.blocks ?? [], id)) selectBlock(id);
+  }, []);
   function showPageSettings() {
     setSelectedId(null);
     setMobilePane('fields');
