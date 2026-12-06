@@ -620,6 +620,8 @@ it('retries a pending import after 1, 5, 15, 30 and 60 minutes instead of settin
     failed_media: [{ media_id: 'imported', code: 'media_source_temporarily_unavailable', transient: true, source_host: 'source.example.com', source_url: 'https://source.example.com/imported.png' }] });
   // A retry from Publishing starts the schedule again.
   vi.mocked(copyWithTransferService).mockResolvedValue({ protocol: 1, id: '00000000-0000-0000-0000-000000000000', sha256: sha, size: 3, etag: '"verified"' });
+  // The copied file is a picture: the import reads its header before freezing it.
+  vi.mocked(S3Client.prototype.send).mockImplementation(async () => ({ Body: { transformToByteArray: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }, ContentLength: 8 }));
   await retryMediaMigration('org');
   expect(await store.getDoc<any>(mediaPath)).toMatchObject({ migration_failed: false, import_failures: 0, import_retry_at: null });
   await runMediaMigrationBatch('org', 'site');

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../lib/media/remote-transfer', () => ({ remoteTransfersEnabled: vi.fn(async () => false) }));
 vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigration: vi.fn(async () => {}) }));
 import crypto from 'node:crypto';
-import { S3Client, GetObjectCommand } from '../../lib/net/s3';
+import { S3Client, GetObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
 import type { APIRoute } from 'astro';
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
@@ -93,6 +93,28 @@ it('refuses a file whose sha256 differs and keeps the link for another try', asy
   const retried = await put(link.upload_url, PICTURE, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE), 'X-Filename': encodeURIComponent('stol bild.png') });
   expect(retried.status).toBe(200);
   expect((await retried.json()).stored_filename).toBe('stol bild.png');
+});
+
+it('removes the media record and stored object of a file that is not image data, and keeps the link for another try', async () => {
+  const link = await makeLink();
+  const TEXT = 'not an image\n';
+  const send = vi.mocked(S3Client.prototype.send);
+  send.mockImplementation(async command =>
+    command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => Buffer.from(TEXT) }, ContentLength: TEXT.length, ETag: 'etag' } : {});
+  const refused = await put(`${link.upload_url}?filename=broken.png`, TEXT, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(TEXT) });
+  expect(refused.status).toBe(422);
+  expect(await refused.json()).toMatchObject({ code: 'media_not_an_image', error: expect.stringContaining('broken.png is not a picture') });
+  expect(puts).toHaveLength(1);
+  // No "Pending" item is left in the library, and the bytes are gone from storage.
+  expect(await getStore().listDocs(paths.media('owner', 'site'))).toHaveLength(0);
+  const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectCommand) as DeleteObjectCommand[];
+  expect(deleted.map(command => command.input.Bucket)).toEqual(['owner-private']);
+  expect(deleted[0]!.input.Key).toMatch(/\/uploads\/[^/]+\/broken\.png$/);
+  send.mockImplementation(async command =>
+    command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => Buffer.from(PICTURE) }, ContentLength: PICTURE.length, ETag: 'etag' } : {});
+  const retried = await put(`${link.upload_url}?filename=chair.png`, PICTURE, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE) });
+  expect(retried.status).toBe(200);
+  expect(await getStore().listDocs(paths.media('owner', 'site'))).toHaveLength(1);
 });
 
 it('refuses an unknown secret, an expired link and an unsupported type', async () => {

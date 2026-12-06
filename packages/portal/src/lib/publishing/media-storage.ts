@@ -125,10 +125,7 @@ export async function finalizeStoredMedia(orgId: string, siteId: string, mediaId
       const receipt = await verifyWithTransferService(orgId, r2, location.bucket, location.key, expectedSha256, media.size_bytes);
       ({ sha256, size, etag } = receipt);
       // The transfer service hashed the file; a picture's header is read here, pinned to the verified version.
-      if (checksImageContent(media.mime_type)) {
-        const head = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=0-${IMAGE_HEADER_BYTES - 1}`, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
-        assertImageContent(media, head.Body ? await head.Body.transformToByteArray() : new Uint8Array());
-      }
+      await assertStoredImageContent(r2, media, etag);
     } else {
       const object = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key }), { abortSignal: AbortSignal.timeout(30_000) });
       if (!object.Body || !object.ETag || !object.ContentLength || object.ContentLength > MAX_BYTES || (media.size_bytes && media.size_bytes !== object.ContentLength)) throw new ConnectionError('The uploaded file has an unexpected size. Upload it again.', 422, 'media_integrity_failed');
@@ -150,13 +147,28 @@ function assertImageContent(media: Media, bytes: Uint8Array): void {
   if (problem) throw new ConnectionError(problem.message, 422, problem.code);
 }
 
-/** Internal importer entry point: callers must obtain the receipt from the authenticated transfer service. */
+/** The same check for a file hashed elsewhere: only its header is read, pinned to the verified version (`etag`). */
+async function assertStoredImageContent(r2: S3Client, media: Media, etag: string): Promise<void> {
+  if (!checksImageContent(media.mime_type)) return;
+  const location = media.storage!;
+  const head = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=0-${IMAGE_HEADER_BYTES - 1}`, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
+  assertImageContent(media, head.Body ? await head.Body.transformToByteArray() : new Uint8Array());
+}
+
+/**
+ * Internal importer entry point: callers must obtain the receipt from the
+ * authenticated transfer service. A picture whose bytes are not image data
+ * is refused like an upload (422 media_not_an_image or media_heic_renamed);
+ * the importer then deletes the record as it does for other refused sources.
+ */
 export async function finalizeTransferredMedia(orgId: string, siteId: string, mediaId: string, receipt: TransferReceipt) {
   const media = await getStore().getDoc<Media>(`${paths.media(orgId, siteId)}/${mediaId}`);
   if (!media?.storage || media.storage.state !== 'uploading') throw new ConnectionError('Media upload changed before transfer completed.', 409, 'media_revision_conflict');
   const r2 = await storageClient(orgId, media.storage);
-  try { return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt); }
-  finally { r2.destroy(); }
+  try {
+    await assertStoredImageContent(r2, media, receipt.etag);
+    return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt);
+  } finally { r2.destroy(); }
 }
 async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: string, r2: S3Client, media: Media, { sha256, size, etag }: Pick<TransferReceipt, 'sha256' | 'size' | 'etag'>) {
   const location = media.storage!, store = getStore(), path = `${paths.media(orgId, siteId)}/${mediaId}`;

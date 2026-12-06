@@ -208,7 +208,8 @@ describe('routes that set media names', () => {
 
   it('appends the type extension to a chosen or derived import filename', async () => {
     vi.mocked(copyWithTransferService).mockReset().mockImplementation(async input => {
-      const body = Buffer.from('png'), etag = '"worker"';
+      // A picture's first bytes: imports check that an image is image data.
+      const body = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), etag = '"worker"';
       objects.set(`${input.bucket}/${input.key}`, { body, etag });
       return { protocol: 1, id: 'synthetic', sha256: sha(body), size: body.length, etag };
     });
