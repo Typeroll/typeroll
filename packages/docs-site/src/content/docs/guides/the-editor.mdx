@@ -179,6 +179,8 @@ already published static site.
 | ---------------------- | --------------------------------------- |
 | `⌘Z` / `Ctrl+Z`        | Undo                                    |
 | `⇧⌘Z` / `Ctrl+Shift+Z` | Redo                                    |
+| `⌘Y` / `Ctrl+Y`        | Redo                                    |
+| `⌘S` / `Ctrl+S`        | Save the Page                           |
 | `⌘D` / `Ctrl+D`        | Duplicate the selected block            |
 | `⌘C` / `Ctrl+C`        | Copy the selected block                 |
 | `⌘X` / `Ctrl+X`        | Cut the selected block                  |
@@ -187,9 +189,10 @@ already published static site.
 | `Enter`                | Commit an inline edit or a rename       |
 | `Escape`               | Cancel an inline edit, close a dialog   |
 
-Shortcuts also work when the block preview has focus. A shortcut waits for
-pending block autosaves; it never commits the Page. Text fields and inline text
-keep their native text undo. History lasts for the current editor session.
+Undo, redo, copy, cut and paste also work when the block preview has focus.
+Undo and redo wait for pending block autosaves; they never commit the Page.
+Only `⌘S` / `Ctrl+S` saves it. Text fields and inline text keep their native
+text undo. History lasts for the current editor session.
 
 Undo covers block edits — adding, moving, deleting, field changes. A burst of
 typing in one field collapses into a single undo step, so one `⌘Z` takes you back
@@ -355,10 +358,10 @@ block tree. Both directions save a revision first, so neither is a one-way door.
 
 Two related editors, reachable from the site sidebar:
 
-- **Templates** — a block tree that wraps a page's content. Build the shared
-  outer structure once, drop a **content slot** where the page's own blocks
+- **Page templates** — a block tree that wraps a page's content. Build the
+  shared outer structure once, drop a **content slot** where the page's own blocks
   should render, then assign the template to pages.
-- **Blocks** — create reusable custom block types for this site: schema, HTML
+- **Block types** — create reusable custom block types for this site: schema, HTML
   template, scoped CSS, and optionally client-side JavaScript (which requires an
   explicit opt-in, because it runs in your visitors' browsers).
 

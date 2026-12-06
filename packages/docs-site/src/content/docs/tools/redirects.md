@@ -47,7 +47,7 @@ Typical after a WordPress move:
 | `/author/…` archives   | `/author/*` → `/om-oss`         |
 | Date permalinks        | `/2019/*` → `/blogg/:splat`     |
 
-Two things Typeroll will refuse, and why:
+Rules Typeroll refuses, and why:
 
 - **A `*` anywhere but the end.** Cloudflare ignores it, so the rule would look saved and do nothing.
 - **A rule that would hide a live page.** Redirects are applied before files are served, so `/blogg/*` would make every real article under `/blogg/` unreachable. Narrow the prefix instead.

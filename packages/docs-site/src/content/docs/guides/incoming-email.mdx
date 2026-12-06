@@ -73,7 +73,7 @@ a message already dispatched.
 Raw mail is stored only in the private receiving S3 bucket. Confirmed viruses are deleted immediately; other objects
 remain available to authorized operators for a short investigation period under
 S3 lifecycle expiry. Core does not serve raw messages or create public URLs and
-will not process a notification older than 24 hours. The lifecycle rule makes
+will not process a message received more than 24 hours earlier. The lifecycle rule makes
 objects eligible for deletion after one day; AWS physical deletion is
 asynchronous. It is not an exact 24-hour deletion guarantee.
 

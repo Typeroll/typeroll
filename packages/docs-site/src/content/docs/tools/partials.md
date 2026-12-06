@@ -16,7 +16,7 @@ Like pages, partials have a `content_mode` of either `"html"` or `"blocks"`. The
   → add_block target={kind:"partial", id:"header"} block={type:"core/navigation_menu", ...}
 ```
 
-A new site's header and footer start in HTML mode. A `PATCH` or `PUT` that sends
+A new site's header and footer start in blocks mode. A `PATCH` or `PUT` that sends
 `blocks` to an HTML-mode partial, or `html_content` to a block-mode one, stores
 the content but does not render it. The response then carries a warning
 `{ code: "content_mode_mismatch", content_mode, ignored_field }` naming the
@@ -25,7 +25,7 @@ first; the switch keeps both versions. Pages answer the same way.
 
 ## `read_partial`
 
-Reads a partial's current HTML content.
+Reads a partial with its `content_mode` and its active HTML or block tree.
 
 ```
 Read the header global block
@@ -35,7 +35,10 @@ The AI agent always reads a partial before modifying it, so it can make targeted
 
 ## `replace_partial`
 
-Replaces a partial's HTML content. Pass the new HTML directly — no wrapper object needed.
+Replaces a partial's HTML content. Pass `html_content` directly — no wrapper object needed.
+The content lands in the partial's unsaved draft; pass `save: true` to save it in
+the same call. For a change to one field, `update_partial` merges a `patch`
+instead.
 
 ```
 Add a "Blog" link to the navigation in the header.
@@ -45,7 +48,9 @@ The AI agent reads the current header, makes the targeted change, then calls `re
 
 ## `list_partials`
 
-Returns all partials with their IDs and a content preview.
+Returns all partials with their IDs and metadata, and the size of their content
+(`html_content_bytes`, or `block_count` for a block-mode partial). Pass
+`include_content: true` to get the full HTML or block tree too.
 
 ## `delete_partial`
 

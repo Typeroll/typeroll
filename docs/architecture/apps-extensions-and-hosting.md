@@ -124,7 +124,7 @@ directly.
 
 Temporary-address index protection is unrelated to Apps and Extensions: a
 publication to a site's temporary or version address carries
-`X-Robots-Tag: noindex` until the site moves to its own website host. Customer
+`X-Robots-Tag: noindex, nofollow` until the site moves to its own website host. Customer
 production domains keep their normal static `robots.txt`.
 
 ## Ownership matrix

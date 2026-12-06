@@ -49,7 +49,8 @@ existing URL. Fill in the new type’s required fields before saving the change.
 ```
 
 Send this to `create_content_type` or `POST /api/v1/sites/{siteId}/content-types`.
-Type IDs use lowercase letters, digits, hyphens and underscores. Custom field
+Type IDs are 1–63 lowercase letters, digits, hyphens and underscores, starting
+with a letter. Custom field
 IDs use lowercase letters, digits and underscores, starting with a letter.
 Display labels can use any language.
 
@@ -118,7 +119,9 @@ reads saved Pages at preview/build time, so adding, changing or deleting an
 article is reflected on the next build without regenerating listing HTML. A list
 with [`live_updates`](../../guides/lists/#update-without-publishing) follows saved
 records without a build.
-Set `sort_by`, `sort_order`, `limit` or `paginate` to control the list.
+Set `sort_by`, `sort_order` and `limit` to control the list. `paginate`
+(**Items per page** in the editor) replaces `limit` with an archive: the build
+adds `/page/2/`, `/page/3/` and so on for the Page that holds the list.
 
 Related and backlink repeaters use Page reference fields. Content types can
 also declare facets for generated topic listing pages. These are derived

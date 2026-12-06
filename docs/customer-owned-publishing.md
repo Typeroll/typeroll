@@ -69,11 +69,15 @@ Organization migration verifies copies and reference changes while preserving
 media identities and concurrent edits.
 
 Customer builds receive short-lived, object-specific media grants outside Git.
-Referenced public files and responsive image variants are included in the
-static website output by default. A separate site media hostname is registered
-on the same static Pages project for new configurations. Existing R2 media
-hosts keep their routing. Shared aliases remain in the organization's public
-media bucket. Image bytes, S3 keys and upload grants are never committed to the
+Referenced public files and responsive image variants are written by the
+customer's build engine directly to the organization's public R2 bucket and
+served from a media host: the site's own media host (for example
+`media.<site domain>`, mapped to the site's folder by a path rule) or else the
+organization's shared media host. The Pages deployment then carries only pages.
+Images stay in the static website output only without any media host, or on a
+version branch of a site with its own media host. A publication with media and
+no host is refused (`media_domain_required`). Shared aliases remain in the
+organization's public media bucket. Image bytes, S3 keys and upload grants are never committed to the
 source repository. Organization and retained site-media aliases continue to
 refer to the same immutable objects after a hostname change.
 

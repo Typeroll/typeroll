@@ -166,7 +166,10 @@ single-URL purges returned success. The corresponding Pages project URL and a
 fresh query returned 404. No custom cache rule explained the difference.
 This remains unresolved: do not treat a successful marker probe or purge API
 response as evidence that page removal has passed. Do not purge unrelated
-customer hosts or switch traffic to bypass this failure.
+customer hosts or switch traffic to bypass this failure. From Core 0.3.55, a
+verified static candidate plus cache evidence and an uncached 404 reports such a
+URL as a non-blocking `pages_cache_retention` warning (see
+`docs/organization-builds.md`); other mismatches still block.
 
 ## Analytics in the hosting account
 
@@ -183,7 +186,8 @@ each other's sites.
 OAuth consent asks for `account-settings.write` (create the site) and
 `account-analytics.read` (reports) with every Connect Cloudflare when the
 deployment lists them in `TYPEROLL_PUBLISH_CLOUDFLARE_OPTIONAL_SCOPES` (together
-with `dynamic-redirect.read` / `dynamic-redirect.write` for redirect rules and
+with `dynamic-redirect.read` / `dynamic-redirect.write` for redirect rules,
+`account-rule-lists.*` / `mass-url-redirects.*` for bulk redirects and
 `config-settings.read` / `config-settings.write` for compressed HTML).
 Otherwise they are requested only when a person selects **Approve Analytics
 access**. Later reconnects keep them; publishing never depends on them. An

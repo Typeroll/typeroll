@@ -9,7 +9,8 @@ who has left — can be archived. Archiving is reversible and deletes nothing.
 ## What archiving does
 
 - The site leaves your dashboard. It stays reachable from its own URL, and the
-  dashboard offers a **Show archived sites** link.
+  dashboard offers a **Show N archived sites** link (for example **Show 2
+  archived sites**).
 - Every change is refused: editing, publishing, form submissions written through
   the API, and writes from API keys, MCP agents and installed apps alike. The
   refusal is the same wherever the request comes from, so an agent that still
@@ -87,5 +88,5 @@ While a deletion is under way the site cannot be restored.
 ## Check it
 
 `get_site` reports `lifecycle.status` as `archived`, and the site no longer
-appears on the dashboard unless you select **Show archived sites**. The last
+appears on the dashboard unless you select **Show N archived sites**. The last
 published website still answers at its address.

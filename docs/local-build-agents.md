@@ -1,6 +1,6 @@
 # Local build agents
 
-Status: in development (feature branch `feat/local-build-agents`).
+Status: released in Core 0.3.80 (Build Agent 0.1.1 since Core 0.3.81).
 
 A local build agent is a desktop app (macOS, Windows, Linux) that builds an
 Organization's publications on a person's own computer. It runs the same
@@ -64,7 +64,7 @@ Omitted fields keep their value. MCP: `read_organization_build_engine` and
    redirect `http://127.0.0.1:<port>/callback`, requesting scope
    `build_agent`. A `build_agent` request with any other redirect (HTTPS,
    private schemes, a loopback address without a port) is refused.
-2. The consent screen ("Build on this computer?") asks for the
+2. The consent screen ("Build on a computer of yours?") asks for the
    person's password when their sign-in is more than ten minutes old, like MCP
    approvals (accounts without a password are not asked), and lets the person choose the target: an Organization
    where they are owner or admin, or one Site they administer (Organization

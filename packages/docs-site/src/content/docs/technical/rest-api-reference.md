@@ -1801,6 +1801,7 @@ Create a form. Steps are the ONLY stored model — a Block[] tree of form/* fiel
 | `option_sources` | body | object[] | no | Live select/radio options from an installed app. Discover types with get_form_capabilities; admin permission required. |
 | `allow_back` | body | boolean \| null | no | Multi-step forms: show a Back button from the second step; it returns to the previous step in the browser with the answers kept. Default (omitted or null): on from render version 5, off before. |
 | `show_progress` | body | boolean \| "text" \| "bar" | no | Multi-step forms: true or "text" shows "Step X of Y", "bar" a slim progress bar (with the same text for screen readers). Off by default; false turns it off. |
+| `required_marker` | body | boolean \| null | no | Show an asterisk (*) after the label of every required field, on every render version. Off by default; false or null turns it off. Required fields carry aria-required either way. |
 | `target` | body | object | no | Admin-only: bind to a declared POST route of an enabled app installation. Read its authenticated guide first. |
 
 ### `update_form`
@@ -1825,6 +1826,7 @@ Patch a form. Provide only what you want to change. Passing `steps` replaces the
 | `option_sources` | body | object[] | no | Live select/radio options from an installed app. Discover types with get_form_capabilities; admin permission required. |
 | `allow_back` | body | boolean \| null | no | Multi-step forms: show a Back button from the second step; it returns to the previous step in the browser with the answers kept. Default (omitted or null): on from render version 5, off before. |
 | `show_progress` | body | boolean \| "text" \| "bar" | no | Multi-step forms: true or "text" shows "Step X of Y", "bar" a slim progress bar (with the same text for screen readers). Off by default; false turns it off. |
+| `required_marker` | body | boolean \| null | no | Show an asterisk (*) after the label of every required field, on every render version. Off by default; false or null turns it off. Required fields carry aria-required either way. |
 | `target` | body | object | no | Admin-only: bind to a declared POST route of an enabled app installation. Read its authenticated guide first. |
 
 ### `delete_form`

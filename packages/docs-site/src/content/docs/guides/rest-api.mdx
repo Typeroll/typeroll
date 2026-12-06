@@ -17,8 +17,8 @@ with `Content-Type: application/json`.
 | Credential               | Where to create it                            | Reaches                                                   |
 | ------------------------ | --------------------------------------------- | --------------------------------------------------------- |
 | **Personal API token**   | Account → AI connections → Personal API token | Every organization and site you can reach, with your role |
-| **Organization API key** | Organization settings → API keys              | One organization, as an administrator                     |
-| **Site API key**         | Site settings → API keys                      | One site, with the permission chosen for the key          |
+| **Organization API key** | Account → API keys                            | One organization, as an administrator                     |
+| **Site API key**         | Site settings → API keys                      | One site, as an administrator                             |
 
 A personal API token follows your access: if you lose access to an
 organization, the token loses it too. When you create one, you can limit it to
@@ -33,8 +33,7 @@ password before it creates a token. You never have to sign in again, and an
 account that only uses GitHub sign-in is not asked. The same applies to creating an
 organization or site API key. Resetting or changing your password ends every
 personal API token and AI connection created before the change, whether or not
-you also choose **sign out other sessions**; that choice decides only whether
-your other browser sessions stay signed in. The organization and read-only
+the change also signs out your other browser sessions. The organization and read-only
 limits of a token also apply when an AI tool uses it to select a site over MCP.
 
 For unattended automation in one organization, prefer an organization API key:
@@ -92,15 +91,18 @@ organization, the request is refused with `409` and changes nothing.
 
 Each call in the reference states the least permission it needs: `read`,
 `write` or `admin`. A personal token uses your role in the organization, or the
-permission a site was shared with you. A site API key uses the permission chosen
-when it was created.
+permission a site was shared with you, and only `read` when the token is read
+only. A site API key has `admin` on its own site. An organization API key has
+`admin` on the organization's sites and the shared permission on sites shared
+with the organization.
 
 ## Errors
 
 Errors return a JSON body with `error` and, where useful, `code`. Common answers:
 
 - `401`: the credential is missing, invalid or revoked.
-- `403`: the credential cannot do this, for example a `read` key that writes.
+- `403`: the credential cannot do this, for example a read-only token that
+  writes.
 - `404`: the site or object is not available to this credential.
 - `409`: the request conflicts with the current state, for example a changed
   revision or a `Typeroll-Organization` mismatch. Read again and retry.

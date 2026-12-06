@@ -1,7 +1,7 @@
 # Single-publication domain switch
 
-Decision: 2026-10-27. Implementation candidate: Core 0.2.116 / MCP 0.45.87.
-Not deployed. Supersedes the parallel candidate-branch and repeated-preparation
+Decision: 2026-10-27. Released in Core 0.2.116 / MCP 0.45.87 (tag
+`core-v0.2.116`). Supersedes the parallel candidate-branch and repeated-preparation
 requirements in earlier domain plans and Ulvön F35/F42 notes.
 
 ## Contract

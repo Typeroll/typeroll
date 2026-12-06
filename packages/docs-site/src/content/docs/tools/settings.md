@@ -57,7 +57,7 @@ permission receives HTTP 403. A [builder](../../guides/teams-and-roles/#roles)
 (through a personal connection) changes the design settings only: `colors`,
 `fonts`, `typography`, `design_scales`, `responsive_breakpoints`,
 `content_widths`, `header_behavior`, `motion`, `date_format`,
-`image_sizes_default`, the identity (`site_name`, `tagline`, `logo`,
+`footer_spacing`, `footer_min_spacing`, `image_sizes_default`, the identity (`site_name`, `tagline`, `logo`,
 `favicon`, `apple_touch_icon`, `icon_192`), `custom_css`,
 `render_version` and the [`handover`](#handover-object); any other field is
 refused with 403. Over REST this is
@@ -90,7 +90,7 @@ refused with 403. Over REST this is
 | `time_zone`                | string   | Where the business is (an IANA zone such as `Europe/Oslo`): decides which day and hour it is there, for "today", "open now" and dated snippets. Opening hours are shown exactly as typed. Always set: new sites get the usual zone for their language (Swedish Europe/Stockholm, Norwegian Europe/Oslo, Danish Europe/Copenhagen, Finnish Europe/Helsinki, British English Europe/London; otherwise Europe/Stockholm); `null` resets it to that |
 | `content_widths`           | object   | The shared `narrow`, `normal` and `wide` content widths in px (render version 14); defaults 672, 1040 and 1280                                                                                                                                                                                                                                                                                                                                  |
 | `motion`                   | string   | `full` (default) or `reduced`: reduced turns off entrance animations, carousel autoplay, background and hero videos, moving rows, counting figures and scroll films for every visitor (render version 14)                                                                                                                                                                                                                                       |
-| `sitewide_noindex`         | boolean  | Emit `noindex,nofollow` on every HTML page                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `sitewide_noindex`         | boolean  | Emit `noindex` on every HTML page; `sitewide_nofollow` (boolean) adds `nofollow`                                                                                                                                                                                                                                                                                                                                                                |
 | `scripts_head`             | string   | Trusted markup/scripts inserted in `<head>`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `scripts_body_end`         | string   | Trusted markup/scripts inserted before `</body>`                                                                                                                                                                                                                                                                                                                                                                                                |
 | `custom_css`               | string   | Site-wide CSS                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -382,21 +382,24 @@ for the step names, accepted syntax and migration procedure.
 
 ### `contact` object
 
-| Field     | Description           |
-| --------- | --------------------- |
-| `email`   | Contact email address |
-| `phone`   | Phone number          |
-| `address` | Postal address        |
+| Field     | Description                                                                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email`   | Contact email address                                                                                                                                             |
+| `phone`   | Phone number                                                                                                                                                      |
+| `address` | Postal address: a plain string, or an object with `street_address`, `postal_code`, `address_locality`, `address_region` and `address_country` for structured data |
 
 ### `social` object
 
-| Field       | Description             |
-| ----------- | ----------------------- |
-| `instagram` | Instagram URL or handle |
-| `facebook`  | Facebook URL            |
-| `linkedin`  | LinkedIn URL            |
-| `twitter`   | X/Twitter URL or handle |
-| `youtube`   | YouTube channel URL     |
+| Field       | Description         |
+| ----------- | ------------------- |
+| `instagram` | Instagram URL       |
+| `facebook`  | Facebook URL        |
+| `linkedin`  | LinkedIn URL        |
+| `x`         | X (Twitter) URL     |
+| `youtube`   | YouTube channel URL |
+
+Full `https://` URLs are added to the home page's Organization structured data
+as `sameAs`; other values are ignored there.
 
 ### `cookie_consent` object
 
@@ -564,7 +567,7 @@ The AI agent uses these to confirm which site it's working on before making chan
 Read `urls.production` from `get_site`. Non-null means a custom domain is
 verified and serving; null means the site is still on its Typeroll subdomain.
 
-There is no site-level "status" field — one existed until 0.30.0, but it was set
+There is no site-level "status" field. Until 0.31.0 one was set
 when the site was created and never updated afterwards, so it reported live sites
 as "planning" forever. It was removed rather than left to mislead. For "has
 anything shipped", use `list_deploys`.
@@ -582,7 +585,7 @@ answers `400` naming any other field:
 | `domain`   | no       | Real hostname, such as `lakesidecafe.se`. Saved as the future website host in Publishing domains; it is not live until a verified publication switches traffic.                                                                                                                                                         |
 | `language` | no       | Content language as a BCP 47 tag, such as `sv` or `nl-BE`, checked like `update_site`'s. Sets `<html lang>` from the first build. Default: the template's language, else `en`.                                                                                                                                          |
 | `from`     | no       | Start from a template instead of the blank starter: `{ "site_id": "…", "version": "…" }`, `{ "collection_entry": "…" }` or `{ "package": { "data_base64": "…" } }` / `{ "package": { "source_url": "https://…" } }`. See [Start a site from a template or another site](#start-a-site-from-a-template-or-another-site). |
-| `options`  | no       | With `from`: `{ "design": "full" \| "styles" \| "content", "fonts": false, "font_licence_confirmed": true }`. `design` defaults to `full`.                                                                                                                                                                              |
+| `options`  | no       | With `from`: `{ "design": "full" \| "styles" \| "content", "fonts": false, "font_licence_confirmed": true, "allow_scripts": true }`. `design` defaults to `full`.                                                                                                                                                       |
 
 ```
 Create a new site called "Lakeside Cafe" in Swedish for lakesidecafe.se.
@@ -666,6 +669,10 @@ Rules:
 - A package whose signature does not match its contents is refused with
   `422` `package_signature_invalid`. Font files without the licence
   confirmation answer `400` `font_licence_required` before anything is created.
+- A source that adds JavaScript (block type scripts, embed code) answers
+  `400` `package_scripts_confirmation_required` with the scripts in
+  `details.scripts`. Show them to the person and repeat with
+  `allow_scripts: true` only if they trust the source.
 - If the import fails after the Site was reserved, the half-created Site is
   removed again and the error says so (`site_create_failed`, or the import's
   own code, with `details.site_removed`).
@@ -692,7 +699,7 @@ are managed in [Website and media domains](../../publishing/domains/).
 
 ### Allow AI to write block scripts
 
-`ai_scripts_enabled` is the portal's **Settings → Custom code → Allow AI to write
+`ai_scripts_enabled` is the portal's **Settings → Access & AI → AI block scripts → Allow AI to write
 block scripts** toggle. It decides whether the in-portal chat assistant may write
 block JavaScript (`script` on a custom block type, `js` on `core/embed`). Setting
 it requires admin permission, exactly as in the portal:
@@ -759,9 +766,12 @@ Over REST: `GET /api/v1/sites/{siteId}/deletion` and
 
 ## Exporting your content
 
-`export_site` (and **Settings → Export** in the portal) downloads your entire
-site as JSON — pages, blocks, partials, content types and templates, settings,
-redirects, forms and media metadata.
+**Settings → Advanced → Download content export** in the portal, or
+`GET /api/v1/sites/{siteId}/export` with an admin key, downloads your entire
+site as a zip of JSON files — pages, partials, block types, content types and
+templates, settings, redirects, forms and media metadata. Add `?version=<id>`
+to export a branch. The zip holds a manifest with every media URL; the media
+files themselves are not included. There is no MCP tool for the full export.
 
 It's a plain, documented shape rather than a proprietary blob: your content is
 yours, and this is the door out. It's also the fastest way to hand a site to
@@ -774,7 +784,7 @@ Typeroll changes block markup or shared CSS, the change ships as a new numbered
 render version. Each site keeps its version until someone upgrades it. New
 sites start on the latest version.
 
-- **In the portal:** Settings → Rendering shows the site's version, what newer
+- **In the portal:** Settings → Design → Rendering shows the site's version, what newer
   versions change, **Preview with version N** and **Upgrade**. The preview
   opens the site rendered with the new version. Nothing changes until you
   upgrade, and you can return to the previous version.
@@ -819,6 +829,7 @@ deploy. Sites created before render versions existed render with version 1.
 | 27      | A background video has no pause button unless its block turns one on (`background_video_pause`), and stays silent unless it turns sound on (`background_video_sound`), with a mute button and a volume slider; `background_video_start_muted: false` turns the sound on at the visitor's first interaction. On earlier versions `background_video_pause: false` removes the button.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 28      | A text size in a style's own CSS (`css`), such as a different section title size on phones, applies again where the block has no size of its own. From version 25 the style's base size overrode it. A block's own `font_size_px` still wins over both. The standard Heading 1 and Heading 2 styles get line height 1.2 instead of `tight` (1.1); a site's stored styles do not change when it upgrades. Headings (H1 to H6) hyphenate words of at least 10 letters in the page language; a style's own CSS can turn it off with `hyphens: manual`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 29      | Inactive scroll steps fade only as far as their text keeps WCAG 2 AA contrast (4.5:1, 3:1 for large text) against the colour behind it, measured on the page. Secondary text in blocks uses the full text colour instead of a fixed fade, text over pictures and videos sits on scrims or plates that keep AA over any picture (a full-image hero with text gets a 55% scrim, `--hero-scrim`), and carousel dots, form field outlines and unchecked toggles reach 3:1. Hero and looping decorative videos pause off-screen and show their poster for reduced motion; SVG animations show the finished drawing for reduced motion. A scroll film's video is still found a screen ahead but waits for the page's load event unless the film reaches the screen first. Key figures can sit beside their text on phones (`phone_layout: beside`). From render version 29 a page includes its self-hosted font rules and preloads up to three font files; /_typeroll/fonts/fonts.css is still published for pages built earlier. |
+| 30      | A YouTube or Vimeo video that loads after a click (`click_to_load`) names its button in the page language ("Spela video: Title" on a Swedish site instead of "Load video: Title"); without a title, or with the English default "Video", the button reads and shows "Play video" in that language. The button's focus ring is white inside and near-black outside, so it shows on light and dark pages. A select field shows its `placeholder` (such as "Välj") as the first answer, which cannot be chosen and sends nothing. |
 
 ## Site-specific responsive widths (Core 0.2.28)
 

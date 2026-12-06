@@ -87,8 +87,9 @@ single step for you. For a funnel, describe the steps and it builds them out.
 
 ## `read_form`
 
-Returns the form definition and a fresh `submit_token` (HMAC-signed, 24h TTL).
-The AI agent fetches this when embedding the form on a page.
+Returns the form definition with its `submit_token` (HMAC-signed) and
+`submit_url`. The token does not expire. The AI agent fetches this when
+embedding the form on a page.
 
 ## `update_form`
 
@@ -271,10 +272,30 @@ the step that is showing, so a required field in a later step never blocks an
 earlier one; it is checked when its step appears. Each step posts only its own
 fields, and the server validates them again.
 
+A required text, email, phone, URL, number, date, text area or select field
+carries `aria-required="true"` (every render version), so screen readers hear
+that it is required also before the forms script has run. To show it too, set
+the form's `required_marker` to `true` (**Forms → a form → Overview**): an
+asterisk (*) in the error colour follows the label or question of every
+required field. It is off by default, applies on every render version, and
+site CSS can change its colour with `--form-required-color`. Screen readers
+are not read the asterisk where the browser supports it, because the field
+already says it is required; say what the asterisk means in a form heading or
+help text if your visitors may not know.
+
+A select (`form/select`) can show a `placeholder`, such as "Välj", as its
+first answer until the visitor chooses one; from
+[render version 30](../settings/#render-versions) it renders as
+`<option value="" selected disabled hidden>Välj</option>`, cannot be chosen
+and sends nothing. Earlier render versions show an empty first answer. A
+choice with the value `""` keeps `value=""`, so choosing it sends an empty
+answer, which a required select rejects; a choice without a value sends its
+label.
+
 ### Visitor messages
 
 Everything a visitor reads that you did not write yourself follows the site's
-language (**Settings → Language**): Swedish on sites whose language is `sv`,
+language (**Settings → SEO → Language**): Swedish on sites whose language is `sv`,
 English otherwise. That covers button defaults, validation messages, errors
 such as "Vänta en stund och försök igen." for a step sent too quickly, the
 fallback when something goes wrong and the confirmation page shown without
@@ -330,7 +351,7 @@ there is nothing to strip or stub. Test real submissions on a deployed page.
 
 Every submission passes three checks before it's accepted:
 
-- **HMAC token** — signed when the form is saved, so only your own forms can post
+- **HMAC token** — signed for each form and embedded in the published page, so only your own forms can post
 - **Honeypot field** — invisible to humans, filled in by naive bots
 - **Rate limit** — per IP, to blunt floods
 
@@ -353,11 +374,15 @@ form requires a valid answer. `get_form_spam_protection` lists these forms under
 logged. A new site key starts over the same way; `delete_form_spam_protection` turns
 it off. Forms that post to an app or Extension are not covered.
 
-## Token expiry
+## Submit token
 
-The `submit_token` embedded in the form HTML expires after 24 hours. For forms on
-long-cached static pages, the AI agent can fetch a fresh token and redeploy. On the
-hosted plan, token refresh is automatic.
+The `submit_token` embedded in the form HTML does not expire. It is an HMAC of
+the organization, site and form ids, so a long-cached static page keeps
+working. It stops being valid only when the installation's `FORMS_HMAC_SECRET`
+changes. To rotate the secret without breaking published forms, move the old
+value to `FORMS_HMAC_SECRET_PREVIOUS` and set a new `FORMS_HMAC_SECRET`; tokens
+signed with either are accepted. Remove the previous secret once the sites are
+republished.
 
 ## Validation messages and completion
 
@@ -365,6 +390,5 @@ Validation uses the site's Settings language. Each native form field can set
 `required_message`; API field definitions can supply `error_messages` keyed by
 `required`, `invalid_email`, `pattern`, `min`, `max` or `invalid_boolean`.
 Custom messages survive conversion to native blocks and work in preview too.
-After completion, the browser focuses and scrolls to the confirmation. The
-site's sticky-header clearance still applies; `--form-done-scroll-margin`
-(default `1rem`) adds optional spacing above it.
+After completion, the browser focuses the confirmation and scrolls it to the
+middle of the window.

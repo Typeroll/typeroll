@@ -1,6 +1,6 @@
 # Fast publication handoff
 
-Status: implemented and verified locally; release approval pending. No Cloud production rollout authorized for this change.
+Status: released in Core 0.2.4 / MCP 0.45.4 (tag `core-v0.2.4`). The rollout notes below are the pre-release record.
 
 ## Boundary
 

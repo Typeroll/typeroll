@@ -1,6 +1,7 @@
 # Contributing
 
-Use Node.js 22 or later and work from a clean checkout.
+Use Node.js 22.23.4 or later (`.node-version` pins the version CI uses) and
+work from a clean checkout.
 
 ```sh
 npm install
@@ -58,8 +59,10 @@ The routine from change to published release:
    cd packages/portal && npx playwright test --project=chromium
    ```
 
-   Run new browser specs in WebKit too. CI also runs Firefox for the specs in
-   `CROSS_ENGINE_TESTS`.
+   Run new browser specs in WebKit too. The `webkit` and `firefox` projects
+   run only the specs matched by `CROSS_ENGINE_TESTS` in
+   `packages/portal/playwright.config.ts`, locally and in CI; add a spec there
+   to run it with `--project=webkit`.
 
 3. Fetch tags and merge `origin/main` first: `main` may have released while
    the branch was open. Then run `npm run release:bump` and add a
@@ -110,7 +113,20 @@ any version or availability boundary. Add a new topic to navigation and the
 comparison where relevant. The build generates HTML, individual text alternatives
 and agent indexes from the same source; do not maintain separate copies.
 
-For documentation-only changes, run `node scripts/oss-release-check.mjs --docs-only` and the documentation export tests. Run `npm run release:plan` to
+Pages live in `packages/docs-site/src/content/docs/`. Each page needs a `title`
+and a `description` in its frontmatter and exactly one entry in the `sidebar` of
+`packages/docs-site/astro.config.mjs`. A page belongs in the abridged
+`llms-small.txt` only when it is listed in `SMALL_PAGES`
+(`packages/docs-site/scripts/llms-config.mjs`). Do not edit generated pages: the
+`skills/tr-*.md` pages come from `packages/mcp-server/skills/` (`npm run
+generate:skill-pages --workspace=@typeroll/docs-site`), and
+`technical/rest-api-reference.md` from the MCP tool definitions (`npm run
+gen:rest --workspace=@typeroll/mcp-server`). Format with `npx prettier --write`
+on the changed files.
+
+For documentation-only changes, run `node scripts/oss-release-check.mjs
+--docs-only` and the documentation export tests (`npm test
+--workspace=@typeroll/docs-site`). Run `npm run release:plan` to
 confirm artifact scope. Documentation can be published without inventing new
 Core or MCP versions; follow the normal release workflow and approval rules.
 

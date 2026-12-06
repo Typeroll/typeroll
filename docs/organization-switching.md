@@ -5,7 +5,8 @@ instance. Use **Organization** above the site selector to switch. Use
 **Create or join organization** to create another organization or redeem an
 invitation. Existing members can follow invitation links without signing out.
 Creating an organization grants its creator the owner role. An invitation adds
-an editor and preserves any existing role when redeemed again. New organizations
+a member with the invitation's role (editor by default) and preserves any
+existing role when redeemed again. New organizations
 enforce member roles from creation; existing organizations keep their settings.
 
 Each organization has its own sites, roles, sharing grants, publishing accounts,
@@ -16,7 +17,7 @@ person uses the same email address.
 
 ## Session and discovery contract
 
-The verified Firebase identity remains unchanged when switching organizations.
+The signed-in identity remains unchanged when switching organizations.
 The HTTP-only, SameSite=Lax `typeroll_organization` cookie stores a browser-local
 selection bound to that identity. It is advisory: every session read validates
 the selected organization's existence and current member document. A missing or
@@ -28,12 +29,11 @@ Logout clears both organization and site-version selection.
 `user_organizations/{uid}/organizations/{orgId}` is a discovery index, not an
 access grant. Creating, joining, listing and switching register verified
 memberships. Every listed entry is revalidated against the organization and
-member documents, so stale or forged index entries grant nothing. Existing
-single-organization accounts discover their claim-based organization lazily;
-after discovery, its membership must remain valid even when the selection cookie
-is absent. Accounts without an organization claim discover their indexed
-memberships after a new login. No Firebase custom claims are overwritten by
-creation, joining or switching. Parent index documents are persisted so normal
+member documents, so stale or forged index entries grant nothing. A session
+without a valid selection uses its first indexed membership; once an
+organization is indexed, its membership must remain valid even when the
+selection cookie is absent. Creation, joining and switching never change the
+signed-in identity. Parent index documents are persisted so normal
 self-host backups include their membership subcollections. No bulk data migration
 is required.
 
@@ -52,7 +52,7 @@ mutations):
 - `POST /api/orgs/switch` with `{ "orgId": "example" }`: verify membership and
   select the organization, or return 404.
 - `POST /api/orgs/create` and `POST /api/orgs/invite/join`: preserve previous
-  memberships and select the new one without changing the Firebase identity.
+  memberships and select the new one without changing the signed-in identity.
 
 ## Verification
 

@@ -20,8 +20,8 @@ editable fields, repeating groups and scoped CSS. See
   `create_block_type` and `update_block_type` accept a `script` field, and
   `core/embed` accepts `js`, under your API key's authority — the same
   content-authoring permission. This is also available to
-  editors through personal OAuth and in the portal's block-type editor ("Activate
-  JS"). The write is stored as sent and recorded in the API audit log like any
+  editors through personal OAuth and in the portal's block-type editor (**Add a script
+  (advanced)**). The write is stored as sent and recorded in the API audit log like any
   other change. Review scripts like deployed code, and never paste script you
   copied from untrusted content without reading it first. A `<script>` tag in
   page or block markup is still removed by the sanitizer, whichever credential
@@ -31,7 +31,7 @@ editable fields, repeating groups and scoped CSS. See
 
 The in-portal chat assistant has its own gate: it writes block JavaScript
 only when the site has **Allow AI to write block scripts** enabled. A site admin
-sets that in **Settings → Custom code**, or with `update_site`
+sets that in **Settings → Access & AI** (**AI block scripts**), or with `update_site`
 (`ai_scripts_enabled: true`) / `PATCH /api/v1/sites/{siteId}`. The setting has
 no effect on API keys or MCP.
 
@@ -436,12 +436,12 @@ chosen style replaces the site-wide style for that part on this block.
 `add_block` and `update_block` refuse a write with `400`, writing nothing,
 when:
 
-| Code                    | When                                                                                                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unknown_field`         | The block has no such part, or the part has its own style field. The path is `data.part_styles.<part>`, and the suggestions name the closest parts or the field to use (`eyebrow_style_id`). See [Unknown data fields](#unknown-data-fields-core-0279). |
-| `unknown_style`         | The site has no style with that id. `suggestions` lists styles of the part's kind.                                                                                                                                                                      |
-| `style_target_mismatch` | The style cannot be chosen for the part's kind. `suggestions` lists styles that can.                                                                                                                                                                    |
-| `part_style_contrast`   | The style's text fails both APCA and WCAG 2 AA on the part's background.                                                                                                                                                                                |
+| Code                    | When                                                                                                                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `unknown_field`         | The block has no such part, or the part has its own style field. The path is `data.part_styles.<part>`, and the suggestions name the closest parts or the field to use (`eyebrow_style_id`). See [Unknown data fields](../#unknown-data-fields). |
+| `unknown_style`         | The site has no style with that id. `suggestions` lists styles of the part's kind.                                                                                                                                                               |
+| `style_target_mismatch` | The style cannot be chosen for the part's kind. `suggestions` lists styles that can.                                                                                                                                                             |
+| `part_style_contrast`   | The style's text fails both APCA and WCAG 2 AA on the part's background.                                                                                                                                                                         |
 
 The style issues are listed in `part_style_issues`, each with its `path`,
 `part` and `style_id`. A value that is not a style id at all is a

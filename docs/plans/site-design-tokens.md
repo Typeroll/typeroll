@@ -1,9 +1,9 @@
 # Site design tokens
 
 Status: implemented and locally verified on `codex/site-design-tokens`. Target: Core
-0.2.106, MCP 0.45.80, template capabilities 0.54.0. Not released. The mobile
-sidebar fix originally prepared in PR #82 / Core 0.2.105 is included in this
-combined candidate; neither candidate has production approval.
+0.2.106, MCP 0.45.80, template capabilities 0.54.0. Released as tag
+`core-v0.2.106`. The mobile sidebar fix originally prepared in PR #82 / Core
+0.2.105 is included in that release.
 
 ## Contract
 

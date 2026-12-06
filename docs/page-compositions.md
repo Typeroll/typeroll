@@ -8,7 +8,7 @@ no Collection or item API remains in the runtime.
 
 Create a Page template with `create_page_template` or
 `POST /api/v1/sites/{siteId}/page-templates`. The `starter` can be `article`,
-`checklist`, `blog`, `team`, `events`, `products` or `custom`. The resulting block
+`checklist`, `blog`, `team`, `events`, `products`, `profile`, `landing` or `custom`. The resulting block
 tree is editable. Assign its ID to the content type's `template`.
 
 ```json

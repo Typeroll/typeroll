@@ -1,7 +1,9 @@
 # Guided domain migration and simpler Site settings
 
-Status: implementation in progress; not released. No customer DNS, publications,
-Cloudflare zones, redirect lists or traffic have been changed by this work.
+Status: released in Core 0.2.107 / MCP 0.45.81 (tags `core-v0.2.107`,
+`mcp-v0.45.81`). The delivery status and evidence below are the pre-release
+record. No customer DNS, publications, Cloudflare zones, redirect lists or
+traffic were changed by this work.
 
 ## Outcome and boundaries
 

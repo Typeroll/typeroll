@@ -72,10 +72,11 @@ The migration workflow imports accessible WordPress content (pages, posts and su
 
 <Aside type="note" title="Own storage is required before importing">
   Starting with Core 0.1.95, imports are locked until your organization’s own R2
-  storage is connected and verified. Open the sidebar → **Publishing** → **Media
-  storage**. An organization owner or admin completes the setup there. A GitHub
-  connection, website domain and build provider are not required to import.
-  Ordinary editing and expiring previews remain available before setup.
+  storage is connected and verified. Open the sidebar → **Publishing** →
+  **Cloudflare** → **Media storage**. An organization owner or admin completes
+  the setup there. A GitHub connection, website domain and build provider are
+  not required to import. Ordinary editing and expiring previews remain
+  available before setup.
 </Aside>
 
 <Steps>
@@ -263,10 +264,11 @@ or reported as a missing feature.
 Analytics and advertising tags are the exception. They are carried over by ID,
 not as pasted code:
 
-1. Open **Settings → Apps → Integrations** and enter the IDs the old site used,
-   for example the Google Analytics 4 measurement ID or the Meta Pixel ID.
-2. In **Settings**, turn on **Enable cookie consent on this site**, with your
-   own text and a link to the privacy policy. Analytics and advertising tags
+1. Open **Settings → Integrations → Open integrations** and enter the IDs the
+   old site used, for example the Google Analytics 4 measurement ID or the
+   Meta Pixel ID.
+2. In **Settings → Integrations**, turn on **Enable cookie consent on this
+   site**, with your own text and a link to the privacy policy. Analytics and advertising tags
    then wait until the visitor accepts. The old site's cookie plugin is not
    copied.
 3. A tag that the Integrations list doesn't cover goes in the cookie banner's
@@ -316,7 +318,7 @@ The Typeroll Helper Plugin gives the migration workflow access to:
 1. Download the `wp-helper-plugin` directory from the Typeroll repository and create a ZIP archive from it.
 2. In WordPress: **Plugins → Add New → Upload Plugin**
 3. Activate the plugin
-4. Go to **Settings → Typeroll Helper** and generate an API key
+4. Go to **Settings → Typeroll** and copy the API key the plugin created on activation (**Rotate API key** replaces it)
 5. Give the agent the site URL and configure the key through its secure credential mechanism. Keep the key out of shared prompts and documentation.
 
 Helper 0.4.0 and later accept the key only in the `X-Typeroll-Key` request

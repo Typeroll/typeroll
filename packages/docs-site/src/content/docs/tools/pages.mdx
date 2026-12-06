@@ -61,7 +61,7 @@ The homepage has `slug: ""` and is stored with `id: "home"`. The AI agent uses t
 
 Creates a new page. Required: `title`. Pass `content_type` and `fields` for articles or any other type. Defaults: `status: "draft"`, `content_mode: "blocks"`. The AI agent picks the block library to compose the body unless you ask for HTML mode explicitly.
 
-The page id is derived from its address (`/category/news/diy` becomes `category_news_diy`). Pass `id` to choose it yourself, for example to keep `parent` or filter values stable during a migration: 1–100 letters, digits, dots, underscores or hyphens. An id that is already in use fails with 409; a supplied id is never replaced.
+The page id is derived from its address (`/category/news/diy` becomes `category_news_diy`). Pass `id` to choose it yourself, for example to keep `parent` or filter values stable during a migration: 1–100 letters, digits, dots, underscores or hyphens, starting with a letter or digit. An id that is already in use fails with 409; a supplied id is never replaced.
 
 ### Starting from a marketing page layout
 
@@ -374,9 +374,12 @@ working copy before deploying, and check every entry's result for errors.
 
 ## `list_pages`
 
-Returns all pages with title, slug, status and SEO fields — but not the HTML body (to keep responses small).
+Returns pages with title, slug, status and SEO fields — but not the body (to keep responses small).
+Results are paginated: 50 per call by default, `limit` up to 200, and
+`next_cursor` to pass as `cursor` for the next page. Filter by `status` or
+`content_type`.
 
-Add `full: true` to include `html_content` — use sparingly on large sites.
+Add `full: true` to include `html_content` and `blocks` — use sparingly on large sites.
 
 ## `read_page`
 

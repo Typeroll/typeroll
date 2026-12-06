@@ -4,10 +4,11 @@ description: Let the Typeroll Build Agent app build an Organization's or one Sit
 ---
 
 :::note[Availability]
-Building on your own computer is in development and arrives with the next Core
-release. Typeroll Cloud offers it once Cloud runs that Core release; a
-self-hosted portal offers it once it is updated. Check your portal's
-`/api/version` before relying on it.
+Building on your own computer requires Core 0.3.80 or later. Typeroll Cloud
+offers it once Cloud runs that release; a self-hosted portal offers it once it
+is updated. Check your portal's `/api/version` before relying on it. The
+Typeroll Build Agent app is released for macOS and Linux; the Windows app is
+not released yet.
 :::
 
 Typeroll CMS normally builds every publication on the Organization's shared
@@ -30,9 +31,9 @@ own Site.
 - A ready Organization build engine. In **Account → Publishing**, **Builds**
   must show a verified Cloudflare or GitHub Actions engine. See
   [Cloudflare hosting and builds](../../publishing/cloudflare/#set-up-once-per-organization).
-- The **Typeroll Build Agent** app for macOS, Windows or Linux on the computer
-  that builds. The signed macOS and Windows apps update themselves; on Linux,
-  and for any copy that is not the signed release, the app shows when a new
+- The **Typeroll Build Agent** app for macOS or Linux on the computer that
+  builds. The signed macOS app updates itself; on Linux, and for any copy that
+  is not the signed release, the app shows when a new
   version is available and links to its download page. A version the Typeroll
   server no longer accepts builds nothing until it has been updated.
 - A container engine on that computer. The app builds every publication inside
@@ -42,8 +43,9 @@ own Site.
     Desktop if one is installed. Otherwise it installs its own small Linux
     virtual machine (Lima) into folders of your own account. That needs no
     administrator password.
-  - **Windows:** it needs WSL 2. An administrator turns it on from the app
-    (Windows asks for approval, then restarts); other users get the exact
+  - **Windows** (once the Windows app is released): it needs WSL 2. An
+    administrator turns it on from the app (Windows asks for approval, then
+    restarts); other users get the exact
     command to send to IT. The app then sets up Podman for your account.
   - **Linux:** it uses Podman or Docker Engine if installed, or installs
     Podman with your password after you click. Without administrator rights it
@@ -105,7 +107,8 @@ Docker. Use an ordinary user account, not root.
 
 1. Unpack the file:
    `tar -xzf typeroll-build-agent-<version>-linux-x64.tar.gz`
-2. Go to its `bin` folder and run `./typeroll-build-agent login`.
+2. Go to its `bin` folder and run `./typeroll-build-agent login`. For a
+   self-hosted portal, add `--portal https://<your-portal-host>`.
 3. Open the address it shows in a browser, on any computer, and approve.
 4. The browser then goes to an address that starts with `http://127.0.0.1` and
    may say that it cannot connect. Copy that whole address and paste it in the

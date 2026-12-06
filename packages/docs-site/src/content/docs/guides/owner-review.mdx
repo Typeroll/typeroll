@@ -3,8 +3,8 @@ title: Owner answers and review
 description: Preserve typed answers and sources, review proposed changes, and publish accepted content separately.
 ---
 
-This guide describes the owner-review contract in the current Core 0.2.77
-release. Core 0.2.24 does not include it. Updating an MCP client alone does not
+This guide describes the owner-review contract, available from Core 0.2.25.
+Core 0.2.24 does not include it. Updating an MCP client alone does not
 update the connected CMS.
 It applies to Typeroll Cloud and self-hosted Typeroll CMS. An installed Extension
 may verify a visitor and submit proposals through its scoped server credential;
@@ -106,7 +106,8 @@ version; unknown versions are rejected.
 
 - `GET /api/v1/sites/:site/owner-review`: settings and paginated queue (`cursor`).
 - `POST` to the same endpoint accepts `action`: `settings`, `view`, `approve`,
-  `reject`, `notify`, `recover-notification`, `revoke`, `review-link`, or `override`.
+  `reject`, `notify`, `recover-notification`, `revoke`, `review-link`, `answers`
+  (a Page's typed answers and current `revision`, by `page_id`) or `override`.
 - Proposal actions identify `proposal_id`; decisions also need a stable
   `request_id` (16–100 letters, numbers, `_` or `-`). An approval may include
   `adjustments`. Replaying the same decision is safe; a competing decision fails.

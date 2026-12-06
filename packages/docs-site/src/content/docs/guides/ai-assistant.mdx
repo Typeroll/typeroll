@@ -144,11 +144,11 @@ Send `{ "mode": "all" }` to allow every Site, including future Sites.
 
 ## Cloud and self-hosting
 
-| Topic       | Typeroll Cloud                                                                               | Self-hosting                                                                                            |
-| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Setup       | An owner or admin adds the key in the portal. Existing Organizations must add their own key. | The same portal page. The server needs `INTEGRATIONS_SECRET_KEY` to store keys.                         |
-| Server key  | None. Typeroll Cloud has no platform AI key.                                                 | None. `ANTHROPIC_API_KEY` is no longer read; the self-host check warns when an old environment sets it. |
-| AI endpoint | Anthropic                                                                                    | Anthropic, or a compatible endpoint set with the optional `ANTHROPIC_BASE_URL`.                         |
+| Topic       | Typeroll Cloud                                                                               | Self-hosting                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Setup       | An owner or admin adds the key in the portal. Existing Organizations must add their own key. | The same portal page. The server needs `INTEGRATIONS_SECRET_KEY` to store keys. |
+| Server key  | None. Typeroll Cloud has no platform AI key.                                                 | None. `ANTHROPIC_API_KEY` is no longer read; remove it from an old environment. |
+| AI endpoint | Anthropic                                                                                    | Anthropic, or a compatible endpoint set with the optional `ANTHROPIC_BASE_URL`. |
 
 See [self-hosting](../self-hosting/) for the server environment.
 

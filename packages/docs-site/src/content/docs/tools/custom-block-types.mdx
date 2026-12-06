@@ -51,7 +51,8 @@ existing type already meets the need.
 | `array`                      | A repeating group with its own `fields`. `item_label` names the field that titles each item in the editor; `min_items` and `max_items` limit the count. Groups nest three levels deep.                             |
 | `object`                     | A fixed group of `fields`.                                                                                                                                                                                         |
 
-Field names are lowercase letters, digits and `_`. Names ending in `_svg` or
+Field names are 1–64 lowercase letters, digits and `_`, starting with a letter.
+Names ending in `_svg` or
 `_html` are reserved for derived values.
 
 ## Composed block types
@@ -217,15 +218,15 @@ styles lacks it at the site's render version.
 Every write is checked before it is stored. Problems come back with a path
 (`/schema/0/fields/2/name`) or a template line, and errors refuse the write.
 
-| Action                                     | MCP tool                                                      | API below `/api/v1/sites/{siteId}`                      |
-| ------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------- |
-| List and read                              | `list_block_types`, `read_block_type`                         | `GET /block-types`, `GET /block-types/{id}`             |
-| Starters (icon list, feature cards, steps) | `list_block_type_starters`                                    | `GET /block-types/starters`                             |
-| Check a definition without saving          | `validate_block_type`                                         | `POST /block-types/validate`                            |
-| Preview an unsaved definition              | `preview_block_type`                                          | `POST /block-types/preview`                             |
-| Create, update, delete                     | `create_block_type`, `update_block_type`, `delete_block_type` | `POST /block-types`, `PATCH`/`DELETE /block-types/{id}` |
-| Where it is used                           | `find_pages_using_block_type`                                 | `GET /block-types/{id}/usage`                           |
-| Export and import                          | `export_block_types`, `import_block_types`                    | `.tcblocks` files                                       |
+| Action                                     | MCP tool                                                      | API below `/api/v1/sites/{siteId}`                        |
+| ------------------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------- |
+| List and read                              | `list_block_types`, `read_block_type`                         | `GET /block-types`, `GET /block-types/{id}`               |
+| Starters (icon list, feature cards, steps) | `list_block_type_starters`                                    | `GET /block-types/starters`                               |
+| Check a definition without saving          | `validate_block_type`                                         | `POST /block-types/validate`                              |
+| Preview an unsaved definition              | `preview_block_type`                                          | `POST /block-types/preview`                               |
+| Create, update, delete                     | `create_block_type`, `update_block_type`, `delete_block_type` | `POST /block-types`, `PATCH`/`DELETE /block-types/{id}`   |
+| Where it is used                           | `find_pages_using_block_type`                                 | `GET /block-types/{id}/usage`                             |
+| Export and import                          | `export_block_types`, `import_block_types`                    | `GET /blocks/export`, `POST /blocks/import` (`.tcblocks`) |
 
 The preview uses the same rendering pipeline, Site render version, theme, named
 styles and other block types as publication. It does **not** execute block

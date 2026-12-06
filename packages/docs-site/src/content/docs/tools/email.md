@@ -23,14 +23,13 @@ incoming routes and receipts.
 
 ## Outgoing email provider
 
-The account-sharing and campaign-limit options below require Extension runtime
-**0.47.0 or later**. Check the runtime installed by your host; older releases
-provide only each Site's own account. These options are prepared for that
-release and do not change an existing Cloud installation until it is upgraded.
+The account-sharing and campaign-limit options below are available from Core
+**0.3.52** (Extension runtime 0.47.0). Older releases provide only each Site's
+own account.
 
 Each Site chooses its own outgoing account and campaign budget in **Settings →
 Integrations → Email & notifications**. An Organization owner can configure a
-shared account under **Account settings → Organization email** and explicitly
+shared account under **Account → Organization email** and explicitly
 allow individual Sites to use it. New Sites receive no access automatically.
 The Site administrator then chooses the Organization account; granting access
 alone does not switch the Site's sender.
@@ -120,11 +119,11 @@ set_email_settings type="smtp" from="hello@acme.com" reply_to="support@acme.com"
   config={ host: "smtp.example.com", port: 587, secure: false, user: "hello@acme.com", password: "…" }
 ```
 
-| Provider | `config` fields                                                                  |
-| -------- | -------------------------------------------------------------------------------- |
-| Postmark | `server_token` (secret, required), `message_stream`                              |
-| SMTP     | `host` (required), `port`, `secure`, `user`, `password` (secret)                 |
-| SES      | `region`, `access_key_id` and `secret_access_key` (secrets), `configuration_set` |
+| Provider | `config` fields                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------- |
+| Postmark | `server_token` (secret, required), `message_stream`                                            |
+| SMTP     | `host` (required), `port`, `secure`, `user`, `password` (secret)                               |
+| SES      | `region`, `access_key_id` and `secret_access_key` (secrets), `configuration_set`, all required |
 
 Validation is the same as in the portal: an unknown provider, a missing `from`
 or a missing required field returns `400`. An SMTP `port` must be 26, 465, 587,

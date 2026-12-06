@@ -1,6 +1,7 @@
 # Fonts, menus, site fields, live snippets and templates
 
-Status: implemented on stacked branches, not released (2026-11-08): menus
+Status: implemented on stacked branches (2026-11-08) and released from Core 0.3.9
+(tag `core-v0.3.9`): menus
 (#178), site fields (#179), live snippets (#180), fonts (#181), `.typeroll`
 packages (#182), the organization collection and the builder role (#183),
 block copy and paste (#184), new sites from templates (#185), and templates

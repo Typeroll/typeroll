@@ -369,7 +369,7 @@ that read and needs an organization key.
 
 ### Local builds and build agents
 
-In development for the next Core release. The Typeroll Build Agent app builds
+Available from Core 0.3.80. The Typeroll Build Agent app builds
 publications on a person's own computer, with the cloud engine as fallback.
 See [Build on your own computer](../../guides/build-on-your-own-computer/).
 These tools need an organization API key, or a personal connection, of an

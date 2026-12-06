@@ -87,15 +87,16 @@ availability, mail and incident response. Typeroll never proxies the request.
   ids registered by several organizations before reservations remain valid,
   and a new registration can still take an id whose only prior registrations
   have neither a reservation nor a public catalog entry. Operators close that
-  window by running `scripts/audit-extension-ids.mjs` (dry run by default;
-  `--apply --confirm-project` reserves ids with a single owner) and resolve
+  window by running `scripts/audit-extension-ids.mjs --project <id>` (dry run by
+  default; `--apply --confirm-project <id>` reserves ids with a single owner) and resolve
   contested ids it reports manually. Providers close it independently by
   requiring `developer_org_id`. Changing `aud` would break every deployed
   provider, so the audience stays the bare id for now; a later protocol
   version is planned to use `typeroll:ext:{developer_org_id}:{extension_id}`
   after an announced deprecation window in which both forms are accepted.
-- The in-process rate limiter is per portal process. Horizontally scaled
-  installations should replace it with a shared limiter.
+- Rate limits are fixed-window counters in the document store, shared by all
+  portal isolates. They are abuse controls, not a provider's own capacity
+  protection.
 - A recipient URL may leak through the recipient's browser, extensions or
   screenshots before Typeroll consumes it. Tokens must not be permanent bearer
   credentials for high-risk actions.

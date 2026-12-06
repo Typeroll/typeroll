@@ -1,6 +1,6 @@
 # @typeroll/shared
 
-The data contract between the portal and the site renderer. Pure TypeScript with no runtime code.
+The data contract between the portal and the site renderer: document types, path helpers, defaults and the shared block renderer. Plain TypeScript with one small runtime dependency (`htmlparser2`).
 
 ## One Page model
 
@@ -27,12 +27,12 @@ release. See the [model guide](https://typeroll.com/docs/tools/content-types/) a
 
 1. Add the TypeScript interface to `src/types.ts`.
 2. Add `paths.xxx(...)` helpers at the bottom of the file. Convention: a function per resource name (e.g. `paths.pages(orgId, siteId)` for the collection, `paths.page(orgId, siteId, id)` for one doc).
-3. Both backends consume the same path strings — Firestore uses them as document/collection refs, the fixtures backend treats them as filesystem paths.
+3. Every store backend consumes the same path strings — the SQL document store (Durable Objects in production, SQLite locally) uses them as document keys, the fixtures backend treats them as filesystem paths.
 
 ## Important constraints
 
-- **`id` is never stored.** It's the doc filename (fixtures) or the Firestore snapshot id, injected on read by the datastore wrapper. Don't add `id: string` to a write payload — and if you must round-trip a fetched doc, the store's `setDoc` will strip `id` for you, but be explicit about it in new code.
-- **No runtime deps.** Other packages import types from here and the path helpers. Don't import runtime libraries.
+- **`id` is never stored.** It's the last path segment (the filename for fixtures), injected on read by the datastore. Don't add `id: string` to a write payload — and if you must round-trip a fetched doc, the store's `setDoc` will strip `id` for you, but be explicit about it in new code.
+- **Minimal runtime deps.** Other packages import types, path helpers and the renderer from here. Keep the dependency list to `htmlparser2`; don't add runtime libraries.
 
 See the root [`AGENTS.md`](../../AGENTS.md) and [`docs/`](../../docs/) for the
 bigger picture.
