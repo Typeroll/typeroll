@@ -2,175 +2,238 @@ import { button, el } from './dialog-kit';
 
 /** A crop in the picture's own pixels. */
 export interface CropRect { x: number; y: number; w: number; h: number }
+export interface Size { width: number; height: number }
 
-const ASPECTS: Array<[string, number | 'original' | null]> = [
-  ['Free', null], ['Original', 'original'], ['Square', 1], ['4:5', 4 / 5], ['3:2', 3 / 2], ['16:9', 16 / 9], ['9:16', 9 / 16],
-];
 /** Most browsers, iOS Safari above all, refuse canvases larger than this. */
 export const MAX_CANVAS_PIXELS = 16_000_000;
 const PREVIEW_WIDTH = 1600;
+const SHAPES: Array<[string, number | 'original' | 'exact']> = [
+  ['Original', 'original'], ['Square', 1], ['4:5', 4 / 5], ['3:2', 3 / 2], ['16:9', 16 / 9], ['9:16', 9 / 16], ['Exact size', 'exact'],
+];
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/**
- * The largest rectangle of `aspect` (width / height) centred on `around`
- * that fits the picture.
- */
-export function fitAspect(width: number, height: number, aspect: number, around?: CropRect): CropRect {
-  let w = width, h = w / aspect;
-  if (h > height) { h = height; w = h * aspect; }
-  const cx = around ? around.x + around.w / 2 : width / 2, cy = around ? around.y + around.h / 2 : height / 2;
-  return { x: clamp(cx - w / 2, 0, width - w), y: clamp(cy - h / 2, 0, height - h), w, h };
+/** The largest crop of `aspect` (width / height) the picture covers, centred on `around` (the picture's centre by default). */
+export function coverCrop(picture: Size, aspect: number, around?: { x: number; y: number }): CropRect {
+  const w = Math.min(picture.width, picture.height * aspect), h = w / aspect;
+  const cx = around?.x ?? picture.width / 2, cy = around?.y ?? picture.height / 2;
+  return { x: clamp(cx - w / 2, 0, picture.width - w), y: clamp(cy - h / 2, 0, picture.height - h), w, h };
+}
+
+/** Moves the picture under the frame: the crop moves the other way, and stays on the picture. */
+export function panCrop(rect: CropRect, dx: number, dy: number, picture: Size): CropRect {
+  return { ...rect, x: clamp(rect.x - dx, 0, picture.width - rect.w), y: clamp(rect.y - dy, 0, picture.height - rect.h) };
 }
 
 /**
- * Resizes a crop by dragging one corner, the opposite corner fixed, keeping
- * the aspect when there is one, inside the picture and at least `min` wide.
+ * Scales the picture under the frame by `factor` (above 1 enlarges it, so the
+ * crop takes less of it), keeping the point `around` (picture pixels) where it
+ * is, the crop between `minWidth` and the whole picture.
  */
-export function resizeCrop(start: CropRect, corner: 'nw' | 'ne' | 'sw' | 'se', dx: number, dy: number, bounds: { width: number; height: number }, aspect: number | null, min = 16): CropRect {
-  const west = corner.includes('w'), north = corner.includes('n');
-  const fixedX = west ? start.x + start.w : start.x, fixedY = north ? start.y + start.h : start.y;
-  const roomX = west ? fixedX : bounds.width - fixedX, roomY = north ? fixedY : bounds.height - fixedY;
-  let w = clamp(start.w + (west ? -dx : dx), min, roomX);
-  let h = clamp(start.h + (north ? -dy : dy), min, roomY);
-  if (aspect) {
-    // Follow the larger movement, then fit both within the room on that side.
-    if (Math.abs(dx) * start.h >= Math.abs(dy) * start.w) h = w / aspect; else w = h * aspect;
-    if (w > roomX) { w = roomX; h = w / aspect; }
-    if (h > roomY) { h = roomY; w = h * aspect; }
-    if (w < min) { w = min; h = w / aspect; }
-  }
-  return { x: west ? fixedX - w : fixedX, y: north ? fixedY - h : fixedY, w, h };
+export function zoomCrop(rect: CropRect, factor: number, picture: Size, minWidth: number, around?: { x: number; y: number }): CropRect {
+  const aspect = rect.w / rect.h;
+  const maxWidth = Math.min(picture.width, picture.height * aspect);
+  const w = clamp(rect.w / factor, Math.min(minWidth, maxWidth), maxWidth), h = w / aspect;
+  const point = around ?? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+  const ratio = w / rect.w;
+  return { x: clamp(point.x - (point.x - rect.x) * ratio, 0, picture.width - w), y: clamp(point.y - (point.y - rect.y) * ratio, 0, picture.height - h), w, h };
 }
 
 /** Whole pixels, inside the picture. */
-export function roundCrop(rect: CropRect, width: number, height: number): CropRect {
-  const x = clamp(Math.round(rect.x), 0, width - 1), y = clamp(Math.round(rect.y), 0, height - 1);
-  return { x, y, w: clamp(Math.round(rect.w), 1, width - x), h: clamp(Math.round(rect.h), 1, height - y) };
+export function roundCrop(rect: CropRect, picture: Size): CropRect {
+  const x = clamp(Math.round(rect.x), 0, picture.width - 1), y = clamp(Math.round(rect.y), 0, picture.height - 1);
+  return { x, y, w: clamp(Math.round(rect.w), 1, picture.width - x), h: clamp(Math.round(rect.h), 1, picture.height - y) };
 }
 
-/** The output size of a crop, scaled down when the canvas would be too large. */
-export function outputSize(rect: CropRect): { width: number; height: number; scaled: boolean } {
-  const area = rect.w * rect.h;
-  if (area <= MAX_CANVAS_PIXELS) return { width: Math.round(rect.w), height: Math.round(rect.h), scaled: false };
+/**
+ * The size the crop is written at: an exact size when one is asked for,
+ * otherwise the crop's own pixels; either way made smaller when a browser
+ * could not draw it.
+ */
+export function outputSize(rect: CropRect, exact?: Size | null): Size & { scaled: boolean; enlarged: boolean } {
+  const wanted = exact ?? { width: Math.round(rect.w), height: Math.round(rect.h) };
+  const enlarged = Boolean(exact && (exact.width > rect.w + 0.5 || exact.height > rect.h + 0.5));
+  const area = wanted.width * wanted.height;
+  if (area <= MAX_CANVAS_PIXELS) return { ...wanted, scaled: false, enlarged };
   const scale = Math.sqrt(MAX_CANVAS_PIXELS / area);
-  return { width: Math.floor(rect.w * scale), height: Math.floor(rect.h * scale), scaled: true };
+  return { width: Math.floor(wanted.width * scale), height: Math.floor(wanted.height * scale), scaled: true, enlarged };
 }
 
-/** Draws the crop and encodes it; the type is what the browser actually wrote. */
-export async function exportCrop(source: CanvasImageSource, rect: CropRect, type: string, quality = 0.92): Promise<Blob> {
-  const size = outputSize(rect);
+/** Draws the crop at its output size and encodes it; the blob's type is what the browser actually wrote. */
+export async function exportCrop(source: CanvasImageSource, rect: CropRect, type: string, exact?: Size | null, quality = 0.92): Promise<Blob> {
+  const size = outputSize(rect, exact);
   const canvas = el('canvas'); canvas.width = size.width; canvas.height = size.height;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('This browser cannot crop pictures.');
   context.imageSmoothingQuality = 'high';
   context.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, size.width, size.height);
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality));
-  if (!blob) throw new Error('The cropped picture could not be made. Try a smaller crop.');
+  if (!blob) throw new Error('The cropped picture could not be made. Try a smaller size.');
   return blob;
 }
 
 export interface CropEditor {
   element: HTMLElement;
   crop(): CropRect;
-  /** True while the crop is the whole picture. */
+  /** The exact output size asked for, or null for the crop's own pixels. */
+  exact(): Size | null;
+  /** True while nothing is cut off and no size is asked for. */
   whole(): boolean;
 }
 
+let editors = 0;
+
 /**
- * Crop by hand: drag the frame to move it, its corners to resize it, or use
- * the arrow keys (Shift and an arrow key resize). A shape keeps the frame's
- * aspect. Touch, pen and mouse alike.
+ * Crop by moving the picture under a fixed frame: drag it, pinch or scroll to
+ * scale it, or use the arrow keys and + and −. The frame has a shape, or an
+ * exact size in pixels that the crop is written at.
  */
-export function cropEditor(image: CanvasImageSource & { width: number; height: number }, onChange?: (rect: CropRect) => void): CropEditor {
-  const width = image.width, height = image.height;
-  let rect: CropRect = { x: 0, y: 0, w: width, h: height };
-  let aspect: number | null = null;
+export function cropEditor(image: CanvasImageSource & { width: number; height: number }): CropEditor {
+  const picture = { width: image.width, height: image.height };
+  const id = ++editors;
+  let aspect = picture.width / picture.height;
+  let exact: Size | null = null;
+  let rect = coverCrop(picture, aspect);
+  const minWidth = () => Math.max(16, Math.min(picture.width, picture.height * aspect) / 20);
 
   const root = el('div', 'tr-crop');
   const shapes = el('div', 'tr-mp__kinds'); shapes.setAttribute('role', 'group'); shapes.setAttribute('aria-label', 'Shape of the crop');
-  const stage = el('div', 'tr-crop__stage');
-  const canvas = el('canvas', 'tr-crop__image');
-  const scale = Math.min(1, PREVIEW_WIDTH / width);
-  canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
-  canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
-  canvas.setAttribute('aria-hidden', 'true');
-  const frame = el('div', 'tr-crop__frame');
-  frame.tabIndex = 0; frame.setAttribute('role', 'img');
-  const corners = (['nw', 'ne', 'sw', 'se'] as const).map(corner => {
-    const handle = el('span', `tr-crop__handle tr-crop__handle--${corner}`); handle.dataset.corner = corner; return handle;
-  });
-  frame.append(...corners);
-  stage.append(canvas, frame);
-  const size = el('p', 'tr-crop__size'); size.setAttribute('aria-live', 'polite');
-  const reset = button('Whole picture');
-  const tools = el('div', 'tr-crop__tools'); tools.append(size, reset);
-
-  const render = () => {
-    frame.style.left = `${(rect.x / width) * 100}%`; frame.style.top = `${(rect.y / height) * 100}%`;
-    frame.style.width = `${(rect.w / width) * 100}%`; frame.style.height = `${(rect.h / height) * 100}%`;
-    const out = outputSize(roundCrop(rect, width, height));
-    size.textContent = `${out.width} × ${out.height} px${out.scaled ? ' (made smaller to fit the browser)' : ''}`;
-    frame.setAttribute('aria-label', `Crop: ${out.width} × ${out.height} pixels. Arrow keys move it; Shift and an arrow key change its size.`);
-    reset.disabled = rect.x === 0 && rect.y === 0 && rect.w === width && rect.h === height;
-    onChange?.(roundCrop(rect, width, height));
+  const exactRow = el('div', 'tr-crop__exact'); exactRow.hidden = true;
+  const number = (text: string) => {
+    const wrap = el('label', 'tr-crop__number');
+    const input = el('input'); input.type = 'number'; input.inputMode = 'numeric'; input.min = '1'; input.max = '8000'; input.step = '1';
+    wrap.append(el('span', '', `${text} (px)`), input);
+    return { wrap, input };
   };
-  const setAspect = (value: number | null) => {
-    aspect = value;
-    if (value) rect = fitAspect(width, height, value, rect);
+  const exactWidth = number('Width'), exactHeight = number('Height');
+  exactRow.append(exactWidth.wrap, el('span', 'tr-crop__times', '×'), exactHeight.wrap);
+
+  const stage = el('div', 'tr-crop__stage');
+  stage.tabIndex = 0; stage.setAttribute('role', 'application');
+  stage.setAttribute('aria-roledescription', 'crop'); stage.setAttribute('aria-describedby', `tr-crop-help-${id}`);
+  const canvas = el('canvas', 'tr-crop__picture');
+  const scale = Math.min(1, PREVIEW_WIDTH / picture.width);
+  canvas.width = Math.max(1, Math.round(picture.width * scale)); canvas.height = Math.max(1, Math.round(picture.height * scale));
+  canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const frame = el('div', 'tr-crop__frame'); frame.setAttribute('aria-hidden', 'true');
+  stage.append(canvas, frame);
+  const zoom = el('input', 'tr-crop__zoom'); zoom.type = 'range'; zoom.min = '0'; zoom.max = '1000'; zoom.step = '1';
+  zoom.setAttribute('aria-label', 'Scale the picture');
+  const help = el('p', 'tr-crop__help', 'Drag the picture to move it under the frame; pinch, scroll or use the slider to scale it. Arrow keys move it, + and − scale it.');
+  help.id = `tr-crop-help-${id}`;
+  const size = el('p', 'tr-crop__size'); size.setAttribute('aria-live', 'polite');
+  root.append(shapes, exactRow, stage, zoom, size, help);
+
+  // Frame inside the stage, in stage pixels; the picture is laid out around it.
+  const layout = () => {
+    const width = stage.clientWidth || 320;
+    const height = Math.min(Math.max(220, width * 0.75), (typeof innerHeight === 'number' ? innerHeight : 800) * 0.5);
+    stage.style.height = `${Math.round(height)}px`;
+    const pad = 16;
+    let fw = width - pad * 2, fh = fw / aspect;
+    if (fh > height - pad * 2) { fh = height - pad * 2; fw = fh * aspect; }
+    return { fw, fh, left: (width - fw) / 2, top: (height - fh) / 2 };
+  };
+  const render = () => {
+    const box = layout();
+    const k = box.fw / rect.w;
+    frame.style.cssText = `left:${box.left}px;top:${box.top}px;width:${box.fw}px;height:${box.fh}px`;
+    canvas.style.width = `${picture.width * k}px`; canvas.style.height = `${picture.height * k}px`;
+    canvas.style.transform = `translate(${box.left - rect.x * k}px, ${box.top - rect.y * k}px)`;
+    const max = Math.min(picture.width, picture.height * aspect);
+    zoom.value = String(Math.round((Math.log(max / rect.w) / Math.log(max / minWidth() || 2)) * 1000) || 0);
+    const out = outputSize(roundCrop(rect, picture), exact);
+    size.textContent = `${out.width} × ${out.height} px${out.enlarged ? ' — the crop is smaller than this, so the picture is enlarged and may look soft' : ''}${out.scaled ? ' (made smaller to fit the browser)' : ''}`;
+    stage.setAttribute('aria-label', `Crop of ${out.width} by ${out.height} pixels`);
+  };
+  const setShape = (value: number | 'original' | 'exact') => {
+    exactRow.hidden = value !== 'exact';
+    if (value === 'exact') {
+      if (!exactWidth.input.value) { const r = roundCrop(rect, picture); exactWidth.input.value = String(r.w); exactHeight.input.value = String(r.h); }
+      applyExact();
+      return;
+    }
+    exact = null;
+    aspect = value === 'original' ? picture.width / picture.height : value;
+    rect = coverCrop(picture, aspect, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
     render();
   };
-  const shapeButtons = ASPECTS.map(([label, value]) => {
+  const applyExact = () => {
+    const width = Math.round(Number(exactWidth.input.value)), height = Math.round(Number(exactHeight.input.value));
+    if (!(width >= 1 && height >= 1 && width <= 8000 && height <= 8000)) return;
+    exact = { width, height };
+    aspect = width / height;
+    const centre = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+    // As close as possible to the asked size without enlarging, else the whole picture.
+    const cover = coverCrop(picture, aspect, centre);
+    rect = cover.w > width ? zoomCrop(cover, cover.w / width, picture, minWidth(), centre) : cover;
+    render();
+  };
+  exactWidth.input.addEventListener('input', applyExact); exactHeight.input.addEventListener('input', applyExact);
+  const shapeButtons = SHAPES.map(([label, value]) => {
     const node = button(label);
-    node.setAttribute('aria-pressed', String(value === null));
+    node.setAttribute('aria-pressed', String(value === 'original'));
     node.addEventListener('click', () => {
       for (const other of shapeButtons) other.setAttribute('aria-pressed', String(other === node));
-      setAspect(value === 'original' ? width / height : value);
+      setShape(value);
     });
     shapes.append(node);
     return node;
   });
-  reset.addEventListener('click', () => {
-    rect = aspect ? fitAspect(width, height, aspect) : { x: 0, y: 0, w: width, h: height };
-    render();
-  });
 
-  let drag: { id: number; x: number; y: number; start: CropRect; corner: 'nw' | 'ne' | 'sw' | 'se' | null } | null = null;
-  frame.addEventListener('pointerdown', (event) => {
+  const toPicture = (clientX: number, clientY: number) => {
+    const bounds = stage.getBoundingClientRect(), box = layout(), k = box.fw / rect.w;
+    return { x: rect.x + (clientX - bounds.left - box.left) / k, y: rect.y + (clientY - bounds.top - box.top) / k };
+  };
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinch: { distance: number; rect: CropRect } | null = null;
+  const spread = () => { const [a, b] = [...pointers.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  stage.addEventListener('pointerdown', (event) => {
     event.preventDefault();
-    try { frame.setPointerCapture(event.pointerId); } catch { /* a pointer the browser no longer tracks */ }
-    const corner = (event.target as HTMLElement).dataset?.corner as 'nw' | 'ne' | 'sw' | 'se' | undefined;
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, start: { ...rect }, corner: corner ?? null };
-    frame.focus({ preventScroll: true });
+    try { stage.setPointerCapture(event.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2) pinch = { distance: spread() || 1, rect: { ...rect } };
+    stage.focus({ preventScroll: true });
   });
-  frame.addEventListener('pointermove', (event) => {
-    if (!drag || drag.id !== event.pointerId) return;
-    const shown = stage.getBoundingClientRect();
-    if (!shown.width || !shown.height) return;
-    const dx = ((event.clientX - drag.x) / shown.width) * width, dy = ((event.clientY - drag.y) / shown.height) * height;
-    rect = drag.corner
-      ? resizeCrop(drag.start, drag.corner, dx, dy, { width, height }, aspect, Math.max(16, width / 100))
-      : { ...drag.start, x: clamp(drag.start.x + dx, 0, width - drag.start.w), y: clamp(drag.start.y + dy, 0, height - drag.start.h) };
+  stage.addEventListener('pointermove', (event) => {
+    const last = pointers.get(event.pointerId);
+    if (!last) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      rect = zoomCrop(pinch.rect, spread() / pinch.distance, picture, minWidth(), toPicture((a!.x + b!.x) / 2, (a!.y + b!.y) / 2));
+    } else if (pointers.size === 1) {
+      const k = layout().fw / rect.w;
+      rect = panCrop(rect, (event.clientX - last.x) / k, (event.clientY - last.y) / k, picture);
+    }
     render();
   });
-  const end = (event: PointerEvent) => { if (drag?.id === event.pointerId) drag = null; };
-  frame.addEventListener('pointerup', end); frame.addEventListener('pointercancel', end);
-  frame.addEventListener('keydown', (event) => {
-    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-    if (!step) return;
+  const release = (event: PointerEvent) => { pointers.delete(event.pointerId); if (pointers.size < 2) pinch = null; };
+  stage.addEventListener('pointerup', release); stage.addEventListener('pointercancel', release);
+  stage.addEventListener('wheel', (event) => {
     event.preventDefault();
-    const dx = step[0]! * width / 100, dy = step[1]! * height / 100;
-    rect = event.shiftKey
-      ? resizeCrop(rect, 'se', dx, dy, { width, height }, aspect, Math.max(16, width / 100))
-      : { ...rect, x: clamp(rect.x + dx, 0, width - rect.w), y: clamp(rect.y + dy, 0, height - rect.h) };
+    rect = zoomCrop(rect, event.deltaY < 0 ? 1.08 : 1 / 1.08, picture, minWidth(), toPicture(event.clientX, event.clientY));
+    render();
+  }, { passive: false });
+  stage.addEventListener('keydown', (event) => {
+    const move = ({ ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] } as Record<string, number[]>)[event.key];
+    if (move) { event.preventDefault(); rect = panCrop(rect, move[0]! * rect.w / 50, move[1]! * rect.h / 50, picture); render(); return; }
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); rect = zoomCrop(rect, 1.1, picture, minWidth()); render(); }
+    if (event.key === '-' || event.key === '_') { event.preventDefault(); rect = zoomCrop(rect, 1 / 1.1, picture, minWidth()); render(); }
+  });
+  zoom.addEventListener('input', () => {
+    const max = Math.min(picture.width, picture.height * aspect);
+    const width = max / Math.pow(max / minWidth(), Number(zoom.value) / 1000);
+    rect = zoomCrop(rect, rect.w / width, picture, minWidth());
     render();
   });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => render()).observe(stage);
+  queueMicrotask(render);
 
-  root.append(shapes, stage, tools);
-  render();
   return {
     element: root,
-    crop: () => roundCrop(rect, width, height),
-    whole: () => { const r = roundCrop(rect, width, height); return r.x === 0 && r.y === 0 && r.w === width && r.h === height; },
+    crop: () => roundCrop(rect, picture),
+    exact: () => exact,
+    whole: () => { const r = roundCrop(rect, picture); return !exact && r.x === 0 && r.y === 0 && r.w === picture.width && r.h === picture.height; },
   };
 }

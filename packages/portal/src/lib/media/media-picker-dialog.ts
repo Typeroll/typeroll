@@ -3,7 +3,7 @@ import { mediaReadiness } from './readiness';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaKind, type MediaKind } from './media-search';
 import { button, el, injectMediaDialogStyles } from './dialog-kit';
-import { createMediaVariant, deleteMediaFile, editMediaDetails } from './media-actions';
+import { openMediaDetail } from './media-detail-dialog';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
 import { describeLibraryFile, libraryFilename, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 
@@ -32,7 +32,11 @@ export interface MediaPickerOptions {
   upload?: boolean;
   /** Open straight on uploading this file: name it, describe it, send it. */
   file?: File;
-  /** Offer editing, making a variant of and deleting each file (on by default). */
+  /**
+   * Clicking a file opens its details, where it can be chosen, edited,
+   * replaced, deleted or made into a variant (on by default). Off, a click
+   * chooses the file.
+   */
   manage?: boolean;
   /** Closes the picker without a choice. */
   signal?: AbortSignal;
@@ -48,7 +52,6 @@ const THUMB = 240;
 
 
 const extension = (item: Media) => (/\.([a-z0-9]{1,5})$/i.exec(item.filename ?? '')?.[1] ?? item.mime_type?.split('/')[1] ?? 'file').toUpperCase();
-const sizeText = (bytes: number | undefined) => !bytes ? '' : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 /** The words a tile shows and a screen reader reads. */
 export const mediaLabel = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
 
@@ -136,9 +139,12 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const grid = el('ul', 'tr-mp__grid');
   grid.setAttribute('role', 'listbox'); grid.setAttribute('aria-labelledby', titleId);
   if (multiple) grid.setAttribute('aria-multiselectable', 'true');
+  const keysHelp = el('p', '', multiple ? 'Enter opens a file\'s details; Space chooses it or leaves it out.' : 'Enter opens a file\'s details; Space chooses it.');
+  keysHelp.id = `${titleId}-keys`; keysHelp.hidden = true;
+  if (manage) grid.setAttribute('aria-describedby', keysHelp.id);
   const status = el('p', 'tr-mp__status'); status.setAttribute('role', 'status');
   const more = button('Show more', 'tr-mp__more'); more.hidden = true;
-  const library = el('div'); library.append(grid, status, more);
+  const library = el('div'); library.append(keysHelp, grid, status, more);
   const panel = el('form', 'tr-mp__up'); panel.hidden = true; panel.noValidate = true;
   const body = el('div', 'tr-mp__body'); body.append(library, panel);
 
@@ -176,11 +182,11 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     tile.setAttribute('aria-selected', String(chosen.has(item.id)));
     const readiness = mediaReadiness(item);
     const label = mediaLabel(item);
-    const meta = [item.width && item.height ? `${item.width} × ${item.height}` : '', sizeText(item.size_bytes)].filter(Boolean).join(' · ');
+    const meta = item.width && item.height ? `${item.width} × ${item.height}` : '';
     tile.append(thumbnail(item), el('span', 'tr-mp__name', label), el('span', 'tr-mp__meta', readiness.selectable ? meta || extension(item) : readiness.state === 'failed' ? 'Unavailable' : 'Not ready yet'));
     const mark = Object.hasOwn(marks, item.id) ? String(marks[item.id]).slice(0, 24) : '';
     if (mark) tile.querySelector('.tr-mp__thumb')?.append(el('span', 'tr-mp__mark', mark));
-    if (multiple) tile.append(el('span', 'tr-mp__check', '✓'));
+    if (multiple && !manage) tile.append(el('span', 'tr-mp__check', '✓'));
     tile.setAttribute('aria-label', [label, mark, readiness.selectable ? '' : readiness.state === 'failed' ? 'unavailable' : 'not ready yet'].filter(Boolean).join(', '));
     if (!readiness.selectable) { tile.setAttribute('aria-disabled', 'true'); if (readiness.message) tile.title = readiness.message; }
     if (mediaKind(item) === 'video') {
@@ -190,19 +196,21 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       tile.addEventListener('mouseenter', play); tile.addEventListener('mouseleave', stop);
       tile.addEventListener('focus', play); tile.addEventListener('blur', stop);
     }
-    tile.addEventListener('click', () => choose(item, tile));
     li.append(tile);
-    if (manage) {
-      li.className = 'tr-mp__item';
-      const actions = button('⋯', 'tr-mp__menu-button');
-      actions.tabIndex = -1; actions.setAttribute('aria-haspopup', 'menu'); actions.setAttribute('aria-expanded', 'false');
-      actions.setAttribute('aria-label', `Edit, make a variant of or delete ${label}`);
-      actions.addEventListener('click', (event) => { event.stopPropagation(); openMenu(item, actions); });
-      tile.setAttribute('aria-keyshortcuts', 'Shift+F10');
-      tile.addEventListener('keydown', (event) => {
-        if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); openMenu(item, actions); }
-      });
-      li.append(actions);
+    if (!manage) { tile.addEventListener('click', () => choose(item, tile)); return li; }
+    // A click opens the details; Space chooses, as does the round button when several can be chosen.
+    li.className = 'tr-mp__item';
+    tile.setAttribute('aria-haspopup', 'dialog');
+    tile.addEventListener('click', () => void details(item));
+    tile.addEventListener('keydown', (event) => { if (event.key === ' ') { event.preventDefault(); choose(item, tile); } });
+    tile.addEventListener('keyup', (event) => { if (event.key === ' ') event.preventDefault(); });
+    if (multiple) {
+      const pick = button('✓', 'tr-mp__select');
+      pick.tabIndex = -1; pick.setAttribute('aria-hidden', 'true');
+      pick.setAttribute('aria-pressed', String(chosen.has(item.id)));
+      pick.title = 'Choose'; pick.disabled = !readiness.selectable;
+      pick.addEventListener('click', () => choose(item, tile));
+      li.append(pick);
     }
     return li;
   };
@@ -255,14 +263,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     dialog.remove();
     opener?.focus?.();
   };
-  // ── What can be done to a file: edit, make a variant, delete ─────────────
-  let menu: HTMLElement | null = null;
-  const closeMenu = (focus?: HTMLElement) => {
-    if (!menu) return;
-    menu.remove(); menu = null;
-    for (const node of grid.querySelectorAll('[aria-expanded="true"]')) node.setAttribute('aria-expanded', 'false');
-    focus?.focus();
-  };
+  // ── A file's details: choose, edit, replace, delete, make a variant ──────
   const tileOf = (id: string) => grid.querySelector<HTMLButtonElement>(`.tr-mp__tile[data-id="${CSS.escape(id)}"]`);
   const redraw = (item: Media) => {
     const at = items.findIndex(other => other.id === item.id);
@@ -288,50 +289,21 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     search.value = '';
     void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is saved. It can be chosen when it is ready.`; });
   };
-  function openMenu(item: Media, anchor: HTMLButtonElement) {
-    closeMenu();
-    const list = el('div', 'tr-mp__menu'); list.setAttribute('role', 'menu'); list.setAttribute('aria-label', mediaLabel(item));
-    const entry = (text: string, run: () => Promise<void>) => {
-      const node = button(text); node.setAttribute('role', 'menuitem'); node.tabIndex = -1;
-      node.addEventListener('click', () => { closeMenu(); void run().catch(error => { status.textContent = error instanceof Error ? error.message : 'That did not work.'; }); });
-      list.append(node);
-      return node;
-    };
-    const ready = mediaReadiness(item).selectable;
-    const entries = [
-      entry('Edit…', async () => { const edited = await editMediaDetails({ siteId: options.siteId, item, signal: options.signal }); if (edited) redraw(edited); else tileOf(item.id)?.focus(); }),
-      ...(ready ? [entry(mediaKind(item) === 'image' ? 'Create variant and crop…' : 'Create variant…', async () => {
-        const created = await createMediaVariant({ siteId: options.siteId, item, signal: options.signal, confirmLabel: multiple ? 'Save variant' : 'Save and choose' });
-        if (created) added(created); else tileOf(item.id)?.focus();
-      })] : []),
-      entry('Delete…', async () => {
-        const outcome = await deleteMediaFile({ siteId: options.siteId, item, signal: options.signal,
-          pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
-        if (!outcome) { tileOf(item.id)?.focus(); return; }
-        forget(item.id);
-        status.textContent = 'replacedBy' in outcome ? `${mediaLabel(item)} now shows ${mediaLabel(outcome.replacedBy)} from the next publication.`
-          : outcome.warnings.length ? `${mediaLabel(item)} is deleted. ${outcome.warnings.join(' ')}` : `${mediaLabel(item)} is deleted.`;
-      }),
-    ];
-    list.addEventListener('keydown', (event) => {
-      const at = entries.indexOf(document.activeElement as HTMLButtonElement);
-      if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(tileOf(item.id) ?? anchor); }
-      else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); entries[(at + (event.key === 'ArrowDown' ? 1 : entries.length - 1)) % entries.length]?.focus(); }
+  async function details(item: Media) {
+    const outcome = await openMediaDetail({
+      siteId: options.siteId, item, signal: options.signal,
+      chooseLabel: multiple ? (chosen.has(item.id) ? 'Leave out' : 'Choose') : 'Choose',
+      variantLabel: multiple ? 'Save variant' : 'Save and choose',
+      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null,
     });
-    const li = anchor.closest('li')!;
-    li.append(list);
-    // Below the tile, or above it when the tile is at the bottom of the view.
-    const room = body.getBoundingClientRect().bottom - li.getBoundingClientRect().bottom;
-    // Opens towards the middle of the picker, so it stays on screen.
-    const middle = body.getBoundingClientRect().left + body.clientWidth / 2;
-    const tile = li.getBoundingClientRect();
-    if (tile.left + tile.width / 2 < middle) list.style.insetInlineStart = '0'; else list.style.insetInlineEnd = '0';
-    if (room < 140) list.style.bottom = '100%'; else list.style.top = '100%';
-    anchor.setAttribute('aria-expanded', 'true');
-    menu = list;
-    entries[0]?.focus();
+    if (done) return;
+    if (outcome.action === 'closed') { if (outcome.changed) redraw(outcome.item); else tileOf(item.id)?.focus(); return; }
+    if (outcome.action === 'chosen') { if (outcome.item !== item) redraw(outcome.item); const tile = tileOf(item.id); if (tile) choose(outcome.item, tile); return; }
+    if (outcome.action === 'created') { added(outcome.item); return; }
+    forget(item.id);
+    status.textContent = outcome.action === 'redirected' ? `${mediaLabel(item)} now shows ${mediaLabel(outcome.to)} from the next publication.`
+      : outcome.warnings.length ? `${mediaLabel(item)} is deleted. ${outcome.warnings.join(' ')}` : `${mediaLabel(item)} is deleted.`;
   }
-  dialog.addEventListener('pointerdown', (event) => { if (menu && !menu.contains(event.target as Node) && !(event.target as HTMLElement).closest?.('.tr-mp__menu-button')) closeMenu(); });
 
   function choose(item: Media, tile: HTMLButtonElement) {
     const readiness = mediaReadiness(item);
@@ -339,6 +311,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     if (!multiple) return finish([item]);
     if (chosen.has(item.id)) chosen.delete(item.id); else chosen.set(item.id, item);
     tile.setAttribute('aria-selected', String(chosen.has(item.id)));
+    tile.closest('li')?.querySelector('.tr-mp__select')?.setAttribute('aria-pressed', String(chosen.has(item.id)));
     updateCount();
   }
 

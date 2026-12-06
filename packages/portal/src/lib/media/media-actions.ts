@@ -1,16 +1,15 @@
 import type { Media } from '@typeroll/shared';
-import { button, el, modal, touchScreen } from './dialog-kit';
-import { cropEditor, exportCrop, type CropEditor } from './crop-editor';
-import { describeLibraryFile, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
+import { button, el, modal } from './dialog-kit';
+import { sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { mediaKind, type MediaKind } from './media-search';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaReadiness } from './readiness';
 
 /**
- * What can be done to one library file from the media picker and the media
- * library: edit its name and descriptions, make a variant (a copy with its
- * own name, cropped when it is a picture) and delete it, with a warning for
- * the pages that use it and the choice to show another file there instead.
+ * What can be done to one library file, shared by its details screen
+ * (media-detail-dialog.ts): the fields that describe it, replacing its
+ * bytes, and deleting it with a warning for the pages that use it and the
+ * choice to show another file there instead.
  */
 export interface MediaActionOptions {
   siteId: string;
@@ -18,14 +17,14 @@ export interface MediaActionOptions {
   signal?: AbortSignal;
 }
 
-const EXTENSION = /\.[a-z0-9]{1,5}$/i;
-const extensionOf = (name: string) => EXTENSION.exec(name)?.[0] ?? '';
-const baseOf = (name: string) => name.replace(EXTENSION, '');
-const label = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
-const siteUrl = (siteId: string, rest = '') => `/api/sites/${encodeURIComponent(siteId)}/media${rest}`;
+export const EXTENSION = /\.[a-z0-9]{1,5}$/i;
+export const extensionOf = (name: string) => EXTENSION.exec(name)?.[0] ?? '';
+export const baseOf = (name: string) => name.replace(EXTENSION, '');
+export const label = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
+export const siteUrl = (siteId: string, rest = '') => `/api/sites/${encodeURIComponent(siteId)}/media${rest}`;
 /** Pictures a browser can crop and write back in the same kind (not animation or vector graphics). */
-const CROPPABLE = /^image\/(jpeg|png|webp|avif|bmp)$/i;
-const WRITTEN: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+export const CROPPABLE = /^image\/(jpeg|png|webp|avif|bmp)$/i;
+export const WRITTEN: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 
 /**
  * The name a variant gets: the number at the end of the name counts up
@@ -74,7 +73,7 @@ function shell(title: string): Shell {
   return { dialog, form, heading, problem, progress: { box, bar, text }, actions, close };
 }
 
-function preview(item: Media): HTMLElement {
+export function preview(item: Media): HTMLElement {
   const box = el('div', 'tr-mp__preview');
   const kind = mediaKind(item);
   if (!mediaReadiness(item).selectable) box.textContent = 'Not ready yet';
@@ -85,7 +84,7 @@ function preview(item: Media): HTMLElement {
 }
 
 let fieldCount = 0;
-function field(text: string, control: HTMLInputElement | HTMLTextAreaElement, help?: string, suffix?: string): HTMLElement {
+export function field(text: string, control: HTMLInputElement | HTMLTextAreaElement, help?: string, suffix?: string): HTMLElement {
   const id = `tr-mp-field-${++fieldCount}`;
   const wrap = el('div', 'tr-mp__field');
   const name = el('label', '', text); name.htmlFor = id; control.id = id;
@@ -99,7 +98,7 @@ function field(text: string, control: HTMLInputElement | HTMLTextAreaElement, he
 }
 
 /** Filename (without its extension), alt text for pictures, title and caption. */
-function describeFields(item: Media, values: { name: string; alt: string; title: string; caption: string }, nameHelp: string, suffix: string) {
+export function describeFields(item: Media, values: { name: string; alt: string; title: string; caption: string }, nameHelp: string, suffix: string) {
   const name = el('input'); name.value = values.name; name.spellcheck = false; name.maxLength = 200; name.setAttribute('autocapitalize', 'off');
   const alt = el('textarea'); alt.rows = 2; alt.value = values.alt;
   const title = el('input'); title.value = values.title; title.maxLength = 300;
@@ -110,56 +109,20 @@ function describeFields(item: Media, values: { name: string; alt: string; title:
   return { nodes, name, alt, title, caption };
 }
 
-async function errorText(response: Response, fallback: string): Promise<string> {
+export async function errorText(response: Response, fallback: string): Promise<string> {
   const data = await response.json().catch(() => null) as { error?: unknown } | null;
   return typeof data?.error === 'string' ? data.error : fallback;
 }
 
-/** Edits a file's name and descriptions. Resolves with the updated file, or null when nothing was saved. */
-export async function editMediaDetails({ siteId, item, signal }: MediaActionOptions): Promise<Media | null> {
-  const ui = shell(`Edit ${label(item)}`);
-  const suffix = extensionOf(item.filename ?? '');
-  const fields = describeFields(item, { name: baseOf(item.filename ?? ''), alt: item.alt_text ?? '', title: item.title ?? '', caption: item.caption ?? '' },
-    'Part of the file\'s address. Renaming it changes that address from the next publication.', suffix);
-  const cancel = button('Cancel');
-  const save = el('button', 'tr-mp__primary', 'Save'); save.type = 'submit';
-  ui.actions.append(cancel, save);
-  ui.form.append(preview(item), ...fields.nodes, ui.problem, ui.actions);
-  const { result, settle } = modal<Media | null>(ui.dialog, null, signal);
-  ui.close.addEventListener('click', () => settle(null));
-  cancel.addEventListener('click', () => settle(null));
-  ui.form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const changes: Partial<Media> = {};
-    const filename = `${fields.name.value.trim().replace(/[\\/]+/g, '-')}${suffix}`;
-    if (!fields.name.value.trim()) { ui.problem.textContent = 'Enter a file name.'; ui.problem.hidden = false; fields.name.focus(); return; }
-    if (filename !== item.filename) changes.filename = filename;
-    for (const [key, control] of [['alt_text', fields.alt], ['title', fields.title], ['caption', fields.caption]] as const)
-      if (control.isConnected && control.value.trim() !== (item[key] ?? '')) changes[key] = control.value.trim();
-    if (!Object.keys(changes).length) return settle(null);
-    save.disabled = true; ui.problem.hidden = true; ui.dialog.dataset.busy = '1';
-    try {
-      const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) });
-      if (!response.ok) throw new Error(await errorText(response, 'The changes could not be saved.'));
-      settle({ ...item, ...changes });
-    } catch (error) {
-      ui.problem.textContent = error instanceof Error ? error.message : 'The changes could not be saved.'; ui.problem.hidden = false;
-      save.disabled = false; delete ui.dialog.dataset.busy;
-    }
-  });
-  if (!touchScreen()) fields.name.focus();
-  return result;
-}
-
 /** The file's bytes, read the way the browser reads the library (private files through their signed address). */
-async function fileBytes(item: Media): Promise<Blob> {
+export async function fileBytes(item: Media): Promise<Blob> {
   const response = await fetch(item.cdn_url, { credentials: 'same-origin' }).catch(() => null);
   if (!response?.ok) throw new Error('This file could not be read here, so no variant can be made from it.');
   return response.blob();
 }
 
 /** Names already in the library that look like this file's, so a variant's name is new. */
-async function takenNames(siteId: string, filename: string): Promise<string[]> {
+export async function takenNames(siteId: string, filename: string): Promise<string[]> {
   const words = baseOf(filename).replace(/[-_ ]?\d+$/, '').trim();
   try {
     const response = await fetch(`${siteUrl(siteId, '/search')}?${new URLSearchParams(words ? { q: words } : {})}`, { credentials: 'same-origin' });
@@ -167,98 +130,6 @@ async function takenNames(siteId: string, filename: string): Promise<string[]> {
     const page = await response.json() as { media?: Media[] };
     return (page.media ?? []).map(other => other.filename ?? '');
   } catch { return []; }
-}
-
-/**
- * Makes a variant: a copy with its own name and descriptions, cropped when
- * it is a picture. Resolves with the new file, or null when cancelled.
- */
-export async function createMediaVariant({ siteId, item, signal, confirmLabel }: MediaActionOptions & { confirmLabel?: string }): Promise<Media | null> {
-  const ui = shell(`Create a variant of ${label(item)}`);
-  const type = (item.mime_type ?? '').toLowerCase();
-  const croppable = CROPPABLE.test(type);
-  const fields = describeFields(item, { name: nextVariantName(item.filename ?? 'file'), alt: item.alt_text ?? '', title: item.title ?? '', caption: item.caption ?? '' },
-    'The variant is a new file with this name; the original stays as it is.', croppable ? WRITTEN[type] ?? '.png' : extensionOf(item.filename ?? ''));
-  const area = el('div', 'tr-mp__field');
-  const loading = el('p', 'tr-mp__note', croppable ? 'Loading the picture…' : 'A copy of the file with its own name and descriptions.');
-  area.append(croppable ? loading : preview(item));
-  if (!croppable) area.append(loading);
-  const cancel = button('Cancel');
-  const save = el('button', 'tr-mp__primary', confirmLabel ?? 'Save variant'); save.type = 'submit';
-  ui.actions.append(cancel, save);
-  ui.form.append(area, ...fields.nodes, ui.problem, ui.progress.box, ui.actions);
-  const { result, settle } = modal<Media | null>(ui.dialog, null, signal);
-  const stop = new AbortController();
-  const finish = (value: Media | null) => { stop.abort(); settle(value); };
-  ui.close.addEventListener('click', () => finish(null));
-  cancel.addEventListener('click', () => finish(null));
-  signal?.addEventListener('abort', () => stop.abort(), { once: true });
-
-  let source: Blob | null = null;
-  let editor: CropEditor | null = null;
-  let picture: ImageBitmap | null = null;
-  save.disabled = croppable;
-  const ready = (async () => {
-    if (!croppable) return;
-    try {
-      source = await fileBytes(item);
-      picture = await createImageBitmap(source);
-      editor = cropEditor(picture);
-      area.replaceChildren(editor.element);
-      save.disabled = false;
-    } catch (error) {
-      loading.textContent = error instanceof Error && error.message.startsWith('This file') ? error.message : 'This picture could not be opened for cropping.';
-      loading.className = 'tr-mp__problem';
-    }
-  })();
-  void (async () => {
-    const taken = await takenNames(siteId, item.filename ?? '');
-    if (taken.length && fields.name.value === nextVariantName(item.filename ?? 'file')) fields.name.value = nextVariantName(item.filename ?? 'file', taken);
-  })();
-
-  ui.form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    await ready;
-    if (save.disabled) return;
-    const base = fields.name.value.trim().replace(/[\\/]+/g, '-');
-    if (!base) { ui.problem.textContent = 'Enter a name for the variant.'; ui.problem.hidden = false; fields.name.focus(); return; }
-    save.disabled = true; ui.problem.hidden = true; ui.dialog.dataset.busy = '1';
-    ui.progress.box.hidden = false; ui.progress.bar.removeAttribute('value');
-    let stage = 'The variant could not be made.';
-    try {
-      let blob: Blob;
-      if (croppable && picture && editor) {
-        ui.progress.text.textContent = 'Cropping…';
-        blob = await exportCrop(picture, editor.crop(), WRITTEN[type] ? type : 'image/png');
-      } else {
-        ui.progress.text.textContent = 'Copying…';
-        blob = source ?? await fileBytes(item);
-      }
-      const suffix = croppable ? WRITTEN[blob.type] ?? '.png' : extensionOf(item.filename ?? '');
-      const file = new File([blob], `${base}${suffix}`, { type: blob.type || item.mime_type || 'application/octet-stream' });
-      const problem = uploadProblem(file);
-      if (problem) throw new Error(problem);
-      stage = 'The variant could not be uploaded.';
-      const upload = await sendToLibrary(siteId, file, { signal: stop.signal, onProgress: (percent) => { ui.progress.bar.value = percent; ui.progress.text.textContent = `Uploading… ${Math.round(percent)} %`; } });
-      ui.progress.bar.removeAttribute('value'); ui.progress.text.textContent = 'Verifying upload…';
-      let created = await verifyLibraryUpload(siteId, upload);
-      const described: Partial<Pick<Media, 'alt_text' | 'title' | 'caption'>> = {};
-      for (const [key, control] of [['alt_text', fields.alt], ['title', fields.title], ['caption', fields.caption]] as const)
-        if (control.isConnected && control.value.trim()) described[key] = control.value.trim();
-      if (Object.keys(described).length) {
-        ui.progress.text.textContent = 'Saving descriptions…';
-        await describeLibraryFile(siteId, created.id, described).catch(() => {});
-        created = { ...created, ...described };
-      }
-      finish(created);
-    } catch (error) {
-      if (stop.signal.aborted) return;
-      ui.progress.box.hidden = true; delete ui.dialog.dataset.busy;
-      ui.problem.textContent = error instanceof Error && error.message ? error.message : stage; ui.problem.hidden = false;
-      save.disabled = false;
-    }
-  });
-  return result;
 }
 
 interface References {
@@ -370,4 +241,32 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
     }
   });
   return result;
+}
+
+/**
+ * Replaces the file's bytes with `file` and keeps its id, name and
+ * descriptions. The new bytes are uploaded as a temporary library file first,
+ * then moved into this one. The next publication gives them a new public
+ * address and points the pages there; the old address keeps the old bytes,
+ * which browsers may keep for a year.
+ */
+export async function replaceMediaFile(siteId: string, item: Media, file: File, { signal, onProgress, onStage }: { signal?: AbortSignal; onProgress?: (percent: number) => void; onStage?: (text: string) => void } = {}): Promise<Media> {
+  const problem = uploadProblem(file);
+  if (problem) throw new Error(problem);
+  if (item.mime_type && (file.type || '').toLowerCase() !== item.mime_type.toLowerCase())
+    throw new Error(`Choose ${(extensionOf(item.filename ?? '').slice(1) || item.mime_type).toUpperCase()} file: a replacement is the same kind of file as the one it replaces, so its address keeps working.`);
+  const upload = await sendToLibrary(siteId, file, { filename: item.filename, signal, onProgress });
+  onStage?.('Verifying upload…');
+  const temporary = await verifyLibraryUpload(siteId, upload);
+  onStage?.('Replacing the file…');
+  const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/replace-file`), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upload_media_id: temporary.id }), signal,
+  });
+  if (!response.ok) {
+    const message = await errorText(response, 'The file could not be replaced.');
+    // The temporary copy is not wanted in the library.
+    await fetch(siteUrl(siteId, `/${encodeURIComponent(temporary.id)}`), { method: 'DELETE' }).catch(() => {});
+    throw new Error(message);
+  }
+  return await response.json() as Media;
 }

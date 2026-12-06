@@ -3,7 +3,7 @@ import type { Media } from '@typeroll/shared';
 import { mediaReadiness, privateMediaReferences } from '../lib/media/readiness';
 import { mediaKind, MediaThumb, mediaThumbStyles, thumbnailSource, type MediaKind } from './MediaThumb';
 import { openMediaPicker } from '../lib/media/media-picker-dialog';
-import { editMediaDetails } from '../lib/media/media-actions';
+import { openMediaDetail } from '../lib/media/media-detail-dialog';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -60,12 +60,16 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     } finally { setOpen(false); }
   }
 
-  // Name, alt text, title and caption of the chosen library file.
+  // The chosen library file's details: its name and descriptions, a variant, replacing it.
   async function edit(item: Media) {
     setOpen(true); setError(null);
     try {
-      const next = await editMediaDetails({ siteId, item });
-      if (next) setItems(current => current.map(other => other.id === next.id ? next : other));
+      const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+      if (outcome.action === 'closed' && outcome.changed) setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other));
+      else if (outcome.action === 'created') { setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
+      else if (outcome.action === 'redirected') { setItems(current => [outcome.to, ...current]); onChange(outcome.to.cdn_url); }
+      else if (outcome.action === 'deleted') onChange('');
     } finally { setOpen(false); }
   }
 

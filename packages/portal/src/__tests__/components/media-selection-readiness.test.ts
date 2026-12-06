@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Media } from '@typeroll/shared';
 import MediaPicker from '../../components/MediaPicker';
-import MediaDetail from '../../components/MediaDetail';
+import { openMediaDetail } from '../../lib/media/media-detail-dialog';
 import MediaLibrary from '../../components/MediaLibrary';
 
 let root: Root;
@@ -31,15 +31,22 @@ it('disables unavailable picker entries without requesting their image URLs', as
   expect(tiles.map(tile => tile.getAttribute('aria-disabled') === 'true')).toEqual([false, true, true]);
   expect(document.querySelectorAll('.tr-mp img')).toHaveLength(1);
   expect(document.querySelector<HTMLImageElement>('.tr-mp img')?.getAttribute('src')).toBe(items[0].cdn_url);
-  await act(async () => { tiles[1].click(); tiles[2].click(); }); expect(change).not.toHaveBeenCalled();
-  expect(document.querySelector('.tr-mp__status')?.textContent).toContain('could not be imported');
-  await act(async () => tiles[0].click()); await flush();
+  // An unavailable file's details say why, and it cannot be chosen there.
+  await act(async () => tiles[2].click());
+  const details = [...document.querySelectorAll('dialog')].at(-1)!;
+  expect(details.querySelector('[role="alert"]')?.textContent).toContain('could not be imported');
+  expect([...details.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose')?.disabled).toBe(true);
+  await act(async () => [...details.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Close')!.click()); await flush();
+  expect(change).not.toHaveBeenCalled();
+  await act(async () => tiles[0].click());
+  await act(async () => [...[...document.querySelectorAll('dialog')].at(-1)!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose')!.click()); await flush();
   expect(change).toHaveBeenCalledExactlyOnceWith(items[0].cdn_url);
   expect(document.querySelector('.tr-mp')).toBeNull();
 });
 
 it('reports a stopped import in details without promising a finishing upload or preview', async () => {
-  const container = await render(createElement(MediaDetail, { siteId: 'site', item: items[2], onClose: vi.fn(), onUpdated: vi.fn(), onDeleted: vi.fn() }));
+  void openMediaDetail({ siteId: 'site', item: items[2] });
+  const container = document.querySelector('dialog')!;
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('could not be imported or copied');
   expect(container.textContent).not.toContain('Finishing upload');
   expect(container.textContent).toContain('No verified file is available');
@@ -61,7 +68,8 @@ it('refreshes a completed pending import when the picker is reopened', async () 
   await act(async () => choose().click()); await flush();
   const tile = document.querySelector<HTMLButtonElement>('.tr-mp__tile')!;
   expect(tile.getAttribute('aria-disabled')).toBeNull();
-  await act(async () => tile.click()); await flush();
+  await act(async () => tile.click());
+  await act(async () => [...[...document.querySelectorAll('dialog')].at(-1)!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose')!.click()); await flush();
   expect(change).toHaveBeenCalledExactlyOnceWith(current[0].cdn_url);
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(String(fetcher.mock.calls[0]![0])).toBe('/api/sites/site/media/search?type=image');
@@ -74,15 +82,4 @@ it('also refuses unavailable files in the selectable library', async () => {
   const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent === 'Select');
   expect(buttons.map(button => button.disabled)).toEqual([false, true, true]);
   await act(async () => { buttons[1].click(); buttons[2].click(); }); expect(select).not.toHaveBeenCalled();
-});
-
-it('offers Publish PDF to Site administrators only; the route enforces admin as well', async () => {
-  const pdf = { ...item('ready'), filename: 'doc.pdf', mime_type: 'application/pdf' } as unknown as Media;
-  const props = { siteId: 'site', item: pdf, onClose: vi.fn(), onUpdated: vi.fn(), onDeleted: vi.fn() };
-  const editor = await render(createElement(MediaDetail, props));
-  expect([...editor.querySelectorAll('button')].some(button => button.textContent === 'Publish PDF')).toBe(false);
-  expect(editor.textContent).toContain('A Site administrator can publish this PDF.');
-  await act(async () => root.unmount()); document.body.innerHTML = '';
-  const admin = await render(createElement(MediaDetail, { ...props, canPublishFiles: true }));
-  expect([...admin.querySelectorAll('button')].some(button => button.textContent === 'Publish PDF')).toBe(true);
 });

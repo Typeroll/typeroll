@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
-import MediaDetail from './MediaDetail';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
 import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
 import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
-import { openMediaUpload } from '../lib/media/media-picker-dialog';
+import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
+import { openMediaDetail } from '../lib/media/media-detail-dialog';
 
 interface UploadState {
   id: string;
@@ -39,7 +39,6 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string } | null>(null);
   const [preparation, setPreparation] = useState<{ state: string; completed: number; total: number; error: string | null } | null>(null);
   const [preparationError, setPreparationError] = useState('');
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
   // A file shown as another one was removed with a replacement; it is only the forwarding entry.
@@ -49,7 +48,22 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
   const activeUploads = useRef(0);
 
-  const activeItem = activeId ? items.find((m) => m.id === activeId) ?? null : null;
+  // A file's details open over the library; a variant made there opens next.
+  async function openDetails(start: Media) {
+    let item: Media | null = start;
+    while (item) {
+      const outcome = await openMediaDetail({ siteId, item, canPublishFiles,
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+      const current: Media = item;
+      item = null;
+      if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));
+      else if (outcome.action === 'created') { setItems((cur) => [outcome.item, ...cur.filter((m) => m.id !== outcome.item.id)]); item = outcome.item; }
+      else {
+        setItems((cur) => cur.filter((m) => m.id !== current.id));
+        if (outcome.action === 'deleted' && outcome.warnings.length) window.alert(`Deleted "${current.filename}".\n\n${outcome.warnings.join('\n\n')}`);
+      }
+    }
+  }
 
   // Pre-flight check on mount so users see the disabled state before they
   // try to drop a file and get a tiny per-row error they might miss.
@@ -300,7 +314,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 type="button"
                 className="media__item-preview"
                 disabled={selectable && !mediaReadiness(m).selectable}
-                onClick={() => (selectable && onSelect ? mediaReadiness(m).selectable && onSelect(m) : setActiveId(m.id))}
+                onClick={() => (selectable && onSelect ? mediaReadiness(m).selectable && onSelect(m) : void openDetails(m))}
                 title={selectable ? mediaReadiness(m).message ?? 'Select' : 'Open details'}
               >
                 <MediaThumb item={m} size={200} />
@@ -310,11 +324,11 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 <div className="text-sm" title={m.filename} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.filename}</div>
                 {m.demo && <span className="media__demo" title="Demo content from a package: replace it before the site is published.">Demo</span>}
                 <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : setActiveId(m.id)} title={publicMediaUrl(m) ? "Copy public URL" : "View file details"} aria-label={publicMediaUrl(m) ? `Copy public URL for ${m.filename}` : `View details for ${m.filename}`}>📋</button>
+                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : void openDetails(m)} title={publicMediaUrl(m) ? "Copy public URL" : "View file details"} aria-label={publicMediaUrl(m) ? `Copy public URL for ${m.filename}` : `View details for ${m.filename}`}>📋</button>
                   {selectable ? (
                     <button className="btn btn--sm" disabled={!mediaReadiness(m).selectable} title={mediaReadiness(m).message ?? undefined} onClick={() => { if (mediaReadiness(m).selectable) onSelect?.(m); }}>Select</button>
                   ) : (
-                    <button className="btn btn--ghost btn--sm" onClick={() => setActiveId(m.id)} title="Open details">Edit</button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void openDetails(m)} title="Open details">Edit</button>
                   )}
                 </div>
               </div>
@@ -322,21 +336,6 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           ))}
         </div>
         </>
-      )}
-
-      {activeItem && !selectable && (
-        <MediaDetail
-          siteId={siteId}
-          item={activeItem}
-          canPublishFiles={canPublishFiles}
-          onClose={() => setActiveId(null)}
-          onUpdated={(next) => setItems((cur) => cur.map((m) => (m.id === next.id ? next : m)))}
-          onCreated={(created) => { setItems((cur) => [created, ...cur.filter((m) => m.id !== created.id)]); setActiveId(created.id); }}
-          onDeleted={() => {
-            setItems((cur) => cur.filter((m) => m.id !== activeId));
-            setActiveId(null);
-          }}
-        />
       )}
 
       <style>{`${styles}

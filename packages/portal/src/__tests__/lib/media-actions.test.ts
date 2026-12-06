@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Media } from '@typeroll/shared';
-import { createMediaVariant, deleteMediaFile, editMediaDetails, nextVariantName } from '../../lib/media/media-actions';
-import { fitAspect, outputSize, resizeCrop, roundCrop } from '../../lib/media/crop-editor';
+import { deleteMediaFile, nextVariantName } from '../../lib/media/media-actions';
+import { aspectText, openMediaDetail } from '../../lib/media/media-detail-dialog';
+import { coverCrop, outputSize, panCrop, roundCrop, zoomCrop } from '../../lib/media/crop-editor';
 import { openMediaPicker } from '../../lib/media/media-picker-dialog';
 
 const item = (id: string, extra: Partial<Media> = {}) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`,
@@ -12,7 +13,7 @@ const dialog = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.tr
 const visible = (root: ParentNode = dialog()) => [...root.querySelectorAll<HTMLButtonElement>('button')].filter(node => !node.closest('[hidden]'));
 const press = (text: string | RegExp) => { const node = visible().find(button => typeof text === 'string' ? button.textContent === text : text.test(button.textContent ?? '')); if (!node) throw Error(`no button ${text}`); node.click(); };
 const type = (control: HTMLInputElement | HTMLTextAreaElement, value: string) => { control.value = value; control.dispatchEvent(new Event('input')); };
-const labelled = (text: string) => { const label = [...dialog().querySelectorAll('label')].find(node => node.textContent === text)!; return document.getElementById(label.htmlFor) as HTMLInputElement; };
+const labelled = (text: string) => { const label = [...dialog().querySelectorAll('label')].find(node => node.textContent === text && !node.closest('[hidden]'))!; return document.getElementById(label.htmlFor) as HTMLInputElement; };
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 describe('variant names', () => {
@@ -27,43 +28,113 @@ describe('variant names', () => {
 });
 
 describe('crop geometry', () => {
-  it('fits a shape, resizes from a corner within the picture and keeps the canvas small enough', () => {
-    expect(fitAspect(4000, 3000, 1)).toEqual({ x: 500, y: 0, w: 3000, h: 3000 });
-    expect(fitAspect(4000, 3000, 16 / 9)).toEqual({ x: 0, y: 375, w: 4000, h: 2250 });
+  const picture = { width: 4000, height: 3000 };
+  it('covers a shape, moves and scales the picture under the frame within its edges', () => {
+    expect(coverCrop(picture, 1)).toEqual({ x: 500, y: 0, w: 3000, h: 3000 });
+    expect(coverCrop(picture, 16 / 9)).toEqual({ x: 0, y: 375, w: 4000, h: 2250 });
+    expect(coverCrop(picture, 1, { x: 0, y: 0 })).toEqual({ x: 0, y: 0, w: 3000, h: 3000 });
     const start = { x: 1000, y: 1000, w: 1000, h: 1000 };
-    expect(resizeCrop(start, 'se', 500, 100, { width: 4000, height: 3000 }, 1)).toEqual({ x: 1000, y: 1000, w: 1500, h: 1500 });
-    expect(resizeCrop(start, 'nw', -5000, -5000, { width: 4000, height: 3000 }, null)).toEqual({ x: 0, y: 0, w: 2000, h: 2000 });
-    expect(resizeCrop(start, 'se', -2000, 0, { width: 4000, height: 3000 }, null, 16).w).toBe(16);
-    expect(roundCrop({ x: -3, y: 10.4, w: 5000, h: 99.6 }, 4000, 3000)).toEqual({ x: 0, y: 10, w: 4000, h: 100 });
-    expect(outputSize({ x: 0, y: 0, w: 8064, h: 6048 })).toEqual({ width: 4618, height: 3464, scaled: true });
-    expect(outputSize({ x: 0, y: 0, w: 4000, h: 3000 }).scaled).toBe(false);
+    expect(panCrop(start, 200, -100, picture)).toEqual({ x: 800, y: 1100, w: 1000, h: 1000 });
+    expect(panCrop(start, -9000, 9000, picture)).toEqual({ x: 3000, y: 0, w: 1000, h: 1000 });
+    expect(zoomCrop(start, 2, picture, 16)).toEqual({ x: 1250, y: 1250, w: 500, h: 500 });
+    expect(zoomCrop(start, 2, picture, 16, { x: 1000, y: 1000 })).toEqual({ x: 1000, y: 1000, w: 500, h: 500 });
+    expect(zoomCrop(start, 0.01, picture, 16)).toEqual({ x: 0, y: 0, w: 3000, h: 3000 });
+    expect(zoomCrop(start, 1000, picture, 16).w).toBe(16);
+    expect(roundCrop({ x: -3, y: 10.4, w: 5000, h: 99.6 }, picture)).toEqual({ x: 0, y: 10, w: 4000, h: 100 });
+  });
+
+  it('writes the crop at its own size, an exact size, or smaller when a browser could not draw it', () => {
+    expect(outputSize({ x: 0, y: 0, w: 4000, h: 3000 })).toEqual({ width: 4000, height: 3000, scaled: false, enlarged: false });
+    expect(outputSize({ x: 0, y: 0, w: 8064, h: 6048 })).toEqual({ width: 4618, height: 3464, scaled: true, enlarged: false });
+    expect(outputSize({ x: 0, y: 0, w: 2400, h: 1260 }, { width: 1200, height: 630 })).toEqual({ width: 1200, height: 630, scaled: false, enlarged: false });
+    expect(outputSize({ x: 0, y: 0, w: 600, h: 315 }, { width: 1200, height: 630 })).toMatchObject({ width: 1200, height: 630, enlarged: true });
   });
 });
 
-describe('editing a file', () => {
-  it('saves only what changed, keeping the extension', async () => {
+describe('a file\'s details', () => {
+  it('shows the file in its proportions with its pixels, address and tabs', () => {
+    void openMediaDetail({ siteId: 'site', item: item('hall', { width: 4000, height: 3000, size_bytes: 2_400_000, published_url: 'https://media.example.com/hall.jpg' }) });
+    expect(dialog().querySelector('h2')?.textContent).toBe('hall.jpg');
+    expect([...dialog().querySelectorAll('[role="tab"]')].map(tab => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([['Edit', 'true'], ['Create variant', 'false']]);
+    expect(dialog().querySelector<HTMLElement>('.tr-md__preview')!.style.getPropertyValue('--tr-md-aspect')).toBe('4000 / 3000');
+    const facts = Object.fromEntries([...dialog().querySelectorAll('.tr-md__facts div')].map(row => [row.firstChild!.textContent, row.lastChild!.textContent]));
+    expect(facts).toMatchObject({ Pixels: '4000 × 3000', Proportions: '4:3', Type: 'image/jpeg', Size: '2.3 MB' });
+    expect(dialog().querySelector('.tr-md__address code')?.textContent).toBe('https://media.example.com/hall.jpg');
+    expect(dialog().querySelector<HTMLAnchorElement>('.tr-md__link')).toMatchObject({ href: 'https://media.example.com/hall.jpg', target: '_blank' });
+    expect(visible().map(node => node.textContent)).toEqual(expect.arrayContaining(['Copy address', 'Delete…', 'Replace…', 'Save']));
+    expect(aspectText(1920, 1080)).toBe('16:9'); expect(aspectText(1200, 628)).toBe('1.91:1');
+  });
+
+  it('saves only what changed, keeping the extension, and closes with the saved file', async () => {
     const sent: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { sent.push([url, init?.method, JSON.parse(String(init?.body))]); return Response.json({ ok: true }); }));
-    const result = editMediaDetails({ siteId: 'site', item: item('hall') });
-    expect(dialog().querySelector('h2')?.textContent).toBe('Edit hall.jpg');
+    const result = openMediaDetail({ siteId: 'site', item: item('hall') });
     expect(labelled('File name').value).toBe('hall');
+    const save = visible().find(node => node.textContent === 'Save')!;
+    expect(save.disabled).toBe(true);
     type(labelled('File name'), 'great-hall');
     type(labelled('Title (optional)'), 'The great hall');
+    expect(save.disabled).toBe(false);
     press('Save');
     await settle();
     expect(sent).toEqual([['/api/sites/site/media/hall', 'PUT', { filename: 'great-hall.jpg', title: 'The great hall' }]]);
-    expect(await result).toMatchObject({ id: 'hall', filename: 'great-hall.jpg', title: 'The great hall', alt_text: 'A hall' });
+    expect(dialog().querySelector('h2')?.textContent).toBe('The great hall');
+    expect(dialog().querySelector('.tr-md__status')?.textContent).toBe('Saved.');
+    press('Close');
+    expect(await result).toEqual({ action: 'closed', changed: true, item: expect.objectContaining({ id: 'hall', filename: 'great-hall.jpg', title: 'The great hall', alt_text: 'A hall' }) });
     expect(document.querySelector('dialog')).toBeNull();
   });
 
   it('shows why a save failed and lets the person try again', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Enter a filename of at most 255 characters.' }, { status: 400 })));
-    void editMediaDetails({ siteId: 'site', item: item('hall') });
+    void openMediaDetail({ siteId: 'site', item: item('hall') });
     type(labelled('File name'), 'x');
     press('Save');
     await settle();
-    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Enter a filename of at most 255 characters.');
+    expect(dialog().querySelector('.tr-mp__problem')?.textContent).toBe('Enter a filename of at most 255 characters.');
     expect(visible().find(node => node.textContent === 'Save')?.disabled).toBe(false);
+  });
+
+  it('replaces the file\'s content under the same name, refusing another kind of file', async () => {
+    class Upload { upload = { onprogress: null }; onload: null | (() => void) = null; onerror = null; onabort = null; status = 200; statusText = 'OK';
+      open() {} setRequestHeader() {} abort() {} send() { queueMicrotask(() => this.onload?.()); } }
+    vi.stubGlobal('XMLHttpRequest', Upload);
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      asked.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${init.body}` : ''}`);
+      if (url.endsWith('/upload-url')) return Response.json({ uploadUrl: 'https://upload.example/x', mediaId: 'temp', finalizeUrl: '/api/sites/site/media/temp/finalize' });
+      if (url.endsWith('/finalize')) return Response.json({ result: { sha256: 'c'.repeat(64) } });
+      if (url === '/api/sites/site/media/temp') return Response.json(item('temp'));
+      if (url.endsWith('/replace-file')) return Response.json(item('hall', { sha256: 'c'.repeat(64), size_bytes: 9 }));
+      throw Error(`unexpected ${url}`);
+    }));
+    const result = openMediaDetail({ siteId: 'site', item: item('hall') });
+    const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.accept).toBe('image/jpeg');
+    const pick = (file: File) => { Object.defineProperty(input, 'files', { value: [file], configurable: true }); input.dispatchEvent(new Event('change')); };
+    pick(new File(['png'], 'new.png', { type: 'image/png' }));
+    expect(dialog().querySelector('.tr-md__replace .tr-mp__problem')?.textContent).toContain('Choose image/jpeg file');
+    expect(visible().find(node => node.textContent === 'Replace')?.disabled).toBe(true);
+    press('Cancel');
+    pick(new File(['new bytes'], 'IMG_1234.jpg', { type: 'image/jpeg' }));
+    expect(dialog().textContent).toContain('keeps the name hall.jpg');
+    press('Replace');
+    await settle(10);
+    expect(asked[0]).toContain('POST /api/sites/site/media/upload-url {"filename":"hall.jpg"');
+    expect(asked.at(-1)).toBe('POST /api/sites/site/media/hall/replace-file {"upload_media_id":"temp"}');
+    expect(dialog().querySelector('.tr-md__status')?.textContent).toContain('The file is replaced.');
+    press('Close');
+    expect(await result).toMatchObject({ action: 'closed', changed: true, item: { id: 'hall', size_bytes: 9 } });
+  });
+
+  it('offers Publish PDF to Site administrators only', () => {
+    const pdf = item('doc', { filename: 'doc.pdf', mime_type: 'application/pdf' });
+    void openMediaDetail({ siteId: 'site', item: pdf, canPublishFiles: false });
+    expect(visible().some(node => node.textContent === 'Publish PDF')).toBe(false);
+    expect(dialog().textContent).toContain('A Site administrator can publish this PDF.');
+    document.body.replaceChildren();
+    void openMediaDetail({ siteId: 'site', item: pdf, canPublishFiles: true });
+    expect(visible().some(node => node.textContent === 'Publish PDF')).toBe(true);
   });
 });
 
@@ -83,7 +154,8 @@ describe('making a variant', () => {
       if (url === '/api/sites/site/media/copy') return Response.json(item('copy', { filename: 'menu-3.pdf', mime_type: 'application/pdf', alt_text: undefined }));
       throw Error(`unexpected ${url}`);
     }));
-    const result = createMediaVariant({ siteId: 'site', item: pdf });
+    const result = openMediaDetail({ siteId: 'site', item: pdf });
+    press('Create variant');
     await settle(5);
     expect(labelled('File name').value).toBe('menu-3');
     expect(dialog().querySelector('textarea[id]') && [...dialog().querySelectorAll('label')].map(node => node.textContent)).not.toContain('Alt text');
@@ -91,7 +163,7 @@ describe('making a variant', () => {
     await settle(10);
     expect(presigned).toEqual([{ filename: 'menu-3.pdf', contentType: 'application/pdf', size: 8 }]);
     expect(described).toEqual([{ title: 'Lunch menu' }]);
-    expect(await result).toMatchObject({ id: 'copy', title: 'Lunch menu' });
+    expect(await result).toMatchObject({ action: 'created', item: { id: 'copy', title: 'Lunch menu' }, original: { id: 'menu' } });
   });
 });
 
@@ -159,27 +231,43 @@ describe('deleting a file', () => {
 });
 
 describe('file actions in the picker', () => {
-  it('edits a file from its menu and shows the new name on its tile', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'PUT' ? Response.json({ ok: true }) : Response.json({ media: [item('hall'), item('yard')], next_cursor: null })));
-    void openMediaPicker({ siteId: 'site' });
+  it('opens a file\'s details on click, and shows its new name on its tile', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'PUT' ? Response.json({ ok: true }) : Response.json({ media: [item('hall', { size_bytes: 2_000_000, width: 800, height: 600 }), item('yard')], next_cursor: null })));
+    const picked = openMediaPicker({ siteId: 'site' });
     await settle();
-    const menuButton = document.querySelector<HTMLButtonElement>('.tr-mp__menu-button')!;
-    expect(menuButton.getAttribute('aria-label')).toBe('Edit, make a variant of or delete hall.jpg');
-    menuButton.click();
-    expect([...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent)).toEqual(['Edit…', 'Create variant and crop…', 'Delete…']);
-    (document.querySelector('[role="menuitem"]') as HTMLButtonElement).click();
+    expect(document.querySelector('.tr-mp__tile .tr-mp__meta')?.textContent).toBe('800 × 600');
+    document.querySelector<HTMLButtonElement>('.tr-mp__tile')!.click();
+    expect(document.querySelectorAll('dialog')).toHaveLength(2);
     type(labelled('Title (optional)'), 'Great hall');
     press('Save');
     await settle();
+    press('Close');
+    await settle();
     expect(document.querySelectorAll('dialog')).toHaveLength(1);
     expect(document.querySelector('.tr-mp__tile .tr-mp__name')?.textContent).toBe('Great hall');
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('.tr-mp__tile')!.click();
+    press('Choose');
+    expect(await picked).toEqual([expect.objectContaining({ id: 'hall', title: 'Great hall' })]);
   });
 
-  it('offers no file actions when an app turns them off', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ media: [item('hall')], next_cursor: null })));
-    void openMediaPicker({ siteId: 'site', manage: false });
+  it('chooses with Space, or with the round button when several can be chosen', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ media: [item('hall'), item('yard')], next_cursor: null })));
+    const picked = openMediaPicker({ siteId: 'site', multiple: true });
     await settle();
-    expect(document.querySelector('.tr-mp__menu-button')).toBeNull();
+    const [hall, yard] = [...document.querySelectorAll<HTMLButtonElement>('.tr-mp__tile')];
+    hall!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    yard!.closest('li')!.querySelector<HTMLButtonElement>('.tr-mp__select')!.click();
+    expect([hall, yard].map(tile => tile!.getAttribute('aria-selected'))).toEqual(['true', 'true']);
+    expect(document.querySelectorAll('dialog')).toHaveLength(1);
+    press('Choose');
+    expect((await picked)?.map(file => file.id)).toEqual(['hall', 'yard']);
+  });
+
+  it('chooses on click when an app turns file actions off', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ media: [item('hall')], next_cursor: null })));
+    const picked = openMediaPicker({ siteId: 'site', manage: false });
+    await settle();
+    document.querySelector<HTMLButtonElement>('.tr-mp__tile')!.click();
+    expect((await picked)?.map(file => file.id)).toEqual(['hall']);
   });
 });

@@ -26,7 +26,7 @@ describe('the media picker', () => {
       '/api/sites/site/media/search?type=image': [item('cans', { title: 'Printer with cans' }), item('stir')],
       '/api/sites/site/media/search?q=stir&type=image': [item('stir')],
     });
-    const picked = openMediaPicker({ siteId: 'site', kinds: ['image'], marks: { cans: 'Print' } });
+    const picked = openMediaPicker({ siteId: 'site', kinds: ['image'], marks: { cans: 'Print' }, manage: false });
     await settle();
     expect(document.querySelector('dialog.tr-mp h2')?.textContent).toBe('Choose an image');
     expect(tiles().map(tile => tile.dataset.id)).toEqual(['cans', 'stir']);
@@ -48,7 +48,7 @@ describe('the media picker', () => {
       '/api/sites/site/media/search?type=image%2Cvideo&cursor=c2': [item('b'), item('late', { storage: { state: 'uploading' } } as never)],
       '/api/sites/site/media/search?type=video': [item('film', { filename: 'film.mp4', mime_type: 'video/mp4' })],
     });
-    const picked = openMediaPicker({ siteId: 'site', kinds: ['image', 'video'], multiple: true, selected: ['/api/sites/site/media/b/content'] });
+    const picked = openMediaPicker({ siteId: 'site', kinds: ['image', 'video'], multiple: true, selected: ['/api/sites/site/media/b/content'], manage: false });
     await settle();
     document.querySelector<HTMLButtonElement>('.tr-mp__more')!.click();
     await settle();
