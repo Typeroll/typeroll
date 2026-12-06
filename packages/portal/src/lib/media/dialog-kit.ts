@@ -61,7 +61,7 @@ const CSS = `
 .tr-mp button:hover:not(:disabled){background:#f4f4f5}
 .tr-mp button:disabled{opacity:.5;cursor:default}
 .tr-mp :focus-visible{outline:2px solid #4f46e5;outline-offset:2px}
-.tr-mp h2[tabindex="-1"]:focus{outline:none}
+.tr-mp h2[tabindex="-1"]:focus,.tr-mp:focus,.tr-mp:focus-visible{outline:none}
 .tr-mp__primary{background:#18181b!important;border-color:#18181b!important;color:#fff!important;font-weight:600}
 .tr-mp__kinds{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;background:#f4f4f5;border-radius:10px}
 .tr-mp__kinds button{border:0;background:transparent;padding:.3125rem .75rem}
@@ -116,6 +116,7 @@ const CSS = `
 .tr-mp--form{height:auto;max-height:calc(100vh - 2rem);width:min(40rem,calc(100vw - 2rem))}
 .tr-mp--form[open]{grid-template-rows:auto 1fr}
 .tr-mp--form .tr-mp__body{padding-bottom:1rem}
+.tr-mp--form .tr-mp__preview,.tr-mp--form .tr-mp__preview img,.tr-mp--form .tr-mp__preview video{max-height:28vh}
 .tr-mp__danger{background:#b91c1c!important;border-color:#b91c1c!important;color:#fff!important;font-weight:600}
 .tr-mp__note{margin:0;color:#3f3f46}
 .tr-mp__list{margin:.25rem 0 0;padding-inline-start:1.25rem;color:#3f3f46}
@@ -123,6 +124,15 @@ const CSS = `
 .tr-mp__choice input{margin:.25rem 0 0;width:auto}
 .tr-mp__choice small{grid-column:2;color:#52525b}
 .tr-mp__choice .tr-mp__pick{grid-column:2;justify-self:start}
+.tr-mp__choice > .tr-mp__targets,.tr-mp__choice > input[type=url]{grid-column:2}
+.tr-mp__group{border:1px solid #e4e4e7;border-radius:10px;padding:.75rem;margin:0;display:grid;gap:.5rem;min-width:0}
+.tr-mp__group legend{font-weight:600;font-size:.875rem;padding:0 .25rem}
+.tr-mp__check-row{display:flex;gap:.5rem;align-items:flex-start}
+.tr-mp__check-row input{margin:.25rem 0 0;width:auto}
+.tr-mp__targets{display:grid;gap:.5rem}
+.tr-mp__targets .tr-mp__choice{border-style:dashed}
+.tr-mp__targets input[type=url]{grid-column:2;font:inherit;border:1px solid #d4d4d8;border-radius:8px;padding:.5rem .625rem;width:100%}
+@media (pointer:coarse){.tr-mp__targets input[type=url]{font-size:16px}}
 .tr-crop{display:grid;gap:.5rem}
 .tr-crop__stage{position:relative;overflow:hidden;border-radius:8px;background:#27272a;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .tr-crop__stage:active{cursor:grabbing}

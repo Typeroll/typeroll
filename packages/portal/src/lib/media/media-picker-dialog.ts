@@ -294,15 +294,15 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       siteId: options.siteId, item, signal: options.signal,
       chooseLabel: multiple ? (chosen.has(item.id) ? 'Leave out' : 'Choose') : 'Choose',
       variantLabel: multiple ? 'Save variant' : 'Save and choose',
-      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null,
+      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose a file', manage: false }))?.[0] ?? null,
     });
     if (done) return;
     if (outcome.action === 'closed') { if (outcome.changed) redraw(outcome.item); else tileOf(item.id)?.focus(); return; }
     if (outcome.action === 'chosen') { if (outcome.item !== item) redraw(outcome.item); const tile = tileOf(item.id); if (tile) choose(outcome.item, tile); return; }
     if (outcome.action === 'created') { added(outcome.item); return; }
     forget(item.id);
-    status.textContent = outcome.action === 'redirected' ? `${mediaLabel(item)} now shows ${mediaLabel(outcome.to)} from the next publication.`
-      : outcome.warnings.length ? `${mediaLabel(item)} is deleted. ${outcome.warnings.join(' ')}` : `${mediaLabel(item)} is deleted.`;
+    const shown = outcome.usages ? ` Pages that used it show ${typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages)} from the next publication.` : '';
+    status.textContent = `${mediaLabel(item)} is deleted.${shown}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
   }
 
   function choose(item: Media, tile: HTMLButtonElement) {

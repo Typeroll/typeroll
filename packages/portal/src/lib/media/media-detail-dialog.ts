@@ -2,7 +2,7 @@ import type { Media } from '@typeroll/shared';
 import { button, el, modal, touchScreen } from './dialog-kit';
 import { cropEditor, exportCrop, type CropEditor } from './crop-editor';
 import {
-  baseOf, CROPPABLE, deleteMediaFile, describeFields, errorText, extensionOf, field, fileBytes, label,
+  baseOf, CROPPABLE, deleteMediaFile, type DeleteTarget, describeFields, errorText, extensionOf, field, fileBytes, label,
   nextVariantName, siteUrl, takenNames, WRITTEN,
 } from './media-actions';
 import { describeLibraryFile, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
@@ -28,7 +28,7 @@ export interface MediaDetailOptions {
   variantLabel?: string;
   /** Site administrators may publish a PDF on its own; the route checks it too. */
   canPublishFiles?: boolean;
-  /** Picks the file to show instead of a deleted one. */
+  /** Picks a file to forward a deleted one to, or to show instead of it. */
   pickReplacement?: (kind: MediaKind) => Promise<Media | null>;
   /** The tab to open on. */
   tab?: 'edit' | 'variant';
@@ -39,8 +39,7 @@ export type MediaDetailOutcome =
   | { action: 'closed'; item: Media; changed: boolean }
   | { action: 'chosen'; item: Media }
   | { action: 'created'; item: Media; original: Media }
-  | { action: 'deleted'; item: Media; warnings: string[] }
-  | { action: 'redirected'; item: Media; to: Media };
+  | { action: 'deleted'; item: Media; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget };
 
 const sizeText = (bytes?: number) => !bytes ? '' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
@@ -251,7 +250,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
   remove.addEventListener('click', async () => {
     const outcome = await deleteMediaFile({ siteId, item, signal: stop.signal, pickReplacement: options.pickReplacement });
     if (!outcome) { remove.focus(); return; }
-    finish('replacedBy' in outcome ? { action: 'redirected', item, to: outcome.replacedBy } : { action: 'deleted', item, warnings: outcome.warnings });
+    finish({ action: 'deleted', item, ...outcome });
   });
 
   choose?.addEventListener('click', () => finish({ action: 'chosen', item }));

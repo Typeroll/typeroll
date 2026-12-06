@@ -65,11 +65,14 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     setOpen(true); setError(null);
     try {
       const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
-        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose a file', manage: false }))?.[0] ?? null });
       if (outcome.action === 'closed' && outcome.changed) setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other));
       else if (outcome.action === 'created') { setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
-      else if (outcome.action === 'redirected') { setItems(current => [outcome.to, ...current]); onChange(outcome.to.cdn_url); }
-      else if (outcome.action === 'deleted') onChange('');
+      else if (outcome.action === 'deleted') {
+        const next = outcome.usages;
+        if (next && typeof next !== 'string') { setItems(current => [next, ...current.filter(other => other.id !== next.id)]); onChange(next.cdn_url); }
+        else onChange(typeof next === 'string' ? next : '');
+      }
     } finally { setOpen(false); }
   }
 

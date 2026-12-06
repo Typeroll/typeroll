@@ -53,7 +53,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     let item: Media | null = start;
     while (item) {
       const outcome = await openMediaDetail({ siteId, item, canPublishFiles,
-        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose a file', manage: false }))?.[0] ?? null });
       const current: Media = item;
       item = null;
       if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));

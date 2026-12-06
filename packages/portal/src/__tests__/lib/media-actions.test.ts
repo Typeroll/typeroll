@@ -152,29 +152,52 @@ describe('deleting a file', () => {
     expect(asked).toEqual(['GET /api/sites/site/media/hall/references', 'DELETE /api/sites/site/media/hall']);
   });
 
-  it('lists the pages that use it and shows the chosen file there instead', async () => {
+  it('lists the places that use it, forwards its address and shows the forwarding target there by default', async () => {
     const asked: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       asked.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${init.body}` : ''}`);
       return url.endsWith('/references')
         ? Response.json(references({ content: [{ kind: 'page', id: 'home', title: 'Home' }, { kind: 'menu', id: 'main' }], content_total: 3, redirects: [{ id: 'r1', from_path: '/old.jpg', to_path: '/hall.jpg' }] }))
-        : Response.json({ media_id: 'hall', replacement_media_id: 'new' });
+        : Response.json({ deleted: true, warnings: [] });
     }));
     const pick = vi.fn(async () => item('new', { title: 'New hall' }));
-    const result = deleteMediaFile({ siteId: 'site', item: item('hall'), pickReplacement: pick });
+    const result = deleteMediaFile({ siteId: 'site', item: item('hall', { published_url: 'https://media.example.com/hall.jpg' }), pickReplacement: pick });
     await settle();
     const text = dialog().textContent!;
     expect(text).toContain('It is used in 3 places:'); expect(text).toContain('Page: Home'); expect(text).toContain('Menu: main'); expect(text).toContain('and 1 more');
     expect(text).toContain('/old.jpg → /hall.jpg');
     const confirm = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    expect(confirm.textContent).toBe('Show it instead'); expect(confirm.disabled).toBe(true);
-    press('Choose a file…');
+    expect(confirm.disabled).toBe(true);
+    const forward = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    forward.checked = true; forward.dispatchEvent(new Event('change'));
+    expect(dialog().querySelector<HTMLInputElement>('input[data-usages="forward"]')!.checked).toBe(true);
+    visible().find(node => node.textContent === 'Choose a file…')!.click();
     await settle();
     expect(pick).toHaveBeenCalledWith('image');
     expect(confirm.disabled).toBe(false);
     confirm.click();
-    expect(await result).toEqual({ replacedBy: expect.objectContaining({ id: 'new' }) });
-    expect(asked.at(-1)).toBe('POST /api/sites/site/media/hall/replace {"replacement_media_id":"new"}');
+    expect(await result).toEqual({ deleted: true, warnings: [], forward: expect.objectContaining({ id: 'new' }), usages: expect.objectContaining({ id: 'new' }) });
+    expect(asked.at(-1)).toBe('POST /api/sites/site/media/hall/delete {"forward":{"media_id":"new"},"usages":{"media_id":"new"}}');
+  });
+
+  it('can show an address in the pages instead, checking it first', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      asked.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${init.body}` : ''}`);
+      return url.endsWith('/references') ? Response.json(references({ content: [{ kind: 'page', id: 'home', title: 'Home' }], content_total: 1 })) : Response.json({ deleted: true });
+    }));
+    const result = deleteMediaFile({ siteId: 'site', item: item('hall'), pickReplacement: async () => null });
+    await settle();
+    expect(dialog().querySelector('input[type="checkbox"]')).toBeNull();
+    const address = [...dialog().querySelectorAll<HTMLInputElement>('input[type="url"]')].find(node => !node.closest('[hidden]'))!;
+    type(address, 'ftp://x');
+    const confirm = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(confirm.disabled).toBe(true);
+    type(address, 'https://cdn.example.com/new.jpg');
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    expect(await result).toMatchObject({ deleted: true, usages: 'https://cdn.example.com/new.jpg' });
+    expect(asked.at(-1)).toBe('POST /api/sites/site/media/hall/delete {"usages":{"url":"https://cdn.example.com/new.jpg"}}');
   });
 
   it('can delete a used file anyway, and refuses one that stands in for others', async () => {
@@ -183,10 +206,10 @@ describe('deleting a file', () => {
       : Response.json({ ok: true })));
     const result = deleteMediaFile({ siteId: 'site', item: item('hall'), pickReplacement: async () => null });
     await settle();
-    const anyway = [...dialog().querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(node => node.value === 'delete')!;
-    anyway.checked = true; anyway.dispatchEvent(new Event('change'));
+    const leave = dialog().querySelector<HTMLInputElement>('input[data-usages="leave"]')!;
+    leave.checked = true; leave.dispatchEvent(new Event('change'));
     const confirm = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    expect(confirm.textContent).toBe('Delete'); expect(confirm.className).toBe('tr-mp__danger');
+    expect(confirm.textContent).toBe('Delete'); expect(confirm.className).toBe('tr-mp__danger'); expect(confirm.disabled).toBe(false);
     confirm.click();
     expect(await result).toEqual({ deleted: true, warnings: [] });
 
