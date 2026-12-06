@@ -23,5 +23,13 @@ export const LEGACY_STANDARD_STYLES: readonly SiteStyle[] = [
  * A frozen copy of what `standardStylesFor` gives below render version 14, to compare it against.
  */
 export function standardStylesBefore037(styles: readonly SiteStyle[]): SiteStyle[] {
-  return styles.map(style => /^h[1-6]$/.test(style.role ?? '') ? { ...style, base: { ...style.base, space_before: '1em', space_after: '0.5em' } } : style);
+  return standardStylesBefore0392(styles).map(style => /^h[1-6]$/.test(style.role ?? '') ? { ...style, base: { ...style.base, space_before: '1em', space_after: '0.5em' } } : style);
+}
+
+/**
+ * Standard styles as new sites got them before Core 0.3.92: render versions 14–27 are recorded with these.
+ * A frozen copy of what `standardStylesFor` gives below render version 28, to compare it against.
+ */
+export function standardStylesBefore0392(styles: readonly SiteStyle[]): SiteStyle[] {
+  return styles.map(style => style.role === 'h1' || style.role === 'h2' ? { ...style, base: { ...style.base, line_height: 'tight' } } : style);
 }

@@ -36,7 +36,7 @@ export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
 import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
-import { OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
+import { HEADING_LEADING_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
   width?: string;
@@ -768,7 +768,7 @@ export function stylesForTarget(styles: readonly SiteStyle[] | undefined, target
  */
 export const STANDARD_STYLES: readonly SiteStyle[] = [
   { id: 'body', name: 'Body text', role: 'body', targets: [], base: { size: 'md', line_height: 'relaxed', color: 'text' } },
-  ...(['3xl','2xl','xl','lg','md','sm'] as const).map((size, i): SiteStyle => ({ id: `h${i+1}`, name: `Heading ${i+1}`, role: `h${i+1}` as StyleElementRole, targets: [], base: { size, weight: i < 2 ? 700 : 600, line_height: i < 2 ? 'tight' : 'snug', space_before: '1.6em', space_after: '0.35em' } })),
+  ...(['3xl','2xl','xl','lg','md','sm'] as const).map((size, i): SiteStyle => ({ id: `h${i+1}`, name: `Heading ${i+1}`, role: `h${i+1}` as StyleElementRole, targets: [], base: { size, weight: i < 2 ? 700 : 600, line_height: i < 2 ? '1.2' : 'snug', space_before: '1.6em', space_after: '0.35em' } })),
   { id: 'link', name: 'Link', role: 'link', targets: [], base: { color: 'primary', decoration: 'underline' } },
   { id: 'lead', name: 'Lead', role: 'lead', targets: ['text'], description: 'Introductory paragraph.', base: { size: 'lg', line_height: 'normal' } },
   { id: 'eyebrow', name: 'Eyebrow', role: 'eyebrow', targets: ['text', 'heading'], base: { size: 'sm', weight: 700, line_height: 'snug', letter_spacing: '0.12em', transform: 'uppercase', color: 'primary', space_after: 'sm' } },
@@ -791,13 +791,19 @@ const HEADING_SPACING_RENDER_VERSION = 14;
  * The standard styles for a site at `renderVersion`: what restoring or adding
  * standard styles writes to an existing site. Below render version 14 the
  * heading roles keep the spacing those sites were created with (1em before,
- * 0.5em after), so restoring them leaves the site's output unchanged. A new
+ * 0.5em after), and below render version 28 H1 and H2 keep line height
+ * `tight` (1.1), so restoring them leaves the site's output unchanged. A new
  * site starts at the latest version with `newSiteStyles()`.
  */
 export function standardStylesFor(renderVersion: number | undefined): SiteStyle[] {
+  const version = renderVersion ?? 1;
   const styles = newSiteStyles();
-  if ((renderVersion ?? 1) >= HEADING_SPACING_RENDER_VERSION) return styles;
-  return styles.map(style => /^h[1-6]$/.test(style.role ?? '')
-    ? { ...style, base: { ...style.base, space_before: '1em', space_after: '0.5em' } }
-    : style);
+  if (version >= HEADING_LEADING_RENDER_VERSION) return styles;
+  return styles.map(style => {
+    if (!/^h[1-6]$/.test(style.role ?? '')) return style;
+    const base = { ...style.base };
+    if (style.role === 'h1' || style.role === 'h2') base.line_height = 'tight';
+    if (version < HEADING_SPACING_RENDER_VERSION) Object.assign(base, { space_before: '1em', space_after: '0.5em' });
+    return { ...style, base };
+  });
 }
