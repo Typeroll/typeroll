@@ -1,7 +1,7 @@
 # Page save throughput
 
 Historical investigation: PR #229, Core 0.3.38 / MCP 0.45.144, 2026-11-17.
-The follow-up candidate and its local-only status are recorded at the end. Customer report: a saved field-only PATCH took 20–30 s;
+The follow-up, released in Core 0.3.40, is recorded at the end. Customer report: a saved field-only PATCH took 20–30 s;
 a single-ID batch read took 2–3 s. No customer Page was changed in this investigation.
 
 ## Evidence and scope
@@ -121,10 +121,10 @@ The owner subsequently approved a temporary exception for the unchanged
 production risk. On 2026-11-30 `npm audit` reported no advisory for the locked
 dependencies, and the exception was removed from `scripts/audit-dependencies.mjs`.
 
-## Follow-up candidate: atomic Save and validated preview collections
+## Follow-up: atomic Save and validated preview collections
 
-Core 0.3.40 candidate (local only). The preceding sections are historical
-measurements, not the release status of this follow-up.
+Released in Core 0.3.40 / MCP 0.45.145 (tag `core-v0.3.40`). The preceding
+sections are historical measurements, not the release status of this follow-up.
 
 - The same changed-field fixture now uses **12 transport calls: 7 get, 2 getMany,
   1 list and 2 commit**, versus 18/5 commits in 0.3.38. Ten fields in one saved

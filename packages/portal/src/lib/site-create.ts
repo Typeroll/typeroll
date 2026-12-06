@@ -14,7 +14,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-  defaultSiteSettings, getPartialCompositionStarter, LATEST_RENDER_VERSION, MAIN_VERSION_ID, newSiteStyles, paths, siteTimeZone, slugify, STYLE_ELEMENT_ROLES, uiText,
+  contentPagePath, DEFAULT_CONTENT_TYPE, defaultSiteSettings, getPartialCompositionStarter, LATEST_RENDER_VERSION, MAIN_VERSION_ID, newSiteStyles, paths, siteTimeZone, slugify, STYLE_ELEMENT_ROLES, uiText,
 } from '@typeroll/shared';
 import type { Block, Menu, Page, PackageDesignMode, Site, SitePackage, SiteSettings, SiteStyle } from '@typeroll/shared';
 import { getStore, generateDocId } from './datastore';
@@ -150,7 +150,7 @@ export async function createSite(input: CreateSiteInput): Promise<CreateSiteResu
     time_zone: siteTimeZone({ language: input.language ?? defaultSiteSettings.language }),
   });
 
-  // Default home page in HTML mode. Published, so the first publication of a
+  // Default home page in blocks. Published, so the first publication of a
   // new site has a home page for its header, footer and 404 page to link to.
   await seedHomePage(input.orgId, siteId, name, input.language);
 
@@ -197,6 +197,8 @@ async function seedHomePage(orgId: string, siteId: string, name: string, languag
   await getStore().setDoc(`${paths.pages(orgId, siteId)}/home`, {
     title: uiText(language ?? defaultSiteSettings.language, 'home'),
     slug: 'home',
+    // The content type resolves slugs literally; root links must resolve to this page.
+    path: '/',
     content_mode: 'blocks',
     status: 'published',
     blocks: [{ id: 'title', type: 'core/heading', data: { text: name, level: 'h1' } }],
@@ -415,9 +417,16 @@ async function applySiteCopy(ctx: { orgId: string; siteId: string; versionId: st
 /** A home page, header, footer and the primary and footer menus, each only where the new site has none. */
 async function seedMissingDefaults(ctx: { orgId: string; siteId: string; versionId: string }, name: string, renderVersion: number, language: string | undefined): Promise<string[]> {
   const { orgId, siteId, versionId } = ctx;
-  const [pages, partials, menus] = await Promise.all([vstore.pages(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.menus(orgId, siteId, versionId)]);
+  const [pages, partials, menus, contentTypes] = await Promise.all([vstore.pages(orgId, siteId, versionId), vstore.partials(orgId, siteId, versionId), vstore.menus(orgId, siteId, versionId), vstore.contentTypes(orgId, siteId, versionId)]);
   const seeded: string[] = [];
-  let homeId: string | null = pages.find(isHomePage)?.id ?? null;
+  const types = new Map(contentTypes.map(type => [type.id, type]));
+  if (!types.has('page')) types.set('page', DEFAULT_CONTENT_TYPE);
+  // Imported types can own root too. Preserve that page and its routing before
+  // considering the legacy Home convention; never seed a competing root route.
+  let homeId: string | null = pages.find(page => {
+    const type = types.get(page.content_type ?? 'page');
+    return type && contentPagePath(page, type) === '/';
+  })?.id ?? pages.find(isHomePage)?.id ?? null;
   if (!homeId && !pages.some(page => page.id === 'home')) {
     await seedHomePage(orgId, siteId, name, language);
     homeId = 'home';

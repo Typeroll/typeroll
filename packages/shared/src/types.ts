@@ -1781,6 +1781,12 @@ export interface Form {
    * readers). Off by default.
    */
   show_progress?: boolean | 'text' | 'bar';
+  /**
+   * Show a marker (an asterisk) after the label of every required field.
+   * Off by default, on every render version. Screen readers hear "required"
+   * from the field itself either way.
+   */
+  required_marker?: boolean;
 }
 
 export interface FormSubmission {

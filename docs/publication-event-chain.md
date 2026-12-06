@@ -53,6 +53,8 @@ process that died is retried when the lease ends and continues from the cursor.
 
 ## Upgrade
 
+This upgrade applies to Firestore-backed installations moving from a release
+before Core 0.2.21; `scripts/reindex-publishing.mjs` reads and writes Firestore.
 Before enabling the new runtime, drain active publications on the old runtime.
 Keep customer content and existing public URLs unchanged. Prepare existing page
 schedules and pending auto-publication markers once:

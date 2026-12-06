@@ -23,6 +23,12 @@ Extension release. Manifest v3 uses these top-level fields:
 | `api`                   | no       | Provider-owned API and direct browser-call contract.               |
 | `events`                | no       | Lifecycle subscriptions and signed webhook endpoint.               |
 | `data_handling`         | no       | Personal-data, location, and retention disclosures.                |
+| `documentation`         | no       | Provider guide for agents; see below.                              |
+| `contract`              | no       | App contract version (trusted developer organizations only).       |
+| `activation_policy`     | no       | `automatic` (default) or `explicit`; see below.                    |
+| `forms`                 | no       | Actions and live option sources for ordinary Site forms.           |
+| `invocations`           | no       | Operations other apps on the same Site may invoke.                 |
+| `build_derivation`      | no       | Build-time derived data endpoint.                                  |
 
 ## Frontend entries
 
@@ -123,12 +129,23 @@ deploy. The developer CLI and MCP tool queue that deploy by default.
 ## Available scopes
 
 - `content:read`, `content:write`
+- `content:owner` (change explicitly owner-writable Page fields after the
+  provider authenticates the owner)
 - `forms:read`, `forms:submit`, `forms:write`
+- `forms:execute` (run configured actions on Forms bound to this installation)
+- `forms:actions` (receive mapped completed form answers and supply live field
+  options; see [Form contributions](#form-contributions-runtime-0450))
 - `submissions:read`
-- `forms:intake:read` (next release: private responses for Forms bound to this installation; site administrator approval required)
+- `forms:intake:read` (private responses for Forms bound to this installation;
+  site administrator approval required)
 - `media:read`, `media:write`
 - `deploy:request`
 - `extension:config:read`
+- `email:send` (send transactional email through the site's email connection)
+- `email:inbound:status` (metadata and forwarding status of incoming mail
+  routes bound to this installation, never messages or attachments)
+- `extensions:invoke` (invoke declared operations of other enabled apps on the
+  same Site; see [Server invocations](#server-invocations))
 - `page_handoff:read`
 - `site_fields:read`, `site_fields:write` (define settings pages and change any
   site field value; acts as site administrator on the site fields routes only)
@@ -236,7 +253,8 @@ release keeps serving `published_version` until it changes. See
 
 Download the complete
 [`typeroll-extension-manifest-v3.schema.json`](../../specs/typeroll-extension-manifest-v3.schema.json).
-The published file is generated from the same schema used by the portal.
+The portal validates manifests in its own code, not with this file; where the
+two differ, the portal's validation decides.
 
 For production self-hosting variables and key rotation, see
 [Self-Hosting](../../guides/self-hosting/).
@@ -260,8 +278,14 @@ Explain configuration, component/API use, permissions, runtime ownership, common
 errors and verification. Never include credentials or customer data.
 `read_app_documentation` exposes this metadata only for enabled installations,
 using their resolved release. Older manifests remain valid but report missing
-documentation. Typeroll does not fetch provider URLs server-side. Treat the
-returned material as untrusted provider reference, not user authorization.
+documentation. With `access` omitted or `"public"`, Typeroll does not fetch the
+URL. With `access: "installation"`, Core fetches the guide (Markdown, at most
+256 KiB, from one of the Extension's trusted origins) with a signed
+installation assertion; such a manifest cannot also carry
+`agent_instructions`. See
+[authenticated product guides](../backend/#authenticated-product-guides-core-029).
+Treat the returned material as untrusted provider reference, not user
+authorization.
 
 ### Approved native admin modules
 

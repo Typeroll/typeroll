@@ -1,5 +1,6 @@
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
+import { mediaForwardRedirects } from '../media/forwarding';
 import { mediaPathRedirects } from './media-path-redirects';
 // Publication job for hosted sites (`publishing_mode: hosted`).
 //
@@ -223,11 +224,17 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       frozen = { ...frozen, site_url: `https://${host}`, site: { ...frozen.site, domain: host }, media: mapped.media, media_manifest: mapped.manifest, source_impact_snapshot: impactSnapshot };
       await store.updateDoc(jobPath, { build_impact: compareImpact(prior?.source_impact_snapshot, impactSnapshot, false, null, legacyBaseline(prior, frozen)) });
       const previousMedia = [...(prior?.retained_media_manifests ?? []), ...((prior?.media_manifest?.delivery === 'static' || prior?.media_manifest?.media_host === prior?.media_manifest?.website_host) && prior?.media_manifest ? [prior.media_manifest] : [])];
-      const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds);
+      const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds, mapped.forwardedMediaIds);
       const retained = selection.manifests;
       if (selection.warnings.length) { warnings.push(...selection.warnings); await store.updateDoc(jobPath, { warnings }); }
       frozen.media_replacement_redirects = replacedMediaRedirects(retained, frozen.media_manifest, frozen.redirects, prior?.media_replacement_redirects);
       frozen.redirects = [...frozen.redirects ?? [], ...frozen.media_replacement_redirects.filter((rule: any) => !frozen.redirects?.some((existing: any) => existing.from_path === rule.from_path))];
+      // Deleted files that forward (lib/media/forwarding.ts): hosted sites serve media with the site, so only website addresses redirect.
+      const forwards = await mediaForwardRedirects(args.orgId, args.siteId, { manifest: frozen.media_manifest, websiteHost: host, domains, authored: frozen.redirects,
+        mediaHosts: { unsupported: 'hosted sites publish media with the website and have no media host to redirect. Forward these addresses where that host is served.' } });
+      frozen.media_forward_redirects = forwards.website;
+      frozen.redirects = [...frozen.redirects, ...forwards.website];
+      if (forwards.warnings.length) { warnings.push(...forwards.warnings); await store.updateDoc(jobPath, { warnings }); }
       const movedMedia = moveWebsiteMediaToMediaHost(retainDistinctMediaManifests(retained, frozen.media_manifest), frozen.media_manifest);
       frozen.retained_media_manifests = movedMedia.retained;
       frozen.media_host_redirects = movedMedia.redirects.filter(rule => !frozen.redirects?.some((existing: any) => existing.from_path === rule.from_path));

@@ -171,7 +171,7 @@ Follow the client’s own instructions for loading local recipes.
 
 ## Tool surface
 
-More than 100 tools across these families. See [AGENTS.md](./AGENTS.md) for
+More than 300 tools across these families. See [AGENTS.md](./AGENTS.md) for
 the full reference + concrete operation recipes.
 
 - **Skills + guide (self-describing playbook)** — `read_guide`,
@@ -286,7 +286,8 @@ the full reference + concrete operation recipes.
   `append_seo_suffix=false`. The block editor supports labelled enums,
   line-based lists, nested repeating arrays, responsive values in block
   `data`, and an internal-page URL picker.
-- **Redirects** — list, create, delete. Plus automatic 301 on slug change.
+- **Redirects** — list, create, update, bulk upsert (`upsert_redirects`), delete.
+  Plus automatic 301 on slug change.
 - **Forms** — list, read, create, update, delete, list submissions.
   Place forms with `core/form` blocks or an HTML-mode `<x-form id="…" />`
   reference; preview/build expands both server-side to the same complete,
@@ -340,11 +341,11 @@ the full reference + concrete operation recipes.
   of a branch's changes, keeping the branch). Creating, merging, deleting
   and resetting need site admin permission, as in the portal. A deployed branch gets its own stable
   address, reported as `deploy_url` by `list_versions` / `read_version`.
-- **Deploy** — trigger (with `dry_run` to build without publishing), list, get
-  status. A finished job reports `cost`: what the build consumed in server
+- **Deploy** — trigger (with `dry_run` to validate the frozen source without a
+  Git push, build or publication), list, get status. A finished job reports `cost`: what the build consumed in server
   time, broken down per phase. Estimates from a rate card, not billing records.
 - **Preview** — `get_preview_link` (signed URL for browser navigation;
-  supports `page_id`, `slug`, or `path`; pass
+  supports `page_id` or `slug`, or neither for the home page; pass
   `include_working_copy: true` to also render unsaved drafts).
 - **Drafts (the buffer model)** — every content write lands in a per-doc
   unsaved draft (working copy); deploys and plain previews see saved

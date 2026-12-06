@@ -55,6 +55,8 @@ interface InitialForm {
   /** null: the render version's default (on from render version 5). */
   allow_back: boolean | null;
   show_progress: false | 'text' | 'bar';
+  /** An asterisk after the label of every required field. */
+  required_marker: boolean;
   actions: FormAction[];
   option_sources?: Array<{field:string;type:string;config:Record<string,unknown>;notice_field?:string}>;
 }
@@ -110,6 +112,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
           success_message: form.success_message,
           success_redirect_url: form.success_redirect_url,
           partial_ttl_days: form.partial_ttl_days,
+          required_marker: form.required_marker,
           ...(multiStep ? {
             step_labels: Object.fromEntries(form.steps.map((step) => [step.id, step.submit_label])),
             allow_back: form.allow_back,
@@ -234,6 +237,10 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
             <label className="field"><span>Redirect after submit (optional)</span>
               <input value={form.success_redirect_url} disabled={!canWrite} placeholder="https://… or /thank-you/"
                 onChange={(e) => patch('success_redirect_url', e.target.value)} />
+            </label>
+            <label className="row text-sm" style={{ gap: '0.4rem' }}>
+              <input type="checkbox" checked={form.required_marker} disabled={!canWrite} onChange={(e) => patch('required_marker', e.target.checked)} />
+              Mark required fields with an asterisk (*) after their label
             </label>
             {form.has_steps && (
               <label className="field"><span>Partial submission retention (days)</span>

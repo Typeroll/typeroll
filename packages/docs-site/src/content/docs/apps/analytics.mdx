@@ -1,17 +1,17 @@
 ---
 title: Analytics
-description: Traffic measurement, campaign attribution, first-party conversion events, Core Web Vitals, and AI-assistant referral insights.
+description: Traffic measurement, first-party conversion events, Core Web Vitals, and AI-assistant referral insights.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
 - **Type:** Core module
 - **Build impact:** Adds small, independently loaded browser runtimes
-- **Modules:** Traffic, Attribution, Events and conversions
+- **Modules:** Traffic, Events and conversions
 
 Analytics is the product surface for understanding traffic and outcomes. Its
-modules remain technically independent: campaign forwarding must still work
-if traffic reporting or an external analytics provider is unavailable.
+modules remain technically independent: conversion events are still recorded
+when traffic reporting or an external analytics provider is unavailable.
 
 | Module                 | Purpose                                                                               | Reference                            |
 | ---------------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |

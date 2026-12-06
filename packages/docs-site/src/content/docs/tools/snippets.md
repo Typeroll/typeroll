@@ -137,7 +137,7 @@ shows it too; until the page is published again it keeps the published value.
 | `GET`    | `/snippets`             |                                                               |
 | `POST`   | `/snippets`             | `{ id?, name, kind, format?, content?, entries?, fallback? }` |
 | `GET`    | `/snippets/{snippetId}` |                                                               |
-| `PUT`    | `/snippets/{snippetId}` | the whole snippet and `expected_updated_at`                   |
+| `PUT`    | `/snippets/{snippetId}` | the whole snippet and optional `expected_updated_at`          |
 | `DELETE` | `/snippets/{snippetId}` | `?expected_updated_at=…`                                      |
 
 ```bash

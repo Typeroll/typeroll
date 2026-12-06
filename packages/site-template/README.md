@@ -18,7 +18,7 @@ store fallback. See [the content contract](../../docs/content-model.md) and
 
 ## Inputs
 
-Content comes from the same datastore the portal writes to — Firestore in production, a JSON fixtures tree for local dev. Selection is automatic; set `FIREBASE_SERVICE_ACCOUNT` for Firestore, otherwise fixtures.
+A publication build reads a frozen, version-resolved fixtures snapshot that the publication pipeline writes and passes in `TYPEROLL_FIXTURES_DIR`. An explicit fixtures directory always wins. Without one, the renderer reads the local fixtures tree, or the legacy Firestore backend when `FIREBASE_SERVICE_ACCOUNT` holds a service-account JSON.
 
 Build-time env vars:
 
@@ -27,8 +27,9 @@ TYPEROLL_ORG_ID         which org's data to render
 TYPEROLL_SITE_ID        which site under the org
 TYPEROLL_VERSION_ID     version/branch to render (default main)
 TYPEROLL_SITE_URL       the public site URL (sitemap/canonicals)
-TYPEROLL_FIXTURES_DIR   override fixtures location (dev)
-FIREBASE_SERVICE_ACCOUNT   JSON string; enables Firestore backend
+TYPEROLL_FIXTURES_DIR   fixtures snapshot to render (publication builds, local dev)
+FIREBASE_SERVICE_ACCOUNT   JSON string; legacy Firestore backend (ignored when
+                           TYPEROLL_FIXTURES_DIR is set)
 ```
 
 ## Layout
@@ -46,7 +47,7 @@ src/
 │   ├── robots.txt.ts          From settings; default if empty.
 │   └── 404.astro
 ├── lib/
-│   ├── datastore.ts           Read-only fixtures/Firestore store.
+│   ├── datastore.ts           Read-only store (fixtures snapshot; legacy Firestore).
 │   ├── content.ts             getAllPages / getPartials / getSiteSettings.
 │   ├── images.ts              Cloudflare R2 URL helpers (cdn-cgi/image).
 │   └── sanitize.ts            sanitize-html config for customer HTML.

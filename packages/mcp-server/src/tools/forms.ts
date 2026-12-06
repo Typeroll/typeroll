@@ -41,6 +41,8 @@ const allowBackSchema = z.boolean().nullable().optional()
   .describe('Multi-step forms: show a Back button from the second step; it returns to the previous step in the browser with the answers kept. Default (omitted or null): on from render version 5, off before.');
 const showProgressSchema = z.union([z.boolean(), z.enum(['text', 'bar'])]).optional()
   .describe('Multi-step forms: true or "text" shows "Step X of Y", "bar" a slim progress bar (with the same text for screen readers). Off by default; false turns it off.');
+const requiredMarkerSchema = z.boolean().nullable().optional()
+  .describe('Show an asterisk (*) after the label of every required field, on every render version. Off by default; false or null turns it off. Required fields carry aria-required either way.');
 
 const targetSchema = z.object({
   context_params: z.array(z.string()).max(8).optional().describe('Explicit URL query keys forwarded to the app hydration endpoint; reserved security keys are rejected.'),
@@ -136,6 +138,7 @@ export const formTools: ToolDef[] = [
       option_sources: z.array(optionSourceSchema).max(20).optional().describe("Live select/radio options from an installed app. Discover types with get_form_capabilities; admin permission required."),
       allow_back: allowBackSchema,
       show_progress: showProgressSchema,
+      required_marker: requiredMarkerSchema,
       target: targetSchema,
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
@@ -168,6 +171,7 @@ export const formTools: ToolDef[] = [
         option_sources: z.array(optionSourceSchema).max(20).optional().describe("Live select/radio options from an installed app. Discover types with get_form_capabilities; admin permission required."),
         allow_back: allowBackSchema,
         show_progress: showProgressSchema,
+        required_marker: requiredMarkerSchema,
         target: targetSchema,
       }),
     },

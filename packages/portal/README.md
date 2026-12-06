@@ -47,12 +47,11 @@ UI lives in `src/components/*.tsx`. Astro page wrappers in `src/pages/app/...` i
 ```
 src/
 ├── pages/
-│   ├── index.astro                Marketing home (prerender: true)
-│   ├── pricing.astro              (prerender: true)
+│   ├── index.astro                Redirects to /app or /login
 │   ├── login.astro
 │   ├── app/                       Authenticated routes
 │   │   ├── index.astro            Dashboard
-│   │   ├── settings/              Account settings
+│   │   ├── settings/              Organization settings, API keys, AI connections
 │   │   └── sites/
 │   │       ├── new.astro
 │   │       └── [siteId]/          Per-site routes
@@ -78,33 +77,33 @@ src/
 ├── layouts/                       Astro
 └── lib/
     ├── access.ts                  ★ Auth + tenancy guards
-    ├── auth.ts                    Firebase session cookies
-    ├── datastore.ts               Read+write store (Firestore | fixtures)
+    ├── auth.ts                    Better Auth sessions (opaque cookie → store row)
+    ├── datastore.ts               Document store (Durable Objects | SQLite | fixtures)
     ├── anthropic.ts               ★ Chat tool loop + system prompt
     ├── sanitize.ts                Customer HTML policy (mirrors site-template)
     ├── render-preview.ts          In-portal HTML renderer for editor iframe
-    ├── workflows/                 Workflow engine + 9 workflow types
+    ├── workflows/                 Workflow engine + 10 workflow types
     ├── wp/                        WordPress migration internals: REST client,
     │                              helper-plugin client, HTML cleaner,
     │                              custom-types schema
     │                              inference, JIT media transfer, sitemap +
     │                              internal-links + URL inventory analyzer
-    ├── deploy/                    runDeploy orchestrator
-    ├── hosting/                   HostingAdapter interface + CF Pages impl
-    ├── ai/                        Claude wrapper for workflows (NOT the chat)
+    ├── deploy/                    Deploy queue, build reports, live state
+    ├── publishing/                GitHub, Cloudflare, hosting groups, domains
+    ├── ai/                        Organization AI key + Claude wrapper for workflows (NOT the chat)
     ├── forms-signing.ts           HMAC tokens for public form submissions
-    └── rate-limit.ts              In-memory sliding-window rate limiter
+    └── rate-limit.ts              Fixed-window rate limiter in the document store
 ```
 
 ## Astro config
 
-`output: 'server'` (SSR). Marketing pages opt into static with `export const prerender = true`. The Node adapter is used for both dev and production builds.
+`output: 'server'` (SSR) with the Cloudflare adapter: the portal runs as a Cloudflare Worker (`src/worker.ts`, `wrangler.jsonc`). A page can opt into static rendering with `export const prerender = true`.
 
-CSRF: `security.checkOrigin: true` is set. `allowedDomains` must include every host the portal is served on — otherwise Astro's URL falls back to bare "localhost" without the port and Origin checks fail.
+CSRF: Astro's built-in `security.checkOrigin` is off. `src/lib/csrf.ts`, called from `src/middleware.ts`, checks the Origin of cookie-authenticated state-changing requests and exempts bearer-token API calls and the HMAC-protected public endpoints.
 
 ## Environment
 
-See `.env.example` for the full list. The portal runs without any of them — fixtures backend + dev session + chat returning a no-key explanation. Set them when you need real Firebase / Anthropic / R2 / Cloudflare Pages.
+See `.env.example` for the full list. The portal runs without any of them — fixtures backend + dev session + chat returning a no-key explanation. Set them when you need real accounts (Better Auth), R2 media, signed forms and previews, or Cloudflare. There is no server-wide Anthropic key: each organization adds its own in the portal.
 
 See the root [`AGENTS.md`](../../AGENTS.md) and [`docs/`](../../docs/) for the
 repository rules, architecture, security model, and operational guides.

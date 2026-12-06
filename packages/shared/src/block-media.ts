@@ -8,6 +8,7 @@
 // their output byte for byte.
 
 import { uiLanguage, type UiLanguage } from './ui-text.js';
+import { LOCALIZED_VIDEO_FACADE_RENDER_VERSION } from './render-version.js';
 
 type Data = Record<string, unknown>;
 type Lang = UiLanguage;
@@ -131,7 +132,6 @@ export function providerEmbedUrl(address: string, options: { autoplay: boolean; 
   return '';
 }
 
-/** The player for core/video. Empty when there is no usable address. */
 /**
  * A video's sizes and formats, from `sources` items ({ src, width, type }),
  * largest last. The type comes from the item, else the file extension; a media
@@ -164,7 +164,15 @@ export function videoSourcesHtml(value: unknown): string {
   }).join('');
 }
 
-export function videoPlayerHtml(data: Data): string {
+/**
+ * The player for core/video. Empty when there is no usable address.
+ * `language` and `renderVersion` name a click-to-load button: from render
+ * version 30 in the page language ("Spela video: <title>"), and without a
+ * title (or with the English default "Video") just "Play video" in that
+ * language, shown on the button too. Earlier versions keep
+ * "Load video: <title>" with "Video" as the title.
+ */
+export function videoPlayerHtml(data: Data, options: { language?: unknown; renderVersion?: number } = {}): string {
   const sourcesHtml = data.source === 'url' ? videoSourcesHtml(data.sources) : '';
   const address = mediaAddress(data.video_url) || (sourcesHtml ? videoSources(data.sources).at(-1)!.src : '');
   if (!address) return '';
@@ -195,7 +203,15 @@ export function videoPlayerHtml(data: Data): string {
   const src = providerEmbedUrl(address, { autoplay, loop, controls }) || address;
   if (data.click_to_load === true && providerEmbedUrl(address, { autoplay, loop, controls })) {
     const poster = mediaAddress(data.poster);
-    return `<a href="${escapeAttr(address)}" class="tr-video-facade" data-video-src="${escapeAttr(src)}" data-video-title="${escapeAttr(title)}" aria-label="${escapeAttr(`Load video: ${title}`)}">${poster ? `<img src="${escapeAttr(poster)}" alt="" loading="lazy" />` : ''}<span>▶ ${escapeAttr(title)}</span></a>`;
+    let name = `Load video: ${title}`;
+    let shown = title;
+    if ((options.renderVersion ?? 1) >= LOCALIZED_VIDEO_FACADE_RENDER_VERSION) {
+      const play = TEXT[blockUiLanguage(options.language)].play;
+      const authored = title === 'Video' ? '' : String(data.title ?? '').trim();
+      name = authored ? `${play}: ${authored}` : play;
+      shown = authored || play;
+    }
+    return `<a href="${escapeAttr(address)}" class="tr-video-facade" data-video-src="${escapeAttr(src)}" data-video-title="${escapeAttr(title)}" aria-label="${escapeAttr(name)}">${poster ? `<img src="${escapeAttr(poster)}" alt="" loading="lazy" />` : ''}<span>▶ ${escapeAttr(shown)}</span></a>`;
   }
   return `<iframe src="${escapeAttr(src)}" title="${escapeAttr(title)}"${lazy ? ' loading="lazy"' : ''} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
 }

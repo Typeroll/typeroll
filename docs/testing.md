@@ -9,7 +9,7 @@ contributor rules are in [`AGENTS.md`](../AGENTS.md).
 | ---------- | ----------------- | -------------------------------------------------- |
 | Vitest 4   | `portal`, `shared`| Unit + integration. Native ESM, jest-compatible API. |
 | Playwright | `portal`          | E2E in Chromium, Firefox and WebKit against the built Worker in `wrangler dev --local`. |
-| GitHub Actions | `.github/workflows/test.yml` | Runs unit on every push/PR; e2e on top. |
+| GitHub Actions | `.github/workflows/test.yml` | Runs on every pull request and push to `main`: unit, source and browser checks, or the documentation-only lane (`docs/releasing.md`). |
 
 ## Running tests
 
@@ -247,8 +247,8 @@ TYPEROLL_E2E_REUSE_SERVER=true npx playwright test some.spec.ts --project=chromi
 
 We do not enforce a coverage threshold. The threshold-driven coverage chase tends to produce tests that exist to hit a number, not tests that catch bugs.
 
-Instead, the rule is in `CONTRIBUTING.md`: when you change behavior, add the
-narrowest test that proves the contract. If a meaningful automated test is not
+Instead, when you change behavior, add the narrowest test that proves the
+contract (`CONTRIBUTING.md` requires tests for every public-contract change). If a meaningful automated test is not
 available, document what remains unverified in the pull request.
 
 ## Adding tests when fixing a bug
@@ -257,11 +257,11 @@ The rule of thumb: write a test that reproduces the bug, watch it fail, then fix
 
 ## What's not currently tested (known gaps)
 
-- **`lib/anthropic.ts` (chat tool loop).** Requires mocking the Anthropic SDK. Worth doing when the tool surface changes shape.
-- **`lib/workflows/*` (workflow engine and one-shot workflows).** Inline integration tests of individual steps are doable now.
-- **Most `pages/api/*` routes.** Tested indirectly through `requireSiteAccess` coverage; route-level integration tests would catch shape regressions.
+- **`lib/anthropic.ts` (chat tool loop).** `anthropic-tools.test.ts` covers the tools through `runTool` against fixtures; the conversation loop itself still needs a mocked Anthropic SDK.
+- **`lib/workflows/*` (workflow engine and one-shot workflows).** Durable runs, interruption, routes and several workflows (SEO audit, URL parity, site planning) have tests; not every step of every workflow does.
+- **`pages/api/*` routes.** Many v1 routes have route-level tests (`api-v1-*.test.ts`); others are covered only indirectly through `requireSiteAccess`.
 - **URL inventory network verification.** Unit coverage is strong, but provider-specific edge behavior still benefits from integration tests.
-- **`render-preview.ts` + `site-template/components/SEOHead.astro`.** Easier to cover via e2e (one spec that loads a preview and asserts on the HTML).
+- **`site-template/components/SEOHead.astro` against `render-preview.ts`.** `render-preview-*.test.ts` cover the preview renderer; parity of the static head with the preview is easier to cover via e2e.
 
 Pick something off this list when you next touch the area — adding the test is the right time, not "later".
 

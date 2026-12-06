@@ -149,7 +149,8 @@ publisher and whether its signature was verified. Media files follow the same
 types and size limit as a package imported into a site. The package is read as
 for an import (see [the package file](../packages/#the-file)): its files are
 stored in the collection one at a time, so a package of up to 200 MB can be
-added.
+added. `data_base64` carries at most 16 MB; send a larger package as
+`source_url` (or as a portal upload).
 
 ## Start a new site from a collection package
 
@@ -182,16 +183,16 @@ save from a site or insert entries; people do that.
 
 ## REST endpoints
 
-| Method and path                                                   | Body                                                        | Answer                           |
-| ----------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------- |
-| `GET /api/v1/sites/{siteId}/collection`                           |                                                             | `{ entries }`                    |
-| `GET /api/v1/sites/{siteId}/collection/{entryId}`                 |                                                             | `{ entry }` with its `package`   |
-| `POST /api/v1/sites/{siteId}/collection/save`                     | `{ kind, id, name?, description?, category? }`              | `201 { entry, warnings }`        |
-| `POST /api/v1/sites/{siteId}/collection/import`                   | `{ data_base64 \| source_url }`                             | `201 { entries, warnings }`      |
-| `POST /api/v1/sites/{siteId}/collection/{entryId}/insert`         | `{ target: "library" }` or `{ target: "page", page_id, … }` | `{ report, page? }`              |
-| `PATCH /api/v1/sites/{siteId}/collection/{entryId}`               | `{ name?, description?, category? }`                        | `{ entry }`                      |
-| `DELETE /api/v1/sites/{siteId}/collection/{entryId}`              |                                                             | `{ deleted, id, files_removed }` |
-| `GET /api/v1/sites/{siteId}/collection/{entryId}/media/{mediaId}` |                                                             | The preview image (see below)    |
+| Method and path                                                   | Body                                                        | Answer                                      |
+| ----------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------- |
+| `GET /api/v1/sites/{siteId}/collection`                           |                                                             | `{ entries }`                               |
+| `GET /api/v1/sites/{siteId}/collection/{entryId}`                 |                                                             | `{ entry }` with its `package`              |
+| `POST /api/v1/sites/{siteId}/collection/save`                     | `{ kind, id, name?, description?, category? }`              | `201 { entry, warnings, design_findings? }` |
+| `POST /api/v1/sites/{siteId}/collection/import`                   | `{ data_base64 \| source_url }`                             | `201 { entries, warnings }`                 |
+| `POST /api/v1/sites/{siteId}/collection/{entryId}/insert`         | `{ target: "library" }` or `{ target: "page", page_id, … }` | `{ report, page? }`                         |
+| `PATCH /api/v1/sites/{siteId}/collection/{entryId}`               | `{ name?, description?, category? }`                        | `{ entry }`                                 |
+| `DELETE /api/v1/sites/{siteId}/collection/{entryId}`              |                                                             | `{ deleted, id, files_removed }`            |
+| `GET /api/v1/sites/{siteId}/collection/{entryId}/media/{mediaId}` |                                                             | The preview image (see below)               |
 
 An entry's media file is shown inline only when it is a raster image (PNG,
 JPEG, GIF, WebP, AVIF, BMP or ICO); any other type, SVG and PDF included, is

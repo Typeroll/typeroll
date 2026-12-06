@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { paths } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
-import { applyStepLabels, validateFormNavigation } from '../../lib/forms-admin';
+import { applyFormNavigation, applyStepLabels, validateFormNavigation } from '../../lib/forms-admin';
 
 const ORG = 'orgone';
 const SITE = 'mysite';
@@ -87,6 +87,15 @@ describe('portal editor helpers', () => {
     expect(validateFormNavigation({ show_progress: false })).toEqual({ show_progress: null });
     expect(validateFormNavigation({})).toEqual({});
     expect(typeof validateFormNavigation({ allow_back: 1 })).toBe('string');
+  });
+
+  it('validates the required field marker; false or null removes it', () => {
+    expect(validateFormNavigation({ required_marker: true })).toEqual({ required_marker: true });
+    expect(validateFormNavigation({ required_marker: false })).toEqual({ required_marker: null });
+    expect(validateFormNavigation({ required_marker: null })).toEqual({ required_marker: null });
+    expect(typeof validateFormNavigation({ required_marker: 'yes' })).toBe('string');
+    expect(applyFormNavigation({ id: 'f', required_marker: true }, { required_marker: null })).toEqual({ id: 'f' });
+    expect(applyFormNavigation({ id: 'f' }, { required_marker: true })).toEqual({ id: 'f', required_marker: true });
   });
 });
 

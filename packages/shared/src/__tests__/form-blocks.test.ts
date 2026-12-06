@@ -104,3 +104,54 @@ describe('form/* rendering', () => {
     expect(html).toContain('value="spring&lt;&gt;"');
   });
 });
+
+describe('required fields say so in their markup (every render version)', () => {
+  const types = ['form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/textarea', 'form/select'];
+
+  it('adds aria-required="true" to a required input, text area or select', () => {
+    for (const type of types) {
+      for (const renderVersion of [undefined, 16, 25, 30]) {
+        const html = renderBlock({ id: 'r', type, data: { name: 'n', label: 'N', required: true } }, { registry, renderVersion });
+        expect(html, `${type} at ${renderVersion}`).toMatch(/<(input|textarea|select) [^>]*data-required="true" aria-required="true"/);
+      }
+    }
+  });
+
+  it('leaves optional fields as they were', () => {
+    for (const type of types) {
+      for (const required of [false, undefined]) {
+        const html = renderBlock({ id: 'o', type, data: { name: 'n', label: 'N', required } }, { registry, renderVersion: 30 });
+        expect(html, `${type} ${String(required)}`).not.toContain('aria-required');
+      }
+    }
+  });
+});
+
+describe('form/select placeholder and empty values', () => {
+  const select = (data: Record<string, unknown>, renderVersion?: number) => renderBlock(
+    { id: 's', type: 'form/select', data: { name: 'area', label: 'Område', choices: [{ value: 'n', label: 'Norr' }], ...data } },
+    { registry, renderVersion },
+  );
+
+  it('shows the placeholder as the first, unselectable answer from render version 30', () => {
+    expect(select({ placeholder: 'Välj' }, 30)).toContain('<option value="" selected disabled hidden>Välj</option><option value="n">Norr</option>');
+    expect(select({ placeholder: '<b>' }, 30)).toContain('<option value="" selected disabled hidden>&lt;b&gt;</option>');
+  });
+
+  it('keeps the empty first answer without a placeholder and before render version 30', () => {
+    const empty = '<option value="" disabled selected hidden></option><option value="n">Norr</option>';
+    expect(select({}, 30)).toContain(empty);
+    expect(select({ placeholder: '  ' }, 30)).toContain(empty);
+    for (const renderVersion of [undefined, 16, 25, 29]) expect(select({ placeholder: 'Välj' }, renderVersion), String(renderVersion)).toContain(empty);
+  });
+
+  it('keeps an empty value as value="" so the label is not sent, and sends the label of an answer without a value', () => {
+    const html = select({ choices: [{ value: '', label: 'Välj' }, { label: 'Syd' }, { value: 'v', label: 'Väst' }] }, 30);
+    expect(html).toContain('<option value="">Välj</option><option value="Syd">Syd</option><option value="v">Väst</option>');
+  });
+
+  it('offers the placeholder setting from render version 30', () => {
+    const field = registry.get('form/select')!.schema.find((f) => f.name === 'placeholder');
+    expect(field?.min_render_version).toBe(30);
+  });
+});

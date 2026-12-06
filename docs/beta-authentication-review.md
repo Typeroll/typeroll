@@ -5,6 +5,11 @@ Core 0.2.77 / MCP 0.45.59 maintenance candidate on 2026-10-11. Prepared for revi
 rollout record. Portal behavior lives in Core; Cloud must pin and qualify the
 matching release. The stdio package update only updates its embedded guide.
 
+Since Core 0.3.0 the portal authenticates with Better Auth over the document
+store instead of Firebase Authentication. Statements below about Firebase
+identities, ID tokens, browser persistence and `revokeRefreshTokens` describe
+the reviewed 0.2.x release, not current Core.
+
 ## Existing behavior and corrections
 
 - Signup previously collected email/password only. Organization naming already

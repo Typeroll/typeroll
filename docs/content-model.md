@@ -1,8 +1,8 @@
 # Unified Page content model
 
-This is the current Core 0.2.0 / MCP 0.45.0 development contract. It requires data
-schema 2. Availability in Typeroll Cloud depends on the matching runtime and
-completed data migration; the version bump alone does not migrate installations.
+This contract was introduced in Core 0.2.0 / MCP 0.45.0 and is current. It requires
+data schema 2. Installations from before Core 0.2.0 must complete the data
+migration; the version bump alone does not migrate them.
 
 ## Entities
 
@@ -110,9 +110,9 @@ pass handles duplicates introduced by custom blocks. Site chrome does not add an
 automatic page.title heading. Custom brand markup should not use H1.
 
 
-## Typed owner answers and pending review (next release)
+## Typed owner answers and pending review (Core 0.2.25)
 
-Core 0.2.24 does not include this contract. Boolean answers distinguish true,
+Core 0.2.24 and earlier do not include this contract. Boolean answers distinguish true,
 false and unknown; omit untouched answers and send null only for an intentional
 clear. Structured arrays use an explicit stable text `item_key`. Sources and
 authority apply per schema leaf; unchanged imported values are not confirmed.

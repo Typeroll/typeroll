@@ -1,9 +1,9 @@
 # Connect customer-owned publishing accounts
 
-Status: organization account connection is implemented. Core 0.1.20 simplifies
+Status: implemented. Organization account connection, automatic site
+provisioning and editor publication are available; Core 0.1.20 simplified
 GitHub account discovery, including personal accounts.
-Automatic site provisioning and editor publication are still being implemented.
-See [implementation status](customer-owned-publishing.md).
+See [implementation](customer-owned-publishing.md).
 
 Your Typeroll organization connects a GitHub account and owns publication repositories,
 Cloudflare account, and media storage. The publisher receives access through a

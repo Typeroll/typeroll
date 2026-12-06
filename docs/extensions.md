@@ -544,9 +544,11 @@ private key. Remove old keys after the longest token/pairing validity window.
 names the developer organizations that may publish and run
 [app contracts](#app-contracts); leave it unset to allow none.
 
-`PLATFORM_ADMIN_EMAILS` enables the hosted-only public review surface. With no
-platform admin and no locally imported catalog entries, self-hosting remains a
-private/unlisted system and makes no catalog network call.
+Publishing a `public` release puts it in review (`status: "review"`). Core has
+no review surface; Typeroll Cloud reviews public releases outside this
+repository. Self-hosted installations should publish private or unlisted
+releases. The catalog endpoint reads only instance-local entries, so
+self-hosting makes no catalog network call.
 
 ## Operational behavior
 
@@ -581,7 +583,7 @@ Installation credentials can use these generic APIs with explicit scopes:
 | API | Scope | Boundary |
 | --- | --- | --- |
 | `GET /extensions/self` | `extension:config:read` | Own enabled installation, validated non-secret config, `version`, `published_version` and verified site origins |
-| `GET/PUT /pages/{pageId}/owner-fields` | `content:owner` | Next release: typed owner fields + revision; PUT creates a pending proposal, never directly saves a Page. See the owner-review guide. |
+| `GET/PUT /pages/{pageId}/owner-fields` | `content:owner` | Typed owner fields + revision; PUT creates a pending proposal, never directly saves a Page. See the owner-review guide. |
 | `POST /delivery/email` | `email:send` | Single recipient, bounded plain text, configured site connector, no connector credentials returned |
 | `POST /forms/{formId}/actions` | `forms:execute` | Before/after actions on a form bound to this installation only |
 
@@ -626,7 +628,7 @@ does not implement the provider's campaign storage or outbound-link behavior.
 
 ### Prepared private Form intake
 
-The next-release `POST /forms/{formId}/intake` contract uses `forms:execute`, requires
+The `POST /forms/{formId}/intake` contract (Core 0.2.94) uses `forms:execute`, requires
 an exact target installation, pins the form and trusted context, and stores private
 submissions with idempotent completion. It does not execute form actions. See the
 public Extension backend guide for the request and constraints. Native Form targets

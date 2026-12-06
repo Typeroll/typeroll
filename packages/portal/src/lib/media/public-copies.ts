@@ -46,7 +46,7 @@ import { AwsClient } from 'aws4fetch';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { ConnectionError, getConnection } from '../publishing/connections';
-import { getOrganizationDomains, getSiteDomains, publicMediaPath, type PublicationHosts } from '../publishing/domain-config';
+import { getOrganizationDomains, getSiteDomains, publicMediaPath, type DomainConfiguration, type PublicationHosts } from '../publishing/domain-config';
 import { MEDIA_RECIPE_VERSION } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /** The identity of a media item, from its record or from the tombstone that replaced it. */
@@ -64,6 +64,8 @@ export interface MediaIdentity {
   storage?: Media['storage'];
   r2_key?: string;
   migration_source?: Media['migration_source'];
+  /** The individually published PDF address (lib/media/file-publication.ts), if any. */
+  file_publication_url?: string;
 }
 
 type HostKind = 'organization' | 'site';
@@ -123,6 +125,11 @@ function reservedKey(scope: CopyScope, key: string): boolean {
 
 export async function copyScope(orgId: string, siteId: string): Promise<CopyScope> {
   const [prefix, organization, site] = await Promise.all([siteMediaPrefix(orgId, siteId), getOrganizationDomains(orgId), getSiteDomains(orgId, siteId)]);
+  return scopeFromDomains(prefix, organization, site);
+}
+
+/** The scope of already-read domain settings (a publication passes the domains it freezes). */
+export function scopeFromDomains(prefix: string, organization: { media_host?: string | null }, site: Pick<DomainConfiguration, 'desired' | 'active' | 'published' | 'media_aliases'>): CopyScope {
   const scope: CopyScope = { prefix, hosts: new Map(), website_hosts: new Set() };
   if (organization.media_host) scope.hosts.set(organization.media_host, 'organization');
   const configured: Array<PublicationHosts | null | undefined> = [site.desired, site.active, site.published?.hosts, ...(site.media_aliases ?? [])];
@@ -159,23 +166,28 @@ export function urlsForKey(key: string, scope: CopyScope): string[] {
 
 /** The key a record's default published name maps to (`<sha16>-<name>`, or its chosen public path). */
 function defaultBases(identity: MediaIdentity, scope: CopyScope): string[] {
-  const bases: string[] = [];
+  return identityPublicPaths(identity).map(path => `${scope.prefix}${path}`);
+}
+
+/** Public paths (relative to the media namespace) a media identity was or may have been published at. */
+export function identityPublicPaths(identity: MediaIdentity): string[] {
+  const out: string[] = [];
   if (identity.public_path) {
-    try { publicMediaPath(identity.public_path); bases.push(`${scope.prefix}${identity.public_path}`); } catch { /* unsafe paths were never published */ }
+    try { publicMediaPath(identity.public_path); out.push(identity.public_path); } catch { /* unsafe paths were never published */ }
   }
   for (const old of identity.public_path_history ?? []) {
-    try { publicMediaPath(old.path); bases.push(`${scope.prefix}${decodeURIComponent(old.path)}`); } catch { /* unsafe paths were never published */ }
+    try { publicMediaPath(old.path); out.push(decodeURIComponent(old.path)); } catch { /* unsafe paths were never published */ }
   }
   // Also with a chosen path: earlier publications may have used the default name.
   if (identity.sha256 && /^[a-f0-9]{64}$/.test(identity.sha256) && identity.filename) {
-    bases.push(`${scope.prefix}/${identity.sha256.slice(0, 16)}-${identity.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
+    out.push(`/${identity.sha256.slice(0, 16)}-${identity.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
   }
-  return bases;
+  return out;
 }
 
 /** Every public URL a media identity recorded. */
 export function identityUrls(identity: MediaIdentity): string[] {
-  return [identity.cdn_url, identity.published_url ?? undefined, ...(identity.source_aliases ?? []), ...(identity.variants ?? []).map(variant => variant.cdn_url)]
+  return [identity.cdn_url, identity.published_url ?? undefined, ...(identity.source_aliases ?? []), ...(identity.variants ?? []).map(variant => variant.cdn_url), identity.file_publication_url]
     .filter((url): url is string => typeof url === 'string' && url.length > 0);
 }
 
@@ -633,7 +645,22 @@ export interface MediaRemovalRecord {
   pending_keys?: PendingKey[];
   last_result?: Record<string, unknown>;
   deleted_by?: string | null;
+  /** When the record was deleted (set by deletes that point the file elsewhere; older tombstones have only created_at). */
+  deleted_at?: string;
+  /**
+   * Usages: where every reference to the deleted file points at preview and
+   * publication (lib/media/replacement.ts). Saved Pages stay untouched.
+   */
+  replacement_media_id?: string | null;
+  replacement_url?: string | null;
+  /** Forwarding: where the deleted file's old public addresses redirect (301) from the next publication. */
+  forward_to?: MediaPointer | null;
+  /** Set whenever usages or forwarding is: the indexed field publications and previews query. */
+  points_to?: 'usages' | 'forward' | 'usages_forward' | null;
 }
+
+/** Another library file, or an address: absolute http(s), or a path on the website starting with "/". */
+export type MediaPointer = { media_id: string } | { url: string };
 
 export interface PendingKey { bucket: 'public' | 'private'; key: string }
 
@@ -646,9 +673,9 @@ export function validMediaId(value: unknown): value is string { return typeof va
 
 /** Only the fields needed to find copies again; never content or credentials. */
 export function mediaIdentity(media: Media): MediaIdentity {
-  const { id, filename, sha256, public_path, public_path_history, cdn_url, published_url, source_aliases, variants, mime_type, storage, r2_key, migration_source } = media;
+  const { id, filename, sha256, public_path, public_path_history, cdn_url, published_url, source_aliases, variants, mime_type, storage, r2_key, migration_source, file_publication } = media;
   return JSON.parse(JSON.stringify({ id, filename, sha256, public_path, public_path_history, cdn_url, published_url, source_aliases, mime_type, storage, r2_key, migration_source,
-    variants: variants?.map(variant => ({ cdn_url: variant.cdn_url })) }));
+    variants: variants?.map(variant => ({ cdn_url: variant.cdn_url })), file_publication_url: file_publication?.url }));
 }
 
 export interface PublicationMediaHit { public_keys: string[]; urls: string[]; source_key?: string; sha256?: string; original_bucket?: string }
@@ -796,6 +823,34 @@ export async function findMediaReferences(orgId: string, siteId: string, input: 
   for (const menu of menus) check('menu', menu);
   if (settings) check('settings', { ...settings, id: 'settings' });
   return references;
+}
+
+/** The strings that identify a file in serialized content: its address bases and its private paths. */
+function referenceNeedles(urls: string[], mediaIds: string[]): string[] {
+  const bases = new Set<string>();
+  for (const url of urls) {
+    try { const parsed = new URL(url); bases.add(splitCopyKey(`${parsed.origin}${parsed.pathname}`).base); } catch { /* not a URL */ }
+  }
+  return [...bases, ...mediaIds.flatMap(id => [`/media/${id}/content`, id])].filter(needle => needle.length >= 8);
+}
+
+/**
+ * How many pages, partials, menus and settings of the main version use each
+ * file, reading the content once (the same match as findMediaReferences).
+ */
+export async function countMediaReferences(orgId: string, siteId: string, subjects: Array<{ id: string; urls: string[] }>): Promise<Map<string, number>> {
+  const counts = new Map(subjects.map(subject => [subject.id, 0]));
+  if (!subjects.length) return counts;
+  const store = getStore();
+  const [pages, partials, menus, settings] = await Promise.all([
+    store.listDocs<any>(paths.pages(orgId, siteId)), store.listDocs<any>(paths.partials(orgId, siteId)),
+    store.listDocs<any>(paths.menus(orgId, siteId)), store.getDoc<any>(paths.settings(orgId, siteId))]);
+  const docs = [...pages, ...partials, ...menus, ...(settings ? [settings] : [])].map(doc => JSON.stringify(doc));
+  for (const subject of subjects) {
+    const needles = referenceNeedles(subject.urls, [subject.id]);
+    counts.set(subject.id, docs.filter(text => needles.some(needle => text.includes(needle))).length);
+  }
+  return counts;
 }
 
 /** Warnings a delete or removal returns, so nobody has to guess what still points at the files. */

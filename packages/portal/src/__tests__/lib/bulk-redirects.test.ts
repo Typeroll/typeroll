@@ -519,3 +519,30 @@ it('never fails or outlasts its bound when pruning after a user operation', asyn
     expect(warn.mock.calls.map(call => JSON.parse(String(call[0])).event)).toEqual(['bulk_redirect_prune_failed', 'bulk_redirect_prune_deferred']);
   } finally { warn.mockRestore(); }
 });
+
+// Deleted media that forwards (lib/media/forwarding.ts): its old addresses on a
+// media host are exact items on that host, owned by the Site's Version.
+it('stages forwarded media addresses on their own media host, keeps them through other Sites\' publications and verifies them there', async () => {
+  const { organizationDomainConfigPath } = await import('../../lib/publishing/domain-config');
+  await getStore().setDoc(organizationDomainConfigPath(ctx.org), { revision: 'r', default_domain: null, sites_domain: null, media_host: 'media.example.net', dns_mode: 'automatic', verified_at: null });
+  const p = provider();
+  const forwarded = [...rules, { from_path: '/media/abc/old.jpg', to_path: 'https://media.example.net/media/abc/new.jpg', status_code: 301 as const, host: 'media.example.net' }];
+  await finish(p, ctx, forwarded);
+  expect(activeSources(p)).toEqual(['media.example.net/media/abc/old.jpg', 'www.example.test/old/']);
+  const item = Object.values(p.state.items).flat().find((entry: any) => entry.redirect.source_url.startsWith('media.example.net'));
+  expect(item.redirect).toMatchObject({ target_url: 'https://media.example.net/media/abc/new.jpg', status_code: 301, subpath_matching: false });
+  // The organization's media host serves every Site: another Site's publication keeps these items.
+  await finish(p, { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' });
+  expect(activeSources(p)).toContain('media.example.net/media/abc/old.jpg');
+  // The next publication of the same Version without the forward drops them.
+  await finish(p, { ...ctx, publication: 'p2', job: ctx.job + '-p2' });
+  expect(activeSources(p)).not.toContain('media.example.net/media/abc/old.jpg');
+  const seen: string[] = [];
+  const edge = (async (url: string) => {
+    seen.push(url);
+    return url.startsWith('https://media.example.net/') ? new Response(null, { status: 301, headers: { location: 'https://media.example.net/media/abc/new.jpg' } })
+      : new Response(null, { status: 302, headers: { location: '/new/?fixed=1#part' } });
+  }) as unknown as typeof fetch;
+  expect(await verifyBulkRedirects({ ...ctx, job: ctx.job + '-verify' }, forwarded, edge)).toBe(true);
+  expect(seen).toEqual(['https://www.example.test/old/', 'https://media.example.net/media/abc/old.jpg']);
+});

@@ -47,6 +47,7 @@ import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSi
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
 import { freezeSiteFonts } from './theme-font-freeze';
+import { mediaForwardRedirects, supportedForwardHosts, mediaForwardBulkRules } from '../media/forwarding';
 import { moveWebsiteMediaToMediaHost, retainDistinctMediaManifests, replacedMediaRedirects, selectRetainedMedia, publicationMediaManifest, collapseMediaHostChains } from './media-manifest';
 import { customerBuildMediaAccess } from './r2-build-credentials';
 import { mediaPreparationStatus } from '../media/preparation';
@@ -538,11 +539,23 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         delete frozen.source_impact_snapshot;
       }
       const previousMedia = [...(prior?.retained_media_manifests ?? []), ...((prior?.media_manifest?.delivery === 'static' || prior?.media_manifest?.media_host === prior?.media_manifest?.website_host) && prior?.media_manifest ? [prior.media_manifest] : [])];
-      const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds);
+      const selection = selectRetainedMedia(previousMedia, frozen.media_manifest, frozen, mapped.libraryIds, mapped.forwardedMediaIds);
       const retained = selection.manifests;
       if (selection.warnings.length) { warnings.push(...selection.warnings); await store.updateDoc(jobPath, { warnings }); }
       frozen.media_replacement_redirects = replacedMediaRedirects(retained, frozen.media_manifest, frozen.redirects, prior?.media_replacement_redirects);
       frozen.redirects = [...frozen.redirects ?? [], ...frozen.media_replacement_redirects.filter((rule: any) => !frozen.redirects?.some((existing: any) => existing.from_path === rule.from_path))];
+      // Deleted files that forward (lib/media/forwarding.ts): their website addresses become site redirects, their media host
+      // addresses Bulk Redirect items of the main publication. What cannot be forwarded is a warning, never a failure.
+      const previousForwards = new Set((frozen.media_forward_redirects ?? []).map((rule: any) => rule.id));
+      frozen.redirects = (frozen.redirects ?? []).filter((rule: any) => !previousForwards.has(rule.id));
+      const forwards = await measurePublicationStep('redirect_plan', () => mediaForwardRedirects(args.orgId, args.siteId, { manifest: frozen.media_manifest, websiteHost: host, domains,
+        mediaHosts: args.versionId === 'main' ? 'redirect' : 'skip', authored: frozen.redirects }));
+      frozen.media_forward_redirects = forwards.website;
+      frozen.redirects = [...frozen.redirects, ...forwards.website];
+      const hostForwards = await measurePublicationStep('redirect_prepare', () => supportedForwardHosts(args.orgId, group.id, cfConnection.cloudflare!.account_id, forwards.hosts));
+      if (hostForwards.rules.length) frozen.media_forward_host_redirects = hostForwards.rules;
+      else delete frozen.media_forward_host_redirects;
+      if (forwards.warnings.length || hostForwards.warnings.length) { warnings.push(...forwards.warnings, ...hostForwards.warnings); await store.updateDoc(jobPath, { warnings }); }
       // Images served from the organization media host leave the Pages deployment; old website addresses redirect there.
       const movedMedia = moveWebsiteMediaToMediaHost(retainDistinctMediaManifests(retained, frozen.media_manifest), frozen.media_manifest);
       frozen.retained_media_manifests = movedMedia.retained;
@@ -907,7 +920,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         }
         if (!publication.bulk_redirects) {
           const snapshot = await measurePublicationStep('snapshot_read', () => readSnapshot(args, publication!));
-          const bulk = publicationBulkRedirects(Buffer.from(result.direct.controls._redirects ?? '', 'base64').toString('utf8'), snapshot);
+          // Forwarded media addresses on media hosts join the overflow items, each on its own host (lib/media/forwarding.ts).
+          const bulk = [...publicationBulkRedirects(Buffer.from(result.direct.controls._redirects ?? '', 'base64').toString('utf8'), snapshot),
+            ...mediaForwardBulkRules(snapshot)];
           publication = { ...publication, bulk_redirects: await measurePublicationStep('redirect_plan', () => saveBulkPlan(jobPath, bulk)) };
           await store.updateDoc(jobPath, { git_publication: publication });
         }

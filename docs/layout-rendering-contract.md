@@ -6,7 +6,7 @@ single list markers, field-list boolean presentation, block IDs and content
 export preflight, and breadcrumb rhythm. CSS precedence is documented; automatic
 cascade warnings and preview TTL changes are deferred. No site data is rewritten.
 
-Canonical user/API guidance: packages/docs-site/src/content/docs/tools/blocks.mdx.
+Canonical user/API guidance: packages/docs-site/src/content/docs/tools/blocks/index.mdx.
 MCP recipes: tr-responsive and tr-page-template. Native starter compositions use
 these Core definitions; explicit starter settings remain explicit choices.
 

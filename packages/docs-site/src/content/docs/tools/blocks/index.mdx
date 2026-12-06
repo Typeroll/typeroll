@@ -131,7 +131,7 @@ instead of the container's whole tree, which ran to tens of kilobytes for one
 | `slot_index`          | The parent's slot holding the block (slot containers such as `core/columns`), else `null`                  |
 | `position`            | 0-based index in that list                                                                                 |
 | `has_unsaved_changes` | The working copy differs from the saved page or partial. Always `false` for a template, which has no draft |
-| `warnings`            | As described under [Write warnings](#write-warnings-core-0248); absent when there is nothing to report     |
+| `warnings`            | As described under [Write warnings](#write-warnings); absent when there is nothing to report               |
 
 `add_block` also returns `added_id` and `duplicate_block` `duplicate_id`.
 `remove_block` returns `removed_id` and the `parent_id`, `slot_index` and

@@ -8,7 +8,7 @@ import { ConnectionError, connectionPath } from './connections';
 import { cloudflarePermissionReport } from './cloudflare-capabilities';
 import { digest, ProviderError, type ProviderClient } from './providers.mjs';
 import { findPublishingZone } from './domain-provider';
-import { siteDomainConfigPath, siteDomainHosts, type DomainConfiguration } from './domain-config';
+import { getOrganizationDomains, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration } from './domain-config';
 import { generatedCloudflareNames } from './cloudflare-account-claims';
 import { mapPublicationParts } from './parallel';
 import { createSafeFetch } from '../net/safe-fetch';
@@ -24,7 +24,7 @@ interface Pending { job: string; publication: string; base: Slot | null; slot: S
 interface State { lease: string | null; until: number; pending?: Pending | null; owners?: Record<string, string> }
 export interface BulkRedirectContext { org: string; account: string; site: string; version: string; host: string; publication: string; job: string }
 /** A rollback journal entry names the host it was served on; older journals omit it. */
-type JournalRedirect = PagesPathRedirect & { host?: string };
+export type JournalRedirect = PagesPathRedirect & { host?: string };
 const statePath = (org: string, account: string) => `organizations/${org}/publishing/bulk_redirects_${account}`;
 const identity = (ctx: BulkRedirectContext) => `typeroll_redirects_${digest(ctx.org).slice(0, 16)}`;
 const description = (ctx: BulkRedirectContext) => `Typeroll static redirect overflow: ${ctx.org}`;
@@ -87,8 +87,18 @@ export async function readBulkPlan(job: string, reference?: BulkPlanReference): 
   return rules;
 }
 
-export function bulkRedirectItems(ctx: BulkRedirectContext, rules: PagesPathRedirect[]): Item[] {
+/**
+ * A rule with its own `host` (a forwarded media address on a media host, see
+ * lib/media/forwarding.ts) is staged on that host; every other rule on the
+ * publication's website host. Ownership stays the Site's Version either way.
+ */
+export function bulkRedirectItems(ctx: BulkRedirectContext, rules: JournalRedirect[]): Item[] {
   if (!rules.length) return [];
+  if (rules.some(rule => rule.host && rule.host !== ctx.host)) {
+    const hosts = [...new Set(rules.map(rule => rule.host ?? ctx.host))];
+    return hosts.flatMap(host => bulkRedirectItems({ ...ctx, host }, rules.filter(rule => (rule.host ?? ctx.host) === host)
+      .map(({ from_path, to_path, status_code }) => ({ from_path, to_path, status_code }))));
+  }
   if (!/^[a-z0-9.-]+$/.test(ctx.host) || ctx.host.endsWith('.pages.dev')) throw new ConnectionError('Bulk Redirects require a proxied website hostname in the connected hosting account.', 409, 'bulk_redirect_hostname_required');
   for (const rule of rules) {
     try {
@@ -123,13 +133,15 @@ async function retainedOwnership(org: string, publishing?: string): Promise<((it
     const store = getStore();
     type Owner = { site: string; version: string; held: Set<string>; generated: string };
     const owners = new Map<string, Owner>();
+    // The organization's shared media host serves every Site: forwarded media addresses there belong to their Site.
+    const organizationMediaHost = (await getOrganizationDomains(org)).media_host;
     for (const site of await store.listDocs<{ lifecycle?: { deletion?: unknown }; publishing_migration?: { website_host?: string } }>(paths.sites(org))) {
       if (site.lifecycle?.deletion) continue;
       const [versions, domains] = await Promise.all([
         store.listDocs(paths.versions(org, site.id)),
         store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, site.id)),
       ]);
-      const held = new Set<string>();
+      const held = new Set<string>(organizationMediaHost ? [organizationMediaHost] : []);
       if (domains) {
         const hosts = siteDomainHosts(domains);
         for (const host of hosts.exclusive) held.add(host);
@@ -484,10 +496,11 @@ export async function verifyBulkRedirects(ctx: BulkRedirectContext, rules: Pages
   const cursor = saved?.hash === hash ? saved.cursor : 0;
   const batch = rules.slice(cursor, cursor + 10);
   const results = await mapPublicationParts(batch, async rule => {
+    const host = (rule as JournalRedirect).host ?? ctx.host;
     try {
-      const response = await fetchImpl(`https://${ctx.host}${rule.from_path}`, { method: 'GET', redirect: 'manual' });
+      const response = await fetchImpl(`https://${host}${rule.from_path}`, { method: 'GET', redirect: 'manual' });
       await response.body?.cancel();
-      return response.status === rule.status_code && new URL(response.headers.get('location') || '', `https://${ctx.host}${rule.from_path}`).href === new URL(rule.to_path, `https://${ctx.host}`).href;
+      return response.status === rule.status_code && new URL(response.headers.get('location') || '', `https://${host}${rule.from_path}`).href === new URL(rule.to_path, `https://${host}`).href;
     } catch { return false; }
   }, 5);
   if (results.some(result => !result)) return false;

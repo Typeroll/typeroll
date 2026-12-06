@@ -164,7 +164,8 @@ Before storing anything:
    id as `aud`, your developer Organization as `developer_org_id`, a lifetime of
    at most 60 seconds, and `org_id`, `site_id`, `installation_id` and `version`
    equal to the body's.
-3. Check that `credential_sha256` is the SHA-256 of `credential` (hex).
+3. Check that the assertion's `credential_sha256` claim is the SHA-256 of
+   `credential` (hex).
 4. Optionally read `GET /api/v1/sites/{site_id}/extensions/self` with the
    credential to confirm it works.
 
@@ -520,8 +521,14 @@ The version 1 SDK provides:
 library, searched as you type, filtered by kind, loaded as you scroll and usable
 with the keyboard. Options, all optional: `kinds` (`image`, `video`, `pdf`,
 `audio`, `other`), `multiple`, `title`, `confirmLabel`, `selected` (ids or
-library addresses already chosen) and `marks` (a short label per media id, such
-as `{ "abc123": "Print" }`). Each file has `id`, `url` (the library address
+library addresses already chosen), `marks` (a short label per media id, such
+as `{ "abc123": "Print" }`), `upload` (from Core 0.3.95; `false` hides the
+picker's Upload button) and `manage` (from Core 0.3.95; by default a click
+opens a file's details, where it can be chosen, edited, replaced, deleted or
+made into a variant; `false` makes a click choose the file). With upload on, a person can send a picture, an MP4 or
+WebM video or a PDF from their device, a phone's camera roll included, name it
+and give a picture alt text before it reaches the library; the new file is then
+chosen. Each file has `id`, `url` (the library address
 content and block fields use), `filename`, `title`, `alt_text`, `caption`,
 `mime_type`, `kind`, `width`, `height`, `size_bytes` and `created_at`. Check that
 `sdk.media` exists before calling it: an older Core has no picker for apps.
@@ -638,11 +645,36 @@ Amazon SES is an optional provider for Cloud and self-hosting. Its connector
 requires region, encrypted access keys and a configuration set. The sender must
 be verified in that SES region; sandbox accounts also restrict recipients.
 
+Configure SNS delivery, bounce, complaint, rejection and rendering-failure events
+to `/api/webhooks/email/ses`, and explicitly allow its exact topic ARN through
+`EMAIL_SES_SNS_TOPICS`. The endpoint verifies the SNS signature and regional AWS
+certificate URL; configured subscriptions are confirmed automatically. It is
+unavailable when no topics are configured. Keep topic publishing restricted to
+the intended SES account/configuration. Provider acceptance alone does not prove
+this event wiring works. A notification whose SNS `Timestamp` is more than one
+hour old is refused, and SNS keeps that timestamp on retries, so keep the
+subscription's HTTP retry policy within one hour.
+
+Permanent bounces and complaints suppress that destination for all apps on the
+site. This suppression protects delivery; it does not replace campaign opt-outs.
+SMTP/Postmark still work through their existing connectors, but their delivery
+events are not normalized by this SES adapter. Without events, status stays
+accepted. Core owner-review notifications use the same delivery ledger and show
+transport status in the review queue. Email acceptance never approves a proposal.
+
+Incoming aliases and text forwarding are available from Core 0.2.29 when enabled
+by the host; see
+[Incoming email](/docs/guides/incoming-email/) for setup, limits and the separate
+`email:inbound:status` permission. Body/attachment reads and inbound app workflow
+subscriptions remain unavailable. A normal monitored Reply-To still works without
+changing a site's main MX records. Incoming mail is never verified ownership or
+authorization to approve changes.
+
 ### Durable application email queues (runtime 0.47.0)
 
-This contract is prepared for runtime **0.47.0**. Check the actual host version
-and `/extensions/self` capabilities (`email_queue: 1`, `published_page: 1`)
-before enabling it. It uses Core's durable scheduler and sender. It does not
+This contract is available from Core 0.3.52 (Extension runtime **0.47.0**).
+Check the actual host version and `/extensions/self` capabilities
+(`email_queue: 1`, `published_page: 1`) before enabling it. It uses Core's durable scheduler and sender. It does not
 require a customer-site function, browser loop or app-owned cron.
 
 The Site selects its own account or an explicitly owner-granted Organization
@@ -724,37 +756,22 @@ replace the key or private link to work around uncertainty.
 ### Published facts for external messages
 
 `GET /pages/{pageId}/published` and MCP `read_published_page` return public
-structured fields, title, URL, revision and publication ID from the last
-verified frozen publication of the selected version. They exclude page bodies,
-private schema fields, working copies and pending proposals. No verified source
-returns 404; Core never substitutes the current draft. Read this source when
-freezing message facts, and recheck its revision before sending if changed facts
-must invalidate approval. A revision is a digest of the public projection and
-does not disclose changes to private fields.
-Configure SNS delivery, bounce, complaint, rejection and rendering-failure events
-to `/api/webhooks/email/ses`, and explicitly allow its exact topic ARN through
-`EMAIL_SES_SNS_TOPICS`. The endpoint verifies the SNS signature and regional AWS
-certificate URL; configured subscriptions are confirmed automatically. It is
-unavailable when no topics are configured. Keep topic publishing restricted to
-the intended SES account/configuration. Provider acceptance alone does not prove
-this event wiring works. A notification whose SNS `Timestamp` is more than one
-hour old is refused, and SNS keeps that timestamp on retries, so keep the
-subscription's HTTP retry policy within one hour.
+structured fields, title, URL, revision, publication ID and the readable body
+from the last verified frozen publication of the selected version. They exclude
+private schema fields, hidden blocks, working copies, drafts and pending
+proposals. No verified source returns 404; Core never substitutes the current
+draft. Read this source when freezing message facts, and recheck its revision
+before sending if changed facts must invalidate approval. A revision is a digest
+of the public projection (title, status, fields and URL) and does not disclose
+changes to private fields; it does not change when only the body does, while
+every new publication has a new publication ID.
 
-Permanent bounces and complaints suppress that destination for all apps on the
-site. This suppression protects delivery; it does not replace campaign opt-outs.
-SMTP/Postmark still work through their existing connectors, but their delivery
-events are not normalized by this SES adapter. Without events, status stays
-accepted. Core owner-review notifications use the same delivery ledger and show
-transport status in the review queue. Email acceptance never approves a proposal.
-
-Incoming aliases and text forwarding are available from Core 0.2.29 when enabled
-by the host; see
-[Incoming email](/docs/guides/incoming-email/) for setup, limits and the separate
-`email:inbound:status` permission. Body/attachment reads and inbound app workflow
-subscriptions remain unavailable. A normal monitored Reply-To still works without
-changing a site's main MX records. Incoming mail is never verified ownership or
-authorization to approve changes.
+`body.text` is the Markdown rendition the publication serves as
+`<page>/index.md`, made from the same frozen page. `max_chars` (default 32000,
+100 to 100000) and `offset` (default 0) read it in parts: `body.truncated` is
+`true` and `body.next_offset` names the offset of the next part, or `null` at
+the end. `include_html=true` adds `body.html`, escaped semantic HTML for the
+same part.
 
 ## Build-time derived data
 
@@ -885,8 +902,8 @@ with one Page and review. Answers remain in Forms, never copied into Page fields
 }
 ```
 
-**Partial saves, private admin reads and notifications below are candidate
-functionality for Core 0.2.97 / MCP 0.45.75, not available in Core 0.2.95.** `describe` without `answers` resumes
+Partial saves, private admin reads and notifications below are available from
+Core 0.2.97 / MCP 0.45.75. `describe` without `answers` resumes
 saved responses from this interview. A partial response returns `ok`, `done:false`,
 `submission_id`, `revision`, `saved_at`, visible `steps` and `answers`. Save with
 `action:"save"`, that revision, a fresh `request_id` (16–100 letters, digits,
@@ -978,9 +995,8 @@ contract; migrate the provider and published form together.
 
 ## Ordinary forms with provider actions
 
-Extension runtime **0.45.0** adds generic completed-form actions and live
-select/radio choices. This contract is available in the next Core release;
-providers must require `>=0.45.0 <1.0.0` until all target installations upgrade.
+Extension runtime **0.45.0** (Core 0.2.123) adds generic completed-form actions
+and live select/radio choices. Providers must require `>=0.45.0 <1.0.0`.
 It works in Typeroll Cloud and self-hosted installations with an approved provider
 origin and installation signing configured.
 

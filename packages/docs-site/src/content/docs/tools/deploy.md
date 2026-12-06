@@ -574,7 +574,7 @@ current files remain verified. See [verification and retired bundles](../../guid
 
 ## `retry_deploy_verification`
 
-**Core 0.3.43 / MCP 0.45.146 (pending release)** also accepts verification runner start/queue failures
+From **Core 0.3.43 / MCP 0.45.146**, retry also accepts verification runner start/queue failures
 (`shared_runner_start_failed`, `github_build_attempts_exhausted`,
 `build_queue_timeout`, `shared_build_timeout`, `build_connection_lost`, and
 `verification_static_verification_pending`) when the artifact build completed

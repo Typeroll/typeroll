@@ -1,7 +1,8 @@
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
-import { validMediaId } from './public-copies';
+import { identityUrls, validMediaId, type MediaIdentity, type MediaRemovalRecord } from './public-copies';
+import { removalPointers, resolvePointer, usagesPointer } from './forwarding';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 
 export function resolvedMedia(media: Media, all: Map<string, Media>): Media {
@@ -17,13 +18,19 @@ export function resolvedMedia(media: Media, all: Map<string, Media>): Media {
   return item;
 }
 
-/** Resolve library aliases in memory; saved Pages and their editorial alt text stay untouched. */
-export function applyMediaReplacements<T>(content: T, media: Media[]): T {
-  if (!media.some(item => item.replacement_media_id)) return content;
+/**
+ * Resolve library aliases in memory; saved Pages and their editorial alt text
+ * stay untouched. `removals` are deletion tombstones: a deleted file whose
+ * usages point elsewhere shows that library file (its current address) or the
+ * given address wherever it is referenced (lib/media/forwarding.ts).
+ */
+export function applyMediaReplacements<T>(content: T, media: Media[], removals: MediaRemovalRecord[] = []): T {
+  const usages = removals.filter(removal => usagesPointer(removal));
+  if (!media.some(item => item.replacement_media_id) && !usages.length) return content;
   const all = new Map(media.map(item => [item.id, item]));
   const replacements = new Map<string, string>();
-  const aliases = (source: Media) => [source.cdn_url, source.published_url, ...source.source_aliases ?? [], ...(source.variants ?? []).map(item => item.cdn_url)].filter((url): url is string => !!url);
-  const found = findReferences(JSON.stringify(content), media.filter(item => item.replacement_media_id).flatMap(aliases));
+  const aliases = (source: Media | MediaIdentity) => identityUrls(source as MediaIdentity);
+  const found = findReferences(JSON.stringify(content), [...media.filter(item => item.replacement_media_id).flatMap(aliases), ...usages.flatMap(removal => aliases(removal.identity))]);
   for (const source of media) {
     if (!source.replacement_media_id || !aliases(source).some(url => found.has(url))) continue;
     const target = resolvedMedia(source, all);
@@ -31,30 +38,44 @@ export function applyMediaReplacements<T>(content: T, media: Media[]): T {
       if (url) replacements.set(url, target.cdn_url);
     }
   }
+  if (usages.length) {
+    const tombs = new Map(removals.map(removal => [removal.media_id, removal]));
+    for (const removal of usages) {
+      if (!aliases(removal.identity).some(url => found.has(url))) continue;
+      const target = resolvePointer(usagesPointer(removal)!, 'usages', all, tombs, new Set([removal.media_id]));
+      if (!target) throw new ConnectionError(`Deleted media ${removal.media_id} is shown as a file that was deleted too. Choose another file for it.`, 409, 'media_replacement_missing');
+      const address = target.kind === 'media' ? target.media.cdn_url : target.url;
+      for (const url of aliases(removal.identity)) if (!replacements.has(url)) replacements.set(url, address);
+    }
+  }
   return replacements.size ? replaceReferences(content, replacements) : content;
 }
 
-/** Preview reads only replacement records and their targets, not the full library payload. */
+/** Preview reads only replacement records, pointing tombstones and their targets, not the full library payload. */
 export async function applySiteMediaReplacements<T>(content: T, orgId: string, siteId: string): Promise<T> {
   const store = getStore();
-  const records = await store.listDocs<Media>(paths.media(orgId, siteId), { filters: [{ field: 'replacement_media_id', op: '>', value: '' }] });
-  if (!records.length) return content;
+  const [records, removals] = await Promise.all([
+    store.listDocs<Media>(paths.media(orgId, siteId), { filters: [{ field: 'replacement_media_id', op: '>', value: '' }] }),
+    removalPointers(orgId, siteId).then(list => list.filter(removal => usagesPointer(removal))),
+  ]);
+  if (!records.length && !removals.length) return content;
   const all = new Map(records.map(item => [item.id, item]));
-  for (const source of records) {
-    const seen = new Set<string>();
-    let item: Media | undefined = source;
-    while (item?.replacement_media_id && !seen.has(item.id)) {
-      seen.add(item.id);
-      const id: string = item.replacement_media_id;
-      if (!all.has(id)) {
-        const target = await store.getDoc<Media>(`${paths.media(orgId, siteId)}/${id}`);
-        if (!target) break; // applyMediaReplacements reports it if actually referenced.
-        all.set(id, target);
-      }
-      item = all.get(id);
+  const tombs = new Map(removals.map(removal => [removal.media_id, removal]));
+  const pending = [...records.map(item => item.replacement_media_id!), ...removals.map(removal => removal.replacement_media_id).filter((id): id is string => !!id)];
+  const seen = new Set<string>();
+  while (pending.length) {
+    const id = pending.shift()!;
+    if (seen.has(id) || tombs.has(id)) continue;
+    seen.add(id);
+    let target = all.get(id);
+    if (!target) {
+      target = await store.getDoc<Media>(`${paths.media(orgId, siteId)}/${id}`) ?? undefined;
+      if (!target) continue; // applyMediaReplacements reports it if actually referenced.
+      all.set(id, target);
     }
+    if (target.replacement_media_id) pending.push(target.replacement_media_id);
   }
-  return applyMediaReplacements(content, [...all.values()]);
+  return applyMediaReplacements(content, [...all.values()], removals);
 }
 
 /** Site-wide library operation. No binary copy, Page save, publication or deletion. */

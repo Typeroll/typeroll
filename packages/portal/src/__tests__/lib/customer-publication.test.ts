@@ -960,6 +960,46 @@ it('captures media impact from the same records used in the frozen media manifes
 });
 
 
+// A deleted file that forwards (lib/media/forwarding.ts): its old website address becomes a frozen site
+// redirect, its old media host address a Bulk Redirect item on that host; the target is published.
+it('freezes forwarding of a deleted file into the publication, and warns about a media host it cannot redirect', async () => {
+  const store = getStore();
+  await store.updateDoc(connectionPath('org', 'cloudflare'), { media_ready: true, encrypted_credentials: 'synthetic-reference', cloudflare: { account_id: 'a'.repeat(32), bucket: 'originals', public_bucket: 'public' } });
+  await store.updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<p>No images</p>' });
+  await store.setDoc(`${paths.media('org', 'site')}/photo`, { filename: 'photo.png', mime_type: 'image/png', cdn_url: 'https://cms.example.com/api/sites/site/media/photo/content', sha256: 'c'.repeat(64), size_bytes: 12,
+    storage: { provider: 'organization_r2', state: 'ready', account_id: 'a'.repeat(32), bucket: 'originals', key: 'photo.png' } });
+  await store.setDoc(`${paths.site('org', 'site')}/media_removals/oldphoto`, { media_id: 'oldphoto', state: 'complete', created_at: '', updated_at: '', attempts: 1, unpurged_urls: [],
+    identity: { id: 'oldphoto', filename: 'old.png', source_aliases: ['https://media.example.com/old.png', 'https://www.example.com/media/old.png', 'https://elsewhere.example.org/old.png'] },
+    forward_to: { media_id: 'photo' }, points_to: 'forward', deleted_at: '2026-12-01T00:00:00Z' });
+  const domains = await getSiteDomains('org', 'site');
+  await saveSiteDomains('org', 'site', { revision: domains.revision, website_host: 'www.example.com', media_host: 'media.example.com', media_path_prefix: '', dns_mode: 'automatic' });
+  await store.updateDoc(siteDomainConfigPath('org', 'site'), { active: { website_host: 'www.example.com', media_host: 'media.example.com', media_path_prefix: '' } });
+  const { mediaForwardRuntime } = await import('../../lib/media/forwarding');
+  const runtime = { ...mediaForwardRuntime };
+  mediaForwardRuntime.access = async () => 'granted';
+  mediaForwardRuntime.zone = async () => ({ id: 'zone' });
+  try { await executeCustomerPublication({ ...args, dryRun: true }); }
+  finally { Object.assign(mediaForwardRuntime, runtime); }
+  expect((await store.getDoc<any>(jobPath)).error).toBeFalsy();
+  const frozen = mocks.source.mock.calls[0][0];
+  const target = frozen.media_manifest.entries.find((entry: any) => entry.id === 'photo').cdn_url;
+  expect(target).toMatch(/^https:\/\/media\.example\.com\//);
+  expect(frozen.media_forward_redirects).toEqual([expect.objectContaining({ from_path: '/media/old.png', to_path: target, status_code: 301 })]);
+  expect(frozen.redirects).toEqual(expect.arrayContaining([expect.objectContaining({ from_path: '/media/old.png', to_path: target })]));
+  expect(frozen.media_forward_host_redirects).toEqual([{ media_id: 'oldphoto', host: 'media.example.com', from_path: '/old.png', to_path: target, status_code: 301 }]);
+  // Without the hosting account's Bulk Redirect access the media host address is reported, and the publication goes on.
+  mocks.source.mockClear();
+  await store.deleteDoc(jobPath);
+  await store.setDoc(jobPath, { status: 'queued', created_at: new Date().toISOString() });
+  mediaForwardRuntime.access = async () => 'missing';
+  try { await executeCustomerPublication({ ...args, dryRun: true }); }
+  finally { Object.assign(mediaForwardRuntime, runtime); }
+  const job = await store.getDoc<any>(jobPath);
+  expect(job.error).toBeFalsy();
+  expect(job.warnings).toEqual(expect.arrayContaining([expect.stringContaining('media host media.example.com are not forwarded')]));
+  expect(mocks.source.mock.calls[0][0].media_forward_host_redirects).toBeUndefined();
+});
+
 // autopilot-sverige-ab-4 (2026-11-16): a dry run said "source verified" while the engine could not build.
 it('says a dry run\'s publication would fail when the build engine cannot build it, without building', async () => {
   await getStore().setDoc('organizations/org/publishing/build_engine', { provider: 'cloudflare', state: 'ready', enabled: true, revision: 'doc' });

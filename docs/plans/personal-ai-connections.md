@@ -1,6 +1,6 @@
 # Personal AI connections
 
-Status: implementation candidate, not released. Core owns the portal, OAuth,
+Status: released in Core 0.2.78 (tag `core-v0.2.78`). Core owns the portal, OAuth,
 public API, MCP and generic recipes. Cloud adopts this through its immutable
 Core release pin. Private Apps retain their own authenticated documentation.
 

@@ -77,7 +77,7 @@ export const pageTools: ToolDef[] = [
   },
   {
     name: 'read_page',
-    description: 'Fetch one page in full — title, slug, status, html_content, SEO fields. Returns the DRAFT VIEW: the saved page with any unsaved draft (working copy) overlaid, plus has_unsaved_changes.',
+    description: 'Fetch one page in full — title, slug, status, html_content, SEO fields. Returns the DRAFT VIEW: the saved page with any unsaved draft (working copy) overlaid, plus has_unsaved_changes. Use it to edit a page; to read what visitors see, use read_published_page.',
     inputSchema: {
       page_id: z.string(),
       version: versionParam,
@@ -89,9 +89,24 @@ export const pageTools: ToolDef[] = [
   },
   {
     name: 'read_published_page',
-    description: 'Read the page from the last verified publication of this version: public title, fields, address, source revision and publication ID. Never includes a working copy, private fields or pending proposals. Returns 404 when no verified public source exists. Use this for facts intended for external messages, rather than read_page.',
-    inputSchema: { page_id: z.string(), version: versionParam },
-    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `pages/${encodeURIComponent(args.page_id)}/published`, v(args.version)))),
+    description: 'Read the page as it was last verifiably published in this version: public title, fields, address, source revision, publication ID and body, the readable text of that same publication. ' +
+      'body.text is Markdown (the page\'s published index.md rendition: title, description, address, public fields and the words, links, images, lists and tables of its visible blocks or HTML; no layout, header, footer, forms or scripts). ' +
+      'Long bodies come in parts: body.truncated is true and body.next_offset is the offset of the next part, null at the end. include_html: true adds body.html, escaped semantic HTML for the same part. ' +
+      'Never includes a working copy, drafts, private fields, hidden blocks or pending proposals. Returns 404 when no verified publication exists. ' +
+      'Use this, not read_page, for published content and for facts intended for external messages; revision covers the public facts, publication_id the whole source.',
+    inputSchema: {
+      page_id: z.string(),
+      max_chars: z.number().int().min(100).max(100000).optional().describe('Characters of body.text to return, 100–100000 (default 32000). A part ends at a paragraph, line or word boundary when one is near.'),
+      offset: z.number().int().min(0).optional().describe('Start of body.text in the whole rendition (default 0). Pass the previous body.next_offset to read the next part.'),
+      include_html: z.boolean().optional().describe('Also return body.html for the same part. Default false.'),
+      version: versionParam,
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `pages/${encodeURIComponent(args.page_id)}/published`, {
+      ...v(args.version),
+      ...(args.max_chars !== undefined ? { max_chars: args.max_chars } : {}),
+      ...(args.offset !== undefined ? { offset: args.offset } : {}),
+      ...(args.include_html ? { include_html: 'true' } : {}),
+    }))),
   },
   {
     name: 'batch_read_pages',

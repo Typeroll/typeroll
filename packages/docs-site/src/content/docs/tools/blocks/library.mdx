@@ -8,7 +8,7 @@ Part of the [block reference](../). Changes by Core release are listed in
 
 ## The block library
 
-The AI agent calls `list_block_types` first to see the built-in and custom types available on the selected Site. Built-in type IDs are stable; custom types belong to a Site, and each placed block has a separate instance ID. The [catalog](../../../guides/block-library/) lists all 77 built-in types in Core 0.2.77. The sections below explain common groups and their settings:
+The AI agent calls `list_block_types` first to see the built-in and custom types available on the selected Site. Built-in type IDs are stable; custom types belong to a Site, and each placed block has a separate instance ID. The [catalog](../../../guides/block-library/) lists the built-in types. The sections below explain common groups and their settings:
 
 ### Layout primitives
 
@@ -79,7 +79,14 @@ options render; earlier versions ignore them.
   own player. `poster` (files), `autoplay` (always muted), `loop`, `muted`
   (files; embeds start muted only when autoplaying), `controls` and
   `lazy_load` apply, and `title` (default "Video") names the player for
-  screen readers. Embeds are limited to the iframe host allowlist.
+  screen readers. Embeds are limited to the iframe host allowlist. With
+  `click_to_load` a YouTube or Vimeo video shows a button and connects to the
+  provider only after a click. From render version 30 the button is named in
+  the page language, "Play video: Title" ("Spela video: Title" on a Swedish
+  site), and without a title, or with the default "Video", it reads and shows
+  "Play video" ("Spela video"); earlier versions name it "Load video: Title".
+  From render version 30 its keyboard focus ring is white inside and
+  near-black outside, so it reaches 3:1 on light and dark pages.
 - `core/hero`: `video_url` with a video file plays muted and looping behind
   the text, with `image` as its poster, and nothing at all when the visitor
   prefers reduced motion. YouTube and Vimeo addresses are not used as
@@ -142,8 +149,8 @@ From [render version 14](../../settings/#render-versions):
   not play (a section's video on phones without `background_video_phones:
 "play"`).
 - **Text over images.** On hero, section and CTA:
-  - `overlay_style`: `solid` (even), `gradient` (from `overlay_side`: bottom,
-    top, left or right) or `spot` (a soft darkening behind the text), in
+  - `overlay_style`: `solid` (even), `gradient` (from `overlay_side`: `bottom`,
+    `top`, `start` (left) or `end` (right)) or `spot` (a soft darkening behind the text), in
     `overlay_color` (default black), over a background image or video alike;
     a container takes these three too, without a text plate;
   - `text_panel`: a plate behind the text: `solid` (page colors),
@@ -928,5 +935,6 @@ search server, no per-query cost, and it works on any static host.
 Sites without the block skip the indexing step entirely, so adding search costs
 build time only when you actually use it.
 
-The only field is `placeholder`. The result UI inherits your site's colours
+Its settings are `placeholder` and, from render version 16, `max_width_px`
+(160–1600) and `align` (`left`, `center` or `right`). The result UI inherits your site's colours
 through the same CSS variables as everything else.

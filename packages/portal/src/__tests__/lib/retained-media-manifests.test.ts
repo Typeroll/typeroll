@@ -92,14 +92,16 @@ it('keeps former addresses of used library media, but does not prepare unused li
 });
 
 it.each(['pages', 'partials', 'pageTemplates', 'settings', 'styles', 'blockTypes', 'menus', 'derived'])(
-  'refuses a deleted media reference in saved %s instead of silently weakening integrity', key => {
-    expect(() => selectRetainedMedia([manifest([file(2)])], null,
-      { [key]: [{ image: '/media/2.png?width=400' }] }, [])).toThrow('saved content still references deleted media 2');
+  'publishes without a deleted file still used in saved %s, and warns about it', key => {
+    const selection = selectRetainedMedia([manifest([file(2)])], null, { [key]: [{ image: '/media/2.png?width=400' }] }, []);
+    expect(selection.manifests).toEqual([]);
+    expect(selection.deleted).toBe(1);
+    expect(selection.warnings).toEqual([expect.stringContaining('Content still uses the deleted file 2 at /media/2.png')]);
   });
 it('keeps media reached through an authored redirect, not generated redirect history', () => {
   const old = manifest([file(2)]), rule = { id: 'legacy', from_path: '/old.png', to_path: '/media/2.png' };
   expect(selectRetainedMedia([old], null, { redirects: [rule] }, ['2']).manifests).toEqual([old]);
-  expect(() => selectRetainedMedia([old], null, { redirects: [rule] }, [])).toThrow('deleted media');
+  expect(selectRetainedMedia([old], null, { redirects: [rule] }, []).warnings).toEqual([expect.stringContaining('deleted file 2')]);
   expect(selectRetainedMedia([old], null, { redirects: [rule], media_replacement_redirects: [rule] }, []).manifests).toEqual([]);
 });
 it('does not mistake a filename prefix for a reference, and handles an empty library', () => {

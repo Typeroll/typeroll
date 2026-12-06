@@ -1,7 +1,8 @@
 # Site block types: fields, markup, CSS and repeating groups
 
-Status: in progress (2026-10-02). Composed block types come first; template
-block types use the same fields, validator, preview and packaging.
+Status: planned 2026-10-02; composed and template block types released in Core
+0.2.60 / MCP 0.45.46. Composed block types came first; template block types use
+the same fields, validator, preview and packaging.
 
 ## Goal
 

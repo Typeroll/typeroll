@@ -22,7 +22,7 @@ or claim that every customer extension has been exercised.
 ## Setup and permissions
 
 Open **Publishing → Builds → Finish build setup** to prepare the engine.
-**Check build setup** reads the current permission and verification status. This checks the existing
+**Refresh status** reads the current permission and verification status. This checks the existing
 organization Cloudflare account for Workers Scripts and Workers Builds access.
 When permission is missing, select **Approve build permissions**, approve the
 requested access in Cloudflare, return to Publishing and check again. This uses
@@ -47,7 +47,7 @@ that requirement separately.
 
 When the organization build project exists and the token is missing, Builds
 shows **One-time setup in Cloudflare**, an account-specific **Open Cloudflare
-setup** link and collapsed **Step-by-step instructions**. The instructions name
+setup** link and the **In Cloudflare** steps. The instructions name
 the build account, Worker and generated repository. They describe **Settings →
 Builds → Connect**, branch `main`, build command `npm run build`, deploy command
 `npm run qualify:artifact`, and **API token → Create new token**. Both commands
@@ -58,13 +58,13 @@ setup-pending notice. They do not publish a customer site. An already connected 
 After saving in Cloudflare, returning to the Typeroll tab checks the setup.
 **I’ve finished — check again** also performs that check and displays a persistent
 text result. If no token is found, the instructions remain available. If one is
-found, the card confirms **Build token found · Verification pending**; it never
-marks the engine ready on that basis alone. The token value stays in Cloudflare.
+found, the card moves on to **Finish build setup**; finding a token never
+marks the engine ready on its own. The token value stays in Cloudflare.
 OAuth reconnection and tokens in individual Hosting Groups are not required.
 
-If the expected Worker is missing, **Finish build setup** creates the generated
+If the expected Worker is missing, **Prepare build project** creates the generated
 private repository and a Worker anchor with public URLs disabled. After the first
-build token exists, select the same button to complete setup. Typeroll configures
+build token exists, select **Finish build setup** to complete setup. Typeroll configures
 the trigger and secret, dispatches a verification build and updates the card
 automatically. **Update build engine** installs the current pinned executor;
 updates wait until current queued or running builds finish.

@@ -515,8 +515,9 @@ the blocks need.
 
 ### `copy_blocks`
 
-Copy blocks of a page's draft. Answers `{ clipboard, count, warnings }`, where
-`clipboard` is the JSON text above. Writes nothing.
+Copy blocks of a page's draft. Answers `{ clipboard, count, warnings, scripts }`,
+where `clipboard` is the JSON text above, `count` is `{ top, total }` and
+`scripts` lists the JavaScript the blocks carry. Writes nothing.
 
 | Parameter   | Type     | Required | Notes                                                             |
 | ----------- | -------- | -------- | ----------------------------------------------------------------- |
@@ -532,15 +533,16 @@ end by default. Answers `{ report, page: { id, added_ids, blocks }, mode, media:
 { copied, reused, left_out, kept_external }, message }`. Save the page to
 publish the change.
 
-| Parameter        | Type           | Required | Notes                                     |
-| ---------------- | -------------- | -------- | ----------------------------------------- |
-| `clipboard`      | string         | yes      | The text from `copy_blocks`, unchanged    |
-| `page_id`        | string         | yes      |                                           |
-| `after_block_id` | string         | no       | Not together with a position              |
-| `position`       | integer        | no       | Index in the parent; the end when omitted |
-| `parent_id`      | string \| null | no       | A container block                         |
-| `slot_index`     | integer        | no       | A slot of `parent_id`                     |
-| `version`        | string         | no       | A branch id                               |
+| Parameter        | Type           | Required | Notes                                                 |
+| ---------------- | -------------- | -------- | ----------------------------------------------------- |
+| `clipboard`      | string         | yes      | The text from `copy_blocks`, unchanged                |
+| `page_id`        | string         | yes      |                                                       |
+| `after_block_id` | string         | no       | Not together with a position                          |
+| `position`       | integer        | no       | Index in the parent; the end when omitted             |
+| `parent_id`      | string \| null | no       | A container block                                     |
+| `slot_index`     | integer        | no       | A slot of `parent_id`                                 |
+| `allow_scripts`  | boolean        | no       | `true` once the person allowed the blocks' JavaScript |
+| `version`        | string         | no       | A branch id                                           |
 
 Refusals: `clipboard_invalid` (not copied blocks, another version, invalid
 content; `details.errors`), `clipboard_too_large`, `clipboard_permission`,
@@ -553,14 +555,14 @@ lists them in `scripts`; the editor shows them and asks.
 
 ## REST endpoints
 
-| Method and path                                         | Body                                                                                            | Answer                                                            |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }` |
-| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                                 | The `.typeroll` file (the signed token is the credential)         |
-| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                                       | `{ package, signature, plan, warnings, errors, needs }`           |
-| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                                        | `{ report }`                                                      |
-| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings }`  |
-| `POST /api/v1/sites/{siteId}/clipboard/paste`           | `{ clipboard, page_id, after_block_id? \| position?, parent_id?, slot_index?, allow_scripts? }` | `{ report, page, mode, media, message }`                          |
+| Method and path                                         | Body                                                                                            | Answer                                                                    |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `POST /api/v1/sites/{siteId}/packages/export`           | `{ selection, meta }`                                                                           | `{ download_url, filename, bytes, sha256, expires_at, warnings }`         |
+| `GET /api/v1/sites/{siteId}/packages/downloads/{token}` |                                                                                                 | The `.typeroll` file (the signed token is the credential)                 |
+| `POST /api/v1/sites/{siteId}/packages/inspect`          | `{ data_base64 \| source_url, options? }`                                                       | `{ package, signature, plan, warnings, errors, needs }`                   |
+| `POST /api/v1/sites/{siteId}/packages/import`           | `{ data_base64 \| source_url, options }`                                                        | `{ report }`                                                              |
+| `POST /api/v1/sites/{siteId}/clipboard/copy`            | `{ page_id, block_ids }`                                                                        | `{ clipboard, clipboard_text, clipboard_html, count, warnings, scripts }` |
+| `POST /api/v1/sites/{siteId}/clipboard/paste`           | `{ clipboard, page_id, after_block_id? \| position?, parent_id?, slot_index?, allow_scripts? }` | `{ report, page, mode, media, message }`                                  |
 
 The portal uses session routes with the same rules:
 `POST /api/sites/{siteId}/packages/export` answers with the file itself

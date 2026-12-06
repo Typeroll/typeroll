@@ -15,7 +15,7 @@ publish fast static Astro sites to your own Cloudflare or GitHub account.
 
 ## Try it in 60 seconds
 
-Connect your agent to Typeroll Cloud (a 30-day trial, no card) and ask it to
+Connect your agent to Typeroll Cloud (a free account, no card) and ask it to
 build a site. In Claude Code:
 
 ```sh
@@ -31,8 +31,8 @@ guide walks through a full site, from the first page to a custom domain.
 
 ## Why Typeroll
 
-- **Agent-first.** 260 MCP tools and step-by-step recipes (skills) for new
-  sites, WordPress and Astro migrations, branding, SEO and launch checks.
+- **Agent-first.** More than 300 MCP tools and step-by-step recipes (skills)
+  for new sites, WordPress and Astro migrations, branding, SEO and launch checks.
 - **Clients can edit.** A visual block editor with drafts, previews and owner
   review, so non-technical editors never touch code.
 - **Static and yours.** Sites compile to static Astro output and publish to
@@ -91,7 +91,7 @@ To build or migrate **your own website** with an AI agent, start from the public
 It includes a guided interview, project briefs, owner rules and SEO planning.
 The commands below instead run the CMS itself for development.
 
-Use Node.js 22 or later.
+Use Node.js 22.23.4 or later; `.node-version` pins the version CI uses.
 
 ```sh
 npm install

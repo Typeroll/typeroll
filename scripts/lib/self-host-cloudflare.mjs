@@ -45,6 +45,7 @@ export const SECRETS = {
     optional: [
       'CLOUDFLARE_API_TOKEN',
       'EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS',
+      'FORMS_HMAC_SECRET_PREVIOUS',
       'GITHUB_SIGNIN_CLIENT_ID',
       'GITHUB_SIGNIN_CLIENT_SECRET',
       'PAGESPEED_API_KEY',
@@ -57,7 +58,7 @@ export const SECRETS = {
   },
   forms: {
     required: ['AUTH_SECRET', 'EXTENSION_SIGNING_PRIVATE_JWK', 'FORMS_HMAC_SECRET', 'INTEGRATIONS_SECRET_KEY'],
-    optional: [],
+    optional: ['FORMS_HMAC_SECRET_PREVIOUS'],
   },
 };
 export const ROLES = ['portal', 'forms'];

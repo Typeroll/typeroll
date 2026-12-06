@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2442,6 +2442,19 @@ readableFrom29(stepCard, [['.block-step-text  { line-height: 1.5; opacity: 0.85;
 readableFrom29(featureRow, [['letter-spacing: 0.05em; opacity: 0.7; margin-bottom: 0.5rem;', 'letter-spacing: 0.05em; margin-bottom: 0.5rem;']]);
 readableFrom29(video, [['font-size: 0.875rem; opacity: 0.7; text-align: center;', 'font-size: 0.875rem; text-align: center;']]);
 readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-spacing: 0.05em; }']]);
+
+// Render version 30: the click-to-load button's focus ring is white inside and
+// near-black outside, so one ring reaches 3:1 against a light or a dark page
+// (WCAG 2.4.13, 1.4.11). The white outline before it vanished on light pages.
+{
+  const styles = blockOutputForVersion(video, VIDEO_FACADE_FOCUS_RENDER_VERSION - 1).styles;
+  const focus = '[data-block="video"] .tr-video-facade:focus-visible { outline:3px solid currentColor;outline-offset:3px; }';
+  if (!styles.includes(focus)) throw new Error('tier1 render version 30: core/video styles lack the facade focus rule');
+  video.render_versions = [...(video.render_versions ?? []), {
+    from: VIDEO_FACADE_FOCUS_RENDER_VERSION,
+    styles: styles.replace(focus, '[data-block="video"] .tr-video-facade:focus-visible { outline:3px solid #111;outline-offset:3px;box-shadow:0 0 0 3px #fff; }'),
+  }];
+}
 
 export const TIER1_BLOCK_TYPES: readonly BlockType[] = [
   // Layout

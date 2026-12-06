@@ -178,8 +178,9 @@ Its value lists each day with `opens` and `closes` (`09:00`) or
 - **Templates and block text:** `{{site.fields.visiting_address}}`, and
   `{{#each site.fields.staff}}…{{/each}}` for a list.
 - **The `core/site_field` block** shows one value inline with a format:
-  `text`, `date`, `number`, `list`, `opening_hours_today`,
-  `opening_hours_week`, `next_opening` or `open_now`.
+  `auto` (the default, chosen by the field), `text`, `richtext`, `number`,
+  `date`, `list`, `opening_hours_week`, `opening_hours_today`, `next_opening`
+  or `open_now`.
 - **The `core/show_if` block** shows its blocks only when its condition holds,
   for example `site.fields.show_booking` around a booking calendar.
 
@@ -246,13 +247,13 @@ never filled in shows up in the
 
 ## Over REST
 
-| Call                                       | What it does                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------------ |
-| `GET /site-fields`                         | Groups, values, `updated_at` and `editable_groups`.                      |
-| `PUT /site-fields`                         | Replaces the definitions: `{ groups, expected_updated_at }`. Site admin. |
-| `PATCH /site-fields`                       | Changes values: `{ values, expected_updated_at }`; `null` removes one.   |
-| `GET /site-fields/revisions`               | Earlier saves, newest first.                                             |
-| `POST /site-fields/revisions/{id}/restore` | Restores a revision's definitions and values. Site admin.                |
+| Call                                       | What it does                                                                        |
+| ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `GET /site-fields`                         | Groups, values, `updated_at` and `editable_groups`.                                 |
+| `PUT /site-fields`                         | Replaces the definitions: `{ groups, expected_updated_at }`. Site admin or builder. |
+| `PATCH /site-fields`                       | Changes values: `{ values, expected_updated_at }`; `null` removes one.              |
+| `GET /site-fields/revisions`               | Earlier saves, newest first.                                                        |
+| `POST /site-fields/revisions/{id}/restore` | Restores a revision's definitions and values. Site admin or builder.                |
 
 Every call accepts `?version=` for a branch. A refused save answers 400 with
 `{ error, errors: [{ path, message }] }`, 403 without the permission and 409

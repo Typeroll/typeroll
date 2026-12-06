@@ -1,7 +1,8 @@
 # Static publication validation — Core 0.2.22
 
-Status: locally verified release candidate; not yet published to Cloud or a
-customer site. Matching standalone MCP version: 0.45.20. Data schema stays at 2.
+Status: released as Core 0.2.22 (tag `core-v0.2.22`) with standalone MCP 0.45.20.
+This is the release record; the evidence below was gathered before release.
+Data schema stays at 2.
 
 ## Scope
 
@@ -121,7 +122,7 @@ asset hashes; unchanged cached media is validated against existing receipts
 without downloading image bodies again. These checks establish technical
 correctness, not ranking or traffic gains.
 
-## Sandbox download correction (Core 0.2.23 candidate)
+## Sandbox download correction (Core 0.2.23)
 
 The Core 0.2.22 staging engine qualification exposed an existing upstream
 dependency failure: Ubuntu removed `bubblewrap_0.9.0-1ubuntu0.1_amd64.deb` from

@@ -97,7 +97,7 @@ All site routes below start with `/sites/{siteId}`.
 |---|---|
 | Sites | `GET /sites`, `POST /sites`, `POST /sites/create-and-migrate`, `POST /sites/create-and-plan`, `GET/PATCH /sites/{siteId}`, `GET /sites/{siteId}/capabilities` |
 | Settings | `GET/PATCH /settings` |
-| Pages | `GET/POST /pages`, `GET/PATCH/PUT/DELETE /pages/{pageId}`, `POST /pages/batch-read`, `PATCH /pages/batch`, clone, mode conversion, preview and block-container routes; history under `/pages/{pageId}/revisions` (list, read, `GET …/{revId}/preview`, `POST …/{revId}/restore`) |
+| Pages | `GET/POST /pages`, `GET/PATCH/PUT/DELETE /pages/{pageId}`, `POST /pages/batch-read`, `POST /pages/batch-write`, clone, mode conversion, preview and block-container routes; history under `/pages/{pageId}/revisions` (list, read, `GET …/{revId}/preview`, `POST …/{revId}/restore`) |
 | Partials | `GET/POST /partials`, `GET/PATCH/PUT/DELETE /partials/{partialId}`, `POST /partials/{partialId}/mode`, usage and block-container routes; history under `/partials/{partialId}/revisions` (list, read, `POST …/{revId}/restore`) |
 | Menus | `GET/POST /menus`, `GET/PUT/DELETE /menus/{menuId}` (PUT replaces the whole menu; send `expected_updated_at` to refuse a save over a newer one with `409`), `GET /menus/{menuId}/usage`; history under `/menus/{menuId}/revisions` (list, read, `POST …/{revId}/restore`). No working copy: a save takes effect at the next publication. A location another menu fills is refused with `409`. |
 | Site fields | `GET /site-fields` (`groups`, `values`, `updated_at`, `editable_groups`), `PUT /site-fields` `{ groups, expected_updated_at }` replaces the definitions (site admin; a removed field drops its value), `PATCH /site-fields` `{ values, expected_updated_at }` merges values (`null` removes one; groups with `access: "admin"` need site admin, others write). Stale `expected_updated_at` is `409`; invalid input is `400` with `errors: [{ path, message }]`. History under `/site-fields/revisions` (list, `POST …/{revId}/restore`, site admin). No working copy: live at the next publication. |
@@ -106,9 +106,9 @@ All site routes below start with `/sites/{siteId}`.
 | Content types | `GET/POST /content-types`, `GET/PATCH/DELETE /content-types/{name}`, `GET /content-types/{name}/completeness` |
 | Composition starters | `GET /composition-starters?kind=profile` returns one native editable tree without saving. Supports Page starters, header/footer and archive (requires `content_type`, optional `title`). |
 | Block types | list/create/read/update/delete, usage, import and export under `/block-types` |
-| Working copies | `GET/PATCH/DELETE /working-copy/{page|partial}/…`, plus commit |
+| Working copies | `GET/PUT/DELETE /working-copy/{page|partial}/…` (read, shallow-merge, discard); `POST` to the same path commits |
 | Media | list/create/read/update/delete, upload URL, finalize, bulk finalize, variant generation and alt-text context under `/media` |
-| Redirects | `GET/POST /redirects`, `DELETE /redirects/{redirectId}` |
+| Redirects | `GET/POST /redirects`, `PUT /redirects` (bulk upsert, optionally a dry run), `PATCH/DELETE /redirects/{redirectId}` |
 | Forms | list/create/read/update/delete and submission routes under `/forms` |
 | Apps and Extensions | list/read/update app config; install (`POST /extensions`), read, update, enable/disable and uninstall (`DELETE /extensions/{installationId}`) Extension installations, plus `diagnostics`, `rotate-credential`, `pair`, `connect`, `launch` and `admin-request` under `/extensions/{installationId}` |
 | Versions | list/create/read/delete under `/versions`; `GET /versions/{versionId}/diff`, `POST /versions/{versionId}/merge` and `POST /versions/{versionId}/reset` |
@@ -567,9 +567,10 @@ further than the caller. Nothing here returns a new secret.
   (`read`, `write` default, `admin`) and `label`; one active share per
   Organization (`409` otherwise). All share routes need site admin.
 - **Invites.** `POST /organization/invites` takes optional `ttl_days` (1–30,
-  default 7), `max_uses` (1–50, default 1) and `email` (only that address may
-  join) and returns `{ id, invite_url, expires_at, ttl_days, max_uses, email,
-  role: "editor" }`. `GET` lists invites without their links; `DELETE
+  default 7), `max_uses` (1–50, default 1), `email` (only that address may
+  join) and `role` (`admin`, `builder` or `editor`, the default; never owner)
+  and returns `{ id, invite_url, expires_at, ttl_days, max_uses, email,
+  role }`. `GET` lists invites without their links; `DELETE
   …/{inviteId}` revokes one. Redemption requires the invited person to sign in;
   links from before 0.2.111 no longer work. Self-hosted portals need
   `FORMS_HMAC_SECRET`; without it the route returns `503`.
@@ -676,7 +677,7 @@ further than the caller. Nothing here returns a new secret.
   permissions) and stores the result; for an unfinished connection the
   organization's state is returned. No tokens or provider bodies are returned.
 
-### Independently hosted paths (prepared release)
+### Independently hosted paths (Core 0.2.75)
 
 `PATCH /api/v1/sites/{siteId}/settings` accepts `external_routes`, an array of
 `{ path, owner }` objects (at most 1000). It requires site admin access, as do
@@ -690,7 +691,7 @@ source-located warnings; sitemap and breadcrumb validation remain strict.
 The setting is available through `update_site_settings` and the Site settings UI.
 
 
-## Private questionnaire progress (Core 0.2.97 / MCP 0.45.75 candidate)
+## Private questionnaire progress (Core 0.2.97 / MCP 0.45.75)
 
 `POST /sites/{siteId}/forms/{formId}/intake` is installation-authorized
 (`forms:execute`); the Form must target that installation. `describe` resumes
@@ -715,11 +716,11 @@ that URL with `{submission_id,event}` explicitly retries a pending/failed event;
 installation callers additionally need `email:send`. MCP exposes
 `list_form_intake_responses` and `retry_form_intake_notification`.
 
-This candidate is not present in Core 0.2.95/MCP 0.45.74. App-specific setup
+Not present in Core 0.2.95/MCP 0.45.74. App-specific setup
 and copy stay in the enabled app's private guide.
 
 
-## Single-publication domain switch (Core 0.2.116, pending release)
+## Single-publication domain switch (Core 0.2.116)
 
 Saving `/publishing/domains` only records intent. POST `/publishing/prepare`
 with the current `revision` explicitly republishes the last public snapshot
@@ -736,7 +737,7 @@ checks apply. DNS rollback does not restore old content. Old branch candidates
 must be republished once; saving future settings never clears the deployed origins.
 
 
-## Publication cache recovery (Core 0.2.117, pending release)
+## Publication cache recovery (Core 0.2.117)
 
 A completed customer publication can fail with `publication_cache_refresh_required`,
 `publication_cache_refresh_external` or `publication_cache_refresh_failed` when
@@ -757,6 +758,6 @@ files, candidate checks, unknown responses and routing errors remain strict.
 Changed connections, newer deployments and incomplete build receipts still
 prevent verification-only recovery. The UI, REST and MCP expose the same result.
 
-The response distinguishes `verification_only: true` from an approved refresh
-(`verification_only: false, cache_refresh: "zone"`). Poll the same job. A successful
+The response reports `verification_only: true`; there is no zone-wide refresh
+variant. Poll the same job. A successful
 Cloudflare API response is never sufficient to mark the publication live.

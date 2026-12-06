@@ -2,6 +2,10 @@ import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from './readiness';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaKind, type MediaKind } from './media-search';
+import { button, el, injectMediaDialogStyles } from './dialog-kit';
+import { openMediaDetail } from './media-detail-dialog';
+import { MediaFinalizeError, type UploadInfo } from './client-upload';
+import { describeLibraryFile, libraryFilename, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -24,66 +28,30 @@ export interface MediaPickerOptions {
   selected?: readonly string[];
   /** A short label on some files' tiles, by media id (an app's "Print", say). */
   marks?: Readonly<Record<string, string>>;
+  /** Offer uploading a file from this device (on by default for pictures, videos and PDFs). */
+  upload?: boolean;
+  /** Open straight on uploading this file: name it, describe it, send it. */
+  file?: File;
+  /**
+   * Clicking a file opens its details, where it can be chosen, edited,
+   * replaced, deleted or made into a variant (on by default). Off, a click
+   * chooses the file.
+   */
+  manage?: boolean;
   /** Closes the picker without a choice. */
   signal?: AbortSignal;
 }
+
+/** What the file input offers for each kind the library takes uploads of. */
+const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = { image: 'image/*', video: 'video/mp4,video/webm', pdf: 'application/pdf' };
 
 const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
 const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', audio: 'a sound file', other: 'a file' };
 const DEBOUNCE_MS = 250;
 const THUMB = 240;
 
-const CSS = `
-.tr-mp{border:0;padding:0;border-radius:14px;width:min(64rem,calc(100vw - 2rem));max-width:none;max-height:calc(100vh - 2rem);height:min(44rem,calc(100vh - 2rem));
-  box-shadow:0 24px 64px rgb(0 0 0/.25);background:#fff;color:#18181b;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-.tr-mp[open]{display:grid;grid-template-rows:auto auto 1fr auto}
-.tr-mp::backdrop{background:rgb(24 24 27/.45)}
-.tr-mp *{box-sizing:border-box}
-.tr-mp [hidden]{display:none!important}
-.tr-mp__head,.tr-mp__bar,.tr-mp__foot{display:flex;gap:.5rem;align-items:center;padding:.75rem 1rem}
-.tr-mp__head{justify-content:space-between;border-bottom:1px solid #e4e4e7}
-.tr-mp__head h2{font-size:1.0625rem;margin:0;color:inherit}
-.tr-mp__bar{flex-wrap:wrap}
-.tr-mp__search{flex:1 1 14rem;min-width:0;font:inherit;color:inherit;background:#fff;border:1px solid #d4d4d8;border-radius:8px;padding:.4375rem .625rem}
-.tr-mp button{font:inherit;font-size:.875rem;border:1px solid #d4d4d8;background:#fff;color:inherit;border-radius:8px;padding:.375rem .75rem;cursor:pointer}
-.tr-mp button:hover:not(:disabled){background:#f4f4f5}
-.tr-mp button:disabled{opacity:.5;cursor:default}
-.tr-mp :focus-visible{outline:2px solid #4f46e5;outline-offset:2px}
-.tr-mp__primary{background:#18181b!important;border-color:#18181b!important;color:#fff!important;font-weight:600}
-.tr-mp__kinds{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;background:#f4f4f5;border-radius:10px}
-.tr-mp__kinds button{border:0;background:transparent;padding:.3125rem .75rem}
-.tr-mp__kinds button[aria-pressed=true]{background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.12);font-weight:600}
-.tr-mp__body{overflow:auto;padding:.25rem 1rem 1rem;min-height:0}
-.tr-mp__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.75rem;list-style:none;margin:0;padding:0}
-.tr-mp__tile{position:relative;display:grid;gap:.25rem;width:100%;padding:.375rem!important;text-align:start;border-radius:10px!important}
-.tr-mp__tile[aria-selected=true]{border-color:#18181b!important;box-shadow:0 0 0 2px #18181b}
-.tr-mp__tile[aria-disabled=true]{opacity:.5;cursor:not-allowed}
-.tr-mp__thumb{position:relative;width:100%;aspect-ratio:1;border-radius:6px;background:#f4f4f5;display:grid;place-items:center;overflow:hidden;color:#52525b;font-weight:600;font-size:.75rem;letter-spacing:.04em}
-.tr-mp__thumb img,.tr-mp__thumb video{width:100%;height:100%;object-fit:cover;display:block}
-.tr-mp__thumb--graphic img{object-fit:contain;padding:10%}
-.tr-mp__thumb--pdf{color:#b91c1c;background:#fef2f2}
-.tr-mp__thumb--audio{color:#6d28d9;background:#f5f3ff}
-.tr-mp__play{position:absolute;inset-inline-end:6px;inset-block-end:6px;display:grid;place-items:center;width:22px;height:22px;border-radius:999px;background:rgb(0 0 0/.6);color:#fff;font-size:10px}
-.tr-mp__name{font-size:.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tr-mp__meta{font-size:.6875rem;color:#71717a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tr-mp__mark{position:absolute;top:.625rem;left:.625rem;font-size:.6875rem;font-weight:600;background:#18181b;color:#fff;border-radius:999px;padding:.0625rem .5rem}
-.tr-mp__check{position:absolute;top:.625rem;right:.625rem;width:1.375rem;height:1.375rem;border-radius:999px;background:#18181b;color:#fff;display:none;place-items:center;font-size:.8125rem}
-.tr-mp__tile[aria-selected=true] .tr-mp__check{display:grid}
-.tr-mp__status{color:#52525b;font-size:.875rem;margin:.75rem 0 0}
-.tr-mp__more{display:block;margin:1rem auto 0}
-.tr-mp__foot{justify-content:flex-end;border-top:1px solid #e4e4e7}
-.tr-mp__count{margin-inline-end:auto;color:#52525b;font-size:.875rem}
-`;
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-};
-const button = (text: string, className = '') => { const node = el('button', className, text); node.type = 'button'; return node; };
 const extension = (item: Media) => (/\.([a-z0-9]{1,5})$/i.exec(item.filename ?? '')?.[1] ?? item.mime_type?.split('/')[1] ?? 'file').toUpperCase();
-const sizeText = (bytes: number | undefined) => !bytes ? '' : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 /** The words a tile shows and a screen reader reads. */
 export const mediaLabel = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
 
@@ -113,10 +81,24 @@ function thumbnail(item: Media): HTMLElement {
  * without a choice.
  */
 export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | null> {
-  if (!document.getElementById('tr-mp-css')) {
-    const style = el('style'); style.id = 'tr-mp-css'; style.textContent = CSS; document.head.append(style);
-  }
+  return openDialog(options, false);
+}
+
+/**
+ * Uploads one file through the picker's upload form, where it is named and
+ * described first, without the library around it. Resolves with the new
+ * library file, or null when the person cancels.
+ */
+export async function openMediaUpload(options: { siteId: string; file: File; title?: string; signal?: AbortSignal }): Promise<Media | null> {
+  return (await openDialog({ ...options, upload: true }, true))?.[0] ?? null;
+}
+
+const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type === 'application/pdf' ? 'a PDF' : 'a file';
+
+function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
+  injectMediaDialogStyles();
   const multiple = options.multiple === true;
+  const manage = options.manage !== false && !uploadOnly;
   const kinds = options.kinds?.length ? [...new Set(options.kinds)] : [];
   const chosen = new Map<string, Media>();
   const preselected = new Set(options.selected ?? []);
@@ -131,7 +113,7 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
   const head = el('div', 'tr-mp__head'); head.append(heading, close);
 
   const search = el('input', 'tr-mp__search');
-  search.type = 'search'; search.placeholder = 'Search by name, title, alt text or caption';
+  search.type = 'search'; search.placeholder = 'Search files';
   search.setAttribute('aria-label', 'Search the media library'); search.autocomplete = 'off';
   const bar = el('div', 'tr-mp__bar'); bar.append(search);
   let kind: MediaKind | '' = kinds.length === 1 ? kinds[0]! : '';
@@ -157,9 +139,23 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
   const grid = el('ul', 'tr-mp__grid');
   grid.setAttribute('role', 'listbox'); grid.setAttribute('aria-labelledby', titleId);
   if (multiple) grid.setAttribute('aria-multiselectable', 'true');
+  const keysHelp = el('p', '', multiple ? 'Enter opens a file\'s details; Space chooses it or leaves it out.' : 'Enter opens a file\'s details; Space chooses it.');
+  keysHelp.id = `${titleId}-keys`; keysHelp.hidden = true;
+  if (manage) grid.setAttribute('aria-describedby', keysHelp.id);
   const status = el('p', 'tr-mp__status'); status.setAttribute('role', 'status');
   const more = button('Show more', 'tr-mp__more'); more.hidden = true;
-  const body = el('div', 'tr-mp__body'); body.append(grid, status, more);
+  const library = el('div'); library.append(keysHelp, grid, status, more);
+  const panel = el('form', 'tr-mp__up'); panel.hidden = true; panel.noValidate = true;
+  const body = el('div', 'tr-mp__body'); body.append(library, panel);
+
+  // Upload from this device: on a phone, the photo library, the camera or files.
+  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
+  const fileInput = el('input');
+  fileInput.type = 'file'; fileInput.hidden = true; fileInput.tabIndex = -1;
+  fileInput.accept = uploadKinds.map(value => UPLOAD_ACCEPT[value]).join(',');
+  const uploadButton = button('Upload');
+  uploadButton.setAttribute('aria-label', 'Upload from this device');
+  if (options.upload !== false && uploadKinds.length && !uploadOnly) search.after(uploadButton, fileInput);
 
   const count = el('span', 'tr-mp__count');
   const cancel = button('Cancel');
@@ -186,11 +182,11 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
     tile.setAttribute('aria-selected', String(chosen.has(item.id)));
     const readiness = mediaReadiness(item);
     const label = mediaLabel(item);
-    const meta = [item.width && item.height ? `${item.width} × ${item.height}` : '', sizeText(item.size_bytes)].filter(Boolean).join(' · ');
+    const meta = item.width && item.height ? `${item.width} × ${item.height}` : '';
     tile.append(thumbnail(item), el('span', 'tr-mp__name', label), el('span', 'tr-mp__meta', readiness.selectable ? meta || extension(item) : readiness.state === 'failed' ? 'Unavailable' : 'Not ready yet'));
     const mark = Object.hasOwn(marks, item.id) ? String(marks[item.id]).slice(0, 24) : '';
-    if (mark) tile.append(el('span', 'tr-mp__mark', mark));
-    if (multiple) tile.append(el('span', 'tr-mp__check', '✓'));
+    if (mark) tile.querySelector('.tr-mp__thumb')?.append(el('span', 'tr-mp__mark', mark));
+    if (multiple && !manage) tile.append(el('span', 'tr-mp__check', '✓'));
     tile.setAttribute('aria-label', [label, mark, readiness.selectable ? '' : readiness.state === 'failed' ? 'unavailable' : 'not ready yet'].filter(Boolean).join(', '));
     if (!readiness.selectable) { tile.setAttribute('aria-disabled', 'true'); if (readiness.message) tile.title = readiness.message; }
     if (mediaKind(item) === 'video') {
@@ -200,8 +196,22 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
       tile.addEventListener('mouseenter', play); tile.addEventListener('mouseleave', stop);
       tile.addEventListener('focus', play); tile.addEventListener('blur', stop);
     }
-    tile.addEventListener('click', () => choose(item, tile));
     li.append(tile);
+    if (!manage) { tile.addEventListener('click', () => choose(item, tile)); return li; }
+    // A click opens the details; Space chooses, as does the round button when several can be chosen.
+    li.className = 'tr-mp__item';
+    tile.setAttribute('aria-haspopup', 'dialog');
+    tile.addEventListener('click', () => void details(item));
+    tile.addEventListener('keydown', (event) => { if (event.key === ' ') { event.preventDefault(); choose(item, tile); } });
+    tile.addEventListener('keyup', (event) => { if (event.key === ' ') event.preventDefault(); });
+    if (multiple) {
+      const pick = button('✓', 'tr-mp__select');
+      pick.tabIndex = -1; pick.setAttribute('aria-hidden', 'true');
+      pick.setAttribute('aria-pressed', String(chosen.has(item.id)));
+      pick.title = 'Choose'; pick.disabled = !readiness.selectable;
+      pick.addEventListener('click', () => choose(item, tile));
+      li.append(pick);
+    }
     return li;
   };
 
@@ -226,7 +236,7 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
       cursor = page.next_cursor;
       const first = tiles()[0];
       if (first && !tiles().some(tile => tile.tabIndex === 0)) first.tabIndex = 0;
-      status.textContent = items.length ? '' : search.value.trim() ? 'Nothing matches. Try other words.' : 'There are no files here yet. Upload one first.';
+      status.textContent = items.length ? '' : search.value.trim() ? 'Nothing matches. Try other words.' : uploadButton.isConnected ? 'There are no files here yet. Upload one from this device.' : 'There are no files here yet. Upload one in the media library first.';
       updateCount();
     } catch {
       if (mine === generation) status.textContent = 'The media library could not be loaded. Try again in a moment.';
@@ -246,19 +256,204 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
   const finish = (value: Media[] | null) => {
     if (done) return;
     done = true; generation++;
+    sending?.abort();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     settle(value);
     if (dialog.open) dialog.close();
     dialog.remove();
     opener?.focus?.();
   };
+  // ── A file's details: choose, edit, replace, delete, make a variant ──────
+  const tileOf = (id: string) => grid.querySelector<HTMLButtonElement>(`.tr-mp__tile[data-id="${CSS.escape(id)}"]`);
+  const redraw = (item: Media) => {
+    const at = items.findIndex(other => other.id === item.id);
+    if (at >= 0) items[at] = item;
+    if (chosen.has(item.id)) chosen.set(item.id, item);
+    const old = tileOf(item.id)?.closest('li');
+    if (old) { const fresh = tileFor(item); old.replaceWith(fresh); const tile = fresh.querySelector<HTMLButtonElement>('.tr-mp__tile'); if (tile) rove(tile); }
+  };
+  const forget = (id: string) => {
+    items = items.filter(other => other.id !== id);
+    chosen.delete(id); updateCount();
+    const old = tileOf(id)?.closest('li');
+    const next = old?.nextElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile') ?? old?.previousElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile');
+    old?.remove();
+    if (next) rove(next); else search.focus();
+    if (!items.length) status.textContent = 'There are no more files here.';
+  };
+  const added = (item: Media) => {
+    if (mediaReadiness(item).selectable) {
+      if (!multiple) return finish([item]);
+      chosen.set(item.id, item);
+    }
+    search.value = '';
+    void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is saved. It can be chosen when it is ready.`; });
+  };
+  async function details(item: Media) {
+    const outcome = await openMediaDetail({
+      siteId: options.siteId, item, signal: options.signal,
+      chooseLabel: multiple ? (chosen.has(item.id) ? 'Leave out' : 'Choose') : 'Choose',
+      variantLabel: multiple ? 'Save variant' : 'Save and choose',
+      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null,
+    });
+    if (done) return;
+    if (outcome.action === 'closed') { if (outcome.changed) redraw(outcome.item); else tileOf(item.id)?.focus(); return; }
+    if (outcome.action === 'chosen') { if (outcome.item !== item) redraw(outcome.item); const tile = tileOf(item.id); if (tile) choose(outcome.item, tile); return; }
+    if (outcome.action === 'created') { added(outcome.item); return; }
+    forget(item.id);
+    const shown = outcome.usages ? ` Pages that used it show ${typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages)}.` : '';
+    const publishing = outcome.publication ? ' The site is being built and published; follow it under Publish.' : '';
+    status.textContent = `${mediaLabel(item)} is deleted.${shown}${publishing}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
+  }
+
   function choose(item: Media, tile: HTMLButtonElement) {
     const readiness = mediaReadiness(item);
     if (!readiness.selectable) { status.textContent = readiness.message ?? `${mediaLabel(item)} cannot be chosen yet.`; return; }
     if (!multiple) return finish([item]);
     if (chosen.has(item.id)) chosen.delete(item.id); else chosen.set(item.id, item);
     tile.setAttribute('aria-selected', String(chosen.has(item.id)));
+    tile.closest('li')?.querySelector('.tr-mp__select')?.setAttribute('aria-pressed', String(chosen.has(item.id)));
     updateCount();
   }
+
+  const originalHeading = heading.textContent ?? '';
+  let sending: AbortController | null = null;
+  let previewUrl = '';
+  const showLibrary = () => {
+    sending?.abort(); sending = null;
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
+    panel.hidden = true; panel.replaceChildren();
+    library.hidden = false; bar.hidden = false; foot.hidden = !multiple;
+    heading.textContent = originalHeading;
+  };
+
+  /** The upload form for one file: what it is called, what it shows, and sending it. */
+  function describe(file: File) {
+    showLibrary();
+    library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
+    const type = (file.type || '').toLowerCase();
+    if (!uploadOnly) heading.textContent = `Upload ${fileNoun(type)}`;
+    const problem = uploadProblem(file);
+    const suffix = /\.[a-z0-9]{1,5}$/i.exec(file.name)?.[0]?.toLowerCase() ?? '';
+    const ids = (part: string) => `${titleId}-${part}`;
+
+    const preview = el('div', 'tr-mp__preview');
+    const label = suffix.slice(1).toUpperCase() || 'FILE';
+    if (!problem && /^(image|video)\//.test(type) && typeof URL.createObjectURL === 'function') {
+      previewUrl = URL.createObjectURL(file);
+      if (type.startsWith('image/')) {
+        const image = el('img'); image.src = previewUrl; image.alt = '';
+        image.addEventListener('error', () => image.replaceWith(label));
+        preview.append(image);
+      } else {
+        const video = el('video'); video.src = previewUrl; video.controls = true; video.muted = true; video.playsInline = true; video.preload = 'metadata';
+        preview.append(video);
+      }
+    } else preview.textContent = label;
+
+    const nameField = el('div', 'tr-mp__field');
+    const nameLabel = el('label', '', 'File name'); nameLabel.htmlFor = ids('name');
+    const name = el('input'); name.id = ids('name'); name.type = 'text'; name.autocomplete = 'off'; name.spellcheck = false; name.maxLength = 200;
+    name.setAttribute('autocapitalize', 'off'); name.setAttribute('aria-describedby', ids('name-help'));
+    name.value = file.name.replace(/\.[a-z0-9]{1,5}$/i, '');
+    const nameRow = el('div', 'tr-mp__name-row'); nameRow.append(name);
+    if (suffix) nameRow.append(el('span', 'tr-mp__ext', suffix));
+    const nameHelp = el('small', '', 'Part of the file\'s address. Phones call most photos “image”, so say what it shows.'); nameHelp.id = ids('name-help');
+    nameField.append(nameLabel, nameRow, nameHelp);
+
+    let alt: HTMLTextAreaElement | null = null;
+    const fields: HTMLElement[] = [nameField];
+    if (type.startsWith('image/')) {
+      const altField = el('div', 'tr-mp__field');
+      const altLabel = el('label', '', 'Alt text (optional)'); altLabel.htmlFor = ids('alt');
+      alt = el('textarea'); alt.id = ids('alt'); alt.rows = 2; alt.setAttribute('aria-describedby', ids('alt-help'));
+      const altHelp = el('small', '', 'Describe the picture for people who cannot see it. Leave it empty when the picture is only decoration.'); altHelp.id = ids('alt-help');
+      altField.append(altLabel, alt, altHelp);
+      fields.push(altField);
+    }
+
+    const problemBox = el('p', 'tr-mp__problem'); problemBox.setAttribute('role', 'alert');
+    problemBox.hidden = !problem; problemBox.textContent = problem ?? '';
+    const progressBox = el('div', 'tr-mp__progress'); progressBox.hidden = true;
+    const progress = el('progress'); progress.max = 100;
+    const progressText = el('span'); progressText.setAttribute('role', 'status');
+    progressBox.append(progress, progressText);
+    const back = button(uploadOnly ? 'Cancel' : 'Back');
+    const skip = button('Continue without alt text'); skip.hidden = true;
+    const send = el('button', 'tr-mp__primary', uploadOnly || multiple ? 'Upload' : 'Upload and choose'); send.type = 'submit';
+    send.disabled = Boolean(problem);
+    const actions = el('div', 'tr-mp__actions'); actions.append(back, skip, send);
+    panel.replaceChildren(preview, ...(problem ? [] : fields), problemBox, progressBox, actions);
+
+    let pending: UploadInfo | null = null;
+    let uploaded: Media | null = null;
+    const busy = (on: boolean) => {
+      name.disabled = on || Boolean(pending); if (alt) alt.disabled = on;
+      send.disabled = on; skip.disabled = on;
+    };
+    const fail = (message: string, sendLabel: string) => {
+      progressBox.hidden = true; busy(false);
+      problemBox.textContent = message; problemBox.hidden = false;
+      send.textContent = sendLabel;
+    };
+    const complete = (item: Media) => {
+      if (uploadOnly) return finish([item]);
+      if (mediaReadiness(item).selectable) {
+        if (!multiple) return finish([item]);
+        chosen.set(item.id, item);
+      }
+      showLibrary();
+      search.value = '';
+      void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is uploaded. It can be chosen when it is ready.`; });
+      uploadButton.focus();
+    };
+
+    async function submit() {
+      if (problem || send.disabled) return;
+      const controller = new AbortController(); sending = controller;
+      problemBox.hidden = true; skip.hidden = true; busy(true); progressBox.hidden = false;
+      try {
+        if (!uploaded) {
+          if (!pending) {
+            progress.value = 0; progressText.textContent = 'Uploading…';
+            pending = await sendToLibrary(options.siteId, file, {
+              filename: libraryFilename(name.value, file), signal: controller.signal,
+              onProgress: (percent) => { progress.value = percent; progressText.textContent = `Uploading… ${Math.round(percent)} %`; },
+            });
+          }
+          progress.removeAttribute('value'); progressText.textContent = 'Verifying upload…';
+          uploaded = await verifyLibraryUpload(options.siteId, pending);
+          pending = null;
+        }
+        const altText = alt?.value.trim() ?? '';
+        if (altText && altText !== (uploaded.alt_text ?? '')) {
+          progressText.textContent = 'Saving alt text…';
+          await describeLibraryFile(options.siteId, uploaded.id, { alt_text: altText });
+          uploaded = { ...uploaded, alt_text: altText };
+        }
+        complete(uploaded);
+      } catch (error) {
+        if (done || controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : 'The upload failed.';
+        if (uploaded) { fail(message, 'Try again'); skip.hidden = false; }
+        else if (error instanceof MediaFinalizeError && !error.retryable) {
+          // Refused and deleted again (an SVG that cannot be made safe, say).
+          pending = null; fail(message, 'Upload'); send.disabled = true;
+        } else if (pending) fail(`${message} The upload has been kept, so you can retry verification.`, 'Retry verification');
+        else fail(message, 'Try again');
+      } finally { if (sending === controller) sending = null; }
+    }
+    panel.onsubmit = (event) => { event.preventDefault(); void submit(); };
+    back.addEventListener('click', () => uploadOnly ? finish(null) : (showLibrary(), uploadButton.focus()));
+    skip.addEventListener('click', () => { if (uploaded) complete(uploaded); });
+    if (!coarse) (problem ? back : name).focus();
+  }
+  uploadButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) describe(file);
+  });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => void reload(), DEBOUNCE_MS); });
@@ -279,18 +474,32 @@ export function openMediaPicker(options: MediaPickerOptions): Promise<Media[] | 
     if (event.key === 'End' || at + step >= all.length - columns) void load(false);
   });
   more.addEventListener('click', () => void load(false));
-  body.addEventListener('scroll', () => { if (body.scrollTop + body.clientHeight >= body.scrollHeight - 200) void load(false); });
+  body.addEventListener('scroll', () => { if (!library.hidden && body.scrollTop + body.clientHeight >= body.scrollHeight - 200) void load(false); });
   close.addEventListener('click', () => finish(null));
   cancel.addEventListener('click', () => finish(null));
-  confirm.addEventListener('click', () => finish([...items.filter(item => chosen.has(item.id)), ...[...chosen.values()].filter(item => !items.includes(item))]));
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(null); });
+  confirm.addEventListener('click', () => {
+    // In library order, then chosen files not loaded now (an upload, or a file found by an earlier search).
+    const listed = items.filter(item => chosen.has(item.id));
+    const ids = new Set(listed.map(item => item.id));
+    finish([...listed, ...[...chosen.values()].filter(item => !ids.has(item.id))]);
+  });
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    // Escape in the upload form goes back to the library, not out of the picker.
+    if (!panel.hidden && !uploadOnly) { showLibrary(); uploadButton.focus(); } else finish(null);
+  });
   options.signal?.addEventListener('abort', () => finish(null), { once: true });
 
   const opener = document.activeElement as HTMLElement | null;
+  // On a touch screen focusing the search would open the keyboard over the library.
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   document.body.append(dialog);
   if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
-  search.focus();
   updateCount();
-  void load(true);
+  if (options.file) describe(options.file);
+  else if (!coarse) search.focus();
+  // Not the Close button, which would otherwise take the focus and its ring.
+  if (coarse && !options.file) { heading.tabIndex = -1; heading.focus(); }
+  if (!uploadOnly) void load(true);
   return result;
 }

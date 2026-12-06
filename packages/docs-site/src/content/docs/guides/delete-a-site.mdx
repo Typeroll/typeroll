@@ -58,6 +58,7 @@ for this site before it confirms. The MCP tools tell agents to do so.
 | `shared_with_other_orgs`      | The site is shared with another organization. Revoke the shares first (`revoke_site_share`).                                                                                                                      |
 | `media_present`               | The site still has media. Remove it first with `purge_site_media` (see [Archive a site](../archive-a-site/#removing-an-archived-sites-media)); that step reports files it could not remove so you can retry them. |
 | `hosting_service_unavailable` | The site is served by a hosting service this installation cannot reach. Nothing is deleted.                                                                                                                       |
+| `store_cannot_enumerate`      | This installation's datastore cannot list a site's documents, so it cannot delete a site completely. Nothing is deleted.                                                                                          |
 
 ## What is deleted, and what is not
 
@@ -83,7 +84,9 @@ Not deleted, because it is in your own accounts:
   credentials are removed, so the app can no longer reach the site; ask the
   app's provider to delete its data.
 - **Uploaded font files** stored in your organization's private media storage.
-  Delete fonts with `delete_font` before deleting the site to remove them.
+  To remove them, delete each file in the site's **Fonts** library, or with
+  `DELETE /api/v1/sites/{siteId}/fonts/{fontId}`, before you archive the site:
+  an archived site refuses the deletion.
 
 The inventory lists the ones that apply to your site, by name.
 

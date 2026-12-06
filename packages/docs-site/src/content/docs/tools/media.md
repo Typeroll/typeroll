@@ -27,6 +27,8 @@ address is retained for deletion and recovery. `media_domain_required` and
 `media_storage_unavailable` need Publishing setup; `media_file_not_ready`
 needs upload finalization; `media_file_busy` means another publication or
 removal must finish first. Non-PDF files return `media_file_type_unsupported`.
+A file that has been [replaced](#replace-a-file-everywhere) returns 409
+`media_replaced`; publish the replacement instead.
 The endpoint never starts a website build or changes DNS.
 
 The link remains stable across retries, display-name edits and website
@@ -272,8 +274,10 @@ takes `sources` and sections, containers and calls to action take
   uploaded as `image/png` is stored as `logo.png`, `photo.html` as
   `photo.html.png`, and `render.php` imported as `image/png` as
   `render.php.png`. The response's `filename` is the stored name. Types outside
-  the table return HTTP 415 with `media_type_unsupported`, and nothing is
-  created.
+  the table return HTTP 415, and nothing is created; an image type outside the
+  table carries the code `media_type_unsupported`. QuickTime video
+  (`video/quicktime`, `.mov`, what iPhones record) is refused too: export it as
+  MP4 first.
 - A URL import with a `filename` names a new item. When the source URL matches
   an item the site already has (copied, or an unfinished import of the same
   URL), that item is returned with its existing name; rename it with
@@ -558,7 +562,8 @@ Deletes a media item by `media_id`, and everything it left behind:
 - its stored original and its prepared image variants (an original that another
   media record still uses, because the same file was imported twice, is kept);
 - every published copy in the organization's public R2 bucket: the file, its
-  `.v2.<width>.<hash>.webp`/`.avif` variants, their receipts and share copies,
+  `.v2.` and `.v3.` `<width>.<hash>.webp`/`.avif` variants, their receipts and
+  share copies,
   at every media host address a publication served it from;
 - Cloudflare's cache of each of those URLs, on every media host of the site.
 
@@ -724,8 +729,10 @@ Do not leave imported content dependent on the original source host. Transfer it
 With Core 0.2.0, publishing stops with `media_reference_unresolved` if an internal
 media address cannot be resolved to a public file. The error identifies the
 media record to repair. Re-select the asset from this Site’s Media library, or
-re-import it if it belongs to another Site or no longer exists. Retry publishing
-after the reference is corrected. Do not make the private originals bucket public.
+re-import it if it belongs to another Site. Retry publishing after the reference
+is corrected. From Core 0.3.95 a file deleted from this Site's library does not
+stop publishing: its references are left empty and the publication's warnings
+name it, so it can be replaced under **Media → Deleted files**. Do not make the private originals bucket public.
 
 Preview readiness and public availability are different checks. Verify the
 finished site without a Typeroll session, including responsive images, CSS
@@ -861,9 +868,10 @@ chosen `<picture>` format lacks the original width. Changing `sizes` alone canno
 recover missing pixels. Previewing the original is not a substitute for checking
 the published derivative at the intended viewport and pixel density.
 
-Existing sites adopt this on their next publication. The new `v2` preparation
-recipe uses separate immutable cache addresses; the first publication prepares
-new variants once. Later unchanged builds keep reusing their verified receipts
+Existing sites adopt this on their next publication. Each preparation recipe
+uses separate immutable cache addresses: `v2` from Core 0.2.37 and the current
+`v3` from Core 0.3.75 (camera orientation and animated originals). The first
+publication after a recipe change prepares new variants once. Later unchanged builds keep reusing their verified receipts
 and files. Older safe image paths are retained for included media.
 The API/MCP `generate_image_variants` endpoint reports pending work; calling it
 again does not regenerate metadata or force synchronous encoding. Verify the

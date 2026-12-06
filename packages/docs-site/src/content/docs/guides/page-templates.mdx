@@ -39,8 +39,8 @@ below. [MCP and REST examples](#the-same-workflow-through-mcp-or-rest) follow it
 
 ## 1. Create the layout
 
-Select the **Site** and intended **Version**, open **Templates → New template**,
-and enter:
+Select the **Site** and intended **Version**, open **Page templates → New
+template**, and enter:
 
 - **Template ID:** `article-layout` (a stable machine name).
 - **Label:** `Article` (the name editors see).
@@ -48,8 +48,8 @@ and enter:
 
 Open the created template. Starting layouts are editable block trees, not locked
 themes. Other starters include Blog, Checklist, Team, Events, Products, Profile,
-Landing and Custom. A starter may reference sample fields: match those to your
-content type before using it.
+Landing and **Title and page content** (`custom` in the API). A starter may
+reference sample fields: match those to your content type before using it.
 
 ## 2. Keep the content dynamic
 
@@ -83,9 +83,10 @@ makes the template usable in the CMS; it does not deploy the website.
 
 ## 3. Assign it to a Content type
 
-Open **Content types**, select your Articles type, and find **Page templates**.
-Choose **Article** as its **Default template**. If you enable **Limit the templates
-editors can choose**, include the default and any alternatives in that selection.
+Open **Pages → Content types**, select your Articles type, and find **Page
+templates**. Choose **Article** as its **Default template**. If you enable
+**Limit the templates editors can choose**, include the default and any
+alternatives in that selection.
 
 A type defines fields, routes and listing defaults. It can allow several Page
 templates. A template can be shared across compatible types; its `applies_to`

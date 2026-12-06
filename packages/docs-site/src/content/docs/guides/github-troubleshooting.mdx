@@ -250,8 +250,9 @@ An organization API key can read the same explanation:
 | Explain the GitHub connection | `diagnose_organization_github_connection`                      | `GET /publishing/github-diagnosis`              |
 | Re-check a connected account  | `diagnose_organization_github_connection` with `recheck: true` | `GET /publishing/github-diagnosis?recheck=true` |
 
-The response contains `outcome`, `blockers`, `primary_action` and, for a saved
-connection, its installation with `usable` and `blockers`. It is the
+The response contains `diagnosis` and `connect_url`. `diagnosis` has
+`outcome`, `blockers`, `primary_action` and, for a saved connection, its
+installation with `usable` and `blockers`. It is the
 organization's state: a person's unfinished attempt, their GitHub account and
 the other accounts their sign-in showed stay in their own GitHub card. Each
 blocker has `code`, `who` (`you`, `github_owner`, `publisher` or

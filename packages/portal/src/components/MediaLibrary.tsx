@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
-import MediaDetail from './MediaDetail';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
-import { finalizedMediaRecord, finalizeUpload, MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
+import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
+import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
+import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
+import { openMediaDetail } from '../lib/media/media-detail-dialog';
+import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
 
 interface UploadState {
   id: string;
@@ -37,16 +40,31 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string } | null>(null);
   const [preparation, setPreparation] = useState<{ state: string; completed: number; total: number; error: string | null } | null>(null);
   const [preparationError, setPreparationError] = useState('');
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
-  const shown = filterMedia(items, filter, query);
+  // A file shown as another one was removed with a replacement; it is only the forwarding entry.
+  const shown = filterMedia(items.filter(item => !item.replacement_media_id), filter, query);
   const demoCount = items.filter((m) => m.demo).length;
   const inputRef = useRef<HTMLInputElement>(null);
   const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
   const activeUploads = useRef(0);
 
-  const activeItem = activeId ? items.find((m) => m.id === activeId) ?? null : null;
+  // A file's details open over the library; a variant made there opens next.
+  async function openDetails(start: Media) {
+    let item: Media | null = start;
+    while (item) {
+      const outcome = await openMediaDetail({ siteId, item, canPublishFiles,
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
+      const current: Media = item;
+      item = null;
+      if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));
+      else if (outcome.action === 'created') { setItems((cur) => [outcome.item, ...cur.filter((m) => m.id !== outcome.item.id)]); item = outcome.item; }
+      else {
+        setItems((cur) => cur.filter((m) => m.id !== current.id));
+        if (outcome.action === 'deleted' && outcome.warnings.length) window.alert(`Deleted "${current.filename}".\n\n${outcome.warnings.join('\n\n')}`);
+      }
+    }
+  }
 
   // Pre-flight check on mount so users see the disabled state before they
   // try to drop a file and get a tiny per-row error they might miss.
@@ -127,6 +145,11 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     drainUploads();
   }
 
+  async function uploadDescribed(file: File) {
+    const uploaded = await openMediaUpload({ siteId, file, title: 'Upload to the media library' });
+    if (uploaded) setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
+  }
+
   function drainUploads() {
     while (activeUploads.current < MAX_CONCURRENT_UPLOADS && queuedUploads.current.length) {
       const task = queuedUploads.current.shift()!;
@@ -162,8 +185,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     if (!upload.finalize || !upload.retryable) return;
     setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'verifying', error: undefined, retryable: false } : x));
     try {
-      await finalizeUpload(siteId, upload.finalize);
-      completeUpload(upload.id, await finalizedMediaRecord(siteId, upload.finalize));
+      completeUpload(upload.id, await verifyLibraryUpload(siteId, upload.finalize));
     } catch (error) {
       setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Verification failed' } : x));
     }
@@ -216,6 +238,8 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           + Upload files
         </button>
         <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs and MP4 or WebM video up to 25 MB.</span>
+        {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
+          pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
         <input
           ref={inputRef}
           type="file"
@@ -224,7 +248,9 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           style={{ display: 'none' }}
           onChange={(e) => {
             const files = e.target.files;
-            if (files && files.length) void uploadFiles(Array.from(files));
+            // One file chosen (a phone usually picks one): name and describe it first.
+            if (files?.length === 1) void uploadDescribed(files[0]!);
+            else if (files && files.length) void uploadFiles(Array.from(files));
             e.target.value = '';
           }}
         />
@@ -291,7 +317,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 type="button"
                 className="media__item-preview"
                 disabled={selectable && !mediaReadiness(m).selectable}
-                onClick={() => (selectable && onSelect ? mediaReadiness(m).selectable && onSelect(m) : setActiveId(m.id))}
+                onClick={() => (selectable && onSelect ? mediaReadiness(m).selectable && onSelect(m) : void openDetails(m))}
                 title={selectable ? mediaReadiness(m).message ?? 'Select' : 'Open details'}
               >
                 <MediaThumb item={m} size={200} />
@@ -301,11 +327,11 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 <div className="text-sm" title={m.filename} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.filename}</div>
                 {m.demo && <span className="media__demo" title="Demo content from a package: replace it before the site is published.">Demo</span>}
                 <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : setActiveId(m.id)} title={publicMediaUrl(m) ? "Copy public URL" : "View file details"} aria-label={publicMediaUrl(m) ? `Copy public URL for ${m.filename}` : `View details for ${m.filename}`}>📋</button>
+                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : void openDetails(m)} title={publicMediaUrl(m) ? "Copy public URL" : "View file details"} aria-label={publicMediaUrl(m) ? `Copy public URL for ${m.filename}` : `View details for ${m.filename}`}>📋</button>
                   {selectable ? (
                     <button className="btn btn--sm" disabled={!mediaReadiness(m).selectable} title={mediaReadiness(m).message ?? undefined} onClick={() => { if (mediaReadiness(m).selectable) onSelect?.(m); }}>Select</button>
                   ) : (
-                    <button className="btn btn--ghost btn--sm" onClick={() => setActiveId(m.id)} title="Open details">Edit</button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void openDetails(m)} title="Open details">Edit</button>
                   )}
                 </div>
               </div>
@@ -313,20 +339,6 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           ))}
         </div>
         </>
-      )}
-
-      {activeItem && !selectable && (
-        <MediaDetail
-          siteId={siteId}
-          item={activeItem}
-          canPublishFiles={canPublishFiles}
-          onClose={() => setActiveId(null)}
-          onUpdated={(next) => setItems((cur) => cur.map((m) => (m.id === next.id ? next : m)))}
-          onDeleted={() => {
-            setItems((cur) => cur.filter((m) => m.id !== activeId));
-            setActiveId(null);
-          }}
-        />
       )}
 
       <style>{`${styles}
@@ -345,44 +357,11 @@ async function uploadOne(
   onProgress: (pct: number) => void,
   onVerifying: (upload: UploadInfo) => void
 ): Promise<Media> {
-  // 1. Request a signed URL.
-  const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      filename: file.name,
-      contentType: file.type || 'application/octet-stream',
-      size: file.size,
-    }),
-  });
-  const presignData = await presign.json();
-  if (!presign.ok) throw new Error(presignData.error ?? 'Could not get upload URL');
-
-  // 2. PUT to R2 with XHR so we get progress events.
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', presignData.uploadUrl);
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress((e.loaded / e.total) * 100);
-    };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
-    xhr.onerror = () => reject(new Error('Network error during upload'));
-    xhr.send(file);
-  });
-
-  // 3. Finalize: verify the upload (organization storage keeps it private
-  //    until then), sanitize SVG, and apply cache headers or queue variants.
-  //    A refused file (for example an SVG that cannot be made safe) is
-  //    deleted again and its reason shown in the upload list.
-  onVerifying({ finalizeUrl: presignData.finalizeUrl, mediaId: presignData.mediaId });
-  await finalizeUpload(siteId, presignData);
-
-  // Use the real, finalized record; a synthetic id makes details/save/delete return 404.
-  return finalizedMediaRecord(siteId, presignData);
+  const upload = await sendToLibrary(siteId, file, { onProgress });
+  // A refused file (for example an SVG that cannot be made safe) is deleted
+  // again and its reason shown in the upload list.
+  onVerifying(upload);
+  return verifyLibraryUpload(siteId, upload);
 }
 
 const styles = `

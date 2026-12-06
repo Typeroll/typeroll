@@ -3,14 +3,14 @@ title: Design tokens
 description: Set colours, fonts and scales once, reuse them in blocks, and audit deliberate exceptions.
 ---
 
-**Availability:** prepared for Core 0.2.106, template capabilities 0.54.0 and
-MCP 0.45.80. These features are not in Core 0.2.104. Check your connected
+**Availability:** from Core 0.2.106, template capabilities 0.54.0 and
+MCP 0.45.80. These features are not in Core 0.2.105 or earlier. Check your connected
 portal and rebuild a static site after upgrading; older published files do not
 change when the portal is upgraded.
 
 ## Start with site settings
 
-Open **Site settings → Colors** to set the palette. In **Typography**, choose
+Open **Site settings → Design → Colors** to set the palette. In **Typography**, choose
 font families and expand **Named typography and spacing scales** to adjust the
 steps. Use **Styles** to apply these steps to body text, heading roles and
 reusable component styles. An AI agent can do the same through
@@ -147,9 +147,9 @@ After a rendering upgrade/rebuild, recheck cards, boxed headings, leading text
 and webfonts. Boxes should get their outer air from padding. Keep exceptions
 in decisions.md, and run lint_design_tokens before launch.
 
-### Contextual spacing (planned: Core 0.2.115, render version 11)
+### Contextual spacing (Core 0.2.115, render version 11)
 
-This version is not yet released. It restores heading rhythm inside columns
+Render version 11 restores heading rhythm inside columns
 and grids, including the gap after an image. The first heading in a container
 still has no extra top margin. Article spacing overrides apply once, and named
 heading styles remain authoritative. A site without saved heading roles also

@@ -22,7 +22,7 @@ additional groups have their own settings.
 
 ## Publish once, then switch DNS
 
-**Core 0.2.116 / MCP 0.45.87 (pending release).** This flow replaces main
+**From Core 0.2.116 / MCP 0.45.87.** This flow replaces main
 before changing DNS. Older installations prepare a separate branch and promote
 it at approval; update Core before following the single-publication flow.
 
@@ -183,7 +183,7 @@ main website's www redirect. Core 0.3.59 also repairs older Version checkpoints
 that incorrectly inherited those redirect checks; the same job can continue
 without another build.
 
-Available from the Core release after 0.3.24. The apex and `www` of a website
+Available from Core 0.3.25. The apex and `www` of a website
 host belong together: with `www.example.com` as the website host,
 `example.com` answers 301 to it, and with `example.com` as the website host,
 `www.example.com` does. Path and query are kept. Other subdomains, such as

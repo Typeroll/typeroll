@@ -74,10 +74,10 @@ A few things apply immediately, because they're not content edits:
 | Applies immediately                                                | Why                                                                |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | Page status (`draft` / `published`) and `date_published`           | These _are_ the publish decision — drafting them would be circular |
-| Creating and deleting pages, partials, Pages                       | There's no prior version to buffer against                         |
+| Creating and deleting pages and partials                           | There's no prior version to buffer against                         |
 | Switching a page between block and HTML mode                       | Structural, not a content edit                                     |
 | Site settings, redirects, block types, media, content type schemas | Configuration, not page content                                    |
-| Page templates and Page templates                                  | These have no working-copy layer at all                            |
+| Page templates, menus, site fields and live snippets               | These have no working-copy layer at all                            |
 
 Everything else — page content, blocks, partials, custom Page fields — goes
 through the draft layer.

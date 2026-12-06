@@ -1,7 +1,7 @@
 # Fluid typography and build feedback
 
-Candidate: Core 0.2.114, MCP 0.45.85, template capabilities 0.55.0,
-render version 10. Prepared on top of Core 0.2.113 security follow-ups.
+Released in Core 0.2.114 / MCP 0.45.85 (tag `core-v0.2.114`), template
+capabilities 0.55.0, render version 10. Prepared on top of Core 0.2.113 security follow-ups.
 Source: Ulvön F39–F41, wishlist at `bootingbots/ulvon-meta` commit `7d3131c`.
 Not deployed by this implementation task.
 

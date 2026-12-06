@@ -35,12 +35,12 @@ authorized; other owners and admins see the connection once it is saved.
 
 Each reason starts with a **Who acts** label, followed by the reason itself.
 
-| Who acts                         | Who that is                                                                              |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| You                              | The Typeroll organization owner or admin connecting Cloudflare                           |
-| Cloudflare account administrator | A Super Administrator of the Cloudflare account, who can change members' roles           |
-| Typeroll publisher               | The operator of this Typeroll installation (Typeroll in Cloud)                           |
-| Typeroll administrator           | Whoever manages the other Typeroll Organization that already uses the Cloudflare account |
+| Who acts                                                 | Who that is                                                                                   |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| You                                                      | The Typeroll organization owner or admin connecting Cloudflare                                |
+| Cloudflare account administrator                         | A Super Administrator of the Cloudflare account, who can change members' roles                |
+| Typeroll publisher                                       | The operator of this Typeroll installation (Typeroll in Cloud)                                |
+| Owner or admin of the Organization that uses the account | An owner or admin of the other Typeroll Organization that already uses the Cloudflare account |
 
 ## Choosing between several accounts
 
@@ -277,10 +277,11 @@ An organization API key can read the same explanation for each Hosting Group:
 | Explain a Hosting Group           | `diagnose_organization_cloudflare_connection` with `hosting_group_id` | `GET /publishing/cloudflare-diagnosis?hosting_group={id}` |
 | Re-check a saved connection       | `diagnose_organization_cloudflare_connection` with `recheck: true`    | `GET /publishing/cloudflare-diagnosis?recheck=true`       |
 
-The response contains `outcome` (`connected`, `needs_attention`, `choose`,
+The response contains `diagnosis`, `permissions` and `connect_url`.
+`diagnosis` has `outcome` (`connected`, `needs_attention`, `choose`,
 `action_required`, `sign_in_pending`, `sign_in_required`, `retryable_error` or
 `unavailable`), `blockers`, `primary_action` and, for a saved connection, its
-account with `usable` and `blockers`, plus `connect_url`. It is the
+account with `usable` and `blockers`. It is the
 Organization's state: a person's unfinished sign-in and the accounts they
 authorized stay in their own card; a reason about such an account keeps its
 code and fix without naming the account. Each blocker has `code`, `who`

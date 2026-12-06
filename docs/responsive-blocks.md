@@ -125,7 +125,8 @@ escape its `@media` rule into arbitrary CSS.
 ## Editing it — the device toggle
 
 The block/template editor's header has **five device presets** mapped 1:1 onto
-the five breakpoints (Mobil / Mobil-liggande / iPad / iPad-liggande / Desktop).
+the five breakpoints (Phone / Phone — landscape / Tablet / Tablet — landscape /
+Desktop).
 Selecting one does two things:
 
 1. Sets the **preview width** (scaled to fit the panel) so you see that
@@ -137,9 +138,9 @@ Selecting one does two things:
 So the worked example at the top is authored as:
 
 1. Drop a `core/grid` containing `core/icon_box` cards.
-2. On the grid, set `cols`: Desktop → 4, iPad-liggande → 2, Mobil → 1.
+2. On the grid, set `cols`: Desktop → 4, Tablet — landscape → 2, Phone → 1.
 3. On each icon_box (or the item template), set `layout`: Desktop → `icon-top`,
-   iPad-liggande → `icon-left`, Mobil → `icon-top`.
+   Tablet — landscape → `icon-left`, Phone → `icon-top`.
 
 No hand-written media queries; the renderer compiles per-instance `@media`
 blocks and the live site + editor preview both honour them.

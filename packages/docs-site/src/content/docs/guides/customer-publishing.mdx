@@ -56,6 +56,11 @@ steps link directly to their settings. Return after correcting them, or select
 **Check again** after a check error. The server checks again before accepting a
 job, including deployments requested through the public API and MCP.
 
+On Typeroll Cloud, publishing also needs an active subscription for the
+Organization. A free account can connect accounts, edit and preview; its check
+reports `organization_access_ended` and links to **Account → Organization
+access**. See [Cloud accounts and subscriptions](../cloud-trial/).
+
 Saved publication status still determines which pages enter the next build; it
 does not make a page live. Editing, saving and Preview remain available. A new
 custom domain may be prepared before traffic DNS is switched: the candidate must
@@ -186,15 +191,17 @@ hostname through this setup action.
 **Connect Cloudflare** asks for these permissions for the Organization's
 account and for each Hosting Group's account:
 
-| Cloudflare permission                                                   | What it enables                                                                                                                | Requested                         |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| Cloudflare Pages (edit), Account Settings (read), offline access        | Create and publish each Site's Pages project and keep the connection signed in                                                 | Always                            |
-| Workers R2 Storage (edit), Workers Scripts (edit)                       | Organization media storage and its upload service                                                                              | Organization connection only      |
-| Zone (read), DNS (edit), Cache Purge, Zone Transform Rules (read, edit) | Configure domains and DNS records automatically; optional                                                                      | Always; you may decline           |
-| Account Settings (edit)                                                 | Create a Site's Cloudflare Web Analytics site when you enable Analytics for that Site                                          | When the installation requests it |
-| Account Analytics (read)                                                | Read Web Analytics reports for Insights                                                                                        | When the installation requests it |
-| Dynamic URL Redirects (read, edit)                                      | Create the Single Redirect rule for [redirect hosts](../../publishing/domains/) such as `www`                                  | When the installation requests it |
-| Config Settings (read, edit)                                            | Send HTML compressed on each Site's website host ([details](../../publishing/cloudflare/#compressed-html-on-the-website-host)) | When the installation requests it |
+| Cloudflare permission                                                   | What it enables                                                                                                                | Requested                                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Cloudflare Pages (edit), Account Settings (read), offline access        | Create and publish each Site's Pages project and keep the connection signed in                                                 | Always                                                |
+| Workers R2 Storage (edit), Workers Scripts (edit)                       | Organization media storage and its upload service                                                                              | Organization connection only                          |
+| Workers Builds (edit)                                                   | The shared Cloudflare build engine                                                                                             | Organization connection, when it builds on Cloudflare |
+| Zone (read), DNS (edit), Cache Purge, Zone Transform Rules (read, edit) | Configure domains and DNS records automatically; optional                                                                      | Always; you may decline                               |
+| Account Settings (edit)                                                 | Create a Site's Cloudflare Web Analytics site when you enable Analytics for that Site                                          | When the installation requests it                     |
+| Account Analytics (read)                                                | Read Web Analytics reports for Insights                                                                                        | When the installation requests it                     |
+| Dynamic URL Redirects (read, edit)                                      | Create the Single Redirect rule for [redirect hosts](../../publishing/domains/) such as `www`                                  | When the installation requests it                     |
+| Config Settings (read, edit)                                            | Send HTML compressed on each Site's website host ([details](../../publishing/cloudflare/#compressed-html-on-the-website-host)) | When the installation requests it                     |
+| Bulk URL Redirects, Account Filter Lists (read, edit)                   | Publish exact-path redirect overflow while keeping the Site static                                                             | When the installation requests it                     |
 
 Permissions marked **When the installation requests it** are part of onboarding
 when the installation's operator has enabled them for its Cloudflare sign-in; a
@@ -419,7 +426,7 @@ it does not publish a website or modify unrelated DNS records.
 
 ## Publish a site or version
 
-Choose the site and its **Version**, save changes and select **Deploy**. The
+Choose the site and its **Version**, save changes and select **Deploy site**. The
 `main` version publishes the live site. Other versions use `version-<version-id>`
 Git branches and separate public test addresses under the organization's site address
 base. Those versions and default-domain demos use `noindex`.
@@ -669,7 +676,7 @@ A site whose job finished with files set aside reports the state
 status and each site carry `ok`, which is `true` only for `complete` with no
 set-aside files; a client that knows only `complete`
 must check `ok` or `failed_files`. `read_organization_media_migration` (or
-`GET /publishing/media-migration`) lists every set-aside file under
+`GET /api/v1/publishing/media-migration`) lists every set-aside file under
 `failed_media`, 100 per call in site and media order, with its site, media ID,
 filename, source host (`source_url` without its query, which may carry a
 token), code, message and `transient`. `failed_media_total` counts all of them;
@@ -700,9 +707,11 @@ media referenced by its frozen content. Older paths are retained only for files
 still in the Site's library that this publication uses. Publication history is
 not a second media library: deleted, unreferenced files are excluded before
 media grants and build totals are created, with an obsolete-media warning.
-If saved content still points to a deleted file, publication stops with
-`media_reference_deleted`; remove that reference or restore the media. This
-does not require accepting missing media or relaxing checksum verification.
+If saved content still points to a deleted file, the publication goes ahead
+without it and its warnings name the file; its old address then shows no file
+unless the file is replaced under **Media → Deleted files**. Before Core 0.3.95
+this stopped the publication with `media_reference_deleted`. Checksum
+verification is unchanged.
 
 Core 0.1.94 includes background preparation after uploads and imports, using the
 Organization's selected Cloudflare or GitHub build engine. **Media** shows the
@@ -926,7 +935,7 @@ URL still responds. Its absence is still checked on the exact new deployment.
 All current files remain verified. Removed Pages, media, and unversioned files
 must still disappear; a fresh publication header alone is not proof.
 
-The next Core release extends this distinction to public, content-hashed derived
+From Core 0.2.94, this distinction also covers public, content-hashed derived
 data at `/_typeroll/derived/<sha256>.json`. An older dataset may remain cached
 while the new artifact contains a verified replacement. The replacement bytes
 and their hash still have to match, and the old file must be absent from the
@@ -1305,7 +1314,7 @@ private or secret Extension configuration, or image originals.
 
 ## Future hosts and the publication destination
 
-**Core 0.2.116 / MCP 0.45.87 (pending release):** saving future domains is inert.
+**From Core 0.2.116 / MCP 0.45.87:** saving future domains is inert.
 Normal publication uses the current embedded origins until you explicitly choose
 **Publish for the new domain** (`prepare_publishing_domain_change`). That action
 rebuilds/retargets the last published snapshot and replaces **main**, including
@@ -1369,7 +1378,8 @@ Before enabling Analytics or saving redirect hosts, an agent reads
 `cloudflare_permissions` from `read_organization_publishing_connections` (one
 entry per Hosting Group) or `permissions` from
 `diagnose_organization_cloudflare_connection`. Each capability,
-`analytics_provisioning`, `analytics_reports` and `redirect_rules`, has a
+`analytics_provisioning`, `analytics_reports`, `redirect_rules`,
+`bulk_redirects` and `transport_compression`, has a
 `status`: `available`, `approval_required`, `not_offered` (this installation
 does not request the scope), `unknown` (API token connection, checked when
 used) or `connection_required`, plus `missing_scopes` and `next_step`.
@@ -1738,7 +1748,7 @@ raw provider response.
 
 ### Publication status on the site overview
 
-From **Core 0.3.43 / MCP 0.45.146 (pending release)**, a matching public `x-typeroll-publication` observation
+From **Core 0.3.43 / MCP 0.45.146**, a matching public `x-typeroll-publication` observation
 shows **The new publication is live — final verification is incomplete** while
 checks are pending or interrupted. Upload completion alone does not establish
 that state. `job.serving` carries the expected and observed publication IDs,

@@ -12,12 +12,11 @@
 // static site embeds it as a hidden input on the rendered form. The submit
 // endpoint recomputes the HMAC and uses crypto.timingSafeEqual to compare.
 //
-// Token rotation: change FORMS_HMAC_SECRET. Existing static-site builds keep
-// working until they're rebuilt with the new secret; this is a deliberate
-// gradual-rollout property, not a bug. If you ever need a hard invalidation,
-// include a "version" prefix in the signed payload and bump it.
+// Token rotation: see forms-secrets.ts. Changing FORMS_HMAC_SECRET alone
+// rejects every token embedded in published pages until they are rebuilt.
 
 import crypto from 'node:crypto';
+import { signatureMatches } from './forms-secrets';
 
 const SEPARATOR = '.';
 
@@ -96,20 +95,8 @@ export function verifyFormToken(token: string): FormTokenParts | null {
   if (!orgId || !siteId || !formId || !sig) return null;
   if (!formTokenOrgAllowed(orgId)) return null;
 
-  let expected: string;
-  try {
-    expected = crypto
-      .createHmac('sha256', getSecret())
-      .update(`${orgId}${SEPARATOR}${siteId}${SEPARATOR}${formId}`)
-      .digest('base64url');
-  } catch {
-    return null; // secret not configured
-  }
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  const payload = `${orgId}${SEPARATOR}${siteId}${SEPARATOR}${formId}`;
+  if (!signatureMatches(sig, secret => crypto.createHmac('sha256', secret).update(payload).digest('base64url'))) return null;
 
   return { orgId, siteId, formId };
 }
@@ -143,12 +130,7 @@ export function verifyFormState(state: string): FormStateParts | null {
   const parts = state.split('.');
   if (parts.length !== 3 || parts[0] !== STATE_PREFIX) return null;
   const [prefix, payload, sig] = parts;
-  let expected: string;
-  try {
-    expected = crypto.createHmac('sha256', getSecret()).update(`${prefix}.${payload}`).digest('base64url');
-  } catch { return null; }
-  const a = Buffer.from(sig); const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  if (!signatureMatches(sig, secret => crypto.createHmac('sha256', secret).update(`${prefix}.${payload}`).digest('base64url'))) return null;
   try {
     const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as FormStateParts;
     if (!d.orgId || !d.siteId || !d.formId || !d.submissionId || typeof d.iat !== 'number') return null;
