@@ -197,9 +197,29 @@ export function transformBodyForSeo(
 ): string {
   if (!html) return html;
   const protectedMarkup = protectInertImageMarkup(html);
-  if (!protectedMarkup) return html;
+  // Markup the transform leaves alone still gets the library's alt text, and never the marker.
+  if (!protectedMarkup) return resolveLibraryAltMarkers(html, lookup);
   const transformed = transformActiveBodyForSeo(protectedMarkup.html, lookup, opts);
-  return protectedMarkup.restore(transformed) ?? html;
+  return protectedMarkup.restore(transformed) ?? resolveLibraryAltMarkers(html, lookup);
+}
+
+const LIBRARY_ALT_IMAGE = new RegExp(`<img\\b[^>]*\\s${LIBRARY_ALT_MARKER}(?:="")?(?=[\\s/>])[^>]*>`, 'gi');
+const LIBRARY_ALT_ATTRIBUTE = new RegExp(`\\s${LIBRARY_ALT_MARKER}(?:="")?(?=[\\s/>])`, 'i');
+
+/**
+ * Gives each image the renderer marked for the media library's alt text
+ * (render version 31) that text, and removes the marker, outside the full
+ * SEO transform: renderer output that transform skips, and previews. Only
+ * renderer markup carries the marker, with its attributes escaped.
+ */
+export function resolveLibraryAltMarkers(html: string, lookup?: MediaLookup): string {
+  if (!html || !html.includes(LIBRARY_ALT_MARKER)) return html;
+  return html.replace(LIBRARY_ALT_IMAGE, (tag) => {
+    const untagged = tag.replace(LIBRARY_ALT_ATTRIBUTE, '');
+    const src = /\ssrc="([^"]*)"/i.exec(untagged)?.[1];
+    const alt = src ? lookup?.byUrl.get(decodeEntities(src))?.alt?.trim() : '';
+    return alt ? untagged.replace(/\salt=""/i, ` alt="${escapeAttr(alt)}"`) : untagged;
+  });
 }
 
 const INERT_IMAGE_CONTEXTS = new Set(['script', 'style', 'template', 'noscript', 'textarea', 'title', 'svg', 'math', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext']);

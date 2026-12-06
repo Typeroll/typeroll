@@ -87,7 +87,7 @@ import {
   CLICKABLE_CARD_EDITOR_CSS,
 } from '@typeroll/shared';
 import { getStore } from './datastore';
-import { paths } from '@typeroll/shared';
+import { LIBRARY_ALT_MARKER, paths } from '@typeroll/shared';
 import { sanitizeBody } from './sanitize';
 import { previewFonts, type PreviewFonts } from './fonts/preview-fonts';
 // The published page's base stylesheets, inlined by Astro at the end of <head>.
@@ -848,6 +848,12 @@ function resolvePreviewMedia(html: string, orgId: string, siteId: string, opts: 
 async function resolvePreviewMediaDocument(html: string, orgId: string, siteId: string, opts: PreviewOptions) {
   const { applySiteMediaReplacements } = await import('./media/replacement');
   html = await applySiteMediaReplacements(html, orgId, siteId);
+  // Images without alt text of their own take the media library's (render version 31), as published.
+  if (html.includes(LIBRARY_ALT_MARKER)) {
+    const { buildMediaLookup, resolveLibraryAltMarkers } = await import('@typeroll/shared');
+    const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId)).catch(() => []);
+    html = resolveLibraryAltMarkers(html, buildMediaLookup(media));
+  }
   if (/<a\b[^>]*href\s*=\s*["'][^"']*(?:\.pdf(?:[?#"'])|\/api\/sites\/[^/]+\/media\/)/i.test(html)) {
     const { rewritePreviewFileLinks } = await import('./preview-media');
     const media = await getStore().listDocs<import('@typeroll/shared').Media>(paths.media(orgId, siteId), { filters: [{ field: 'mime_type', op: '==', value: 'application/pdf' }] });

@@ -2,7 +2,7 @@
 // text uses the alt text the picture has in the media library. Older render
 // versions publish the empty alt text exactly as before.
 import { describe, expect, it } from 'vitest';
-import { buildCoreBlockRegistry, buildMediaLookup, LIBRARY_ALT_MARKER, renderBlocks, transformBodyForSeo } from '../index.js';
+import { buildCoreBlockRegistry, buildMediaLookup, LIBRARY_ALT_MARKER, renderBlocks, resolveLibraryAltMarkers, transformBodyForSeo } from '../index.js';
 import type { Block, Media } from '../types.js';
 
 const registry = buildCoreBlockRegistry();
@@ -46,5 +46,23 @@ describe('library alt text', () => {
 
   it('does not touch an authored <img> without the marker', () => {
     expect(altOf(images(transformBodyForSeo('<p><img src="https://media.example/brygga.jpg" alt=""></p>', lookup, { renderVersion: 31 }))[0]!)).toBe('');
+  });
+});
+
+describe('the library alt marker outside the full SEO transform', () => {
+  const marked = `<img src="https://media.example/brygga.jpg" alt="" ${LIBRARY_ALT_MARKER} loading="lazy" /><img src="https://media.example/plain.jpg" alt="" ${LIBRARY_ALT_MARKER} />`;
+
+  it('resolves and removes the marker in markup the transform gives up on', () => {
+    // A NUL byte makes the transform return its input; the marker must still not reach the page.
+    const out = transformBodyForSeo(`${marked}\u0000`, lookup);
+    expect(out).not.toContain(LIBRARY_ALT_MARKER);
+    expect(out).toContain('alt="Föreningens brygga vid sjön i kvällsljus"');
+    expect(out).toContain('<img src="https://media.example/plain.jpg" alt="" />');
+  });
+
+  it('resolves previews and strips the marker without a lookup', () => {
+    expect(resolveLibraryAltMarkers(marked, lookup)).not.toContain(LIBRARY_ALT_MARKER);
+    expect(resolveLibraryAltMarkers(marked)).toBe('<img src="https://media.example/brygga.jpg" alt="" loading="lazy" /><img src="https://media.example/plain.jpg" alt="" />');
+    expect(resolveLibraryAltMarkers('<p>no images</p>', lookup)).toBe('<p>no images</p>');
   });
 });
