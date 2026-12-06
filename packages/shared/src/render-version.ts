@@ -326,9 +326,19 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     changes: [
       'A Video block plays its address the way the address calls for, whatever its Source says: a video file (an .mp4, .webm, .m4v, .mov or .ogv address, or a file from the media library) plays in the browser\'s own player, and a YouTube or Vimeo address becomes that provider\'s player. Before, a file with Source left at YouTube or Vimeo was put in an embedded frame and showed nothing, and a YouTube or Vimeo address with Source "Video file" did not play. An address that is neither keeps the chosen Source.',
       'A menu that adds new top-level pages automatically (auto_add_pages, on in a new site\'s primary menu) adds ordinary Pages only. Records of a content type with their own address, such as news posts at /nyheter/{slug}, are no longer added to the header one by one; link their listing page instead. Records the menu links itself stay.',
+      'A form\'s select field (form/select) is as tall as the text fields beside it, with the same padding, border and corners and a chevron in the text colour. Before, Safari (also on iPhone) drew it in its own compact style, about 23px tall next to 48px text fields, and Chromium a few pixels shorter. In Windows contrast themes the browser\'s own select is kept.',
+      'An Image block, and each picture of a Gallery, whose own alt text is empty uses the alt text the picture has in the media library. Before, it was published with empty alt text (alt=""), so a description saved in Media never reached the page. Alt text written in the block still wins.',
     ],
   },
 ];
+
+/** Render version from which an Image block (and a Gallery picture) with empty alt text takes the media library's alt text (render-blocks.ts, seo-transform.ts). */
+export const LIBRARY_ALT_RENDER_VERSION = 31;
+/** The attribute that marks such an image until the SEO transform has given it the library's alt text and removed it. */
+export const LIBRARY_ALT_MARKER = 'data-tr-library-alt';
+
+/** Render version from which a form/select drops the browser's own drawing, so it is as tall as a text field (FORM_SELECT_CSS_V31 in form-blocks.ts). */
+export const FORM_SELECT_HEIGHT_RENDER_VERSION = 31;
 
 /** Render version from which a menu's auto_add_pages adds ordinary Pages only, not content type records (menus.ts resolveMenu). */
 export const MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION = 31;

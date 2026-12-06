@@ -49,7 +49,7 @@ const formNames = Object.fromEntries(forms.map((f) => [f.id, f.name]));
   </div>
 
   <div style="max-width: 860px;">
-    <FormsManager client:load siteId={siteId} initialForms={initialForms} canWrite={permission !== 'read'} />
+    <FormsManager client:load siteId={siteId} initialForms={initialForms} canWrite={permission !== 'read'} startCreating={Astro.url.searchParams.get('new') === '1'} />
     {permission === 'admin' && spamProtection && (
       <div style="margin-top: 1.5rem;">
         <FormSpamProtection client:load siteId={siteId} initial={spamProtection} formNames={formNames} />

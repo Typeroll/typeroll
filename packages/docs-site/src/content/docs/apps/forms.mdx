@@ -33,7 +33,10 @@ their own capacity, storage, retention, and delivery costs.
 Forms are stored as steps. Each step contains the same block tree used by the
 rest of Typeroll, so a simple form is one step and a funnel is several steps.
 The `core/form` block places a form on a page and wires its signed submission
-token and runtime automatically.
+token and runtime automatically. Its `form_id` is the form's id. In the editor
+the block lists the site's forms by name, links to Forms to create or edit one,
+and flags an id that matches no form; such a block shows no form on the page.
+Its `submit_label`, left empty, uses the form's own submit text.
 
 ## Runtime and protection
 

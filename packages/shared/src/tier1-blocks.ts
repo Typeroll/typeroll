@@ -1451,13 +1451,15 @@ const form: BlockType = {
   category: 'content',
   container: false,
   schema: [
-    { name: 'form_id', type: 'text', label: 'Form id (from create_form)', required: true },
-    { name: 'submit_label', type: 'text', label: 'Submit button label' },
+    // The stored value is the form's id (create_form / Forms); the editor lists the site's forms by name.
+    { name: 'form_id', type: 'text', label: 'Form', required: true, options_source: 'forms' },
+    // Empty: the form's own submit text (render-form.ts renderFormHtml).
+    { name: 'submit_label', type: 'text', label: 'Submit button label', help: 'Leave empty to use the button text set on the form.' },
     // Render version 16: passed to formSource (render-form.ts formPresentationOptions).
     { name: 'max_width_px', type: 'number', label: 'Maximum width', min: 240, max: 2400, css_unit: 'px', min_render_version: 16 },
-    { name: 'align', type: 'select', label: 'Alignment', options: ['start', 'center', 'end'], default: 'start', min_render_version: 16 },
-    { name: 'submit_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end'], default: 'start', min_render_version: 16 },
-    { name: 'submit_width', type: 'select', label: 'Button width', options: ['auto', 'full'], default: 'auto', min_render_version: 16 },
+    { name: 'align', type: 'select', label: 'Alignment', options: ['start', 'center', 'end'], option_labels: ['Left', 'Center', 'Right'], default: 'start', min_render_version: 16 },
+    { name: 'submit_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end'], option_labels: ['Left', 'Center', 'Right'], default: 'start', min_render_version: 16 },
+    { name: 'submit_width', type: 'select', label: 'Button width', options: ['auto', 'full'], option_labels: ['Fit the text', 'Full width'], default: 'auto', min_render_version: 16 },
   ],
   // Rendered via RenderBlocksOptions.formSource (Forms 2.0): the caller
   // loads the Form doc, mints the submit token, prerenders static steps

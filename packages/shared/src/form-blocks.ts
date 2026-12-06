@@ -592,3 +592,25 @@ export const FORM_CONTROLS_CSS_V29 = `
 [data-block="form_toggle"] input:not(:checked) + .form-toggle-track { background: var(--form-toggle-off, transparent); box-shadow: inset 0 0 0 2px currentColor; }
 [data-block="form_toggle"] input:not(:checked) + .form-toggle-track::after { background: currentColor; transform: scale(0.7); }
 `.trim();
+
+/**
+ * Render version 31 (formShellCss): a select (form/select) is as tall as the
+ * text fields beside it. Safari, on iPhone too, draws a select with a border
+ * or background in its own compact style that ignores the field's padding
+ * (about 23px tall next to 48px text fields), and Chromium draws it a few
+ * pixels shorter. The select now drops the browser's own drawing, so the
+ * field's padding, border and radius apply as on a text field, and gets a
+ * chevron in the text colour. In forced colours (Windows contrast themes)
+ * the browser's own select is kept, as it always shows its arrow.
+ */
+export const FORM_SELECT_CSS_V31 = `
+select.form-input {
+  -webkit-appearance: none; appearance: none;
+  padding-inline-end: 2.5rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 1.3rem) 50%, calc(100% - 1rem) 50%;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) { select.form-input { -webkit-appearance: auto; appearance: auto; background-image: none; padding-inline-end: 0.85rem; } }
+`.trim();

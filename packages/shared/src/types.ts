@@ -1249,6 +1249,12 @@ export interface FieldDefinition {
    * variants the installed app lists for the edited block's component.
    */
   extension_variants?: boolean;
+  /**
+   * A text field holding the id of one of the site's records: the editor
+   * offers that list by name (`forms`: the site's forms) and flags a stored
+   * id that matches none. The stored value is the id, as typed by hand.
+   */
+  options_source?: 'forms';
   /** Human-readable labels for `options`, matched by index. Stored values
    * remain the corresponding option so labels can be localized safely. */
   option_labels?: string[];

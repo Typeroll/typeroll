@@ -33,3 +33,11 @@ export const SiteFontsContext = createContext<Partial<SiteSettings['fonts']> | n
 
 /** The site's colours, so a colour field offers the site's own colours by name. Null when no editor provides it. */
 export const SiteColorsContext = createContext<Partial<Record<string, unknown>> | null>(null);
+
+/**
+ * The stored data of the block whose fields are being edited, for a field
+ * whose hint depends on another field (the Form block's submit label shows
+ * the chosen form's button text). Null when no editor provides it; the field
+ * then shows its help text only.
+ */
+export const EditedBlockDataContext = createContext<Record<string, unknown> | null>(null);

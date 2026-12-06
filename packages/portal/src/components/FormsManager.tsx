@@ -20,13 +20,15 @@ interface Props {
   siteId: string;
   initialForms: FormRow[];
   canWrite: boolean;
+  /** Open the new-form panel at once (`?new=1`, the Form block's "Create form…" link). */
+  startCreating?: boolean;
 }
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
-export default function FormsManager({ siteId, initialForms, canWrite }: Props) {
+export default function FormsManager({ siteId, initialForms, canWrite, startCreating = false }: Props) {
   const [forms, setForms] = useState<FormRow[]>(initialForms);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(startCreating && canWrite);
   const [id, setId] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);

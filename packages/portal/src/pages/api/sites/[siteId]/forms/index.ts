@@ -22,6 +22,8 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
       id: f.id,
       name: f.name,
       kind: f.kind ?? 'form',
+      // The block inspector shows it as the default submit button text.
+      ...(f.submit_text ? { submit_text: f.submit_text } : {}),
       field_count: (f.steps ?? []).reduce((n, s) => n + collectStepFields(s.blocks).length, 0),
       step_count: (f.steps ?? []).length,
       has_steps: Array.isArray(f.steps) && f.steps.length > 0,

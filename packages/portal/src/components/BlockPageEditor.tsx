@@ -48,7 +48,7 @@ import TemplatePicker from './TemplatePicker';
 import PageContentTypePicker from './PageContentTypePicker';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
-import FieldInput, { EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
+import FieldInput, { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlockType';
 import { compositionFromSelection, detachComposedInstance, propCandidates } from '../lib/block-type-builder';
@@ -2062,6 +2062,7 @@ export function BlockFieldForm({
         Built from {composedCount} {composedCount === 1 ? 'block' : 'blocks'}. Edit its fields here; its layout is set in the block type.
         {blockTypeHref && <> <a href={blockTypeHref}>Edit the block type</a></>}
       </p>}
+      <EditedBlockDataContext.Provider value={local}>
       <EditedBlockTypeContext.Provider value={blockType}>
       <form onSubmit={(e) => e.preventDefault()}>
         {(['content', 'appearance', 'advanced'] as const).map(group => {
@@ -2109,6 +2110,7 @@ export function BlockFieldForm({
         })}
       </form>
       </EditedBlockTypeContext.Provider>
+      </EditedBlockDataContext.Provider>
       {reuse && <ReusePanel key={block.id} block={block} actions={reuse} siteId={siteId} />}
     </div>
   );

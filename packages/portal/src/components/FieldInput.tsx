@@ -12,10 +12,11 @@ import LinkFieldInput from './LinkFieldInput';
 import MediaPicker from './MediaPicker';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
 import { EmbedConsentBannerNote, EmbedIframeHostNote } from './EmbedFieldNotes';
+import FormPicker, { useSiteForms } from './FormPicker';
 
-import { EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
+import { EditedBlockDataContext, EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
-export { EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
+export { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 
 export default function FieldInput({
   siteId, field, value, onChange, responsive, activeBp, hasOwn, triState = false, siteWidths,
@@ -54,6 +55,15 @@ export default function FieldInput({
   if (field.extension_variants && siteId && editedType?.extension) {
     return <div style={fieldGroup}>{label}<VariantInput id={fieldId} siteId={siteId} installationId={editedType.extension.installation_id}
       componentId={editedType.extension.component_id} value={v} onChange={onChange} describedBy={describedBy} /></div>;
+  }
+  // One of the site's forms, chosen by name; the stored value is the form's id.
+  if (field.options_source === 'forms' && siteId) {
+    return <div style={fieldGroup}>{label}<FormPicker id={fieldId} siteId={siteId} value={v} onChange={onChange} required={field.required}
+      describedBy={describedBy} selectStyle={selectInput} inputStyle={textInput} /></div>;
+  }
+  // The Form block's own submit label: empty uses the chosen form's button text, shown as the placeholder.
+  if (editedType?.id === 'core/form' && field.name === 'submit_label' && siteId) {
+    return <div style={fieldGroup}>{label}<FormSubmitLabelInput id={fieldId} siteId={siteId} label={field.label} value={v} onChange={onChange} describedBy={describedBy} /></div>;
   }
   switch (field.type) {
     case 'part_styles':
@@ -457,6 +467,16 @@ function VariantInput({ id, siteId, installationId, componentId, value, onChange
   return <select id={id} value={current} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} style={selectInput}>
     {options.map((variant) => <option key={variant.id} value={variant.id}>{variant.label}</option>)}
   </select>;
+}
+
+function FormSubmitLabelInput({ id, siteId, label, value, onChange, describedBy }: {
+  id: string; siteId: string; label: string; value: string; onChange: (value: unknown) => void; describedBy?: string;
+}) {
+  const formId = useContext(EditedBlockDataContext)?.form_id;
+  const { forms } = useSiteForms(typeof formId === 'string' && formId ? siteId : undefined);
+  const placeholder = forms?.find(form => form.id === formId)?.submit_text;
+  return <input id={id} type="text" aria-label={label} aria-describedby={describedBy} value={value} placeholder={placeholder}
+    onChange={(e) => onChange(e.target.value)} style={textInput} />;
 }
 
 function UrlFieldInput({

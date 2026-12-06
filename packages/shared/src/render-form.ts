@@ -9,9 +9,9 @@
 
 import { renderBlocks, escapeHtml, type RenderBlocksOptions } from './render-blocks.js';
 import type { Block, Form, FormField, FormStep } from './types.js';
-import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29 } from './form-blocks.js';
+import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29, FORM_SELECT_CSS_V31 } from './form-blocks.js';
 import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
-import { READABLE_TEXT_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { platformLayer } from './cascade-layers.js';
 
 export interface FormEmbed {
@@ -396,12 +396,14 @@ const FORM_SHELL_V16_CSS = `
 
 /**
  * The shell styles for a render version: FORM_SHELL_CSS before 16, with the
- * version 16 additions from it and the version 29 control outlines from 29.
+ * version 16 additions from it, the version 29 control outlines from 29 and
+ * full-height selects from 31.
  * A submit button disabled while sending keeps its fade: inactive controls
  * are exempt from contrast (WCAG 1.4.3, 1.4.11).
  */
 export function formShellCss(renderVersion: number | undefined): string {
   const version = resolveRenderVersion(renderVersion);
+  if (version >= FORM_SELECT_HEIGHT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}\n${FORM_SELECT_CSS_V31}`;
   if (version >= READABLE_TEXT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}`;
   return version >= 16 ? `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}` : FORM_SHELL_CSS;
 }
