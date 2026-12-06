@@ -11,6 +11,7 @@ import { digest } from './providers.mjs';
 import { attributeConfigurationChanges } from './impact-attribution';
 import { completePublicationBuildForecast, forecastPublicationBuild, preparePublicationBuildForecast } from './build-forecast';
 import { publicationRendererDigest } from './source-tree';
+import { estimateExtensionMarkup } from '../extensions/contract-markup';
 
 /** The addresses a publication's fingerprint records. */
 export const publicationImpactOrigins = (siteUrl: string, domains: DomainConfiguration, organization: OrganizationDomains) =>
@@ -82,7 +83,9 @@ export async function previewPublicationImpact(orgId: string, siteId: string, ve
     siteUrl: `https://${host}`, coreCommit: process.env.TYPEROLL_SOURCE_SHA ?? '', publishedAt: new Date().toISOString(),
     noindex: versionId !== 'main' || host === `site-${prefix}.${group.sites_domain}`, coreBlockTypes: CORE_BLOCK_TYPES,
   });
-  const impact = compareImpact(baseline.snapshot, await capturePublicationImpact(current, orgId, siteId, domains, organization, media), true, null, legacyBaseline(baseline.publication, current));
+  // A build freezes the apps' markup before it fingerprints, so media used only there count as used here too.
+  const markup = await estimateExtensionMarkup({ orgId, siteId, frozen: current, snapshot: runtime.extensions, prior: baseline.publication });
+  const impact = compareImpact(baseline.snapshot, await capturePublicationImpact(markup ? { ...current, extension_markup: markup } : current, orgId, siteId, domains, organization, media), true, null, legacyBaseline(baseline.publication, current));
   // The addresses of a domain change already serve; the fingerprint predates them.
   if (baseline.via_domain_change) impact.reasons.push('baseline_predates_domain_change');
   // Who or what changed each configuration entry since the baseline was published (best effort, read only).

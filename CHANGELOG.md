@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.94
+
+- The publication impact estimate (`get_publication_impact`, `get_publication_plan`) asks each app for its default markup as a publication does, once and without retries, and keeps the previous publication's markup for any mount the app does not answer. Media an app shows only through that markup, such as the files of an Advanced Design variant, were listed as removed although the build publishes them.
+
 ## 0.3.93
 
 - Publish MCP 0.45.177, which accepts render version 29 and the new fields `video_phone` (`core/scroll_film`, `core/hero`) and `phone_layout` (`core/stats`); existing tool contracts remain compatible.
