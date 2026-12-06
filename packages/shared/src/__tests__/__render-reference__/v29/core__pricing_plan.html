@@ -31,7 +31,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 /* core/pricing_plan */
 [data-block="pricing_plan"] {
@@ -43,8 +43,8 @@
 [data-block="pricing_plan"] .block-pricing-badge:empty { display: none; }
 [data-block="pricing_plan"] .block-pricing-name { margin: 0; font-size: 1.25rem; font-weight: 600; }
 [data-block="pricing_plan"] .block-pricing-price { font-size: 2rem; font-weight: 700; line-height: 1; margin: 0.25rem 0; }
-[data-block="pricing_plan"] .block-pricing-period { font-size: 1rem; opacity: 0.6; font-weight: 400; }
-[data-block="pricing_plan"] .block-pricing-description { margin: 0; opacity: 0.7; }
+[data-block="pricing_plan"] .block-pricing-period { font-size: 1rem; font-weight: 400; }
+[data-block="pricing_plan"] .block-pricing-description { margin: 0; }
 [data-block="pricing_plan"] .block-pricing-description:empty { display: none; }
 [data-block="pricing_plan"] .block-pricing-features { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 [data-block="pricing_plan"] .block-pricing-cta {
@@ -55,7 +55,7 @@
 [data-block="pricing_plan"] .block-pricing-cta[href=""] { display: none; }
 [data-block="pricing_plan"] .block-pricing-features li { display: flex; gap: 0.5rem; align-items: baseline; }
 [data-block="pricing_plan"] .block-pricing-features li::before { content: "✓"; color: var(--color-primary, currentColor); font-weight: 700; }
-[data-block="pricing_plan"] .block-pricing-features li[data-included="false"] { opacity: 0.55; text-decoration: line-through; }
+[data-block="pricing_plan"] .block-pricing-features li[data-included="false"] { text-decoration: line-through; }
 [data-block="pricing_plan"] .block-pricing-features li[data-included="false"]::before { content: "–"; color: inherit; }
 [data-block="pricing_plan"][data-background]:not([data-background=""]) { background:var(--pricing-bg); }
 

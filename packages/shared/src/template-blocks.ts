@@ -11,6 +11,7 @@
 // title") which is much clearer.
 
 import type { BlockType } from './types.js';
+import { READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { focalPointFields, pixels, typographyFields } from './presentation-fields.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -184,7 +185,12 @@ const pageDate: BlockType = {
   ],
   template: `<time data-block="page-date" datetime="{{selected_page_date}}">{{selected_page_date}}</time>`,
   // From version 14 the date reads in the page language and the chosen format.
-  render_versions: [{ from: 14, template: `<time data-block="page-date" datetime="{{selected_page_date}}">{{selected_page_date_text}}</time>` }],
+  // From version 29 it takes the full text colour: faded to .7, text that
+  // just meets 4.5:1 (#767676 on white) fell to 2.6:1.
+  render_versions: [
+    { from: 14, template: `<time data-block="page-date" datetime="{{selected_page_date}}">{{selected_page_date_text}}</time>` },
+    { from: READABLE_TEXT_RENDER_VERSION, styles: '[data-block="page-date"] { font-size: 0.875rem; }' },
+  ],
   styles: `
 [data-block="page-date"] { font-size: 0.875rem; opacity: 0.7; }
 `.trim(),

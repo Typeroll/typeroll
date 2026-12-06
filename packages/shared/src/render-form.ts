@@ -9,9 +9,9 @@
 
 import { renderBlocks, escapeHtml, type RenderBlocksOptions } from './render-blocks.js';
 import type { Block, Form, FormField, FormStep } from './types.js';
-import { BOOLEAN_LABELS, FORM_BLOCKS_CSS } from './form-blocks.js';
+import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29 } from './form-blocks.js';
 import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
-import { resolveRenderVersion } from './render-version.js';
+import { READABLE_TEXT_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 
 export interface FormEmbed {
   submit_url: string;
@@ -35,6 +35,8 @@ export interface FormEmbed {
 
 // Inline so the shared shell CSS (and every published page) stays unchanged.
 const PREVIEW_NOTICE_STYLE = 'display:inline-block;margin:0 0 1rem;padding:0.2rem 0.6rem;font-size:0.8125rem;font-weight:600;line-height:1.4;border:1px dashed currentColor;border-radius:999px;opacity:0.8';
+/** Render version 29: the notice is not faded. */
+const PREVIEW_NOTICE_STYLE_V29 = PREVIEW_NOTICE_STYLE.replace(';opacity:0.8', '');
 
 /** Runtime messages of remote-backed forms: data-msg-{attribute} → text. */
 const REMOTE_MESSAGES: ReadonlyArray<readonly [string, FormMessageKey]> = [
@@ -259,7 +261,7 @@ export function renderFormHtml(form: Form, embed: FormEmbed, opts: RenderFormOpt
   const previewHtml = preview
     ? `<input type="hidden" name="${FORM_PREVIEW_FIELD}" value="1" />
 ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UPGRADE_FIELD}" value="1" />` : ''}
-<p class="form-preview-notice" role="note" style="${PREVIEW_NOTICE_STYLE}">${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_notice', lang))}</p>
+<p class="form-preview-notice" role="note" style="${renderVersion >= READABLE_TEXT_RENDER_VERSION ? PREVIEW_NOTICE_STYLE_V29 : PREVIEW_NOTICE_STYLE}">${escapeHtml(formMessage(embed.preview_requires_upgrade ? 'preview_upgrade_required' : 'preview_notice', lang))}</p>
 `
     : '';
 
@@ -372,7 +374,14 @@ const FORM_SHELL_V16_CSS = `
 [data-tr-form] :is([data-form-step], [data-form-dynamic-step]) > .form-field[data-width="two-thirds"] { flex-basis: calc(200% / 3 - var(--form-column-gap) / 3); }
 `.trim();
 
-/** The shell styles for a render version: FORM_SHELL_CSS before 16, with the version 16 additions from it. */
+/**
+ * The shell styles for a render version: FORM_SHELL_CSS before 16, with the
+ * version 16 additions from it and the version 29 control outlines from 29.
+ * A submit button disabled while sending keeps its fade: inactive controls
+ * are exempt from contrast (WCAG 1.4.3, 1.4.11).
+ */
 export function formShellCss(renderVersion: number | undefined): string {
-  return resolveRenderVersion(renderVersion) >= 16 ? `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}` : FORM_SHELL_CSS;
+  const version = resolveRenderVersion(renderVersion);
+  if (version >= READABLE_TEXT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}`;
+  return version >= 16 ? `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}` : FORM_SHELL_CSS;
 }

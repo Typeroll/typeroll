@@ -24,7 +24,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 /* core/scroll_steps */
 [data-block="scroll_steps"] { container-type:inline-size; --steps-ratio:4/3; }
@@ -52,7 +52,7 @@
   [data-block="scroll_steps"][data-enhanced] .block-steps-step[data-active] { opacity:var(--steps-active, 1); }
   /* The last step only needs to reach the middle of the screen, not leave a screen of space below it. */
   [data-block="scroll_steps"][data-enhanced] .block-steps-step:last-child { min-block-size:50svh; }
-  [data-block="scroll_steps"][data-enhanced] .block-steps-step-media { display:none; }
+  [data-block="scroll_steps"][data-enhanced] .block-steps-step-media { position:absolute; inline-size:1px; block-size:1px; margin:0; overflow:hidden; clip-path:inset(50%); }
 }
 @media (prefers-reduced-motion: reduce) { [data-block="scroll_steps"] :is(.block-steps-frame, .block-steps-step) { transition:none !important; } }
 

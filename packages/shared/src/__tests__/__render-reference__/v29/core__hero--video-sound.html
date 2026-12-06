@@ -40,7 +40,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 [data-presentation="core%2Fhero"]{--focal_x:initial;--focal_y:initial}
 
@@ -74,11 +74,11 @@
 [data-block="hero"] .block-hero-overlay { position: absolute; inset: 0; background: var(--hero-overlay-color, rgba(0,0,0,0.5)); opacity: var(--overlay, 0); z-index: 1; }
 [data-block="hero"] .block-hero-eyebrow {
   display: inline-block; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.05em;
-  opacity: 0.7; margin-bottom: 0.5rem;
+  margin-bottom: 0.5rem;
 }
 [data-block="hero"] .block-hero-eyebrow:empty { display: none; }
 [data-block="hero"] .block-hero-heading { font-size: var(--type-h1, 1.75rem); margin: 0 0 var(--block-gap-tight, .75rem); font-weight: 700; line-height: 1.2; }
-[data-block="hero"] .block-hero-sub     { font-size: var(--type-lead, 1.125rem); line-height: 1.5; opacity: 0.85; margin-bottom: 1.5rem; }
+[data-block="hero"] .block-hero-sub     { font-size: var(--type-lead, 1.125rem); line-height: 1.5; margin-bottom: 1.5rem; }
 [data-block="hero"] .block-hero-media img { display:block; width: 100%; height: auto; object-fit:contain; border-radius: 0.5rem; }
 [data-block="hero"] .block-hero-media:has(img[src=""]) { display: none; }
 @media (max-width: 639px) {
@@ -108,6 +108,8 @@
 [data-block="hero"][data-image-max="lg"] .block-hero-media img { max-inline-size:min(100%, 34rem); margin-inline:auto; }
 [data-block="hero"][data-text-color]:not([data-text-color=""]) { color: var(--text-color); }
 [data-block="hero"][data-text-color]:not([data-text-color=""]) .block-hero-heading { color: inherit; }
+[data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty))::before { content: ""; position: absolute; inset: 0; z-index: 1; background: var(--hero-scrim, rgb(0 0 0 / .55)); pointer-events: none; }
+[data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty)) .block-btn-secondary { color: inherit; }
 
 /* core/hero defaults */
 /* Centred heroes centre their buttons too. */
@@ -227,5 +229,27 @@ window.TyperollBlocks.register('core/hero', function (el) {
     }
     group.hidden = false;
     show();
+  });
+})();
+
+/* decorative video */
+(function () {
+  var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.querySelectorAll('[data-block="hero"] > video.block-hero-video, [data-block="video"] video[autoplay][loop]:not([controls])').forEach(function (video) {
+    if (reduced) {
+      if (video.classList.contains('block-hero-video')) return;
+      video.removeAttribute('autoplay'); video.autoplay = false; video.pause();
+      // Back to the poster, or the first frame without one.
+      video.load();
+      return;
+    }
+    if (!('IntersectionObserver' in window)) return;
+    var visible = true, held = false;
+    video.addEventListener('play', function () { if (!visible) { held = true; video.pause(); } });
+    new IntersectionObserver(function (entries) {
+      visible = entries[entries.length - 1].isIntersecting;
+      if (!visible) { if (!video.paused) { held = true; video.pause(); } }
+      else if (held) { held = false; var played = video.play(); if (played && played.catch) played.catch(function () {}); }
+    }).observe(video);
   });
 })();

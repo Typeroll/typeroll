@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -541,6 +541,8 @@ const hero: BlockType = {
     { name: 'stack_order', type: 'select', label: 'Stacked order (mobile)', options: ['image-first', 'text-first'], default: 'text-first', min_render_version: 16 },
     { name: 'gap', type: 'select', label: 'Column gap', options: ['auto', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true, responsive_css: gapTokenCss('--hero-gap'), min_render_version: 16 },
     { name: 'video_url', type: 'url', label: 'Video URL (optional)', media: 'video' },
+    { name: 'video_phone', type: 'url', label: 'Video file on phones (optional)', media: 'video',
+      help: 'A smaller copy of the video above for screens up to 767 pixels wide, often upright (about 720 pixels wide). Phones then do not download the large video. Used only with a video file above.' },
     { name: 'layout', type: 'select', label: 'Layout',
       options: ['split-left', 'split-right', 'centered', 'full-image'], default: 'centered', responsive: true },
     ...focalPointFields,
@@ -2388,6 +2390,58 @@ atVersion16(tableOfContents, ({ template }) => ({
 
 // Render version 26: the styles of clickable cards travel with the grid (clickable-cards.ts).
 grid.render_versions = [...(grid.render_versions ?? []), { from: CLICKABLE_CARDS_RENDER_VERSION, styles: `${blockOutputForVersion(grid, CLICKABLE_CARDS_RENDER_VERSION - 1).styles}\n${CLICKABLE_CARD_CSS}` }];
+
+// ─── Render version 29 ──────────────────────────────────────────────────
+// Secondary text (eyebrows, subheadings, roles, captions, card text) is no
+// longer faded with opacity. Faded to .7, the default #0f172a on white still
+// reads at 6.6:1, but text that just meets 4.5:1 (#767676 on white) falls to
+// 2.6:1. Only the full text colour holds on every theme whose text is
+// readable; size, case and weight still set the text apart.
+
+/** Add a render version 29 entry: the version 28 styles with each search text replaced, plus `extra`. */
+function readableFrom29(type: BlockType, pairs: Array<[string, string]>, extra = ''): void {
+  let styles = blockOutputForVersion(type, READABLE_TEXT_RENDER_VERSION - 1).styles;
+  for (const [search, replacement] of pairs) {
+    if (!styles.includes(search)) throw new Error(`tier1 render version 29: ${type.id} styles lack ${JSON.stringify(search.slice(0, 80))}`);
+    styles = styles.split(search).join(replacement);
+  }
+  type.render_versions = [...(type.render_versions ?? []), { from: READABLE_TEXT_RENDER_VERSION, styles: extra ? `${styles}\n${extra}` : styles }];
+}
+
+readableFrom29(iconBox, [['.block-iconbox-text { line-height: 1.5; opacity: 0.85; }', '.block-iconbox-text { line-height: 1.5; }']]);
+// White text on a full-width image (or its video) gets a scrim when no text
+// colour is chosen: 55% black (--hero-scrim) over the picture, under the
+// overlay chosen, which still darkens it further. White on a white image
+// behind 55% black (#737373) is 4.76:1. The secondary button takes the white
+// text colour there. A hero without text keeps its image as it was.
+const HERO_WHITE_TEXT = '[data-block="hero"][style*="--layout:full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty))';
+readableFrom29(hero, [
+  ['\n  opacity: 0.7; margin-bottom: 0.5rem;\n', '\n  margin-bottom: 0.5rem;\n'],
+  ['line-height: 1.5; opacity: 0.85; margin-bottom: 1.5rem;', 'line-height: 1.5; margin-bottom: 1.5rem;'],
+], `${HERO_WHITE_TEXT}::before { content: ""; position: absolute; inset: 0; z-index: 1; background: var(--hero-scrim, rgb(0 0 0 / .55)); pointer-events: none; }
+${HERO_WHITE_TEXT} .block-btn-secondary { color: inherit; }`);
+readableFrom29(cta, [
+  ['letter-spacing: 0.05em; opacity: 0.7; margin-bottom: 0.5rem;', 'letter-spacing: 0.05em; margin-bottom: 0.5rem;'],
+  ['.block-cta-sub     { margin-bottom: 1.5rem; opacity: 0.85; }', '.block-cta-sub     { margin-bottom: 1.5rem; }'],
+]);
+readableFrom29(testimonial, [['[data-block="testimonial"] .block-testimonial-role  { opacity: 0.7; }\n', '']]);
+// The overlay layout's text panel is at least 60% black wherever its text
+// starts (below its 1rem padding): white on a white photo is then 5.74:1.
+readableFrom29(teamMember, [
+  ['.block-team-role { display: block; opacity: 0.65; font-size: 0.875rem;', '.block-team-role { display: block; font-size: 0.875rem;'],
+  ['.block-team-bio { font-size: 0.875rem; line-height: 1.5; opacity: 0.85; }', '.block-team-bio { font-size: 0.875rem; line-height: 1.5; }'],
+  ['linear-gradient(transparent, var(--team-overlay-color, rgba(0,0,0,0.7)))', 'linear-gradient(transparent, rgb(0 0 0 / .6) 1rem, var(--team-overlay-color, rgba(0,0,0,0.7)))'],
+]);
+// An excluded feature stays struck through, after its own dash marker.
+readableFrom29(pricingPlan, [
+  ['.block-pricing-period { font-size: 1rem; opacity: 0.6; font-weight: 400; }', '.block-pricing-period { font-size: 1rem; font-weight: 400; }'],
+  ['.block-pricing-description { margin: 0; opacity: 0.7; }', '.block-pricing-description { margin: 0; }'],
+  ['li[data-included="false"] { opacity: 0.55; text-decoration: line-through; }', 'li[data-included="false"] { text-decoration: line-through; }'],
+]);
+readableFrom29(stepCard, [['.block-step-text  { line-height: 1.5; opacity: 0.85; }', '.block-step-text  { line-height: 1.5; }']]);
+readableFrom29(featureRow, [['letter-spacing: 0.05em; opacity: 0.7; margin-bottom: 0.5rem;', 'letter-spacing: 0.05em; margin-bottom: 0.5rem;']]);
+readableFrom29(video, [['font-size: 0.875rem; opacity: 0.7; text-align: center;', 'font-size: 0.875rem; text-align: center;']]);
+readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-spacing: 0.05em; }']]);
 
 export const TIER1_BLOCK_TYPES: readonly BlockType[] = [
   // Layout

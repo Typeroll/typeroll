@@ -1,14 +1,13 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"settings": {"handleDisabledFileLoadingAsSuccess": true}}
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildCoreBlockRegistry, blockOutputForVersion, renderBlocks, SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION } from '../index';
+import { buildCoreBlockRegistry, blockOutputForVersion, renderBlocks, DEFERRED_FILM_VIDEO_RENDER_VERSION } from '../index';
 import type { Block } from '../index';
 
 // A scroll film's video can have a smaller copy for phones (video_phone, every
-// render version: it is opt-in and changes nothing until set), and from render
-// version 29 a video starts loading a quarter of a screen ahead instead of a
-// whole screen, so a film right below the opening section is not part of the
-// page's first download.
+// render version: it is opt-in and changes nothing until set). A video is
+// found a screen ahead on every version; from render version 29 it then waits
+// for the page's load event (scroll-film-deferred-video-v29.test.ts).
 const registry = buildCoreBlockRegistry();
 const type = registry.get('core/scroll_film')!;
 const film = (data: Record<string, unknown>): Block => ({ id: 'f', type: 'core/scroll_film', data: { poster: '/media/still.jpg', ...data } });
@@ -57,10 +56,10 @@ describe('scroll film phone video', () => {
     expect(mount(film({ video: '/media/film.mp4' }), 29, { phone: true }).video!.getAttribute('src')).toBe('/media/film.mp4');
   });
 
-  it('loads a video a quarter of a screen ahead from render version 29, a screen ahead before', () => {
-    expect(SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION).toBe(29);
+  it('finds a video a screen ahead on render versions 28 and 29', () => {
+    expect(DEFERRED_FILM_VIDEO_RENDER_VERSION).toBe(29);
     expect(mount(film({ video: '/media/film.mp4' }), 28).margins).toEqual(['100% 0px']);
-    expect(mount(film({ video: '/media/film.mp4' }), 29).margins).toEqual(['25% 0px']);
+    expect(mount(film({ video: '/media/film.mp4' }), 29).margins).toEqual(['100% 0px']);
   });
 
   it('still loads frames a screen ahead on render version 29', () => {
@@ -68,9 +67,10 @@ describe('scroll film phone video', () => {
     expect(mount(film({ frames }), 29).margins).toEqual(['100% 0px']);
   });
 
-  it('changes neither markup nor styles of existing films between render versions 28 and 29', () => {
+  it('keeps the markup of a film with a still image between render versions 28 and 29', () => {
     const block = film({ video: '/media/film.mp4' });
     expect(renderBlocks([block], { registry, renderVersion: 29 })).toBe(renderBlocks([block], { registry, renderVersion: 28 }));
-    expect(blockOutputForVersion(type, 29).styles).toBe(blockOutputForVersion(type, 28).styles);
+    // Version 29 only adds readable captions to the styles (story-blocks-readable-text-v29.test.ts).
+    expect(blockOutputForVersion(type, 29).styles.startsWith(blockOutputForVersion(type, 28).styles)).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
+import { blockOutputForVersion, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -535,6 +536,19 @@ repeater.render_versions.push({ from: 14, script: CAROUSEL_RUNTIME_V14 });
 repeater.render_versions.push({ from: 16, styles: `${repeater.render_versions[0]!.styles}\n${REPEATER_V16_CSS}` });
 // Render version 23: an aligned empty-state message spans the whole list.
 repeater.render_versions.push({ from: EMPTY_STATE_ALIGN_RENDER_VERSION, styles: `${repeater.render_versions[0]!.styles}\n${REPEATER_V16_CSS}\n${REPEATER_EMPTY_ALIGN_CSS}` });
+
+// Render version 29: a carousel dot is a control, so it needs 3:1 against
+// the page (WCAG 1.4.11). Faded to .35, a dot of #0f172a on white was 2.2:1.
+// Every dot now has the full text colour: the current one filled, the others
+// a ring, so the current slide shows by shape rather than by shade. A
+// disabled arrow keeps its fade: inactive controls are exempt.
+const CAROUSEL_DOTS_V28 = `[data-block="repeater"] .tr-carousel-dot { inline-size: 24px; block-size: 24px; padding: 7px; border: 0; border-radius: 50%; background: currentColor; background-clip: content-box; opacity: 0.35; cursor: pointer; }
+[data-block="repeater"] .tr-carousel-dot[aria-current="true"] { opacity: 1; }`;
+const CAROUSEL_DOTS_V29 = `[data-block="repeater"] .tr-carousel-dot { inline-size: 24px; block-size: 24px; padding: 7px; border: 0; border-radius: 50%; color: inherit; background: radial-gradient(closest-side, transparent 55%, currentColor 60% 95%, transparent) content-box; cursor: pointer; }
+[data-block="repeater"] .tr-carousel-dot[aria-current="true"] { background: currentColor content-box; }`;
+const repeaterStylesV28 = blockOutputForVersion(repeater, READABLE_TEXT_RENDER_VERSION - 1).styles;
+if (!repeaterStylesV28.includes(CAROUSEL_DOTS_V28)) throw new Error('repeater carousel dot styles changed; update CAROUSEL_DOTS_V28');
+repeater.render_versions.push({ from: READABLE_TEXT_RENDER_VERSION, styles: repeaterStylesV28.replace(CAROUSEL_DOTS_V28, CAROUSEL_DOTS_V29) });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

@@ -28,7 +28,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 [data-presentation="core%2Fprose"]{--font_size_px:initial;--line_height:initial;--paragraph_spacing_px:initial;--font_size:initial;--paragraph_spacing:initial}
 
@@ -115,7 +115,7 @@
 /* background media */
 [data-bg-media] { position:relative; isolation:isolate; }
 /* White text over the darkened media, unless the block sets its own text color. */
-[data-bg-media]:not([data-bg-own-fg]) { color:#fff; --color-text:#fff; --color-text-light:rgb(255 255 255 / .82); }
+[data-bg-media]:not([data-bg-own-fg]) { color:#fff; --color-text:#fff; --color-text-light:#fff; }
 [data-bg-media] > .tr-bg-media { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; border-radius:inherit; margin:0; max-inline-size:none; }
 /* A published image with smaller files is wrapped in a <picture>. */
 .tr-bg-media > :is(img, video), .tr-bg-media > picture > img { position:absolute; inset:0; inline-size:100%; block-size:100%; max-inline-size:none; object-fit:cover; object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }

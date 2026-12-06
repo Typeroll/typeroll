@@ -303,10 +303,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 29, core_version: '0.3.93', title: 'Readable inactive scroll steps, and scroll film videos that load closer to the screen',
+    version: 29, core_version: '0.3.93', title: 'Readable dimmed and secondary text, calmer decorative motion, and faster fonts',
     changes: [
       'Scroll steps that are not being read are faded only as far as their text stays readable: at least 4.5:1 contrast against the colour behind it, 3:1 for large text (WCAG 2 AA). The fade is measured on the page with the step\'s own colours, so it adapts to dark sections and custom text colours; a fade set in site CSS (--steps-inactive) that already reads well is kept. Before, inactive steps were faded to 40% opacity, which on a light page left dark text at about 2.5:1. Steps over a picture or gradient, whose contrast cannot be measured, keep the fade.',
-      'A scroll film with a video starts loading it when the film is a quarter of a screen away instead of a whole screen, so a film placed right below the opening section no longer downloads with the page. Until the video has a frame to show, the film shows its still image, as before. Films made of frames still start loading a screen ahead.',
+      'Secondary text in blocks (eyebrows, subtitles, roles, captions, card and pricing text, page dates, the pager\'s ellipsis, the cookie settings button) uses the full text colour instead of a fixed fade, so it keeps WCAG 2 AA contrast on any readable theme; size, case and weight still set it apart. A button underlines its label on hover instead of fading it. Key figure descriptions and SVG animation captions use the text colour around them instead of --color-text-light.',
+      'Text over pictures and videos keeps WCAG 2 AA contrast over any picture: a full-image hero with text and no chosen text colour gets a 55% dark scrim under its overlay (--hero-scrim), the team member overlay gradient is at least 60% dark where the text starts, secondary text over background media and on dark plates is white, the dark glass plate and the full-width band darken to 58%, and secondary text on the light glass plate is as dark as its text. Scroll film captions get a more opaque panel (62%), a scrim behind headline captions, and, for the dark tone, a panel measured against the site\'s text colour.',
+      'Carousel dots are all in the text colour, the current one filled and the others as rings; form field outlines and unchecked toggles reach 3:1 against the page (WCAG 2 non-text contrast). The gallery lightbox\'s previous and next buttons are dark, so they show over light pictures, and on phones they sit below the caption instead of over it.',
+      'A hero video, and a video that autoplays and loops without controls, pauses while it is entirely off-screen and resumes when back; for visitors who prefer reduced motion such a video shows its poster or first frame. SVG animations show the finished drawing for reduced motion (also through --svg-progress), when reduced motion is turned on mid-animation, and while a loop is paused.',
+      'A scroll film\'s video is still found a screen ahead, but if the page has not finished loading by then, the download waits for the load event (and a short idle moment), unless the film reaches the screen first; so a film right below the opening section no longer competes with the page\'s first paint. Films made of frames load as before. A film without a still image no longer renders an image with an empty address, and wide scroll steps keep each picture\'s description for screen readers.',
+      'Key figures can sit beside their text on phones: with "Figure beside text" (phone_layout: beside), a key figures block narrower than 36rem shows one figure per row, the figure on the left and its label and description beside it, aligned at the top. Stacked, the default, looks as before.',
+      'An element with an entrance animation that sits in the last 8% of the screen at the very end of the page enters when the page is scrolled to its end instead of staying hidden.',
+      'Self-hosted fonts start loading sooner: the page includes its @font-face rules in the head instead of linking fonts.css, and preloads the upright Latin file of the body and heading fonts (and of display or accent when they use a font of their own), at most three files. Text looks the same, and fonts.css is still published (INLINE_FONT_FACES_RENDER_VERSION in font-plan.ts).',
     ],
   },
 ];
@@ -314,8 +321,14 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
 /** Render version from which inactive scroll steps keep WCAG AA contrast (story-blocks.ts). Apps can read it from `<html data-tr-render>`. */
 export const READABLE_DIMMING_RENDER_VERSION = 29;
 
-/** Render version from which a scroll film's video starts loading a quarter of a screen ahead instead of a whole screen (story-blocks.ts). */
-export const SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION = 29;
+/** Render version from which a scroll film's video, still found a screen ahead, starts downloading only after the page has loaded (story-blocks.ts). */
+export const DEFERRED_FILM_VIDEO_RENDER_VERSION = 29;
+
+/** Render version from which decorative autoplaying video and animation pause off-screen and respect reduced motion. */
+export const ACCESSIBLE_MOTION_RENDER_VERSION = 29;
+
+/** Render version from which dimmed, secondary and translucent-panel text keeps WCAG 2 AA contrast, and carousel dots, arrows, toggle tracks and dividers that convey information keep 3:1. */
+export const READABLE_TEXT_RENDER_VERSION = 29;
 
 /** Render version from which a style's own CSS overrides the style's text size (site-styles.ts). */
 export const STYLE_CSS_SIZE_RENDER_VERSION = 28;

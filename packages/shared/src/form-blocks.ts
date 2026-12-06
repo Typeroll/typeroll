@@ -558,3 +558,19 @@ export const FORM_BLOCKS_CSS = FORM_BLOCK_TYPES
   .filter((blockType) => !!blockType.styles)
   .map((blockType) => `/* ${blockType.id} */\n${blockType.styles}`)
   .join('\n\n');
+
+/**
+ * Render version 29 (formShellCss): field outlines and an unchecked toggle
+ * reach 3:1 against the field and the page (WCAG 1.4.11). Before, the
+ * outline was 18% black (1.5:1 on white) and the toggle a 25% black track
+ * with a white knob (1.8:1). The outline is now 85% of the text colour,
+ * which keeps 3:1 wherever the text itself reaches 4.5:1 (form-controls test);
+ * an unchecked toggle is a ring with a smaller knob in the text colour, and a
+ * checked one stays filled with a white knob, so the state shows by shape.
+ * A site's own --form-field-border and --form-toggle-off still apply.
+ */
+export const FORM_CONTROLS_CSS_V29 = `
+.form-input { border: var(--form-field-border, 1px solid color-mix(in srgb, currentColor 85%, transparent)); }
+[data-block="form_toggle"] input:not(:checked) + .form-toggle-track { background: var(--form-toggle-off, transparent); box-shadow: inset 0 0 0 2px currentColor; }
+[data-block="form_toggle"] input:not(:checked) + .form-toggle-track::after { background: currentColor; transform: scale(0.7); }
+`.trim();

@@ -24,7 +24,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 [data-presentation="core%2Frepeater"]{--gap_px:initial;--logo_height_px:initial}
 
@@ -75,8 +75,8 @@
 [data-block="repeater"] .tr-carousel-button { inline-size: 2.5rem; block-size: 2.5rem; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid currentColor; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 [data-block="repeater"] .tr-carousel-button:disabled { opacity: 0.4; cursor: default; }
 [data-block="repeater"] .tr-carousel-dots { display: flex; flex-wrap: wrap; justify-content: center; }
-[data-block="repeater"] .tr-carousel-dot { inline-size: 24px; block-size: 24px; padding: 7px; border: 0; border-radius: 50%; background: currentColor; background-clip: content-box; opacity: 0.35; cursor: pointer; }
-[data-block="repeater"] .tr-carousel-dot[aria-current="true"] { opacity: 1; }
+[data-block="repeater"] .tr-carousel-dot { inline-size: 24px; block-size: 24px; padding: 7px; border: 0; border-radius: 50%; color: inherit; background: radial-gradient(closest-side, transparent 55%, currentColor 60% 95%, transparent) content-box; cursor: pointer; }
+[data-block="repeater"] .tr-carousel-dot[aria-current="true"] { background: currentColor content-box; }
 [data-block="repeater"] .tr-carousel-button:focus-visible, [data-block="repeater"] .tr-carousel-dot:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { [data-block="repeater"][data-layout="carousel"] > .tr-carousel-track { scroll-behavior: auto; } }
 
@@ -131,7 +131,6 @@
 [data-block="testimonial"] .block-testimonial-avatar[src=""] { display: none; }
 [data-block="testimonial"] .block-testimonial-meta  { display: flex; flex-direction: column; }
 [data-block="testimonial"] .block-testimonial-name  { font-weight: 600; }
-[data-block="testimonial"] .block-testimonial-role  { opacity: 0.7; }
 [data-block="testimonial"] .block-testimonial-role:has(.block-testimonial-sep:empty) .block-testimonial-sep { display: none; }
 [data-block="testimonial"] .block-testimonial-logo { max-height: 1.5rem; margin-left: auto; opacity: 0.6; }
 [data-block="testimonial"] .block-testimonial-logo[src=""] { display: none; }

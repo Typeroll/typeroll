@@ -24,7 +24,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 /* core/scroll_film */
 /* A film placed directly in the page runs edge to edge, like a section. */
@@ -57,6 +57,14 @@
 [data-block="scroll_film"][data-caption-look="headline"] .block-film-caption :is(h1, h2, h3, h4, h5, h6) { font:inherit; letter-spacing:inherit; }
 [data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { max-inline-size:none; padding:0; border-radius:0; background:none; -webkit-backdrop-filter:none; backdrop-filter:none; font-size:clamp(2.75rem, 11vw, 7rem); line-height:1; }
 [data-block="scroll_film"][data-caption-look="headline"][data-film-ready]:not([data-caption-tone="dark"]) .block-film-caption { text-shadow:0 2px 24px rgb(0 0 0 / .35); }
+/* Render version 29: captions keep WCAG 2 AA contrast over any frame */
+[data-block="scroll_film"] { --film-panel:.62; --film-scrim:.5; }
+[data-block="scroll_film"][data-caption-tone="dark"] { --film-panel:.6; --film-scrim:.6; --color-text-light:currentColor; }
+[data-block="scroll_film"][data-film-ready] .block-film-caption { background:rgb(0 0 0 / var(--film-panel)); }
+[data-block="scroll_film"][data-caption-tone="dark"][data-film-ready]:not([data-caption-look="headline"]) .block-film-caption { background:rgb(255 255 255 / var(--film-panel)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { position:relative; isolation:isolate; --film-scrim-color:rgb(0 0 0 / var(--film-scrim)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-caption-tone="dark"][data-film-ready] .block-film-caption { --film-scrim-color:rgb(255 255 255 / var(--film-scrim)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption::before { content:""; position:absolute; inset:-.1em -.25em; z-index:-1; border-radius:.25em; background:var(--film-scrim-color); box-shadow:0 0 1.5rem 1rem var(--film-scrim-color); }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

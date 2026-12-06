@@ -192,6 +192,9 @@
 [data-tr-form] :is([data-form-step], [data-form-dynamic-step]) > .form-field[data-width="half"] { flex-basis: calc(50% - var(--form-column-gap) / 2); }
 [data-tr-form] :is([data-form-step], [data-form-dynamic-step]) > .form-field[data-width="third"] { flex-basis: calc(100% / 3 - var(--form-column-gap) * 2 / 3); }
 [data-tr-form] :is([data-form-step], [data-form-dynamic-step]) > .form-field[data-width="two-thirds"] { flex-basis: calc(200% / 3 - var(--form-column-gap) / 3); }
+.form-input { border: var(--form-field-border, 1px solid color-mix(in srgb, currentColor 85%, transparent)); }
+[data-block="form_toggle"] input:not(:checked) + .form-toggle-track { background: var(--form-toggle-off, transparent); box-shadow: inset 0 0 0 2px currentColor; }
+[data-block="form_toggle"] input:not(:checked) + .form-toggle-track::after { background: currentColor; transform: scale(0.7); }
 
 /* WEBFONT_FALLBACK_CSS */
 @font-face{font-family:'tr-fallback';src:local('Arial');size-adjust:107%;ascent-override:90%;descent-override:22%;line-gap-override:0%}body{font-family:var(--font-body),'tr-fallback',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}h1,h2,h3,h4,h5,h6{font-family:var(--font-heading),'tr-fallback',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}

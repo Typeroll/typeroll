@@ -1,4 +1,4 @@
-<div data-block="stats" data-style="plain" data-align="center" data-count-up="true" style="--cols:4" data-block-type="core/stats"><dl class="block-stats-list"></dl></div>
+<div data-block="stats" data-phone-layout="stacked" data-style="plain" data-align="center" data-count-up="true" style="--cols:4" data-block-type="core/stats"><dl class="block-stats-list"></dl></div>
 
 /* css */
 @layer typeroll.platform{
@@ -24,7 +24,7 @@
 }
 .tr-pager a:hover { border-color: var(--color-primary, #111); color: var(--color-primary, #111); }
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
-.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }
+.tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
 /* core/stats */
 [data-block="stats"] { container-type:inline-size; }
@@ -39,6 +39,15 @@
 [data-block="stats"][data-value-color] .block-stats-value { color:var(--stats-value-color); }
 /* Render version 26: figures follow an explicit text colour around them */
 :is([data-block="section"][data-text-color], :is([data-block="container"], [data-block="semantic-container"])[data-text-color]:not([data-text-color=""])) [data-block="stats"]:not([data-value-color], [data-style="cards"]) .block-stats-value { color:inherit; }
+@container (max-width: 36rem) {
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-list { grid-template-columns:max-content minmax(0, 1fr); column-gap:calc(var(--stats-gap) / 2); row-gap:calc(var(--stats-gap) * .75); }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-item { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; grid-auto-rows:min-content; align-items:start; justify-items:start; text-align:start; column-gap:inherit; row-gap:.25rem; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-value { grid-column:1; grid-row:1 / span 2; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-label, [data-block="stats"][data-phone-layout="beside"] .block-stats-text { grid-column:2; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-label { padding-block-start:.3em; }
+}
+/* Render version 29: readable descriptions */
+[data-block="stats"] .block-stats-text { color:inherit; }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

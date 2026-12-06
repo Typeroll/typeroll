@@ -1145,5 +1145,38 @@ await (async function routeOverridesScenario() {
   });
 })();
 
+// Scenario: self-hosted font head. Render version 29 inlines the frozen
+// plan's @font-face rules instead of linking fonts.css and preloads the body
+// and heading files; version 28 keeps the link and the single body preload
+// with the same plan.
+await (async function fontHeadScenario() {
+  const file = (letter) => `/_typeroll/fonts/${letter.repeat(32)}.woff2`;
+  const faces = ['Inter', 'Fraunces'].map((family, index) => `@font-face{font-family:'${family}';font-style:normal;font-weight:100 900;font-display:swap;src:url(${file('ab'[index])}) format('woff2');unicode-range:U+0000-00FF, U+0131}`).join('\n');
+  for (const version of [28, 29]) {
+    const tmpFixtures = mkdtempSync(join(tmpdir(), `tr-smoke-fx-fonts-${version}-`));
+    process.on('exit', () => {
+      try { rmSync(tmpFixtures, { recursive: true, force: true }); } catch { /* ignore */ }
+    });
+    cpSync(FIXTURES_DIR, tmpFixtures, { recursive: true });
+    const settingsPath = join(tmpFixtures, 'organizations', 'default', 'sites', 'default', 'versions', 'main', 'settings', 'default.json');
+    const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    Object.assign(settings, { render_version: version, fonts: { heading: 'Fraunces', body: 'Inter', size_base: 16 }, font_plan: {
+      render_version: version, google_css_url: 'https://fonts.googleapis.com/css2?family=Fraunces:wght@700&family=Inter:wght@400&display=swap', service_stylesheets: [],
+      families: [{ family: 'Fraunces', roles: ['heading', 'display'], source: 'google', weights: [700], italic: [] }, { family: 'Inter', roles: ['body', 'accent'], source: 'google', weights: [400], italic: [] }],
+      preload: file('a'), preloads: [file('a'), file('b')], faces_css: faces,
+    } });
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    await build(`font-head-${version}`, { TYPEROLL_FIXTURES_DIR: tmpFixtures }, (outDir) => {
+      const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+      const head = html.slice(0, html.indexOf('</head>'));
+      const preloads = [...head.matchAll(/<link rel="preload" as="font" type="font\/woff2" crossorigin href="([^"]+)">/g)].map(match => match[1]);
+      const linked = head.includes('<link rel="preload" as="style" href="/_typeroll/fonts/fonts.css"');
+      if (version === 28 && (!linked || head.includes('data-tr-fonts') || preloads.join() !== file('a'))) fail('[font-head] version 28 changed its font links');
+      if (version === 29 && (linked || !head.includes(`<style data-tr-fonts>${faces}</style>`) || preloads.join() !== [file('a'), file('b')].join())) fail('[font-head] version 29 does not inline the faces and preload both files');
+      log(`[font-head] ✓ render version ${version}`);
+    });
+  }
+})();
+
 log('OK — all smoke scenarios passed');
 process.exit(0);

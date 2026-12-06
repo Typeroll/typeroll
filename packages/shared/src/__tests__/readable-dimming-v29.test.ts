@@ -90,6 +90,10 @@ describe('readable inactive scroll steps (render version 29)', () => {
     expect(el.hasAttribute('data-enhanced')).toBe(true);
     expect(el.style.getPropertyValue('--steps-inactive')).toBe('');
     expect(blockOutputForVersion(type, 28).script).not.toContain('--steps-inactive');
-    expect(blockOutputForVersion(type, 28).styles).toBe(blockOutputForVersion(type, 29).styles);
+    // The styles differ only in how a step's own picture leaves wide screens (see scroll-steps-alt-v29.test.ts).
+    const hidden = '.block-steps-step-media { display:none; }';
+    expect(blockOutputForVersion(type, 28).styles).toContain(hidden);
+    expect(blockOutputForVersion(type, 29).styles).toBe(blockOutputForVersion(type, 28).styles.replace(hidden,
+      '.block-steps-step-media { position:absolute; inline-size:1px; block-size:1px; margin:0; overflow:hidden; clip-path:inset(50%); }'));
   });
 });
