@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import {
-  buildCoreBlockRegistry, collectFontUsage, fallbackOverrides, fontFileWeightRange, FONT_PLAN_RENDER_VERSION, googleFontsCssUrl,
-  globalBlockSourceFromPartials, matchFontWeight, planSiteFonts, readFontFile, resolveRenderVersion, webFontFamilies, withGlobalBlockContent,
-  type Block, type BlockType, type FontPlan, type FontUsage, type PlannedFamily, type SiteFontFile, type SiteSettings,
+  buildCoreBlockRegistry, collectFontUsage, cssFontFaces, fallbackOverrides, fontFileWeightRange, fontPreloads, FONT_PLAN_RENDER_VERSION, googleFontsCssUrl,
+  globalBlockSourceFromPartials, INLINE_FONT_FACES_RENDER_VERSION, inlineFontFacesCss, isSelfHostedFontFile, matchFontWeight, planSiteFonts, readFontFile,
+  resolveRenderVersion, webFontFamilies, withGlobalBlockContent,
+  type Block, type BlockType, type CssFontFace, type FontPlan, type FontUsage, type PlannedFamily, type SiteFontFile, type SiteSettings, type SiteStyle,
 } from '@typeroll/shared';
 import { FONT_CODECS } from './codecs';
 
@@ -117,22 +118,6 @@ function regularFile<T extends Pick<SiteFontFile, 'weight' | 'style'>>(files: re
 
 // ── Google stylesheets ────────────────────────────────────────────────────
 
-export interface CssFontFace { family: string; style: string; weight: [number, number]; url: string; latin: boolean }
-
-/** The @font-face rules of a (Google or rewritten) stylesheet. */
-export function cssFontFaces(css: string): CssFontFace[] {
-  return (css.match(/@font-face\s*\{[^}]*\}/g) ?? []).flatMap(rule => {
-    const family = /font-family\s*:\s*(['"]?)([^;'"}]+)\1/i.exec(rule)?.[2]?.trim();
-    const url = /url\((['"]?)([^'")\s]+)\1\)/.exec(rule)?.[2];
-    if (!family || !url) return [];
-    const weights = /font-weight\s*:\s*(\d+)(?:\s+(\d+))?/i.exec(rule);
-    const min = Number(weights?.[1] ?? 400), max = Number(weights?.[2] ?? min);
-    const range = /unicode-range\s*:\s*([^;}]+)/i.exec(rule)?.[1];
-    // Google's latin subset starts at U+0000-00FF; a face without a range covers everything.
-    return [{ family, style: /font-style\s*:\s*italic/i.test(rule) ? 'italic' : 'normal', weight: [min, max] as [number, number], url, latin: !range || /U\+0+-0*FF\b/i.test(range) }];
-  });
-}
-
 /** The upright Latin face of a family closest to 400. */
 export function regularLatinFace(css: string, family: string): CssFontFace | undefined {
   const faces = cssFontFaces(css).filter(face => face.family.toLowerCase() === family.toLowerCase() && face.style === 'normal' && face.latin);
@@ -150,6 +135,9 @@ const usableMetrics = (metrics: SiteFontFile['metrics']) => !!metrics && metrics
  * family's metric-matched fallback and the body family's preload. Uploaded
  * files carry their metrics; a Google family's are read from its upright
  * Latin file. A file that cannot be read only leaves its family without one.
+ * From render version 29 also the files to preload (fontPreloads) and the
+ * @font-face rules a page inlines (`faces_css`), so they travel with the
+ * frozen publication; `preload` stays for engines that read only it.
  */
 export function completeFontPlan(plan: FontPlan, copied: {
   css: string;
@@ -159,6 +147,9 @@ export function completeFontPlan(plan: FontPlan, copied: {
   /** Same-origin name of each copied library file by id. */
   libraryNames: ReadonlyMap<string, string>;
   googleSelfHosted: boolean;
+  /** The publication's font usage and styles, for the weights to preload (render version 29). */
+  usage?: FontUsage;
+  styles?: readonly SiteStyle[] | null;
 }): FontPlan {
   if (plan.render_version < FONT_PLAN_RENDER_VERSION) return plan;
   const byId = new Map(copied.library.map(file => [file.id, file]));
@@ -181,5 +172,11 @@ export function completeFontPlan(plan: FontPlan, copied: {
     }
   }
   if (preload) plan.preload = preload;
+  if (plan.render_version >= INLINE_FONT_FACES_RENDER_VERSION) {
+    const preloads = fontPreloads(plan, cssFontFaces(copied.css).filter(face => isSelfHostedFontFile(face.url)), { usage: copied.usage, styles: copied.styles });
+    if (preloads.length) plan.preloads = preloads;
+    const faces = inlineFontFacesCss(copied.css, isSelfHostedFontFile);
+    if (faces) plan.faces_css = faces;
+  }
   return plan;
 }

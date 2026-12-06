@@ -739,7 +739,12 @@ ${fonts.googleCdn ? '<link rel="preconnect" href="https://fonts.googleapis.com">
       fonts.stylesheets.map(url => allowScripts
         ? `<link rel="preload" as="style" href="${escapeAttr(url)}" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="${escapeAttr(url)}"></noscript>`
         : `<link rel="stylesheet" href="${escapeAttr(url)}">`).join('')
-    }${fonts.services.map(url => `<link rel="stylesheet" href="${escapeAttr(url)}">`).join('')}${fonts.plan.families.length ? `<style>${webfontFallbackCss(renderVersion, fonts.plan)}</style>` : ''}
+    }${
+      // The published page at render version 29 inlines its self-hosted
+      // faces and preloads the body and heading files; the preview does the
+      // same at every version (it changes how fonts load, not how text looks).
+      fonts.facesCss ? `<style data-tr-fonts>${styleElementText(fonts.facesCss)}</style>` : ''
+    }${fonts.preloads.map(url => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${escapeAttr(url)}">`).join('')}${fonts.services.map(url => `<link rel="stylesheet" href="${escapeAttr(url)}">`).join('')}${fonts.plan.families.length ? `<style>${webfontFallbackCss(renderVersion, fonts.plan)}</style>` : ''}
 ${blockCss ? `<style data-blocks="1">${blockCss}</style>` : ''}
 ${editorCanvasId && blockCss?.includes('[data-clickable-card]') ? `<style data-editor-canvas-cards="1">${CLICKABLE_CARD_EDITOR_CSS}</style>` : ''}
 ${hideExtensionPlaceholders ? `<style data-tr-extension-mounts="1">${EXTENSION_PLACEHOLDER_HIDDEN_CSS}</style>` : ''}

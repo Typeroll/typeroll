@@ -248,13 +248,22 @@ export function heroVideoFile(value: unknown): string {
  * the runtime reveals (from render version 27 only when the hero turns it on),
  * and with `sound` the sound controls (render version 27).
  * YouTube and Vimeo addresses are not background videos and render nothing.
+ *
+ * With `video_phone` (every render version: the markup is unchanged until it
+ * is set) the browser picks the file from <source media> while it parses the
+ * page, so the video starts as early as with `src` and a phone never
+ * downloads the large file. The large file comes first: a browser that
+ * ignores `media` on video sources (Chrome before 120) plays it everywhere,
+ * as without a phone video, instead of a small file on a large screen.
  */
 export function heroVideoHtml(data: Data, language: unknown, pauseButton = true, sound?: { startMuted: boolean }): string {
   const address = heroVideoFile(data.video_url);
   if (!address) return '';
   const text = TEXT[blockUiLanguage(language)];
   const poster = mediaAddress(data.image);
-  return `<video class="block-hero-video" src="${escapeAttr(address)}"${poster ? ` poster="${escapeAttr(poster)}"` : ''} autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>`
+  const phone = heroVideoFile(data.video_phone);
+  const sources = phone && phone !== address ? `<source src="${escapeAttr(address)}" media="(min-width: 768px)" /><source src="${escapeAttr(phone)}" />` : '';
+  return `<video class="block-hero-video"${sources ? '' : ` src="${escapeAttr(address)}"`}${poster ? ` poster="${escapeAttr(poster)}"` : ''} autoplay muted loop playsinline preload="metadata" aria-hidden="true">${sources}</video>`
     + (!pauseButton ? '' : `<button type="button" class="block-hero-video-toggle" data-label-pause="${escapeAttr(text.pause)}" data-label-play="${escapeAttr(text.play)}" aria-label="${escapeAttr(text.pause)}" hidden>${PAUSE_ICON}</button>`)
     + (sound ? videoSoundControlsHtml(language, sound.startMuted) : '');
 }
@@ -408,7 +417,11 @@ export const CAROUSEL_RUNTIME_V14 = CAROUSEL_RUNTIME
   .replace('  function update() {\n    var at = current();', '  function update() {\n    controls.hidden = maxScroll() <= 1;\n    var at = current();')
   .replace('  controls.hidden = false;\n  update();', '  update();');
 
-/** Provider connections start only after an explicit visitor action. No automatic thumbnails. */
+/**
+ * Provider connections start only after an explicit visitor action. No automatic thumbnails.
+ * Focus moves onto the player that replaces the link, and the player stays in
+ * the tab order (no tabindex="-1", which keeps keyboards out of its controls).
+ */
 export const VIDEO_FACADE_RUNTIME = String.raw`
 window.TyperollBlocks.register('core/video', function (el) {
   var button = el.querySelector('.tr-video-facade[data-video-src]');
@@ -421,7 +434,7 @@ window.TyperollBlocks.register('core/video', function (el) {
     try { url = new URL(button.dataset.videoSrc); } catch (_) { return; }
     if (url.protocol !== 'https:' || !['www.youtube-nocookie.com','player.vimeo.com'].includes(url.hostname)) return;
     var frame = document.createElement('iframe');
-    frame.tabIndex = -1; frame.src = url.href; frame.title = button.dataset.videoTitle || 'Video';
+    frame.src = url.href; frame.title = button.dataset.videoTitle || 'Video';
     frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     frame.allowFullscreen = true; frame.referrerPolicy = 'strict-origin-when-cross-origin';
     button.replaceWith(frame); frame.focus();

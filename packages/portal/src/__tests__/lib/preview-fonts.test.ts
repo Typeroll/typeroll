@@ -6,7 +6,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 
 const library = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn() }));
 vi.mock('../../lib/fonts/font-library', () => ({ listSiteFonts: library.list, readSiteFontBytes: library.read }));
-const { clearPreviewFontCache, previewFamilyStylesheet, servePreviewFont, signPreviewFontToken, verifyPreviewFontToken } = await import('../../lib/fonts/preview-fonts');
+const { clearPreviewFontCache, googleFontFileName, googleFontFileUrl, previewFamilyStylesheet, servePreviewFont, servePreviewGoogleFont, signPreviewFontToken, verifyPreviewFontToken } = await import('../../lib/fonts/preview-fonts');
 
 const ORG = 'orgone', SITE = 'mysite';
 const bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
@@ -18,7 +18,10 @@ const font: SiteFontFile = {
 };
 const googleCssUrl = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap';
 const googleCss = "@font-face { font-family: 'Inter'; src: url(https://fonts.gstatic.com/s/inter/v1/latin.woff2) format('woff2'); unicode-range: U+0000-00FF; }";
-const network = () => vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? googleCss : 'google font bytes'));
+const woff2 = (label: string) => new Uint8Array([0x77, 0x4f, 0x46, 0x32, ...new TextEncoder().encode(label)]);
+const network = () => vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? googleCss : woff2('google font bytes')));
+/** The token-free name of a fonts.gstatic.com file. */
+const googleName = (url: string) => Buffer.from(url.replace('https://fonts.gstatic.com/', '')).toString('base64url');
 
 beforeEach(() => {
   vi.stubEnv('PREVIEW_HMAC_SECRET', 'x'.repeat(40));
@@ -28,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '203.0.113.1', family: 4 }] as any);
   clearPreviewFontCache();
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('a family in the font picker', () => {
   it('is served from a signed stylesheet at the weights nearest 400 and 700, without Google in the answer', async () => {
@@ -37,8 +40,8 @@ describe('a family in the font picker', () => {
     expect(verifyPreviewFontToken(token)).toMatchObject({ o: ORG, s: SITE, g: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap' });
     const fetchImpl = network();
     const css = await (await servePreviewFont(token, 'fonts.css', fetchImpl)).text();
-    expect(css).toContain('g/h/');
-    expect(css).not.toMatch(/google|gstatic/);
+    expect(css).toContain('url(../google/');
+    expect(css).not.toMatch(/googleapis|gstatic/);
     const rare = verifyPreviewFontToken(previewFamilyStylesheet(ORG, SITE, 'Rare Name')!.split('/')[3]);
     expect(rare?.g).toBe('https://fonts.googleapis.com/css2?family=Rare+Name&display=swap');
     vi.stubEnv('PREVIEW_HMAC_SECRET', '');
@@ -72,23 +75,31 @@ describe('preview font route', () => {
     expect(css.headers.get('access-control-allow-origin')).toBe('*');
     expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
     const text = await css.text();
-    const latin = `g/h/${crypto.createHash('sha256').update('https://fonts.gstatic.com/s/inter/v1/latin.woff2').digest('hex').slice(0, 32)}`;
-    expect(text).toContain(`url(${latin})`);
+    const latin = googleName('https://fonts.gstatic.com/s/inter/v1/latin.woff2');
+    expect(text).toContain(`url(../google/${latin})`);
     expect(text).toContain(`font-family:'Brand';font-style:normal;font-weight:400;font-display:swap;src:url(${sha.slice(0, 32)}.woff2) format('woff2')`);
     expect(text).not.toContain('gstatic');
 
     const uploaded = await servePreviewFont(token, `${sha.slice(0, 32)}.woff2`, fetch as any);
     expect(uploaded.headers.get('access-control-allow-origin')).toBe('*');
     expect(uploaded.headers.get('content-type')).toBe('font/woff2');
+    // Private to the site, but named by its content hash.
+    expect(uploaded.headers.get('cache-control')).toBe('private, max-age=86400, immutable');
     expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(bytes);
 
-    const proxied = await servePreviewFont(token, latin, fetch as any);
+    const proxied = await servePreviewGoogleFont(latin, { fetchImpl: fetch as any });
     expect(proxied.headers.get('access-control-allow-origin')).toBe('*');
-    expect(await proxied.text()).toBe('google font bytes');
+    expect(proxied.headers.get('content-type')).toBe('font/woff2');
+    // Google's files are public, versioned and immutable.
+    expect(proxied.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(new Uint8Array(await proxied.arrayBuffer())).toEqual(woff2('google font bytes'));
     // Google is asked once per URL; the rest comes from the cache.
     await servePreviewFont(token, 'fonts.css', fetch as any);
-    await servePreviewFont(token, latin, fetch as any);
+    await servePreviewGoogleFont(latin, { fetchImpl: fetch as any });
     expect(fetch).toHaveBeenCalledTimes(2);
+    // Stylesheets cached before files had token-free names still load.
+    const hashed = `g/h/${crypto.createHash('sha256').update('https://fonts.gstatic.com/s/inter/v1/latin.woff2').digest('hex').slice(0, 32)}`;
+    expect((await servePreviewFont(token, hashed, fetch as any)).status).toBe(200);
     // Stylesheets cached before files were named by hash still load.
     expect((await servePreviewFont(token, 'g/s/inter/v1/latin.woff2', fetch as any)).status).toBe(200);
 
@@ -100,6 +111,66 @@ describe('preview font route', () => {
     expect((await servePreviewFont(token, `${'0'.repeat(32)}.woff2`, fetch as any)).status).toBe(404);
     expect((await servePreviewFont(signPreviewFontToken({ orgId: ORG, siteId: SITE })!, `${sha.slice(0, 32)}.woff2`, fetch as any)).status).toBe(404);
     expect((await servePreviewFont(`${token}x`, 'fonts.css', fetch as any)).status).toBe(404);
+  });
+});
+
+describe('Google files by name', () => {
+  it('resolves a file on an instance whose cache is empty or holds another stylesheet', async () => {
+    const token = signPreviewFontToken({ orgId: ORG, siteId: SITE, googleCssUrl })!;
+    const v19 = 'https://fonts.gstatic.com/s/inter/v19/latin.woff2';
+    let css = `@font-face { font-family: 'Inter'; src: url(${v19}) format('woff2'); unicode-range: U+0000-00FF; }`;
+    const fetch = vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? css : woff2(String(url))));
+    const sheet = await (await servePreviewFont(token, 'fonts.css', fetch as any)).text();
+    const name = /url\(\.\.\/google\/([A-Za-z0-9_-]+)\)/.exec(sheet)![1];
+    expect(googleFontFileUrl(name)).toBe(v19);
+    // Another instance: nothing cached, and Google now names v20 files. The name still resolves, without the stylesheet.
+    clearPreviewFontCache();
+    css = css.replace('v19', 'v20');
+    const calls = fetch.mock.calls.length;
+    const file = await servePreviewGoogleFont(name, { fetchImpl: fetch as any });
+    expect(file.status).toBe(200);
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(woff2(v19));
+    expect(fetch.mock.calls.slice(calls).map(([url]) => String(url))).toEqual([v19]);
+    // A kit URL keeps its query.
+    const kit = 'https://fonts.gstatic.com/l/font?kit=abcDEF&skey=0123&v=v20';
+    expect((await servePreviewGoogleFont(googleFontFileName(kit)!, { fetchImpl: fetch as any })).status).toBe(200);
+    expect(fetch.mock.calls.map(([url]) => String(url))).toContain(kit);
+  });
+
+  it('serves only font files from fonts.gstatic.com', async () => {
+    expect(googleFontFileName('https://evil.example/s/inter/v1/a.woff2')).toBeNull();
+    expect(googleFontFileName('https://fonts.gstatic.com.evil.example/s/inter/v1/a.woff2')).toBeNull();
+    expect(googleFontFileName('https://fonts.gstatic.com/s/inter/v1/../../a.woff2')).toBeNull();
+    expect(googleFontFileName('https://fonts.gstatic.com/s/inter/v1/a.css')).toBeNull();
+    const fetch = network();
+    for (const path of ['s/inter/v1/../../x.woff2', 's/inter/v1/a.css', '../etc/passwd', '//evil.example/a.woff2', 'l/font?kit=a b', 'https://evil.example/a.woff2', 's/inter/v1/a.woff2#x']) {
+      expect((await servePreviewGoogleFont(Buffer.from(path).toString('base64url'), { fetchImpl: fetch as any })).status).toBe(404);
+    }
+    // One name per file: padded or otherwise non-canonical encodings, and oversized names, are refused.
+    const canonical = googleName('https://fonts.gstatic.com/s/inter/v1/latin.woff2');
+    for (const name of [`${canonical}=`, 'not base64!', 'A'.repeat(600), '']) expect((await servePreviewGoogleFont(name, { fetchImpl: fetch as any })).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+    // An answer that is not a font is not served or kept.
+    const page = vi.fn(async () => new Response('<!doctype html><title>Error</title>'));
+    expect((await servePreviewGoogleFont(canonical, { fetchImpl: page as any })).status).toBe(404);
+    expect((await servePreviewGoogleFont(canonical, { fetchImpl: fetch as any })).status).toBe(200);
+  });
+
+  it('keeps answers in the Workers edge cache when there is one', async () => {
+    const store = new Map<string, Response>();
+    vi.stubGlobal('caches', { default: {
+      match: async (key: string) => store.get(key)?.clone(),
+      put: async (key: string, response: Response) => { store.set(key, response); },
+    } });
+    const name = googleName('https://fonts.gstatic.com/s/inter/v1/latin.woff2');
+    const cacheKey = `https://app.example/api/preview-fonts/google/${name}`;
+    const fetch = network();
+    expect((await servePreviewGoogleFont(name, { fetchImpl: fetch as any, cacheKey })).status).toBe(200);
+    clearPreviewFontCache();
+    const again = await servePreviewGoogleFont(name, { fetchImpl: fetch as any, cacheKey });
+    expect(again.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(new Uint8Array(await again.arrayBuffer())).toEqual(woff2('google font bytes'));
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -141,6 +212,33 @@ describe('renderPreview fonts', () => {
     const ticket = verifyPreviewFontToken(href!.split('/')[3]);
     // The page's own usage: heading 700 for Inter, the uploaded body file.
     expect(ticket).toMatchObject({ o: ORG, s: SITE, g: 'https://fonts.googleapis.com/css2?family=Inter:wght@700&display=swap', f: ['font-1'] });
+  });
+
+  it('inlines the faces and preloads the body and heading files once the portal has Google\'s stylesheet', async () => {
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'https://app.example');
+    await seedSite({ render_version: 15, fonts: { heading: 'Inter', body: 'Brand', size_base: 16 } });
+    // A cold instance links the signed stylesheet; it never waits for Google.
+    const cold = (await render())!;
+    const href = /<link rel="stylesheet" href="(https:\/\/app\.example\/api\/preview-fonts\/[^/"]+\/fonts\.css)">/.exec(cold)?.[1];
+    expect(href).toBeTruthy();
+    expect(cold).not.toContain('data-tr-fonts');
+    const token = href!.split('/')[5]!;
+    const gstatic = 'https://fonts.gstatic.com/s/inter/v20/';
+    const css = ['ext', 'latin', 'italic'].map(file => `/* ${file} */\n@font-face {\n  font-family: 'Inter';\n  font-style: ${file === 'italic' ? 'italic' : 'normal'};\n  font-weight: 700;\n  font-display: swap;\n  src: url(${gstatic}${file}.woff2) format('woff2');\n  unicode-range: ${file === 'ext' ? 'U+0100-02BA' : 'U+0000-00FF, U+0131'};\n}`).join('\n');
+    const fetch = vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? css : woff2('x')));
+    // The stylesheet request caches Google's answer.
+    expect((await servePreviewFont(token, 'fonts.css', fetch as any)).status).toBe(200);
+    const warm = (await render())!;
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const own = 'https://app.example/api/preview-fonts/';
+    const faces = /<style data-tr-fonts>([^<]*)<\/style>/.exec(warm)?.[1];
+    expect(faces).toContain(`@font-face{font-family:'Inter';font-style:normal;font-weight:700;font-display:swap;src:url(${own}google/${googleName(`${gstatic}latin.woff2`)}) format('woff2');unicode-range:U+0000-00FF, U+0131}`);
+    expect(faces).toContain(`url(${own}google/${googleName(`${gstatic}italic.woff2`)})`);
+    expect(faces).toContain(`@font-face{font-family:'Brand';font-style:normal;font-weight:400;font-display:swap;src:url(${own}${token}/${sha.slice(0, 32)}.woff2) format('woff2')}`);
+    const preloads = [...warm.matchAll(/<link rel="preload" as="font" type="font\/woff2" crossorigin href="([^"]+)">/g)].map(match => match[1]);
+    expect(preloads).toEqual([`${own}${token}/${sha.slice(0, 32)}.woff2`, `${own}google/${googleName(`${gstatic}latin.woff2`)}`]);
+    expect(warm).not.toContain('fonts.css');
+    expect(warm).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
   });
 
   it('plans the weights in the site\'s and the page\'s custom CSS from render version 17, like a publication', async () => {

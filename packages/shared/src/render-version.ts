@@ -302,7 +302,30 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Headings (H1 to H6) hyphenate long words in the page language, so a long word such as a Swedish compound wraps with a hyphen instead of breaking at an arbitrary letter or overflowing on phones. Only words of at least 10 letters break, with at least 4 letters on each side. A style\'s own CSS can turn it off with hyphens: manual.',
     ],
   },
+  {
+    version: 29, core_version: '0.3.93', title: 'Readable dimmed and secondary text, calmer decorative motion, and faster fonts',
+    changes: [
+      'Dimmed and secondary text keeps WCAG 2 AA contrast (4.5:1, 3:1 for large text): inactive scroll steps fade only as far as the colour behind them allows, and eyebrows, subtitles, roles, captions, dates and similar text use the full text colour instead of a fade. A button underlines its label on hover instead of fading.',
+      'Text over pictures and videos keeps AA over any picture: a full-image hero with text gets a 55% dark scrim (--hero-scrim), dark plates and the full-width band darken to 58%, and scroll film captions get a stronger panel or a scrim. Carousel dots, form field outlines and unchecked toggles reach 3:1.',
+      'Hero videos and videos that autoplay and loop without controls pause while off-screen and show their poster for visitors who prefer reduced motion; SVG animations then show the finished drawing.',
+      'A scroll film\'s video is still found a screen ahead, but before the page has loaded it waits for the load event unless the film reaches the screen first.',
+      'Key figures can sit beside their text on phones: with "Figure beside text" (phone_layout: beside), a key figures block narrower than 36rem shows one figure per row, the figure on the left and its label and description beside it, aligned at the top. Stacked, the default, looks as before.',
+      'Self-hosted fonts start loading sooner: the page includes its @font-face rules in the head instead of linking fonts.css, and preloads the upright Latin file of the body and heading fonts (and of display or accent when they use a font of their own), at most three files. Text looks the same, and fonts.css is still published.',
+    ],
+  },
 ];
+
+/** Render version from which inactive scroll steps keep WCAG AA contrast (story-blocks.ts). Apps can read it from `<html data-tr-render>`. */
+export const READABLE_DIMMING_RENDER_VERSION = 29;
+
+/** Render version from which a scroll film's video, still found a screen ahead, starts downloading only after the page has loaded (story-blocks.ts). */
+export const DEFERRED_FILM_VIDEO_RENDER_VERSION = 29;
+
+/** Render version from which decorative autoplaying video and animation pause off-screen and respect reduced motion. */
+export const ACCESSIBLE_MOTION_RENDER_VERSION = 29;
+
+/** Render version from which dimmed, secondary and translucent-panel text keeps WCAG 2 AA contrast, and carousel dots, arrows, toggle tracks and dividers that convey information keep 3:1. */
+export const READABLE_TEXT_RENDER_VERSION = 29;
 
 /** Render version from which a style's own CSS overrides the style's text size (site-styles.ts). */
 export const STYLE_CSS_SIZE_RENDER_VERSION = 28;

@@ -86,6 +86,17 @@ options render; earlier versions ignore them.
   background video. It has a pause button by default before render version 27
   and only with `background_video_pause: true` from it; see
   [background media](#motion-background-media-and-story-blocks-render-version-14).
+  `video_phone` is an optional smaller copy of the video for screens up to
+  767 pixels wide; phones then do not download the large video. From render
+  version 29 the video pauses while the hero is entirely off-screen, and a
+  full-image hero with text and no chosen text colour gets a 55% dark scrim
+  under its overlay (`--hero-scrim`) so the text keeps WCAG 2 AA contrast
+  over any picture.
+- From render version 29, eyebrows, captions, roles, dates and other secondary
+  text use the full text colour instead of a fade and are told apart by size
+  and weight; carousel dots, form field outlines and unchecked toggles reach
+  3:1 contrast; and a video that autoplays and loops without controls pauses
+  off-screen and shows its poster for visitors who prefer reduced motion.
 - `core/testimonial`: `rating` (0–5) shows as whole stars with "Rating: 4 out
   of 5" ("Betyg: 4 av 5" on Swedish sites) for screen readers. Set
   `--testimonial-rating-color` to change the star colour.
@@ -176,7 +187,11 @@ New blocks (any render version):
   Figures use the primary colour, or `value_color`. From render version 26
   they take the text colour of a section or container that sets one
   (`text_color`), such as white over a video; `value_color` and the `cards`
-  look keep their own colours.
+  look keep their own colours. From render version 29, `phone_layout:
+"beside"` shows one figure per row when the block is narrower than 36rem, as
+  on phones: the figure on the left and its label and description beside it,
+  aligned at the top, every label starting on the same line. The default,
+  `stacked`, keeps the figure above its text.
 - `core/timeline`: date, title, text and an optional image per event, as one
   line or alternating sides on wide screens. From render version 26:
   - `progress: "scroll"` fills the line with colour as each event passes the
@@ -209,7 +224,10 @@ New blocks (any render version):
   message changes. Put it at the top of the header template.
 - `core/scroll_steps`: steps that scroll past a picture that stays in place
   and changes with the step. On phones, without script and in narrow columns,
-  each step shows its picture above its text.
+  each step shows its picture above its text. The steps not being read are
+  faded (`--steps-inactive`, default 0.4); from render version 29 never so
+  far that their text drops below WCAG 2 AA contrast (4.5:1, 3:1 for large
+  text) against the solid colour behind it.
 - `core/scroll_film`: a film that plays frame by frame as the page scrolls,
   with captions that show between two points of the film (`start`, `end` in
   percent). Give the frames as an address pattern (`frames_pattern` such as
@@ -231,7 +249,13 @@ New blocks (any render version):
   `caption_tone: "dark"` sets them in the site's text colour for a light film
   (a panel turns light; without a `background` the film sits on the page
   background). The default light tone is white, with a soft shadow on
-  headlines.
+  headlines. `video_phone` is an optional smaller copy of the video for
+  screens up to 767 px wide, usually upright like phone frames and about
+  720 px wide; phones then download it instead of the large file. From
+  render version 29 a video is still found a screen ahead, but before the page
+  has loaded its download waits for the load event unless the film reaches the
+  screen first; caption panels and headline scrims keep WCAG 2 AA contrast over
+  any frame (`--film-panel`, `--film-scrim`).
 
 - `core/svg_animation`: an SVG drawing (`svg`, pasted markup; scripts and
   event attributes are removed) that animates. `effect`: `draw` (all lines

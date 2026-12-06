@@ -51,7 +51,8 @@ export async function freezeSiteFonts(publication: Parameters<typeof publication
   let library: SiteFontFile[];
   try { library = await withRetries(() => listSiteFonts(site.orgId, site.siteId), delay); }
   catch (error) { throw libraryUnavailable(message(error, 'the Fonts library could not be read')); }
-  const plan = siteFontPlan(fonts, publicationFontUsage(publication), { renderVersion, library });
+  const usage = publicationFontUsage(publication);
+  const plan = siteFontPlan(fonts, usage, { renderVersion, library });
 
   // Uploaded files first: they are the site's own and need no network.
   const libraryNames = new Map<string, string>();
@@ -94,7 +95,7 @@ export async function freezeSiteFonts(publication: Parameters<typeof publication
   if (themeFonts && themeFonts.files.length) {
     const byName = new Map(themeFonts.files.map(file => [file.name, file.data]));
     completeFontPlan(plan, {
-      css: themeFonts.css, library, libraryNames, googleSelfHosted: !!googleCssUrl,
+      css: themeFonts.css, library, libraryNames, googleSelfHosted: !!googleCssUrl, usage, styles: publication.settings?.styles,
       file: name => copied.get(name) ?? (byName.has(name) ? new Uint8Array(Buffer.from(byName.get(name)!, 'base64')) : undefined),
     });
   }

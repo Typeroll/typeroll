@@ -28,6 +28,12 @@ export const isSiteFontRole = (value: unknown): value is SiteFontRole => typeof 
 
 /** First render version that loads only the weights in use, and has the display and accent roles. */
 export const FONT_PLAN_RENDER_VERSION = 15;
+/**
+ * First render version that inlines the self-hosted @font-face rules in
+ * <head> and preloads the body and heading files (`fontPreloads`), so the
+ * heading file no longer waits for fonts.css.
+ */
+export const INLINE_FONT_FACES_RENDER_VERSION = 29;
 
 export const FONT_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
 const isWeight = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 900 && value % 100 === 0;
@@ -541,8 +547,17 @@ export interface FontPlan {
   google_css_url: string | null;
   /** Service stylesheets, loaded from their CDN. */
   service_stylesheets: string[];
-  /** Same-origin file to preload: the body family's upright Latin file. */
+  /** Same-origin file to preload: the body family's upright Latin file. Engines before render version 29 read only this. */
   preload?: string;
+  /** Same-origin files to preload from render version 29 (`fontPreloads`); `preload` stays for older engines. */
+  preloads?: string[];
+  /**
+   * The self-hosted @font-face rules (the published fonts.css, checked by
+   * `inlineFontFacesCss`), inlined in <head> from render version 29 instead
+   * of linking fonts.css. Absent when they are too large or not all safe;
+   * the page then links fonts.css as before.
+   */
+  faces_css?: string;
 }
 
 export interface FontPlanOptions {
@@ -686,3 +701,126 @@ export function plannedFallbackFace(plan: FontPlan | null | undefined, family: s
 
 /** Applies the display and accent roles to blocks that choose them (render version 15). */
 export const FONT_ROLE_CSS = '[data-font="display"]{font-family:var(--font-display)}[data-font="accent"]{font-family:var(--font-accent)}';
+
+// ── Self-hosted faces in <head> (render version 29) ───────────────────────
+
+export interface CssFontFace { family: string; style: string; weight: [number, number]; url: string; latin: boolean; format?: string }
+
+/** The @font-face rules of a (Google or rewritten) stylesheet. */
+export function cssFontFaces(css: string): CssFontFace[] {
+  return (css.match(/@font-face\s*\{[^}]*\}/g) ?? []).flatMap(rule => {
+    const family = /font-family\s*:\s*(['"]?)([^;'"}]+)\1/i.exec(rule)?.[2]?.trim();
+    const url = /url\((['"]?)([^'")\s]+)\1\)/.exec(rule)?.[2];
+    if (!family || !url) return [];
+    const weights = /font-weight\s*:\s*(\d+)(?:\s+(\d+))?/i.exec(rule);
+    const min = Number(weights?.[1] ?? 400), max = Number(weights?.[2] ?? min);
+    const range = /unicode-range\s*:\s*([^;}]+)/i.exec(rule)?.[1];
+    const format = /format\((['"]?)([\w-]+)\1\)/i.exec(rule)?.[2]?.toLowerCase();
+    // Google's latin subset starts at U+0000-00FF; a face without a range covers everything.
+    return [{ family, style: /font-style\s*:\s*italic/i.test(rule) ? 'italic' : 'normal', weight: [min, max] as [number, number], url, latin: !range || /U\+0+-0*FF\b/i.test(range), ...(format ? { format } : {}) }];
+  });
+}
+
+/** The face CSS font matching draws `weight` with, among one family's upright faces. */
+export function fontFaceForWeight<T extends { weight: [number, number] }>(faces: readonly T[], weight: number): T | undefined {
+  const covering = faces.find(face => weight >= face.weight[0] && weight <= face.weight[1]);
+  if (covering) return covering;
+  const match = matchFontWeight(weight, faces.flatMap(face => face.weight));
+  return faces.find(face => face.weight.includes(match!));
+}
+
+export const MAX_FONT_PRELOADS = 3;
+const isWoff2Face = (face: CssFontFace) => face.format === 'woff2' || /\.woff2(?:$|[?#])/i.test(face.url);
+const styleWeight = (styles: readonly SiteStyle[], roles: string[]) => {
+  for (const role of roles) { const weight = styles.find(style => style.role === role)?.base?.weight; if (isWeight(weight)) return weight; }
+  return undefined;
+};
+
+/**
+ * The self-hosted files a page preloads from render version 29, so the text
+ * a visitor sees first does not wait for the stylesheet to name its files.
+ *
+ * - Roles: body and heading; display and accent only when they name their
+ *   own family (not the heading's or the body's) and the site uses them.
+ * - The weight each role renders most: body its Body style's weight or 400;
+ *   heading the H1 (else H2) style's weight or 700; display the heading
+ *   weight when it uses it, else its heaviest; accent 400 when it uses it,
+ *   else its lightest.
+ * - The file: the one CSS font matching draws that weight with, among the
+ *   family's upright WOFF2 faces for basic Latin (a unicode-range starting at
+ *   U+0000-00FF, or none, as uploaded files). A variable file covers its whole
+ *   range, so body and heading in one variable family preload one file.
+ * - Never italics, other subsets (latin-ext, Cyrillic…) or mono: they load
+ *   when text needs them. Duplicates are dropped and at most three files are
+ *   preloaded, since every preload competes with the page's first requests.
+ *
+ * `faces` are the served @font-face rules (`cssFontFaces`); Google and
+ * uploaded files follow the same rule.
+ */
+export function fontPreloads(plan: FontPlan, faces: readonly CssFontFace[], site: { usage?: FontUsage; styles?: readonly SiteStyle[] | null } = {}): string[] {
+  const styles = site.styles ?? [];
+  const heading = styleWeight(styles, ['h1', 'h2']) ?? 700;
+  const targets: Array<{ role: SiteFontRole; weight: number }> = [{ role: 'body', weight: styleWeight(styles, ['body']) ?? 400 }, { role: 'heading', weight: heading }];
+  for (const role of ['display', 'accent'] as const) {
+    const used = site.usage?.[role]?.weights ?? [];
+    const own = plan.families.some(family => family.roles.includes(role) && !family.roles.includes(role === 'display' ? 'heading' : 'body'));
+    if (!own || !used.length) continue;
+    const preferred = role === 'display' ? heading : 400;
+    targets.push({ role, weight: used.includes(preferred) ? preferred : role === 'display' ? used[used.length - 1] : used[0] });
+  }
+  const urls: string[] = [];
+  for (const { role, weight } of targets) {
+    const family = plan.families.find(entry => entry.roles.includes(role));
+    if (!family || (family.source !== 'google' && family.source !== 'upload')) continue;
+    const name = family.family.toLowerCase();
+    const face = fontFaceForWeight(faces.filter(face => face.family.toLowerCase() === name && face.style === 'normal' && face.latin && isWoff2Face(face)), weight);
+    if (face && !urls.includes(face.url)) urls.push(face.url);
+  }
+  return urls.slice(0, MAX_FONT_PRELOADS);
+}
+
+/**
+ * Inlined faces cost every page view their bytes (HTML is not cached, while
+ * fonts.css is cached for hours) but save the stylesheet's round trip before
+ * any font file can start. A typical site's rules are 5–7 KB (about 1.5 KB
+ * gzipped); above this size the page links fonts.css instead.
+ */
+export const MAX_INLINE_FONT_FACES_BYTES = 16 * 1024;
+const FACE_PROPERTIES = new Set(['font-family', 'font-style', 'font-weight', 'font-stretch', 'font-display', 'src', 'unicode-range', 'font-feature-settings', 'font-variation-settings', 'size-adjust', 'ascent-override', 'descent-override', 'line-gap-override']);
+const FACE_FUNCTIONS = new Set(['url', 'format', 'local', 'tech']);
+const FACE_VALUE = /^[\w\s,.'"%+\-/:?=&#()]+$/;
+const FACE_URL = /url\(\s*(['"]?)([^'"()\s]+)\1\s*\)/gi;
+
+/**
+ * A self-hosted stylesheet's @font-face rules as text that is safe to inline
+ * in a <style> element, or null. Only plain @font-face rules with known
+ * descriptors, no `<`, `\`, braces or at-rules in a value, and only files
+ * `allowedUrl` accepts; comments are dropped and whitespace collapsed. All
+ * or nothing: anything else in the stylesheet, or rules larger than
+ * `MAX_INLINE_FONT_FACES_BYTES`, return null, so the page links the
+ * stylesheet and never draws text differently from it.
+ */
+export function inlineFontFacesCss(css: string, allowedUrl: (url: string) => boolean): string | null {
+  if (typeof css !== 'string' || css.length > 4 * MAX_INLINE_FONT_FACES_BYTES) return null;
+  const rules: string[] = [];
+  let safe = true;
+  const rest = css.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/@font-face\s*\{([^{}]*)\}/gi, (_, body: string) => {
+    const declarations: string[] = [];
+    for (const part of body.split(';')) {
+      if (!part.trim()) continue;
+      const colon = part.indexOf(':');
+      const property = part.slice(0, colon).trim().toLowerCase(), value = part.slice(colon + 1).trim().replace(/\s+/g, ' ');
+      const functions = [...value.matchAll(/([a-z-]*)\(/gi)].map(match => match[1].toLowerCase());
+      const urls = [...value.matchAll(FACE_URL)].map(match => match[2]);
+      if (colon < 1 || !FACE_PROPERTIES.has(property) || !value || !FACE_VALUE.test(value)
+        || functions.some(name => !FACE_FUNCTIONS.has(name)) || urls.length !== functions.filter(name => name === 'url').length || !urls.every(allowedUrl)) { safe = false; continue; }
+      declarations.push(`${property}:${value}`);
+    }
+    if (!declarations.some(declaration => declaration.startsWith('src:'))) safe = false;
+    rules.push(`@font-face{${declarations.join(';')}}`);
+    return ' ';
+  });
+  if (!safe || rest.trim() || !rules.length) return null;
+  const text = rules.join('\n');
+  return text.length <= MAX_INLINE_FONT_FACES_BYTES ? text : null;
+}

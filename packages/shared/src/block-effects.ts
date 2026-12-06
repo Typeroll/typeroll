@@ -20,10 +20,16 @@
 import type { Block, BlockType, FieldDefinition } from './types.js';
 import { heroVideoFile, mediaAddress, videoFileAddress, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, BACKGROUND_VIDEO_SOUND_RENDER_VERSION, HOVER_ZOOM_RENDER_VERSION, LATEST_RENDER_VERSION, fieldDefaultAt } from './render-version.js';
+import { ACCESSIBLE_MOTION_RENDER_VERSION, BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, BACKGROUND_VIDEO_SOUND_RENDER_VERSION, HOVER_ZOOM_RENDER_VERSION, LATEST_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, fieldDefaultAt } from './render-version.js';
 
 const escapeAttr = (value: unknown) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+
+/** A later version's text from an earlier one; throws when the earlier text no longer has `from`. */
+function swap(source: string, from: string, to: string): string {
+  if (!source.includes(from)) throw new Error(`block effects: versioned source changed (${from.slice(0, 60)})`);
+  return source.replace(from, to);
+}
 
 export const MOTION_OPTIONS = ['none', 'fade', 'rise', 'scale', 'custom'] as const;
 export type MotionOption = typeof MOTION_OPTIONS[number];
@@ -361,8 +367,8 @@ export function lightboxAttributes(language: unknown): Record<string, string> {
 const boundValue = (value: unknown) => typeof value === 'string' && /\{\{[^}]+\}\}/.test(value);
 
 /** Which shared effects a block tree uses at a render version, so only their CSS and runtimes ship. */
-export function usedEffects(blocks: readonly Block[], renderVersion: number = LATEST_RENDER_VERSION): { motion: boolean; backgroundVideo: boolean; backgroundVideoPause: boolean; videoSound: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean; hoverZoom: boolean } {
-  const used = { motion: false, backgroundVideo: false, backgroundVideoPause: false, videoSound: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false, hoverZoom: false };
+export function usedEffects(blocks: readonly Block[], renderVersion: number = LATEST_RENDER_VERSION): { motion: boolean; backgroundVideo: boolean; backgroundVideoPause: boolean; videoSound: boolean; backgroundMedia: boolean; lightbox: boolean; marquee: boolean; textOverMedia: boolean; hoverZoom: boolean; decorativeVideo: boolean } {
+  const used = { motion: false, backgroundVideo: false, backgroundVideoPause: false, videoSound: false, backgroundMedia: false, lightbox: false, marquee: false, textOverMedia: false, hoverZoom: false, decorativeVideo: false };
   const visit = (list: readonly Block[] | undefined) => {
     for (const block of list ?? []) {
       const data = block.data ?? {};
@@ -378,6 +384,10 @@ export function usedEffects(blocks: readonly Block[], renderVersion: number = LA
         if (BACKGROUND_MEDIA_TYPES[block.type] && (mediaAddress(data.background_image) || boundValue(data.background_image))) used.backgroundMedia = true;
       }
       if (block.type === 'core/hero' && heroVideoFile(data.video_url) && backgroundVideoSound(data, renderVersion)) used.videoSound = true;
+      // A hero's video, and a video file that autoplays and loops without controls: decorative motion.
+      if (block.type === 'core/hero' && heroVideoFile(data.video_url)) used.decorativeVideo = true;
+      if (block.type === 'core/video' && data.source === 'url' && data.autoplay === true && data.loop === true && data.controls === false
+        && (mediaAddress(data.video_url) || videoSources(data.sources).length)) used.decorativeVideo = true;
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;
       if (block.type === 'core/gallery' && data.lightbox !== false) used.lightbox = true;
@@ -465,6 +475,15 @@ export const BACKGROUND_MEDIA_V27_CSS = [
   '@media (prefers-reduced-motion: reduce) { .tr-bg-media > video { display:none; } }',
   BACKGROUND_MEDIA_EYEBROW_CSS,
 ].join('\n');
+
+/**
+ * Background media styles from render version 29: secondary text over the
+ * media is as white as the text. At 82% it lost contrast the darkening may
+ * not have to spare (over a white picture behind 40% darkening, white text
+ * has 2.85:1 and 82% white 2.5:1); how dark the media is stays the block's
+ * choice (background_overlay).
+ */
+export const BACKGROUND_MEDIA_V29_CSS = swap(BACKGROUND_MEDIA_V27_CSS, '--color-text-light:rgb(255 255 255 / .82);', '--color-text-light:#fff;');
 
 /** The pause button's styles from render version 27, only where a background video has one. */
 export const BACKGROUND_VIDEO_TOGGLE_CSS = [
@@ -589,6 +608,35 @@ export const TEXT_OVER_MEDIA_CSS = `
   :is(${PANEL_TARGETS('[data-panel="light_glass"]')}) { background:var(--panel-bg, rgb(255 255 255 / .85)); }
 }`.trim();
 
+/*
+ * Plates from render version 29 keep WCAG 2 AA (4.5:1) for their text over
+ * any picture. The worst case is a white picture under white text and a black
+ * one under dark text; blur and saturation cannot make either worse (they
+ * average and keep luminance, then clip). Darkening below the plate only helps
+ * white text. Relative luminance L; ratio = (L1 + .05) / (L2 + .05).
+ * - Dark see-through, dark glass and band: black at 58% over white leaves
+ *   rgb(107 107 107), L .147, so white text has 1.05 / .197 = 5.3:1 (dark
+ *   glass rgb(12 12 16) at 58%: L .169, 4.8:1). Glass at 38% was 2.5:1 and the
+ *   band at 50% 4.0:1. Secondary text is white too: 82% white over the dark
+ *   plate is 4.2:1, and the site's own secondary colour is meant for its page.
+ * - Light see-through: white at 82% over black is L .638; #111 has 12.4:1 and
+ *   #3f3f46 6.8:1, unchanged.
+ * - Light glass: white at 55% over black is L .263; #111 has 5.6:1 but
+ *   #3f3f46 only 3.1:1, so secondary text is #111 too.
+ * - Solid (page colours): secondary text is the plate's text colour instead of
+ *   72% of it, so it reads as well as the text.
+ * A plate colour set in site CSS (--panel-bg) is the site's choice.
+ */
+export const TEXT_OVER_MEDIA_V29_CSS = [
+  ['--color-text-light:color-mix(in srgb, var(--panel-fg, #111) 72%, transparent); }', '--color-text-light:var(--panel-fg, #111); }'],
+  ['background:var(--panel-bg, rgb(0 0 0 / .58)); color:#fff; --color-text:#fff; }', 'background:var(--panel-bg, rgb(0 0 0 / .58)); color:#fff; --color-text:#fff; --color-text-light:#fff; }'],
+  ['background:var(--panel-bg, rgb(12 12 16 / .38));', 'background:var(--panel-bg, rgb(12 12 16 / .58));'],
+  ['box-shadow:inset 0 0 0 1px rgb(255 255 255 / .18); color:#fff; --color-text:#fff; }', 'box-shadow:inset 0 0 0 1px rgb(255 255 255 / .18); color:#fff; --color-text:#fff; --color-text-light:#fff; }'],
+  ['box-shadow:inset 0 0 0 1px rgb(255 255 255 / .5); color:#111; --color-text:#111; --color-text-light:#3f3f46; }', 'box-shadow:inset 0 0 0 1px rgb(255 255 255 / .5); color:#111; --color-text:#111; --color-text-light:#111; }'],
+  ['background:var(--panel-bg, rgb(0 0 0 / .5)); -webkit-backdrop-filter:blur(var(--panel-blur, 10px)); backdrop-filter:blur(var(--panel-blur, 10px)); color:#fff; --color-text:#fff; }',
+    'background:var(--panel-bg, rgb(0 0 0 / .58)); -webkit-backdrop-filter:blur(var(--panel-blur, 10px)); backdrop-filter:blur(var(--panel-blur, 10px)); color:#fff; --color-text:#fff; --color-text-light:#fff; }'],
+].reduce((css, [from, to]) => swap(css, from!, to!), TEXT_OVER_MEDIA_CSS);
+
 export const LIGHTBOX_CSS = `
 [data-lightbox] img[data-lightbox-index] { cursor:zoom-in; }
 [data-lightbox] img[data-lightbox-index]:focus-visible { outline:3px solid var(--color-primary, #111); outline-offset:3px; }
@@ -608,6 +656,24 @@ export const LIGHTBOX_CSS = `
 .tr-lightbox-prev { inset-inline-start:.625rem; }
 .tr-lightbox-next { inset-inline-end:.625rem; }
 @media (max-width: 640px) { .tr-lightbox-prev, .tr-lightbox-next { inset-block-start:auto; inset-block-end:.75rem; translate:none; } }`.trim();
+
+/*
+ * The lightbox from render version 29. Its caption (90% white, 14:1) and
+ * count (80% white, 11:1) sit on the dialog's own dark background, at worst
+ * rgb(25 25 27) over a white page, and keep their look. The previous and next
+ * buttons can sit over the picture between 641 and 900 pixels, where white at
+ * 14% over a white picture left the icon at 1:1; a 55% black button keeps the
+ * white icon at 4.8:1 over any picture (non-text needs 3:1), with a faint
+ * ring that shows the button on the dark dialog. The focus ring is white
+ * outside black, so it shows on light and dark pictures alike. On phones the
+ * buttons sit below the caption instead of over it.
+ */
+export const LIGHTBOX_V29_CSS = [
+  ['background:rgb(255 255 255 / .14); color:#fff; cursor:pointer; }', 'background:rgb(0 0 0 / .55); box-shadow:inset 0 0 0 1px rgb(255 255 255 / .35); color:#fff; cursor:pointer; }'],
+  ['.tr-lightbox-button:hover { background:rgb(255 255 255 / .24); }', '.tr-lightbox-button:hover { background:rgb(0 0 0 / .75); }'],
+  ['.tr-lightbox-button:focus-visible { outline:2px solid #fff; outline-offset:2px; }', '.tr-lightbox-button:focus-visible { outline:2px solid #fff; outline-offset:2px; box-shadow:inset 0 0 0 1px rgb(255 255 255 / .35), 0 0 0 4px #000; }'],
+  ['@media (max-width: 640px) { .tr-lightbox-prev, .tr-lightbox-next {', '@media (max-width: 640px) { .tr-lightbox-figure { padding-block-end:4.25rem; } .tr-lightbox-prev, .tr-lightbox-next {'],
+].reduce((css, [from, to]) => swap(css, from!, to!), LIGHTBOX_CSS);
 
 export const MARQUEE_CSS = `
 [data-block="repeater"][data-layout="marquee"] { --marquee-gap:clamp(2rem, 5vw, 4rem); position:relative; overflow:hidden; }
@@ -664,6 +730,60 @@ export const MOTION_RUNTIME = String.raw`
   // What is on screen at load stays as it is; the rest enters as it scrolls in.
   items.forEach(function (t) { var r = t.getBoundingClientRect(); if (r.top < height && r.bottom > 0) done(t); else observer.observe(t); });
   root.setAttribute('data-tr-motion', '');
+})();
+`.trim();
+
+/*
+ * Entrance motion from render version 29. Every effect ends at the element's
+ * own opacity, position and size: the hiding rules match only until
+ * [data-motion-in] is set. An element in the last 8% of the screen at the very
+ * end of the page could never reach the entry line and stayed invisible; it
+ * now enters once the page is scrolled to its end. The entry line itself is
+ * unchanged.
+ */
+export const MOTION_RUNTIME_V29 = [
+  ['  var observer = new IntersectionObserver(function (entries) {', '  var enter = function (entries) {'],
+  ['  }, { rootMargin: \'0px 0px -8% 0px\' });', '  };\n  var observer = new IntersectionObserver(enter, { rootMargin: \'0px 0px -8% 0px\' });'],
+  ["  root.setAttribute('data-tr-motion', '');", String.raw`  // At the end of the page, what is on screen but below the entry line enters too.
+  window.addEventListener('scroll', function () {
+    var h = window.innerHeight || root.clientHeight;
+    if ((window.scrollY || 0) + h < root.scrollHeight - 2) return;
+    enter(items.filter(function (t) { var r = t.getBoundingClientRect(); return !t.hasAttribute('data-motion-in') && r.top < h && r.bottom > 0; })
+      .map(function (t) { return { isIntersecting: true, target: t }; }));
+  }, { passive: true });
+  root.setAttribute('data-tr-motion', '');`],
+].reduce((js, [from, to]) => swap(js, from!, to!), MOTION_RUNTIME);
+
+/*
+ * Decorative autoplaying video from render version 29: a hero's background
+ * video, and a video file that autoplays and loops without controls. It pauses
+ * while entirely off-screen and resumes when back (an autoplay that would start
+ * off-screen waits); a video the visitor paused stays paused. For visitors who
+ * prefer reduced motion such a video shows its poster, or its first frame,
+ * instead of playing; the hero's own styles and script already hide and stop
+ * its video. Section, container and call to action videos have their own
+ * runtime, which already does both.
+ */
+export const DECORATIVE_VIDEO_RUNTIME = String.raw`
+(function () {
+  var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.querySelectorAll('[data-block="hero"] > video.block-hero-video, [data-block="video"] video[autoplay][loop]:not([controls])').forEach(function (video) {
+    if (reduced) {
+      if (video.classList.contains('block-hero-video')) return;
+      video.removeAttribute('autoplay'); video.autoplay = false; video.pause();
+      // Back to the poster, or the first frame without one.
+      video.load();
+      return;
+    }
+    if (!('IntersectionObserver' in window)) return;
+    var visible = true, held = false;
+    video.addEventListener('play', function () { if (!visible) { held = true; video.pause(); } });
+    new IntersectionObserver(function (entries) {
+      visible = entries[entries.length - 1].isIntersecting;
+      if (!visible) { if (!video.paused) { held = true; video.pause(); } }
+      else if (held) { held = false; var played = video.play(); if (played && played.catch) played.catch(function () {}); }
+    }).observe(video);
+  });
 })();
 `.trim();
 
@@ -838,19 +958,23 @@ export function effectAssets(blocks: readonly Block[], renderVersion: number): {
   const used = usedEffects(blocks, renderVersion);
   const css: string[] = [];
   const js: string[] = [];
-  if (used.motion) { css.push(`/* motion */\n${MOTION_CSS}`); js.push(`/* motion */\n${MOTION_RUNTIME}`); }
+  const accessibleMotion = renderVersion >= ACCESSIBLE_MOTION_RENDER_VERSION;
+  const readable = renderVersion >= READABLE_TEXT_RENDER_VERSION;
+  if (used.motion) { css.push(`/* motion */\n${MOTION_CSS}`); js.push(`/* motion */\n${accessibleMotion ? MOTION_RUNTIME_V29 : MOTION_RUNTIME}`); }
   if (renderVersion < BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION) {
     if (used.backgroundMedia) css.push(`/* background media */\n${BACKGROUND_MEDIA_CSS}`);
     if (used.backgroundVideo) js.push(`/* background video */\n${BACKGROUND_MEDIA_RUNTIME}`);
   } else {
     // The pause button's styles and script ship only where a video has one.
-    if (used.backgroundMedia) css.push(`/* background media */\n${used.backgroundVideoPause ? `${BACKGROUND_MEDIA_V27_CSS}\n${BACKGROUND_VIDEO_TOGGLE_CSS}` : BACKGROUND_MEDIA_V27_CSS}`);
+    const mediaCss = readable ? BACKGROUND_MEDIA_V29_CSS : BACKGROUND_MEDIA_V27_CSS;
+    if (used.backgroundMedia) css.push(`/* background media */\n${used.backgroundVideoPause ? `${mediaCss}\n${BACKGROUND_VIDEO_TOGGLE_CSS}` : mediaCss}`);
     if (used.backgroundVideo) js.push(`/* background video */\n${used.backgroundVideoPause ? BACKGROUND_MEDIA_RUNTIME : BACKGROUND_MEDIA_RUNTIME_WITHOUT_TOGGLE}`);
     // Sound controls of section, container, call to action and hero videos alike.
     if (used.videoSound) { css.push(`/* video sound */\n${VIDEO_SOUND_CSS}`); js.push(`/* video sound */\n${VIDEO_SOUND_RUNTIME}`); }
   }
-  if (used.textOverMedia) css.push(`/* text over media */\n${TEXT_OVER_MEDIA_CSS}`);
-  if (used.lightbox) { css.push(`/* lightbox */\n${LIGHTBOX_CSS}`); js.push(`/* lightbox */\n${LIGHTBOX_RUNTIME}`); }
+  if (used.decorativeVideo && accessibleMotion) js.push(`/* decorative video */\n${DECORATIVE_VIDEO_RUNTIME}`);
+  if (used.textOverMedia) css.push(`/* text over media */\n${readable ? TEXT_OVER_MEDIA_V29_CSS : TEXT_OVER_MEDIA_CSS}`);
+  if (used.lightbox) { css.push(`/* lightbox */\n${readable ? LIGHTBOX_V29_CSS : LIGHTBOX_CSS}`); js.push(`/* lightbox */\n${LIGHTBOX_RUNTIME}`); }
   if (used.marquee) { css.push(`/* marquee */\n${MARQUEE_CSS}`); js.push(`/* marquee */\n${MARQUEE_RUNTIME}`); }
   if (used.hoverZoom && renderVersion >= HOVER_ZOOM_RENDER_VERSION) css.push(`/* hover zoom */\n${HOVER_ZOOM_CSS}`);
   return { css, js };

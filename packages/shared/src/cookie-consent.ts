@@ -2,6 +2,7 @@ import type { CookieConsentLabels, CookieConsentManageButton, CookieConsentSetti
 import { buildConsentRuntime, wrapConsentScripts } from './consent-scripts.js';
 import { uiLanguage, type UiLanguage } from './ui-text.js';
 import { platformLayer } from './cascade-layers.js';
+import { READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 
 /** Swedish default body text, kept for callers that predate localization. */
 export const DEFAULT_COOKIE_CONSENT_TEXT =
@@ -809,6 +810,22 @@ export const COOKIE_CONSENT_SHIELD_CSS = ':where(.tr-consent,.tr-consent__manage
 // `font:600 .9375rem/1.2 inherit` is not a valid shorthand, so before version 17 the buttons kept the browser's button font.
 const COOKIE_CONSENT_STYLES_V17 = COOKIE_CONSENT_STYLES.replace('font:600 .9375rem/1.2 inherit', 'font-family:inherit;font-size:.9375rem;font-weight:600;line-height:1.2');
 
+/** Replace one exact piece of the consent styles, failing loudly if the source changed. */
+function swapConsentCss(source: string, from: string, to: string): string {
+  if (!source.includes(from)) throw new Error(`cookie consent: render version 29 source changed (${from.slice(0, 60)})`);
+  return source.replace(from, to);
+}
+
+/**
+ * Render version 29. The floating button is no longer faded: at .78 its
+ * white label on a white page was 4.1:1, at full strength it is 7.1:1 on
+ * any page. The light ghost buttons' label is #334155 instead of #475569,
+ * which on a hovered button over a dark page was 4.2:1 (now 5.8:1).
+ */
+const COOKIE_CONSENT_STYLES_V29 = swapConsentCss(
+  swapConsentCss(COOKIE_CONSENT_STYLES_V17, ';opacity:.78;transition:opacity .2s ease,transform .15s ease;', ';transition:transform .15s ease;'),
+  '.tr-consent__btn--ghost{background:rgba(15,23,42,.05);color:#475569}', '.tr-consent__btn--ghost{background:rgba(15,23,42,.05);color:#334155}');
+
 function escapeAttr(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -841,7 +858,7 @@ export function renderCookieConsent(
   // From render version 16 the banner styles sit in the base layer, so site CSS restyles them without !important.
   const version = options.renderVersion ?? 1;
   const floating = cookieConsentFloatingButton(consent, version, { hasFooter: options.hasFooter });
-  const allCss = version >= CONSENT_SHIELD_RENDER_VERSION ? COOKIE_CONSENT_STYLES_V17 : COOKIE_CONSENT_STYLES;
+  const allCss = version >= READABLE_TEXT_RENDER_VERSION ? COOKIE_CONSENT_STYLES_V29 : version >= CONSENT_SHIELD_RENDER_VERSION ? COOKIE_CONSENT_STYLES_V17 : COOKIE_CONSENT_STYLES;
   // Without the floating button its rules are left out; every one of them names it.
   const css = floating ? allCss : allCss.split('\n').filter((line) => !line.includes('.tr-consent__manage')).join('\n');
   const layered = version >= 16 ? platformLayer('base', css, options.renderVersion) : css;

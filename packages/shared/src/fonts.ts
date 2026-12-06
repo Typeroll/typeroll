@@ -3,7 +3,7 @@ import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOG
 import { resolveBreakpointWidths } from './breakpoints.js';
 import { HEADING_HYPHENS_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { styleElementText } from './custom-css.js';
-import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, fontFallbackFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
+import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, INLINE_FONT_FACES_RENDER_VERSION, MAX_FONT_PRELOADS, fontFallbackFacesCss, inlineFontFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
 /** Browser-provided families never trigger a network font request. */
 export const SYSTEM_FONT_STACK = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'ui-serif', 'ui-sans-serif', 'ui-monospace']);
@@ -195,6 +195,27 @@ export function fontDelivery(fonts: { delivery?: unknown } | undefined): FontDel
 /** Same-origin stylesheet a self-hosted publication links instead of Google Fonts. */
 export const SELF_HOSTED_FONTS_CSS_PATH = '/_typeroll/fonts/fonts.css';
 export const SELF_HOSTED_FONTS_DIRECTORY = '/_typeroll/fonts/';
+const SELF_HOSTED_FONT_FILE = /^\/_typeroll\/fonts\/[a-f0-9]{32}\.(?:woff2|woff|ttf|otf)$/;
+/** A file the publication copied to its own origin (content-hash name). */
+export const isSelfHostedFontFile = (url: string) => SELF_HOSTED_FONT_FILE.test(url);
+
+/**
+ * The self-hosted font markup of a published page's <head>: files to preload
+ * and the @font-face rules to inline instead of linking fonts.css (null:
+ * link it). Versions 15–28 preload the body file only. From 29 up to three
+ * files (fontPreloads) and the inlined rules, when the frozen plan carries
+ * them; a plan frozen by an older Core keeps the single preload and the link.
+ * The rules travel in publication data, so they are checked again here.
+ */
+export function selfHostedFontHead(plan: FontPlan | null | undefined, renderVersion: number): { preloads: string[]; facesCss: string | null } {
+  if (!plan || renderVersion < FONT_PLAN_RENDER_VERSION) return { preloads: [], facesCss: null };
+  const single = plan.preload?.startsWith(SELF_HOSTED_FONTS_DIRECTORY) ? [plan.preload] : [];
+  if (renderVersion < INLINE_FONT_FACES_RENDER_VERSION) return { preloads: single, facesCss: null };
+  const preloads = Array.isArray(plan.preloads)
+    ? plan.preloads.filter(url => typeof url === 'string' && isSelfHostedFontFile(url) && url.endsWith('.woff2')).slice(0, MAX_FONT_PRELOADS)
+    : single;
+  return { preloads, facesCss: typeof plan.faces_css === 'string' ? inlineFontFacesCss(plan.faces_css, isSelfHostedFontFile) : null };
+}
 const GSTATIC_URL = /url\((['"]?)(https:\/\/fonts\.gstatic\.com\/[^'")\s]+)\1\)/g;
 /** Font file URLs in a Google Fonts stylesheet; only fonts.gstatic.com is accepted. */
 export function googleFontFileUrls(css: string): string[] {

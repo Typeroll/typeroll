@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import crypto from 'node:crypto';
-import { fallbackOverrides, readFontFile, siteThemeCss, webfontFallbackCss, type SiteFontFile } from '@typeroll/shared';
+import { cssFontFaces, fallbackOverrides, inlineFontFacesCss, isSelfHostedFontFile, readFontFile, selfHostedFontHead, siteThemeCss, webfontFallbackCss, type SiteFontFile } from '@typeroll/shared';
 import { makeTmpFixtures } from '../helpers/tmp-fixtures';
 import { FONT_CODECS } from '../../lib/fonts/codecs';
 
@@ -155,4 +155,59 @@ it('writes frozen fonts only after verifying each file', async () => {
   expect(await fs.readFile(path.join(dir, '_typeroll/fonts', frozen.files[0].name), 'utf8')).toBe('font bytes');
   await expect(writeFrozenThemeFonts(dir, { ...frozen, files: [{ ...frozen.files[0], data: Buffer.from('tampered').toString('base64') }] })).rejects.toThrow('integrity');
   await expect(writeFrozenThemeFonts(dir, { ...frozen, files: [{ ...frozen.files[0], name: '../escape.woff2' }] })).rejects.toThrow('name');
+});
+
+describe('render version 29', () => {
+  // As on typeroll.com: Inter body and Fraunces headings, both variable, with italics and other subsets.
+  const gstatic = 'https://fonts.gstatic.com/s/';
+  const faces: Array<[string, string, string, boolean]> = [
+    ['Inter', 'inter/v20/ext.woff2', 'U+0100-02BA, U+02BD-02C5', false], ['Inter', 'inter/v20/latin.woff2', 'U+0000-00FF, U+0131', false],
+    ['Inter', 'inter/v20/italic.woff2', 'U+0000-00FF, U+0131', true], ['Fraunces', 'fraunces/v38/cyrillic.woff2', 'U+0301, U+0400-045F', false],
+    ['Fraunces', 'fraunces/v38/latin.woff2', 'U+0000-00FF, U+0131', false], ['Fraunces', 'fraunces/v38/italic.woff2', 'U+0000-00FF, U+0131', true],
+  ];
+  const googleCss = faces.map(([family, file, range, italic]) => `/* subset */\n@font-face {\n  font-family: '${family}';\n  font-style: ${italic ? 'italic' : 'normal'};\n  font-weight: 100 900;\n  font-display: swap;\n  src: url(${gstatic}${file}) format('woff2');\n  unicode-range: ${range};\n}`).join('\n');
+  const bytesFor = (url: string) => url.endsWith('fraunces/v38/latin.woff2') ? fraunces : new TextEncoder().encode(url);
+  const fetch = () => vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? googleCss : bytesFor(String(url)) as any));
+  const served = (file: string) => `/_typeroll/fonts/${sha(bytesFor(`${gstatic}${file}`)).slice(0, 32)}.woff2`;
+  const fonts = { heading: 'Fraunces', body: 'Inter' };
+
+  it('freezes the body and heading preloads and the faces to inline with the plan', async () => {
+    const frozen = await freezeSiteFonts(publication(fonts, { settings: { render_version: 29 } }), null, site, { fetchImpl: fetch() as any, delay });
+    expect(frozen.plan.preloads).toEqual([served('inter/v20/latin.woff2'), served('fraunces/v38/latin.woff2')]);
+    // Engines that read only `preload` keep the body file.
+    expect(frozen.plan.preload).toBe(served('inter/v20/latin.woff2'));
+    // Every rule of the published fonts.css, italics and other subsets included, with font-display kept.
+    expect(frozen.plan.faces_css).toBe(inlineFontFacesCss(frozen.theme_fonts!.css, isSelfHostedFontFile));
+    expect(cssFontFaces(frozen.plan.faces_css!)).toEqual(cssFontFaces(frozen.theme_fonts!.css));
+    expect(cssFontFaces(frozen.plan.faces_css!)).toHaveLength(6);
+    expect(frozen.plan.faces_css).toContain('font-display:swap');
+    expect(frozen.plan.faces_css).not.toMatch(/gstatic|</);
+    expect(selfHostedFontHead(frozen.plan, 29)).toEqual({ preloads: frozen.plan.preloads, facesCss: frozen.plan.faces_css });
+  });
+
+  it('keeps version 28 frozen output as it was, and fonts.css published for older engines', async () => {
+    const v28 = await freezeSiteFonts(publication(fonts, { settings: { render_version: 28 } }), null, site, { fetchImpl: fetch() as any, delay });
+    const v29 = await freezeSiteFonts(publication(fonts, { settings: { render_version: 29 } }), null, site, { fetchImpl: fetch() as any, delay });
+    expect(v28.plan.preloads).toBeUndefined();
+    expect(v28.plan.faces_css).toBeUndefined();
+    expect(selfHostedFontHead(v28.plan, 28)).toEqual({ preloads: [served('inter/v20/latin.woff2')], facesCss: null });
+    // The same files and stylesheet either way.
+    expect(v29.theme_fonts).toEqual(v28.theme_fonts);
+    const { preloads: _preloads, faces_css: _faces, ...rest } = v29.plan;
+    expect(rest).toEqual({ ...v28.plan, render_version: 29 });
+    const dir = makeTmpFixtures().dir;
+    await writeFrozenThemeFonts(dir, v29.theme_fonts!);
+    expect(await fs.readFile(path.join(dir, '_typeroll/fonts/fonts.css'), 'utf8')).toBe(v29.theme_fonts!.css);
+  });
+
+  it('preloads and inlines uploaded files the same way, also when Google loads from its CDN', async () => {
+    library.list.mockResolvedValue([uploaded(), uploaded({ id: 'italic', style: 'italic' })]);
+    library.read.mockImplementation(async (_org: string, _site: string, file: SiteFontFile) => file.id === 'italic' ? new TextEncoder().encode('italic bytes') : fraunces);
+    const frozen = await freezeSiteFonts(publication({ heading: 'Sofia Sans', body: 'Brand Serif', delivery: 'google' }, {
+      settings: { render_version: 29 }, pages: [{ id: 'home', content_mode: 'html', html_content: '<p>Some <em>emphasis</em></p>' }],
+    }), null, site, { fetchImpl: fetch() as any, delay });
+    const name = `/_typeroll/fonts/${sha(fraunces).slice(0, 32)}.woff2`;
+    expect(frozen.plan.preloads).toEqual([name]);
+    expect(cssFontFaces(frozen.plan.faces_css!).map(face => [face.style, face.url])).toEqual([['normal', name], ['italic', `/_typeroll/fonts/${sha(new TextEncoder().encode('italic bytes')).slice(0, 32)}.woff2`]]);
+  });
 });

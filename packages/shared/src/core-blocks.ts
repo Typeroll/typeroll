@@ -26,7 +26,7 @@ import { SITE_FIELD_BLOCK_TYPES } from './site-field-blocks.js';
 import { SNIPPET_BLOCK_TYPES } from './snippet-blocks.js';
 import { SHARE_BLOCK_TYPES } from './share-blocks.js';
 import type { BlockType } from './types.js';
-import { SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, READABLE_TEXT_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -734,6 +734,27 @@ const globalBlock: BlockType = {
   origin: 'core',
   created_at: ISO_EPOCH,
 };
+
+/** Version 28 styles of a block with one exact piece replaced, failing loudly if the source changed. */
+function readableStyles(type: BlockType, from: string, to: string): string {
+  const styles = blockOutputForVersion(type, READABLE_TEXT_RENDER_VERSION - 1).styles;
+  if (!styles.includes(from)) throw new Error(`${type.id}: render version 29 source changed (${from.slice(0, 60)})`);
+  return styles.replace(from, to);
+}
+
+// Render version 29: a caption takes the full text colour. Faded to .7, text
+// that just meets 4.5:1 (#767676 on white) fell to 2.6:1.
+image.render_versions = [{
+  from: READABLE_TEXT_RENDER_VERSION,
+  styles: readableStyles(image, 'font-size: 0.875rem; opacity: 0.7; text-align: center;', 'font-size: 0.875rem; text-align: center;'),
+}];
+// Render version 29: a button underlines its label on hover instead of fading.
+// The fade lightened the background behind white text on a light page: a
+// label at 4.5:1 dropped to about 3.4:1.
+button.render_versions!.push({
+  from: READABLE_TEXT_RENDER_VERSION,
+  styles: readableStyles(button, '.block-button-link:hover { opacity: 0.85; }', '.block-button-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }'),
+});
 
 export const CORE_BLOCK_TYPES: readonly BlockType[] = [
   section,

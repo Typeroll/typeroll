@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { ACCESSIBLE_MOTION_RENDER_VERSION, BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, DEFERRED_FILM_VIDEO_RENDER_VERSION, READABLE_DIMMING_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -51,6 +51,7 @@ const stats: BlockType = {
     { name: 'style', type: 'select', label: 'Look', options: ['plain', 'cards', 'divided'], option_labels: ['Plain', 'Cards', 'Line above'], default: 'plain' },
     { name: 'count_up', type: 'boolean', label: 'Count up when scrolled into view', default: true, help: 'Numbers count up from zero once. The final figure is in the page for search engines and visitors without script.' },
     { name: 'value_color', type: 'color', label: 'Figure color', min_render_version: 16 },
+    { name: 'phone_layout', type: 'select', label: 'Layout when narrow', options: ['stacked', 'beside'], option_labels: ['Stacked', 'Figure beside text'], default: 'stacked', min_render_version: 29, help: 'When the block is narrow, as on phones: "Figure beside text" shows one figure per row, the figure on the left and its label and description beside it, aligned at the top. Wider, the figures stay in columns.' },
   ],
   template: `<div data-block="stats" data-style="{{style}}" data-align="{{align}}" data-count-up="{{count_up}}" style="--cols:{{cols}}"><dl class="block-stats-list">{{#each items}}<div class="block-stats-item"><dt class="block-stats-label">{{label}}</dt><dd class="block-stats-value">{{value}}</dd>{{#description}}<dd class="block-stats-text">{{description}}</dd>{{/description}}</div>{{/each}}</dl></div>`,
   styles: `
@@ -462,6 +463,8 @@ const scrollFilm: BlockType = {
     { name: 'frames_phone', type: 'array', label: 'Phone frames (instead of a phone pattern)', help: 'Upright or smaller frames for phones, usually as many as the frames above.', fields: [{ name: 'src', type: 'image', label: 'Frame' }] },
     { name: 'video', type: 'url', label: 'Video file (instead of frames)', media: 'video',
       help: 'Plays as the page scrolls. It is smoothest when the video has a keyframe on every frame; frames are smoother still.' },
+    { name: 'video_phone', type: 'url', label: 'Video file on phones (optional)', media: 'video',
+      help: 'A smaller video with the same frames for screens up to 767 pixels wide, usually upright like phone frames (about 720 pixels wide). Without it phones load the video above.' },
     { name: 'poster', type: 'image', label: 'Still image', help: 'Shown before the film loads, without script and for reduced motion. Defaults to the first frame.' },
     { name: 'description', type: 'text', label: 'What the film shows', help: 'Read by screen readers.' },
     { name: 'length', type: 'select', label: 'Scroll length', options: ['short', 'medium', 'long'], option_labels: ['Short (2½ screens)', 'Medium (4 screens)', 'Long (6 screens)'], default: 'medium' },
@@ -519,7 +522,7 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
   if (!frames.length && pattern && count > 1) {
     for (var n = 0; n < count; n++) frames.push(pattern.replace(/\\{(n+)\\}/, function (_, pad) { var s = String(first + n); while (s.length < pad.length) s = '0' + s; return s; }));
   }
-  var videoSrc = el.getAttribute('data-film-video');
+  var videoSrc = (phone && el.getAttribute('data-film-video-phone')) || el.getAttribute('data-film-video');
   if (frames.length < 2 && !videoSrc) return;
   el.setAttribute('data-film-ready', '');
   var root = document.documentElement;
@@ -586,6 +589,16 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
     var apple = /iP(hone|ad|od)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /^((?!chrome|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent || '');
     var shown = function () { if (painted) return; painted = true; clearTimeout(waiting); el.setAttribute('data-film-drawn', ''); };
     var seek = function () { if (!video.duration || seeking) return; seeking = true; video.currentTime = want; };
+    // The whole file is let go when the film leaves the document or the page is
+    // discarded. A page kept for the back button (pagehide, persisted) keeps it.
+    var blob = '';
+    var revoke = function () { if (blob) { URL.revokeObjectURL(blob); blob = ''; } };
+    var release = function () {
+      window.addEventListener('pagehide', function (event) { if (!event.persisted) revoke(); });
+      if (typeof MutationObserver !== 'function') return;
+      var gone = new MutationObserver(function () { if (el.isConnected) return; gone.disconnect(); video.removeAttribute('src'); video.load(); revoke(); });
+      gone.observe(document.documentElement, { childList: true, subtree: true });
+    };
     // Safari scrubs smoothly only through a file it holds whole, so it gets
     // one; so does a browser whose first seek paints nothing. Without the
     // file (a server that refuses, say) the video loads as usual.
@@ -593,7 +606,7 @@ window.TyperollBlocks.register('core/scroll_film', function (el) {
       if (whole || typeof fetch !== 'function' || !window.URL || typeof URL.createObjectURL !== 'function') return false;
       whole = true;
       fetch(videoSrc).then(function (response) { if (!response.ok) throw new Error(String(response.status)); return response.blob(); })
-        .then(function (file) { seeking = false; primed = false; video.src = URL.createObjectURL(file); })
+        .then(function (file) { seeking = false; primed = false; video.src = blob = URL.createObjectURL(file); release(); })
         .catch(function () { if (!video.getAttribute('src')) video.src = videoSrc; });
       return true;
     };
@@ -776,7 +789,16 @@ window.TyperollBlocks.register('core/svg_animation', function (el) {
     var label = function () { toggle.setAttribute('aria-label', paused ? el.getAttribute('data-label-play') : el.getAttribute('data-label-pause')); toggle.textContent = paused ? '\\u25B6' : '\\u275A\\u275A'; };
     toggle.addEventListener('click', function () { paused = !paused; label(); if (!paused && progress >= 1) { clearTimeout(timer); cycle(); } });
     label();
-    el.querySelector('.block-svg-stage').appendChild(toggle);
+    // A button in a wrapper hidden from assistive technology (aria-hidden) or
+    // shown as one image (role="img") cannot be announced: the drawing takes
+    // those attributes, and the button beside it stays reachable.
+    var stage = el.querySelector('.block-svg-stage');
+    ['role', 'aria-label', 'aria-hidden'].forEach(function (name) {
+      if (!stage.hasAttribute(name)) return;
+      svg.setAttribute(name, stage.getAttribute(name));
+      stage.removeAttribute(name);
+    });
+    stage.appendChild(toggle);
     new IntersectionObserver(function (entries) {
       visible = entries[0].isIntersecting;
       clearTimeout(timer);
@@ -1004,6 +1026,224 @@ stats.render_versions = [...(stats.render_versions ?? []), {
 :is([data-block="section"][data-text-color], :is([data-block="container"], [data-block="semantic-container"])[data-text-color]:not([data-text-color=""])) [data-block="stats"]:not([data-value-color], [data-style="cards"]) .block-stats-value { color:inherit; }`,
 }];
 
+// ─── Render version 29 ─────────────────────────────────────────────────
+
+/** WCAG 2 contrast helpers for the version 29 runtimes: parse a computed colour, the ratio, text that is a node's own, the ratio a text needs. */
+const CONTRAST_JS = `
+    var parse = function (value) {
+      var m = /^rgba?\\(\\s*([\\d.]+)[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)(?:[\\s,\\/]+([\\d.]+)(%?))?\\s*\\)$/i.exec(value || '');
+      if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1)];
+      // A colour mixed with color-mix() is reported in this form.
+      m = /^color\\(srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+)(%?))?\\s*\\)$/i.exec(value || '');
+      return m ? [m[1] * 255, m[2] * 255, m[3] * 255, m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1)] : null;
+    };
+    var luminance = function (c) {
+      var f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    var ratio = function (a, b) { var x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    var texty = function (node) { for (var c = node.firstChild; c; c = c.nextSibling) if (c.nodeType === 3 && /\\S/.test(c.nodeValue)) return true; return false; };
+    var wants = function (style) { var size = parseFloat(style.fontSize) || 16, weight = parseInt(style.fontWeight, 10) || 400; return size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5; };
+`;
+
+/**
+ * Inactive scroll steps that stay readable. The step being read is at full
+ * strength and the others are faded with opacity (--steps-inactive, .4 by
+ * default). From render version 29 the script measures, with the page's own
+ * colours, the faintest fade at which every text in the steps still has WCAG
+ * 2 AA contrast against the solid colour behind it (4.5:1, 3:1 for large
+ * text: 24px, or 18.66px bold) and never fades further. A fade set in site
+ * CSS that already reads well is kept. Text over a picture, a gradient or a
+ * translucent layer cannot be measured and keeps the fade.
+ */
+const READABLE_STEPS_JS = `
+  (function () {${CONTRAST_JS}    var ground = function (node) {
+      for (; node && node.nodeType === 1; node = node.parentElement) {
+        var style = getComputedStyle(node), color = parse(style.backgroundColor);
+        if (style.backgroundImage && style.backgroundImage !== 'none') return null;
+        if (!color || color[3] === 0) continue;
+        return color[3] >= 1 ? color : null;
+      }
+      return /dark/.test(getComputedStyle(document.documentElement).colorScheme || '') ? null : [255, 255, 255, 1];
+    };
+    var set = parseFloat(getComputedStyle(el).getPropertyValue('--steps-inactive'));
+    var fade = isFinite(set) ? set : 0.4, needed = fade;
+    [].slice.call(el.querySelectorAll('.block-steps-title, .block-steps-text, .block-steps-text *'), 0, 80).forEach(function (node) {
+      if (!texty(node)) return;
+      var style = getComputedStyle(node), text = parse(style.color), back = ground(node);
+      if (!text || !back || text[3] === 0) return;
+      var want = wants(style);
+      for (var step = Math.ceil(needed * 100 - 1e-6); step <= 100; step++) {
+        var a = step / 100 * text[3];
+        if (step === 100 || ratio([0, 1, 2].map(function (i) { return back[i] + (text[i] - back[i]) * a; }), back) >= want) { needed = step / 100; break; }
+      }
+    });
+    if (needed > fade) el.style.setProperty('--steps-inactive', String(needed));
+  })();
+`;
+
+const scrollStepsV28 = blockOutputForVersion(scrollSteps, READABLE_DIMMING_RENDER_VERSION - 1);
+scrollSteps.render_versions = [...(scrollSteps.render_versions ?? []), {
+  from: READABLE_DIMMING_RENDER_VERSION,
+  script: swap(scrollStepsV28.script, "  el.setAttribute('data-enhanced', '');\n", `  el.setAttribute('data-enhanced', '');\n  // Render version 29: never fainter than readable.${READABLE_STEPS_JS}`),
+  // On wide screens the pictures beside the steps are decorative copies; each
+  // step's own picture, which carries the description, stays for screen
+  // readers instead of leaving the page (visually hidden, not display:none).
+  styles: swap(scrollStepsV28.styles, '  [data-block="scroll_steps"][data-enhanced] .block-steps-step-media { display:none; }',
+    '  [data-block="scroll_steps"][data-enhanced] .block-steps-step-media { position:absolute; inline-size:1px; block-size:1px; margin:0; overflow:hidden; clip-path:inset(50%); }'),
+}];
+
+// Film videos (render version 29). A video loads in one piece, and on Apple
+// devices as a whole file. It is still found a screen ahead, but before the
+// page has loaded it waits for the load event and a moment of idle time, so a
+// film right below the opening section does not compete with the first paint;
+// if the film reaches the screen first it starts at once. Frames, loaded
+// coarse to fine, start a screen ahead as before. A film without a still image
+// no longer has an image with an empty address: the description stays on an
+// empty element with role="img".
+const FILM_NEAR = `  // Frames load only when the film comes near the screen.
+  var near = new IntersectionObserver(function (entries) {
+    if (!entries[0].isIntersecting || started) return;
+    started = true; near.disconnect(); start(); schedule();
+  }, { rootMargin: '100% 0px' });
+  near.observe(el);
+`;
+const FILM_NEAR_V29 = `  // Frames load when the film is a screen away. A video then waits for the
+  // page's load event and idle time, unless the film reaches the screen first.
+  var onScreen = null;
+  var begin = function () { if (started) return; started = true; near.disconnect(); if (onScreen) onScreen.disconnect(); start(); schedule(); };
+  var near = new IntersectionObserver(function (entries) {
+    if (!entries[0].isIntersecting || started || onScreen) return;
+    if (frames.length >= 2 || document.readyState === 'complete') { begin(); return; }
+    onScreen = new IntersectionObserver(function (entries) { if (entries[0].isIntersecting) begin(); });
+    onScreen.observe(el);
+    window.addEventListener('load', function () { if (typeof window.requestIdleCallback === 'function') requestIdleCallback(begin, { timeout: 500 }); else setTimeout(begin, 0); });
+  }, { rootMargin: '100% 0px' });
+  near.observe(el);
+`;
+const FILM_POSTER = '<img class="block-film-poster" src="{{poster_src}}" alt="{{description}}" loading="lazy" decoding="async" />';
+const scrollFilmV28 = blockOutputForVersion(scrollFilm, DEFERRED_FILM_VIDEO_RENDER_VERSION - 1);
+scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
+  from: DEFERRED_FILM_VIDEO_RENDER_VERSION,
+  template: swap(scrollFilmV28.template, FILM_POSTER, `{{#poster_src}}${FILM_POSTER}{{/poster_src}}{{^poster_src}}<span class="block-film-poster"{{#description}} role="img" aria-label="{{description}}"{{/description}}></span>{{/poster_src}}`),
+  script: swap(scrollFilmV28.script, FILM_NEAR, FILM_NEAR_V29),
+}];
+
+/**
+ * Readable film captions (render version 29). Captions sit on unknown frames,
+ * so a panel or scrim must hold WCAG 2 AA for the worst frame: black for dark
+ * text, white for light text. White caption text on a black panel of opacity
+ * a over a white frame: the panel is rgb(255(1-a)); at .62 that is rgb(97),
+ * 6.2:1 for white and 4.67:1 for the secondary rgb(255 255 255 / .8) (it was
+ * .5: 3.98:1 and 3.17:1). The headline look has no panel; from version 29 a
+ * soft scrim sits behind its text, black at .5 for white text (3.98:1 for
+ * white, 3.17:1 for the secondary text, over 3:1 for text this large). The
+ * dark tone takes the site's text colour, so its panel and scrim (white, .6
+ * by default) are raised by the script, which measures each caption text's
+ * colour and size and chooses the lowest opacity at which it reaches 4.5:1
+ * (3:1 for large text) over both a black and a white frame; it never lowers
+ * the defaults or a value from site CSS (--film-panel, --film-scrim). The
+ * dark tone's secondary text is its text colour (it was 72 % of it).
+ */
+const SCROLL_FILM_V29_CSS = `
+/* Render version 29: captions keep WCAG 2 AA contrast over any frame */
+[data-block="scroll_film"] { --film-panel:.62; --film-scrim:.5; }
+[data-block="scroll_film"][data-caption-tone="dark"] { --film-panel:.6; --film-scrim:.6; --color-text-light:currentColor; }
+[data-block="scroll_film"][data-film-ready] .block-film-caption { background:rgb(0 0 0 / var(--film-panel)); }
+[data-block="scroll_film"][data-caption-tone="dark"][data-film-ready]:not([data-caption-look="headline"]) .block-film-caption { background:rgb(255 255 255 / var(--film-panel)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption { position:relative; isolation:isolate; --film-scrim-color:rgb(0 0 0 / var(--film-scrim)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-caption-tone="dark"][data-film-ready] .block-film-caption { --film-scrim-color:rgb(255 255 255 / var(--film-scrim)); }
+[data-block="scroll_film"][data-caption-look="headline"][data-film-ready] .block-film-caption::before { content:""; position:absolute; inset:-.1em -.25em; z-index:-1; border-radius:.25em; background:var(--film-scrim-color); box-shadow:0 0 1.5rem 1rem var(--film-scrim-color); }
+`.trim();
+
+const FILM_READY = "  el.setAttribute('data-film-ready', '');\n";
+const READABLE_CAPTIONS_JS = `  // Render version 29: a caption panel or scrim opaque enough for every caption text over any frame.
+  (function () {${CONTRAST_JS}    var headline = el.getAttribute('data-caption-look') === 'headline', name = headline ? '--film-scrim' : '--film-panel';
+    var layer = el.getAttribute('data-caption-tone') === 'dark' ? [255, 255, 255] : [0, 0, 0];
+    var mix = function (top, a, under) { return [0, 1, 2].map(function (i) { return under[i] + (top[i] - under[i]) * a; }); };
+    var set = parseFloat(getComputedStyle(el).getPropertyValue(name));
+    var base = isFinite(set) ? set : 1, needed = base;
+    var passes = function (text, want, a) {
+      return [[0, 0, 0], [255, 255, 255]].every(function (frame) { var ground = mix(layer, a, frame); return ratio(mix(text, text[3], ground), ground) >= want; });
+    };
+    [].slice.call(el.querySelectorAll('.block-film-caption, .block-film-caption *'), 0, 80).forEach(function (node) {
+      if (!texty(node)) return;
+      var style = getComputedStyle(node), text = parse(style.color), want = wants(style);
+      // A colour that fails even on a solid panel cannot be helped by one.
+      if (!text || text[3] === 0 || !passes(text, want, 1)) return;
+      for (var step = Math.ceil(needed * 100 - 1e-6); step <= 100; step++) if (passes(text, want, step / 100)) { needed = step / 100; break; }
+    });
+    if (needed > base) el.style.setProperty(name, String(needed));
+  })();
+`;
+const scrollFilmV29Video = blockOutputForVersion(scrollFilm, READABLE_TEXT_RENDER_VERSION);
+scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
+  from: READABLE_TEXT_RENDER_VERSION,
+  styles: `${scrollFilmV29Video.styles}\n${SCROLL_FILM_V29_CSS}`,
+  script: swap(scrollFilmV29Video.script, FILM_READY, FILM_READY + READABLE_CAPTIONS_JS),
+}];
+
+// Secondary text in the text colour around it (render version 29): the theme's
+// light text colour is not checked against every background a figure or a
+// drawing sits on (a dark section, a card), the text colour is.
+const statsV28 = blockOutputForVersion(stats, READABLE_TEXT_RENDER_VERSION - 1);
+/**
+ * Key figures beside their text when narrow (render version 29, phone_layout
+ * "beside"): one figure per row, the figure on the left and its label and
+ * description on the right, aligned at the top. The figures share one column
+ * (subgrid), so every label starts on the same line. Below 36rem of block
+ * width; wider, the figures stay in columns.
+ */
+const STATS_BESIDE_CSS = `@container (max-width: 36rem) {
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-list { grid-template-columns:max-content minmax(0, 1fr); column-gap:calc(var(--stats-gap) / 2); row-gap:calc(var(--stats-gap) * .75); }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-item { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; grid-auto-rows:min-content; align-items:start; justify-items:start; text-align:start; column-gap:inherit; row-gap:.25rem; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-value { grid-column:1; grid-row:1 / span 2; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-label, [data-block="stats"][data-phone-layout="beside"] .block-stats-text { grid-column:2; }
+  [data-block="stats"][data-phone-layout="beside"] .block-stats-label { padding-block-start:.3em; }
+}`;
+stats.render_versions = [...(stats.render_versions ?? []), {
+  from: READABLE_TEXT_RENDER_VERSION,
+  template: swap(statsV28.template, '<div data-block="stats" ', '<div data-block="stats"{{#phone_layout}} data-phone-layout="{{phone_layout}}"{{/phone_layout}} '),
+  styles: `${statsV28.styles}\n${STATS_BESIDE_CSS}\n/* Render version 29: readable descriptions */\n[data-block="stats"] .block-stats-text { color:inherit; }`,
+}];
+
+/**
+ * SVG animation motion (render version 29). Reduced motion (the visitor's
+ * setting, or the site's) shows the finished drawing, also to site CSS that
+ * reads --svg-progress or [data-svg-state]; a visitor who turns it on while a
+ * drawing runs gets the finished drawing at once. A paused loop shows the
+ * finished drawing, so no part is left half drawn or half transparent. A loop
+ * stops while it is off screen on every version.
+ */
+const SVG_REDUCED = "  if (!svg || el.getAttribute('data-static') === 'true') return;\n  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;\n";
+const SVG_REDUCED_V29 = `  if (!svg) return;
+  var motion = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null, still = false;
+  if (el.getAttribute('data-static') === 'true' || (motion && motion.matches)) { el.style.setProperty('--svg-progress', '1'); el.setAttribute('data-svg-state', 'done'); return; }
+`;
+const svgAnimationV28 = blockOutputForVersion(svgAnimation, ACCESSIBLE_MOTION_RENDER_VERSION - 1);
+svgAnimation.render_versions = [...(svgAnimation.render_versions ?? []), {
+  from: ACCESSIBLE_MOTION_RENDER_VERSION,
+  script: [
+    [SVG_REDUCED, SVG_REDUCED_V29],
+    ['    p = clamp(p);\n', '    p = still ? 1 : clamp(p);\n'],
+    ['  render(0);\n', `  render(0);
+  if (motion && typeof motion.addEventListener === 'function') motion.addEventListener('change', function () {
+    if (!motion.matches) return;
+    still = true; cancelAnimationFrame(frame); clearTimeout(timer); render(1);
+    if (toggle) toggle.hidden = true;
+  });
+`],
+    ['if (!visible || paused) return;', 'if (!visible || paused || still) return;'],
+    ["toggle.addEventListener('click', function () { paused = !paused; label(); if (!paused && progress >= 1) { clearTimeout(timer); cycle(); } });",
+      "toggle.addEventListener('click', function () { paused = !paused; label(); clearTimeout(timer); cancelAnimationFrame(frame); if (paused) render(1); else cycle(); });"],
+  ].reduce((script, [from, to]) => swap(script, from, to), svgAnimationV28.script),
+}];
+const svgAnimationV29Motion = blockOutputForVersion(svgAnimation, READABLE_TEXT_RENDER_VERSION);
+svgAnimation.render_versions = [...(svgAnimation.render_versions ?? []), {
+  from: READABLE_TEXT_RENDER_VERSION,
+  styles: `${svgAnimationV29Motion.styles}\n/* Render version 29: a readable caption */\n[data-block="svg_animation"] .block-svg-caption { color:inherit; }`,
+}];
+
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];
 
 const STORY_BLOCK_IDS = new Set(STORY_BLOCK_TYPES.map(type => type.id));
@@ -1094,7 +1334,10 @@ export function prepareStoryBlock(blockType: BlockType, data: Record<string, unk
       if (scrollFilmFrames(data.frames_pattern_phone, data.frame_count, data.frame_first ?? 1).length) attrs['data-film-pattern-phone'] = String(data.frames_pattern_phone).trim();
       return attrs;
     }
-    if (video) return { 'data-film-video': video };
+    if (video) {
+      const phone = videoFileAddress(data.video_phone);
+      return { 'data-film-video': video, ...(phone ? { 'data-film-video-phone': phone } : {}) };
+    }
   }
   return {};
 }

@@ -263,6 +263,8 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['section', 'hero', 'cta'].flatMap(type => [[`core/${type}.overlay_side`, { overlay_style: 'gradient', background_image: '/bg.jpg' }], [`core/${type}.text_panel_shape`, { text_panel: 'dark_glass' }]])),
     'core/container.overlay_side': { overlay_style: 'gradient', background_video: '/bg.mp4' },
     'core/scroll_film.frames_phone': { frames: [{ src: '/d1.webp' }, { src: '/d2.webp' }] },
+    'core/scroll_film.video_phone': { video: '/film.mp4' },
+    'core/hero.video_phone': { video_url: '/bg.mp4' },
     'core/announcement_bar.link_label': { link_url: '/more/' },
     'core/cta.image_alt': { background_image: '/bg.jpg', image_position: 'left' },
     'core/navigation_menu.toggle_label': { show_toggle_label: true },

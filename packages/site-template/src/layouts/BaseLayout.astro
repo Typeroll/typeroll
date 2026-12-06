@@ -1,6 +1,6 @@
 ---
 import type { BreadcrumbItem, ContentType, ExtensionRuntimeSnapshot, Page, SiteApps, SiteSettings } from '@typeroll/shared';
-import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, SELF_HOSTED_FONTS_DIRECTORY, FONT_PLAN_RENDER_VERSION, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS } from '@typeroll/shared';
+import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS } from '@typeroll/shared';
 import SEOHead from '../components/SEOHead.astro';
 import CookieConsent from '../components/CookieConsent.astro';
 // Inlined rather than imported: from render version 14 they go into cascade
@@ -157,7 +157,12 @@ const selfHostedFonts = fontPlan
 const googleFontUrl = fontPlan
   ? (fontDelivery(settings.fonts) === 'google' ? fontPlan.google_css_url : null)
   : selfHostedFonts ? null : googleFontsCssUrl(googleFontFamilies);
-const fontStylesheetUrl = selfHostedFonts ? SELF_HOSTED_FONTS_CSS_PATH : googleFontUrl;
+// Render version 29 inlines the self-hosted @font-face rules the frozen plan
+// carries instead of linking fonts.css, and preloads the body and heading
+// files (fontPreloads); fonts.css stays published for older engines and caches.
+const fontHead = selfHostedFontHead(fontPlan, renderVersion);
+const inlineFontFaces = selfHostedFonts ? fontHead.facesCss : null;
+const fontStylesheetUrl = selfHostedFonts ? (inlineFontFaces ? null : SELF_HOSTED_FONTS_CSS_PATH) : googleFontUrl;
 // Uploaded fonts are always served from this origin, also when Google's load from its CDN.
 const extraGoogleFontUrl = selfHostedFonts && googleFontUrl ? googleFontUrl : null;
 const serviceStylesheets = fontPlan?.service_stylesheets ?? [];
@@ -168,7 +173,6 @@ const existingConnectionOrigins = new Set([
   ...(googleFontUrl ? ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'] : []),
   ...serviceOrigins.flatMap(({ origin, fonts }) => [origin, fonts]),
 ]);
-const fontPreload = renderVersion >= FONT_PLAN_RENDER_VERSION && fontPlan?.preload?.startsWith(SELF_HOSTED_FONTS_DIRECTORY) ? fontPlan.preload : null;
 
 // CLS guard: while the Google webfont is loading, the browser uses the
 // generic fallback (Arial / sans-serif). When the webfont arrives and
@@ -221,7 +225,8 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
         <noscript><link rel="stylesheet" href={fontStylesheetUrl} /></noscript>
       </>
     )}
-    {fontPreload && <link rel="preload" as="font" type="font/woff2" crossorigin href={fontPreload} />}
+    {inlineFontFaces && <style data-tr-fonts set:html={styleElementText(inlineFontFaces)} />}
+    {fontHead.preloads.map(href => <link rel="preload" as="font" type="font/woff2" crossorigin href={href} />)}
     {extraGoogleFontUrl && (
       <>
         <link rel="preload" as="style" href={extraGoogleFontUrl} onload="this.onload=null;this.rel='stylesheet'" />
