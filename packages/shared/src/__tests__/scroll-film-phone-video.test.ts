@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"settings": {"handleDisabledFileLoadingAsSuccess": true}}
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildCoreBlockRegistry, blockOutputForVersion, renderBlocks } from '../index';
+import { buildCoreBlockRegistry, blockOutputForVersion, renderBlocks, SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION } from '../index';
 import type { Block } from '../index';
 
 // A scroll film's video can have a smaller copy for phones (video_phone, every
-// render version: it is opt-in and changes nothing until set).
+// render version: it is opt-in and changes nothing until set), and from render
+// version 29 a video starts loading a quarter of a screen ahead instead of a
+// whole screen, so a film right below the opening section is not part of the
+// page's first download.
 const registry = buildCoreBlockRegistry();
 const type = registry.get('core/scroll_film')!;
 const film = (data: Record<string, unknown>): Block => ({ id: 'f', type: 'core/scroll_film', data: { poster: '/media/still.jpg', ...data } });
@@ -42,7 +45,7 @@ describe('scroll film phone video', () => {
       .toContain('data-film-video-phone="/media/film-phone.mp4"');
   });
 
-  for (const version of [26, 28]) {
+  for (const version of [26, 28, 29]) {
     it(`plays the phone video on phones and the large one elsewhere (render version ${version})`, () => {
       const block = film({ video: '/media/film.mp4', video_phone: '/media/film-phone.mp4' });
       expect(mount(block, version, { phone: true }).video!.getAttribute('src')).toBe('/media/film-phone.mp4');
@@ -51,7 +54,23 @@ describe('scroll film phone video', () => {
   }
 
   it('plays the large video on phones when there is no phone video', () => {
-    expect(mount(film({ video: '/media/film.mp4' }), 28, { phone: true }).video!.getAttribute('src')).toBe('/media/film.mp4');
+    expect(mount(film({ video: '/media/film.mp4' }), 29, { phone: true }).video!.getAttribute('src')).toBe('/media/film.mp4');
   });
 
+  it('loads a video a quarter of a screen ahead from render version 29, a screen ahead before', () => {
+    expect(SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION).toBe(29);
+    expect(mount(film({ video: '/media/film.mp4' }), 28).margins).toEqual(['100% 0px']);
+    expect(mount(film({ video: '/media/film.mp4' }), 29).margins).toEqual(['25% 0px']);
+  });
+
+  it('still loads frames a screen ahead on render version 29', () => {
+    const frames = [{ src: '/media/f1.webp' }, { src: '/media/f2.webp' }];
+    expect(mount(film({ frames }), 29).margins).toEqual(['100% 0px']);
+  });
+
+  it('changes neither markup nor styles of existing films between render versions 28 and 29', () => {
+    const block = film({ video: '/media/film.mp4' });
+    expect(renderBlocks([block], { registry, renderVersion: 29 })).toBe(renderBlocks([block], { registry, renderVersion: 28 }));
+    expect(blockOutputForVersion(type, 29).styles).toBe(blockOutputForVersion(type, 28).styles);
+  });
 });

@@ -209,7 +209,10 @@ New blocks (any render version):
   message changes. Put it at the top of the header template.
 - `core/scroll_steps`: steps that scroll past a picture that stays in place
   and changes with the step. On phones, without script and in narrow columns,
-  each step shows its picture above its text.
+  each step shows its picture above its text. The steps not being read are
+  faded (`--steps-inactive`, default 0.4); from render version 29 never so
+  far that their text drops below WCAG 2 AA contrast (4.5:1, 3:1 for large
+  text) against the solid colour behind it.
 - `core/scroll_film`: a film that plays frame by frame as the page scrolls,
   with captions that show between two points of the film (`start`, `end` in
   percent). Give the frames as an address pattern (`frames_pattern` such as
@@ -233,7 +236,9 @@ New blocks (any render version):
   background). The default light tone is white, with a soft shadow on
   headlines. `video_phone` is an optional smaller copy of the video for
   screens up to 767 px wide, usually upright like phone frames and about
-  720 px wide; phones then download it instead of the large file.
+  720 px wide; phones then download it instead of the large file. From
+  render version 29 a video starts loading a quarter of a screen before the
+  film reaches the screen (frames still a whole screen ahead).
 
 - `core/svg_animation`: an SVG drawing (`svg`, pasted markup; scripts and
   event attributes are removed) that animates. `effect`: `draw` (all lines

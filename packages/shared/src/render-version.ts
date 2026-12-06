@@ -302,7 +302,20 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Headings (H1 to H6) hyphenate long words in the page language, so a long word such as a Swedish compound wraps with a hyphen instead of breaking at an arbitrary letter or overflowing on phones. Only words of at least 10 letters break, with at least 4 letters on each side. A style\'s own CSS can turn it off with hyphens: manual.',
     ],
   },
+  {
+    version: 29, core_version: '0.3.93', title: 'Readable inactive scroll steps, and scroll film videos that load closer to the screen',
+    changes: [
+      'Scroll steps that are not being read are faded only as far as their text stays readable: at least 4.5:1 contrast against the colour behind it, 3:1 for large text (WCAG 2 AA). The fade is measured on the page with the step\'s own colours, so it adapts to dark sections and custom text colours; a fade set in site CSS (--steps-inactive) that already reads well is kept. Before, inactive steps were faded to 40% opacity, which on a light page left dark text at about 2.5:1. Steps over a picture or gradient, whose contrast cannot be measured, keep the fade.',
+      'A scroll film with a video starts loading it when the film is a quarter of a screen away instead of a whole screen, so a film placed right below the opening section no longer downloads with the page. Until the video has a frame to show, the film shows its still image, as before. Films made of frames still start loading a screen ahead.',
+    ],
+  },
 ];
+
+/** Render version from which inactive scroll steps keep WCAG AA contrast (story-blocks.ts). Apps can read it from `<html data-tr-render>`. */
+export const READABLE_DIMMING_RENDER_VERSION = 29;
+
+/** Render version from which a scroll film's video starts loading a quarter of a screen ahead instead of a whole screen (story-blocks.ts). */
+export const SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION = 29;
 
 /** Render version from which a style's own CSS overrides the style's text size (site-styles.ts). */
 export const STYLE_CSS_SIZE_RENDER_VERSION = 28;

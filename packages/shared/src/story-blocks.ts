@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, READABLE_DIMMING_RENDER_VERSION, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -1013,6 +1013,75 @@ stats.render_versions = [...(stats.render_versions ?? []), {
   styles: `${statsV25.styles}
 /* Render version 26: figures follow an explicit text colour around them */
 :is([data-block="section"][data-text-color], :is([data-block="container"], [data-block="semantic-container"])[data-text-color]:not([data-text-color=""])) [data-block="stats"]:not([data-value-color], [data-style="cards"]) .block-stats-value { color:inherit; }`,
+}];
+
+// ─── Render version 29 ─────────────────────────────────────────────────
+
+/**
+ * Inactive scroll steps that stay readable. The step being read is at full
+ * strength and the others are faded with opacity (--steps-inactive, .4 by
+ * default). From render version 29 the script measures, with the page's own
+ * colours, the faintest fade at which every text in the steps still has WCAG
+ * 2 AA contrast against the solid colour behind it (4.5:1, 3:1 for large
+ * text: 24px, or 18.66px bold) and never fades further. A fade set in site
+ * CSS that already reads well is kept. Text over a picture, a gradient or a
+ * translucent layer cannot be measured and keeps the fade.
+ */
+const READABLE_STEPS_JS = `
+  (function () {
+    var parse = function (value) {
+      var m = /^rgba?\\(\\s*([\\d.]+)[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)(?:[\\s,\\/]+([\\d.]+)(%?))?\\s*\\)$/i.exec(value || '');
+      if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1)];
+      // A colour mixed with color-mix() is reported in this form.
+      m = /^color\\(srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+)(%?))?\\s*\\)$/i.exec(value || '');
+      return m ? [m[1] * 255, m[2] * 255, m[3] * 255, m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1)] : null;
+    };
+    var luminance = function (c) {
+      var f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    var ratio = function (a, b) { var x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    var ground = function (node) {
+      for (; node && node.nodeType === 1; node = node.parentElement) {
+        var style = getComputedStyle(node), color = parse(style.backgroundColor);
+        if (style.backgroundImage && style.backgroundImage !== 'none') return null;
+        if (!color || color[3] === 0) continue;
+        return color[3] >= 1 ? color : null;
+      }
+      return /dark/.test(getComputedStyle(document.documentElement).colorScheme || '') ? null : [255, 255, 255, 1];
+    };
+    var texty = function (node) { for (var c = node.firstChild; c; c = c.nextSibling) if (c.nodeType === 3 && /\\S/.test(c.nodeValue)) return true; return false; };
+    var set = parseFloat(getComputedStyle(el).getPropertyValue('--steps-inactive'));
+    var fade = isFinite(set) ? set : 0.4, needed = fade;
+    [].slice.call(el.querySelectorAll('.block-steps-title, .block-steps-text, .block-steps-text *'), 0, 80).forEach(function (node) {
+      if (!texty(node)) return;
+      var style = getComputedStyle(node), text = parse(style.color), back = ground(node);
+      if (!text || !back || text[3] === 0) return;
+      var size = parseFloat(style.fontSize) || 16, weight = parseInt(style.fontWeight, 10) || 400;
+      var want = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+      for (var step = Math.ceil(needed * 100 - 1e-6); step <= 100; step++) {
+        var a = step / 100 * text[3];
+        if (step === 100 || ratio([0, 1, 2].map(function (i) { return back[i] + (text[i] - back[i]) * a; }), back) >= want) { needed = step / 100; break; }
+      }
+    });
+    if (needed > fade) el.style.setProperty('--steps-inactive', String(needed));
+  })();
+`;
+
+const scrollStepsV28 = blockOutputForVersion(scrollSteps, READABLE_DIMMING_RENDER_VERSION - 1);
+scrollSteps.render_versions = [...(scrollSteps.render_versions ?? []), {
+  from: READABLE_DIMMING_RENDER_VERSION,
+  script: swap(scrollStepsV28.script, "  el.setAttribute('data-enhanced', '');\n", `  el.setAttribute('data-enhanced', '');\n  // Render version 29: never fainter than readable.${READABLE_STEPS_JS}`),
+}];
+
+// A video loads in one piece, and on Apple devices as a whole file: it starts
+// a quarter of a screen ahead, so a film right below the opening section does
+// not download with the page. Frames, loaded coarse to fine, still start a
+// screen ahead.
+const scrollFilmV28 = blockOutputForVersion(scrollFilm, SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION - 1);
+scrollFilm.render_versions = [...(scrollFilm.render_versions ?? []), {
+  from: SCROLL_FILM_NEAR_VIDEO_RENDER_VERSION,
+  script: swap(scrollFilmV28.script, "  }, { rootMargin: '100% 0px' });", "  }, { rootMargin: frames.length >= 2 ? '100% 0px' : '25% 0px' });"),
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];
