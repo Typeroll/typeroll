@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.94
+
+- Publish MCP 0.45.178, whose `list_media` accepts `q` and `type`; existing tool contracts remain compatible.
+- The media library can be searched over the API: `GET /api/v1/sites/{site}/media` and MCP `list_media` accept `q`, which keeps files whose filename, title, alt text or caption contain every word, ignoring case and accents, and `type` (`image`, `video`, `pdf`, `audio`, `other`; the API also takes several separated by commas), which keeps those kinds of file. Both apply before the cursor, so pages of a search stay complete. Without them the list is unchanged.
+- One media picker for the whole portal: choosing an image, a video or a file in the editors opens a dialog that searches the whole library on the server as you type (filename, title, alt text and caption), filters by kind, loads more as you scroll and works with the keyboard. It used to load the entire library into a small panel and search only file names. A media field now shows its chosen file's thumbnail and readiness without opening the picker.
+- Native app admins can open the same picker with `sdk.media.pick({ kinds, multiple, title, confirmLabel, selected, marks })`. It resolves with the chosen files' id, library address and descriptive fields, never their storage details.
+- The publication impact estimate (`get_publication_impact`, `get_publication_plan`) asks each app for its default markup as a publication does, once and without retries, and keeps the previous publication's markup for any mount the app does not answer. Media an app shows only through that markup, such as the files of an Advanced Design variant, were listed as removed although the build publishes them.
+
 ## 0.3.93
 
 - Publish MCP 0.45.177, which accepts render version 29 and the new fields `video_phone` (`core/scroll_film`, `core/hero`) and `phone_layout` (`core/stats`); existing tool contracts remain compatible.

@@ -1,33 +1,15 @@
 import { useRef } from 'react';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
-import { preparedImageSource } from '../lib/media/prepared-image-source';
+import { thumbnailSource } from '../lib/media/thumbnail-source';
+import { mediaKind, mediaMatches, searchWords, type MediaKind } from '../lib/media/media-search';
 
-/** What a media item is, for its thumbnail, the type filter and which fields may use it. */
-export type MediaKind = 'image' | 'video' | 'pdf' | 'audio' | 'other';
+export { mediaKind, type MediaKind } from '../lib/media/media-search';
 export type MediaFilter = 'all' | MediaKind;
-
-export function mediaKind(item: Pick<Media, 'mime_type' | 'filename'>): MediaKind {
-  const type = (item.mime_type ?? '').toLowerCase();
-  const name = (item.filename ?? '').toLowerCase();
-  if (type.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|heif|jxl)$/.test(name)) return 'image';
-  if (type.startsWith('video/') || /\.(mp4|m4v|webm|mov)$/.test(name)) return 'video';
-  if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
-  if (type.startsWith('audio/') || /\.(mp3|wav|ogg|oga|m4a)$/.test(name)) return 'audio';
-  return 'other';
-}
 
 const LABELS: Record<MediaFilter, string> = { all: 'All', image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
 
-/** The smallest prepared image variant that still fills a thumbnail, else the original. */
-export function thumbnailSource(item: Media, width: number): string {
-  const prepared = preparedImageSource(item, width);
-  if (prepared) return prepared;
-  if (item.preparation?.recipe === 'v3') return item.cdn_url;
-  const variants = (item.variants ?? []).filter((variant) => variant.cdn_url && variant.width && variant.width >= width);
-  variants.sort((a, b) => (a.width ?? 0) - (b.width ?? 0) || (a.format === 'webp' ? -1 : 1));
-  return variants[0]?.cdn_url ?? item.cdn_url;
-}
+export { thumbnailSource } from '../lib/media/thumbnail-source';
 
 const extension = (item: Media) => (item.filename.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? item.mime_type?.split('/')[1] ?? 'file').toUpperCase();
 
@@ -93,12 +75,12 @@ export function MediaKindFilter({ items, value, onChange, kinds }: { items: Medi
 }
 
 export function filterMedia(items: Media[], filter: MediaFilter, query = '', kinds?: MediaKind[]): Media[] {
-  const text = query.trim().toLowerCase();
+  const words = searchWords(query);
   return items.filter((item) => {
     const kind = mediaKind(item);
     if (kinds && !kinds.includes(kind)) return false;
     if (filter !== 'all' && kind !== filter) return false;
-    return !text || item.filename.toLowerCase().includes(text) || (item.alt_text ?? '').toLowerCase().includes(text) || (item.title ?? '').toLowerCase().includes(text);
+    return mediaMatches(item, words);
   });
 }
 

@@ -26,7 +26,7 @@ import { resolveExtensionVersion } from '../../lib/extensions/resolution';
 import { buildExtensionRuntimeSnapshot } from '../../lib/extensions/runtime-snapshot';
 import { verifyExtensionAssets } from '../../lib/extensions/assets';
 import { ContractCallError, listExtensionVariants } from '../../lib/extensions/contract-calls';
-import { collectContractMounts, ContractMarkupUnavailableError, prepareExtensionMarkup } from '../../lib/extensions/contract-markup';
+import { collectContractMounts, ContractMarkupUnavailableError, estimateExtensionMarkup, prepareExtensionMarkup } from '../../lib/extensions/contract-markup';
 import { extensionBlockType } from '../../lib/extensions/provision';
 import { resolveAppFormEndpoint } from '../../lib/apps/form-endpoint';
 import { publicationConfigDigest } from '../../lib/publishing/derivation-providers';
@@ -353,6 +353,20 @@ describe('default markup at publication', () => {
     expect(partial).toBeInstanceOf(ContractMarkupUnavailableError);
     expect(partial.missing.map((item) => `${item.component_id}|${item.variant}|${item.language}`).sort()).toEqual(keys.slice(1));
     await expect(prepareExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: null })).rejects.toThrow('could not provide the default markup');
+  });
+
+  it('estimates the markup for an impact check once, keeping the previous markup when the app fails', async () => {
+    const { installation, snapshot, frozen } = await site();
+    const keys = ['next-occurrence|lunch-page|sv', 'next-occurrence|series-7|en', 'next-occurrence|standard|en', 'next-occurrence|standard|sv'];
+    transport.answer.mockImplementation(answerAll);
+    expect(Object.keys((await estimateExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot }))!.apps[installation.id]!.markup).sort()).toEqual(keys);
+    transport.calls.length = 0;
+    transport.answer.mockReset().mockRejectedValue(dnsFailure());
+    const prior: FrozenExtensionMarkup = { format: 1, default_language: 'sv', apps: { [installation.id]: { extension_id: ID, markup: { [keys[0]!]: '<p>Förra</p>' }, assets: [], styles: [] } } };
+    const estimate = await estimateExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen, snapshot, prior: { extension_markup: prior } });
+    expect(transport.calls).toHaveLength(1);
+    expect(estimate!.apps[installation.id]!.markup).toEqual({ [keys[0]!]: '<p>Förra</p>' });
+    expect(await estimateExtensionMarkup({ orgId: OWNER, siteId: SITE, frozen: { pages: [] }, snapshot })).toBeUndefined();
   });
 
   it('changes nothing for a site without contract mounts', async () => {

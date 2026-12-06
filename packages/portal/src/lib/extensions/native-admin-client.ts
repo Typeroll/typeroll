@@ -1,3 +1,6 @@
+import type { Media } from '@typeroll/shared';
+import { MEDIA_KINDS, mediaKind, type MediaKind } from '../media/media-search';
+import { openMediaPicker, type MediaPickerOptions } from '../media/media-picker-dialog';
 export interface AdminDescriptor {
   issuer: string; org_id: string; site_id: string; installation_id: string;
   version: string; permission: string;
@@ -22,6 +25,55 @@ export interface PortalAppSdk {
   navigate(path: string): void;
   notify(message: string, kind?: 'success' | 'error'): void;
   setDirty(dirty: boolean): void;
+  /** The site's media library, in the same picker the editors use. */
+  media: { pick(options?: AppMediaPickOptions): Promise<AppMediaFile[] | null> };
+}
+
+/** What an app asks the media picker for. */
+export interface AppMediaPickOptions {
+  /** Kinds to offer: image, video, pdf, audio, other. Every kind when omitted. */
+  kinds?: MediaKind[];
+  multiple?: boolean;
+  title?: string;
+  confirmLabel?: string;
+  /** Files already chosen, by id or library address. */
+  selected?: string[];
+  /** A short label on some files' tiles, by media id. */
+  marks?: Record<string, string>;
+}
+
+/** A chosen file as an app receives it: what it may show or store, nothing internal. */
+export interface AppMediaFile {
+  id: string;
+  /** The media library address that content and block fields use. */
+  url: string;
+  filename: string; title: string | null; alt_text: string | null; caption: string | null;
+  mime_type: string | null; kind: MediaKind;
+  width: number | null; height: number | null; size_bytes: number | null; created_at: string | null;
+}
+
+const text = (value: unknown, max: number) => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
+
+/** The picker options an app asked for, checked: an app's admin module is not portal code. */
+export function appPickOptions(raw: unknown): Omit<MediaPickerOptions, 'siteId' | 'signal'> {
+  const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const kinds = Array.isArray(value.kinds) ? value.kinds.filter((kind): kind is MediaKind => MEDIA_KINDS.includes(kind as MediaKind)) : [];
+  const selected = Array.isArray(value.selected) ? value.selected.filter((id): id is string => typeof id === 'string' && id.length <= 2048).slice(0, 200) : [];
+  const marks: Record<string, string> = {};
+  if (value.marks && typeof value.marks === 'object' && !Array.isArray(value.marks))
+    for (const [id, label] of Object.entries(value.marks as Record<string, unknown>).slice(0, 500)) { const mark = text(label, 24); if (mark && id.length <= 200) marks[id] = mark; }
+  return {
+    ...(kinds.length ? { kinds } : {}), multiple: value.multiple === true, title: text(value.title, 120), confirmLabel: text(value.confirmLabel, 40), selected, marks,
+  };
+}
+
+export function appMediaFile(item: Media): AppMediaFile {
+  const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return {
+    id: item.id, url: item.cdn_url, filename: item.filename, title: item.title ?? null, alt_text: item.alt_text ?? null, caption: item.caption ?? null,
+    mime_type: item.mime_type ?? null, kind: mediaKind(item), width: number(item.width), height: number(item.height), size_bytes: number(item.size_bytes),
+    created_at: item.created_at ?? null,
+  };
 }
 
 export function appApiUrl(base: string, path: string): string {
@@ -138,6 +190,12 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
       },
       notify(message, kind = 'success') { notices.textContent = message; notices.className = kind === 'error' ? 'alert alert--error' : 'alert alert--success'; },
       setDirty(value) { dirty = value; },
+      media: {
+        async pick(options) {
+          const chosen = await openMediaPicker({ ...appPickOptions(options), siteId, signal: abort.signal });
+          return chosen ? chosen.map(appMediaFile) : null;
+        },
+      },
     };
     window.addEventListener('beforeunload', beforeUnload);
     document.addEventListener('click', links, true);

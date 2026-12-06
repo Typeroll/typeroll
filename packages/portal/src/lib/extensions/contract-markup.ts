@@ -13,7 +13,8 @@
 // the job. A mount the previous publication cannot fill fails the publication
 // (fail closed) instead of publishing an empty app component. A preview asks
 // the same way for the mounts of the page it renders (preview-markup.ts),
-// without retries, and never fails on it.
+// without retries, and never fails on it. An impact estimate asks for every
+// mount once, without retries, and never fails either (estimateExtensionMarkup).
 
 import { createHash } from 'node:crypto';
 import {
@@ -329,4 +330,25 @@ export async function prepareExtensionMarkup(args: {
   const { mounts, defaultLanguage, locations } = collectContractMounts(args.frozen, args.snapshot);
   if (!mounts.size) return { warnings: [] };
   return requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: args.retryDelaysMs ?? PUBLICATION_RETRY_DELAYS_MS, failClosed: { locations } });
+}
+
+/**
+ * The markup a publication would freeze, for a read-only impact estimate. Media
+ * an app shows (for example an Advanced Design variant's files) are referenced
+ * only from this markup, so an estimate without it reports them as removed while
+ * the build keeps them. Each app is asked once without retries; a mount it does
+ * not answer keeps the previous publication's markup, and nothing fails.
+ */
+export async function estimateExtensionMarkup(args: {
+  orgId: string;
+  siteId: string;
+  frozen: Record<string, any>;
+  snapshot: Pick<ExtensionRuntimeSnapshot, 'installations'>;
+  prior?: { extension_markup?: FrozenExtensionMarkup } | null;
+  request?: ContractMarkupRequest;
+}): Promise<FrozenExtensionMarkup | undefined> {
+  const { mounts, defaultLanguage } = collectContractMounts(args.frozen, args.snapshot);
+  if (!mounts.size) return undefined;
+  try { return (await requestContractMarkup({ ...args, mounts, defaultLanguage, retryDelaysMs: [] })).markup; }
+  catch { return args.prior?.extension_markup; }
 }
