@@ -145,9 +145,12 @@ export function deployButtonState(input: { job: { status: string; phase?: string
   if (job?.status === 'running') { const phase = customerPhase(job); return { label: phase ? `${phase}…` : 'Building…', done: false }; }
   const neverDeployed = changes ? changes.never_deployed : !input.lastDeployedAt;
   const count = changes && !neverDeployed ? deployableChangeCount(changes) : null;
-  // The change list this menu loaded predates a publication that just finished here.
-  if (job?.status === 'succeeded' && (input.ranHere || count === 0))
-    return { label: job.pages_cache_retention?.length ? 'Deployed · cache warning' : 'Deployed ✓', done: true };
+  // The change list this menu loaded predates a publication that just finished
+  // here. Only that one is known to include everything: the list can miss
+  // changes (an unverified comparison, a new Core release), so a deploy stays
+  // possible otherwise.
+  if (job?.status === 'succeeded' && input.ranHere)
+    return job.pages_cache_retention?.length ? { label: 'Deployed · cache warning', done: false } : { label: 'Deployed ✓', done: true };
   if (neverDeployed) return { label: 'Deploy site', done: false };
   if (count) return { label: `Deploy ${count} ${count === 1 ? 'change' : 'changes'}`, done: false };
   if (job?.status === 'failed') return { label: 'Retry deploy', done: false };

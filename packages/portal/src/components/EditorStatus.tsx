@@ -108,7 +108,9 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   // counts this page was rendered with predate it (the page reloads shortly).
   const ranHere = useRef(false);
   if (busy) ranHere.current = true;
-  const upToDate = job?.status === 'succeeded' && (ranHere.current || !pendingDeploy);
+  // Only a publication watched here is known to include everything: the pending
+  // count covers pages and partials, not settings, media, menus or a new Core.
+  const upToDate = job?.status === 'succeeded' && ranHere.current;
 
   async function go() {
     if (busy) return;
@@ -144,7 +146,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
     if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : 'Running…'; }
-    if (job.status === 'succeeded') return upToDate ? 'Deployed ✓' : 'Deploy →';
+    if (job.status === 'succeeded') return upToDate ? 'Deployed ✓' : pendingDeploy ? 'Deploy →' : 'Redeploy';
     return 'Rebuild…';
   })();
   const notice = busy ? customerVerificationNotice(job, siteId) : null;

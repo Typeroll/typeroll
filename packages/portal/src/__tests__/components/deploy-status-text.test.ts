@@ -42,11 +42,12 @@ it('offers to deploy the pending changes after an earlier successful deploy', as
   expect(deployButton(container).disabled).toBe(false);
 });
 
-it('shows a finished deploy as done and disabled when nothing is pending', async () => {
+it('keeps a redeploy possible after an earlier deploy when nothing is known to be pending', async () => {
+  // The change list can miss settings, media or a new Core release: only a deploy watched here is known to be complete.
   stubApi({ latest: succeeded });
   const container = await mount(menu()); await openMenu(container);
-  expect(deployButton(container).textContent).toBe('Deployed ✓');
-  expect(deployButton(container).disabled).toBe(true);
+  expect(deployButton(container).textContent).toBe('Redeploy site');
+  expect(deployButton(container).disabled).toBe(false);
 });
 
 it('labels the deploy button from the job and the pending changes', () => {
@@ -58,6 +59,8 @@ it('labels the deploy button from the job and the pending changes', () => {
   expect(deployButtonState({ job: { status: 'failed' }, changes: changes(2), ranHere: false }).label).toBe('Deploy 2 changes');
   // The change list predates a deploy that just finished in this menu.
   expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(2), ranHere: true })).toEqual({ label: 'Deployed ✓', done: true });
+  expect(deployButtonState({ job: { status: 'succeeded' }, changes: changes(0), ranHere: false })).toEqual({ label: 'Redeploy site', done: false });
+  expect(deployButtonState({ job: { status: 'succeeded', pages_cache_retention: [{}] }, changes: changes(0), ranHere: true }).done).toBe(false);
   expect(deployButtonState({ job: { status: 'running', phase: `waiting for Cloudflare Pages to validate ${assigned}` }, changes: null, ranHere: true }).label).toBe('Activating your address…');
 });
 

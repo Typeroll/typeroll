@@ -67,7 +67,9 @@ it('keeps the completed cache warning open in the Publish menu after navigation'
   const warning = [...container.querySelectorAll('details')].find(item => item.textContent?.includes('Published with a cache warning'));
   expect(warning?.open).toBe(true);
   expect(warning?.textContent).toContain('immediate removal is not confirmed');
-  expect(container.textContent).toContain('Deployed · cache warning');
+  expect(container.textContent).toContain('Published with a cache warning');
+  // A redeploy stays possible: it is how a cache problem is fixed.
+  expect(container.textContent).toContain('Redeploy site');
 });
 
 it('labels a completed publication with retained URLs as a warning in deployment history', async () => {
