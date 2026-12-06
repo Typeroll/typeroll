@@ -776,7 +776,16 @@ window.TyperollBlocks.register('core/svg_animation', function (el) {
     var label = function () { toggle.setAttribute('aria-label', paused ? el.getAttribute('data-label-play') : el.getAttribute('data-label-pause')); toggle.textContent = paused ? '\\u25B6' : '\\u275A\\u275A'; };
     toggle.addEventListener('click', function () { paused = !paused; label(); if (!paused && progress >= 1) { clearTimeout(timer); cycle(); } });
     label();
-    el.querySelector('.block-svg-stage').appendChild(toggle);
+    // A button in a wrapper hidden from assistive technology (aria-hidden) or
+    // shown as one image (role="img") cannot be announced: the drawing takes
+    // those attributes, and the button beside it stays reachable.
+    var stage = el.querySelector('.block-svg-stage');
+    ['role', 'aria-label', 'aria-hidden'].forEach(function (name) {
+      if (!stage.hasAttribute(name)) return;
+      svg.setAttribute(name, stage.getAttribute(name));
+      stage.removeAttribute(name);
+    });
+    stage.appendChild(toggle);
     new IntersectionObserver(function (entries) {
       visible = entries[0].isIntersecting;
       clearTimeout(timer);
