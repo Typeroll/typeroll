@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { standardStylesBefore037 } from './fixtures/legacy-standard-styles.js';
+import { standardStylesBefore037, standardStylesBefore0392 } from './fixtures/legacy-standard-styles.js';
 import {
   STANDARD_STYLES,
   standardStylesFor,
@@ -348,13 +348,21 @@ describe('standard styles per render version', () => {
     expect(standardStylesFor(undefined)).toEqual(standardStylesFor(1));
     expect(standardStylesFor(13).find(style => style.role === 'h2')?.base).toMatchObject({ space_before: '1em', space_after: '0.5em' });
   });
-  it('uses the current standard styles from render version 14', () => {
-    expect(standardStylesFor(14)).toEqual(newSiteStyles());
-    expect(standardStylesFor(14).find(style => style.role === 'h2')?.base).toMatchObject({ space_before: '1.6em', space_after: '0.35em' });
+  it('keeps tight H1 and H2 line height below render version 28', () => {
+    for (const version of [14, 27]) {
+      expect(standardStylesFor(version)).toEqual(standardStylesBefore0392(newSiteStyles()));
+      expect(standardStylesFor(version).find(style => style.role === 'h2')?.base).toMatchObject({ space_before: '1.6em', space_after: '0.35em', line_height: 'tight' });
+    }
+    expect(standardStylesFor(13).find(style => style.role === 'h1')?.base.line_height).toBe('tight');
+  });
+  it('uses the current standard styles from render version 28', () => {
+    expect(standardStylesFor(28)).toEqual(newSiteStyles());
+    for (const role of ['h1', 'h2']) expect(standardStylesFor(28).find(style => style.role === role)?.base.line_height).toBe('1.2');
+    expect(standardStylesFor(28).find(style => style.role === 'h3')?.base.line_height).toBe('snug');
   });
   it('returns copies the caller may change', () => {
     standardStylesFor(13)[1].base!.space_before = '9em';
-    standardStylesFor(14)[1].base!.space_before = '9em';
+    standardStylesFor(28)[1].base!.space_before = '9em';
     expect(STANDARD_STYLES[1].base!.space_before).toBe('1.6em');
     expect(standardStylesFor(13)[1].base!.space_before).toBe('1em');
   });

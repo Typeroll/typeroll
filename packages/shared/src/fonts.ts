@@ -1,7 +1,7 @@
 import { contentWidthsCss } from './site-display-settings.js';
 import { designScalesCss, responsiveDesignScalesCss, resolvedDesignScales, TYPOGRAPHY_DEFAULTS, proseMeasureCss, typographyError, validColor, COLOR_TOKENS, ON_COLOR_TOKENS, ownColorKeyError, type DesignScales, type TypographySettings } from './design-tokens.js';
 import { resolveBreakpointWidths } from './breakpoints.js';
-import { OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { HEADING_HYPHENS_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { styleElementText } from './custom-css.js';
 import { FONT_PLAN_RENDER_VERSION, FONT_ROLE_CSS, fontFallbackFacesCss, plannedFallbackFace, type FontPlan } from './font-plan.js';
 /** Browser-provided families never trigger a network font request. */
@@ -123,6 +123,14 @@ function themeSizeBase(value: unknown): number | string {
 /** Default phone type ratio from render version 14 (1.2 before). */
 export const PHONE_TYPE_RATIO = 1.15;
 
+/**
+ * Render version 28: headings hyphenate long words in the page language
+ * (`<html lang>`), so a long word wraps with a hyphen instead of overflowing
+ * or breaking at an arbitrary letter. Only words of at least 10 letters break,
+ * with 4 or more on each side. Zero specificity: a style's own CSS still wins.
+ */
+export const HEADING_HYPHENS_CSS = ':where(h1,h2,h3,h4,h5,h6){-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:10 4 4}';
+
 export function siteThemeCss(settings: Pick<import('./types.js').SiteSettings, 'colors' | 'fonts'> & { render_version?: unknown; design_scales?: DesignScales; typography?: TypographySettings; responsive_breakpoints?: import('./breakpoints.js').ResponsiveBreakpoints | null; content_widths?: unknown; font_plan?: FontPlan | null }): string {
   // Every value is checked here as well as on write: this text is emitted inside a <style> element.
   const stored = (settings.colors ?? {}) as Partial<Record<string, unknown>>;
@@ -161,7 +169,7 @@ export function siteThemeCss(settings: Pick<import('./types.js').SiteSettings, '
   --font-mono:${fonts.mono ? fontFamilyCss(fonts.mono) : 'ui-monospace'};${roleFonts}
   ${designScalesCss(scales)}${fluid ? `\n  --type-rhythm:${typography.rhythm};\n  --measure-prose:${proseMeasureCss(typography.line_length)};\n  --section-padding:var(--space-xl);\n  --spacing-xs:var(--space-xs);--spacing-sm:var(--space-sm);--spacing-md:var(--space-md);--spacing-lg:var(--space-lg);--spacing-xl:var(--space-xl);` : ''}
   --font-size-base:${sizeBase}px;${v14 ? `\n  ${contentWidthsCss(settings.content_widths)}` : ''}
-}${responsiveDesignScalesCss(scales, resolveBreakpointWidths(settings.responsive_breakpoints))}${fluid ? ':where([data-block=prose]){max-inline-size:var(--measure-prose)}' : ''}${fontSmoothingCss(fonts.smoothing, resolveRenderVersion(settings.render_version))}${v15 ? FONT_ROLE_CSS : ''}`);
+}${responsiveDesignScalesCss(scales, resolveBreakpointWidths(settings.responsive_breakpoints))}${fluid ? ':where([data-block=prose]){max-inline-size:var(--measure-prose)}' : ''}${fontSmoothingCss(fonts.smoothing, resolveRenderVersion(settings.render_version))}${v15 ? FONT_ROLE_CSS : ''}${resolveRenderVersion(settings.render_version) >= HEADING_HYPHENS_RENDER_VERSION ? HEADING_HYPHENS_CSS : ''}`);
 }
 
 /** Webfont families a site loads from Google Fonts (system families excluded). */

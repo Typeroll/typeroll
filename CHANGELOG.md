@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.92
+
+- Publish MCP 0.45.176, which accepts render version 28; existing tool contracts remain compatible.
+- Add render version 28: a text size in a style's own CSS (`css`), such as a larger section title between 381 and 767 pixels, applies again where the block has no size of its own. Render version 25 raised the specificity of the style's size rule (`:not([data-own-size])`), so the style's base size overrode its own CSS and such headings shrank to the base size on phones. The exclusion is now wrapped in `:where()` and adds no specificity. A block's own `font_size_px` still wins over both. Render versions 25 to 27 are unchanged.
+- Give the standard Heading 1 and Heading 2 styles line height 1.2 instead of `tight` (1.1) from render version 28, so headings that wrap onto several lines are easier to read. New sites get it; restoring or adding standard styles on a site below render version 28 still writes `tight`, and a site's stored styles do not change when it upgrades.
+- Hyphenate headings from render version 28: H1 to H6 break words of at least 10 letters with a hyphen in the page language (`hyphens: auto`, `hyphenate-limit-chars: 10 4 4`), so long compounds no longer break at an arbitrary letter or overflow on phones. The rule has zero specificity, so a style's own CSS can turn it off.
+- Document render versions 23 to 28 in the settings reference. A test now fails when a render version is missing from its Render versions table, so a version cannot ship undocumented.
+
 ## 0.3.91
 
 - Publish MCP 0.45.175 with the new block fields `background_video_pause`, `background_video_sound` and `background_video_start_muted` (section, container, call to action and hero); existing tool contracts remain compatible.
