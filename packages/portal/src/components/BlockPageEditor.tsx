@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
 } from '@dnd-kit/core';
@@ -2038,7 +2038,9 @@ export function BlockFieldForm({
             // The input shows the value resolved at the active breakpoint;
             // `hasOwn` marks whether THIS breakpoint sets it explicitly (vs.
             // inheriting a smaller breakpoint's value).
-            const value = responsive ? resolveResponsive(raw ?? f.default, activeBp) : (raw ?? f.default);
+            // A default that changed at a render version shows the site's own.
+            const fallback = fieldDefaultAt(f, renderVersion);
+            const value = responsive ? resolveResponsive(raw ?? fallback, activeBp) : (raw ?? fallback);
             const hasOwn = responsive && isResponsiveValue(raw)
               && (raw as Partial<Record<Breakpoint, unknown>>)[activeBp] !== undefined;
             const control = (

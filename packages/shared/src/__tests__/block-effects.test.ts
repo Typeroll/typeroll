@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildCoreBlockRegistry, collectBlockAssets, renderBlocks, type Block } from '../index.js';
-import { usedEffects } from '../block-effects.js';
+import { buildCoreBlockRegistry, collectBlockAssets, fieldDefaultAt, renderBlocks, type Block } from '../index.js';
+import { BACKGROUND_MEDIA_CSS, BACKGROUND_MEDIA_RUNTIME, usedEffects } from '../block-effects.js';
 
 const registry = buildCoreBlockRegistry();
 const render = (blocks: Block[], renderVersion = 14, site: Record<string, unknown> = {}) =>
@@ -75,6 +75,80 @@ describe('background media', () => {
     const assets = collectBlockAssets([{ id: 's', type: 'core/section', data: { background_image: '/a.jpg' }, children: [text] }], registry, { renderVersion: 14 });
     expect(assets.css).toContain('.tr-bg-media::after');
     expect(assets.js).not.toContain('data-src');
+  });
+});
+
+describe('background video pause button (render version 27)', () => {
+  const section = (data: Record<string, unknown> = {}): Block => ({ id: 's', type: 'core/section', data: { background_image: '/media/hall.jpg', background_video: '/media/hall.mp4', ...data }, children: [text] });
+  const assets = (blocks: Block[], renderVersion: number) => collectBlockAssets(blocks, registry, { renderVersion });
+
+  it('offers the switch on every block with a background video, with a default per render version', () => {
+    for (const type of ['core/section', 'core/container', 'core/cta', 'core/hero']) {
+      const field = registry.get(type)!.schema.find(field => field.name === 'background_video_pause')!;
+      expect(field, type).toMatchObject({ type: 'boolean', editor_group: 'appearance', min_render_version: type === 'core/hero' ? 7 : 14 });
+      // No stored default: an upgrade changes the default of a block that did not choose.
+      expect(field.default).toBeUndefined();
+      expect(fieldDefaultAt(field, 14)).toBe(true);
+      expect(fieldDefaultAt(field, 26)).toBe(true);
+      expect(fieldDefaultAt(field, 27)).toBe(false);
+      expect(fieldDefaultAt(field, null)).toBe(false);
+    }
+  });
+
+  it('has no button, button styles or button script by default from version 27', () => {
+    const html = render([section()], 27);
+    expect(html).toContain('<video data-src="/media/hall.mp4"');
+    expect(html).not.toContain('tr-bg-media-toggle');
+    const { css, js } = assets([section()], 27);
+    expect(css).toContain('.tr-bg-media::after');
+    expect(css).not.toContain('tr-bg-media-toggle');
+    expect(js).toContain("video[data-src]");
+    expect(js).not.toContain('tr-bg-media-toggle');
+    expect(js).not.toContain('PAUSE');
+  });
+
+  it('still never plays for reduced motion and still pauses out of view without a button', () => {
+    const { css, js } = assets([section()], 27);
+    expect(css).toContain('@media (prefers-reduced-motion: reduce) { .tr-bg-media > video { display:none; } }');
+    expect(js).toContain("matchMedia('(prefers-reduced-motion: reduce)').matches)) return;");
+    expect(js).toContain('if (entries[0].isIntersecting && !paused) play(); else video.pause();');
+    expect(render([section()], 27, { motion: 'reduced' })).not.toContain('<video');
+  });
+
+  it('has a button from version 27 when the block turns it on', () => {
+    const html = render([section({ background_video_pause: true })], 27);
+    expect(html).toMatch(/<\/div><button type="button" class="tr-bg-media-toggle"[^>]*aria-label="Pausa animationen" hidden>/);
+    const { css, js } = assets([section({ background_video_pause: true })], 27);
+    expect(css).toContain('.tr-bg-media-toggle { position:absolute;');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce) { .tr-bg-media-toggle { display:none; } }');
+    expect(js).toContain(BACKGROUND_MEDIA_RUNTIME);
+  });
+
+  it('ships the button once on a page where only some videos have one', () => {
+    const container: Block = { id: 'c', type: 'core/container', data: { background_video: '/media/c.mp4', background_video_pause: true }, children: [text] };
+    const html = render([section(), container], 27);
+    expect(html.match(/class="tr-bg-media-toggle"/g)).toHaveLength(1);
+    const { css } = assets([section(), container], 27);
+    expect(css.match(/\.tr-bg-media-toggle \{ position/g)).toHaveLength(1);
+    expect(usedEffects([section()], 27)).toMatchObject({ backgroundVideo: true, backgroundVideoPause: false });
+    expect(usedEffects([section(), container], 27)).toMatchObject({ backgroundVideo: true, backgroundVideoPause: true });
+  });
+
+  it('keeps the button before version 27 unless the block turns it off', () => {
+    for (const version of [14, 18, 26]) {
+      expect(render([section()], version), `v${version}`).toContain('class="tr-bg-media-toggle"');
+      expect(render([section({ background_video_pause: true })], version)).toContain('class="tr-bg-media-toggle"');
+      expect(render([section({ background_video_pause: false })], version), `v${version}`).not.toContain('tr-bg-media-toggle');
+      // The styles and script are those of earlier Core releases, byte for byte.
+      const { css, js } = assets([section()], version);
+      expect(css).toContain(BACKGROUND_MEDIA_CSS);
+      expect(js).toContain(BACKGROUND_MEDIA_RUNTIME);
+    }
+  });
+
+  it('ignores a value that is not true or false', () => {
+    expect(render([section({ background_video_pause: 'true' })], 27)).not.toContain('tr-bg-media-toggle');
+    expect(render([section({ background_video_pause: 'false' })], 26)).toContain('tr-bg-media-toggle');
   });
 });
 

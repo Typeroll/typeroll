@@ -85,7 +85,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     title: 'Video, ratings and carousel controls',
     changes: [
       'Video blocks play: a YouTube or Vimeo address becomes the provider\'s embed address (YouTube without cookies), and a file address plays in the browser\'s own player. Poster, autoplay (always muted), loop, muted, controls and lazy loading apply; the player has an accessible title ("title", default "Video").',
-      'A hero with a video file address plays it as a muted, looping background behind the text, with the image as its poster and a pause button. It does not play when the visitor prefers reduced motion.',
+      'A hero with a video file address plays it as a muted, looping background behind the text, with the image as its poster and a pause button (from render version 27 only when background_video_pause is on). It does not play when the visitor prefers reduced motion.',
       'A testimonial with a rating shows it as whole stars, with "Rating: 4 out of 5" ("Betyg: 4 av 5" on Swedish sites) for screen readers.',
       'Carousels (repeater layout "carousel", for example testimonials) get previous and next buttons, a dot per item and optional autoplay with a pause button, as their settings say. Items scroll inside the carousel; autoplay stops while the visitor points at or focuses the carousel, and never runs when they prefer reduced motion. Without JavaScript the carousel still scrolls.',
     ],
@@ -155,7 +155,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Two site settings: date_format (medium, long, numeric, iso or a pattern) and content_widths (the narrow, normal and wide widths in px).',
       'Page dates and card dates read in the page language ("12 okt. 2026" on a Swedish page). A Page date block\'s format setting now applies; card dates keep the machine-readable date in datetime.',
       'An entrance animation (motion: fade, rise, scale or custom) on sections, containers, grids, columns, lists and the larger content blocks. It plays once as the block scrolls in; containers bring in their blocks one after another. Content is visible without script, in print and for visitors who prefer reduced motion.',
-      'Sections get a background image, and sections, containers and calls to action a background video file: it starts in view, pauses out of view, has a pause button, shows the image on phones unless asked to play, and never plays for reduced motion. A darkening layer (background_overlay) keeps white text readable.',
+      'Sections get a background image, and sections, containers and calls to action a background video file: it starts in view, pauses out of view, has a pause button (from render version 27 only when background_video_pause is on), shows the image on phones unless asked to play, and never plays for reduced motion. A darkening layer (background_overlay) keeps white text readable.',
       'Text over images: darkening evenly, from one side or behind the text in a chosen color; a plate behind the text (solid, see-through, glass that blurs the image, or a full-width band) in a rounded, square, pill, organic, slanted or custom shape; and in sections a text position per screen size with a minimum height.',
       'A gallery opens its images larger on click, with previous and next, the arrow keys and swiping (lightbox, on by default). A logo cloud can be a slowly moving row (layout: marquee) with a pause button.',
       'The site setting motion: reduced turns off entrance animations, carousel autoplay, background and hero videos, moving rows, counting figures and scroll films for every visitor.',
@@ -286,7 +286,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Key figures follow the text colour of the section or container around them when it sets one: the figure takes that colour instead of the theme\'s primary colour, so white text over a dark background or video keeps white figures too. A figure colour of their own (value_color) and the cards look, which has its own background, keep their colours. A section with its own text colour carries data-text-color.',
     ],
   },
+  {
+    version: 27, core_version: '0.3.91', title: 'Background videos without a pause button',
+    changes: [
+      'A background video (a hero\'s video file, and the background video of sections, containers and calls to action) has no pause button unless its block turns one on (background_video_pause). A decorative, silent loop plays without a control on top; visitors who prefer reduced motion still never see it play, and a video still pauses out of view. Turn the button on for a video that carries content or runs long.',
+      'On earlier render versions such a video keeps its pause button unless background_video_pause is set to false.',
+    ],
+  },
 ];
+
+/** Render version from which a background video has a pause button only when background_video_pause is on (block-effects.ts, block-media.ts). */
+export const BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION = 27;
 
 /** Render version from which a card in a grid with one link destination is clickable everywhere (clickable-cards.ts). */
 export const CLICKABLE_CARDS_RENDER_VERSION = 26;
@@ -342,6 +352,21 @@ export function isRenderVersion(value: unknown): value is number {
 /** The version a site renders with. Missing or unknown values fall back to the baseline. */
 export function resolveRenderVersion(value: unknown): number {
   return isRenderVersion(value) ? value : BASELINE_RENDER_VERSION;
+}
+
+/**
+ * A field's default at a render version: its `versioned_default` for that
+ * version when it has one, else its `default`. An unknown version (null, as
+ * in an editor without a site) counts as the latest.
+ */
+export function fieldDefaultAt(
+  field: Pick<import('./types.js').FieldDefinition, 'default' | 'versioned_default'>,
+  renderVersion: number | null | undefined,
+): unknown {
+  const versioned = field.versioned_default;
+  if (!versioned) return field.default;
+  const version = renderVersion == null ? LATEST_RENDER_VERSION : renderVersion;
+  return version >= versioned.render_version ? versioned.from : versioned.before;
 }
 
 /** Versions newer than `current`, oldest first: what an upgrade would change. */

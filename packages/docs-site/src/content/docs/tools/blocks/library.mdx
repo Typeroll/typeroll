@@ -81,9 +81,11 @@ options render; earlier versions ignore them.
   `lazy_load` apply, and `title` (default "Video") names the player for
   screen readers. Embeds are limited to the iframe host allowlist.
 - `core/hero`: `video_url` with a video file plays muted and looping behind
-  the text, with `image` as its poster, a pause button, and nothing at all when
-  the visitor prefers reduced motion. YouTube and Vimeo addresses are not used
-  as background video.
+  the text, with `image` as its poster, and nothing at all when the visitor
+  prefers reduced motion. YouTube and Vimeo addresses are not used as
+  background video. It has a pause button by default before render version 27
+  and only with `background_video_pause: true` from it; see
+  [background media](#motion-background-media-and-story-blocks-render-version-14).
 - `core/testimonial`: `rating` (0–5) shows as whole stars with "Rating: 4 out
   of 5" ("Betyg: 4 av 5" on Swedish sites) for screen readers. Set
   `--testimonial-rating-color` to change the star colour.
@@ -105,9 +107,17 @@ From [render version 14](../../settings/#render-versions):
   `background_focal_x` and `background_focal_y`) and sections, containers and
   CTAs take `background_video`, a muted looping MP4 or WebM file (YouTube and
   Vimeo are not backgrounds). The video starts when the block is in view,
-  pauses out of view, has a pause button, and shows the image on phones unless
+  pauses out of view, and shows the image on phones unless
   `background_video_phones` is `play`. `background_overlay` (0–100, default 40) darkens the media so white text reads; set a text color, or 0, for text
   in your own color.
+- **Pause button on a background video.** `background_video_pause` on
+  sections, containers, CTAs and the hero (for its `video_url`) adds a button
+  that pauses and plays the video. From
+  [render version 27](../../settings/#render-versions) a video has the button
+  only with `background_video_pause: true`; before 27 it has one unless the
+  field is `false`. A decorative, silent loop needs none: it never plays for
+  visitors who prefer reduced motion, and it pauses out of view. Turn the
+  button on when the video carries content or runs longer than a few seconds.
 - **Text over images.** On hero, section and CTA:
   - `overlay_style`: `solid` (even), `gradient` (from `overlay_side`: bottom,
     top, left or right) or `spot` (a soft darkening behind the text), in

@@ -1269,6 +1269,14 @@ export interface FieldDefinition {
    * unset, as it did when the field took one value.
    */
   responsive_from?: number;
+  /**
+   * A default that changed at a render version, for a field without a
+   * stored `default`: `before` applies to sites below `render_version`,
+   * `from` to sites at or above it. Nothing is filled into the block, so a
+   * site that upgrades gets the new default unless it chose a value. The
+   * renderer and the editor read it through `fieldDefaultAt`.
+   */
+  versioned_default?: { render_version: number; before: unknown; from: unknown };
   /** Bounded numeric presentation variable emitted by the block renderer. */
   css_unit?: 'px' | 'em' | 'number';
   /** Named site scale; numeric values remain explicit overrides. */

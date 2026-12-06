@@ -2,17 +2,20 @@
  * Render version 7: options core blocks declared and never rendered.
  *
  * The carousel's arrows, dots and autoplay, a hero's background video and its
- * pause button, video embeds and required choice groups, each through the
- * published sanitizer and block runtime.
+ * pause button (optional from render version 27), video embeds and required
+ * choice groups, each through the published sanitizer and block runtime.
  */
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import {
   FORMS_RUNTIME_JS,
+  PLATFORM_LAYER_ORDER_CSS,
   buildCoreBlockRegistry,
   collectBlockAssets,
   renderBlocks,
   renderFormHtml,
+  platformLayer,
+  usesCascadeLayers,
   type Block,
 } from '@typeroll/shared';
 import { sanitizeBody } from '../../../site-template/src/lib/sanitize';
@@ -22,10 +25,12 @@ const reset = fs.readFileSync(new URL('../../../site-template/src/styles/reset.c
 const blocksRuntime = (js: string) =>
   `(function(){var registry={};window.TyperollBlocks={register:function(id,init){registry[id]=init;},init:function(){Object.keys(registry).forEach(function(id){document.querySelectorAll('[data-block-type="'+id+'"]').forEach(function(el){registry[id](el);});});}};${js};window.TyperollBlocks.init();})();`;
 
-async function open(page: Page, blocks: Block[], extra = '') {
-  const assets = collectBlockAssets(blocks, registry, { renderVersion: 7 });
-  const body = sanitizeBody(renderBlocks(blocks, { registry, renderVersion: 7 }));
-  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><style>${reset}body{margin:0;padding:16px}${assets.css}</style><body>${body}${extra}<script>${blocksRuntime(assets.js)}</script></body></html>`;
+async function open(page: Page, blocks: Block[], extra = '', renderVersion = 7) {
+  const assets = collectBlockAssets(blocks, registry, { renderVersion });
+  const body = sanitizeBody(renderBlocks(blocks, { registry, renderVersion }));
+  // From render version 14 the reset sits in the platform layers, as on a published site.
+  const resetCss = usesCascadeLayers(renderVersion) ? `${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', reset, renderVersion)}` : reset;
+  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><style>${resetCss}body{margin:0;padding:16px}${assets.css}</style><body>${body}${extra}<script>${blocksRuntime(assets.js)}</script></body></html>`;
   await page.route('https://site.test/', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
   await page.route('https://site.test/media/**', route => route.fulfill({ status: 404, body: '' }));
   await page.goto('https://site.test/');
@@ -123,6 +128,26 @@ test.describe('hero background video', () => {
     await expect(page.locator('video.block-hero-video')).toBeHidden();
     await expect(page.locator('.block-hero-video-toggle')).toBeHidden();
     expect(await page.locator('video.block-hero-video').evaluate(element => element.hasAttribute('autoplay'))).toBe(false);
+  });
+
+  // Render version 27: a decorative loop has no pause button unless the hero turns one on.
+  test('has no pause button from render version 27, and stays still for reduced motion without one', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [hero], '', 27);
+    await expect(page.locator('video.block-hero-video')).toBeVisible();
+    await expect(page.locator('.block-hero-video-toggle')).toHaveCount(0);
+    expect(await page.locator('video.block-hero-video').evaluate(element => element.hasAttribute('autoplay'))).toBe(true);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, [hero], '', 27);
+    await expect(page.locator('video.block-hero-video')).toBeHidden();
+    expect(await page.locator('video.block-hero-video').evaluate(element => element.hasAttribute('autoplay'))).toBe(false);
+  });
+
+  test('has a pause button from render version 27 when the hero turns it on', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [{ ...hero, data: { ...hero.data, background_video_pause: true } }], '', 27);
+    await expect(page.getByRole('button', { name: 'Pause video' })).toBeVisible();
   });
 });
 

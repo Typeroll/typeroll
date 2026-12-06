@@ -205,16 +205,17 @@ export const PLAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="
 
 /**
  * A hero's background video: a video file, muted and looping behind the text,
- * with the hero image as its poster and a pause button the runtime reveals.
+ * with the hero image as its poster and, with `pauseButton`, a pause button
+ * the runtime reveals (from render version 27 only when the hero turns it on).
  * YouTube and Vimeo addresses are not background videos and render nothing.
  */
-export function heroVideoHtml(data: Data, language: unknown): string {
+export function heroVideoHtml(data: Data, language: unknown, pauseButton = true): string {
   const address = mediaAddress(data.video_url);
   if (!address || YOUTUBE.test(address) || VIMEO.test(address)) return '';
   const text = TEXT[blockUiLanguage(language)];
   const poster = mediaAddress(data.image);
   return `<video class="block-hero-video" src="${escapeAttr(address)}"${poster ? ` poster="${escapeAttr(poster)}"` : ''} autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video>`
-    + `<button type="button" class="block-hero-video-toggle" data-label-pause="${escapeAttr(text.pause)}" data-label-play="${escapeAttr(text.play)}" aria-label="${escapeAttr(text.pause)}" hidden>${PAUSE_ICON}</button>`;
+    + (!pauseButton ? '' : `<button type="button" class="block-hero-video-toggle" data-label-pause="${escapeAttr(text.pause)}" data-label-play="${escapeAttr(text.play)}" aria-label="${escapeAttr(text.pause)}" hidden>${PAUSE_ICON}</button>`);
 }
 
 /**
@@ -266,6 +267,29 @@ window.TyperollBlocks.register('core/hero', function (el) {
   if (!video || !toggle) return;
   // Reduced motion: CSS hides the video; stop it downloading and playing too.
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { video.removeAttribute('autoplay'); video.pause(); return; }
+  var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
+  function show(paused) { toggle.setAttribute('aria-label', paused ? toggle.dataset.labelPlay : toggle.dataset.labelPause); toggle.innerHTML = paused ? PLAY : PAUSE; }
+  toggle.hidden = false;
+  toggle.addEventListener('click', function () {
+    if (video.paused) { var played = video.play(); if (played && played.catch) played.catch(function () {}); show(false); }
+    else { video.pause(); show(true); }
+  });
+});
+`;
+
+/**
+ * Runtime for the hero background video from render version 27, where the
+ * pause button is optional: reduced motion stops the video with or without
+ * a button.
+ */
+export const HERO_VIDEO_OPTIONAL_PAUSE_RUNTIME = String.raw`
+window.TyperollBlocks.register('core/hero', function (el) {
+  var video = el.querySelector(':scope > .block-hero-video');
+  if (!video) return;
+  // Reduced motion: CSS hides the video; stop it downloading and playing too.
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { video.removeAttribute('autoplay'); video.pause(); return; }
+  var toggle = el.querySelector(':scope > .block-hero-video-toggle');
+  if (!toggle) return;
   var PAUSE = ${JSON.stringify(PAUSE_ICON)}, PLAY = ${JSON.stringify(PLAY_ICON)};
   function show(paused) { toggle.setAttribute('aria-label', paused ? toggle.dataset.labelPlay : toggle.dataset.labelPause); toggle.innerHTML = paused ? PLAY : PAUSE; }
   toggle.hidden = false;

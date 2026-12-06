@@ -208,6 +208,16 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     block: { id: 'ref', type: 'core/scroll_film', data: { video: '/media/film.mp4', poster: '/media/still.jpg', caption_look: 'headline', caption_tone: 'dark',
       captions: [{ text: '<p>Write once</p>' }, { text: '<p>Publish everywhere</p>', start: 50, position: 'center', align: 'center' }] } },
   },
+  // Render version 27: a background video has a pause button only when its block turns one on.
+  // `now` records the script, which carries the pause button's runtime.
+  {
+    name: 'core__section--background-video', from: 26, options: { now: new Date('2026-11-09T10:30:00Z') },
+    block: { id: 'ref', type: 'core/section', data: { background_image: '/media/still.jpg', background_video: '/media/loop.mp4' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Child</p>' } }] },
+  },
+  {
+    name: 'core__hero--video', from: 26, options: { now: new Date('2026-11-09T10:30:00Z') },
+    block: { id: 'ref', type: 'core/hero', data: { heading: 'Sample hero', image: '/media/still.jpg', video_url: '/media/loop.mp4' } },
+  },
   {
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
     block: { id: 'ref', type: 'core/show_if', data: { condition: 'site.fields.show_booking' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Book a time</p>' } }] },

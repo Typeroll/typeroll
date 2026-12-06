@@ -69,6 +69,31 @@ describe('core/hero background video', () => {
     expect(render(hero({ video_url: '/media/loop.mp4' }), 7, 'sv')).toContain('aria-label="Pausa video"');
   });
 
+  it('has no pause button by default from render version 27, and one when the hero turns it on', () => {
+    const html = render(hero({ video_url: '/media/loop.mp4', image: '/media/still.jpg' }), 27);
+    expect(html).toContain('<video class="block-hero-video" src="/media/loop.mp4" poster="/media/still.jpg" autoplay muted loop playsinline preload="metadata" aria-hidden="true"></video><div class="block-hero-inner">');
+    expect(html).not.toContain('block-hero-video-toggle');
+    expect(render(hero({ video_url: '/media/loop.mp4', background_video_pause: true }), 27)).toContain('<button type="button" class="block-hero-video-toggle"');
+  });
+
+  it('keeps the pause button before render version 27 unless the hero turns it off', () => {
+    for (const version of [7, 14, 26]) {
+      expect(render(hero({ video_url: '/media/loop.mp4' }), version), `v${version}`).toContain('class="block-hero-video-toggle"');
+      expect(render(hero({ video_url: '/media/loop.mp4', background_video_pause: false }), version), `v${version}`).not.toContain('block-hero-video-toggle');
+    }
+  });
+
+  it('stops the video for reduced motion with or without a pause button from render version 27', () => {
+    const js = (version: number) => collectBlockAssets([hero({ video_url: '/media/loop.mp4' })], registry, { renderVersion: version }).js;
+    const v27 = js(27);
+    // The reduced-motion stop comes before the runtime looks for a button.
+    expect(v27.indexOf("video.removeAttribute('autoplay')")).toBeGreaterThan(-1);
+    expect(v27.indexOf("video.removeAttribute('autoplay')")).toBeLessThan(v27.indexOf("if (!toggle) return;"));
+    expect(v27).not.toContain('if (!video || !toggle) return;');
+    // Earlier versions keep their script.
+    expect(js(26)).toContain('if (!video || !toggle) return;');
+  });
+
   it('ignores YouTube addresses and leaves earlier versions unchanged', () => {
     expect(render(hero({ video_url: 'https://youtu.be/dQw4w9WgXcQ' }))).not.toContain('<video');
     const v6 = render(hero({ video_url: '/media/loop.mp4' }), 6);
