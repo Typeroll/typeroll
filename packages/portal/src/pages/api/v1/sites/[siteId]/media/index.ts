@@ -4,8 +4,8 @@ import { validMediaId } from '../../../../../../lib/media/public-copies';
 //
 // Lists uploaded media items (CDN URLs + metadata). Pagination via ?limit=
 // + ?cursor=. Cap 200. ?q= keeps items whose filename, title, alt text or
-// caption contain every word; ?type= keeps one kind of file (image, video,
-// audio, application, text) by its mime type. Both apply before the cursor.
+// caption contain every word; ?type= keeps kinds of file (image, video, pdf,
+// audio, other; several separated by commas). Both apply before the cursor.
 
 import { mediaPreparationStatus } from '../../../../../../lib/media/preparation';
 import type { APIRoute } from 'astro';
@@ -15,35 +15,10 @@ import { paths } from '@typeroll/shared';
 import type { Media } from '@typeroll/shared';
 import { importStatus, type ImportingMedia } from '../../../../../../lib/media/import-retry';
 import { mediaReadiness } from '../../../../../../lib/media/readiness';
+import { mediaPage, mediaSearch } from '../../../../../../lib/media/media-search';
 
 const DEFAULT_LIMIT = 50;
-const MAX_QUERY = 200;
-const TYPES = new Set(['image', 'video', 'audio', 'application', 'text', 'font', 'model']);
-
-/** Lower case without accents, so "cafe" finds "Café" and "a" finds "å". */
-const fold = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('en');
-
-/** Whether `media` contains every word of the folded query. */
-function mediaMatches(media: Pick<Media, 'filename' | 'title' | 'alt_text' | 'caption'>, words: string[]): boolean {
-  if (!words.length) return true;
-  const text = fold([media.filename, media.title, media.alt_text, media.caption].filter(v => typeof v === 'string').join(' '));
-  return words.every(word => text.includes(word));
-}
-
 const MAX_LIMIT = 200;
-
-function encodeCursor(c: { after_id: string }): string {
-  return Buffer.from(JSON.stringify(c), 'utf8').toString('base64url');
-}
-function decodeCursor(s: string | null): { after_id: string } | null {
-  if (!s) return null;
-  try {
-    const d = JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
-    return typeof d?.after_id === 'string' ? { after_id: d.after_id } : null;
-  } catch {
-    return null;
-  }
-}
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -52,25 +27,11 @@ export const GET: APIRoute = async ({ request, params }) => {
   const url = new URL(request.url);
   const limitRaw = Number(url.searchParams.get('limit') ?? DEFAULT_LIMIT);
   const limit = Math.max(1, Math.min(MAX_LIMIT, Number.isFinite(limitRaw) ? limitRaw : DEFAULT_LIMIT));
-  const cursor = decodeCursor(url.searchParams.get('cursor'));
-  const query = (url.searchParams.get('q') ?? '').trim();
-  if (query.length > MAX_QUERY) return apiError(`q is at most ${MAX_QUERY} characters.`, 400, ctx, { code: 'invalid_media_query' });
-  const type = url.searchParams.get('type');
-  if (type !== null && !TYPES.has(type)) return apiError(`type is one of ${[...TYPES].join(', ')}.`, 400, ctx, { code: 'invalid_media_type' });
-  const words = fold(query).split(/\s+/).filter(Boolean);
-
-  let items = (await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId)))
-    .filter(media => (!type || (media.mime_type ?? '').toLowerCase().startsWith(`${type}/`)) && mediaMatches(media, words));
-  // Most-recent first; the cursor walks backwards through this stable order.
-  items.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '') || a.id.localeCompare(b.id));
-  if (cursor) {
-    const idx = items.findIndex((i) => i.id === cursor.after_id);
-    items = idx >= 0 ? items.slice(idx + 1) : items;
-  }
-  const slice = items.slice(0, limit);
-  const nextCursor = items.length > limit ? encodeCursor({ after_id: slice[slice.length - 1]!.id }) : null;
-  return apiResponse(ctx, { media: slice.map(media => ({ ...media, import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
-    next_cursor: nextCursor, preparation: await mediaPreparationStatus(ctx.orgId, ctx.siteId) });
+  const search = mediaSearch(url.searchParams);
+  if (!search.ok) return apiError(search.error, 400, ctx, { code: search.code });
+  const page = mediaPage(await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId)), search, url.searchParams.get('cursor'), limit);
+  return apiResponse(ctx, { media: page.media.map(media => ({ ...media, import: importStatus(media as ImportingMedia), readiness: mediaReadiness(media) })),
+    next_cursor: page.next_cursor, preparation: await mediaPreparationStatus(ctx.orgId, ctx.siteId) });
 };
 
 /** DELETE with an explicit bounded list; never a whole-library deletion. */

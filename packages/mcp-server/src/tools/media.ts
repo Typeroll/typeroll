@@ -64,12 +64,12 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'list_media',
-    description: 'List media records (CDN URLs, alt text, mime, import status and readiness). Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file by mime type. Pass the same q and type with the cursor.',
+    description: 'List media records (CDN URLs, alt text, mime, import status and readiness). Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file (image, video, pdf, audio, other). Pass the same q and type with the cursor.',
     inputSchema: {
       limit: z.number().int().min(1).max(200).optional(),
       cursor: z.string().optional(),
       q: z.string().max(200).optional(),
-      type: z.enum(['image', 'video', 'audio', 'application', 'text', 'font', 'model']).optional(),
+      type: z.enum(['image', 'video', 'pdf', 'audio', 'other']).optional(),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.get(siteId, 'media', { limit: args.limit, cursor: args.cursor, q: args.q, type: args.type });

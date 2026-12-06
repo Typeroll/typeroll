@@ -442,9 +442,9 @@ Returns this site’s media assets with stable media URLs, filenames and sizes. 
 
 From Core 0.3.94 it can search: `q` keeps files whose filename, title, alt
 text or caption contain every word, ignoring case and accents, and `type`
-keeps one kind of file by mime type (`image`, `video`, `audio`,
-`application`, `text`, `font` or `model`). The same parameters work on
-`GET /api/v1/sites/{site}/media`; send them again with each `cursor`.
+keeps one kind of file: `image`, `video`, `pdf`, `audio` or `other`. The same
+parameters work on `GET /api/v1/sites/{site}/media`, where `type` also takes
+several kinds separated by commas; send them again with each `cursor`.
 
 From Core 0.3.48, each entry also includes `import` and `readiness`:
 `{ state: "ready" | "pending" | "failed", selectable: boolean, message: string | null }`.

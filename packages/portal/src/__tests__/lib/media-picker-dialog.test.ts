@@ -1,0 +1,118 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Media } from '@typeroll/shared';
+import { openMediaPicker } from '../../lib/media/media-picker-dialog';
+import { appMediaFile, appPickOptions } from '../../lib/extensions/native-admin-client';
+
+const item = (id: string, extra: Partial<Media> = {}) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`,
+  storage: { state: 'ready' }, created_at: '2026-01-01T00:00:00Z', width: 800, height: 600, size_bytes: 120_000, ...extra }) as Media;
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const tiles = () => [...document.querySelectorAll<HTMLButtonElement>('.tr-mp__tile')];
+function library(pages: Record<string, Media[] | { media: Media[]; next_cursor: string | null }>) {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    asked.push(url);
+    const page = pages[url] ?? [];
+    return Response.json(Array.isArray(page) ? { media: page, next_cursor: null } : page);
+  }));
+  return asked;
+}
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+
+describe('the media picker', () => {
+  it('searches on the server as you type and resolves with the file clicked', async () => {
+    const asked = library({
+      '/api/sites/site/media/search?type=image': [item('cans', { title: 'Printer with cans' }), item('stir')],
+      '/api/sites/site/media/search?q=stir&type=image': [item('stir')],
+    });
+    const picked = openMediaPicker({ siteId: 'site', kinds: ['image'], marks: { cans: 'Print' } });
+    await settle();
+    expect(document.querySelector('dialog.tr-mp h2')?.textContent).toBe('Choose an image');
+    expect(tiles().map(tile => tile.dataset.id)).toEqual(['cans', 'stir']);
+    expect(tiles()[0]!.getAttribute('aria-label')).toBe('Printer with cans, Print');
+    expect(document.querySelector('.tr-mp__kinds')).toBeNull();
+    const search = document.querySelector<HTMLInputElement>('.tr-mp__search')!;
+    search.value = 'stir';
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await settle();
+    expect(asked).toEqual(['/api/sites/site/media/search?type=image', '/api/sites/site/media/search?q=stir&type=image']);
+    tiles()[0]!.click();
+    expect((await picked)!.map(file => file.id)).toEqual(['stir']);
+    expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  });
+
+  it('loads more, filters by kind and returns several files', async () => {
+    const asked = library({
+      '/api/sites/site/media/search?type=image%2Cvideo': { media: [item('a')], next_cursor: 'c2' },
+      '/api/sites/site/media/search?type=image%2Cvideo&cursor=c2': [item('b'), item('late', { storage: { state: 'uploading' } } as never)],
+      '/api/sites/site/media/search?type=video': [item('film', { filename: 'film.mp4', mime_type: 'video/mp4' })],
+    });
+    const picked = openMediaPicker({ siteId: 'site', kinds: ['image', 'video'], multiple: true, selected: ['/api/sites/site/media/b/content'] });
+    await settle();
+    document.querySelector<HTMLButtonElement>('.tr-mp__more')!.click();
+    await settle();
+    expect(tiles().map(tile => tile.dataset.id)).toEqual(['a', 'b', 'late']);
+    expect(tiles()[1]!.getAttribute('aria-selected')).toBe('true');
+    expect(tiles()[2]!.querySelector('img')).toBeNull();
+    tiles()[2]!.click();
+    expect(tiles()[2]!.getAttribute('aria-selected')).toBe('false');
+    tiles()[0]!.click();
+    expect(document.querySelector('.tr-mp__count')!.textContent).toBe('2 chosen');
+    const kinds = [...document.querySelectorAll<HTMLButtonElement>('.tr-mp__kinds button')];
+    expect(kinds.map(node => node.textContent)).toEqual(['All', 'Images', 'Videos']);
+    kinds[2]!.click();
+    await settle();
+    expect(asked.at(-1)).toBe('/api/sites/site/media/search?type=video');
+    expect(tiles()[0]!.querySelector('video')?.getAttribute('src')).toBe('/api/sites/site/media/film/content#t=0.5');
+    tiles()[0]!.click();
+    document.querySelector<HTMLButtonElement>('.tr-mp__primary')!.click();
+    expect((await picked)!.map(file => file.id).sort()).toEqual(['a', 'b', 'film']);
+  });
+
+  it('moves between files with the keyboard, and closes without a choice on Escape or abort', async () => {
+    library({ '/api/sites/site/media/search': [item('a'), item('b'), item('c')] });
+    const picked = openMediaPicker({ siteId: 'site' });
+    await settle();
+    const search = document.querySelector<HTMLInputElement>('.tr-mp__search')!;
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    expect(document.activeElement).toBe(tiles()[0]);
+    tiles()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement).toBe(tiles()[1]);
+    expect(tiles().map(tile => tile.tabIndex)).toEqual([-1, 0, -1]);
+    tiles()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(tiles()[2]);
+    document.querySelector('dialog.tr-mp')!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(await picked).toBeNull();
+    const controller = new AbortController();
+    const aborted = openMediaPicker({ siteId: 'site', signal: controller.signal });
+    controller.abort();
+    expect(await aborted).toBeNull();
+    expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  });
+
+  it('says when nothing matches and when the library cannot be read', async () => {
+    library({});
+    void openMediaPicker({ siteId: 'site' });
+    await settle();
+    expect(document.querySelector('.tr-mp__status')!.textContent).toMatch(/no files here yet/);
+    document.body.replaceChildren();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })));
+    void openMediaPicker({ siteId: 'site' });
+    await settle();
+    expect(document.querySelector('.tr-mp__status')!.textContent).toMatch(/could not be loaded/);
+  });
+});
+
+describe('the picker for app admins', () => {
+  it('keeps only options an app may set, within bounds', () => {
+    expect(appPickOptions({ kinds: ['image', 'script', 'video'], multiple: 'yes', title: '  Pick  ', selected: ['a', 3, 'b'], marks: { a: 'Print', b: 7, c: 'x'.repeat(40) }, extra: true }))
+      .toEqual({ kinds: ['image', 'video'], multiple: false, title: 'Pick', confirmLabel: undefined, selected: ['a', 'b'], marks: { a: 'Print', c: 'x'.repeat(24) } });
+    expect(appPickOptions(null)).toEqual({ multiple: false, title: undefined, confirmLabel: undefined, selected: [], marks: {} });
+  });
+
+  it('gives an app what a chosen file is, never its storage details', () => {
+    const file = appMediaFile({ ...item('a'), r2_key: 'secret/key', storage: { state: 'ready', key: 'k' }, title: 'Hall' } as never);
+    expect(file).toEqual({ id: 'a', url: '/api/sites/site/media/a/content', filename: 'a.jpg', title: 'Hall', alt_text: null, caption: null,
+      mime_type: 'image/jpeg', kind: 'image', width: 800, height: 600, size_bytes: 120_000, created_at: '2026-01-01T00:00:00Z' });
+  });
+});

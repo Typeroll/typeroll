@@ -402,6 +402,7 @@ describe('media endpoints', () => {
     expect(await names('q=cafe')).toEqual(['café-printer.png']);
     expect(await names('q=press&type=video')).toEqual(['printer.mp4']);
     expect(await names('type=image')).toEqual(['café-printer.png', 'IMG_1.jpg']);
+    expect(await names('type=image,pdf&q=printer')).toEqual(['brochure.pdf', 'café-printer.png', 'IMG_1.jpg']);
     expect(await names('q=nothing-like-this')).toEqual([]);
 
     const first = await list('q=printer&limit=2');

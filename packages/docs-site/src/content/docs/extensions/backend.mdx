@@ -514,6 +514,22 @@ The version 1 SDK provides:
 | `navigate(path)`                        | Navigate within the current site's portal routes.                                                                            |
 | `notify(message, 'success' \| 'error')` | Accessible portal feedback using plain text.                                                                                 |
 | `setDirty(boolean)`                     | Warn before leaving with unsaved changes; a successful SDK save clears it.                                                   |
+| `media.pick(options)`                   | From Core 0.3.94: the editors' media picker. Resolves with the chosen files, or `null` when closed without a choice.         |
+
+`media.pick` opens the same media picker the page editor uses: the site's media
+library, searched as you type, filtered by kind, loaded as you scroll and usable
+with the keyboard. Options, all optional: `kinds` (`image`, `video`, `pdf`,
+`audio`, `other`), `multiple`, `title`, `confirmLabel`, `selected` (ids or
+library addresses already chosen) and `marks` (a short label per media id, such
+as `{ "abc123": "Print" }`). Each file has `id`, `url` (the library address
+content and block fields use), `filename`, `title`, `alt_text`, `caption`,
+`mime_type`, `kind`, `width`, `height`, `size_bytes` and `created_at`. Check that
+`sdk.media` exists before calling it: an older Core has no picker for apps.
+
+```js
+const [photo] = (await sdk.media?.pick({ kinds: ["image"], title: "Choose a photo" })) ?? [];
+if (photo) field.value = photo.url;
+```
 
 Mount into the supplied root, use responsive widths, and return a cleanup function.
 Use text nodes for untrusted values. Portal theme variables can style the content;

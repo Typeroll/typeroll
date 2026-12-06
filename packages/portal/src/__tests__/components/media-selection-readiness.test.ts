@@ -19,16 +19,23 @@ async function render(component: ReturnType<typeof createElement>) {
   await act(async () => root.render(component)); return container;
 }
 
+const page = (media: Media[]) => Response.json({ media, next_cursor: null });
+const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
 it('disables unavailable picker entries without requesting their image URLs', async () => {
-  const change = vi.fn(); vi.stubGlobal('fetch', vi.fn(async () => Response.json(items)));
+  const change = vi.fn(); vi.stubGlobal('fetch', vi.fn(async () => page(items)));
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose image')!.click());
-  const tiles = [...container.querySelectorAll<HTMLButtonElement>('.media-picker__tile')];
-  expect(tiles.map(tile => tile.disabled)).toEqual([false, true, true]);
-  expect(container.querySelectorAll('img')).toHaveLength(1);
-  expect(container.querySelector('img')?.src).toBe(items[0].cdn_url);
+  await flush();
+  const tiles = [...document.querySelectorAll<HTMLButtonElement>('.tr-mp__tile')];
+  expect(tiles.map(tile => tile.getAttribute('aria-disabled') === 'true')).toEqual([false, true, true]);
+  expect(document.querySelectorAll('.tr-mp img')).toHaveLength(1);
+  expect(document.querySelector<HTMLImageElement>('.tr-mp img')?.getAttribute('src')).toBe(items[0].cdn_url);
   await act(async () => { tiles[1].click(); tiles[2].click(); }); expect(change).not.toHaveBeenCalled();
-  await act(async () => tiles[0].click()); expect(change).toHaveBeenCalledExactlyOnceWith(items[0].cdn_url);
+  expect(document.querySelector('.tr-mp__status')?.textContent).toContain('could not be imported');
+  await act(async () => tiles[0].click()); await flush();
+  expect(change).toHaveBeenCalledExactlyOnceWith(items[0].cdn_url);
+  expect(document.querySelector('.tr-mp')).toBeNull();
 });
 
 it('reports a stopped import in details without promising a finishing upload or preview', async () => {
@@ -43,21 +50,23 @@ it('reports a stopped import in details without promising a finishing upload or 
 
 it('refreshes a completed pending import when the picker is reopened', async () => {
   let current = [item('pending')];
-  const fetcher = vi.fn(async () => Response.json(current)); vi.stubGlobal('fetch', fetcher);
+  const fetcher = vi.fn(async (_url: string) => page(current)); vi.stubGlobal('fetch', fetcher);
   const change = vi.fn();
   const container = await render(createElement(MediaPicker, { value: '', onChange: change, siteId: 'site' }));
-  const toggle = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose image')!;
-  await act(async () => toggle().click());
-  expect(container.querySelector<HTMLButtonElement>('.media-picker__tile')?.disabled).toBe(true);
-  await act(async () => toggle().click());
+  const choose = () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Choose image')!;
+  await act(async () => choose().click()); await flush();
+  expect(document.querySelector('.tr-mp__tile')?.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.tr-mp button')].find(button => button.textContent === 'Close')!.click()); await flush();
   current = [{ ...item('pending'), storage: { state: 'ready' } } as Media];
-  await act(async () => toggle().click());
-  const tile = container.querySelector<HTMLButtonElement>('.media-picker__tile')!;
-  expect(tile.disabled).toBe(false);
-  await act(async () => tile.click());
+  await act(async () => choose().click()); await flush();
+  const tile = document.querySelector<HTMLButtonElement>('.tr-mp__tile')!;
+  expect(tile.getAttribute('aria-disabled')).toBeNull();
+  await act(async () => tile.click()); await flush();
   expect(change).toHaveBeenCalledExactlyOnceWith(current[0].cdn_url);
   expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(String(fetcher.mock.calls[0]![0])).toBe('/api/sites/site/media/search?type=image');
 });
+
 
 it('also refuses unavailable files in the selectable library', async () => {
   const select = vi.fn(); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ enabled: true, state: 'complete', completed: 0, total: 0 })));

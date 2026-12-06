@@ -45,9 +45,12 @@ it('keeps choose/upload/preview primary, binds external labels to the visible ch
 it('uses the selected library thumbnail without changing its original field address', async () => {
   const item = { ...ready('one'), variants: [{ width: 320, format: 'webp', cdn_url: '/small-verified.webp' }] } as Media;
   const change = vi.fn();
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json([item])));
+  const fetcher = vi.fn(async () => Response.json(item));
+  vi.stubGlobal('fetch', fetcher);
+  // The chosen file's own record is read without opening the picker.
   const container = await render(createElement(MediaPicker, { value: item.cdn_url, onChange: change, siteId: 'site' }));
-  await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(fetcher).toHaveBeenCalledWith('/api/sites/site/media/one');
   expect(container.querySelector('.media-picker__chosen')?.getAttribute('src')).toBe('/small-verified.webp');
   expect(container.querySelector<HTMLInputElement>('.media-picker__advanced input')?.value).toBe(item.cdn_url);
   expect(change).not.toHaveBeenCalled();
