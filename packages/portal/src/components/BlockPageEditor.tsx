@@ -951,7 +951,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
    *  its own action below and never rides along with a content save. */
   const savedRecord = { content_type: draft.content_type, own_page: draft.own_page !== false && Boolean(contentType?.route_template) };
 
-  async function saveAll(): Promise<void> {
+  /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
+  async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
     setStatus('saving');
     setError(null);
@@ -968,16 +969,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
       setHasWc(false);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
-      announceSaved({ status: draft.status, record: savedRecord });
+      if (announce) announceSaved({ status: draft.status, record: savedRecord });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       // The flush above may already have reloaded the canvas, but that render
       // ran during the commit and can read the page before it and the working
       // copy after it (the edits before this save). Render the saved page.
       reloadPreview();
+      return true;
     } catch (e) {
       setError((e as Error).message);
       setStatus('error');
+      return false;
     }
     finally { previewRefresh.release(); }
   }
@@ -1019,6 +1022,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   }
 
   async function changeStatus(next: string): Promise<void> {
+    // A status applies to the saved page: save unsaved edits with it, so the
+    // notice never says "Saved" while they are still only in the draft.
+    if (hasWc && !(await saveAll({ announce: false }))) return;
     setStatus('saving');
     setError(null);
     try {

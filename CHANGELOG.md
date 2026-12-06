@@ -14,6 +14,7 @@
 - Editing a list item's text in the editor canvas (a card, feature or FAQ item of a static list) stores it in that item. Before, the text looked changed but was never saved, and quick edits of two items now both stay. Text the canvas cannot store in place, such as a listed page's title, says where to edit it instead of looking edited.
 - The page editor fits the screen on iPad and phone: the header and panel tabs stay in place in portrait, a field low in a panel stays visible above the on-screen keyboard, and the page itself no longer scrolls under the editor. Template and header/footer editors behave the same.
 - A form field's Options keep what you type, commas and spaces included, while each option is saved as you type. Before, typing `A, B, C` gave one option `ABC`.
+- Choosing a Status in the Publish menu while the page, entry or partial has unsaved changes saves those changes together with the status. Before, only the status was stored while the "Saved" notice appeared, so leaving or publishing then lost the edits.
 - Upload links, the API and URL imports take common alternative names for accepted types (`audio/mp3`, `audio/m4a`, `application/ogg`) as their standard type instead of refusing them.
 - Publish MCP 0.45.180 with `list_menus` and `update_menu` saying that `auto_add_pages` adds ordinary Pages only from render version 31, and media uploads naming MP3, M4A and OGG audio; existing tool contracts remain compatible.
 

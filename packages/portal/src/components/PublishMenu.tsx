@@ -82,7 +82,7 @@ interface PublishMenuProps {
   hasUnsaved: boolean;
   /** An autosave/save is in flight. */
   saving?: boolean;
-  onSave: () => Promise<void> | void;
+  onSave: () => Promise<unknown> | void;
   onDiscard: () => Promise<void> | void;
   onStatusChange: (status: string) => Promise<void> | void;
   docUpdatedAt?: string | null;

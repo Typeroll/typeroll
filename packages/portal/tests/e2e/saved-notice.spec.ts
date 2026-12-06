@@ -45,6 +45,27 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
   await page.screenshot({ path: info.outputPath('published.png') });
 });
 
+test('a status change saves the unsaved edits with it', async ({ page }) => {
+  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.goto('/app/sites/default/pages/home');
+  await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
+  await waitForHydration(page);
+  const title = `Status save ${Date.now()}`;
+  await page.getByLabel('Page title', { exact: true }).fill(title);
+  await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
+  await page.locator('.pmenu__trigger').click();
+  const status = page.getByRole('combobox', { name: 'Publishing status' });
+  await status.selectOption('unlisted');
+  const notice = page.getByRole('region', { name: 'Saved changes' });
+  await expect(notice).toBeVisible();
+  await expect(page.locator('text=/Unsaved changes/i')).toHaveCount(0);
+  const saved = await page.request.get('/api/sites/default/pages/home');
+  expect(await saved.json()).toMatchObject({ title, status: 'unlisted' });
+  // Leave the fixture as it was for the other specs.
+  await status.selectOption('published');
+  await expect(status.locator('option:checked')).toHaveText('Published');
+});
+
 test('the notice fits a phone', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));

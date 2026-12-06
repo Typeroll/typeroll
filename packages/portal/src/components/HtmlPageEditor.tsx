@@ -203,7 +203,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   // hygiene — the same path agents use via the v1 API).
   const savedRecord = { content_type: draft.content_type, own_page: ownPageOptional && draft.own_page !== false };
 
-  async function saveAll() {
+  /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
+  async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     return enqueueWrite(async () => {
       previewRefresh.hold();
@@ -235,15 +236,17 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
           lastSaved.current = JSON.stringify(updated);
           return updated;
         });
-        announceSaved({ status: draft.status, record: savedRecord });
+        if (announce) announceSaved({ status: draft.status, record: savedRecord });
         setLayoutWarnings((responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
         reloadPreview();
         window.setTimeout(() => setStatus('idle'), 1500);
+        return true;
       } catch (e) {
         setStatus('error');
         setError(e instanceof Error ? e.message : 'Save failed');
+        return false;
       } finally { previewRefresh.release(); }
     });
   }
@@ -265,6 +268,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   }
 
   async function changeStatus(next: string) {
+    // A status applies to the saved page: save unsaved edits with it, so the
+    // notice never says "Saved" while they are still only in the draft.
+    if ((dirty || hasWc) && !(await saveAll({ announce: false }))) return;
     setStatus('saving');
     setError(null);
     try {
