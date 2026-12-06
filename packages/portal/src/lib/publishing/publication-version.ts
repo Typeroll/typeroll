@@ -1,5 +1,5 @@
 import { assertContentExportable } from './content-preflight';
-import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, withConventionalRootHome } from '@typeroll/shared';
 import type { SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { vstore } from '../version-store';
@@ -50,7 +50,13 @@ async function resolveVersion(orgId: string, siteId: string, versionId: string) 
     vstore.redirects(orgId, siteId, versionId),
     vstore.contentTypes(orgId, siteId, versionId),
   ]);
-  const resolved = { versionId, settings, pages, partials, menus, siteFields, blockTypes, pageTemplates, redirects, contentTypes };
+  // A site seeded before Core 0.3.95 keeps its Home at slug "home" without a
+  // path, so it routed to /home while its header, footer, 404 page and every
+  // breadcrumb point at "/". When no page owns "/", the frozen publication
+  // serves that Home there (shared page-content-model.ts conventionalRootHome);
+  // such a publication failed validation before, so no working site changes.
+  const rooted = withConventionalRootHome(pages, contentTypes).pages;
+  const resolved = { versionId, settings, pages: rooted, partials, menus, siteFields, blockTypes, pageTemplates, redirects, contentTypes };
   assertContentExportable(resolved);
   return resolved;
 }

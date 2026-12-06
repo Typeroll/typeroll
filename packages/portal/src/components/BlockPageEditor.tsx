@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
 } from '@dnd-kit/core';
@@ -35,7 +35,7 @@ import { useBlockDnd, type CanvasGeometry, type DropTarget } from './block-dnd';
 import { createBlockHistory } from './block-history';
 import ReviewChanges from './ReviewChanges';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
-import { acceptedCanvasEdit } from '../lib/editor-canvas-edit';
+import { acceptedCanvasEdit, canvasEditLockedNote } from '../lib/editor-canvas-edit';
 import {
   Monitor, Tablet, Smartphone, ChevronRight, ChevronDown,
   Trash2, Copy, GripVertical, Plus, Square, Columns, Type, Heading, Image as ImageIcon, MousePointerClick,
@@ -333,6 +333,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const result = await res.json() as { blocks?: Block[]; added_id?: string };
         if (result.blocks) {
           setDraft((d) => ({ ...d, blocks: result.blocks }));
+          // A queued write that builds on the stored blocks (a canvas item edit) runs before the next render.
+          draftRef.current = { ...draftRef.current, blocks: result.blocks };
           setHasWc(true);
           historyRef.current?.record(result.blocks, args.histSig);
           bumpHist();
@@ -636,11 +638,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     return write;
   }
 
-  function handleUpdateData(blockId: string, data: Record<string, unknown>): Promise<void> {
+  /**
+   * `build`, when given, makes the patch once the earlier writes are stored, so
+   * a patch built from the block's current data (a canvas item edit replaces the
+   * whole list) keeps the edits queued before it.
+   */
+  function handleUpdateData(blockId: string, data: Record<string, unknown>, build?: () => Record<string, unknown> | null): Promise<void> {
     // Serialize edits so a slower response cannot overwrite a newer block tree.
     const sig = `patch:${blockId}:${Object.keys(data).sort().join(',')}`;
     const write = blockWrite.current.catch(() => {}).then(async () => {
-      const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, data }, histSig: sig });
+      const patch = build ? build() : data;
+      if (!patch) return;
+      const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, data: patch }, histSig: sig });
       if (!result) throw new Error('Could not save the block draft. Retry the edit before saving.');
     });
     blockWrite.current = write;
@@ -795,6 +804,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // ─── Opaque-origin editor canvas bridge ───────────────────────────────
   const inlineCommitRef = useRef(handleUpdateData);
   inlineCommitRef.current = handleUpdateData;
+  // An edit the canvas cannot store must not look stored: say where the text
+  // is edited and redraw the canvas so it shows the saved text again.
+  const inlineRefusedRef = useRef<(lock: unknown, refused: boolean) => void>(() => {});
+  inlineRefusedRef.current = (lock, refused) => {
+    showClipNotice(canvasEditLockedNote(lock), refused);
+    if (refused) reloadPreview();
+  };
 
   useEffect(() => {
     const ifr = iframeRef.current;
@@ -825,8 +841,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         }
       } else if (data.type === 'edit') {
         // Only a field the renderer marked inline-editable for this block.
-        const edit = acceptedCanvasEdit(data, (id) => findBlock(draftRef.current.blocks ?? [], id)?.block, registryRef.current);
-        if (edit) void inlineCommitRef.current(edit.blockId, edit.data);
+        const accept = () => acceptedCanvasEdit(data, (id) => findBlock(draftRef.current.blocks ?? [], id)?.block, registryRef.current);
+        const edit = accept();
+        // A failed write is already shown as the editor's error. The patch is
+        // rebuilt when the write runs, so quick edits of two items both stay.
+        if (edit) inlineCommitRef.current(edit.blockId, edit.data, () => accept()?.data ?? null).catch(() => {});
+        else inlineRefusedRef.current('panel', true);
+      } else if (data.type === 'edit_locked') {
+        inlineRefusedRef.current(data.lock, false);
       } else if (data.type === 'scroll' && typeof data.scroll_y === 'number' && Number.isFinite(data.scroll_y)) {
         canvasScrollRef.current = data.scroll_y;
       } else if (data.type === 'ready') {
@@ -1997,6 +2019,11 @@ export function BlockFieldForm({
   function set(fieldName: string, value: unknown, responsive: boolean, fallback: unknown) {
     if (!responsive) {
       commit(fieldName, value);
+      // A pasted video address picks its own source, so a file or Vimeo link does not stay on "YouTube".
+      if (blockType?.id === 'core/video' && fieldName === 'video_url') {
+        const source = videoSourceForAddress(value);
+        if (source && source !== local.source) commit('source', source);
+      }
       return;
     }
     const merged = mergeResponsive(local[fieldName], activeBp, value);

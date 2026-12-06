@@ -12,6 +12,7 @@ import DomainManager from '../../../../components/DomainManager.tsx';
 import { SiteHostingGroup } from '../../../../components/HostingGroups';
 import PublishingDomains from '../../../../components/PublishingDomains';
 import { organizationMembership } from '../../../../lib/organization-session';
+import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -35,6 +36,8 @@ const canChangeRendering = ctx.design && !archived;
 const canEditSection = isDesignSettingsSection(section) ? ctx.design : ctx.permission === 'admin';
 // Archiving refuses a site that is still answering on a customer domain, so
 // the page says that up front instead of offering a button that 409s.
+// The outcome of Archive or Restore, which return here (lib/site-lifecycle-form.ts).
+const lifecycleResult = lifecycleNotice(Astro.url.searchParams.get('lifecycle'));
 const domainBlocksArchiving =
   Boolean(site.domain) && (site.domain_status === 'live' || site.domain_status === 'verified');
 ---
@@ -614,6 +617,7 @@ const domainBlocksArchiving =
 
   <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
+      {lifecycleResult && <p class={`lifecycle-notice${lifecycleResult.kind === 'failed' ? ' lifecycle-notice--error' : ''}`} role={lifecycleResult.kind === 'failed' ? 'alert' : 'status'}>{lifecycleResult.text}</p>}
       <h2 style="font-size: 1.125rem; margin: 0;">{archived ? 'Archived' : 'Archive this site'}</h2>
       {archived ? (
         <>
@@ -625,9 +629,10 @@ const domainBlocksArchiving =
           {site.lifecycle?.reason && (
             <p class="muted text-sm" style="margin: 0; font-style: italic;">{site.lifecycle.reason}</p>
           )}
-          <form method="POST" action={`/api/sites/${siteId}/lifecycle`}>
+          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-site-id={siteId}>
             <input type="hidden" name="action" value="restore" />
-            <button type="submit" class="btn">Restore this site</button>
+            <div><button type="submit" class="btn">Restore this site</button></div>
+            <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
           </form>
         </>
       ) : (
@@ -644,12 +649,27 @@ const domainBlocksArchiving =
               stops publishing, so the live site would keep answering with no way to update it.
             </p>
           ) : (
-            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack">
+            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-site-id={siteId}
+              data-confirm-dialog="archive-confirm" data-confirm-text={`Archive ${site.name}? It leaves the dashboard and refuses changes and publications until you restore it. Nothing is deleted.`}>
               <input type="hidden" name="action" value="archive" />
               <label class="text-sm" for="archive-reason">Why (optional, shown here later)</label>
               <input id="archive-reason" name="reason" type="text" maxlength="500" placeholder="Superseded by the new migration" />
-              <div><button type="submit" class="btn">Archive this site</button></div>
+              <div><button type="submit" class="btn btn--danger">Archive this site</button></div>
+              <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
             </form>
+            <dialog id="archive-confirm" class="lifecycle-dialog" aria-labelledby="archive-confirm-title" aria-describedby="archive-confirm-text">
+              <form method="dialog" class="stack">
+                <h2 id="archive-confirm-title" style="font-size: 1.125rem; margin: 0;">Archive {site.name}?</h2>
+                <p id="archive-confirm-text" class="text-sm" style="margin: 0;">
+                  The site leaves the dashboard and refuses every change and publication, also from API keys and agents,
+                  until you restore it here. Nothing is deleted, and the live site is not taken down.
+                </p>
+                <div class="lifecycle-dialog__actions">
+                  <button type="submit" value="cancel" class="btn btn--secondary" autofocus>Cancel</button>
+                  <button type="submit" value="confirm" class="btn btn--danger">Archive site</button>
+                </div>
+              </form>
+            </dialog>
           )}
         </>
       )}
@@ -683,6 +703,13 @@ const domainBlocksArchiving =
   .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
   #settings-save-status { margin: 0; }
   #settings-save-status[data-error] { color: var(--color-danger); }
+  .lifecycle-status { margin: 0; }
+  .lifecycle-status[data-error], .lifecycle-notice--error { color: var(--color-danger); }
+  .lifecycle-notice { margin: 0; padding: .75rem 1rem; border-radius: 6px; background: var(--color-bg); border: 1px solid var(--color-border); }
+  .lifecycle-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; }
+  .lifecycle-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+  .lifecycle-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+  .lifecycle-dialog__actions .btn { min-height: 44px; }
   @media (max-width: 767px) {
     .settings-navigation[data-enhanced] nav { display: none; }
     .settings-navigation[data-enhanced] .settings-mobile-nav { display: grid; gap: .5rem; font-weight: 600; }
@@ -691,5 +718,7 @@ const domainBlocksArchiving =
 </style>
 <script>
   import { initializeSiteSettings } from '../../../../lib/site-settings-navigation';
+  import { initializeSiteLifecycleForms } from '../../../../lib/site-lifecycle-form';
   initializeSiteSettings();
+  initializeSiteLifecycleForms();
 </script>

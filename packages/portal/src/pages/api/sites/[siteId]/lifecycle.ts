@@ -7,6 +7,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requireSiteLifecycleChange, json } from '../../../../lib/access';
 import { changeSiteLifecycle } from '../../../../lib/site-lifecycle';
+import { lifecycleReturnUrl, wantsPageAfterLifecycle } from '../../../../lib/site-lifecycle-form';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -15,8 +16,11 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!allowed.ok) return allowed.response;
   const { session, site, owner_org_id } = guard.value;
 
-  // Accepts a form post from the settings page and a JSON body from portal
-  // scripts. API keys use the v1 route instead.
+  // Accepts a JSON body from the settings page script (lib/site-lifecycle-form.ts)
+  // and a plain form post when that script has not run; the form post returns
+  // to the settings page with the outcome instead of showing this JSON.
+  // API keys use the v1 route instead.
+  const page = wantsPageAfterLifecycle(request);
   const contentType = request.headers.get('content-type') ?? '';
   const body: Record<string, unknown> = contentType.includes('application/json')
     ? await request.json().catch(() => ({}))
@@ -29,5 +33,6 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
     reason: body.reason,
     actor: session.userId,
   });
+  if (page) return new Response(null, { status: 303, headers: { location: lifecycleReturnUrl(site.id, body.action, outcome.status < 400) } });
   return json(outcome.body, outcome.status);
 };

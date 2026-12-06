@@ -87,6 +87,14 @@ options render; earlier versions ignore them.
   "Play video" ("Spela video"); earlier versions name it "Load video: Title".
   From render version 30 its keyboard focus ring is white inside and
   near-black outside, so it reaches 3:1 on light and dark pages.
+  The editor names the `source` options YouTube, Vimeo and Video file; the
+  stored values stay `youtube`, `vimeo` and `url`. From render version 31 the
+  address decides when it can: a video file (an `.mp4`, `.webm`, `.m4v`,
+  `.mov` or `.ogv` address, or a media library file) plays in the browser's
+  player even with `source` left at its default `youtube`, and a YouTube or
+  Vimeo address embeds even with `source: "url"`; `data-source` names what
+  plays. Other addresses keep their `source`. Up to render version 30 the
+  stored `source` decides, so set `source: "url"` for a file there.
 - `core/hero`: `video_url` with a video file plays muted and looping behind
   the text, with `image` as its poster, and nothing at all when the visitor
   prefers reduced motion. YouTube and Vimeo addresses are not used as
@@ -220,7 +228,8 @@ New blocks (any render version):
     `--timeline-marker-3` (used in turn) and `--timeline-marker-text` on the
     block.
 - `core/audio`: an audio file with title, description, cover and a
-  transcript link.
+  transcript link. Its file field offers **Choose audio** and **Upload**; the
+  media library takes MP3, M4A and OGG files up to 25 MB.
 - `core/before_after`: two images with a draggable, keyboard-operable divider;
   side by side without script. From render version 26 a tap or press anywhere
   on the images moves the divider there and a sideways drag follows the finger,

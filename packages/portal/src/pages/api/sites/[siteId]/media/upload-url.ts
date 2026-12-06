@@ -13,7 +13,7 @@ import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { siteMediaPrefix } from '../../../../../lib/media-keys';
-import { paths } from '@typeroll/shared';
+import { canonicalMediaType, paths, unsupportedUploadReason, uploadTooLargeReason } from '@typeroll/shared';
 import { usesPrivateMedia } from '../../../../../lib/publishing/media-policy';
 import { createMediaUpload, directUploadSignedHeaders, UPLOADABLE_MEDIA_TYPE } from '../../../../../lib/publishing/media-storage';
 import { connectionFailure } from '../../../../../lib/publishing/http';
@@ -33,20 +33,22 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   if (!writeCheck.ok) return writeCheck.response;
   const { session, site, owner_org_id } = guard.value;
 
-  const { filename: requested, contentType, size } = (await request.json()) as {
+  const { filename: requested, contentType: sentType, size } = (await request.json()) as {
     filename: string;
     contentType: string;
     size?: number;
   };
 
+  const contentType = canonicalMediaType(sentType);
   if (!requested || !contentType) {
     return json({ error: 'filename and contentType are required' }, 400);
   }
   if (size && size > MAX_SIZE) {
-    return json({ error: `File too large (max ${MAX_SIZE} bytes)` }, 413);
+    return json({ error: uploadTooLargeReason(size), code: 'media_too_large' }, 413);
   }
   if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) {
-    return json({ error: 'Unsupported content type' }, 415);
+    // Say which formats work and how to get one (a phone's MOV video, say), not just the status.
+    return json({ error: unsupportedUploadReason(contentType, String(requested)), code: 'media_type_unsupported' }, 415);
   }
   // Static website hosts serve media by file extension: a name without the
   // type's extension gets it appended (415 for a type that cannot be published).

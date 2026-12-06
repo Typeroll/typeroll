@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Menu } from '@typeroll/shared';
-import MenuEditor, { conflictKind, menuSaveBody, takenLocationNote, type MenuEditorPage } from '../../components/MenuEditor';
+import MenuEditor, { autoAddHelp, conflictKind, menuSaveBody, takenLocationNote, type MenuEditorPage } from '../../components/MenuEditor';
 
 const pages: MenuEditorPage[] = [
   { id: 'about', title: 'About us', path: '/about/', parent: null, status: 'published' },
@@ -106,5 +106,22 @@ describe('menu pages', () => {
     expect(list).toContain('href={`/app/sites/${siteId}/menus/${menu.id}`}');
     const editor = fs.readFileSync(path.join(portal, 'pages/app/sites/[siteId]/menus/[menuId].astro'), 'utf8');
     expect(editor).toContain('<MenuEditor client:load');
+  });
+});
+
+describe('automatic pages and content type records', () => {
+  it('explains what auto-add leaves out at the site\'s render version', () => {
+    expect(autoAddHelp(31)).toMatch(/records of content types such as news posts\.$/);
+    expect(autoAddHelp(30)).toMatch(/added too until the site uses render version 31/);
+  });
+
+  it('previews a news post in the menu only below render version 31', () => {
+    const withPost: MenuEditorPage[] = [...pages, { id: 'post', title: 'Julbord', path: '/nyheter/julbord/', parent: null, status: 'published', content_type: 'nyhet' }];
+    const auto = { ...menu, auto_add_pages: true };
+    // The preview section only; the add panel still offers the post to link by hand.
+    const preview = (renderVersion: number) => renderToString(createElement(MenuEditor, { siteId: 'site', menu: auto, pages: withPost, takenLocations: {}, canEdit: true, renderVersion }))
+      .split('What visitors get once published')[1]!.split('Where it shows')[0]!;
+    expect(preview(30)).toContain('Julbord');
+    expect(preview(31)).not.toContain('Julbord');
   });
 });

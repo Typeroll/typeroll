@@ -88,6 +88,13 @@ menu, child pages and the home page are not. A new site's `primary` menu has
 it turned on, so when the header shows that menu, creating a page puts it in
 the header. Turn it off to choose every link yourself.
 
+From render version 31 only ordinary Pages are added. Records of a content type
+with their own address, such as news posts at `/nyheter/{slug}`, are not: link
+their listing page (for example a Page at `/nyheter`) instead. A record the
+menu links itself stays. Below render version 31 records are added like Pages,
+so a news site's header gains one item per post; upgrade the render version
+under **Site settings › Advanced**, or turn `auto_add_pages` off.
+
 ## A new site's menus
 
 A new site starts with two menus:

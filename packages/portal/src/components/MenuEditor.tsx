@@ -5,7 +5,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, GripVertical, IndentDecrease, IndentIncrease, Pencil, Trash2 } from 'lucide-react';
 import {
-  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_LOCATIONS, resolveMenu,
+  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, MENU_LOCATIONS, resolveMenu, resolveRenderVersion,
   type Menu, type MenuItem, type MenuItemType, type MenuPage, type MenuValidationError, type ResolvedMenuItem,
 } from '@typeroll/shared';
 import HistoryPanel from './HistoryPanel';
@@ -15,6 +15,14 @@ import {
   addItem, canAddTo, canIndent, canMove, canOutdent, countItems, errorsByItem, findItem, flattenItems, hrefProblem,
   indentItem, moveItem, moveToIndex, nextItemId, normalizeLocation, outdentItem, removeItem, updateItem,
 } from './menu-tree';
+
+/** What "Add new top-level pages automatically" does at the site's render version. */
+export function autoAddHelp(renderVersion: unknown): string {
+  const base = 'Published pages without a parent that the menu does not link yet are added at the end, in page order. The home page is left out';
+  return resolveRenderVersion(renderVersion) >= MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION
+    ? `${base}, and so are records of content types such as news posts.`
+    : `${base}. Records of content types such as news posts are added too until the site uses render version ${MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION} (Site settings › Advanced).`;
+}
 
 /** A routed page of the site, as the menu editor needs it. */
 export type MenuEditorPage = MenuPage;
@@ -26,6 +34,8 @@ interface Props {
   /** Locations other menus fill → that menu's name. */
   takenLocations: Record<string, string>;
   canEdit: boolean;
+  /** The site's render version: from 31 automatic pages leave out content type records. */
+  renderVersion?: number;
 }
 
 interface Draft { name: string; locations: string[]; auto_add_pages: boolean; items: MenuItem[] }
@@ -66,7 +76,7 @@ export function conflictKind(message: string): 'stale' | 'location' {
   return /\blocation\b/i.test(message) && !/saved by someone else/i.test(message) ? 'location' : 'stale';
 }
 
-export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit }: Props) {
+export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion }: Props) {
   // Locations other menus fill; a save that moves one here drops it.
   const [takenLocations, setTakenLocations] = useState(initialTaken);
   const menuUrl = `/api/sites/${encodeURIComponent(siteId)}/menus/${encodeURIComponent(menu.id)}`;
@@ -271,8 +281,8 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   }
 
   const preview = useMemo(
-    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, ''),
-    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id],
+    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, '', { renderVersion }),
+    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id, renderVersion],
   );
   const menuErrors = itemErrors.get('') ?? [];
   const nameError = menuErrors.find((message) => message.startsWith('name:'));
@@ -382,7 +392,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                   onChange={(event) => setDraft({ ...draft, auto_add_pages: event.target.checked })} />
                 <span>
                   <strong>Add new top-level pages automatically</strong>
-                  <span className="muted text-sm"> Published pages without a parent that the menu does not link yet are added at the end, in page order. The home page is left out.</span>
+                  <span className="muted text-sm"> {autoAddHelp(renderVersion)}</span>
                 </span>
               </label>
               {menuErrors.filter((message) => message !== nameError).map((message) => <p key={message} className="menu-editor__field-error">{message}</p>)}

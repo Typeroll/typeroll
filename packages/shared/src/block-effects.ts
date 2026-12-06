@@ -18,7 +18,7 @@
 // - events: `typeroll:motion-in` (bubbles) on each element that enters.
 
 import type { Block, BlockType, FieldDefinition } from './types.js';
-import { heroVideoFile, mediaAddress, videoFileAddress, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
+import { heroVideoFile, mediaAddress, videoFileAddress, videoSource, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
 import { uiLabel } from './ui-text.js';
 import { ACCESSIBLE_MOTION_RENDER_VERSION, BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, BACKGROUND_VIDEO_SOUND_RENDER_VERSION, HOVER_ZOOM_RENDER_VERSION, LATEST_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, fieldDefaultAt } from './render-version.js';
 
@@ -386,7 +386,7 @@ export function usedEffects(blocks: readonly Block[], renderVersion: number = LA
       if (block.type === 'core/hero' && heroVideoFile(data.video_url) && backgroundVideoSound(data, renderVersion)) used.videoSound = true;
       // A hero's video, and a video file that autoplays and loops without controls: decorative motion.
       if (block.type === 'core/hero' && heroVideoFile(data.video_url)) used.decorativeVideo = true;
-      if (block.type === 'core/video' && data.source === 'url' && data.autoplay === true && data.loop === true && data.controls === false
+      if (block.type === 'core/video' && videoSource(data, renderVersion) === 'url' && data.autoplay === true && data.loop === true && data.controls === false
         && (mediaAddress(data.video_url) || videoSources(data.sources).length)) used.decorativeVideo = true;
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;

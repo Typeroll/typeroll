@@ -4,7 +4,7 @@ import { mediaReadiness } from '../lib/media/readiness';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
 import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
-import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
+import { LIBRARY_ACCEPT_ALL, sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
 import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
@@ -237,13 +237,13 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         <button className="btn" onClick={() => inputRef.current?.click()}>
           + Upload files
         </button>
-        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs and MP4 or WebM video up to 25 MB.</span>
+        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio up to 25 MB.</span>
         {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
           pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,application/pdf,video/mp4,video/webm"
+          accept={LIBRARY_ACCEPT_ALL}
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {

@@ -130,7 +130,9 @@ describe('POST /api/sites/{siteId}/lifecycle (portal session)', () => {
     form.set('action', 'archive');
     form.set('reason', 'Done');
     const archivedRes = await post(form);
-    expect(archivedRes.status).toBe(200);
+    // A plain form post returns to the settings page with the outcome, not to this JSON.
+    expect(archivedRes.status).toBe(303);
+    expect(archivedRes.headers.get('location')).toBe('/app/sites/s/settings?section=advanced&lifecycle=archived');
     const doc = await getStore().getDoc<{ lifecycle?: { archived_by: string; reason?: string } }>(paths.site('default', 's'));
     expect(doc?.lifecycle?.archived_by).toBe('dev-user');
     expect(doc?.lifecycle?.reason).toBe('Done');

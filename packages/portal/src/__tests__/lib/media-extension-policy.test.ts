@@ -142,6 +142,37 @@ describe('routes that set media names', () => {
     expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(6);
   });
 
+  it.each([['cookie', 'contentType'], ['api', 'content_type']] as const)('takes MP3, M4A and OGG audio and refuses MOV video saying what works (%s)', async (surface, typeField) => {
+    const { token } = await createApiKey({ orgId: 'org', siteId: 'site', name: 'test', createdBy: 'test' });
+    const route = surface === 'api' ? import('../../pages/api/v1/sites/[siteId]/media/upload-url') : import('../../pages/api/sites/[siteId]/media/upload-url');
+    for (const [filename, type, stored] of [['jingle.mp3', 'audio/mpeg', 'jingle.mp3'], ['memo.m4a', 'audio/mp4', 'memo.m4a'], ['memo-safari.m4a', 'audio/x-m4a', 'memo-safari.m4a'],
+      ['take.ogg', 'audio/ogg', 'take.ogg'], ['voice', 'audio/mp4', 'voice.m4a']] as const) {
+      const response = await call(route, 'POST', { filename, [typeField]: type, size: 3 }, { siteId: 'site' }, token);
+      expect(response.status, filename).toBe(200);
+      const data = await response.json();
+      expect(data.filename ?? data.data?.filename, filename).toBe(stored);
+    }
+    const media = await getStore().listDocs<Media>(paths.media('org', 'site'));
+    expect(media.map(item => item.mime_type).sort()).toEqual(['audio/mp4', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/x-m4a']);
+    const mov = await call(route, 'POST', { filename: 'IMG_2050.MOV', [typeField]: 'video/quicktime', size: 3 }, { siteId: 'site' }, token);
+    expect(mov.status).toBe(415);
+    const refusal = await mov.json();
+    expect(refusal.error ?? refusal.message).toMatch(/^MOV videos are not supported\. Export the video as MP4 \(H\.264\) or WebM and upload that\./);
+    expect(refusal.code ?? refusal.error?.code).toBe('media_type_unsupported');
+    const large = await call(route, 'POST', { filename: 'film.mp4', [typeField]: 'video/mp4', size: 40 * 1024 * 1024 }, { siteId: 'site' }, token);
+    expect(large.status).toBe(413);
+    expect(JSON.stringify(await large.json())).toContain('The file is 40 MB; the media library takes files up to 25 MB.');
+    expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(5);
+  });
+
+  it('publishes an audio file as a passive type under its own extension', () => {
+    expect(publishableMediaPath('media/jingle.mp3', 'audio/mpeg')).toEqual({ path: 'media/jingle.mp3', mime_type: 'audio/mpeg', renamed: false });
+    expect(publishableMediaPath('media/memo.m4a', 'audio/x-m4a')).toEqual({ path: 'media/memo.m4a', mime_type: 'audio/x-m4a', renamed: false });
+    expect(publishableMediaPath('media/memo', 'audio/mp4')).toEqual({ path: 'media/memo.m4a', mime_type: 'audio/mp4', renamed: true });
+    expect(publishableMediaPath('media/take.ogg', undefined)).toEqual({ path: 'media/take.ogg', mime_type: 'audio/ogg', renamed: false });
+    expect(publishableMediaPath('media/memo.m4a', undefined)).toEqual({ path: 'media/memo.m4a', mime_type: 'audio/mp4', renamed: false });
+  });
+
   it.each([['cookie', 'contentType'], ['api', 'content_type']] as const)('appends the extension on the platform storage path of a hosted site too (%s)', async (surface, typeField) => {
     const { token } = await createApiKey({ orgId: 'org', siteId: 'site', name: 'test', createdBy: 'test' });
     await getStore().updateDoc(paths.site('org', 'site'), { publishing_mode: 'hosted' });

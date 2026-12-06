@@ -3,7 +3,7 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import MenuEditor, { type MenuEditorPage } from '../../../../../components/MenuEditor.tsx';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
-import { applyTrailingSlash, contentPagePath, DEFAULT_CONTENT_TYPE } from '@typeroll/shared';
+import { applyTrailingSlash, contentPagePath, DEFAULT_CONTENT_TYPE, resolveRenderVersion } from '@typeroll/shared';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -37,6 +37,7 @@ const editorPages: MenuEditorPage[] = pages.flatMap((page) => {
     sort_order: page.sort_order ?? null,
     breadcrumb_label: page.breadcrumb_label ?? null,
     status: page.status,
+    ...(page.content_type && page.content_type !== 'page' ? { content_type: page.content_type } : {}),
   }];
 }).sort((a, b) => a.title.localeCompare(b.title));
 
@@ -52,5 +53,5 @@ for (const other of menus) if (other.id !== menu.id) for (const location of othe
       <p class="muted text-sm">Menu <code style="font-family: var(--font-mono);">{menu.id}</code></p>
     </div>
   </div>
-  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} />
+  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} />
 </AppLayout>

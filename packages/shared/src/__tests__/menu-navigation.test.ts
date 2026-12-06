@@ -95,6 +95,21 @@ describe('navigation links from a site menu', () => {
     expect(html).not.toContain('Services');
   });
 
+  it('leaves content type records out of automatic pages from render version 31', () => {
+    const records = [
+      { id: 'about', title: 'About us', slug: 'about', status: 'published', content_mode: 'blocks', blocks: [] },
+      { id: 'post', title: 'Julbord', slug: 'julbord', content_type: 'nyhet', status: 'published', content_mode: 'blocks', blocks: [] },
+    ] as unknown as Page[];
+    const nyhet = { id: 'nyhet', name: 'nyhet', label_singular: 'Nyhet', label_plural: 'Nyheter', fields: [], route_template: '/nyheter/{slug}', created_at: '2026-12-06T00:00:00Z' };
+    const pageSource = createPageSource([nyhet] as never, records, 'always');
+    expect(menuPagesFromSource(pageSource).find(page => page.id === 'post')).toMatchObject({ path: '/nyheter/julbord/', content_type: 'nyhet' });
+    const auto: Menu = { id: 'main', name: 'Main', locations: ['primary'], auto_add_pages: true, items: [] };
+    const html = (renderVersion: number) => renderBlocks([block({})], { registry, renderVersion, pageSource, menuSource: { menus: [auto] }, context: { page: { path: '/' } } });
+    expect(html(30)).toContain('<a href="/nyheter/julbord/">Julbord</a>');
+    expect(html(31)).not.toContain('Julbord');
+    expect(html(31)).toContain('<a href="/about/">About us</a>');
+  });
+
   it('ships the submenu script only with a menu that has submenus', () => {
     const js = (data: Record<string, unknown>, renderVersion = 15) => collectBlockAssets([{ id: 'section', type: 'core/section', data: {}, children: [block(data)] }], registry, { renderVersion }).js;
     expect(js({})).toContain("register('core/navigation_links'");

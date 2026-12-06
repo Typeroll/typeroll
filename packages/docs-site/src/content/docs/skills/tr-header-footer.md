@@ -52,6 +52,9 @@ one-off link list, use inline `links` instead.
    a wide submenu. At most 3 levels; keep the top level to a handful of items.
 3. Keep `auto_add_pages` on while the site is being built if every new
    top-level Page belongs in the header; turn it off once the menu is curated.
+   From render version 31 it adds ordinary Pages only; below 31 it also adds
+   every record of a content type with its own address (news posts), so turn
+   it off or upgrade before publishing records.
 4. Use labels in the site's language. A Page item's label is the Page title
    unless the item sets `label`.
 

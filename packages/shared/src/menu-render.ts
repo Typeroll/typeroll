@@ -32,6 +32,9 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 export function menuPageFromRecord(page: Record<string, unknown>): MenuPage | null {
   const path = text(page.url) || text(page.path);
   if (!text(page.id) || !path) return null;
+  // Only a record's type is kept, so an ordinary page's entry (and the menu
+  // receipt of sites without records) is unchanged.
+  const contentType = text(page.content_type);
   return {
     id: text(page.id),
     title: text(page.title),
@@ -40,6 +43,7 @@ export function menuPageFromRecord(page: Record<string, unknown>): MenuPage | nu
     sort_order: typeof page.sort_order === 'number' ? page.sort_order : null,
     breadcrumb_label: text(page.breadcrumb_label) || null,
     status: 'published',
+    ...(contentType && contentType !== 'page' ? { content_type: contentType } : {}),
   };
 }
 
@@ -84,7 +88,7 @@ export interface MenuNavigationResult { html: string; submenus: boolean }
 export function renderMenuNavigation(
   block: Pick<Block, 'id' | 'data'>,
   source: MenuSource | undefined,
-  options: { currentPath: string; language: unknown; pageSource?: PageSource },
+  options: { currentPath: string; language: unknown; pageSource?: PageSource; renderVersion?: unknown },
 ): MenuNavigationResult {
   const reference = text(block.data?.menu).trim();
   const menu = findMenu(source?.menus, reference);
@@ -95,7 +99,7 @@ export function renderMenuNavigation(
     return { html: '', submenus: false };
   }
   const pages = source?.pages ? source.pages() : menuPagesFromSource(options.pageSource);
-  const resolved = resolveMenu(menu, pages, options.currentPath);
+  const resolved = resolveMenu(menu, pages, options.currentPath, { renderVersion: options.renderVersion });
   for (const warning of resolved.warnings) source?.onWarning?.(warning);
   const display = submenuDisplay(block.data?.submenus, block.data?.direction);
   const toggleText = uiText(options.language, 'show_submenu');

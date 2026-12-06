@@ -57,4 +57,45 @@ describe('acceptedCanvasEdit', () => {
     expect(count).toBeGreaterThanOrEqual(3);
     expect(acceptedCanvasEdit(edit('cta1', 'heading', 'Köp nu'), lookup, registry)).toEqual({ blockId: 'cta1', data: { heading: 'Köp nu' } });
   });
+
+  describe('static repeater items', () => {
+    const grid = { id: 'fg1', type: 'core/feature_grid', data: { items: [
+      { icon: 'leaf', heading: 'Rostade rödbetor', text: '<p>Med getost.</p>' },
+      { icon: 'fish', heading: 'Dagens fisk', text: '<p>Stekt.</p>' },
+    ] } } as Block;
+
+    it('stores an item heading in that item of the authored block', () => {
+      expect(acceptedCanvasEdit(edit('fg1', 'items.0.heading', 'Rödbetssallad med chèvre'), lookupIn([grid]), registry)).toEqual({
+        blockId: 'fg1',
+        data: { items: [
+          { icon: 'leaf', heading: 'Rödbetssallad med chèvre', text: '<p>Med getost.</p>' },
+          { icon: 'fish', heading: 'Dagens fisk', text: '<p>Stekt.</p>' },
+        ] },
+      });
+    });
+
+    it('accepts exactly the item fields the renderer marks with data-edit', () => {
+      const html = renderBlock(grid, { registry, editable: true });
+      const marked = [...html.matchAll(/data-edit="([^"]+?):([^"]+)"/g)].map(match => [match[1]!, match[2]!] as const);
+      expect(marked).toEqual([['fg1', 'items.0.heading'], ['fg1', 'items.1.heading']]);
+      for (const [id, field] of marked) expect(acceptedCanvasEdit(edit(id, field), lookupIn([grid]), registry)).not.toBeNull();
+    });
+
+    it('rejects richtext, unknown, overridden and out-of-range item fields', () => {
+      const lookup = lookupIn([grid, { ...grid, id: 'fg2', data: { ...grid.data, item_overrides: { heading: 'Locked' } } } as Block]);
+      expect(acceptedCanvasEdit(edit('fg1', 'items.0.text', '<img src=x onerror=alert(1)>'), lookup, registry)).toBeNull();
+      expect(acceptedCanvasEdit(edit('fg1', 'items.0.link'), lookup, registry)).toBeNull();
+      expect(acceptedCanvasEdit(edit('fg1', 'items.0.__proto__'), lookup, registry)).toBeNull();
+      expect(acceptedCanvasEdit(edit('fg1', 'items.5.heading'), lookup, registry)).toBeNull();
+      expect(acceptedCanvasEdit(edit('fg1', 'items.-1.heading'), lookup, registry)).toBeNull();
+      expect(acceptedCanvasEdit(edit('fg2', 'items.0.heading'), lookup, registry)).toBeNull();
+      // The synthetic item block id the renderer used to stamp is not a block.
+      expect(acceptedCanvasEdit(edit('fg1__i0', 'heading'), lookup, registry)).toBeNull();
+    });
+
+    it('rejects items that come from Pages', () => {
+      const list = { id: 'list1', type: 'core/repeater', data: { source_type: 'pages', item_block: 'core/icon_box', items: [{ heading: 'Stale' }] } } as Block;
+      expect(acceptedCanvasEdit(edit('list1', 'items.0.heading'), lookupIn([list]), registry)).toBeNull();
+    });
+  });
 });

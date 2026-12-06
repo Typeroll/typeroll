@@ -263,7 +263,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     <SiteFontsContext.Provider value={siteFonts ?? null}>
     <SiteColorsContext.Provider value={siteColors ?? null}>
     <GlobalBlocksContext.Provider value={{ siteId, blocks: globalBlocks.filter(block => !(isGlobal && block.id === template.id)) }}>
-    <div style={shell}>
+    <div className="template-editor" style={shell}>
       <header style={topBar}>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <a href={isGlobal ? `/app/sites/${siteId}/partials` : `/app/sites/${siteId}/templates`} style={backLink}>
@@ -451,6 +451,7 @@ const usageLink: React.CSSProperties = { color: '#a5b4fc' };
 const usageNote: React.CSSProperties = { color: '#a1a1aa', fontSize: '.8rem' };
 
 const shell: React.CSSProperties = {
+  // Bare editor pages size it through .app-main--bare (AppLayout); 100vh is the fallback elsewhere.
   display: 'flex', flexDirection: 'column', height: '100vh',
   background: '#0f0f12', color: '#e4e4e7',
 };

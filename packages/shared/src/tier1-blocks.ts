@@ -1391,7 +1391,7 @@ const video: BlockType = {
     { name: 'caption', label: 'Caption', selector: '.block-video-caption', target: 'text', min_render_version: 16 },
   ],
   schema: [
-    { name: 'source', type: 'select', label: 'Source', options: ['youtube', 'vimeo', 'url'], default: 'youtube' },
+    { name: 'source', type: 'select', label: 'Source', options: ['youtube', 'vimeo', 'url'], option_labels: ['YouTube', 'Vimeo', 'Video file'], default: 'youtube' },
     { name: 'video_url', type: 'url', label: 'Video URL', media: 'video', help: 'A YouTube or Vimeo address, or a video file from the media library.' },
     { name: 'poster', type: 'image', label: 'Poster image' },
     { name: 'sources', type: 'array', label: 'Sizes and formats (video files)', min_render_version: 14,
@@ -2003,7 +2003,7 @@ const embed: BlockType = {
   category: 'content',
   container: false,
   schema: [
-    { name: 'html', type: 'textarea', label: 'HTML', default: '' },
+    { name: 'html', type: 'textarea', label: 'HTML', default: '', help: 'An iframe loads only from an allowed host: YouTube, Vimeo, Google (Maps), Calendly and the hosts added under Site settings › Advanced › Additional iframe hosts. On other hosts the published iframe stays empty.' },
     {
       name: 'js',
       type: 'textarea',
@@ -2018,7 +2018,7 @@ const embed: BlockType = {
       options: ['none', 'optional'],
       option_labels: ['Always', 'Only after the visitor accepts all cookies'],
       default: 'none',
-      help: 'Choose "Only after…" for a third-party widget that sets cookies or tracks visitors. Its HTML and JavaScript then stay off until the visitor accepts all cookies in the cookie banner; until then a short note with a button that opens the banner is shown. Needs the cookie banner (Settings → Cookie consent). Leave "Always" for a vendor snippet that asks for consent itself.',
+      help: 'Choose "Only after…" for a third-party widget that sets cookies or tracks visitors. Its HTML and JavaScript then stay off until the visitor accepts all cookies in the cookie banner; until then a short note with a button that opens the banner is shown. Needs the cookie banner (Site settings › Integrations). Leave "Always" for a vendor snippet that asks for consent itself.',
     },
     {
       name: 'consent_placeholder',

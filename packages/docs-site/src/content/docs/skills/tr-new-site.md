@@ -236,7 +236,8 @@ mobile disclosure, focus treatment, and responsive behavior are Core
 contracts rather than tenant CSS/JavaScript.
 
 **Navigation links live in menus.** A new site already has a `primary` menu
-(Home, `auto_add_pages` on, so new top-level published Pages join it) and a
+(Home, `auto_add_pages` on, so new top-level published Pages join it; content
+type records such as news posts do not from render version 31) and a
 `footer` menu; check with `list_menus`. Point the header's
 `core/navigation_links` at `source: "menu"`, `menu: "location:primary"` and the
 footer's at `location:footer` (render version 15; raise it first with

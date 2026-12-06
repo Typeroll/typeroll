@@ -127,6 +127,7 @@ export function publicationMenuWarnings(publication: { settings?: Record<string,
   const pages: MenuPage[] = (publication.pages ?? []).map(page => ({
     id: String(page.id), title: String(page.title ?? ''), path: String(page.path ?? `/${page.slug ?? ''}`),
     parent: page.parent ?? null, sort_order: typeof page.sort_order === 'number' ? page.sort_order : null, status: page.status,
+    content_type: page.content_type ?? null,
   }));
   const resolved = new Set<string>();
   for (const [reference, where] of references) {
@@ -134,7 +135,7 @@ export function publicationMenuWarnings(publication: { settings?: Record<string,
     if (!menu) { warnings.push(reference ? `${where} shows the menu "${reference}", which does not exist; the block renders no links.` : `${where} has a Navigation links block that shows a site menu but names none.`); continue; }
     if (resolved.has(menu.id)) continue;
     resolved.add(menu.id);
-    warnings.push(...resolveMenu(menu, pages, '/').warnings);
+    warnings.push(...resolveMenu(menu, pages, '/', { renderVersion: publication.settings?.render_version }).warnings);
   }
   return warnings;
 }

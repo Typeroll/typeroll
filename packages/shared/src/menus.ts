@@ -3,9 +3,12 @@
  * (WordPress-style menus with locations). A `core/navigation_links` block with
  * `source: "menu"` renders one by id or location. Page items link by page id,
  * so labels and addresses follow renames; a page's children can make a
- * submenu by themselves; new top-level pages can be added automatically.
+ * submenu by themselves; new top-level pages can be added automatically
+ * (ordinary Pages only from render version 31, not content type records).
  * See docs/plans/fonts-menus-fields-snippets-templates.md.
  */
+import { MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+
 const escapeHtml = (value: unknown) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
@@ -121,6 +124,18 @@ export interface MenuPage {
   sort_order?: number | null;
   status?: string;
   breadcrumb_label?: string | null;
+  /**
+   * The page's content type; absent or `page` for an ordinary Page. From
+   * render version 31 `auto_add_pages` adds ordinary Pages only, never
+   * records of a content type such as news posts.
+   */
+  content_type?: string | null;
+}
+
+/** Options that change how a menu resolves. */
+export interface ResolveMenuOptions {
+  /** The site's render version; missing means 1 (see render-version.ts). */
+  renderVersion?: unknown;
 }
 
 export interface ResolvedMenuItem {
@@ -154,7 +169,7 @@ const pageLabel = (page: MenuPage) => (page.breadcrumb_label ?? '').trim() || pa
  * `children` items list the page's published children, and the current page
  * and its ancestors are marked.
  */
-export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string): ResolveResult {
+export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string, options: ResolveMenuOptions = {}): ResolveResult {
   const warnings: string[] = [];
   const byId = new Map(pages.map((page) => [page.id, page]));
   const current = normalizePath(currentPath || '/');
@@ -192,7 +207,9 @@ export function resolveMenu(menu: Menu, pages: MenuPage[], currentPath: string):
     const linked = new Set<string>();
     const walk = (list: MenuItem[]) => list.forEach((item) => { if (item.page_id) linked.add(item.page_id); walk(item.children ?? []); });
     walk(menu.items);
-    for (const page of pages.filter((page) => !page.parent && visible(page) && !linked.has(page.id) && normalizePath(page.path) !== '/').sort(byOrder))
+    const pagesOnly = resolveRenderVersion(options.renderVersion) >= MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION;
+    const addable = (page: MenuPage) => !pagesOnly || !page.content_type || page.content_type === 'page';
+    for (const page of pages.filter((page) => !page.parent && visible(page) && addable(page) && !linked.has(page.id) && normalizePath(page.path) !== '/').sort(byOrder))
       items.push(fromPage(page, `auto-${page.id}`));
   }
   return { items, warnings };

@@ -5,6 +5,7 @@ import {
   providerEmbedUrl,
   ratingHtml,
   renderBlocks,
+  videoSourceForAddress,
   type Block,
 } from '../index.js';
 
@@ -90,6 +91,63 @@ describe('core/video click-to-load button from render version 30', () => {
     expect(css(30)).toContain('.tr-video-facade:focus-visible { outline:3px solid #111;outline-offset:3px;box-shadow:0 0 0 3px #fff; }');
     expect(css(30)).not.toContain('outline:3px solid currentColor');
     for (const version of [7, 25, 29]) expect(css(version), String(version)).toContain('.tr-video-facade:focus-visible { outline:3px solid currentColor;outline-offset:3px; }');
+  });
+});
+
+describe('core/video source from its address (render version 31)', () => {
+  const library = '/api/sites/site-1/media/m42/content';
+
+  it('tells a file, a YouTube and a Vimeo address apart, and leaves other addresses undecided', () => {
+    expect(videoSourceForAddress('/media/cafe-film.mp4')).toBe('url');
+    expect(videoSourceForAddress('https://media.example.com/a/clip.WEBM?v=2')).toBe('url');
+    expect(videoSourceForAddress('https://cdn.example.com/IMG_1.mov')).toBe('url');
+    expect(videoSourceForAddress(library)).toBe('url');
+    expect(videoSourceForAddress(`https://cms.example.com${library}`)).toBe('url');
+    expect(videoSourceForAddress('https://youtu.be/dQw4w9WgXcQ')).toBe('youtube');
+    expect(videoSourceForAddress('https://vimeo.com/76979871')).toBe('vimeo');
+    for (const other of ['https://player.example.com/embed/7', '', 'javascript:alert(1)', undefined]) expect(videoSourceForAddress(other)).toBe('');
+  });
+
+  it('plays a file left at the default YouTube source in the browser\'s player', () => {
+    for (const source of ['youtube', 'vimeo', undefined]) {
+      const html = render(video({ ...(source ? { source } : {}), video_url: '/media/cafe-film.mp4' }), 31);
+      expect(html, String(source)).toContain('<video src="/media/cafe-film.mp4" controls muted playsinline preload="none" aria-label="Video"></video>');
+      expect(html, String(source)).toContain('data-source="url"');
+      expect(html, String(source)).not.toContain('<iframe');
+    }
+    // A library file before publication has no extension.
+    expect(render(video({ source: 'youtube', video_url: library }), 31)).toContain(`<video src="${library}"`);
+    // Sizes and formats alone count as a file.
+    expect(render(video({ source: 'youtube', sources: [{ src: '/media/a-720.mp4', width: 720 }, { src: '/media/a-1920.mp4', width: 1920 }] }), 31))
+      .toContain('<source src="/media/a-720.mp4" type="video/mp4" media="(max-width: 480px)" /><source src="/media/a-1920.mp4" type="video/mp4" /></video>');
+  });
+
+  it('embeds a YouTube or Vimeo address whatever the source says', () => {
+    const html = render(video({ source: 'url', video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }), 31);
+    expect(html).toContain('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&amp;playsinline=1"');
+    expect(html).toContain('data-source="youtube"');
+    expect(render(video({ source: 'url', video_url: 'https://vimeo.com/76979871' }), 31)).toContain('<iframe src="https://player.vimeo.com/video/76979871?dnt=1"');
+  });
+
+  it('keeps the chosen source for an address it cannot tell', () => {
+    expect(render(video({ source: 'youtube', video_url: 'https://player.example.com/embed/7' }), 31)).toContain('<iframe src="https://player.example.com/embed/7"');
+    expect(render(video({ source: 'url', video_url: 'https://stream.example.com/live' }), 31)).toContain('<video src="https://stream.example.com/live"');
+  });
+
+  it('renders exactly as before up to render version 30', () => {
+    for (const version of [7, 16, 29, 30]) {
+      const html = render(video({ source: 'youtube', video_url: '/media/cafe-film.mp4' }), version);
+      expect(html, String(version)).toContain('<iframe src="/media/cafe-film.mp4"');
+      expect(html, String(version)).toContain('data-source="youtube"');
+      expect(render(video({ source: 'url', video_url: 'https://youtu.be/dQw4w9WgXcQ' }), version), String(version)).toContain('<video src="https://youtu.be/dQw4w9WgXcQ"');
+    }
+  });
+
+  it('labels the source options without changing their stored values', () => {
+    const field = registry.get('core/video')!.schema!.find(item => item.name === 'source')!;
+    expect(field.options).toEqual(['youtube', 'vimeo', 'url']);
+    expect(field.option_labels).toEqual(['YouTube', 'Vimeo', 'Video file']);
+    expect(field.default).toBe('youtube');
   });
 });
 

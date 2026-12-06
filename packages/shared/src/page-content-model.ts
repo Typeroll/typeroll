@@ -74,6 +74,44 @@ export function contentPagePath(page: Page, type: ContentType): string | null {
   return missing ? null : (path.startsWith('/') ? path : `/${path}`).replace(/\/+$/, '') || '/';
 }
 
+/**
+ * The conventional home page that a publication serves at "/" because no
+ * page does, or null.
+ *
+ * Sites created from Core 0.2.0 until 0.3.95 got a seeded Home page with
+ * slug "home" and no path, so it routed to /home while the seeded header,
+ * footer and 404 page link to "/" and every breadcrumb starts at "/". Their
+ * publications fail validation (a broken "/" and breadcrumb 1). When no
+ * routed page resolves to "/", the one published ordinary Page with slug
+ * "home" or "index" and no explicit path is that home: the portal, the
+ * breadcrumbs and the 404 page already treat it as the root. A site that
+ * publishes today always has a page at "/" (validation requires it), so this
+ * never changes a publication that succeeds without it.
+ */
+export function conventionalRootHome(pages: readonly Page[], types: readonly ContentType[]): Page | null {
+  const byType = new Map<string, ContentType>([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...types.map(type => [type.id, type] as const)]);
+  const routed = (page: Page) => page.status === 'published' || page.status === 'unlisted';
+  const ownsRoot = pages.some(page => {
+    const type = byType.get(page.content_type ?? 'page');
+    if (!type || !routed(page)) return false;
+    const path = contentPagePath(page, type);
+    return path !== null && (path.replace(/\/+$/, '') || '/') === '/';
+  });
+  if (ownsRoot) return null;
+  const candidates = pages.filter(page => (page.content_type ?? 'page') === 'page' && page.status === 'published'
+    && !page.path && !page.parent && (page.slug === 'home' || page.slug === 'index'));
+  if (candidates.length <= 1) return candidates[0] ?? null;
+  // Two candidates (home and index): the seeded id decides; otherwise none is guessed.
+  return candidates.find(page => page.id === 'home') ?? candidates.find(page => page.slug === 'home' && candidates.filter(other => other.slug === 'home').length === 1) ?? null;
+}
+
+/** `pages` with the conventional home (conventionalRootHome) given the path "/"; the same array when there is none. */
+export function withConventionalRootHome<T extends Page>(pages: T[], types: readonly ContentType[]): { pages: T[]; moved: T | null } {
+  const home = conventionalRootHome(pages, types) as T | null;
+  if (!home) return { pages, moved: null };
+  return { pages: pages.map(page => page === home ? { ...page, path: '/' } : page), moved: home };
+}
+
 /** Resolve defaults for rendering without writing derived values into storage. */
 export function resolveContentPage(page: Page, type: ContentType): Page | null {
   const path = contentPagePath(page, type);

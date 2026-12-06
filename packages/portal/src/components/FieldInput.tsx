@@ -11,6 +11,7 @@ import IconPicker from './IconPicker';
 import LinkFieldInput from './LinkFieldInput';
 import MediaPicker from './MediaPicker';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
+import { EmbedConsentBannerNote, EmbedIframeHostNote } from './EmbedFieldNotes';
 
 import { EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
@@ -129,6 +130,7 @@ export default function FieldInput({
             onChange={(e) => onChange(e.target.value)}
             style={tallStyle}
           />
+          {editedType?.id === 'core/embed' && field.name === 'html' && siteId && <EmbedIframeHostNote siteId={siteId} html={v} />}
         </div>
       );
     }
@@ -146,6 +148,7 @@ export default function FieldInput({
               <option key={choice.value} value={choice.value}>{choice.label}</option>
             ))}
           </select>
+          {editedType?.id === 'core/embed' && field.name === 'consent' && v === 'optional' && siteId && <EmbedConsentBannerNote siteId={siteId} />}
         </div>
       );
     }
@@ -237,7 +240,8 @@ export default function FieldInput({
       );
     case 'url':
       // A media address (a video file, a sound) picks from the media library; any other address is typed.
-      if (field.media && siteId) return <div style={fieldGroup}>{label}{help}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.media} value={v} onChange={onChange} /></div>;
+      // `label` already carries the help; it is shown once.
+      if (field.media && siteId) return <div style={fieldGroup}>{label}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.media} value={v} onChange={onChange} /></div>;
       return (
         <UrlFieldInput
           siteId={siteId}

@@ -255,3 +255,21 @@ it('bounds library uploads across drops, shows queued files and continues after 
   await act(async () => Upload.instances.slice(2).forEach(upload => upload.complete()));
   expect(container.querySelectorAll('.mthumb--image')).toHaveLength(5);
 });
+
+it('gives an audio field Upload, for the sound files the library takes', async () => {
+  const container = await render(createElement(MediaPicker, { value: '', onChange: vi.fn(), siteId: 'site', kind: 'audio', label: 'Audio file' }));
+  expect([...container.querySelectorAll('.media-picker__row > *')].map(node => node.textContent?.trim())).toEqual(['Choose audio', 'Upload']);
+  expect(container.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe('audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg,.oga');
+  expect(container.querySelector<HTMLInputElement>('input[type="file"]')!.getAttribute('aria-label')).toBe('Upload audio');
+});
+
+it('explains a refused file in the library\'s upload list without sending it', async () => {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => { asked.push(String(input)); return Response.json({ enabled: true }); }));
+  const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
+  await chooseFiles(container, [new File(['x'], 'IMG_2050.MOV', { type: 'video/quicktime' }), new File(['x'], 'take.wav', { type: 'audio/wav' })]);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(container.textContent).toContain('MOV videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.');
+  expect(container.textContent).toContain('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
+  expect(asked.some(url => url.includes('upload-url'))).toBe(false);
+});

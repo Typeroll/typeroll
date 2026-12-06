@@ -8,8 +8,9 @@
 // accepts only the extensions listed for the record's type, and the
 // publication manifest refuses or renames records that do not match.
 //
-// This module has no Node or framework imports beyond ConnectionError.
+// This module has no Node or framework imports beyond ConnectionError and @typeroll/shared.
 
+import { UPLOADABLE_MEDIA_SUMMARY, unsupportedUploadReason } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
 
 /** Canonical extension first. Every listed extension is served as a passive type. */
@@ -34,12 +35,16 @@ export const MEDIA_EXTENSIONS: Readonly<Record<string, readonly string[]>> = Obj
   'image/heif': ['heif', 'heic'],
   'image/jxl': ['jxl'],
   'application/pdf': ['pdf'],
-  // Uploads accept image/*, application/pdf, video/mp4 and video/webm
-  // (UPLOADABLE_MEDIA_TYPE). The rest are listed so existing records stay publishable.
+  // Uploads accept image/*, application/pdf, video/mp4, video/webm, audio/mpeg,
+  // audio/mp4, audio/x-m4a and audio/ogg (UPLOADABLE_MEDIA_TYPE). The rest are
+  // listed so existing records stay publishable.
   'video/mp4': ['mp4', 'm4v'],
   'video/webm': ['webm'],
   'video/quicktime': ['mov'],
   'audio/mpeg': ['mp3'],
+  // M4A: browsers report audio/mp4 or (Safari, macOS) audio/x-m4a.
+  'audio/mp4': ['m4a'],
+  'audio/x-m4a': ['m4a'],
   'audio/wav': ['wav'],
   'audio/x-wav': ['wav'],
   'audio/ogg': ['ogg', 'oga'],
@@ -107,7 +112,10 @@ function describe(type: string | null | undefined): string {
 /** 400 when a filename or public path does not end in an extension allowed for the media type. */
 export function assertMediaName(name: string, type: string | null | undefined, field: 'filename' | 'public_path' = 'filename'): void {
   if (!allowedMediaExtensions(type).length) {
-    throw new ConnectionError(`Media of type ${mediaTypeEssence(type) || 'unknown'} cannot be published. Upload an image or PDF.`, 415, 'media_type_unsupported');
+    // Name what works: an image/* type the regex lets through still has no extension here.
+    const essence = mediaTypeEssence(type);
+    throw new ConnectionError(unsupportedUploadReason(essence, name)
+      ?? `${essence} files cannot be published. The media library takes ${UPLOADABLE_MEDIA_SUMMARY}.`, 415, 'media_type_unsupported');
   }
   if (!mediaNameMatchesType(name, type)) {
     throw new ConnectionError(`The ${field} must end in an extension that matches the file type ${mediaTypeEssence(type)} (${describe(type)}).`, 400, 'media_extension_mismatch');

@@ -5,7 +5,7 @@ import { mediaKind, type MediaKind } from './media-search';
 import { button, el, injectMediaDialogStyles } from './dialog-kit';
 import { openMediaDetail } from './media-detail-dialog';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
-import { describeLibraryFile, libraryFilename, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
+import { describeLibraryFile, LIBRARY_ACCEPT, libraryFilename, sendToLibrary, uploadContentType, uploadProblem, verifyLibraryUpload } from './library-upload';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -28,7 +28,7 @@ export interface MediaPickerOptions {
   selected?: readonly string[];
   /** A short label on some files' tiles, by media id (an app's "Print", say). */
   marks?: Readonly<Record<string, string>>;
-  /** Offer uploading a file from this device (on by default for pictures, videos and PDFs). */
+  /** Offer uploading a file from this device (on by default for pictures, videos, PDFs and audio). */
   upload?: boolean;
   /** Open straight on uploading this file: name it, describe it, send it. */
   file?: File;
@@ -43,7 +43,7 @@ export interface MediaPickerOptions {
 }
 
 /** What the file input offers for each kind the library takes uploads of. */
-const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = { image: 'image/*', video: 'video/mp4,video/webm', pdf: 'application/pdf' };
+const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = LIBRARY_ACCEPT;
 
 const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
 const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', audio: 'a sound file', other: 'a file' };
@@ -93,7 +93,7 @@ export async function openMediaUpload(options: { siteId: string; file: File; tit
   return (await openDialog({ ...options, upload: true }, true))?.[0] ?? null;
 }
 
-const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type === 'application/pdf' ? 'a PDF' : 'a file';
+const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type.startsWith('audio/') ? 'a sound file' : type === 'application/pdf' ? 'a PDF' : 'a file';
 
 function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
   injectMediaDialogStyles();
@@ -149,7 +149,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const body = el('div', 'tr-mp__body'); body.append(library, panel);
 
   // Upload from this device: on a phone, the photo library, the camera or files.
-  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
+  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf', 'audio'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
   const fileInput = el('input');
   fileInput.type = 'file'; fileInput.hidden = true; fileInput.tabIndex = -1;
   fileInput.accept = uploadKinds.map(value => UPLOAD_ACCEPT[value]).join(',');
@@ -331,20 +331,28 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   function describe(file: File) {
     showLibrary();
     library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
-    const type = (file.type || '').toLowerCase();
+    const type = uploadContentType(file);
     if (!uploadOnly) heading.textContent = `Upload ${fileNoun(type)}`;
-    const problem = uploadProblem(file);
+    // A field that takes one kind says so here, next to the file, instead of taking a sound file as a picture.
+    const fileKind = mediaKind({ mime_type: type, filename: file.name });
+    const wrongKind = kinds.length && !kinds.includes(fileKind)
+      ? `${file.name} is ${KIND_NOUNS[fileKind]}, and this asks for ${kinds.map(value => KIND_NOUNS[value]).join(' or ')}. Choose ${kinds.length === 1 ? KIND_NOUNS[kinds[0]!] : 'one of those'} instead.`
+      : null;
+    const problem = uploadProblem(file) ?? wrongKind;
     const suffix = /\.[a-z0-9]{1,5}$/i.exec(file.name)?.[0]?.toLowerCase() ?? '';
     const ids = (part: string) => `${titleId}-${part}`;
 
     const preview = el('div', 'tr-mp__preview');
     const label = suffix.slice(1).toUpperCase() || 'FILE';
-    if (!problem && /^(image|video)\//.test(type) && typeof URL.createObjectURL === 'function') {
+    if (!problem && /^(image|video|audio)\//.test(type) && typeof URL.createObjectURL === 'function') {
       previewUrl = URL.createObjectURL(file);
       if (type.startsWith('image/')) {
         const image = el('img'); image.src = previewUrl; image.alt = '';
         image.addEventListener('error', () => image.replaceWith(label));
         preview.append(image);
+      } else if (type.startsWith('audio/')) {
+        const audio = el('audio'); audio.src = previewUrl; audio.controls = true; audio.preload = 'metadata';
+        preview.append(label, audio);
       } else {
         const video = el('video'); video.src = previewUrl; video.controls = true; video.muted = true; video.playsInline = true; video.preload = 'metadata';
         preview.append(video);

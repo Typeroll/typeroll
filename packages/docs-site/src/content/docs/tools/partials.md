@@ -59,7 +59,7 @@ header and footer are layout blocks and cannot be deleted.
 
 ## Navigation comes from menus
 
-The site's navigation is shown by the `header` and `footer` partials, not by individual pages. Its links are kept in [menus](../menus/): a `core/navigation_links` block with `source: "menu"` and `menu: "location:primary"` shows the menu in the `primary` location (render version 15). A new site's `primary` menu has `auto_add_pages` on, so once the header shows that menu, a new top-level published Page appears in it by itself. To place a Page elsewhere, in a submenu or in the footer, use `add_menu_item` or `update_menu` instead of editing the header. Turn `auto_add_pages` off to choose every link yourself.
+The site's navigation is shown by the `header` and `footer` partials, not by individual pages. Its links are kept in [menus](../menus/): a `core/navigation_links` block with `source: "menu"` and `menu: "location:primary"` shows the menu in the `primary` location (render version 15). A new site's `primary` menu has `auto_add_pages` on, so once the header shows that menu, a new top-level published Page appears in it by itself (from render version 31 ordinary Pages only, not records of a content type such as news posts). To place a Page elsewhere, in a submenu or in the footer, use `add_menu_item` or `update_menu` instead of editing the header. Turn `auto_add_pages` off to choose every link yourself.
 
 An HTML header, or a `core/navigation_links` block with its own `links`, keeps its links as written; it does not follow menus. The HTML example below is such a header.
 

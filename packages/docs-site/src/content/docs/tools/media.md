@@ -120,7 +120,8 @@ itself. Make the link when the file is about to come, not in advance.
    `GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`, until `status`
    is `uploaded`. Then use its `media_id`.
 
-A link takes one file: an image, a PDF, or an MP4 or WebM video up to 25 MB.
+A link takes one file: an image, a PDF, an MP4 or WebM video, or MP3, M4A or
+OGG audio, up to 25 MB.
 It works for 60 minutes by default and for at most 24 hours. A used link
 answers 409 and an expired one 410. `upload_url` holds a secret, so give it
 only to the person who adds the file.
@@ -256,12 +257,23 @@ regard to case.
 | `application/pdf`                          | `.pdf`                           |
 | `video/mp4`                                | `.mp4`, `.m4v`                   |
 | `video/webm`                               | `.webm`                          |
+| `audio/mpeg`                               | `.mp3`                           |
+| `audio/mp4`, `audio/x-m4a`                 | `.m4a`                           |
+| `audio/ogg`                                | `.ogg`, `.oga`                   |
 
-Uploads accept images, PDFs and MP4 or WebM video of these types, up to 25 MB
-per file. A longer or larger video is compressed to fit first (`ffmpeg` with
-H.264 for MP4 or VP9 for WebM; a 1080p clip of about 90 seconds fits at 2
-Mbit/s). Records from earlier imports can also be QuickTime video (`.mov`),
-audio (`.mp3`, `.wav`, `.ogg`) or fonts (`.woff`, `.woff2`).
+Uploads accept images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio of
+these types, up to 25 MB per file. Publishing serves audio as a passive file
+with its own type, like video. A longer or larger video is compressed to fit
+first (`ffmpeg` with H.264 for MP4 or VP9 for WebM; a 1080p clip of about 90
+seconds fits at 2 Mbit/s). Records from earlier imports can also be QuickTime
+video (`.mov`), WAV audio (`.wav`) or fonts (`.woff`, `.woff2`).
+
+A refused type answers 415 `media_type_unsupported` with an `error` that names
+what works, for example `MOV videos are not supported. Export the video as MP4
+(H.264) or WebM and upload that.` for an iPhone or iPad video
+(`video/quicktime`); Typeroll does not convert MOV. A file over 25 MB answers
+413 `media_too_large` with its size in MB. The portal says the same before
+sending the file.
 
 A block can offer the same video in several sizes and formats: `core/video`
 takes `sources` and sections, containers and calls to action take

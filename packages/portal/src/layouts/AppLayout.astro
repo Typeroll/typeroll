@@ -140,7 +140,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
-  <body>
+  <body class:list={[bare && 'app-body--bare']}>
     {bare ? (
       <main class="app-main app-main--bare"><OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} /><slot /></main>
     ) : (
@@ -946,21 +946,46 @@ const initials = (session.displayName ?? session.email ?? 'U')
         overflow-x: auto;
         min-width: 0;
       }
-      /* Full-bleed editor mode — no sidebar, slot owns the viewport. The
-         editor components render their own 100vh shell + "Exit editor". */
+      /* Full-bleed editor mode — no sidebar, the slot owns the viewport and
+         the editor renders its own shell + "Exit editor". The shell is
+         exactly the visible viewport and the document never scrolls: only
+         the editor's panels do. A field low in a panel that gets focus (iOS
+         scrolls one into view when its keyboard opens) then scrolls that
+         panel, not the window, so the header and panel tabs stay put, and
+         content positioned outside the editor's flow cannot make the page
+         taller. --app-viewport-top/height follow the visual viewport while
+         the on-screen keyboard is open (script below). */
+      html:has(> body.app-body--bare),
+      body.app-body--bare {
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
       .app-main.app-main--bare {
+        position: fixed;
+        top: var(--app-viewport-top, 0px);
+        right: 0;
+        bottom: 0;
+        left: 0;
+        height: var(--app-viewport-height, auto);
+        display: flex;
+        flex-direction: column;
         padding: 0;
         max-width: none;
-        overflow: hidden;
-        height: 100vh;
-        height: 100dvh;
         min-height: 0;
+        overflow: hidden;
+        overflow: clip;
       }
-      /* HtmlPageEditor's .editor uses negative margins to cancel the normal
-         .app-main padding; in bare mode there is none, so reset it to fill. */
+      /* The editors fill what the access notice above them leaves. (Astro
+         islands are display: contents, so the editor is a flex item here.)
+         HtmlPageEditor's .editor also cancels the normal .app-main padding
+         with negative margins; in bare mode there is none. */
+      .app-main--bare .block-editor,
+      .app-main--bare .template-editor,
       .app-main--bare .editor {
-        height: 100vh;
-        height: 100dvh;
+        flex: 1 1 auto;
+        height: auto !important;
+        min-height: 0;
         margin: 0;
       }
       .app-header {
@@ -1106,6 +1131,34 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
     {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublishSite} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
 
+    <script>
+      // Bare editor pages: keep the editor inside the visual viewport while
+      // the on-screen keyboard is open, and keep the focused field visible in
+      // its panel. Pinch zoom also changes the visual viewport; leave that alone.
+      (() => {
+        const viewport = window.visualViewport;
+        if (!viewport || !document.body.classList.contains('app-body--bare')) return;
+        const root = document.documentElement;
+        const sync = () => {
+          const keyboard = Math.abs(viewport.scale - 1) < 0.01 && window.innerHeight - viewport.height > 1;
+          if (keyboard) {
+            root.style.setProperty('--app-viewport-top', `${viewport.offsetTop}px`);
+            root.style.setProperty('--app-viewport-height', `${viewport.height}px`);
+          } else {
+            root.style.removeProperty('--app-viewport-top');
+            root.style.removeProperty('--app-viewport-height');
+          }
+          if (window.scrollY) window.scrollTo(0, 0);
+          const focused = document.activeElement;
+          if (keyboard && focused instanceof HTMLElement && focused.matches('input, textarea, select, [contenteditable]')) {
+            focused.scrollIntoView({ block: 'nearest' });
+          }
+        };
+        viewport.addEventListener('resize', sync);
+        viewport.addEventListener('scroll', sync);
+        sync();
+      })();
+    </script>
     <script>
       (() => {
         const shell = document.querySelector<HTMLElement>('[data-shell]');

@@ -162,12 +162,13 @@ describe('package export', () => {
   });
 
   it('leaves out media of a type a package cannot carry, with a warning', async () => {
-    await getStore().updateDoc(`${paths.media(SRC_ORG, SRC)}/${mediaIdOf(mediaUrl)}`, { mime_type: 'audio/mpeg' });
+    // WAV stays publishable for older records, but the library does not take it, so neither does a package.
+    await getStore().updateDoc(`${paths.media(SRC_ORG, SRC)}/${mediaIdOf(mediaUrl)}`, { mime_type: 'audio/wav' });
     const result = await exportHero();
     const { manifest } = await readSitePackageZip(result.zip);
     expect(manifest.media).toEqual([]);
     expect(manifest.contents.block_templates![0]).not.toHaveProperty('preview');
-    expect(result.warnings.join(' ')).toMatch(/audio\/mpeg, which a package cannot carry/);
+    expect(result.warnings.join(' ')).toMatch(/audio\/wav, which a package cannot carry/);
   });
 
   it('refuses unknown selections and meta', async () => {

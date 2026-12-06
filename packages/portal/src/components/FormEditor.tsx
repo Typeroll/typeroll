@@ -314,7 +314,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                         </label>
                       </div>
                       {!['gdpr_consent', 'hidden'].includes(f.type) && <label className="field"><span>Placeholder</span><input disabled={!canWrite} value={f.placeholder} onChange={(e) => updateField(i, { placeholder: e.target.value })} /></label>}
-                      {['select', 'radio', 'checkbox'].includes(f.type) && <label className="field"><span>Options (comma-separated)</span><input disabled={!canWrite} value={f.options.join(', ')} onChange={(e) => updateField(i, { options: e.target.value.split(',').map((v) => v.trim()).filter(Boolean) })} /></label>}
+                      {['select', 'radio', 'checkbox'].includes(f.type) && <label className="field"><span>Options (comma-separated)</span><OptionsInput disabled={!canWrite} options={f.options} onChange={(options) => updateField(i, { options })} /></label>}
                       <label className="row text-sm" style={{ gap: '0.4rem' }}><input type="checkbox" disabled={!canWrite || f.type === 'gdpr_consent'} checked={f.required || f.type === 'gdpr_consent'} onChange={(e) => updateField(i, { required: e.target.checked })} />Required</label>
                     </div>
                   ))}
@@ -539,6 +539,40 @@ function TabButton({ tabId, active, onClick, children }: { tabId: Tab; active: b
       onClick={onClick}
       className="form-editor__tab"
     >{children}</button>
+  );
+}
+
+/** Splits the comma-separated options text into trimmed, non-empty options. */
+export function parseOptionsText(text: string): string[] {
+  return text.split(',').map((value) => value.trim()).filter(Boolean);
+}
+
+function sameOptions(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+/**
+ * The options of a select, radio or checkbox field as one comma-separated text.
+ * The typed text stays as typed (a trailing comma or space is the start of the
+ * next option); only the parsed list goes up, and the text is tidied on blur.
+ * It takes the list from outside again only when that list really changed.
+ */
+function OptionsInput({ options, disabled, onChange }: { options: string[]; disabled: boolean; onChange: (options: string[]) => void }) {
+  const [text, setText] = useState(() => options.join(', '));
+  useEffect(() => {
+    setText((current) => (sameOptions(parseOptionsText(current), options) ? current : options.join(', ')));
+  }, [options]);
+  return (
+    <input
+      disabled={disabled}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const next = parseOptionsText(e.target.value);
+        if (!sameOptions(next, options)) onChange(next);
+      }}
+      onBlur={() => setText(options.join(', '))}
+    />
   );
 }
 

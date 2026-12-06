@@ -8,7 +8,7 @@
 // finalize routes and upload links (upload-links.ts) all come through here.
 
 import crypto from 'node:crypto';
-import { paths, type Site } from '@typeroll/shared';
+import { canonicalMediaType, paths, unsupportedUploadReason, uploadTooLargeReason, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { organizationUploadTtl } from '../organization-access';
@@ -63,10 +63,11 @@ function platformConfig() {
 
 /** Grant a direct upload and record the media item it will become. */
 export async function mintMediaUpload(input: UploadRequest): Promise<MintedUpload> {
-  const { orgId, siteId, contentType, size } = input;
+  const { orgId, siteId, size } = input;
+  const contentType = canonicalMediaType(input.contentType);
   if (!input.filename || !contentType) throw new UploadRequestError('filename and content_type are required', 400);
-  if (size && size > MAX_UPLOAD_BYTES) throw new UploadRequestError(`File too large (max ${MAX_UPLOAD_BYTES} bytes)`, 413);
-  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) throw new UploadRequestError('Unsupported content type', 415);
+  if (size && size > MAX_UPLOAD_BYTES) throw new UploadRequestError(uploadTooLargeReason(size)!, 413, 'media_too_large');
+  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) throw new UploadRequestError(unsupportedUploadReason(contentType, input.filename)!, 415, 'media_type_unsupported');
   // Static website hosts serve media by file extension: a name without the
   // type's extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(String(input.filename), contentType);
@@ -147,15 +148,16 @@ export interface StoredUpload {
  */
 export async function storeMediaBytes(input: Omit<UploadRequest, 'size'> & { bytes: Uint8Array; expectedSha256?: string }): Promise<StoredUpload> {
   const { bytes } = input;
+  const contentType = canonicalMediaType(input.contentType);
   if (bytes.byteLength < 1) throw new ConnectionError('The file is empty.', 400, 'media_empty');
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new ConnectionError(`File too large (max ${MAX_UPLOAD_BYTES} bytes)`, 413);
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new ConnectionError(uploadTooLargeReason(bytes.byteLength)!, 413, 'media_too_large');
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
   const expected = input.expectedSha256?.trim().toLowerCase();
   if (expected && expected !== sha256) {
     throw new ConnectionError(`The file Typeroll received does not match the sha256 that was sent (received ${sha256}). Send it again.`, 422, 'media_integrity_failed');
   }
-  const minted = await mintMediaUpload({ ...input, size: bytes.byteLength });
-  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': input.contentType }, body: bytes as BodyInit });
+  const minted = await mintMediaUpload({ ...input, contentType, size: bytes.byteLength });
+  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes as BodyInit });
   if (!put.ok) throw new ConnectionError(`Storage refused the file (${put.status}). Try again.`, 502, 'media_storage_failed');
   let finalize: unknown;
   try {
@@ -164,5 +166,5 @@ export async function storeMediaBytes(input: Omit<UploadRequest, 'size'> & { byt
     if (error instanceof MediaIntegrityError) throw new ConnectionError(error.message, 422, 'media_integrity_failed');
     throw error;
   }
-  return { media_id: minted.mediaId, cdn_url: minted.cdnUrl, filename: minted.filename, content_type: input.contentType, size_bytes: bytes.byteLength, sha256, finalize };
+  return { media_id: minted.mediaId, cdn_url: minted.cdnUrl, filename: minted.filename, content_type: contentType, size_bytes: bytes.byteLength, sha256, finalize };
 }

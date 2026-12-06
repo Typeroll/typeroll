@@ -45,8 +45,10 @@ export function modal<T>(dialog: HTMLDialogElement, fallback: T, signal?: AbortS
 /** On a touch screen, focusing a text field opens the keyboard over the dialog. */
 export const touchScreen = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
+// margin:auto centres the modal: the UA sets it, but the portal's reset (`* { margin: 0 }`)
+// removes it and pins the dialog to the top-left corner.
 const CSS = `
-.tr-mp{border:0;padding:0;border-radius:14px;width:min(64rem,calc(100vw - 2rem));max-width:none;max-height:calc(100vh - 2rem);height:min(44rem,calc(100vh - 2rem));
+.tr-mp{border:0;padding:0;margin:auto;border-radius:14px;width:min(64rem,calc(100vw - 2rem));max-width:none;max-height:calc(100vh - 2rem);height:min(44rem,calc(100vh - 2rem));
   box-shadow:0 24px 64px rgb(0 0 0/.25);background:#fff;color:#18181b;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 .tr-mp[open]{display:grid;grid-template-rows:auto auto 1fr auto}
 .tr-mp::backdrop{background:rgb(24 24 27/.45)}
@@ -89,6 +91,7 @@ const CSS = `
 .tr-mp__up{display:grid;gap:1rem;max-width:40rem;margin:0 auto;padding-top:.75rem}
 .tr-mp__preview{display:grid;place-items:center;background:#f4f4f5;border-radius:10px;overflow:hidden;min-height:8rem;max-height:40vh;color:#52525b;font-weight:600}
 .tr-mp__preview img,.tr-mp__preview video{max-width:100%;max-height:40vh;display:block;object-fit:contain}
+.tr-mp__preview audio{width:min(100% - 2rem,28rem);margin-block-end:1rem}
 .tr-mp__field{display:grid;gap:.25rem}
 .tr-mp__field label{font-weight:600;font-size:.875rem}
 .tr-mp__field small{color:#52525b;font-size:.8125rem}

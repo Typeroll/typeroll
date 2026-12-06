@@ -321,7 +321,20 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A select field (form/select) shows its placeholder (placeholder, such as "Välj") as the first answer until the visitor chooses one; it cannot be chosen and sends nothing. A placeholder stored on a select before was not shown.',
     ],
   },
+  {
+    version: 31, core_version: '0.3.96', title: 'Video blocks play what their address is, and automatic menus list ordinary pages only',
+    changes: [
+      'A Video block plays its address the way the address calls for, whatever its Source says: a video file (an .mp4, .webm, .m4v, .mov or .ogv address, or a file from the media library) plays in the browser\'s own player, and a YouTube or Vimeo address becomes that provider\'s player. Before, a file with Source left at YouTube or Vimeo was put in an embedded frame and showed nothing, and a YouTube or Vimeo address with Source "Video file" did not play. An address that is neither keeps the chosen Source.',
+      'A menu that adds new top-level pages automatically (auto_add_pages, on in a new site\'s primary menu) adds ordinary Pages only. Records of a content type with their own address, such as news posts at /nyheter/{slug}, are no longer added to the header one by one; link their listing page instead. Records the menu links itself stay.',
+    ],
+  },
 ];
+
+/** Render version from which a menu's auto_add_pages adds ordinary Pages only, not content type records (menus.ts resolveMenu). */
+export const MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION = 31;
+
+/** Render version from which a Video block's source follows its address: a video file plays in the browser, a YouTube or Vimeo address embeds (block-media.ts videoSource). */
+export const VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION = 31;
 
 /** Render version from which a click-to-load video's button is named in the page language (block-media.ts). */
 export const LOCALIZED_VIDEO_FACADE_RENDER_VERSION = 30;

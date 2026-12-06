@@ -37,10 +37,54 @@ export const SITE_PACKAGE_MANIFEST = 'typeroll.json';
 export const SITE_PACKAGE_MEDIA_TYPE = 'application/vnd.typeroll.package+zip';
 
 /**
- * Media people can upload: images, PDFs and web-ready video (MP4, WebM).
+ * Media people can upload: images, PDFs, web-ready video (MP4, WebM) and
+ * audio (MP3 as audio/mpeg, M4A as audio/mp4 or audio/x-m4a, OGG).
  * Package media is limited to the same types.
  */
-export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/;
+export const UPLOADABLE_MEDIA_TYPE = /^(image\/[a-zA-Z0-9.+-]+|application\/pdf|video\/mp4|video\/webm|audio\/mpeg|audio\/mp4|audio\/x-m4a|audio\/ogg)$/;
+
+// Types browsers and tools send under another name for an accepted type.
+const MEDIA_TYPE_ALIASES: Record<string, string> = { 'audio/mp3': 'audio/mpeg', 'audio/x-mp3': 'audio/mpeg', 'audio/mpeg3': 'audio/mpeg', 'audio/m4a': 'audio/mp4', 'audio/x-ogg': 'audio/ogg', 'application/ogg': 'audio/ogg' };
+
+/** The accepted name of a media type: lower case, without parameters, an alias (audio/mp3) as its standard name (audio/mpeg). */
+export function canonicalMediaType(contentType: string | null | undefined): string {
+  const type = (contentType ?? '').split(';')[0]!.trim().toLowerCase();
+  return MEDIA_TYPE_ALIASES[type] ?? type;
+}
+
+/** What the media library takes, in words for a person. */
+export const UPLOADABLE_MEDIA_SUMMARY = 'pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio';
+
+/** The largest file the media library takes: 25 MB. */
+export const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Why a file of this type cannot be uploaded, naming the formats that work and
+ * how to get one; null when the type is accepted. `filename` helps when the
+ * type is missing or generic (a .mov sent as application/octet-stream).
+ */
+export function unsupportedUploadReason(contentType: string | null | undefined, filename = ''): string | null {
+  const type = (contentType ?? '').split(';')[0]!.trim().toLowerCase();
+  if (UPLOADABLE_MEDIA_TYPE.test(type)) return null;
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(filename)?.[1]?.toLowerCase() ?? '';
+  if (type === 'video/quicktime' || extension === 'mov' || extension === 'qt') {
+    return 'MOV videos are not supported. Export the video as MP4 (H.264) or WebM and upload that. On an iPhone or iPad, sharing the video by mail or saving it from a video app usually makes an MP4.';
+  }
+  if (type.startsWith('video/') || /^(avi|mkv|wmv|flv|3gp|mpg|mpeg|m2ts|mts)$/.test(extension)) {
+    return `${extension ? extension.toUpperCase() : type} videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.`;
+  }
+  if (type.startsWith('audio/') || /^(wav|aac|flac|aif|aiff|wma|opus|caf)$/.test(extension)) {
+    return `${extension ? extension.toUpperCase() : type} audio is not supported. Export the sound as MP3, M4A or OGG and upload that.`;
+  }
+  const named = type && type !== 'application/octet-stream' ? type : extension ? `.${extension}` : 'this kind of';
+  return `${named === 'this kind of' ? 'This kind of file' : `${named} files`} cannot go into the media library. It takes ${UPLOADABLE_MEDIA_SUMMARY}, up to 25 MB each.`;
+}
+
+/** Why a file of `size` bytes is too large, in megabytes; null when it fits. */
+export function uploadTooLargeReason(size: number | null | undefined): string | null {
+  if (!size || !Number.isFinite(size) || size <= UPLOAD_MAX_BYTES) return null;
+  return `The file is ${Math.ceil(size / 1024 / 1024)} MB; the media library takes files up to 25 MB.`;
+}
 
 /**
  * A package file is never held whole: an upload or download is written to private storage as it arrives, an export
@@ -441,7 +485,7 @@ export function sitePackageErrors(input: unknown): string[] {
     if (!FILE_PATH.test(media.path) || !media.path.startsWith('media/')) errors.push(`media ${media.id}: path must be media/<sha256>.<ext>`);
     if (!SHA256.test(media.sha256) || !media.path.includes(media.sha256)) errors.push(`media ${media.id}: sha256 must match its path`);
     if (!Number.isInteger(media.bytes) || media.bytes <= 0 || media.bytes > PACKAGE_LIMITS.media_bytes) errors.push(`media ${media.id}: bytes must be 1–${PACKAGE_LIMITS.media_bytes}`);
-    if (typeof media.content_type !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(media.content_type)) errors.push(`media ${media.id}: content_type must be an image, PDF, MP4 or WebM type`);
+    if (typeof media.content_type !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(media.content_type)) errors.push(`media ${media.id}: content_type must be an image, PDF, MP4 or WebM video, or MP3, M4A or OGG audio type`);
     if (!text(media.filename, 200)) errors.push(`media ${media.id}: filename is required`);
     if (files && files[media.path] !== media.sha256) errors.push(`media ${media.id}: missing from integrity`);
   }
