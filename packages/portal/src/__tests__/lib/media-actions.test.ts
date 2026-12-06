@@ -61,7 +61,7 @@ describe('a file\'s details', () => {
     expect(facts).toMatchObject({ Pixels: '4000 × 3000', Proportions: '4:3', Type: 'image/jpeg', Size: '2.3 MB' });
     expect(dialog().querySelector('.tr-md__address code')?.textContent).toBe('https://media.example.com/hall.jpg');
     expect(dialog().querySelector<HTMLAnchorElement>('.tr-md__link')).toMatchObject({ href: 'https://media.example.com/hall.jpg', target: '_blank' });
-    expect(visible().map(node => node.textContent)).toEqual(expect.arrayContaining(['Copy address', 'Delete…', 'Replace…', 'Save']));
+    expect(visible().map(node => node.textContent)).toEqual(expect.arrayContaining(['Copy address', 'Delete…', 'Save']));
     expect(aspectText(1920, 1080)).toBe('16:9'); expect(aspectText(1200, 628)).toBe('1.91:1');
   });
 
@@ -93,38 +93,6 @@ describe('a file\'s details', () => {
     await settle();
     expect(dialog().querySelector('.tr-mp__problem')?.textContent).toBe('Enter a filename of at most 255 characters.');
     expect(visible().find(node => node.textContent === 'Save')?.disabled).toBe(false);
-  });
-
-  it('replaces the file\'s content under the same name, refusing another kind of file', async () => {
-    class Upload { upload = { onprogress: null }; onload: null | (() => void) = null; onerror = null; onabort = null; status = 200; statusText = 'OK';
-      open() {} setRequestHeader() {} abort() {} send() { queueMicrotask(() => this.onload?.()); } }
-    vi.stubGlobal('XMLHttpRequest', Upload);
-    const asked: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      asked.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${init.body}` : ''}`);
-      if (url.endsWith('/upload-url')) return Response.json({ uploadUrl: 'https://upload.example/x', mediaId: 'temp', finalizeUrl: '/api/sites/site/media/temp/finalize' });
-      if (url.endsWith('/finalize')) return Response.json({ result: { sha256: 'c'.repeat(64) } });
-      if (url === '/api/sites/site/media/temp') return Response.json(item('temp'));
-      if (url.endsWith('/replace-file')) return Response.json(item('hall', { sha256: 'c'.repeat(64), size_bytes: 9 }));
-      throw Error(`unexpected ${url}`);
-    }));
-    const result = openMediaDetail({ siteId: 'site', item: item('hall') });
-    const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;
-    expect(input.accept).toBe('image/jpeg');
-    const pick = (file: File) => { Object.defineProperty(input, 'files', { value: [file], configurable: true }); input.dispatchEvent(new Event('change')); };
-    pick(new File(['png'], 'new.png', { type: 'image/png' }));
-    expect(dialog().querySelector('.tr-md__replace .tr-mp__problem')?.textContent).toContain('Choose image/jpeg file');
-    expect(visible().find(node => node.textContent === 'Replace')?.disabled).toBe(true);
-    press('Cancel');
-    pick(new File(['new bytes'], 'IMG_1234.jpg', { type: 'image/jpeg' }));
-    expect(dialog().textContent).toContain('keeps the name hall.jpg');
-    press('Replace');
-    await settle(10);
-    expect(asked[0]).toContain('POST /api/sites/site/media/upload-url {"filename":"hall.jpg"');
-    expect(asked.at(-1)).toBe('POST /api/sites/site/media/hall/replace-file {"upload_media_id":"temp"}');
-    expect(dialog().querySelector('.tr-md__status')?.textContent).toContain('The file is replaced.');
-    press('Close');
-    expect(await result).toMatchObject({ action: 'closed', changed: true, item: { id: 'hall', size_bytes: 9 } });
   });
 
   it('offers Publish PDF to Site administrators only', () => {

@@ -3,7 +3,7 @@ import { button, el, modal, touchScreen } from './dialog-kit';
 import { cropEditor, exportCrop, type CropEditor } from './crop-editor';
 import {
   baseOf, CROPPABLE, deleteMediaFile, describeFields, errorText, extensionOf, field, fileBytes, label,
-  nextVariantName, replaceMediaFile, siteUrl, takenNames, WRITTEN,
+  nextVariantName, siteUrl, takenNames, WRITTEN,
 } from './media-actions';
 import { describeLibraryFile, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { mediaKind, type MediaKind } from './media-search';
@@ -14,7 +14,7 @@ import { publicMediaUrl } from './presentation';
 /**
  * One library file's details: a preview in its own proportions, what it is,
  * its address to open or copy, and two tabs: Edit (its name, address and
- * descriptions; replacing or deleting it) and Create variant (a copy with
+ * descriptions; deleting it) and Create variant (a copy with
  * its own name, cropped when it is a picture). The picker and the media
  * library open it when a file is clicked.
  */
@@ -51,25 +51,24 @@ export function aspectText(width: number, height: number): string {
 }
 
 /** The file in its own proportions, as large as the screen allows. */
-function largePreview(item: Media, version = ''): HTMLElement {
+function largePreview(item: Media): HTMLElement {
   const box = el('div', 'tr-md__preview');
   const kind = mediaKind(item);
   const readiness = mediaReadiness(item);
   if (item.width && item.height && (kind === 'image' || kind === 'video')) box.style.setProperty('--tr-md-aspect', `${item.width} / ${item.height}`);
-  const source = (url: string) => version ? `${url}${url.includes('?') ? '&' : '?'}v=${version}` : url;
   if (!readiness.selectable) {
     const note = el('p', '', readiness.message ?? 'This file is not ready yet.'); note.setAttribute('role', readiness.state === 'failed' ? 'alert' : 'status');
     box.classList.add('tr-md__preview--file'); box.append(note);
   } else if (kind === 'image') {
-    const image = el('img'); image.src = source(thumbnailSource(item, 1600)); image.alt = item.alt_text ?? '';
+    const image = el('img'); image.src = thumbnailSource(item, 1600); image.alt = item.alt_text ?? '';
     if (/svg|png|gif|icon/.test(item.mime_type ?? '')) box.classList.add('tr-md__preview--graphic');
     box.append(image);
   } else if (kind === 'video') {
-    const video = el('video'); video.src = source(item.cdn_url); video.controls = true; video.playsInline = true; video.preload = 'metadata';
+    const video = el('video'); video.src = item.cdn_url; video.controls = true; video.playsInline = true; video.preload = 'metadata';
     video.setAttribute('aria-label', label(item));
     box.append(video);
   } else if (kind === 'audio') {
-    const audio = el('audio'); audio.src = source(item.cdn_url); audio.controls = true; audio.preload = 'metadata';
+    const audio = el('audio'); audio.src = item.cdn_url; audio.controls = true; audio.preload = 'metadata';
     box.classList.add('tr-md__preview--file'); box.append(audio);
   } else {
     box.classList.add('tr-md__preview--file');
@@ -93,7 +92,6 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
   const { siteId, signal } = options;
   let item = options.item;
   let changed = false;
-  let version = '';
   const kind = mediaKind(item);
 
   const dialog = el('dialog', 'tr-mp tr-md');
@@ -152,14 +150,11 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
   const progressText = el('span'); progressText.setAttribute('role', 'status');
   progress.append(progressBar, progressText);
   const remove = button('Delete…', 'tr-md__delete');
-  const replace = button('Replace…');
-  const replaceInput = el('input'); replaceInput.type = 'file'; replaceInput.hidden = true; replaceInput.tabIndex = -1;
-  if (item.mime_type) replaceInput.accept = item.mime_type;
   const save = el('button', '', 'Save'); save.type = 'submit';
   const choose = options.chooseLabel ? button(options.chooseLabel, 'tr-mp__primary') : null;
   if (!choose) save.className = 'tr-mp__primary';
   const foot = el('div', 'tr-md__foot');
-  const left = el('div', 'tr-md__group'); left.append(remove, replace, replaceInput);
+  const left = el('div', 'tr-md__group'); left.append(remove);
   const right = el('div', 'tr-md__group'); right.append(save, ...(choose ? [choose] : []));
   foot.append(left, right);
   view.append(about, fieldsBox);
@@ -197,7 +192,7 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
         where.append(publish);
       } else if (options.canPublishFiles === false) where.append(el('small', '', 'A Site administrator can publish this PDF.'));
     }
-    about.replaceChildren(largePreview(item, version), facts(item), where);
+    about.replaceChildren(largePreview(item), facts(item), where);
   };
   const drawFields = () => {
     fields = describeFields(item, { name: baseOf(item.filename ?? ''), alt: item.alt_text ?? '', title: item.title ?? '', caption: item.caption ?? '' },
@@ -258,55 +253,6 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
     if (!outcome) { remove.focus(); return; }
     finish('replacedBy' in outcome ? { action: 'redirected', item, to: outcome.replacedBy } : { action: 'deleted', item, warnings: outcome.warnings });
   });
-
-  // Replace: new bytes under the same name and address.
-  replace.addEventListener('click', () => replaceInput.click());
-  replaceInput.addEventListener('change', () => {
-    const file = replaceInput.files?.[0];
-    replaceInput.value = '';
-    if (file) confirmReplace(file);
-  });
-  function confirmReplace(file: File) {
-    const box = el('div', 'tr-md__replace');
-    const objectUrl = /^(image|video)\//.test(file.type) && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : '';
-    const next = el('div', 'tr-mp__preview');
-    if (objectUrl && file.type.startsWith('image/')) { const image = el('img'); image.src = objectUrl; image.alt = ''; next.append(image); }
-    else if (objectUrl) { const video = el('video'); video.src = objectUrl; video.muted = true; video.playsInline = true; video.controls = true; next.append(video); }
-    else next.textContent = (extensionOf(file.name).slice(1) || 'FILE').toUpperCase();
-    const problemText = uploadProblem(file) ?? (item.mime_type && file.type.toLowerCase() !== item.mime_type.toLowerCase()
-      ? `${file.name} is ${file.type || 'another kind of file'}. Choose ${item.mime_type} file, the same kind as ${item.filename}, so its address keeps working.` : '');
-    const note = el('p', 'tr-mp__note', `${file.name} replaces the file's content and keeps the name ${item.filename}. Pages that use the file show the new content from the next publication, at a new address; the old address keeps showing the old content, since browsers keep published files.`);
-    const warn = el('p', 'tr-mp__problem', problemText); warn.hidden = !problemText;
-    const cancel = button('Cancel');
-    const go = button('Replace', 'tr-mp__primary'); go.disabled = Boolean(problemText);
-    const actions = el('div', 'tr-mp__actions'); actions.append(cancel, go);
-    box.append(el('h3', '', 'Replace the file'), next, note, warn, progress, actions);
-    view.hidden = true; foot.hidden = true; status.textContent = '';
-    const lockTabs = (on: boolean) => { for (const tab of tabButtons) tab.disabled = on; };
-    lockTabs(true);
-    edit.insertBefore(box, status);
-    const back = () => { lockTabs(false); if (objectUrl) URL.revokeObjectURL(objectUrl); box.remove(); view.hidden = false; foot.hidden = false; progress.hidden = true; edit.insertBefore(progress, foot); };
-    cancel.addEventListener('click', () => { back(); replace.focus(); });
-    go.addEventListener('click', async () => {
-      busy(true); go.disabled = true; cancel.disabled = true; warn.hidden = true; progress.hidden = false; progressBar.value = 0; progressText.textContent = 'Uploading…';
-      try {
-        item = await replaceMediaFile(siteId, item, file, {
-          signal: stop.signal,
-          onProgress: (percent) => { progressBar.value = percent; progressText.textContent = `Uploading… ${Math.round(percent)} %`; },
-          onStage: (text) => { progressBar.removeAttribute('value'); progressText.textContent = text; },
-        });
-        changed = true; version = (item.sha256 ?? String(Date.now())).slice(0, 12);
-        back(); redraw();
-        status.textContent = 'The file is replaced. Pages show the new content from the next publication.';
-        replace.focus();
-      } catch (error) {
-        if (stop.signal.aborted) return;
-        progress.hidden = true; warn.textContent = error instanceof Error ? error.message : 'The file could not be replaced.'; warn.hidden = false;
-        go.disabled = false; cancel.disabled = false;
-      } finally { busy(false); if (box.isConnected) lockTabs(true); }
-    });
-    if (!touchScreen()) (problemText ? cancel : go).focus();
-  }
 
   choose?.addEventListener('click', () => finish({ action: 'chosen', item }));
   if (choose && !ready()) { choose.disabled = true; choose.title = mediaReadiness(item).message ?? 'This file cannot be chosen yet.'; }

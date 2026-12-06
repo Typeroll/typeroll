@@ -1,15 +1,14 @@
 import type { Media } from '@typeroll/shared';
 import { button, el, modal } from './dialog-kit';
-import { sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { mediaKind, type MediaKind } from './media-search';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaReadiness } from './readiness';
 
 /**
  * What can be done to one library file, shared by its details screen
- * (media-detail-dialog.ts): the fields that describe it, replacing its
- * bytes, and deleting it with a warning for the pages that use it and the
- * choice to show another file there instead.
+ * (media-detail-dialog.ts): the fields that describe it, and deleting it
+ * with a warning for the pages that use it and the choice to show another
+ * file there instead.
  */
 export interface MediaActionOptions {
   siteId: string;
@@ -241,32 +240,4 @@ export async function deleteMediaFile({ siteId, item, signal, pickReplacement }:
     }
   });
   return result;
-}
-
-/**
- * Replaces the file's bytes with `file` and keeps its id, name and
- * descriptions. The new bytes are uploaded as a temporary library file first,
- * then moved into this one. The next publication gives them a new public
- * address and points the pages there; the old address keeps the old bytes,
- * which browsers may keep for a year.
- */
-export async function replaceMediaFile(siteId: string, item: Media, file: File, { signal, onProgress, onStage }: { signal?: AbortSignal; onProgress?: (percent: number) => void; onStage?: (text: string) => void } = {}): Promise<Media> {
-  const problem = uploadProblem(file);
-  if (problem) throw new Error(problem);
-  if (item.mime_type && (file.type || '').toLowerCase() !== item.mime_type.toLowerCase())
-    throw new Error(`Choose ${(extensionOf(item.filename ?? '').slice(1) || item.mime_type).toUpperCase()} file: a replacement is the same kind of file as the one it replaces, so its address keeps working.`);
-  const upload = await sendToLibrary(siteId, file, { filename: item.filename, signal, onProgress });
-  onStage?.('Verifying upload…');
-  const temporary = await verifyLibraryUpload(siteId, upload);
-  onStage?.('Replacing the file…');
-  const response = await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/replace-file`), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upload_media_id: temporary.id }), signal,
-  });
-  if (!response.ok) {
-    const message = await errorText(response, 'The file could not be replaced.');
-    // The temporary copy is not wanted in the library.
-    await fetch(siteUrl(siteId, `/${encodeURIComponent(temporary.id)}`), { method: 'DELETE' }).catch(() => {});
-    throw new Error(message);
-  }
-  return await response.json() as Media;
 }
