@@ -4,6 +4,8 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import TemplateEditor from '../../../../../components/TemplateEditor.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
+import { templatePreviewPage } from '../../../../../lib/editor-preview-page';
+import { isolatedPreviewOrigin } from '../../../../../lib/preview-origin';
 import { paths, resolveRenderVersion } from '@typeroll/shared';
 import type { PageTemplate, Site } from '@typeroll/shared';
 
@@ -20,9 +22,12 @@ const template = await store.getDoc<PageTemplate>(
 );
 if (!template) return Astro.redirect(`/app/sites/${siteId}/templates`);
 const templateSettings = await vstore.settings(orgId, siteId, versionId);
+// A template renders around a page: the editor previews one that uses it.
+const preview = await templatePreviewPage({ orgId, siteId, versionId }, templateId);
+const previewOrigin = isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, version_id: versionId }, 'canvas');
 const globalBlockSummaries = (await vstore.partials(orgId, siteId, versionId)).filter(partial => partial.kind === 'free')
   .map(partial => ({ id: partial.id, name: partial.name, status: partial.status, content_mode: partial.content_mode }));
 ---
 <AppLayout title={`${template.label} — Template — ${site.name}`} siteId={siteId} bare>
-  <TemplateEditor globalBlocks={globalBlockSummaries} responsiveBreakpoints={templateSettings?.responsive_breakpoints} siteStyles={templateSettings?.styles ?? []} renderVersion={resolveRenderVersion(templateSettings?.render_version)} siteFonts={templateSettings?.fonts} siteColors={templateSettings?.colors} client:load siteId={siteId} template={template} />
+  <TemplateEditor globalBlocks={globalBlockSummaries} responsiveBreakpoints={templateSettings?.responsive_breakpoints} siteStyles={templateSettings?.styles ?? []} renderVersion={resolveRenderVersion(templateSettings?.render_version)} siteFonts={templateSettings?.fonts} siteColors={templateSettings?.colors} client:load siteId={siteId} template={template} preview={preview} previewOrigin={previewOrigin} />
 </AppLayout>
