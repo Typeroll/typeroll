@@ -2,6 +2,8 @@ import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from './readiness';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaKind, type MediaKind } from './media-search';
+import { button, el, injectMediaDialogStyles } from './dialog-kit';
+import { createMediaVariant, deleteMediaFile, editMediaDetails } from './media-actions';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
 import { describeLibraryFile, libraryFilename, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
 
@@ -30,6 +32,8 @@ export interface MediaPickerOptions {
   upload?: boolean;
   /** Open straight on uploading this file: name it, describe it, send it. */
   file?: File;
+  /** Offer editing, making a variant of and deleting each file (on by default). */
+  manage?: boolean;
   /** Closes the picker without a choice. */
   signal?: AbortSignal;
 }
@@ -42,82 +46,7 @@ const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a vid
 const DEBOUNCE_MS = 250;
 const THUMB = 240;
 
-const CSS = `
-.tr-mp{border:0;padding:0;border-radius:14px;width:min(64rem,calc(100vw - 2rem));max-width:none;max-height:calc(100vh - 2rem);height:min(44rem,calc(100vh - 2rem));
-  box-shadow:0 24px 64px rgb(0 0 0/.25);background:#fff;color:#18181b;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-.tr-mp[open]{display:grid;grid-template-rows:auto auto 1fr auto}
-.tr-mp::backdrop{background:rgb(24 24 27/.45)}
-.tr-mp *{box-sizing:border-box}
-.tr-mp [hidden]{display:none!important}
-.tr-mp__head,.tr-mp__bar,.tr-mp__foot{display:flex;gap:.5rem;align-items:center;padding:.75rem 1rem}
-.tr-mp__head{justify-content:space-between;border-bottom:1px solid #e4e4e7}
-.tr-mp__head h2{font-size:1.0625rem;margin:0;color:inherit}
-.tr-mp__bar{flex-wrap:wrap}
-.tr-mp__search{flex:1 1 14rem;min-width:0;font:inherit;color:inherit;background:#fff;border:1px solid #d4d4d8;border-radius:8px;padding:.4375rem .625rem}
-.tr-mp button{font:inherit;font-size:.875rem;border:1px solid #d4d4d8;background:#fff;color:inherit;border-radius:8px;padding:.375rem .75rem;cursor:pointer}
-.tr-mp button:hover:not(:disabled){background:#f4f4f5}
-.tr-mp button:disabled{opacity:.5;cursor:default}
-.tr-mp :focus-visible{outline:2px solid #4f46e5;outline-offset:2px}
-.tr-mp__primary{background:#18181b!important;border-color:#18181b!important;color:#fff!important;font-weight:600}
-.tr-mp__kinds{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;background:#f4f4f5;border-radius:10px}
-.tr-mp__kinds button{border:0;background:transparent;padding:.3125rem .75rem}
-.tr-mp__kinds button[aria-pressed=true]{background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.12);font-weight:600}
-.tr-mp__body{overflow:auto;padding:.25rem 1rem 1rem;min-height:0}
-.tr-mp__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.75rem;list-style:none;margin:0;padding:0}
-.tr-mp__tile{position:relative;display:grid;gap:.25rem;width:100%;padding:.375rem!important;text-align:start;border-radius:10px!important}
-.tr-mp__tile[aria-selected=true]{border-color:#18181b!important;box-shadow:0 0 0 2px #18181b}
-.tr-mp__tile[aria-disabled=true]{opacity:.5;cursor:not-allowed}
-.tr-mp__thumb{position:relative;width:100%;aspect-ratio:1;border-radius:6px;background:#f4f4f5;display:grid;place-items:center;overflow:hidden;color:#52525b;font-weight:600;font-size:.75rem;letter-spacing:.04em}
-.tr-mp__thumb img,.tr-mp__thumb video{width:100%;height:100%;object-fit:cover;display:block}
-.tr-mp__thumb--graphic img{object-fit:contain;padding:10%}
-.tr-mp__thumb--pdf{color:#b91c1c;background:#fef2f2}
-.tr-mp__thumb--audio{color:#6d28d9;background:#f5f3ff}
-.tr-mp__play{position:absolute;inset-inline-end:6px;inset-block-end:6px;display:grid;place-items:center;width:22px;height:22px;border-radius:999px;background:rgb(0 0 0/.6);color:#fff;font-size:10px}
-.tr-mp__name{font-size:.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tr-mp__meta{font-size:.6875rem;color:#71717a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tr-mp__mark{position:absolute;top:.625rem;left:.625rem;font-size:.6875rem;font-weight:600;background:#18181b;color:#fff;border-radius:999px;padding:.0625rem .5rem}
-.tr-mp__check{position:absolute;top:.625rem;right:.625rem;width:1.375rem;height:1.375rem;border-radius:999px;background:#18181b;color:#fff;display:none;place-items:center;font-size:.8125rem}
-.tr-mp__tile[aria-selected=true] .tr-mp__check{display:grid}
-.tr-mp__status{color:#52525b;font-size:.875rem;margin:.75rem 0 0}
-.tr-mp__more{display:block;margin:1rem auto 0}
-.tr-mp__foot{justify-content:flex-end;border-top:1px solid #e4e4e7}
-.tr-mp__count{margin-inline-end:auto;color:#52525b;font-size:.875rem}
-.tr-mp__up{display:grid;gap:1rem;max-width:40rem;margin:0 auto;padding-top:.75rem}
-.tr-mp__preview{display:grid;place-items:center;background:#f4f4f5;border-radius:10px;overflow:hidden;min-height:8rem;max-height:40vh;color:#52525b;font-weight:600}
-.tr-mp__preview img,.tr-mp__preview video{max-width:100%;max-height:40vh;display:block;object-fit:contain}
-.tr-mp__field{display:grid;gap:.25rem}
-.tr-mp__field label{font-weight:600;font-size:.875rem}
-.tr-mp__field small{color:#52525b;font-size:.8125rem}
-.tr-mp__name-row{display:flex;align-items:center;gap:.375rem}
-.tr-mp__name-row input{flex:1;min-width:0}
-.tr-mp__ext{color:#52525b}
-.tr-mp__up input,.tr-mp__up textarea{font:inherit;color:inherit;background:#fff;border:1px solid #d4d4d8;border-radius:8px;padding:.5rem .625rem;width:100%}
-.tr-mp__up textarea{min-height:4.5rem;resize:vertical}
-.tr-mp__problem{margin:0;padding:.625rem .75rem;border-radius:8px;background:#fef2f2;color:#991b1b}
-.tr-mp__progress{display:grid;gap:.25rem;font-size:.875rem;color:#52525b}
-.tr-mp__progress progress{width:100%;height:.5rem;accent-color:#18181b}
-.tr-mp__actions{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
-@media (max-width:40rem){
-  .tr-mp{width:100vw;height:100vh;height:100dvh;max-height:100dvh;border-radius:0;box-shadow:none}
-  .tr-mp__grid{grid-template-columns:repeat(auto-fill,minmax(6.75rem,1fr));gap:.5rem}
-  .tr-mp__foot{padding-bottom:max(.75rem,env(safe-area-inset-bottom))}
-}
-@media (pointer:coarse){
-  .tr-mp button{min-height:2.75rem}
-  .tr-mp__kinds button{min-height:2.5rem}
-  .tr-mp__tile{min-height:0}
-  /* 16px or more, or iOS zooms the page in on focus. */
-  .tr-mp__search,.tr-mp__up input,.tr-mp__up textarea{font-size:16px}
-}
-`;
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-};
-const button = (text: string, className = '') => { const node = el('button', className, text); node.type = 'button'; return node; };
 const extension = (item: Media) => (/\.([a-z0-9]{1,5})$/i.exec(item.filename ?? '')?.[1] ?? item.mime_type?.split('/')[1] ?? 'file').toUpperCase();
 const sizeText = (bytes: number | undefined) => !bytes ? '' : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 /** The words a tile shows and a screen reader reads. */
@@ -164,10 +93,9 @@ export async function openMediaUpload(options: { siteId: string; file: File; tit
 const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type === 'application/pdf' ? 'a PDF' : 'a file';
 
 function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
-  if (!document.getElementById('tr-mp-css')) {
-    const style = el('style'); style.id = 'tr-mp-css'; style.textContent = CSS; document.head.append(style);
-  }
+  injectMediaDialogStyles();
   const multiple = options.multiple === true;
+  const manage = options.manage !== false && !uploadOnly;
   const kinds = options.kinds?.length ? [...new Set(options.kinds)] : [];
   const chosen = new Map<string, Media>();
   const preselected = new Set(options.selected ?? []);
@@ -251,7 +179,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const meta = [item.width && item.height ? `${item.width} × ${item.height}` : '', sizeText(item.size_bytes)].filter(Boolean).join(' · ');
     tile.append(thumbnail(item), el('span', 'tr-mp__name', label), el('span', 'tr-mp__meta', readiness.selectable ? meta || extension(item) : readiness.state === 'failed' ? 'Unavailable' : 'Not ready yet'));
     const mark = Object.hasOwn(marks, item.id) ? String(marks[item.id]).slice(0, 24) : '';
-    if (mark) tile.append(el('span', 'tr-mp__mark', mark));
+    if (mark) tile.querySelector('.tr-mp__thumb')?.append(el('span', 'tr-mp__mark', mark));
     if (multiple) tile.append(el('span', 'tr-mp__check', '✓'));
     tile.setAttribute('aria-label', [label, mark, readiness.selectable ? '' : readiness.state === 'failed' ? 'unavailable' : 'not ready yet'].filter(Boolean).join(', '));
     if (!readiness.selectable) { tile.setAttribute('aria-disabled', 'true'); if (readiness.message) tile.title = readiness.message; }
@@ -264,6 +192,18 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     }
     tile.addEventListener('click', () => choose(item, tile));
     li.append(tile);
+    if (manage) {
+      li.className = 'tr-mp__item';
+      const actions = button('⋯', 'tr-mp__menu-button');
+      actions.tabIndex = -1; actions.setAttribute('aria-haspopup', 'menu'); actions.setAttribute('aria-expanded', 'false');
+      actions.setAttribute('aria-label', `Edit, make a variant of or delete ${label}`);
+      actions.addEventListener('click', (event) => { event.stopPropagation(); openMenu(item, actions); });
+      tile.setAttribute('aria-keyshortcuts', 'Shift+F10');
+      tile.addEventListener('keydown', (event) => {
+        if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); openMenu(item, actions); }
+      });
+      li.append(actions);
+    }
     return li;
   };
 
@@ -315,6 +255,84 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     dialog.remove();
     opener?.focus?.();
   };
+  // ── What can be done to a file: edit, make a variant, delete ─────────────
+  let menu: HTMLElement | null = null;
+  const closeMenu = (focus?: HTMLElement) => {
+    if (!menu) return;
+    menu.remove(); menu = null;
+    for (const node of grid.querySelectorAll('[aria-expanded="true"]')) node.setAttribute('aria-expanded', 'false');
+    focus?.focus();
+  };
+  const tileOf = (id: string) => grid.querySelector<HTMLButtonElement>(`.tr-mp__tile[data-id="${CSS.escape(id)}"]`);
+  const redraw = (item: Media) => {
+    const at = items.findIndex(other => other.id === item.id);
+    if (at >= 0) items[at] = item;
+    if (chosen.has(item.id)) chosen.set(item.id, item);
+    const old = tileOf(item.id)?.closest('li');
+    if (old) { const fresh = tileFor(item); old.replaceWith(fresh); const tile = fresh.querySelector<HTMLButtonElement>('.tr-mp__tile'); if (tile) rove(tile); }
+  };
+  const forget = (id: string) => {
+    items = items.filter(other => other.id !== id);
+    chosen.delete(id); updateCount();
+    const old = tileOf(id)?.closest('li');
+    const next = old?.nextElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile') ?? old?.previousElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile');
+    old?.remove();
+    if (next) rove(next); else search.focus();
+    if (!items.length) status.textContent = 'There are no more files here.';
+  };
+  const added = (item: Media) => {
+    if (mediaReadiness(item).selectable) {
+      if (!multiple) return finish([item]);
+      chosen.set(item.id, item);
+    }
+    search.value = '';
+    void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is saved. It can be chosen when it is ready.`; });
+  };
+  function openMenu(item: Media, anchor: HTMLButtonElement) {
+    closeMenu();
+    const list = el('div', 'tr-mp__menu'); list.setAttribute('role', 'menu'); list.setAttribute('aria-label', mediaLabel(item));
+    const entry = (text: string, run: () => Promise<void>) => {
+      const node = button(text); node.setAttribute('role', 'menuitem'); node.tabIndex = -1;
+      node.addEventListener('click', () => { closeMenu(); void run().catch(error => { status.textContent = error instanceof Error ? error.message : 'That did not work.'; }); });
+      list.append(node);
+      return node;
+    };
+    const ready = mediaReadiness(item).selectable;
+    const entries = [
+      entry('Edit…', async () => { const edited = await editMediaDetails({ siteId: options.siteId, item, signal: options.signal }); if (edited) redraw(edited); else tileOf(item.id)?.focus(); }),
+      ...(ready ? [entry(mediaKind(item) === 'image' ? 'Create variant and crop…' : 'Create variant…', async () => {
+        const created = await createMediaVariant({ siteId: options.siteId, item, signal: options.signal, confirmLabel: multiple ? 'Save variant' : 'Save and choose' });
+        if (created) added(created); else tileOf(item.id)?.focus();
+      })] : []),
+      entry('Delete…', async () => {
+        const outcome = await deleteMediaFile({ siteId: options.siteId, item, signal: options.signal,
+          pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+        if (!outcome) { tileOf(item.id)?.focus(); return; }
+        forget(item.id);
+        status.textContent = 'replacedBy' in outcome ? `${mediaLabel(item)} now shows ${mediaLabel(outcome.replacedBy)} from the next publication.`
+          : outcome.warnings.length ? `${mediaLabel(item)} is deleted. ${outcome.warnings.join(' ')}` : `${mediaLabel(item)} is deleted.`;
+      }),
+    ];
+    list.addEventListener('keydown', (event) => {
+      const at = entries.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); closeMenu(tileOf(item.id) ?? anchor); }
+      else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); entries[(at + (event.key === 'ArrowDown' ? 1 : entries.length - 1)) % entries.length]?.focus(); }
+    });
+    const li = anchor.closest('li')!;
+    li.append(list);
+    // Below the tile, or above it when the tile is at the bottom of the view.
+    const room = body.getBoundingClientRect().bottom - li.getBoundingClientRect().bottom;
+    // Opens towards the middle of the picker, so it stays on screen.
+    const middle = body.getBoundingClientRect().left + body.clientWidth / 2;
+    const tile = li.getBoundingClientRect();
+    if (tile.left + tile.width / 2 < middle) list.style.insetInlineStart = '0'; else list.style.insetInlineEnd = '0';
+    if (room < 140) list.style.bottom = '100%'; else list.style.top = '100%';
+    anchor.setAttribute('aria-expanded', 'true');
+    menu = list;
+    entries[0]?.focus();
+  }
+  dialog.addEventListener('pointerdown', (event) => { if (menu && !menu.contains(event.target as Node) && !(event.target as HTMLElement).closest?.('.tr-mp__menu-button')) closeMenu(); });
+
   function choose(item: Media, tile: HTMLButtonElement) {
     const readiness = mediaReadiness(item);
     if (!readiness.selectable) { status.textContent = readiness.message ?? `${mediaLabel(item)} cannot be chosen yet.`; return; }

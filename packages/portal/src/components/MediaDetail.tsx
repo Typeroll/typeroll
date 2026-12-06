@@ -5,6 +5,8 @@ import { X, Copy, Trash2, ExternalLink } from 'lucide-react';
 import { publicMediaUrl } from '../lib/media/presentation';
 import type { Media } from '@typeroll/shared';
 import { mediaReadiness } from '../lib/media/readiness';
+import { createMediaVariant, deleteMediaFile } from '../lib/media/media-actions';
+import { openMediaPicker } from '../lib/media/media-picker-dialog';
 
 interface Props {
   siteId: string;
@@ -12,6 +14,8 @@ interface Props {
   onClose: () => void;
   onUpdated: (next: Media) => void;
   onDeleted: () => void;
+  /** A variant made from this file was saved. */
+  onCreated?: (created: Media) => void;
   /** Publishing a PDF is a Site admin action, like a deploy; the route enforces it too. */
   canPublishFiles?: boolean;
 }
@@ -25,10 +29,11 @@ function bytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function MediaDetail({ siteId, item, onClose, onUpdated, onDeleted, canPublishFiles = false }: Props) {
+export default function MediaDetail({ siteId, item, onClose, onUpdated, onDeleted, onCreated, canPublishFiles = false }: Props) {
   const [draft, setDraft] = useState<Media>(item);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
+  // A variant or delete dialog is open over the drawer; Escape and clicks belong to it.
   const [busy, setBusy] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publicationError, setPublicationError] = useState('');
@@ -101,25 +106,24 @@ export default function MediaDetail({ siteId, item, onClose, onUpdated, onDelete
     finally { setPublishing(false); }
   }
 
+  // Shows where the file is used first, and offers another file in its place.
   async function destroy() {
-    if (!confirm(`Delete "${item.filename}"? This removes the file and its published copies from storage and the cache; pages still showing it will show a missing image.`)) return;
-    setBusy(true);
-    setError(null);
+    setError(null); setBusy(true);
     try {
-      const res = await fetch(`/api/sites/${siteId}/media/${item.id}`, { method: 'DELETE' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? 'Delete failed');
-      // 207: the record is gone, but some copies or cache entries remain and
-      // the removal is retryable. Warnings name redirects and content that
-      // still point at the file. Both must reach the person who deleted it.
-      const notes: string[] = (Array.isArray(data.warnings) ? data.warnings : []).filter((warning: unknown): warning is string => typeof warning === 'string');
-      if (res.status === 207 && notes.length === 0) notes.push('Some copies of this file were not removed yet. Retry with remove_published_media_copies for this media id.');
-      if (notes.length) window.alert(`Deleted "${item.filename}".\n\n${notes.join('\n\n')}`);
+      const outcome = await deleteMediaFile({ siteId, item,
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose the file to show instead', manage: false }))?.[0] ?? null });
+      if (!outcome) return;
+      if ('deleted' in outcome && outcome.warnings.length) window.alert(`Deleted "${item.filename}".\n\n${outcome.warnings.join('\n\n')}`);
       onDeleted();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Delete failed');
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
+  }
+
+  async function variant() {
+    setError(null); setBusy(true);
+    try {
+      const created = await createMediaVariant({ siteId, item: draft });
+      if (created) onCreated?.(created);
+    } finally { setBusy(false); }
   }
 
   function copy(value: string) {
@@ -280,9 +284,12 @@ export default function MediaDetail({ siteId, item, onClose, onUpdated, onDelete
         </div>
 
         <footer className="mdetail__foot">
-          <button type="button" className="btn btn--ghost btn--sm mdetail__delete" onClick={destroy} disabled={busy || publishing}>
-            <Trash2 size={14} /> {busy ? 'Deleting…' : 'Delete'}
+          <button type="button" className="btn btn--ghost btn--sm mdetail__delete" onClick={() => void destroy()} disabled={busy || publishing}>
+            <Trash2 size={14} /> Delete…
           </button>
+          {ready && <button type="button" className="btn btn--ghost btn--sm" onClick={() => void variant()} disabled={busy || publishing}>
+            {isImage ? 'Create variant and crop…' : 'Create variant…'}
+          </button>}
           <div style={{ flex: 1 }} />
           <button type="button" className="btn btn--secondary" onClick={onClose} disabled={busy || publishing}>Cancel</button>
           <button type="button" className="btn" onClick={save} disabled={status === 'saving' || busy || publishing}>

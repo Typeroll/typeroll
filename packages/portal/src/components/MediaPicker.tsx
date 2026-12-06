@@ -3,6 +3,7 @@ import type { Media } from '@typeroll/shared';
 import { mediaReadiness, privateMediaReferences } from '../lib/media/readiness';
 import { mediaKind, MediaThumb, mediaThumbStyles, thumbnailSource, type MediaKind } from './MediaThumb';
 import { openMediaPicker } from '../lib/media/media-picker-dialog';
+import { editMediaDetails } from '../lib/media/media-actions';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -59,6 +60,15 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     } finally { setOpen(false); }
   }
 
+  // Name, alt text, title and caption of the chosen library file.
+  async function edit(item: Media) {
+    setOpen(true); setError(null);
+    try {
+      const next = await editMediaDetails({ siteId, item });
+      if (next) setItems(current => current.map(other => other.id === next.id ? next : other));
+    } finally { setOpen(false); }
+  }
+
   // The picker's upload form names and describes the file before it is sent.
   async function upload(file: File) {
     setOpen(true); setError(null);
@@ -95,6 +105,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
             }}
           />
         </label>}
+        {selected && <button type="button" className="media-picker__btn" disabled={open} aria-label={`Edit ${selected.filename}`} onClick={() => void edit(selected)}>Edit</button>}
         {value && <button type="button" className="media-picker__btn" disabled={open} onClick={() => onChange('')}>Remove</button>}
       </div>
 

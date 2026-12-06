@@ -5,7 +5,11 @@
 - The media picker uploads too, made for phones: Upload opens the device's photos, camera or files, and a short form names the file (a phone calls most photos `image.jpg`), takes alt text for a picture, shows progress and verifies the upload before the new file is chosen. A temporary verification failure keeps the upload so it can be retried. A media field's Upload and a single file chosen in the media library go through the same form; several files at once upload as before.
 - The picker says why a file cannot be uploaded before sending it: a MOV video (what iPhones record), another unsupported type, or a file over 25 MB.
 - On a narrow screen the picker fills the screen, its inputs no longer make iOS zoom in, its buttons are large enough to tap, and opening it does not bring up the keyboard.
-- `sdk.media.pick` takes `upload: false` to hide Upload for an app.
+- Each file in the picker has a menu with Edit, Create variant and Delete, also opened with Shift+F10. A media field has Edit for its chosen file, and the media library's file drawer has Create variant and the new Delete.
+- Edit changes a file's name (its extension stays), alt text, title and caption.
+- Create variant saves a copy under a new name: the number at the end counts up (`hall-2` becomes `hall-3`), or `-2` is added, past names already in the library. A picture can be cropped first, freely or to a shape (original, square, 4:5, 3:2, 16:9, 9:16), by dragging the frame and its corners or with the arrow keys; descriptions are copied and can be changed. Very large crops are made smaller to fit what browsers can draw.
+- Delete shows first where the file is used (pages, partials, menus, site settings and redirects, from the new `GET /api/sites/{site}/media/{id}/references`). When it is used, a site administrator can show another file in its place instead (`POST /api/sites/{site}/media/{id}/replace`, the media replacement the API already has); the file then leaves the picker and the library and stays only as the forwarding entry. A file that stands in for others cannot be deleted.
+- `sdk.media.pick` takes `upload: false` to hide Upload and `manage: false` to hide the file menu for an app.
 - Confirming several files in the picker could list a file twice when it had been chosen before the library reloaded.
 
 ## 0.3.94

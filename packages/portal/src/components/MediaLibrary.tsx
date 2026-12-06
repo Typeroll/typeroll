@@ -42,7 +42,8 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const [activeId, setActiveId] = useState<string | null>(null);
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
-  const shown = filterMedia(items, filter, query);
+  // A file shown as another one was removed with a replacement; it is only the forwarding entry.
+  const shown = filterMedia(items.filter(item => !item.replacement_media_id), filter, query);
   const demoCount = items.filter((m) => m.demo).length;
   const inputRef = useRef<HTMLInputElement>(null);
   const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
@@ -330,6 +331,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           canPublishFiles={canPublishFiles}
           onClose={() => setActiveId(null)}
           onUpdated={(next) => setItems((cur) => cur.map((m) => (m.id === next.id ? next : m)))}
+          onCreated={(created) => { setItems((cur) => [created, ...cur.filter((m) => m.id !== created.id)]); setActiveId(created.id); }}
           onDeleted={() => {
             setItems((cur) => cur.filter((m) => m.id !== activeId));
             setActiveId(null);

@@ -182,8 +182,8 @@ describe('uploading from the picker', () => {
 describe('the picker for app admins', () => {
   it('keeps only options an app may set, within bounds', () => {
     expect(appPickOptions({ kinds: ['image', 'script', 'video'], multiple: 'yes', title: '  Pick  ', selected: ['a', 3, 'b'], marks: { a: 'Print', b: 7, c: 'x'.repeat(40) }, extra: true }))
-      .toEqual({ kinds: ['image', 'video'], multiple: false, title: 'Pick', confirmLabel: undefined, selected: ['a', 'b'], marks: { a: 'Print', c: 'x'.repeat(24) }, upload: true });
-    expect(appPickOptions(null)).toEqual({ multiple: false, title: undefined, confirmLabel: undefined, selected: [], marks: {}, upload: true });
+      .toEqual({ kinds: ['image', 'video'], multiple: false, title: 'Pick', confirmLabel: undefined, selected: ['a', 'b'], marks: { a: 'Print', c: 'x'.repeat(24) }, upload: true, manage: true });
+    expect(appPickOptions(null)).toEqual({ multiple: false, title: undefined, confirmLabel: undefined, selected: [], marks: {}, upload: true, manage: true });
     expect(appPickOptions({ upload: false }).upload).toBe(false);
   });
 
