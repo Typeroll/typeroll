@@ -36,7 +36,7 @@ export type StyleBreakpoint = typeof STYLE_BREAKPOINTS[number];
 
 export { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS } from './design-tokens.js';
 import { PALETTE_TOKENS, ON_COLOR_TOKENS, COLOR_TOKENS, TOKEN_SCALES, colorCss as siteColorCss, isOwnColorName, validColor, scaleCss, scaleValue, spacingCss } from './design-tokens.js';
-import { OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION } from './render-version.js';
+import { OWN_PALETTE_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, STYLE_CSS_SIZE_RENDER_VERSION } from './render-version.js';
 
 export interface StyleBorder {
   width?: string;
@@ -597,12 +597,14 @@ export function styleRules(style: SiteStyle, selectors: readonly string[], break
     : '';
   // Render version 25: the text size leaves out an element with its own size (data-own-size, render-blocks.ts).
   const ownSize = (renderVersion ?? 1) >= OWN_TEXT_SIZE_RENDER_VERSION;
+  // Render version 28: the exclusion adds no specificity, so the style's own CSS (`css`) still overrides its size.
+  const notOwn = (renderVersion ?? 1) >= STYLE_CSS_SIZE_RENDER_VERSION ? ':where(:not([data-own-size]))' : ':not([data-own-size])';
   const block = (decls: string[]) => {
     const size = ownSize ? decls.filter(decl => decl.startsWith('font-size:')) : [];
     const rest = decls.filter(decl => !size.includes(decl));
     // Where the block sets no size of its own (a size only from a larger screen), the style's size still applies.
     const own = size.map(decl => `font-size:var(--font_size_px,${decl.slice('font-size:'.length)})`);
-    return [rest.length ? `${selector}{${rest.join(';')}}` : '', size.length ? `${selectors.map(one => `${one}:not([data-own-size])`).join(',')}{${size.join(';')}}` : '',
+    return [rest.length ? `${selector}{${rest.join(';')}}` : '', size.length ? `${selectors.map(one => `${one}${notOwn}`).join(',')}{${size.join(';')}}` : '',
       own.length ? `${selectors.map(one => `${one}[data-own-size]`).join(',')}{${own.join(';')}}` : ''].join('');
   };
   const base = declarations(style.base, renderVersion);

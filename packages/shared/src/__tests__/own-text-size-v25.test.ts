@@ -28,3 +28,19 @@ describe('a block\'s own text size before its style\'s size (render version 25)'
     expect(css(24)).toMatch(/\.s-small:not\(#\\#\)\{font-size:1rem;color:[^}]+\}/);
   });
 });
+
+describe('a style\'s own CSS before the style\'s text size (render version 28)', () => {
+  const titled = [{ id: 'title', name: 'Title', targets: ['heading'], base: { size: '2.3rem' }, css: '@media(min-width:381px) and (max-width:767px) { & { font-size:2.65rem; } }' }];
+  const titleCss = (renderVersion: number) => siteStylesCss(titled, { renderVersion, colors: {}, breakpoints: { tablet: 768, laptop: 1024, desktop: 1280, wide: 1536 } as never });
+
+  it('leaves the size rule at the style\'s own specificity, so its CSS still wins', () => {
+    const styleCss = titleCss(28);
+    expect(styleCss).toContain('.s-title:not(#\\#):where(:not([data-own-size])){font-size:2.3rem}');
+    expect(styleCss).toContain('.s-title:not(#\\#)[data-own-size]{font-size:var(--font_size_px,2.3rem)}');
+    expect(styleCss.indexOf('font-size:2.65rem')).toBeGreaterThan(styleCss.indexOf('font-size:2.3rem'));
+  });
+
+  it('keeps render versions 25 to 27 as they were', () => {
+    for (const version of [25, 26, 27]) expect(titleCss(version)).toContain('.s-title:not(#\\#):not([data-own-size]){font-size:2.3rem}');
+  });
+});
