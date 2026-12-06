@@ -3,7 +3,9 @@ import { validMediaId } from '../../../../../../lib/media/public-copies';
 // GET /api/v1/sites/{siteId}/media
 //
 // Lists uploaded media items (CDN URLs + metadata). Pagination via ?limit=
-// + ?cursor=. Cap 200.
+// + ?cursor=. Cap 200. ?q= keeps items whose filename, title, alt text or
+// caption contain every word; ?type= keeps one kind of file (image, video,
+// audio, application, text) by its mime type. Both apply before the cursor.
 
 import { mediaPreparationStatus } from '../../../../../../lib/media/preparation';
 import type { APIRoute } from 'astro';
@@ -15,6 +17,19 @@ import { importStatus, type ImportingMedia } from '../../../../../../lib/media/i
 import { mediaReadiness } from '../../../../../../lib/media/readiness';
 
 const DEFAULT_LIMIT = 50;
+const MAX_QUERY = 200;
+const TYPES = new Set(['image', 'video', 'audio', 'application', 'text', 'font', 'model']);
+
+/** Lower case without accents, so "cafe" finds "Café" and "a" finds "å". */
+const fold = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('en');
+
+/** Whether `media` contains every word of the folded query. */
+function mediaMatches(media: Pick<Media, 'filename' | 'title' | 'alt_text' | 'caption'>, words: string[]): boolean {
+  if (!words.length) return true;
+  const text = fold([media.filename, media.title, media.alt_text, media.caption].filter(v => typeof v === 'string').join(' '));
+  return words.every(word => text.includes(word));
+}
+
 const MAX_LIMIT = 200;
 
 function encodeCursor(c: { after_id: string }): string {
@@ -38,8 +53,14 @@ export const GET: APIRoute = async ({ request, params }) => {
   const limitRaw = Number(url.searchParams.get('limit') ?? DEFAULT_LIMIT);
   const limit = Math.max(1, Math.min(MAX_LIMIT, Number.isFinite(limitRaw) ? limitRaw : DEFAULT_LIMIT));
   const cursor = decodeCursor(url.searchParams.get('cursor'));
+  const query = (url.searchParams.get('q') ?? '').trim();
+  if (query.length > MAX_QUERY) return apiError(`q is at most ${MAX_QUERY} characters.`, 400, ctx, { code: 'invalid_media_query' });
+  const type = url.searchParams.get('type');
+  if (type !== null && !TYPES.has(type)) return apiError(`type is one of ${[...TYPES].join(', ')}.`, 400, ctx, { code: 'invalid_media_type' });
+  const words = fold(query).split(/\s+/).filter(Boolean);
 
-  let items = await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
+  let items = (await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId)))
+    .filter(media => (!type || (media.mime_type ?? '').toLowerCase().startsWith(`${type}/`)) && mediaMatches(media, words));
   // Most-recent first; the cursor walks backwards through this stable order.
   items.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '') || a.id.localeCompare(b.id));
   if (cursor) {

@@ -380,6 +380,40 @@ describe('media endpoints', () => {
     expect(body.next_cursor).toBeTruthy();
   });
 
+  it('GET finds media by every word of q and by type, before the cursor', async () => {
+    const { token } = await setup();
+    const { getStore } = await import('../../lib/datastore');
+    const add = (doc: Partial<Media>, day: number) => getStore().addDoc(paths.media(ORG, SITE), {
+      cdn_url: 'https://cdn/x', created_at: new Date(2026, 0, day).toISOString(), ...doc,
+    });
+    await add({ filename: 'IMG_1.jpg', mime_type: 'image/jpeg', title: 'Printer with cans', alt_text: 'Cans on a press' }, 1);
+    await add({ filename: 'café-printer.png', mime_type: 'image/png' }, 2);
+    await add({ filename: 'printer.mp4', mime_type: 'video/mp4', caption: 'The press running' }, 3);
+    await add({ filename: 'brochure.pdf', mime_type: 'application/pdf', title: 'Printer manual' }, 4);
+    const list = async (query: string) => {
+      const res = await callRoute(import('../../pages/api/v1/sites/[siteId]/media/index'), 'GET',
+        `http://localhost/api/v1/sites/${SITE}/media?${query}`, { siteId: SITE }, { headers: bearer(token) });
+      return { status: res.status, body: await res.json() as { media: Array<{ filename: string }>; next_cursor: string | null } };
+    };
+    const names = async (query: string) => (await list(query)).body.media.map(m => m.filename);
+
+    expect(await names('q=printer')).toEqual(['brochure.pdf', 'printer.mp4', 'café-printer.png', 'IMG_1.jpg']);
+    expect(await names('q=PRINTER%20cans')).toEqual(['IMG_1.jpg']);
+    expect(await names('q=cafe')).toEqual(['café-printer.png']);
+    expect(await names('q=press&type=video')).toEqual(['printer.mp4']);
+    expect(await names('type=image')).toEqual(['café-printer.png', 'IMG_1.jpg']);
+    expect(await names('q=nothing-like-this')).toEqual([]);
+
+    const first = await list('q=printer&limit=2');
+    expect(first.body.media.map(m => m.filename)).toEqual(['brochure.pdf', 'printer.mp4']);
+    const second = await list(`q=printer&limit=2&cursor=${first.body.next_cursor}`);
+    expect(second.body.media.map(m => m.filename)).toEqual(['café-printer.png', 'IMG_1.jpg']);
+    expect(second.body.next_cursor).toBeNull();
+
+    expect((await list('type=images')).status).toBe(400);
+    expect((await list(`q=${'a'.repeat(201)}`)).status).toBe(400);
+  });
+
   it('PATCH updates writable fields only', async () => {
     const { token } = await setup();
     const { getStore } = await import('../../lib/datastore');

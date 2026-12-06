@@ -2150,12 +2150,14 @@ Get a 60-second read URL for a private media original or a verified prepared ima
 
 Permission: `read`
 
-List media records (CDN URLs, alt text, mime, import status and readiness). Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated.
+List media records (CDN URLs, alt text, mime, import status and readiness). Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file by mime type. Pass the same q and type with the cursor.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `limit` | query | integer | no |  |
 | `cursor` | query | string | no |  |
+| `q` | query | string | no |  |
+| `type` | query | "image" \| "video" \| "audio" \| "application" \| "text" \| "font" \| "model" | no |  |
 
 ### `get_media_preparation`
 

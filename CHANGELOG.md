@@ -2,6 +2,8 @@
 
 ## 0.3.94
 
+- Publish MCP 0.45.178, whose `list_media` accepts `q` and `type`; existing tool contracts remain compatible.
+- The media library can be searched over the API: `GET /api/v1/sites/{site}/media` and MCP `list_media` accept `q`, which keeps files whose filename, title, alt text or caption contain every word, ignoring case and accents, and `type` (`image`, `video`, `audio`, `application`, `text`, `font`, `model`), which keeps one kind of file by mime type. Both apply before the cursor, so pages of a search stay complete. Without them the list is unchanged.
 - The publication impact estimate (`get_publication_impact`, `get_publication_plan`) asks each app for its default markup as a publication does, once and without retries, and keeps the previous publication's markup for any mount the app does not answer. Media an app shows only through that markup, such as the files of an Advanced Design variant, were listed as removed although the build publishes them.
 
 ## 0.3.93

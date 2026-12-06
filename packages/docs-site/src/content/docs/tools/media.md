@@ -440,6 +440,12 @@ the stricter import prerequisite.
 
 Returns this site’s media assets with stable media URLs, filenames and sizes. A stable URL can identify a private original; it is not necessarily a public delivery URL.
 
+From Core 0.3.94 it can search: `q` keeps files whose filename, title, alt
+text or caption contain every word, ignoring case and accents, and `type`
+keeps one kind of file by mime type (`image`, `video`, `audio`,
+`application`, `text`, `font` or `model`). The same parameters work on
+`GET /api/v1/sites/{site}/media`; send them again with each `cursor`.
+
 From Core 0.3.48, each entry also includes `import` and `readiness`:
 `{ state: "ready" | "pending" | "failed", selectable: boolean, message: string | null }`.
 The library includes unfinished imports so they can be inspected or repaired;
