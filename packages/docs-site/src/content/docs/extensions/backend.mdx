@@ -756,13 +756,22 @@ replace the key or private link to work around uncertainty.
 ### Published facts for external messages
 
 `GET /pages/{pageId}/published` and MCP `read_published_page` return public
-structured fields, title, URL, revision and publication ID from the last
-verified frozen publication of the selected version. They exclude page bodies,
-private schema fields, working copies and pending proposals. No verified source
-returns 404; Core never substitutes the current draft. Read this source when
-freezing message facts, and recheck its revision before sending if changed facts
-must invalidate approval. A revision is a digest of the public projection and
-does not disclose changes to private fields.
+structured fields, title, URL, revision, publication ID and the readable body
+from the last verified frozen publication of the selected version. They exclude
+private schema fields, hidden blocks, working copies, drafts and pending
+proposals. No verified source returns 404; Core never substitutes the current
+draft. Read this source when freezing message facts, and recheck its revision
+before sending if changed facts must invalidate approval. A revision is a digest
+of the public projection (title, status, fields and URL) and does not disclose
+changes to private fields; it does not change when only the body does, while
+every new publication has a new publication ID.
+
+`body.text` is the Markdown rendition the publication serves as
+`<page>/index.md`, made from the same frozen page. `max_chars` (default 32000,
+100 to 100000) and `offset` (default 0) read it in parts: `body.truncated` is
+`true` and `body.next_offset` names the offset of the next part, or `null` at
+the end. `include_html=true` adds `body.html`, escaped semantic HTML for the
+same part.
 
 ## Build-time derived data
 

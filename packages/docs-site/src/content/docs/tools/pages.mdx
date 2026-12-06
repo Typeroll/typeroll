@@ -384,6 +384,51 @@ Add `full: true` to include `html_content` and `blocks` — use sparingly on lar
 ## `read_page`
 
 Returns a single page including its full `html_content`. The AI agent uses this before editing a page.
+It reads the draft view, with any working copy overlaid; to read what visitors
+see, use `read_published_page`.
+
+## `read_published_page`
+
+Reads a page as it was last verifiably published in the selected version, over
+REST `GET /api/v1/sites/{siteId}/pages/{page_id}/published`. It never reads the
+working copy, drafts, private fields, hidden blocks or pending proposals, and a
+page without a verified publication answers 404.
+
+```json
+{
+  "page": {
+    "id": "about",
+    "title": "About us",
+    "content_type": "page",
+    "status": "published",
+    "fields": {},
+    "url": "https://example.com/about"
+  },
+  "revision": "<sha256 of page>",
+  "body": {
+    "text": "# About us\n\nURL: https://example.com/about\n\n## What we do\n\n…",
+    "truncated": false,
+    "next_offset": null
+  },
+  "publication_id": "<publication>"
+}
+```
+
+`body.text` is the page's Markdown rendition from that publication, the same
+text the site serves as `<page>/index.md`: title, description, address, public
+fields and the words, links, images, lists and tables of its visible blocks or
+HTML, without layout, header, footer, forms or scripts.
+
+| Argument       | Default | Description                                                                                                             |
+| -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `max_chars`    | 32000   | Characters of `body.text` to return, 100 to 100000. A part ends at a paragraph, line or word boundary when one is near. |
+| `offset`       | 0       | Where `body.text` starts. Pass the previous `body.next_offset` to read the next part.                                   |
+| `include_html` | false   | Also return `body.html`: escaped semantic HTML for the same part.                                                       |
+
+When more remains, `body.truncated` is `true` and `body.next_offset` is the
+offset of the next part; at the end it is `null`. The parts join to the whole
+text. `revision` is a digest of `page` only; a new publication always has a new
+`publication_id`.
 
 ## `batch_read_pages`
 
