@@ -142,6 +142,10 @@ const CSS = `
 .tr-del__summary h3{margin:0;font-size:1rem}
 .tr-del__summary ol{margin:0}
 .tr-del__consent{font-weight:600}
+ul.tr-del__deleted{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+.tr-del__row{display:flex;gap:.75rem;align-items:center;justify-content:space-between;padding:.625rem .75rem;border:1px solid #e4e4e7;border-radius:10px}
+.tr-del__row > div{display:grid;gap:.125rem;min-width:0}
+.tr-del__row strong{overflow-wrap:anywhere}
 @media (max-width:48rem){.tr-del__columns{grid-template-columns:1fr}.tr-mp--form.tr-del{height:100dvh}}
 .tr-crop{display:grid;gap:.5rem}
 .tr-crop__stage{position:relative;overflow:hidden;border-radius:8px;background:#27272a;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}

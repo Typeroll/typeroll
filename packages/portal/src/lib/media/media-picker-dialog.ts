@@ -294,7 +294,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       siteId: options.siteId, item, signal: options.signal,
       chooseLabel: multiple ? (chosen.has(item.id) ? 'Leave out' : 'Choose') : 'Choose',
       variantLabel: multiple ? 'Save variant' : 'Save and choose',
-      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose a file', manage: false }))?.[0] ?? null,
+      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null,
     });
     if (done) return;
     if (outcome.action === 'closed') { if (outcome.changed) redraw(outcome.item); else tileOf(item.id)?.focus(); return; }

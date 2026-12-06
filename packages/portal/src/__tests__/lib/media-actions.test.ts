@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Media } from '@typeroll/shared';
 import { deleteMediaFile, nextVariantName } from '../../lib/media/media-actions';
+import { openDeletedFiles } from '../../lib/media/deleted-files-dialog';
 import { aspectText, openMediaDetail } from '../../lib/media/media-detail-dialog';
 import { coverCrop, outputSize, panCrop, roundCrop, zoomCrop } from '../../lib/media/crop-editor';
 import { openMediaPicker } from '../../lib/media/media-picker-dialog';
@@ -225,6 +226,45 @@ describe('deleting a file', () => {
     await settle();
     expect(dialog().textContent).toContain('shown in place of old.jpg');
     expect(dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  });
+});
+
+describe('replacing a deleted file', () => {
+  it('lists deleted files and points one at a new file, publishing once confirmed', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/media/deleted')) return Response.json({ media: [{ id: 'hall', filename: 'hall.jpg', mime_type: 'image/jpeg', kind: 'image', deleted_at: '2026-12-01T00:00:00Z', references_total: 2, had_public_address: true }], next_cursor: null });
+      if (url.endsWith('/references')) return Response.json({ content: [{ kind: 'page', id: 'home', title: 'Home' }], content_total: 2, redirects: [], replaced_media: [] });
+      if (url.endsWith('/publishing')) return Response.json({ ready: true, required: [], publication: { production: false, live_domains: [], targets: ['test.example.dev'] } });
+      if (url.endsWith('/changes-since-deploy')) return Response.json({ total: 0 });
+      asked.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ` ${init.body}` : ''}`);
+      return url.endsWith('/deploy') ? Response.json({ jobId: 'job2' }) : Response.json({ ok: true });
+    }));
+    const pick = vi.fn(async () => item('new', { filename: 'hall-new.jpg' }));
+    const closed = openDeletedFiles({ siteId: 'site', pickReplacement: pick });
+    await settle();
+    expect(document.querySelector('.tr-del__row')?.textContent).toContain('still used in 2 places');
+    press('Replace…');
+    await settle(5);
+    expect(dialog().querySelector('h2')?.textContent).toBe('Replace the deleted file hall.jpg');
+    const confirm = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(confirm.textContent).toBe('Replace');
+    expect(confirm.disabled).toBe(true);
+    const forward = dialog().querySelector<HTMLInputElement>('fieldset input[type="checkbox"]')!;
+    forward.checked = true; forward.dispatchEvent(new Event('change'));
+    visible().find(node => node.textContent === 'Choose a file…')!.click();
+    await settle();
+    expect([...dialog().querySelectorAll('.tr-del__summary li')].map(node => node.textContent)).toEqual(['Its address forwards to hall-new.jpg.', 'The places that use it show hall-new.jpg instead.',
+      'The site is built and published to test.example.dev straight away.']);
+    const consent = dialog().querySelector<HTMLInputElement>('.tr-del__consent input')!;
+    consent.checked = true; consent.dispatchEvent(new Event('change'));
+    expect(confirm.textContent).toBe('Replace and publish');
+    confirm.click();
+    await settle(5);
+    expect(asked).toEqual(['POST /api/sites/site/media/hall/forward {"forward":{"media_id":"new"},"usages":{"media_id":"new"}}', 'POST /api/sites/site/deploy {"environment":"production"}']);
+    expect(document.querySelector('.tr-mp__status')?.textContent).toContain('hall.jpg is replaced. The site is being built and published');
+    press('Close');
+    expect(await closed).toEqual([expect.objectContaining({ publication: { job_id: 'job2' } })]);
   });
 });
 

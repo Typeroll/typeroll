@@ -7,6 +7,7 @@ import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload'
 import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
 import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
+import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
 
 interface UploadState {
   id: string;
@@ -53,7 +54,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     let item: Media | null = start;
     while (item) {
       const outcome = await openMediaDetail({ siteId, item, canPublishFiles,
-        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose a file', manage: false }))?.[0] ?? null });
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
       const current: Media = item;
       item = null;
       if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));
@@ -237,6 +238,8 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           + Upload files
         </button>
         <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs and MP4 or WebM video up to 25 MB.</span>
+        {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
+          pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
         <input
           ref={inputRef}
           type="file"

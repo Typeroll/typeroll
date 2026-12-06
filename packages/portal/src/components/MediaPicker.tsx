@@ -4,6 +4,7 @@ import { mediaReadiness, privateMediaReferences } from '../lib/media/readiness';
 import { mediaKind, MediaThumb, mediaThumbStyles, thumbnailSource, type MediaKind } from './MediaThumb';
 import { openMediaPicker } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
+import { replaceDeletedFile } from '../lib/media/media-actions';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
@@ -33,7 +34,10 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   // Files this field has picked or uploaded, to show the chosen one.
   const [items, setItems] = useState<Media[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const selected = items.find(item => item.cdn_url === value);
+  // The chosen file was deleted (kept so it can be replaced).
+  const [deleted, setDeleted] = useState<(Media & { deleted_at?: string; had_public_address?: boolean }) | null>(null);
+  const found = items.find(item => item.cdn_url === value);
+  const selected = found && !(found as { deleted_at?: string }).deleted_at ? found : undefined;
   const noun = kind === 'any' ? 'file' : kind;
   const action = `${value ? 'Change' : 'Choose'} ${noun}`;
   const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'File'} address`;
@@ -45,10 +49,29 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     let cancelled = false;
     fetch(`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(reference.mediaId)}`)
       .then(response => response.ok ? response.json() as Promise<Media> : null)
-      .then(item => { if (!cancelled && item?.id && item.cdn_url === value) setItems(current => [item, ...current.filter(other => other.id !== item.id)]); })
+      .then(item => {
+        if (cancelled || !item?.id || item.cdn_url !== value) return;
+        if ((item as { deleted_at?: string }).deleted_at) setDeleted(item);
+        else setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [value, siteId]);
+
+  // A deleted file: point its old address and the places that use it at a new file.
+  async function replaceDeleted(item: NonNullable<typeof deleted>) {
+    setOpen(true); setError(null);
+    try {
+      const outcome = await replaceDeletedFile({ siteId, item, hadAddress: item.had_public_address,
+        pickReplacement: async (fileKind) => (await openMediaPicker({ siteId, kinds: [fileKind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
+      if (!outcome) return;
+      const next = outcome.usages;
+      setDeleted(null);
+      if (next && typeof next !== 'string') { setItems(current => [next, ...current.filter(other => other.id !== next.id)]); onChange(next.cdn_url); }
+      else if (typeof next === 'string') onChange(next);
+      if (outcome.warnings.length) setError(outcome.warnings.join(' '));
+    } finally { setOpen(false); }
+  }
 
   async function choose() {
     setOpen(true); setError(null);
@@ -65,7 +88,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     setOpen(true); setError(null);
     try {
       const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
-        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose a file', manage: false }))?.[0] ?? null });
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
       if (outcome.action === 'closed' && outcome.changed) setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other));
       else if (outcome.action === 'created') { setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
       else if (outcome.action === 'deleted') {
@@ -116,6 +139,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         {value && <button type="button" className="media-picker__btn" disabled={open} onClick={() => onChange('')}>Remove</button>}
       </div>
 
+      {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted, so this shows a missing file. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
       {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
       {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
       <details className="media-picker__advanced">
