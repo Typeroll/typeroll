@@ -5,6 +5,7 @@ import PublishingCard from './PublishingCard';
 import OrganizationDomainStatus from './OrganizationDomainStatus';
 import OrganizationDomainSetup from './OrganizationDomainSetup';
 import type { OrganizationDomainStatus as DomainStatus } from '../lib/publishing/organization-domain-status';
+import { withoutToolReferences as forPeople } from '../lib/publishing/customer-messages';
 
 type Preparation = { hostname?: string; validation_blocker?: { code: string; message: string; resolution?: string } | null; certificate_ready: boolean; has_existing_traffic?: boolean; requirements: Array<{ phase: string; type: string; name: string; content: string; status: string }> };
 type RedirectPreparation = Preparation & { hostname: string; target_host: string; action: string; zone_id?: string; blocker?: { code: string; message: string } | null;
@@ -140,16 +141,16 @@ export default function PublishingDomains({ siteId }: { siteId?: string }) {
     {!data && !error && <p role="status">Loading domain settings…</p>}
     {siteId && hostBlockers.length > 0 && <div role="alert" style={alertStyle}>
       <strong>Resolve before preparing the domain change</strong>
-      <ul>{hostBlockers.map(item => <li key={item.code + item.host}>{item.message}</li>)}</ul>
+      <ul>{hostBlockers.map(item => <li key={item.code + item.host}>{forPeople(item.message)}</li>)}</ul>
     </div>}
-    {siteId && hostWarnings.length > 0 && <div className="muted"><strong>Check before preparing</strong><ul>{hostWarnings.map(item => <li key={item.code + item.host}>{item.message}{item.remedy ? ` ${item.remedy}` : ''}</li>)}</ul></div>}
+    {siteId && hostWarnings.length > 0 && <div className="muted"><strong>Check before preparing</strong><ul>{hostWarnings.map(item => <li key={item.code + item.host}>{forPeople(item.message)}{item.remedy ? ` ${forPeople(item.remedy)}` : ''}</li>)}</ul></div>}
     {siteId && data?.next_publication && <p role="status">{data.next_publication.message}</p>}
     {siteId && (data?.implicit_redirects ?? []).map(item => <p key={`www-${item.host}`} className={item.status === 'warning' ? undefined : 'muted'}>
-      <strong>{item.host}</strong> → {item.target_host} (automatic www redirect, {item.status === 'verified' ? 'active' : item.status === 'pending' ? 'waiting for Cloudflare' : item.status === 'planned' ? 'set up on the next publication' : 'needs attention'}). {item.status === 'verified' ? '' : item.message}{item.issue?.remedy ? ` ${item.issue.remedy}` : ''}
+      <strong>{item.host}</strong> → {item.target_host} (automatic www redirect, {item.status === 'verified' ? 'active' : item.status === 'pending' ? 'waiting for Cloudflare' : item.status === 'planned' ? 'set up on the next publication' : 'needs attention'}). {item.status === 'verified' ? '' : forPeople(item.message)}{item.issue?.remedy ? ` ${forPeople(item.issue.remedy)}` : ''}
     </p>)}
     {data?.preparation && <details className="stack"><summary>Detailed DNS and redirect instructions</summary>
       <h3>Domain verification</h3>
-      {validationBlocker && <div role="alert" style={alertStyle}><strong>{windowRequired ? 'The switch has a short validation window' : 'Domain transition needs a DNS change outside Typeroll'}</strong><p>{validationBlocker.message}</p></div>}
+      {validationBlocker && <div role="alert" style={alertStyle}><strong>{windowRequired ? 'The switch has a short validation window' : 'Domain transition needs a DNS change outside Typeroll'}</strong><p>{forPeople(validationBlocker.message)}</p></div>}
       {redirectPreparations.map(item => <p key={item.hostname}>{redirectBlocker(item)
         ? <>Redirect from <strong>{item.hostname}</strong>: {redirectBlocker(item)}</>
         : <>Redirect from <strong>{item.hostname}</strong> to {item.target_host} is {item.action === 'verify' ? 'active' : 'ready to switch with the website'}.</>}</p>)}

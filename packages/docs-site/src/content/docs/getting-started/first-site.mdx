@@ -77,13 +77,22 @@ New customer-publishing sites do not get a permanent `typeroll.com` subdomain.
 ## 5. Publish the saved version
 
 Select the intended **Version**. In **Publish**, set ready pages to **Published**,
-then select **Deploy site** (**Redeploy site** after the first deploy). Review
-the changes listed beneath the deploy control.
+then select **Deploy site**. After the first deploy the button names the saved
+changes waiting to go live, for example **Deploy 3 changes**, and shows
+**Deployed ✓** (and cannot be selected) when the live site already has your saved
+content. Review the changes listed beneath the deploy control.
 The agent equivalent is to save content, set its status and call `trigger_deploy`.
 
-Wait while the build and distribution are verified. The public link appears
-automatically when the deployed artifact is available. A saved **Published**
-status alone does not mean the page is live.
+Wait while the build and distribution are verified. On the first deploy the
+site's assigned address is activated, which usually takes a few minutes; the
+deploy finishes on its own. The public link appears automatically when the
+deployed artifact is available. A saved **Published** status alone does not
+mean the page is live.
+
+If a deploy stops because of a problem in the content, such as a link to a page
+that does not exist, the Publish menu and the Overview list each problem with the
+pages it was found on. Select a page to open it in the editor, fix it, save and
+deploy again. The live site does not change until a deploy succeeds.
 
 The `main` version is the live branch; other versions use separate branch
 addresses with `noindex`. See [Deploy tools](../../tools/deploy/).

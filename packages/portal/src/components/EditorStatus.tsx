@@ -16,10 +16,12 @@ import { canRetryVerification } from './verificationStatus';
 
 import { usePublishingReadiness } from './usePublishingReadiness';
 import { PublishingRequirements } from './PublishingRequirements';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
+import { customerDeployError, customerPhase, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -102,6 +104,11 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
 
   const verificationFailed = canRetryVerification(job);
   const busy = job?.status === 'queued' || job?.status === 'running';
+  // A publication that finished while this page watched it: the pending
+  // counts this page was rendered with predate it (the page reloads shortly).
+  const ranHere = useRef(false);
+  if (busy) ranHere.current = true;
+  const upToDate = job?.status === 'succeeded' && (ranHere.current || !pendingDeploy);
 
   async function go() {
     if (busy) return;
@@ -136,38 +143,44 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     if (!job) return pendingDeploy ? 'Deploy →' : 'Redeploy';
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
-    if (job.status === 'running') return job.phase ? `${job.phase}…` : 'Running…';
-    if (job.status === 'succeeded') return 'Deployed ✓';
+    if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : 'Running…'; }
+    if (job.status === 'succeeded') return upToDate ? 'Deployed ✓' : 'Deploy →';
     return 'Rebuild…';
   })();
+  const notice = busy ? customerVerificationNotice(job, siteId) : null;
 
   return (
     <>
-      <button
-        type="button"
-        className={pendingDeploy && !job ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
-        onClick={go}
-        disabled={busy || setup?.ready !== true}
-        title={pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
-      >
-        {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
-      </button>
-      {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
-      {busy && job?.verification_message && <span role="status" className="text-sm">{job.verification_message}</span>}
-      {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
-      {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
-      <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
-      {err && setup?.ready && (
-        <div className="deploy-error text-sm" role="alert">
-          {verificationFailed ? <>
+      <div className="deploy-control__buttons">
+        <button
+          type="button"
+          className={pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
+          onClick={go}
+          disabled={busy || upToDate || setup?.ready !== true}
+          title={upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
+        >
+          {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
+        </button>
+        {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
+      </div>
+      <div className="deploy-control__details">
+        {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
+        {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
+        {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
+        <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
+        {err && setup?.ready && (verificationFailed ? (
+          <div className="deploy-error text-sm" role="alert">
             <p>The files have been published, but the final checks have not passed. Retry verification without rebuilding.</p>
             <details><summary>Technical details</summary><p>{err}</p></details>
-          </> : <p>{err}</p>}
-        </div>
-      )}
-      {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}
+          </div>
+        ) : <DeployErrorView error={customerDeployError(job, err, siteId)} className="deploy-error text-sm" />)}
+        {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}
+      </div>
       <style>{`
-        .deploy-error { flex: 1 0 100%; min-width: 0; color: var(--color-danger); overflow-wrap: anywhere; }
+        .deploy-control__buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+        .deploy-control__details { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; overflow-wrap: anywhere; }
+        .deploy-control__details:empty { display: none; }
+        .deploy-error { min-width: 0; color: var(--color-danger); overflow-wrap: anywhere; }
         .deploy-error p { margin: 0; }
         .deploy-error details { margin-top: 0.5rem; }
         .deploy-error summary { cursor: pointer; color: var(--color-text-muted); }

@@ -23,6 +23,8 @@ import { useDeployProgress, queueSentence } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
 import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
+import { customerDeployError, customerPhase, customerPlanNote, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 
 export interface StatusOption {
   value: string;
@@ -126,6 +128,32 @@ function rel(iso: string): string {
   return `${d} d ago`;
 }
 
+/**
+ * Saved changes the next deploy publishes: included items and removals. The
+ * list is capped; items beyond it are counted as changes too.
+ */
+export function deployableChangeCount(changes: Pick<ChangesResponse, 'total' | 'changes'>): number {
+  const listed = changes.changes.filter(change => change.will_deploy || change.action === 'removed').length;
+  return listed + Math.max(0, changes.total - changes.changes.length);
+}
+
+/** The deploy button's label and whether it is the finished, disabled state. */
+export function deployButtonState(input: { job: { status: string; phase?: string; pages_cache_retention?: unknown[] } | null; changes: ChangesResponse | null; lastDeployedAt?: string | null; ranHere: boolean }): { label: string; done: boolean } {
+  const { job, changes } = input;
+  if (job?.status === 'queued') return { label: 'Queued…', done: false };
+  if (job?.phase === 'distributing') return { label: 'Distributing…', done: false };
+  if (job?.status === 'running') { const phase = customerPhase(job); return { label: phase ? `${phase}…` : 'Building…', done: false }; }
+  const neverDeployed = changes ? changes.never_deployed : !input.lastDeployedAt;
+  const count = changes && !neverDeployed ? deployableChangeCount(changes) : null;
+  // The change list this menu loaded predates a publication that just finished here.
+  if (job?.status === 'succeeded' && (input.ranHere || count === 0))
+    return { label: job.pages_cache_retention?.length ? 'Deployed · cache warning' : 'Deployed ✓', done: true };
+  if (neverDeployed) return { label: 'Deploy site', done: false };
+  if (count) return { label: `Deploy ${count} ${count === 1 ? 'change' : 'changes'}`, done: false };
+  if (job?.status === 'failed') return { label: 'Retry deploy', done: false };
+  return { label: 'Redeploy site', done: false };
+}
+
 const KIND_LABEL: Record<string, string> = {
   page: 'Page',
   partial: 'Partial',
@@ -168,6 +196,8 @@ export default function PublishMenu({
   const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
   const { job, setJob, watch } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
   const busy = job?.status === 'queued' || job?.status === 'running';
+  const ranHere = useRef(false);
+  if (busy) ranHere.current = true;
 
   const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
   const attention = hasUnsaved || pending;
@@ -223,14 +253,10 @@ export default function PublishMenu({
     }
   }
 
-  const deployLabel = (() => {
-    if (!job) return (changes ? changes.never_deployed : !lastDeployedAt) ? 'Deploy site' : 'Redeploy site';
-    if (job.status === 'queued') return 'Queued…';
-    if (job.phase === 'distributing') return 'Distributing…';
-    if (job.status === 'running') return job.phase ? `${job.phase}…` : 'Building…';
-    if (job.status === 'succeeded') return job.pages_cache_retention?.length ? 'Deployed · cache warning' : 'Deployed ✓';
-    return 'Failed';
-  })();
+  const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
+  const deployLabel = deployState.label;
+  const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
   async function handleDiscard() {
     if (!confirm('Discard your unsaved changes and go back to the last saved version?')) return;
@@ -404,7 +430,7 @@ export default function PublishMenu({
               </p>
             )}
 
-            {busy && job?.verification_message && <p role="status" className="pmenu__hint">{job.verification_message}</p>}
+            {notice && <VerificationNoticeView notice={notice} className="pmenu__hint" />}
             {!!job?.warnings?.length && <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
               <summary>{job.pages_cache_retention?.length ? job.status === 'succeeded' ? 'Published with a cache warning' : 'Cache retention observed' : 'Publication warnings'}</summary>
               {job.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
@@ -445,7 +471,11 @@ export default function PublishMenu({
             )}
 
             {!busy && previewUrl && (!liveUrl || pending) && (pubStatus === 'published' || pubStatus === 'unlisted') && (
-              <p className="pmenu__hint">No live URL yet — deploy the saved page first. Preview is available above.</p>
+              <p className="pmenu__hint">
+                {neverDeployed ? 'No live URL yet — deploy the saved page first. Preview is available above.'
+                  : pending ? 'Your latest saved changes to this page are not on the live site yet. Deploy to publish them; Preview shows them now.'
+                  : 'No live link is available for this page yet. Preview is available above.'}
+              </p>
             )}
             {liveUrl && !pending && !busy && (
               (pubStatus === 'published' || pubStatus === 'unlisted') ? (
@@ -467,7 +497,9 @@ export default function PublishMenu({
             {plan && (plan.blockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
               <div className="pmenu__plan" aria-label="Before you deploy">
                 {plan.blockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
-                {plan.notes.map(item => <p key={item.code} className="pmenu__hint">{item.message}</p>)}
+                {plan.notes.map(item => { const note = customerPlanNote(item); return (
+                  <p key={item.code} className="pmenu__hint">{note.text}{note.technical && <span className="pmenu__technical">Technical details: {note.technical}</span>}</p>
+                ); })}
                 {plan.estimate && (
                   <p className="pmenu__hint">
                     Usually takes about {plan.estimate.typical_minutes} min{plan.estimate.longer_because.length ? '; this one takes longer' : ''}.
@@ -484,13 +516,14 @@ export default function PublishMenu({
               <button
                 type="button"
                 className="pmenu__btn pmenu__btn--primary"
-                disabled={busy || publishingSetup?.ready !== true}
+                disabled={busy || deployState.done || publishingSetup?.ready !== true}
+                title={deployState.done ? 'The live site has your saved content' : undefined}
                 onClick={() => void deploy()}
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
             </div>
-            {deployErr && <p className="pmenu__hint pmenu__hint--error">{deployErr}</p>}
+            {deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>
@@ -598,6 +631,7 @@ export default function PublishMenu({
         .pmenu__included { color: #a1a1aa; }
         .pmenu__skip { color: #f6c177; }
         .pmenu__plan { margin-top: 8px; }
+        .pmenu__technical { display: block; margin-top: 2px; font-size: 0.75rem; overflow-wrap: anywhere; }
         .pmenu__detail { grid-column: 2; font-size: 0.75rem; color: #a1a1aa; overflow-wrap: anywhere; }
         .pmenu__by { display: block; margin-top: 2px; }
         @media (max-width: 1000px) {
@@ -606,7 +640,7 @@ export default function PublishMenu({
           .pmenu__body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
           .pmenu__deploy-footer { flex-shrink: 0; background: #1f1f23; border-radius: 0 0 10px 10px; }
           /* A long setup notice scrolls on its own, so it cannot squeeze the body away on short (landscape) screens. */
-          .pmenu__setup { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__setup, .pmenu__error { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
           .pmenu__deploy-footer .pmenu__actions { flex-wrap: nowrap; margin-top: 0; }
           .pmenu__deploy-footer .pmenu__btn { flex: 1; }
           .pmenu__mobile-header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; padding: 4px 12px; background: #1f1f23; border-bottom: 1px solid #34343a; z-index: 1; }

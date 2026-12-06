@@ -85,10 +85,12 @@ export default function DeployBanner({
         }
         .deploy-banner--accent .deploy-banner__pip { background: #f6c177; }
         .deploy-banner__text { min-width: 0; flex: 1 1 14rem; font-size: 0.95rem; color: var(--color-text); }
-        .deploy-banner__actions { display: inline-flex; min-width: 0; flex: 1 1 24rem; flex-wrap: wrap; align-items: center; gap: 0.5rem; overflow-wrap: anywhere; }
+        /* The buttons sit beside the headline; status lines and errors (deploy-control__details) take a full-width row below both. */
+        .deploy-banner__actions { display: contents; }
+        .deploy-banner .deploy-control__details { padding-inline-start: calc(10px + 0.75rem); font-size: 0.9rem; }
         @media (max-width: 700px) {
           .deploy-banner { flex-wrap: wrap; }
-          .deploy-banner__actions { width: 100%; flex-wrap: wrap; }
+          .deploy-banner .deploy-control__details { padding-inline-start: 0; }
           .deploy-banner__actions button, .deploy-banner__actions select { min-height: 44px; }
           .deploy-banner__actions select { font-size: 16px; }
         }

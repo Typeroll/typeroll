@@ -534,6 +534,13 @@ deactivated and DNS points at the project, asks Cloudflare to retry validation.
 Repeated calls within a minute do not retry again. It applies only to a live
 website host and never changes DNS.
 
+The portal's Overview, Pages list and Publish menu do not repeat these
+diagnostics. While the site's assigned address (`site-<id>.<site address base>`)
+is being activated, they say so in one sentence, because nothing needs to be
+done. For a domain you configured, they link to **Site settings → Publishing**,
+where the domain guide shows the full status and remedy. API and MCP responses
+keep the complete message.
+
 While an alarm stands, the domain guide no longer reports traffic as live: its
 `next_action` is `remove_other_host`, and the publication job shows the phase
 `served by another host`. To fix it, remove the domain from the previous host's
