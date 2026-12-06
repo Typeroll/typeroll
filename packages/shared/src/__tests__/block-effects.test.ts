@@ -152,6 +152,75 @@ describe('background video pause button (render version 27)', () => {
   });
 });
 
+describe('background video sound (render version 27)', () => {
+  const section = (data: Record<string, unknown> = {}): Block => ({ id: 's', type: 'core/section', data: { background_video: '/media/hall.mp4', ...data }, children: [text] });
+  const assets = (blocks: Block[], renderVersion: number) => collectBlockAssets(blocks, registry, { renderVersion });
+
+  it('offers sound on every block with a background video, off and starting muted by default, from version 27', () => {
+    for (const type of ['core/section', 'core/container', 'core/cta', 'core/hero']) {
+      const fields = registry.get(type)!.schema;
+      expect(fields.find(field => field.name === 'background_video_sound'), type).toMatchObject({ type: 'boolean', default: false, min_render_version: 27, editor_group: 'appearance' });
+      expect(fields.find(field => field.name === 'background_video_start_muted'), type).toMatchObject({ type: 'boolean', default: true, min_render_version: 27 });
+    }
+  });
+
+  it('keeps the video muted without sound controls by default', () => {
+    const html = render([section()], 27);
+    expect(html).toContain('muted loop playsinline');
+    expect(html).not.toContain('tr-video-sound');
+    const { css, js } = assets([section()], 27);
+    expect(css).not.toContain('tr-video-sound');
+    expect(js).not.toContain('tr-video-sound');
+  });
+
+  it('renders a labelled mute button and volume slider, and still starts muted', () => {
+    const html = render([section({ background_video_sound: true })], 27);
+    expect(html).toContain('<video data-src="/media/hall.mp4" data-phones="poster" muted loop playsinline preload="none"></video>');
+    expect(html).toContain('</div><div class="tr-video-sound" role="group" aria-label="Ljud" hidden><button type="button" class="tr-video-mute" aria-pressed="true" aria-label="Stäng av ljudet">');
+    expect(html).toContain('<input type="range" class="tr-video-volume" min="0" max="100" step="5" value="0" aria-label="Volym"></div>');
+    expect(html).not.toContain('data-sound-start');
+    const { css, js } = assets([section({ background_video_sound: true })], 27);
+    expect(css).toContain('.tr-video-sound :focus-visible { outline:2px solid #fff;');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce) { .tr-video-sound { display:none; } }');
+    expect(js).toContain("document.querySelectorAll('[data-bg-media] > .tr-video-sound, [data-block=\"hero\"] > .tr-video-sound')");
+    // Reduced motion: the controls never show; the video's own runtime still pauses out of view.
+    expect(js).toMatch(/\/\* video sound \*\/\n\(function \(\) \{\n  if \(window\.matchMedia && matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) return;/);
+    expect(js).toContain('if (entries[0].isIntersecting && !paused) play(); else video.pause();');
+  });
+
+  it('turns the sound on at the first interaction when the block does not start muted', () => {
+    const html = render([section({ background_video_sound: true, background_video_start_muted: false })], 27);
+    expect(html).toContain('<div class="tr-video-sound" role="group" aria-label="Ljud" data-sound-start="on" hidden>');
+    expect(html).toContain(' muted loop playsinline');
+    const { js } = assets([section({ background_video_sound: true, background_video_start_muted: false })], 27);
+    expect(js).toContain("var events = ['click', 'keydown', 'touchend'];");
+  });
+
+  it('sits next to the pause button when the block has one', () => {
+    const html = render([section({ background_video_sound: true, background_video_pause: true })], 27);
+    expect(html).toMatch(/<button type="button" class="tr-bg-media-toggle"[^>]*>.*?<\/button><div class="tr-video-sound"/);
+    const { css } = assets([section({ background_video_sound: true, background_video_pause: true })], 27);
+    expect(css).toContain('[data-bg-media] > .tr-bg-media-toggle + .tr-video-sound { inset-inline-end:3.75rem; }');
+    expect(css).toContain('.tr-bg-media-toggle { position:absolute;');
+  });
+
+  it('applies to containers and calls to action, and not on a site with reduced motion', () => {
+    const container: Block = { id: 'c', type: 'core/container', data: { background_video: '/media/c.mp4', background_video_sound: true }, children: [text] };
+    const cta: Block = { id: 'x', type: 'core/cta', data: { heading: 'Boka', background_video: '/media/x.mp4', background_video_sound: true } };
+    expect(render([container], 27)).toContain('class="tr-video-sound"');
+    expect(render([cta], 27)).toContain('class="tr-video-sound"');
+    expect(render([section({ background_video_sound: true })], 27, { motion: 'reduced' })).not.toContain('tr-video-sound');
+  });
+
+  it('changes nothing before version 27, byte for byte', () => {
+    for (const version of [14, 18, 26]) {
+      const plain = render([section()], version);
+      expect(render([section({ background_video_sound: true, background_video_start_muted: false })], version), `v${version}`).toBe(plain);
+      expect(assets([section({ background_video_sound: true })], version)).toEqual(assets([section()], version));
+    }
+  });
+});
+
 describe('gallery lightbox', () => {
   const gallery: Block = { id: 'g', type: 'core/gallery', data: { items: [{ src: '/a.jpg', alt: 'A' }, { src: '/b.jpg', alt: 'B' }] } };
   it('opens images larger by default from version 14, with labels in the page language', () => {

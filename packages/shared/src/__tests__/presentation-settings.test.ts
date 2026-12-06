@@ -252,6 +252,10 @@ describe('every core block field changes what renders', () => {
     ...Object.fromEntries(['background_focal_x', 'background_focal_y', 'background_overlay'].map(name => [`core/section.${name}`, { background_image: '/bg.jpg' }])),
     ...Object.fromEntries(['section', 'container', 'cta'].flatMap(type => ['background_overlay', 'background_video_phones', 'background_video_pause'].map(name => [`core/${type}.${name}`, { background_video: '/bg.mp4' }]))),
     'core/hero.background_video_pause': { video_url: '/bg.mp4' },
+    ...Object.fromEntries(['section', 'container', 'cta', 'hero'].flatMap(type => {
+      const video = type === 'hero' ? { video_url: '/bg.mp4' } : { background_video: '/bg.mp4' };
+      return [[`core/${type}.background_video_sound`, video], [`core/${type}.background_video_start_muted`, { ...video, background_video_sound: true }]];
+    })),
     'core/section.background_video_phones': { background_video: '/bg.mp4' },
     'core/audio.transcript_label': { transcript_url: '/transcript/' },
     'core/timeline.heading_level': { items: [{ title: 'Event' }] },

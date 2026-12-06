@@ -94,6 +94,20 @@ describe('core/hero background video', () => {
     expect(js(26)).toContain('if (!video || !toggle) return;');
   });
 
+  it('has sound controls from render version 27 when the hero turns sound on, and still starts muted', () => {
+    const html = render(hero({ video_url: '/media/loop.mp4', background_video_sound: true }), 27);
+    expect(html).toContain('autoplay muted loop playsinline');
+    expect(html).toContain('aria-hidden="true"></video><div class="tr-video-sound" role="group" aria-label="Sound" hidden><button type="button" class="tr-video-mute" aria-pressed="true" aria-label="Mute">');
+    expect(render(hero({ video_url: '/media/loop.mp4', background_video_sound: true, background_video_pause: true }), 27))
+      .toMatch(/class="block-hero-video-toggle"[^>]*>.*?<\/button><div class="tr-video-sound"/);
+    expect(render(hero({ video_url: '/media/loop.mp4' }), 27)).not.toContain('tr-video-sound');
+    const js = collectBlockAssets([hero({ video_url: '/media/loop.mp4', background_video_sound: true })], registry, { renderVersion: 27 }).js;
+    expect(js).toContain('/* video sound */');
+    expect(collectBlockAssets([hero({ video_url: '/media/loop.mp4' })], registry, { renderVersion: 27 }).js).not.toContain('/* video sound */');
+    // Before 27 the setting changes nothing.
+    expect(render(hero({ video_url: '/media/loop.mp4', background_video_sound: true }), 26)).toBe(render(hero({ video_url: '/media/loop.mp4' }), 26));
+  });
+
   it('ignores YouTube addresses and leaves earlier versions unchanged', () => {
     expect(render(hero({ video_url: 'https://youtu.be/dQw4w9WgXcQ' }))).not.toContain('<video');
     const v6 = render(hero({ video_url: '/media/loop.mp4' }), 6);

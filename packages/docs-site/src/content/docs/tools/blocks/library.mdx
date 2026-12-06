@@ -118,6 +118,18 @@ From [render version 14](../../settings/#render-versions):
   field is `false`. A decorative, silent loop needs none: it never plays for
   visitors who prefer reduced motion, and it pauses out of view. Turn the
   button on when the video carries content or runs longer than a few seconds.
+- **Sound on a background video (render version 27).** A background video is
+  silent: it always plays muted and has no sound controls. With
+  `background_video_sound: true` on a section, container, CTA or hero it gets
+  a mute button (`aria-pressed` while muted) and a volume slider in the
+  corner, next to the pause button when there is one. The video still starts
+  muted, because browsers block autoplay with sound. With
+  `background_video_start_muted: false` the sound comes on at the visitor's
+  first click, tap or key press on the page, which is the earliest a browser
+  allows it; the visitor can mute it again at any time. The controls are
+  hidden for visitors who prefer reduced motion and wherever the video does
+  not play (a section's video on phones without `background_video_phones:
+"play"`).
 - **Text over images.** On hero, section and CTA:
   - `overlay_style`: `solid` (even), `gradient` (from `overlay_side`: bottom,
     top, left or right) or `spot` (a soft darkening behind the text), in

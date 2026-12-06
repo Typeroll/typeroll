@@ -287,13 +287,17 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 27, core_version: '0.3.91', title: 'Background videos without a pause button',
+    version: 27, core_version: '0.3.91', title: 'Background videos without a pause button, and with sound by choice',
     changes: [
       'A background video (a hero\'s video file, and the background video of sections, containers and calls to action) has no pause button unless its block turns one on (background_video_pause). A decorative, silent loop plays without a control on top; visitors who prefer reduced motion still never see it play, and a video still pauses out of view. Turn the button on for a video that carries content or runs long.',
       'On earlier render versions such a video keeps its pause button unless background_video_pause is set to false.',
+      'A background video stays silent unless its block turns sound on (background_video_sound). Then it has a mute button and a volume slider beside the pause button, and it still starts muted, because browsers do not let a page play sound on its own; with background_video_start_muted set to false the sound comes on at the visitor\'s first click, tap or key press. The controls never show for visitors who prefer reduced motion.',
     ],
   },
 ];
+
+/** Render version from which a background video can play its sound, with a mute button and a volume slider (background_video_sound; block-effects.ts, block-media.ts). */
+export const BACKGROUND_VIDEO_SOUND_RENDER_VERSION = 27;
 
 /** Render version from which a background video has a pause button only when background_video_pause is on (block-effects.ts, block-media.ts). */
 export const BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION = 27;

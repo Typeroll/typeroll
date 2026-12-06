@@ -151,6 +151,79 @@ test.describe('hero background video', () => {
   });
 });
 
+// Render version 27: a background video is silent unless the block turns sound on.
+test.describe('background video sound', () => {
+  test.use({ viewport: { width: 1000, height: 700 } });
+  const section = (data: Record<string, unknown> = {}): Block => ({ id: 'band', type: 'core/section', data: { background_video: '/media/loop.mp4', min_height: 'md', background_video_sound: true, ...data }, children: [{ id: 't', type: 'core/prose', data: { html: '<p>Over the film</p>' } }] });
+  const muted = (page: Page) => page.locator('.tr-bg-media > video').evaluate((video: HTMLVideoElement) => video.muted);
+
+  test('starts muted, and the mute button and the volume slider work with the keyboard', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [section()], '', 27);
+    const group = page.getByRole('group', { name: 'Sound' });
+    const mute = group.getByRole('button', { name: 'Mute' });
+    const volume = group.getByRole('slider', { name: 'Volume' });
+    await expect(group).toBeVisible();
+    await expect(mute).toHaveAttribute('aria-pressed', 'true');
+    expect(await muted(page)).toBe(true);
+
+    await mute.focus();
+    await page.keyboard.press('Space');
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    expect(await muted(page)).toBe(false);
+    await page.keyboard.press('Enter');
+    await expect(mute).toHaveAttribute('aria-pressed', 'true');
+
+    // From muted, the slider turns the sound on at its new level.
+    await volume.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.locator('.tr-bg-media > video').evaluate((video: HTMLVideoElement) => Math.round(video.volume * 100))).toBe(5);
+    // A visible focus ring on the dark controls.
+    expect(await volume.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('solid');
+  });
+
+  test('turns the sound on at the first interaction when the block does not start muted', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [section({ background_video_start_muted: false })], '', 27);
+    expect(await muted(page)).toBe(true);
+    await page.getByText('Over the film').click();
+    await expect(page.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-pressed', 'false');
+    expect(await muted(page)).toBe(false);
+  });
+
+  test('sits beside the pause button without covering it', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [section({ background_video_pause: true })], '', 27);
+    const pause = page.getByRole('button', { name: 'Pause animation' });
+    const group = page.getByRole('group', { name: 'Sound' });
+    await expect(pause).toBeVisible();
+    await expect(group).toBeVisible();
+    const [a, b] = [await pause.boundingBox(), await group.boundingBox()];
+    expect(b!.x + b!.width).toBeLessThanOrEqual(a!.x);
+    expect(Math.abs((a!.y + a!.height) - (b!.y + b!.height))).toBeLessThan(1);
+  });
+
+  test('shows nothing for reduced motion, and no controls without sound', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, [section()], '', 27);
+    await expect(page.locator('.tr-video-sound')).toBeHidden();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [section({ background_video_sound: false })], '', 27);
+    await expect(page.locator('.tr-video-sound')).toHaveCount(0);
+  });
+
+  test('works on a hero video', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, [{ id: 'hero', type: 'core/hero', data: { heading: 'Moving made easy', video_url: '/media/loop.mp4', layout: 'full-image', background_video_sound: true, background_video_pause: true } }], '', 27);
+    const mute = page.getByRole('button', { name: 'Mute' });
+    await expect(page.getByRole('button', { name: 'Pause video' })).toBeVisible();
+    await mute.click();
+    await expect(mute).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.locator('video.block-hero-video').evaluate((video: HTMLVideoElement) => video.muted)).toBe(false);
+  });
+});
+
 test('a YouTube address survives the published sanitizer as a no-cookie embed', () => {
   const html = sanitizeBody(renderBlocks([{ id: 'v', type: 'core/video', data: { video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Tour' } }], { registry, renderVersion: 7 }));
   expect(html).toContain('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&amp;playsinline=1" title="Tour" loading="lazy"');

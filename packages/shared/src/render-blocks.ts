@@ -17,7 +17,7 @@ import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGated
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
 import { dependsOnPage, isLiveList, liveListAddress, liveListHash, liveListKey, LIVE_LIST_RUNTIME, MAX_LIVE_ITEMS, type RenderedLiveList } from './live-list.js';
 import { shareButtonsHtml, sharedPageUrl } from './share-blocks.js';
-import { backgroundMedia, backgroundVideoPauseButton, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
+import { backgroundMedia, backgroundVideoPauseButton, backgroundVideoSound, effectAssets, hoverZoom, insertAfterFirstTag, lightboxAttributes, motionAttributes, textOverMedia, type EffectContext } from './block-effects.js';
 // Block-tree → HTML renderer.
 //
 // Pure function used by both the SSG renderer (packages/site-template) and
@@ -574,7 +574,8 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     // A site with reduced motion shows the hero image instead of its video (render version 14).
     const still = resolveRenderVersion(options.renderVersion) >= 14 && options.context?.site?.motion === 'reduced';
     compiled.flatData.hero_video_html = still ? '' : heroVideoHtml(compiled.flatData, options.context?.page?.language ?? options.context?.site?.language,
-      backgroundVideoPauseButton(compiled.flatData, resolveRenderVersion(options.renderVersion)));
+      backgroundVideoPauseButton(compiled.flatData, resolveRenderVersion(options.renderVersion)),
+      backgroundVideoSound(compiled.flatData, resolveRenderVersion(options.renderVersion)) ? { startMuted: compiled.flatData.background_video_start_muted !== false } : undefined);
   }
   // An embed that waits for cookie consent keeps its html inert (consent-embed.ts).
   const consentGated = blockType.id === 'core/embed' && compiled.flatData.consent === 'optional';
