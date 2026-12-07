@@ -52,6 +52,10 @@ interface Props {
   contentTypeHasExcerpt?: boolean;
   /** Records of this content type may have a page of their own. */
   ownPageOptional?: boolean;
+  /** The site's handover locks its structure: the page keeps its address and cannot be duplicated or deleted. */
+  structureLocked?: boolean;
+  /** Write access: a reader sees no page actions. */
+  canWrite?: boolean;
 }
 
 type Status = 'idle' | 'saving' | 'saved' | 'error';
@@ -63,7 +67,7 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   // Edits autosave to a server-side working copy; the canonical page only
   // changes on the deliberate Save (or a status change) in the Publish menu.
@@ -620,7 +624,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}
               </p>
               <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="html" />
-              <PageSettingsActions siteId={siteId} page={page} hasUnsaved={dirty || hasWc} />
+              {canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={dirty || hasWc} locked={structureLocked}
+                beforeLeave={async () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); await save(); }} />}
             </div>
           )}
 

@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
 } from '@dnd-kit/core';
@@ -93,6 +93,8 @@ interface Props {
   structureLocked?: boolean;
   /** The page's saved public address (a record's comes from its content type), shown in the title bar. */
   address?: string | null;
+  /** Write access: a reader gets no address, duplicate or delete actions. */
+  canWrite?: boolean;
 }
 
 export const STRUCTURE_LOCKED_NOTE = "The site's structure is locked; you can edit text and images.";
@@ -146,7 +148,7 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
@@ -166,6 +168,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // Bumped when the selected block's data changes outside its form (an edit
   // in the canvas, undo or redo), so the form shows the stored values again.
   const [inspectorRevision, setInspectorRevision] = useState(0);
+  // A canvas edit that arrived while someone typed in the block panel: the
+  // panel reloads once focus leaves it and its own edit has landed.
+  const inspectorReloadWaiting = useRef(false);
+  function reloadInspector(): void {
+    const panel = document.getElementById('block-editor-fields');
+    if (panel?.contains(document.activeElement)) { inspectorReloadWaiting.current = true; return; }
+    setInspectorRevision((value) => value + 1);
+  }
   function selectBlock(id: string | null) {
     setSelectedId(id);
     if (id) setMobilePane('fields');
@@ -395,6 +405,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // while the deletion is still the latest change.
   async function handleRemove(blockId: string): Promise<void> {
     if (lockedNotice()) return;
+    // Land a field edit still on its way first, so it is not lost or sent to a deleted block.
+    await fieldFlush.current?.();
+    await blockWrite.current.catch(() => {});
     const removed = findBlock(draftRef.current.blocks ?? [], blockId)?.block;
     if (!removed) return;
     const result = await callMutation({ method: 'DELETE', query: { block_id: blockId } });
@@ -511,8 +524,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     }
   }
 
-  /** Replace the page's blocks in one undoable step (the template picker's heading fix). */
-  async function replaceBlocks(blocks: Block[], sig: string): Promise<void> {
+  /**
+   * Replace the page's blocks in one undoable step (the template picker's
+   * heading fix). The change is computed from the blocks as they are once
+   * every queued write has landed, so it never restores an older state.
+   */
+  async function replaceBlocks(change: (current: Block[]) => Block[], sig: string): Promise<void> {
     if (lockedNotice()) return;
     await blockWrite.current.catch(() => {});
     await fieldFlush.current?.();
@@ -520,6 +537,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setStatus('saving');
       setError(null);
       try {
+        const blocks = change(draftRef.current.blocks ?? []);
         const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks } }) });
         if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Saving failed (${res.status})`);
         setDraft((d) => ({ ...d, blocks }));
@@ -784,6 +802,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       if (e.defaultPrevented || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // A dialog, menu or overlay has the keys: Backspace in the media picker must not delete the block behind it.
+      if (document.querySelector('dialog[open]') || t?.closest?.('dialog,[role="dialog"],[aria-modal="true"],.pmenu__panel')) return;
       const s = shortcutsRef.current;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
@@ -911,7 +931,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         // A failed write is already shown as the editor's error. The patch is
         // rebuilt when the write runs, so quick edits of two items both stay.
         if (edit) inlineCommitRef.current(edit.blockId, edit.data, () => accept()?.data ?? null)
-          .then(() => { if (edit.blockId === selectedIdRef.current) setInspectorRevision((value) => value + 1); })
+          .then(() => { if (edit.blockId === selectedIdRef.current) reloadInspector(); })
           .catch(() => {});
         else inlineRefusedRef.current('panel', true);
       } else if (data.type === 'edit_locked') {
@@ -1351,7 +1371,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         </section>
 
         {/* Right: field form */}
-        <aside id="block-editor-fields" className="block-editor__fields">
+        <aside id="block-editor-fields" className="block-editor__fields" onBlur={(event) => {
+          if (!inspectorReloadWaiting.current || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          inspectorReloadWaiting.current = false;
+          void Promise.resolve(fieldFlush.current?.()).then(() => blockWrite.current).catch(() => {}).then(() => setInspectorRevision((value) => value + 1));
+        }}>
           {selected && inspectorNotice?.blockId === selected.block.id && <p role="status" className="block-composed-note">{inspectorNotice.text}</p>}
           {selected ? (
             <BlockFieldForm
@@ -1377,7 +1401,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               hasUnsaved={hasWc || status === 'saving'}
               draft={draft}
               onChange={updateMeta}
-              onFixHeadings={blocks => { void replaceBlocks(blocks, 'fix-headings'); }}
+              beforeLeave={flushPendingDraft}
+              canWrite={canWrite}
+              onFixHeadings={() => { void replaceBlocks(current => resolveTemplateH1Conflict(current, draftRef.current.title ?? page.title), 'fix-headings'); }}
               structureLocked={structureLocked}
             />
           )}
@@ -1856,10 +1882,13 @@ function mergeResponsive(raw: unknown, bp: Breakpoint, value: unknown): unknown 
 // SEO, template, content mode — so block-mode pages can edit their title/SEO
 // without leaving the editor. Saves are debounced by the parent's updateMeta.
 function MetaPanel({
-  siteId, page, draft, onChange, onFixHeadings, contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, canWrite = true, contentType, hasUnsaved, structureLocked = false,
 }: {
   /** Replaces the page's blocks: the template picker's one-step heading fix. */
   onFixHeadings?: (blocks: Block[]) => void;
+  /** Lands edits still waiting to autosave, before the page is duplicated. */
+  beforeLeave?: () => Promise<unknown>;
+  canWrite?: boolean;
   siteId: string;
   page: Page;
   draft: Page;
@@ -1992,7 +2021,7 @@ function MetaPanel({
 
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
-        {!structureLocked && <PageSettingsActions siteId={siteId} page={page} hasUnsaved={hasUnsaved} />}
+        {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         {contentType ? <>
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}

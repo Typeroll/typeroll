@@ -128,6 +128,12 @@ describe('duplicate page', () => {
     expect(again.page.slug).toBe('hello-copy-2');
   });
 
+  it('refuses to copy a record whose address comes from its fields, saying why', async () => {
+    await getStore().setDoc(`${paths.contentTypes('org', 'site', MAIN_VERSION_ID)}/event`, { ...NEWS, id: 'event', name: 'event', label_singular: 'Event', route_template: '/events/{lead}' });
+    await seed('event-1', { title: 'Launch', content_type: 'event', fields: { lead: 'launch' } });
+    await expect(duplicatePage(ctx, 'event-1', {}, 'portal', 'u1')).rejects.toMatchObject({ status: 409, code: 'address_from_fields' });
+  });
+
   it('keeps an explicit path directory and numbers a taken address', async () => {
     await seed('team', { title: 'Team', path: '/about/team' });
     expect((await duplicatePage(ctx, 'team', {}, 'portal', 'u1')).page.path).toBe('/about/team-copy');

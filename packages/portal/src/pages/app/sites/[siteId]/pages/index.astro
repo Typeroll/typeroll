@@ -44,7 +44,7 @@ const actionTargets = canWrite ? pages.map(page => ({
   </div>
 
   <DeploymentNotice client:load siteId={siteId} />
-  {canWrite && <PageListActions client:load siteId={siteId} pages={actionTargets} />}
+  {canWrite && <PageListActions client:load siteId={siteId} pages={actionTargets} locked={locked} />}
 
   <form method="GET" class="row pages-filters">
     <label>Content type <select name="content_type" aria-label="Filter by content type"><option value="">All types ({allPages.length})</option><option value="page" selected={selectedType === 'page'}>Page</option>{contentTypes.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select></label>
@@ -89,9 +89,7 @@ const actionTargets = canWrite ? pages.map(page => ({
               </a>
               {page.live_url && <a href={page.live_url} target="_blank" rel="noopener" title="Open live URL" class="page-row__action"><Icon name="ExternalLink" size={16} /></a>}
               {canWrite && <button type="button" class="page-row__action" data-page-settings={page.id} title="Address, date and more" aria-label={`Page settings for ${page.title || 'untitled page'}`}><Icon name="Settings" size={16} /></button>}
-              {canWrite && !locked && <form method="POST" action={`/api/sites/${siteId}/pages/${encodeURIComponent(page.id)}/duplicate`} class="page-row__inline-form">
-                <button type="submit" class="page-row__action" title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>
-              </form>}
+              {canWrite && !locked && page.address_source !== 'fields' && <button type="button" class="page-row__action" data-page-duplicate={page.id} title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>}
               {canWrite && !locked && <button type="button" class="page-row__action page-row__action--danger" data-page-delete={page.id} title="Delete" aria-label={`Delete ${page.title || 'untitled page'}`}><Icon name="Trash2" size={16} /></button>}
             </div></td>
           </tr>

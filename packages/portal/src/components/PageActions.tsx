@@ -150,20 +150,37 @@ const CSS = `
 @media (pointer:coarse) { .page-actions__form .btn, .page-actions__footer .btn { min-height:44px; } }
 `;
 
+/**
+ * Duplicate as a draft and open the copy. `beforeLeave` lets an editor save
+ * what is still waiting to autosave first, so the copy has it.
+ */
+export async function duplicatePageAndOpen(siteId: string, pageId: string, beforeLeave?: () => Promise<unknown>): Promise<string | null> {
+  try { await beforeLeave?.(); } catch (error) { return (error as Error).message || 'Save your changes first.'; }
+  const response = await fetch(api(siteId, pageId, '/duplicate'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  if (!response.ok) return errorOf(response, 'Could not duplicate the page.');
+  const { page } = await response.json() as { page: { id: string } };
+  window.location.assign(`/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(page.id)}`);
+  return null;
+}
+
 /** The settings dialog body: address, publication date, duplicate and delete. */
-function PageSettingsBody({ siteId, page, hasUnsaved, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
+function PageSettingsBody({ siteId, page, hasUnsaved, locked = false, beforeLeave, onChanged }: { siteId: string; page: PageActionTarget; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown>; onChanged: (message: string, change: Partial<PageActionTarget>) => void }) {
   const [error, setError] = useState('');
+  const [copying, setCopying] = useState(false);
+  const canCopy = page.source !== 'fields';
   return <>
-    <PageAddressForm siteId={siteId} page={page} disabled={hasUnsaved} onSaved={(address, redirects, value) => onChanged(
+    {locked ? <p className="muted text-sm">This site’s structure is locked: its pages keep their addresses, and pages cannot be duplicated or deleted. You can set the publication date.</p> : <PageAddressForm siteId={siteId} page={page} disabled={hasUnsaved} onSaved={(address, redirects, value) => onChanged(
       redirects.length ? `The address is now ${address}. A redirect from ${redirects.map(rule => rule.from_path).join(', ')} was added.` : `The address is now ${address}.`,
-      { address, ...(page.source === 'path' ? { path: value } : { slug: value }) })} />
+      { address, ...(page.source === 'path' ? { path: value } : { slug: value }) })} />}
     <PublicationDateForm siteId={siteId} page={page} onSaved={value => onChanged(value ? 'Publication date saved.' : 'Publication date removed.', { date_published: value })} />
-    <div className="page-actions__footer">
-      <form method="post" action={api(siteId, page.id, '/duplicate')}>
-        <button type="submit" className="btn btn--secondary btn--sm">Duplicate page</button>
-      </form>
+    {!locked && <div className="page-actions__footer">
+      {canCopy && <button type="button" className="btn btn--secondary btn--sm" disabled={copying} onClick={async () => {
+        setError(''); setCopying(true);
+        const result = await duplicatePageAndOpen(siteId, page.id, beforeLeave);
+        if (result) { setError(result); setCopying(false); }
+      }}>{copying ? 'Duplicating…' : 'Duplicate page'}</button>}
       <button type="button" className="btn btn--danger btn--sm" onClick={async () => { setError(''); const result = await deletePage(siteId, page); if (result) setError(result); }}>Delete page…</button>
-    </div>
+    </div>}
     {error && <p className="page-actions__error" role="alert">{error}</p>}
   </>;
 }
@@ -173,23 +190,29 @@ function PageSettingsBody({ siteId, page, hasUnsaved, onChanged }: { siteId: str
  * `data-page-delete` set to the page id; this island opens the matching
  * dialog or confirmation.
  */
-export default function PageListActions({ siteId, pages }: { siteId: string; pages: PageActionTarget[] }) {
+export default function PageListActions({ siteId, pages, locked = false }: { siteId: string; pages: PageActionTarget[]; locked?: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
   // What changed while the dialog is open, until the list reloads.
   const [changes, setChanges] = useState<Record<string, Partial<PageActionTarget>>>({});
   const [message, setMessage] = useState('');
+  // A refused duplicate or delete from a row.
+  const [rowError, setRowError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const titleId = useId();
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      const button = (event.target as HTMLElement | null)?.closest?.('[data-page-settings],[data-page-delete]') as HTMLElement | null;
+      const button = (event.target as HTMLElement | null)?.closest?.('[data-page-settings],[data-page-delete],[data-page-duplicate]') as HTMLElement | null;
       if (!button) return;
-      const page = pages.find(entry => entry.id === (button.dataset.pageSettings ?? button.dataset.pageDelete));
+      const page = pages.find(entry => entry.id === (button.dataset.pageSettings ?? button.dataset.pageDelete ?? button.dataset.pageDuplicate));
       if (!page) return;
       event.preventDefault();
       opener.current = button;
-      if (button.dataset.pageDelete !== undefined) void deletePage(siteId, page).then(error => { if (error) window.alert(error); });
+      if (button.dataset.pageDuplicate !== undefined) {
+        if (button.getAttribute('aria-busy') === 'true') return;
+        button.setAttribute('aria-busy', 'true');
+        void duplicatePageAndOpen(siteId, page.id).then(error => { button.removeAttribute('aria-busy'); if (error) setRowError(error); });
+      } else if (button.dataset.pageDelete !== undefined) void deletePage(siteId, page).then(error => { if (error) setRowError(error); });
       else { setMessage(''); setOpenId(page.id); }
     };
     document.addEventListener('click', onClick);
@@ -213,6 +236,7 @@ export default function PageListActions({ siteId, pages }: { siteId: string; pag
   const page = listed && { ...listed, ...changes[listed.id] };
   return <>
     <style dangerouslySetInnerHTML={{ __html: CSS }} />
+    {rowError && <p className="page-actions__error" role="alert">{rowError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => setRowError('')}>Dismiss</button></p>}
     {page && <dialog ref={dialog} className="page-actions__dialog" aria-labelledby={titleId}
       onCancel={event => { event.preventDefault(); close(!!message); }}
       onClick={event => { if (event.target === dialog.current) close(!!message); }}>
@@ -220,7 +244,7 @@ export default function PageListActions({ siteId, pages }: { siteId: string; pag
         <h2 id={titleId}>Page settings: {page.title || '(untitled)'}</h2>
         <p className="muted text-sm">{page.content_type_label}{page.address ? <> · <code>{page.address}</code></> : null}</p>
         {message && <p role="status" className="page-actions__status">{message}</p>}
-        <PageSettingsBody siteId={siteId} page={page} onChanged={(text, change) => {
+        <PageSettingsBody siteId={siteId} page={page} locked={locked} onChanged={(text, change) => {
           setMessage(text);
           setChanges(current => ({ ...current, [page.id]: { ...current[page.id], ...change } }));
           announceSavedOnNextPage({ settings: true });
@@ -237,7 +261,7 @@ export default function PageListActions({ siteId, pages }: { siteId: string; pag
  * Address, publication date, duplicate and delete for a page editor's
  * settings panel. Reads the page's address on mount.
  */
-export function PageSettingsActions({ siteId, page, hasUnsaved = false }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null }; hasUnsaved?: boolean }) {
+export function PageSettingsActions({ siteId, page, hasUnsaved = false, locked = false, beforeLeave }: { siteId: string; page: { id: string; title: string; status: string; date_published?: string | null }; hasUnsaved?: boolean; locked?: boolean; beforeLeave?: () => Promise<unknown> }) {
   const [target, setTarget] = useState<PageActionTarget | null>(null);
   const [message, setMessage] = useState('');
   useEffect(() => {
@@ -254,7 +278,7 @@ export function PageSettingsActions({ siteId, page, hasUnsaved = false }: { site
   return <section className="page-settings-actions" aria-label="Address and page actions">
     <style dangerouslySetInnerHTML={{ __html: CSS }} />
     {message && <p role="status">{message}</p>}
-    <PageSettingsBody siteId={siteId} page={target} hasUnsaved={hasUnsaved} onChanged={text => {
+    <PageSettingsBody siteId={siteId} page={target} hasUnsaved={hasUnsaved} locked={locked} beforeLeave={beforeLeave} onChanged={text => {
       setMessage(text);
       // The editor holds the old slug: reload so its next save keeps the new one.
       announceSavedOnNextPage({ settings: true });

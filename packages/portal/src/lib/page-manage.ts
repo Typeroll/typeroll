@@ -120,6 +120,10 @@ export async function duplicatePage(ctx: WcCtx, sourceId: string, input: { title
   const source = overlayWorkingCopy(saved, await readWorkingCopy(ctx, { kind: 'page', id: sourceId }));
   const type = await pageContentType(ctx, source);
   if (!type) throw new WorkingCopyError('Content type not found', 400);
+  // The copy would get the same address from the same fields: say so instead of a bare conflict.
+  if (pageAddressInfo(source, type).source === 'fields') {
+    throw new WorkingCopyError(`A ${type.label_singular?.toLowerCase() || 'page'} gets its address from its fields (${type.route_template}), so a copy would have the same address. Create a new one instead and copy what you need.`, 409, 'address_from_fields');
+  }
   const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : duplicateTitle(source.title);
   const body: Record<string, unknown> = { title, status: 'draft' };
   for (const field of COPIED_FIELDS) if (source[field] !== undefined && source[field] !== null) body[field] = structuredClone(source[field]);
