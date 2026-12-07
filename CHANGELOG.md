@@ -49,6 +49,8 @@
 - Delete or Backspace deletes the block selected in the editor canvas and ⌘D/Ctrl+D duplicates it, as in the Structure tree, and the block panel has a Delete button. Deleting no longer asks for confirmation: the notice offers Undo.
 - The page editor's title bar shows the page's real address (a record's comes from its content type) instead of its slug.
 - `update_page`, `PATCH /api/v1/sites/{siteId}/pages/{pageId}` and the AI chat refuse a slug or path another page already holds (`409` with `slug_in_use` or `path_in_use` and that page in `details`), as page creation and the Pages list do. Publishing an undated page through them sets its publication date, as publishing in the portal does.
+- The page editors' sharing image (`og_image`) is chosen from the media library, with a thumbnail, Remove and a "Use a URL instead" address field. The stored value is still the image address, so pages with external URLs keep working.
+- The page template, global block, header and footer editor deletes a block without asking, like the page editor: Delete/Backspace, the panel's Delete button and Cmd/Ctrl+D work on the selected block, an edit typed just before is saved first, and the "Deleted …" notice offers Undo. Its saves now run in order, so a field saved as a block is deleted no longer brings the block back.
 - Publish MCP 0.45.180 with `list_menus` and `update_menu` saying that `auto_add_pages` adds ordinary Pages only from render version 31, media uploads naming MP3, M4A and OGG audio, and `finalize_media` describing the 422 codes and HEIC; existing tool contracts remain compatible.
 
 ## 0.3.95
