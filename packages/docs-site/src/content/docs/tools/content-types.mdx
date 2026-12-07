@@ -23,6 +23,12 @@ or publication status. Choose **Content types** to create or edit a type.
 Each page already has its title, slug, block body, SEO settings and status;
 do not add duplicate custom fields for these values.
 
+In **New content type**, start with the singular and plural names. From Core
+0.3.96 the form makes the ID from the singular name (“Nyhet” → `nyhet`) and
+the URL pattern from the plural name (“Nyheter” → `/nyheter/{slug}`), and each
+new field's ID from its label. Change them before saving if needed; the type
+ID cannot be changed later. An ID the server refuses is marked at its input.
+
 On a saved page, use **Content type** in its metadata to change type. Save or
 discard pending edits first. The page keeps its identity, body, status and
 existing URL. Fill in the new type’s required fields before saving the change. Fields removed by the change remain in revision history.

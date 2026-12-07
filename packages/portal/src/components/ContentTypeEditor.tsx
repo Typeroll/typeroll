@@ -204,7 +204,7 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
         {template ? <>The default template <a href={templateUrl(template.id)}>{template.label}</a> does not show </> : <>With Page body only, pages show their own blocks and not </>}
         <strong>{names(missing)}</strong>. Their values are saved with each page, but visitors do not see them until a template has a block for them.
       </p>
-      {addable.length > 0 && <button type="button" className="btn btn-secondary" disabled={busy || unsaved} onClick={show}>
+      {addable.length > 0 && <button type="button" className="btn btn--secondary" disabled={busy || unsaved} onClick={show}>
         {busy ? 'Saving…' : template ? `Add ${names(addable)} to “${template.label}”` : `Create a template that shows ${names(addable)}`}
       </button>}
       {unsaved && <p className="muted text-sm">Save the content type first.</p>}
