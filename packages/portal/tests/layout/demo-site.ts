@@ -177,6 +177,7 @@ function about() {
     ]),
     section([
       b('core/testimonial', { quote: '<p>Ljusrum har en ovanlig förmåga att få beställare, grannar och kommun att dra åt samma håll.</p>', name: 'Karin Ek', role: 'Stadsarkitekt', company: 'Umeå kommun', avatar: demoImage('person-5'), style: 'bordered' }),
+      b('core/share_buttons', { label: 'Dela sidan' }),
     ], { width: 'normal' }),
   ], { excerpt: 'Fyra arkitekter och en inredare i Umeå.' });
 }
