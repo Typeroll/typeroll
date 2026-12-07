@@ -254,6 +254,10 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     // A second editor or agent may save another section while this request runs.
     // Replace atomically so cleared optional fields disappear without losing those edits.
     const patch = scopedSettings(next, section);
+    // Language and time zone are written only when this request changes them, so
+    // a builder's save (or a form without them) never restores values read earlier.
+    if (!mayChangeLanguage || !languageInput) delete patch.language;
+    if (!mayChangeLanguage || !form.has('time_zone')) delete patch.time_zone;
     let saved = false;
     for (let attempt = 0; attempt < 3 && !saved; attempt++) {
       const current = await store.getDoc<SiteSettings>(settingsPath);

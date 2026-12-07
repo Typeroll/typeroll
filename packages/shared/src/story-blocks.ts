@@ -1265,7 +1265,7 @@ audio.render_versions = [...(audio.render_versions ?? []), {
 timeline.render_versions = [...(timeline.render_versions ?? []), {
   from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION,
   styles: `${blockOutputForVersion(timeline, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
-[data-block="timeline"]:not(:has(.block-timeline-item)) { display:none; }`,
+[data-block="timeline"]:not([data-block-id]):not(:has(.block-timeline-item)) { display:none; }`,
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];

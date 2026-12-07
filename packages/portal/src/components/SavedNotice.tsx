@@ -84,8 +84,14 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     setPhase('published');
   }
 
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
   async function publish(control?: HTMLElement) {
-    if (running.current) return;
+    if (running.current || starting.current) return;
+    starting.current = true;
+    try { await startPublish(control); } finally { starting.current = false; }
+  }
+  async function startPublish(control?: HTMLElement) {
     setError(null);
     const current = await refresh();
     if (!current?.ready) return;

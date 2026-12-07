@@ -60,6 +60,10 @@ export const PATCH: APIRoute = async ({ request, params }) => {
       { code: 'domain_not_writable' },
     );
   }
+  // The site language decides the live site's built-in texts, like the language in Site settings.
+  if (body.language !== undefined && ctx.permission !== 'admin') {
+    return apiError('Insufficient permission (admin required to change language)', 403, ctx);
+  }
   if (body.slug !== undefined && ctx.permission !== 'admin') {
     return apiError('Insufficient permission (admin required to change slug)', 403, ctx);
   }

@@ -78,8 +78,8 @@ describe('empty blocks (render version 31)', () => {
   it('lets an empty list or timeline take no space', () => {
     const list: Block = { id: 'l', type: 'core/testimonials', data: { items: [] } };
     const timeline: Block = { id: 't', type: 'core/timeline', data: { items: [] } };
-    const listRule = '[data-block="repeater"]:not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }';
-    const timelineRule = '[data-block="timeline"]:not(:has(.block-timeline-item)) { display:none; }';
+    const listRule = '[data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }';
+    const timelineRule = '[data-block="timeline"]:not([data-block-id]):not(:has(.block-timeline-item)) { display:none; }';
     expect(css(list, 31)).toContain(listRule);
     expect(css(timeline, 31)).toContain(timelineRule);
     expect(css(list, 30)).not.toContain(listRule);

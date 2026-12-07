@@ -112,9 +112,14 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   // count covers pages and partials, not settings, media, menus or a new Core.
   const upToDate = job?.status === 'succeeded' && ranHere.current;
 
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
   async function go(event: { currentTarget: HTMLElement }) {
-    if (busy) return;
-    const control = event.currentTarget;
+    if (busy || starting.current) return;
+    starting.current = true;
+    try { await start(event.currentTarget); } finally { starting.current = false; }
+  }
+  async function start(control: HTMLElement) {
     const current = await refresh();
     if (!current?.ready) return;
     setErr(null);

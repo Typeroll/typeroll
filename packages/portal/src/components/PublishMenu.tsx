@@ -242,8 +242,14 @@ export default function PublishMenu({
     return () => controller.abort();
   }, [open, siteId, docUpdatedAt, hasUnsaved]);
 
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
   async function deploy(control?: HTMLElement) {
-    if (busy) return;
+    if (busy || starting.current) return;
+    starting.current = true;
+    try { await startDeploy(control); } finally { starting.current = false; }
+  }
+  async function startDeploy(control?: HTMLElement) {
     const setup = await refreshSetup();
     if (!setup?.ready) return;
     setDeployErr(null);

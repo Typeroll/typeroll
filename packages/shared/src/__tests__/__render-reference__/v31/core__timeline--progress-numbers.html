@@ -75,7 +75,7 @@
     [data-block="timeline"][data-progress="scroll"]:not([data-still]) .block-timeline-marker { animation-name:typeroll-timeline-marker; animation-duration:auto; animation-timing-function:linear; animation-fill-mode:both; animation-timeline:--typeroll-timeline-item; animation-range:entry-crossing 0% entry-crossing 2%; }
   }
 }
-[data-block="timeline"]:not(:has(.block-timeline-item)) { display:none; }
+[data-block="timeline"]:not([data-block-id]):not(:has(.block-timeline-item)) { display:none; }
 
 /* block defaults */
 /* A word longer than its column wraps instead of widening the page. */

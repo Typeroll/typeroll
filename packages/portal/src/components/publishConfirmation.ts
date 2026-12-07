@@ -135,6 +135,15 @@ export function confirmInPage(text: ConfirmationText, returnFocus?: HTMLElement 
       dialog.remove();
       if (opener?.isConnected) opener.focus?.();
       resolve(value);
+      // The control may be disabled (busy) or re-rendered by the answer: try
+      // again once React has updated, and never leave focus on the page body.
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        if (opener?.isConnected && !(opener as HTMLButtonElement).disabled) { opener.focus?.(); return; }
+        const main = document.querySelector<HTMLElement>('main') ?? document.body;
+        if (main !== document.body && !main.hasAttribute('tabindex')) main.tabIndex = -1;
+        main.focus?.();
+      }, 0);
     };
     cancel.addEventListener('click', () => settle(false));
     accept.addEventListener('click', () => settle(true));

@@ -95,7 +95,7 @@ export function readinessAction(item: ReadinessItemView, siteId: string): Readin
     case 'demo_media':
       return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/media`, hrefLabel: 'Open Media' };
     case 'time_zone':
-      return { text: withoutSettingKeys(item.fix), ...seo('setting-time_zone') };
+      return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'general', 'setting-time_zone'), hrefLabel: 'Open General settings' };
     case 'live_snippets':
       return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'publishing'), hrefLabel: 'Open Publishing settings' };
     case 'duplicate_fonts':

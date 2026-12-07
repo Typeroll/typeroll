@@ -24,10 +24,15 @@ let asking = false;
  */
 export async function startPublication(siteId: string, setup: PublishingSetup, options: StartPublicationOptions = {}): Promise<StartedPublication> {
   // A second tap while the question is open (or a second control) does not ask twice.
+  // The guard holds until the publication has started or been refused, so a
+  // double click cannot ask again and post a second deploy.
   if (asking) return { cancelled: true };
   asking = true;
-  let confirmed: boolean;
-  try { confirmed = await confirmInPage(publicationConfirmation(setup.publication), options.returnFocus); } finally { asking = false; }
+  try { return await askAndStart(siteId, setup, options); } finally { asking = false; }
+}
+
+async function askAndStart(siteId: string, setup: PublishingSetup, options: StartPublicationOptions): Promise<StartedPublication> {
+  const confirmed = await confirmInPage(publicationConfirmation(setup.publication), options.returnFocus);
   if (!confirmed) return { cancelled: true };
   const live = setup.publication?.production ? setup.publication : null;
   options.onConfirmed?.();

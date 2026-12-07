@@ -137,7 +137,7 @@
 [data-block="repeater"] > .tr-repeater-empty { grid-column:1 / -1; flex-basis:100%; }
 .tr-repeater-empty--center { text-align:center; }
 .tr-repeater-empty--right { text-align:right; }
-[data-block="repeater"]:not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }
+[data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }
 
 /* core/repeater defaults */
 /* Grids of repeated items: the column setting is the maximum, and each item keeps a minimum

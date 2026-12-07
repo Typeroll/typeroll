@@ -558,7 +558,7 @@ repeater.render_versions.push({ from: READABLE_TEXT_RENDER_VERSION, styles: repe
 // does not leave the gap of a block between its neighbours. A live list that
 // fills in later shows as soon as it has items.
 repeater.render_versions.push({ from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, styles: `${blockOutputForVersion(repeater, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
-[data-block="repeater"]:not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }` });
+[data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }` });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

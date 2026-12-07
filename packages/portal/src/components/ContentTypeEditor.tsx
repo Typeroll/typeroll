@@ -179,8 +179,11 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
     setBusy(true); setError(''); setMessage('');
     try {
       if (template) {
-        const added = blocksShowingFields(addable, freeIdPrefix(template.blocks ?? []));
-        const next = await request(`/api/sites/${siteId}/templates?id=${encodeURIComponent(template.id)}`, 'PATCH', { blocks: insertBeforePageContent(template.blocks ?? [], added) }) as PageTemplate;
+        // Start from the template as saved now, not as this page loaded it, so newer edits are kept.
+        const list = await fetch(`/api/sites/${siteId}/templates`).then(response => response.ok ? response.json() : null).catch(() => null) as { templates?: PageTemplate[] } | null;
+        const current = list?.templates?.find(item => item.id === template.id) ?? template;
+        const added = blocksShowingFields(addable, freeIdPrefix(current.blocks ?? []));
+        const next = await request(`/api/sites/${siteId}/templates?id=${encodeURIComponent(template.id)}`, 'PATCH', { blocks: insertBeforePageContent(current.blocks ?? [], added) }) as PageTemplate;
         onTemplate(next);
         setMessage(`Added ${names(addable)} to “${template.label}”, just before the page’s own content. Pages that use it show them in previews now and on the live site after the next deploy.`);
       } else {
@@ -189,9 +192,16 @@ function FieldsOnPage({ siteId, saved, templates, unsaved, onTemplate, onDefault
           name: `${saved.label_singular} page`, applies_to: `content_type:${saved.id}`, status: 'published',
           blocks: [{ id: 'body', type: 'template_content_slot', data: {} }, ...blocksShowingFields(addable)],
         }) as PageTemplate;
-        onTemplate(created);
         const allowed = Array.isArray(saved.allowed_templates) ? [...saved.allowed_templates, created.id] : saved.allowed_templates;
-        const result = await request(`/api/sites/${siteId}/content-types/${encodeURIComponent(saved.id)}`, 'PUT', { ...saved, template: created.id, allowed_templates: allowed });
+        let result: { content_type?: ContentType };
+        try {
+          result = await request(`/api/sites/${siteId}/content-types/${encodeURIComponent(saved.id)}`, 'PUT', { ...saved, template: created.id, allowed_templates: allowed });
+        } catch (caught) {
+          // Not made the default: remove the new template so a retry does not leave a second one.
+          await fetch(`/api/sites/${siteId}/templates?id=${encodeURIComponent(created.id)}`, { method: 'DELETE' }).catch(() => {});
+          throw caught;
+        }
+        onTemplate(created);
         onDefault(result.content_type as ContentType);
         setMessage(`Created the template “${created.label}”, which shows ${names(addable)} after the page’s own content, and made it the default. Open it to move them.`);
       }
