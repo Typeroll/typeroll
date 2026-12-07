@@ -110,8 +110,26 @@ export function measureLayout(): LayoutProblem[] {
     const top = box.top + px('border-top-width') + px('padding-top'), bottom = box.bottom - px('border-bottom-width') - px('padding-bottom');
     return { left, right, top, bottom } as DOMRect;
   };
+  // A pseudo-element decoration lies under content that its own box stacks above it,
+  // such as a hero's scrim (z-index 1) under the hero text (z-index 2).
+  const paintedAbove = (decoration: { owner: Element; label: string }, element: Element) => {
+    if (decoration.label !== '::before' && decoration.label !== '::after') return false;
+    if (!decoration.owner.contains(element)) return false;
+    const own = parseInt(getComputedStyle(decoration.owner, decoration.label).zIndex, 10);
+    const level = Number.isNaN(own) ? 0 : own;
+    if (level < 0) return true;
+    for (let node: Element | null = element; node && node !== decoration.owner; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      const z = parseInt(style.zIndex, 10);
+      if (style.position === 'static' || Number.isNaN(z)) continue;
+      // Equal levels paint in tree order: content after a ::before is on top of it.
+      return z > level || (z === level && decoration.label === '::before');
+    }
+    return false;
+  };
   for (const decoration of decorations) for (const { element, box } of boxes) {
     if (decoration.owner.contains(element) && decoration.label !== '::before' && decoration.label !== '::after') continue;
+    if (paintedAbove(decoration, element)) continue;
     // A list item or table cell holds its own markers and lines; its content is checked on its own.
     if (element.matches('li,td,th') && element.contains(decoration.owner)) continue;
     const area = overlap(decoration.box as DOMRect, contentBox(element, box));

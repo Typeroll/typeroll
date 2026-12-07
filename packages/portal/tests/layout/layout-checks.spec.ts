@@ -23,6 +23,15 @@ test('a decorative band drawn over the buttons is found (typeroll.com, 2026-11-0
   expect(await page(browser, cta(), css)).toContain('decoration_covers_content');
 });
 
+test('a scrim stacked under the text it darkens is not reported', async ({ page: browser }) => {
+  const css = `.hero{position:relative;padding:3rem} .hero::before{content:'';position:absolute;inset:0;z-index:1;background:rgb(0 0 0 / .55)}
+    .hero-inner{position:relative;z-index:2}`;
+  expect(await page(browser, `<section class="hero"><div class="hero-inner"><h1>Homes drawn for the light</h1><a href="/">See projects</a></div></section>`, css)).not.toContain('decoration_covers_content');
+  const over = `.hero{position:relative;padding:3rem} .hero::before{content:'';position:absolute;inset:0;z-index:3;background:rgb(0 0 0 / .55)}
+    .hero-inner{position:relative;z-index:2}`;
+  expect(await page(browser, `<section class="hero"><div class="hero-inner"><h1>Homes drawn for the light</h1></div></section>`, over)).toContain('decoration_covers_content');
+});
+
 test('overflow, overlap, escape, clipping, small targets, footer space and unreadable text are found', async ({ page: browser }) => {
   expect(await page(browser, `<section><p style="white-space:nowrap">${'x'.repeat(80)}</p></section>`)).toContain('horizontal_overflow');
   expect(await page(browser, `<section><p>One</p><p style="margin-top:-24px">Two</p></section>`)).toContain('content_overlap');
