@@ -85,7 +85,7 @@ const slugNotice = requestedSlug && page.slug !== requestedSlug ? {
         {slugNotice.conflicting ? <> <a href={slugNotice.conflicting.href}>{slugNotice.conflicting.title || 'another page'}</a>{slugNotice.conflicting.address ? ` (${slugNotice.conflicting.address})` : ''}</> : ' another page'},
         so this page was created as “{page.slug}”{slugNotice.address ? ` at ${slugNotice.address}` : ''}. Change the slug in the page settings if needed.
       </p>
-      <button type="button" class="btn btn-secondary" data-dismiss>Dismiss</button>
+      <button type="button" class="btn btn--secondary" data-dismiss>Dismiss</button>
     </div>
   )}
 </AppLayout>

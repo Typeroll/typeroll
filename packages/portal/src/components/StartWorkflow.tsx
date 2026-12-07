@@ -185,7 +185,7 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
         ))
       )}
 
-      {importStorage?.ready === false && <div role="status"><p>{importStorage.message}</p><a className="btn btn-secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
+      {importStorage?.ready === false && <div role="status"><p>{importStorage.message}</p><a className="btn btn--secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
       {error && <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
 
       <div>

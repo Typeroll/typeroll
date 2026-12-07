@@ -97,7 +97,7 @@ export default function ConversionStatus({ siteId }: { siteId: string }) {
       </p>
       {status.conversions_api.token_set && status.conversions_api.test_event_code_set && (
         <div>
-          <button type="button" className="btn btn-secondary" disabled={testing} onClick={() => void test()}>
+          <button type="button" className="btn btn--secondary" disabled={testing} onClick={() => void test()}>
             {testing ? 'Sending…' : 'Send a test conversion'}
           </button>
         </div>
