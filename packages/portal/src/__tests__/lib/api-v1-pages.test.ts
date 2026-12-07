@@ -693,7 +693,9 @@ describe('POST /api/v1/sites/{siteId}/pages/batch-write', () => {
     await getStore().setDoc(paths.workingCopy(ORG,SITE,'page:home',MAIN_VERSION_ID), {kind:'page',target_id:'home',fields:{title:'Unsaved'}});
     const response = await callRoute(import('../../pages/api/v1/sites/[siteId]/pages/batch-write'),'POST',`http://localhost/api/v1/sites/${SITE}/pages/batch-write`,{siteId:SITE},{headers:bearer(token),body:[{page_id:'home',patch:{status:'published'}}]});
     expect(response.status).toBe(200);
-    expect((await response.json()).results[0]).toMatchObject({saved:true,staged:[],applied_immediately:['status']});
+    expect((await response.json()).results[0]).toMatchObject({saved:true,staged:[],applied_immediately:['status','date_published']});
+    // The first publication of an undated page dates it.
+    expect(await getStore().getDoc<{ date_published?: string }>(paths.page(ORG,SITE,'home',MAIN_VERSION_ID))).toMatchObject({status:'published',date_published:expect.any(String)});
     expect(await getStore().getDoc(paths.workingCopy(ORG,SITE,'page:home',MAIN_VERSION_ID))).toMatchObject({fields:{title:'Unsaved'}});
   });
 
