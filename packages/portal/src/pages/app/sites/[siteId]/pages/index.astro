@@ -3,6 +3,7 @@ import { paths, structureLocked, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../../../../../lib/datastore';
 import { listContentPages } from '../../../../../lib/content-pages';
 import DeploymentNotice from '../../../../../components/DeploymentNotice.tsx';
+import PageListActions from '../../../../../components/PageActions.tsx';
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import Icon from '../../../../../components/Icon.astro';
 import { vstore } from '../../../../../lib/version-store';
@@ -10,7 +11,7 @@ import { loadSiteContext } from '../../../../../lib/access';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
-const { site, versionId, owner_org_id: orgId, design } = ctx;
+const { site, versionId, owner_org_id: orgId, design, permission } = ctx;
 const siteId = site.id;
 // A handed-over site may lock its structure: no new pages for people without design rights.
 const locked = structureLocked((await vstore.settings(orgId, siteId, versionId))?.handover, design);
@@ -22,6 +23,12 @@ const contentTypes = (await vstore.contentTypes(orgId, siteId, versionId)).filte
 const selectedType = Astro.url.searchParams.get('content_type') ?? '';
 const query = (Astro.url.searchParams.get('q') ?? '').trim();
 const pages = allPages.filter(page => (!selectedType || page.content_type === selectedType) && (!query || `${page.title} ${page.path}`.toLowerCase().includes(query.toLowerCase())));
+// Readers only look. Locked writers keep page settings but cannot add or remove pages.
+const canWrite = permission !== 'read';
+const actionTargets = canWrite ? pages.map(page => ({
+  id: page.id, title: page.title, status: page.status, address: page.path || null, source: page.address_source, pattern: page.address_pattern,
+  slug: page.slug, path: page.explicit_path, route_template: page.route_template, content_type_label: page.content_type_label, date_published: page.date_published,
+})) : [];
 ---
 <AppLayout title={`Pages — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -37,12 +44,13 @@ const pages = allPages.filter(page => (!selectedType || page.content_type === se
   </div>
 
   <DeploymentNotice client:load siteId={siteId} />
+  {canWrite && <PageListActions client:load siteId={siteId} pages={actionTargets} />}
 
   <form method="GET" class="row pages-filters">
     <label>Content type <select name="content_type" aria-label="Filter by content type"><option value="">All types ({allPages.length})</option><option value="page" selected={selectedType === 'page'}>Page</option>{contentTypes.map(type => <option value={type.name} selected={selectedType === type.name}>{type.label_singular}</option>)}</select></label>
     <input name="q" aria-label="Search pages" placeholder="Search title or URL" value={query} />
-    <button type="submit" class="btn btn-secondary">Filter</button>
-    <a href={`/app/sites/${siteId}/content-types`} class="btn btn-secondary" style="margin-left:auto">Content types</a>
+    <button type="submit" class="btn btn--secondary">Filter</button>
+    <a href={`/app/sites/${siteId}/content-types`} class="btn btn--secondary" style="margin-left:auto">Content types</a>
   </form>
 
   <div class="card pages-table-card" style="padding: 0;">
@@ -55,6 +63,7 @@ const pages = allPages.filter(page => (!selectedType || page.content_type === se
           <th style="padding: 0.75rem 1rem;">Status</th>
           <th style="padding: 0.75rem 1rem;">Page order</th>
           <th style="padding: 0.75rem 1rem;">Updated</th>
+          <th style="padding: 0.75rem 1rem;"><span class="page-row__hidden-label">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -74,12 +83,17 @@ const pages = allPages.filter(page => (!selectedType || page.content_type === se
             <td class="muted text-sm" data-label="Updated">
               {page.updated_at ? new Date(page.updated_at).toLocaleDateString() : '—'}
             </td>
-            <td class="page-row__actions">
+            <td class="page-row__actions"><div class="page-row__action-list">
               <a href={page.preview_path} target="_blank" rel="noopener" title="Preview (includes drafts)" class="page-row__action">
                 <Icon name="Eye" size={16} />
               </a>
               {page.live_url && <a href={page.live_url} target="_blank" rel="noopener" title="Open live URL" class="page-row__action"><Icon name="ExternalLink" size={16} /></a>}
-            </td>
+              {canWrite && <button type="button" class="page-row__action" data-page-settings={page.id} title="Address, date and more" aria-label={`Page settings for ${page.title || 'untitled page'}`}><Icon name="Settings" size={16} /></button>}
+              {canWrite && !locked && <form method="POST" action={`/api/sites/${siteId}/pages/${encodeURIComponent(page.id)}/duplicate`} class="page-row__inline-form">
+                <button type="submit" class="page-row__action" title="Duplicate as a draft" aria-label={`Duplicate ${page.title || 'untitled page'}`}><Icon name="Copy" size={16} /></button>
+              </form>}
+              {canWrite && !locked && <button type="button" class="page-row__action page-row__action--danger" data-page-delete={page.id} title="Delete" aria-label={`Delete ${page.title || 'untitled page'}`}><Icon name="Trash2" size={16} /></button>}
+            </div></td>
           </tr>
         ))}
         {pages.length === 0 && (
@@ -110,6 +124,9 @@ const pages = allPages.filter(page => (!selectedType || page.content_type === se
       text-align: right;
       white-space: nowrap;
     }
+    .page-row > td.page-row__actions { padding-inline: 0.5rem; }
+    /* Long addresses wrap anywhere, so the row actions keep their place. */
+    .page-row__url { overflow-wrap: anywhere; }
     .page-row__action {
       display: inline-flex;
       padding: 0.3rem;
@@ -117,12 +134,17 @@ const pages = allPages.filter(page => (!selectedType || page.content_type === se
       color: var(--color-text-muted);
       transition: background 120ms ease, color 120ms ease;
     }
+    button.page-row__action { border: 0; background: transparent; cursor: pointer; font: inherit; }
+    .page-row__action-list { display: flex; justify-content: flex-end; gap: 0.15rem; }
+    .page-row__inline-form { display: contents; }
+    .page-row__hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .page-row__action--danger:hover { color: var(--color-danger); }
+    @media (pointer: coarse) { .page-row__action { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; } }
     .page-row__action:hover {
       background: var(--color-bg);
       color: var(--color-text);
       text-decoration: none;
     }
-    .page-row__action + .page-row__action { margin-left: 0.15rem; }
 
     @media (max-width: 640px) {
       .pages-table-card {

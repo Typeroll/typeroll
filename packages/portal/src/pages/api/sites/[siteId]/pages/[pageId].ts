@@ -17,6 +17,7 @@ import { paths } from '@typeroll/shared';
 import { structureLockRefusal } from '../../../../../lib/structure-lock';
 import type { Media, Page } from '@typeroll/shared';
 import { mediaReferenceIssue } from '../../../../../lib/media/write-readiness';
+import { discardWorkingCopy } from '../../../../../lib/working-copy';
 
 // Whitelist of fields that the editor can update. Everything else is silently
 // ignored so a compromised client can't write arbitrary fields (status flags,
@@ -67,6 +68,12 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
     if (key in body) update[key] = body[key];
   }
   update.date_updated = new Date().toISOString();
+  if ('date_published' in update) {
+    const value = update.date_published;
+    if (value === '' || value === null) update.date_published = null;
+    else if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value) || Number.isNaN(Date.parse(value)))
+      return json({ error: 'Publication date must be an ISO 8601 date, such as 2026-12-07.' }, 400);
+  }
 
   // Chain-read the existing doc (branch override OR base fallback). On a
   // branch this is the "fork on first write" — we materialise a full
@@ -75,6 +82,10 @@ export const PUT: APIRoute = async ({ request, cookies, params, locals }) => {
   // `image_sizes_default` even when this PUT only touches the body.
   const existing = await vstore.page(owner_org_id, site.id, versionId, pageId);
   if (!existing) return json({ error: 'Page not found' }, 404);
+  // The first publication dates the page, as a scheduled publication does.
+  if (update.status === 'published' && existing.status !== 'published' && !existing.date_published && !('date_published' in update)) {
+    update.date_published = update.date_updated;
+  }
   // A handed-over site may lock its structure: the blocks keep their ids, order
   // and types, and the page its template and content mode.
   const lockCtx = { orgId: owner_org_id, siteId: site.id, versionId, canDesign: guard.value.design };
@@ -170,12 +181,13 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   if (locked) return locked;
 
   const existing = await vstore.page(owner_org_id, site.id, versionId, pageId);
+  if (!existing) return json({ error: 'Page not found' }, 404);
   await vstore.deletePage(owner_org_id, site.id, versionId, pageId);
+  // Its unsaved draft goes too, as in the REST API.
+  await discardWorkingCopy({ orgId: owner_org_id, siteId: site.id, versionId }, { kind: 'page', id: pageId });
   // Auto-generated redirects pointing at the deleted page's URL would 301
   // visitors into a 404 — drop them. Manual redirects are kept on purpose.
-  if (existing) {
-    const url = await pageAddress({ orgId: owner_org_id, siteId: site.id, versionId }, existing);
-    if (url) await removeAutoRedirectsTargeting(owner_org_id, site.id, versionId, url);
-  }
-  return json({ ok: true });
+  const url = await pageAddress({ orgId: owner_org_id, siteId: site.id, versionId }, existing);
+  const removed = url ? await removeAutoRedirectsTargeting(owner_org_id, site.id, versionId, url) : [];
+  return json({ ok: true, removed_redirects: removed.map(rule => ({ from_path: rule.from_path, to_path: rule.to_path })) });
 };

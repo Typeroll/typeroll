@@ -281,6 +281,37 @@ text, canonical URL, and the noindex toggle.
 The same panel holds the **Template** picker and the **Content mode** switch
 (blocks ↔ HTML).
 
+New pages start with an empty Text block. The editor shows a placeholder in it;
+the website shows nothing there until you write.
+
+## Address, date, copies and deletion
+
+From Core 0.3.96, each row in **Pages** has **Page settings** (the gear),
+**Duplicate** and **Delete**. Readers do not see them, and a site with a locked
+structure offers only Page settings.
+
+- **Slug** changes the last part of the page's address; the content type's URL
+  pattern supplies the rest, for example `/news/{slug}`. A page with its own
+  path changes its whole **Path** instead. Typeroll refuses an address that
+  another page uses and adds a permanent (301) redirect from the old address,
+  so links and search results keep working. Save or discard the page's unsaved
+  changes first. The homepage keeps `/`. When a content type builds the address
+  from other fields, edit those fields to change it.
+- **Publication date** is shown by date blocks and used by lists sorted by
+  publication date. The first publication sets it when it is empty; you can
+  change or remove it.
+- **Duplicate** creates a draft named “(copy)” with the same body, custom
+  fields, template and SEO texts, and opens it. Its canonical URL, structured
+  data, translations, schedule and publication date are not copied.
+- **Delete** asks first. The page, its unsaved changes and its revision history
+  are removed and cannot be restored. A published page stays on the live
+  website until the next publication; after that its address shows “Page not
+  found”. Automatic redirects to it are removed; to send visitors elsewhere,
+  add a redirect under **Redirects**.
+
+These changes reach the live website at the next publication. Agents use
+`update_page` (`slug`, `date_published`), `clone_page` and `delete_page`.
+
 ## Saving and publishing
 
 The Structure list displays decoded text (including accented characters). Empty-block

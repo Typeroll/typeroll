@@ -163,11 +163,12 @@ export async function createPage(ctx: WcCtx, input: Partial<Page>, actor: WriteA
   if (mode === 'blocks') {
     page.blocks = ensureBlockIds(input.blocks ?? [
       ...((page.template || type.template) ? [] : [{ id: 'title', type: 'core/heading', data: { text: title, level: 'h1' } }]),
-      { id: 'body', type: 'core/prose', data: { html: '<p>Start writing…</p>' } },
+      // An empty Text block: the editor shows its placeholder, the site renders no text.
+      { id: 'body', type: 'core/prose', data: { html: '' } },
     ]);
   } else {
     const settings = await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId);
-    const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1><p>Start writing…</p>`, settings?.iframe_allowed_hosts);
+    const clean = sanitizeBody(input.html_content ?? `<h1>${escapeHtml(title)}</h1>`, settings?.iframe_allowed_hosts);
     const media = await getStore().listDocs<Media>(paths.media(ctx.orgId, ctx.siteId));
     // The page template may place a hero before this body. Assign automatic
     // loading priority only after the complete body and template are composed.
