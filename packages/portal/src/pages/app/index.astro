@@ -6,6 +6,8 @@ import { hydrateSharedSites } from '../../lib/shares';
 import { paths, isArchivedSite } from '@typeroll/shared';
 import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
+import { siteDisplayHost } from '../../lib/site-urls';
+import { publicationTargets } from '../../lib/publishing/publication-targets';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -19,6 +21,18 @@ const showArchived = Astro.url.searchParams.get('archived') === '1';
 const sites = showArchived ? allSites : allSites.filter((site) => !isArchivedSite(site));
 const archivedCount = allSites.length - allSites.filter((site) => !isArchivedSite(site)).length;
 const sharedSites = (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site));
+// Like the Overview: without a domain, name the test address a publication goes to.
+async function addressLine(ownerOrgId: string, site: Site & { id: string }): Promise<string> {
+  const host = siteDisplayHost(site);
+  if (host) return host.host;
+  const targets = await publicationTargets(ownerOrgId, site.id).catch(() => null);
+  const test = targets && !targets.production ? targets.targets[0] : null;
+  return test ? `Test address: ${test.replace(/^https?:\/\//, '')}` : 'No domain yet';
+}
+const addresses = new Map(await Promise.all([
+  ...sites.map(async site => [`${orgId}/${site.id}`, await addressLine(orgId, site)] as const),
+  ...sharedSites.map(async ({ site, share }) => [`${share.owner_org_id}/${site.id}`, await addressLine(share.owner_org_id, site)] as const),
+]));
 ---
 <AppLayout title="Dashboard">
   <div class="app-header">
@@ -44,7 +58,7 @@ const sharedSites = (await hydrateSharedSites(orgId)).filter(({ site }) => !isAr
             {sites.map(site => (
               <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
-                <p class="muted text-sm" style="margin-top: 0.25rem;">{site.domain ?? 'No domain set'}</p>
+                <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${orgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
                   <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
                   {isArchivedSite(site) && <span class="status status--archived">Archived</span>}
@@ -70,7 +84,7 @@ const sharedSites = (await hydrateSharedSites(orgId)).filter(({ site }) => !isAr
             {sharedSites.map(({ site, share }) => (
               <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
-                <p class="muted text-sm" style="margin-top: 0.25rem;">{site.domain ?? 'No domain set'}</p>
+                <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${share.owner_org_id}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
                   <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
                   <span class={`perm perm--${share.permission}`}>{share.permission}</span>

@@ -14,6 +14,7 @@ import { siteDisplayHost, liveBaseFor } from '../../../../lib/site-urls';
 import { domainState, DOMAIN_STATE_LABEL } from '../../../../lib/site-public-urls';
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
 import { publicationTargets } from '../../../../lib/publishing/publication-targets';
+import { pageAddress } from '../../../../lib/page-fields';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -62,6 +63,10 @@ const testAddressLive = Boolean(testAddress && lastDeployedAt && !versionDoc?.di
 // After a handover: people without design rights see a start view first;
 // administrators and builders a small card with the progress.
 const handover = settings?.handover;
+// A record's address comes from its content type (/news/{slug}), not its slug alone.
+const recentPages = await Promise.all([...pages].sort((a, b) => (b.date_updated ?? '').localeCompare(a.date_updated ?? '')).slice(0, 8).map(async page => ({
+  page, address: await pageAddress({ orgId, siteId, versionId }, page).catch(() => null),
+})));
 const pageLink = (page: Page) => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') });
 const startPage = handover?.start_page ? pages.find(page => page.id === handover.start_page) : undefined;
 const startView = handover && !design ? {
@@ -154,10 +159,10 @@ const startView = handover && !design ? {
       <p class="muted">No pages yet.</p>
     ) : (
       <ul style="list-style: none; padding: 0; margin: 0;">
-        {pages.slice(0, 8).map(page => (
-          <li style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-top: 1px solid var(--color-border);">
+        {recentPages.map(({ page, address }) => (
+          <li style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--color-border);">
             <a href={`/app/sites/${siteId}/pages/${page.id}`}>{page.title}</a>
-            <span class="muted text-sm">/{page.slug} &middot; {page.status}</span>
+            <span class="muted text-sm" data-page-address style="overflow-wrap: anywhere;">{address ?? 'No address'} &middot; {page.status}</span>
           </li>
         ))}
       </ul>

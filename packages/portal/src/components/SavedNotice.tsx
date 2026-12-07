@@ -9,6 +9,10 @@ import { customerPhase, customerQueueNotice } from '../lib/publishing/customer-m
 interface Props { siteId: string; canPublish: boolean; version?: string }
 type Phase = 'saved' | 'starting' | 'publishing' | 'published' | 'failed';
 
+/** How long a notice that asks nothing urgent stays in view. Paused while pointed at, focused or hidden. */
+export const SAVED_NOTICE_VISIBLE_MS = 8000;
+const TICK_MS = 500;
+
 /** After a save: when visitors see it, and the choice to publish now or go on editing. */
 export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const [detail, setDetail] = useState<SavedDetail | null>(null);
@@ -17,6 +21,8 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DeployProgress | null>(null);
   const dismissed = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  const pointed = useRef(false);
   const running = useRef<{ id: string; at: string; earlier: boolean; detail: SavedDetail } | null>(null);
   /** Something was saved while a publication was running. */
   const later = useRef<SavedDetail | null>(null);
@@ -110,7 +116,25 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     }
   }
 
-  function close() { dismissed.current = true; setDetail(null); }
+  function close() { dismissed.current = true; pointed.current = false; setDetail(null); }
+
+  // After a save or a finished publication the notice goes away on its own, so it
+  // never stays over the editor. It counts only while it can be seen and read: not
+  // while a dialog or the Publish menu hides it, nor while pointed at or focused.
+  const fades = Boolean(detail) && (phase === 'saved' || phase === 'published');
+  useEffect(() => {
+    if (!fades) return;
+    let shown = 0;
+    const timer = setInterval(() => {
+      const element = section.current;
+      if (!element) return;
+      if (getComputedStyle(element).display === 'none') { shown = 0; return; }
+      if (pointed.current || element.contains(document.activeElement)) return;
+      shown += TICK_MS;
+      if (shown >= SAVED_NOTICE_VISIBLE_MS) close();
+    }, TICK_MS);
+    return () => clearInterval(timer);
+  }, [fades, detail, phase]);
 
   if (!detail || !message) return null;
   const earlier = running.current?.earlier;
@@ -118,7 +142,8 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const step = phase === 'publishing' ? customerPhase(progress) : null;
   const queued = phase === 'publishing' ? customerQueueNotice(progress) : null;
   return (
-    <section className="saved-notice" aria-label="Saved changes">
+    <section ref={section} className="saved-notice" aria-label="Saved changes"
+      onPointerEnter={() => { pointed.current = true; }} onPointerLeave={() => { pointed.current = false; }}>
       <div role="status">
         {phase === 'saved' && <p>{message.text}</p>}
         {phase === 'starting' && <p>Starting the publication…</p>}
@@ -133,7 +158,8 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
       {(phase === 'starting' || phase === 'publishing') && <p className="saved-notice__progress"><a href={`/app/sites/${encodeURIComponent(siteId)}`}>Follow it on Overview</a></p>}
       <div className="saved-notice__actions">
         {asks && !(setup && !setup.ready) && (
-          <button type="button" className="btn btn--sm" disabled={setup?.ready !== true} onClick={(event) => { void publish(event.currentTarget); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
+          // Enabled while the setup check runs: the click waits for it (publish → refresh), so the button never looks unavailable.
+          <button type="button" className="btn btn--sm" onClick={(event) => { void publish(event.currentTarget); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
         )}
         <button type="button" className="btn btn--secondary btn--sm" onClick={close}>{phase === 'saved' && message.publish ? 'Make more changes' : 'Close'}</button>
       </div>

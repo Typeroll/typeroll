@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import SavedNotice from '../../components/SavedNotice';
+import SavedNotice, { SAVED_NOTICE_VISIBLE_MS } from '../../components/SavedNotice';
 import { announceSaved, announceSavedOnNextPage, PUBLISHED_EVENT, type SavedDetail } from '../../components/saved-notice';
 
 let observer: MutationObserver, answer: boolean, asked: string[];
@@ -185,4 +185,59 @@ it('shows a queued publication in plain words, with the way to follow it', async
   expect(container.textContent).toContain('1 other build is ahead of this one');
   expect(container.textContent).not.toContain('in this organization (queued');
   expect(container.querySelector('a')!.getAttribute('href')).toBe('/app/sites/s');
+});
+
+// UX audit P007/F026/I021: the notice must not stay over the editor until someone closes it.
+it('goes away on its own after a save, but not while it is pointed at or focused', async () => {
+  await mount(); await save();
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS - 1000); });
+  expect(button('Publish now')).toBeDefined();
+  const notice = container.querySelector('section')!;
+  notice.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS * 2); });
+  expect(button('Publish now')).toBeDefined();
+  notice.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+  button('Publish now')!.focus();
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS * 2); });
+  expect(button('Publish now')).toBeDefined();
+  button('Publish now')!.blur();
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS); });
+  expect(container.textContent).toBe('');
+  // Like a closed notice: an autosave does not bring it back, a deliberate save does.
+  await save({ auto: true });
+  expect(container.textContent).toBe('');
+  await save();
+  expect(button('Publish now')).toBeDefined();
+  expect(container.querySelector('[role="status"]')).not.toBeNull();
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('stays while a publication runs and after it fails', async () => {
+  jobs = [{ status: 'running' }];
+  await mount(); await save(); await click('Publish now');
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS * 2); });
+  expect(container.textContent).toContain('Publishing…');
+  jobs = [{ status: 'failed', error: 'No space left' }];
+  await next();
+  await act(async () => { await vi.advanceTimersByTimeAsync(SAVED_NOTICE_VISIBLE_MS * 2); });
+  expect(container.textContent).toContain('saved but not published');
+});
+
+// UX audit F019: "Publish now" looked disabled for a second or two while the setup was checked.
+it('keeps Publish now enabled while the publishing setup is checked', async () => {
+  let answerSetup: (() => void) | undefined;
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => String(url).endsWith('/publishing')
+    ? new Promise<Response>(resolve => { answerSetup = () => resolve(reply(200, { ready: true, mode: 'hosted', required: [] })); })
+    : base(url, init));
+  jobs = [{ status: 'running' }];
+  await mount(); await save();
+  expect(button('Publish now')!.disabled).toBe(false);
+  await act(async () => { button('Publish now')!.click(); });
+  expect(deploys).toEqual([]);
+  await act(async () => { answerSetup?.(); answerSetup = undefined; await vi.advanceTimersByTimeAsync(0); });
+  // The click waited for the check (refresh) and then asked.
+  await act(async () => { answerSetup?.(); await vi.advanceTimersByTimeAsync(0); });
+  await flush();
+  expect(deploys).toEqual([{ environment: 'production' }]);
 });

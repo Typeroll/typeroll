@@ -39,7 +39,13 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.getByRole('link', { name: 'Live URL' })).toHaveCount(0);
       const deploy = page.getByRole('button', { name: 'Deploy site', exact: true });
       await expect(deploy).toBeInViewport({ ratio: 1 });
-      await expect(page.getByText('Build forecast: a compatible previous build is recorded. The build checks its cache file and each route before reusing HTML.', { exact: true })).toBeVisible();
+      // The build forecast is engine detail: one plain sentence first, the forecast under Technical details.
+      await expect(page.locator('.pmenu__summary')).toHaveText(/go into the first publication\.$/);
+      const forecast = page.getByText('Build forecast: a compatible previous build is recorded. The build checks its cache file and each route before reusing HTML.', { exact: true });
+      await expect(forecast).toBeHidden();
+      await page.locator('[data-impact-details] summary').click();
+      await expect(forecast).toBeVisible();
+      await page.locator('[data-impact-details] summary').click();
       const status = page.getByRole('combobox', { name: 'Publishing status' });
       await expect(status.locator('option:checked')).toHaveText('Published');
       await status.scrollIntoViewIfNeeded();
@@ -80,6 +86,7 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await expect(page.getByText('Test deployment stopped', { exact: true })).toBeVisible();
       const renderSummary = page.getByText('3 pages rebuilt · 49 reused', { exact: true });
       await expect(renderSummary).toBeVisible();
+      await page.locator('[data-render-cache] summary').click();
       await expect(page.getByText('Render cache saved for 52 routes.', { exact: true })).toBeVisible();
       await renderSummary.scrollIntoViewIfNeeded();
       expect(await renderSummary.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

@@ -22,6 +22,7 @@ import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
 import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { DEPLOY_JOB_EVENT } from './DeployHistory';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -101,6 +102,10 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   const { job, setJob, watch } = useDeployProgress(siteId, setErr, onDeployed);
 
   useEffect(() => { onProgress?.(job); }, [job, onProgress]);
+  // Recent deploys on the same page follows the publication this button watches.
+  useEffect(() => {
+    if (job?.status) window.dispatchEvent(new CustomEvent(DEPLOY_JOB_EVENT, { detail: { id: job.id, status: job.status, phase: job.phase } }));
+  }, [job?.id, job?.status, job?.phase]);
 
   const verificationFailed = canRetryVerification(job);
   const busy = job?.status === 'queued' || job?.status === 'running';

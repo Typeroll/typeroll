@@ -88,7 +88,8 @@ it('labels removed content and does not present a net comparison as partial exec
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
   expect(container.textContent).toContain('Removed from next deploy');
   expect(container.textContent).toContain('Unchanged pages may be reused; every deployment publishes a complete site.');
-  expect(container.textContent).toContain('Draft-only and reverted content edits are excluded.');
+  expect(container.textContent).toContain('Drafts and edits that were undone are left out.');
+  expect(container.querySelector('.pmenu__summary')?.textContent).toBe('Since the last publication: 1 page removed.');
   expect(container.querySelector('details')?.open).toBe(false);
 });
 
@@ -98,7 +99,11 @@ it('explains when a legacy publication lacks the verified comparison baseline', 
     : { active_job: null, ready: true })));
   const container = await mount(createElement(PublishMenu, { siteId: 'synthetic', pubStatus: 'published', statusOptions: PAGE_STATUS_OPTIONS, hasUnsaved: false, onSave: vi.fn(), onDiscard: vi.fn(), onStatusChange: vi.fn() }));
   await act(async () => (container.querySelector('.pmenu__trigger') as HTMLButtonElement).click());
-  expect(container.textContent).toContain('This list currently uses save dates.');
+  // The plain summary is what an editor reads; the comparison method stays under Technical details.
+  expect(container.querySelector('.pmenu__summary')?.textContent).toBe('No saved changes since the last publication.');
+  const technical = container.querySelector<HTMLDetailsElement>('[data-impact-details]')!;
+  expect(technical.open).toBe(false);
+  expect(technical.textContent).toContain('This list currently uses save dates.');
   expect(container.textContent).not.toContain('The live site is up to date');
 });
 

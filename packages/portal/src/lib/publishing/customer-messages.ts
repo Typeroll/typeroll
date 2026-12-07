@@ -255,3 +255,91 @@ export function customerPlanNote(note: { code: string; message: string }): { tex
   }
   return { text: note.message };
 }
+
+/** A publication warning as a person reads it; `technical` is the original, for a collapsed line. */
+export interface CustomerWarning { text: string; technical?: string }
+
+const MEDIA_ID = String.raw`[0-9A-Za-z_-]{6,}`;
+const DUPLICATE_MEDIA = new RegExp(String.raw`^Media ${MEDIA_ID} \((.+)\) is the same file as ${MEDIA_ID} and is published once at \S+\.$`);
+const RENAMED_MEDIA = new RegExp(String.raw`^Media ${MEDIA_ID} \((.+)\) is published at (\S+) because its name did not match its type`);
+const MISSING_MEDIA = new RegExp(String.raw`^Media ${MEDIA_ID} \((.+)\) was not published: it is missing from this site's media storage`);
+const MISSING_MEDIA_COUNT = /^(\d+) media files were not published because they are missing from this site's media storage/;
+const UNSAFE_SVG = new RegExp(String.raw`^Media ${MEDIA_ID} \((.+)\) was not published: the SVG could not be made safe`);
+const OBSOLETE_MEDIA = /^Skipped obsolete media from publication history/;
+const IMAGE_PREPARATION = /^Background image preparation (?:stopped|is waiting to retry) \(/;
+/** "Media <id> (file.jpg)" in any other message: the file name is what a person knows. */
+const MEDIA_REFERENCE = new RegExp(String.raw`\bMedia ${MEDIA_ID} \(([^)]+)\)`, 'g');
+
+/** One publication warning in plain language. Unknown warnings keep their text, without internal ids or tool calls. */
+export function customerDeployWarning(warning: string): CustomerWarning {
+  const technical = { technical: warning };
+  let match: RegExpMatchArray | null;
+  if ((match = warning.match(DUPLICATE_MEDIA))) return { text: `“${match[1]}” was uploaded more than once. The identical copies are published as one file; there is nothing you need to do.`, ...technical };
+  if ((match = warning.match(RENAMED_MEDIA))) return { text: `“${match[1]}” is published as ${match[2].split('/').pop()} because its file name did not match its file type.`, ...technical };
+  if ((match = warning.match(MISSING_MEDIA))) return { text: `“${match[1]}” was not published because the file is missing from storage. The places that use it are empty; upload the file again in Media.`, ...technical };
+  if ((match = warning.match(MISSING_MEDIA_COUNT))) return { text: `${match[1]} media files were not published because the files are missing from storage. The places that use them are empty; upload the files again in Media.`, ...technical };
+  if ((match = warning.match(UNSAFE_SVG))) return { text: `“${match[1]}” was not published: the SVG image could not be made safe for the website. Export it again as a plain SVG, upload it and select the new file.`, ...technical };
+  if (OBSOLETE_MEDIA.test(warning)) return { text: 'Files that were deleted, or that no page uses any more, were left out. There is nothing you need to do.', ...technical };
+  if (IMAGE_PREPARATION.test(warning)) return { text: 'Image preparation in the background stopped, so this publication prepared the remaining images itself. That took longer; there is nothing you need to do.', ...technical };
+  const text = withoutToolReferences(warning.replace(MEDIA_REFERENCE, (_match, file: string) => `“${file}”`));
+  return text === warning ? { text } : { text, ...technical };
+}
+
+/** A job's warnings in plain language, identical sentences once, with every original kept for Technical details. */
+export function customerDeployWarnings(warnings: readonly string[] | null | undefined): { notes: string[]; technical: string[] } {
+  const notes: string[] = [];
+  const technical: string[] = [];
+  let duplicates = 0;
+  for (const warning of warnings ?? []) {
+    const customer = customerDeployWarning(warning);
+    if (customer.technical) technical.push(customer.technical);
+    if (DUPLICATE_MEDIA.test(warning)) { duplicates++; continue; }
+    if (!notes.includes(customer.text)) notes.push(customer.text);
+  }
+  // Duplicate uploads are common after an import and need nothing from the person: one line for all of them.
+  if (duplicates === 1) notes.unshift(customerDeployWarning((warnings ?? []).find(warning => DUPLICATE_MEDIA.test(warning))!).text);
+  else if (duplicates > 1) notes.unshift(`${duplicates} files were uploaded more than once. The identical copies are published as one file each; there is nothing you need to do.`);
+  return { notes, technical };
+}
+
+/** Deploy-history fields that decide the plain status words. */
+export interface CustomerHistoryJob {
+  status: string;
+  environment?: string;
+  production?: boolean;
+  dry_run?: boolean;
+  targets?: string[];
+  serving?: { state?: string } | null;
+  pages_cache_retention?: unknown[] | null;
+  triggered_by?: string;
+}
+
+/** A publication's status in plain words (Overview → Recent deploys). */
+export function customerJobStatus(job: CustomerHistoryJob): string {
+  if (job.serving?.state === 'live_unverified') return 'Live · final check incomplete';
+  if (job.status === 'succeeded') return job.dry_run ? 'Test build finished' : job.pages_cache_retention?.length ? 'Published · cache warning' : 'Published';
+  if (job.status === 'failed') return 'Not published';
+  if (job.status === 'running') return 'Publishing';
+  if (job.status === 'queued') return 'Waiting to start';
+  return job.status;
+}
+
+/** Where a publication went, when the job says so; older jobs do not, and then nothing is claimed. */
+export function customerJobTarget(job: CustomerHistoryJob): string | null {
+  if (job.dry_run) return 'nothing was uploaded';
+  if (job.environment === 'staging') return 'staging';
+  if (job.production === true) return 'live website';
+  if (job.production === false && job.targets?.length) return 'test address';
+  return null;
+}
+
+/** Who or what started a publication; null when the job does not say. */
+export function customerTriggeredBy(value: string | null | undefined): string | null {
+  if (!value || value === 'unknown') return null;
+  if (value === 'scheduled-publish') return 'scheduled';
+  if (value.startsWith('api-key:')) return 'started through the API';
+  if (value.startsWith('workflow:')) return 'started by a workflow';
+  if (value === 'system') return 'started automatically';
+  if (/^domain[ -]/.test(value)) return 'domain setup';
+  return value;
+}
