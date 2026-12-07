@@ -2,8 +2,8 @@
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
-import { MENU_LOCATIONS } from '@typeroll/shared';
-import { countItems } from '../../../../../components/menu-tree';
+import { MENU_LOCATIONS, resolveRenderVersion } from '@typeroll/shared';
+import { menuCounts, menuCountText, menuLocationLabel, menuPages, menuUpdatedDate } from '../../../../../components/menu-list-model';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -11,16 +11,23 @@ const { site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 const canEdit = ctx.permission !== 'read';
 
-const menus = (await vstore.menus(orgId, siteId, versionId))
-  .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+const [storedMenus, pages, settings, definitions] = await Promise.all([
+  vstore.menus(orgId, siteId, versionId),
+  vstore.pages(orgId, siteId, versionId),
+  vstore.settings(orgId, siteId, versionId),
+  vstore.contentTypes(orgId, siteId, versionId),
+]);
+const menus = storedMenus.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+// The Items column counts what visitors get: automatic pages included,
+// unpublished pages left out, as the editor's preview shows them.
+const linkable = menuPages(pages, definitions, settings?.trailing_slash);
+const renderVersion = resolveRenderVersion(settings?.render_version);
 const taken = new Set(menus.flatMap((menu) => menu.locations ?? []));
 const freeLocations = MENU_LOCATIONS.filter((location) => !taken.has(location));
-const locationLabels: Record<string, string> = { primary: 'Primary', footer: 'Footer', mobile: 'Mobile' };
 // Locations another menu fills can be chosen too: the new menu takes them
 // over (take_locations) and that menu keeps its items.
 const heldLocations = menus.flatMap((menu) => (menu.locations ?? []).map((location) => ({ location, menuName: menu.name })))
   .sort((a, b) => a.location.localeCompare(b.location));
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 ---
 <AppLayout title={`Menus — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -35,9 +42,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
       <input name="name" required maxlength="120" aria-label="Menu name" placeholder="Menu name" />
       <select name="location" aria-label="Location (optional)">
         <option value="">No location yet</option>
-        {freeLocations.map((location) => <option value={location}>{locationLabels[location]} location</option>)}
+        {freeLocations.map((location) => <option value={location}>{menuLocationLabel(location)} location</option>)}
         {heldLocations.length > 0 && <optgroup label="Used by another menu">
-          {heldLocations.map(({ location, menuName }) => <option value={`move:${location}`}>{`${locationLabels[location] ?? location} — used by ${menuName}; will move`}</option>)}
+          {heldLocations.map(({ location, menuName }) => <option value={`move:${location}`}>{`${menuLocationLabel(location)} — used by ${menuName}; will move`}</option>)}
         </optgroup>}
       </select>
       <button type="submit" class="btn">+ New menu</button>
@@ -54,8 +61,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
       </p>
       <p class="muted">
         To show a menu, add a <strong>Navigation links</strong> block (for example in the header global block), set
-        <strong>Links from</strong> to <strong>A site menu</strong> and <strong>Menu</strong> to the menu's id or a location such as
-        <code class="inline-code">location:primary</code>.
+        <strong>Links from</strong> to <strong>A site menu</strong>, and in <strong>Menu</strong> enter the menu's location, for
+        example <code class="inline-code">location:primary</code> for the Primary location.
         When you later give that location to another menu, every block that shows the location follows.
       </p>
     </div>
@@ -79,14 +86,17 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
               </td>
               <td data-label="Locations">
                 {menu.locations?.length
-                  ? menu.locations.map((location) => <span class="menus-location">{location}</span>)
+                  ? menu.locations.map((location) => <span class="menus-location">{menuLocationLabel(location)}</span>)
                   : <span class="muted">None</span>}
               </td>
               <td class="muted" data-label="Items">
-                {plural(countItems(menu.items), 'item', 'items')}{menu.auto_add_pages ? ' · adds new pages' : ''}
+                {(() => {
+                  const text = menuCountText(menuCounts(menu, linkable, renderVersion));
+                  return <>{text.main}{text.detail && <div class="text-sm">{text.detail}</div>}</>;
+                })()}
               </td>
               <td class="muted text-sm" data-label="Updated">
-                {menu.updated_at ? new Date(menu.updated_at).toLocaleDateString() : '—'}
+                {menu.updated_at ? <time datetime={menu.updated_at}>{menuUpdatedDate(menu.updated_at, settings)}</time> : '—'}
               </td>
             </tr>
           ))}

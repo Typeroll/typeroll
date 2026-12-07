@@ -333,7 +333,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   };
 
   return (
-    <div className="editor" data-mobile-pane={mobilePane}>
+    <div className="editor editor--html" data-mobile-pane={mobilePane}>
       <header className="editor__topbar">
         <div className="editor__title-row">
           <a href={`/app/sites/${siteId}/pages`} className="editor__back" title="Exit editor">← Exit editor</a>
@@ -378,7 +378,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
       </nav>
       <div className="editor__body">
         <aside id="html-editor-edit" className="editor__sidebar">
-          <nav className="editor__tabs">
+          <nav className="editor__tabs" aria-label="Page panels">
             <button className={activeTab === 'content' ? 'is-active' : ''} onClick={() => setActiveTab('content')}>Content</button>
             {aiChatEnabled && <button className={activeTab === 'ai' ? 'is-active' : ''} onClick={() => setActiveTab('ai')}>AI</button>}
             <button className={activeTab === 'blocks' ? 'is-active' : ''} onClick={() => setActiveTab('blocks')}>Blocks</button>
@@ -404,12 +404,13 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 HTML mode. The page body below is rendered inside the site's layout (header, footer, theme).
               </div>
               <div className="field">
-                <label>Page HTML</label>
+                <span id="html-page-body-label" className="editor__label">Page HTML</span>
                 <div className="editor__cm">
                   <CodeMirror
                     value={draft.html_content ?? ''}
                     onChange={(value) => update('html_content', value)}
-                    extensions={[htmlLang({ autoCloseTags: true }), EditorView.lineWrapping]}
+                    theme="dark"
+                    extensions={[htmlLang({ autoCloseTags: true }), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-labelledby': 'html-page-body-label' })]}
                     basicSetup={{
                       lineNumbers: true,
                       foldGutter: true,
@@ -465,8 +466,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 })()}
               />
               <div className="field">
-                <label>Page kind</label>
+                <label htmlFor="html-page-kind">Page kind</label>
                 <select
+                  id="html-page-kind"
                   value={draft.kind ?? 'page'}
                   onChange={(e) => update('kind', e.target.value as 'page' | 'article')}
                 >
@@ -477,13 +479,13 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
               </div>
               {draft.kind === 'article' && (
                 <div className="field">
-                  <label>Author name</label>
-                  <input value={draft.author ?? ''} onChange={(e) => update('author', e.target.value)} placeholder="Jane Doe" />
+                  <label htmlFor="html-page-author">Author name</label>
+                  <input id="html-page-author" value={draft.author ?? ''} onChange={(e) => update('author', e.target.value)} placeholder="Jane Doe" />
                 </div>
               )}
               <div className="field">
-                <label>Breadcrumb label</label>
-                <input maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => update('breadcrumb_label', e.target.value)} placeholder={draft.title} />
+                <label htmlFor="html-page-breadcrumb">Breadcrumb label</label>
+                <input id="html-page-breadcrumb" maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => update('breadcrumb_label', e.target.value)} placeholder={draft.title} />
               </div>
               {!contentTypeHasExcerpt && (
                 <div className="field">
@@ -492,16 +494,17 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 </div>
               )}
               <div className="field">
-                <label>SEO title</label>
-                <input value={draft.seo_title ?? ''} onChange={(e) => update('seo_title', e.target.value)} placeholder={draft.title} />
+                <label htmlFor="html-page-seo-title">SEO title</label>
+                <input id="html-page-seo-title" value={draft.seo_title ?? ''} onChange={(e) => update('seo_title', e.target.value)} placeholder={draft.title} />
               </div>
               <label className="row text-sm">
                 <input type="checkbox" checked={draft.append_seo_suffix !== false} onChange={(e) => update('append_seo_suffix', e.target.checked)} />
                 Append the site SEO suffix
               </label>
               <div className="field">
-                <label>Meta description</label>
+                <label htmlFor="html-page-meta-description">Meta description</label>
                 <textarea
+                  id="html-page-meta-description"
                   value={draft.seo_description ?? ''}
                   onChange={(e) => update('seo_description', e.target.value)}
                   rows={3}
@@ -526,8 +529,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 />
               </div>
               <div className="field">
-                <label>Schema.org type</label>
+                <label htmlFor="html-page-schema-type">Schema.org type</label>
                 <input
+                  id="html-page-schema-type"
                   value={draft.schema_type ?? ''}
                   onChange={(e) => update('schema_type', e.target.value)}
                   placeholder='e.g. "Service", "Course", "Product"'
@@ -566,20 +570,21 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 </div>
               )}
               <div className="field">
-                <label>Canonical URL (optional)</label>
-                <input value={draft.canonical_url ?? ''} onChange={(e) => update('canonical_url', e.target.value)} />
+                <label htmlFor="html-page-canonical">Canonical URL (optional)</label>
+                <input id="html-page-canonical" value={draft.canonical_url ?? ''} onChange={(e) => update('canonical_url', e.target.value)} />
               </div>
               <label className="row text-sm">
                 <input type="checkbox" checked={draft.noindex ?? false} onChange={(e) => update('noindex', e.target.checked)} />
                 Hide from search engines (noindex)
               </label>
-              <label>
+              <label className="row text-sm">
                 <input type="checkbox" checked={draft.nofollow ?? false} onChange={(e) => update('nofollow', e.target.checked)} />
                 Ask search engines not to follow links (nofollow)
               </label>
               <div className="field">
-                <label>JSON-LD structured data</label>
+                <label htmlFor="html-page-json-ld">JSON-LD structured data</label>
                 <textarea
+                  id="html-page-json-ld"
                   value={draft.json_ld ?? ''}
                   onChange={(e) => update('json_ld', e.target.value)}
                   rows={4}
@@ -593,19 +598,23 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
           {activeTab === 'settings' && (
             <div className="stack">
               <div className="field">
-                <label>Slug</label>
-                <input value={draft.slug} onChange={(e) => update('slug', e.target.value)} />
+                <label htmlFor="html-page-slug">Slug</label>
+                <input id="html-page-slug" value={draft.slug} aria-describedby="html-page-slug-help" onChange={(e) => update('slug', e.target.value)} />
+                <p id="html-page-slug-help" className="muted text-sm">The last part of the page's address.</p>
               </div>
               <CustomCssEditor
-                theme="light"
+                theme="dark"
                 label="Page CSS"
                 value={draft.custom_css ?? ''}
                 onValid={css => update('custom_css', css)}
                 help={<>Scoped to this page and loaded after the site CSS, so it can override it. Keep page styling here, not inside the HTML body.</>}
               />
-              <label>Page order<input type="number" step="any" value={draft.sort_order ?? ''} onChange={e => update('sort_order', e.target.value === '' ? null : Number(e.target.value))} /></label>
-              <p className="muted text-sm">Lower numbers come first when sorting by page order. Empty values come last.</p>
-              <label><input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => update('footer_spacing', e.target.checked ? 'none' : 'auto')} /> Meet the footer edge to edge</label>
+              <div className="field">
+                <label htmlFor="html-page-order">Page order</label>
+                <input id="html-page-order" type="number" step="any" inputMode="decimal" aria-describedby="html-page-order-help" value={draft.sort_order ?? ''} onChange={e => update('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
+                <p id="html-page-order-help" className="muted text-sm">Lower numbers come first when sorting by page order. Empty values come last.</p>
+              </div>
+              <label className="editor__check"><input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => update('footer_spacing', e.target.checked ? 'none' : 'auto')} /> Meet the footer edge to edge</label>
               <TemplatePicker
                 siteId={siteId}
                 pageId={page.id}
@@ -621,7 +630,8 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 Status: <strong>{draft.status}</strong>
                 {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}
               </p>
-              <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="html" />
+              <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="html" hasHtml={!!(draft.html_content ?? '').trim()} hasUnsaved={dirty || hasWc}
+                beforeSwitch={() => (dirty || hasWc ? saveAll({ announce: false }) : Promise.resolve(true))} />
               {canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={dirty || hasWc} locked={structureLocked}
                 beforeLeave={async () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); await save(); }} />}
             </div>
@@ -777,6 +787,27 @@ function BlocksTab({ siteId, html }: BlocksTabProps) {
 
 const styles = `
 .editor { display: flex; flex-direction: column; height: calc(100vh - 4.5rem); margin: -2.25rem -2.5rem; }
+/* The block editor's dark panels (BlockPageEditor.css): the portal's colour
+   variables are redefined here, so every panel, field and list below follows. */
+.editor--html {
+  color-scheme: dark; background: #0f0f12; color: #e4e4e7;
+  --color-bg: #18181b; --color-surface: #0f0f12; --color-border: #2a2a30;
+  --color-text: #e4e4e7; --color-text-muted: #a1a1aa;
+  --color-primary: #6366f1; --color-primary-hover: #4f46e5; --color-accent: #818cf8;
+  --color-danger: #f87171; --color-success: #4ade80;
+}
+.editor--html .editor__sidebar :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) {
+  background-color: #1f1f23; color: #fafafa; border: 1px solid #3a3a42;
+}
+.editor--html .editor__sidebar :is(input, textarea, select)::placeholder { color: #71717a; }
+.editor--html .editor__sidebar .media-picker--light .media-picker__btn { background: #27272a; color: #f4f4f5; border-color: #52525b; }
+/* A search result and a shared post look the same in either theme. */
+.editor--html .serp__card { background: #fff; border-color: #3a3a42; }
+.editor--html .btn--ghost:hover { background: rgba(255,255,255,.06); }
+.editor__label { font-size: 0.875rem; font-weight: 500; color: var(--color-text); }
+.editor__check { display: flex; align-items: center; gap: .6rem; min-height: 44px; font-size: .875rem; cursor: pointer; }
+.editor__check input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--color-primary); }
+.editor--html .editor__sidebar input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--color-primary); }
 .editor__topbar {
   display: flex; align-items: center; justify-content: space-between;
   padding: 0.75rem 1.5rem; background: var(--color-surface);
@@ -796,10 +827,12 @@ const styles = `
 }
 .editor__body { display: grid; grid-template-columns: 380px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
 .editor__sidebar { padding: 1.25rem; overflow-y: auto; border-right: 1px solid var(--color-border); background: var(--color-surface); min-width: 0; }
-.editor__tabs { display: flex; gap: 0.25rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); }
+/* One row that fits five or six tabs in the 380px panel; a narrower screen scrolls the row instead of clipping a tab. */
+.editor__tabs { display: flex; gap: 0; margin-bottom: 1.25rem; border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
+.editor__tabs::-webkit-scrollbar { display: none; }
 .editor__tabs button {
-  padding: 0.5rem 0.75rem; background: none; border: 0; cursor: pointer;
-  color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  flex: 1 0 auto; min-height: 40px; padding: 0.5rem 0.55rem; background: none; border: 0; cursor: pointer; white-space: nowrap;
+  font-size: 0.875rem; color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent;
 }
 .editor__tabs button.is-active { color: var(--color-text); border-bottom-color: var(--color-primary); }
 .editor__html, .editor__code {
@@ -827,9 +860,10 @@ const styles = `
   color: var(--color-text-muted);
 }
 .editor__cm .cm-content { padding: 0.5rem 0; }
-.editor__cm .cm-activeLine { background: rgba(15,23,42,0.025); }
-.editor__cm .cm-activeLineGutter { background: rgba(15,23,42,0.04); color: var(--color-text); }
-.editor__preview-pane { display: flex; flex-direction: column; background: var(--color-bg); overflow: hidden; }
+.editor__cm .cm-activeLine { background: rgba(255,255,255,0.03); }
+.editor__cm .cm-activeLineGutter { background: rgba(255,255,255,0.05); color: var(--color-text); }
+.editor__cm .cm-editor, .editor__cm .cm-scroller { background: #1f1f23; }
+.editor__preview-pane { display: flex; flex-direction: column; background: #0a0a0d; overflow: hidden; }
 .editor__device-bar {
   display: flex; align-items: center; gap: 0.5rem;
   padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-surface);
@@ -926,8 +960,7 @@ const styles = `
   .editor__body > * { display: none; flex: 1; min-height: 0; }
   .editor[data-mobile-pane="edit"] .editor__sidebar { display: block; padding: 12px; padding-bottom: max(16px, env(safe-area-inset-bottom)); border: 0; }
   .editor[data-mobile-pane="preview"] .editor__preview-pane { display: flex; }
-  .editor__tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
-  .editor__tabs button { min-height: 44px; padding: 6px; }
+  .editor__tabs button { min-height: 44px; padding: 6px 8px; }
   .editor__sidebar input:not([type="checkbox"]), .editor__sidebar select, .editor__sidebar textarea { font-size: 16px; min-height: 44px; max-width: 100%; }
   .editor__device-bar { flex-wrap: wrap; gap: 4px; padding: 4px 8px; flex-shrink: 0; }
   .editor__device-bar button, .editor__open-preview { min-height: 44px; }
