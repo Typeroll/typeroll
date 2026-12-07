@@ -34,7 +34,7 @@ export const SNIPPET_BLOCK: BlockType = {
   schema: [
     { name: 'snippet', type: 'text', label: 'Snippet', required: true, placeholder: 'lunch',
       help: 'The id of one of the site\'s live snippets. Its content is shown as of the latest publication and then updated in the browser.' },
-    { name: 'tag', type: 'select', label: 'HTML element', options: [...SNIPPET_TAGS], default: 'div',
+    { name: 'tag', type: 'select', label: 'HTML element', options: [...SNIPPET_TAGS], option_labels: ['Block (div)', 'Section (section)', 'Aside (aside)', 'Paragraph (p)', 'Inline text (span)'], default: 'div',
       help: 'Use div, section or aside for HTML with paragraphs or lists; p and span suit a line of text.' },
     { name: 'empty_text', type: 'text', label: 'Text when empty', help: 'Shown when the snippet has no content today. Without it the block is hidden.' },
     { name: 'live', type: 'boolean', label: 'Update in the browser', default: true,

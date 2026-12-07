@@ -151,6 +151,7 @@ const columns: BlockType = {
       type: 'select',
       label: 'Ratio',
       options: ['1-1', '2-1', '1-2', '3-1', '1-3'],
+      option_labels: ['1 : 1 (equal)', '2 : 1 (left wider)', '1 : 2 (right wider)', '3 : 1 (left much wider)', '1 : 3 (right much wider)'],
       default: '1-1',
     },
     { name: 'gap', type: 'select', label: 'Gap', options: ['sm', 'md', 'lg'], default: 'md' },
@@ -160,9 +161,9 @@ const columns: BlockType = {
     pixels('left_width_px', 'Left column width (px)', 80, 640),
     { name: 'stack_below_px', type: 'number', label: 'Custom stacking threshold (px)', min: 320, max: 1600 },
     // `never` has no stacking rule, so the columns stay side by side at every width.
-    { name: 'stack_below', type: 'select', label: 'Stack below viewport width', options: [...COLUMN_STACK_BELOW, 'never'], option_labels: ['721 px (default)', '768 px', '1024 px', '1280 px', 'Never (side by side)'], default: '721' },
-    { name: 'mobile_order', type: 'select', label: 'Mobile order', options: ['left-first', 'right-first'], default: 'left-first' },
-    { name: 'align', type: 'select', label: 'Vertical alignment', options: ['start', 'center', 'end'], default: 'start' },
+    { name: 'stack_below', type: 'select', label: 'Stack below viewport width', options: [...COLUMN_STACK_BELOW, 'never'], option_labels: ['Phones (narrower than 721 px)', 'Narrower than 768 px', 'Narrower than 1024 px', 'Narrower than 1280 px', 'Never (side by side)'], default: '721' },
+    { name: 'mobile_order', type: 'select', label: 'Mobile order', options: ['left-first', 'right-first'], option_labels: ['Left column first', 'Right column first'], default: 'left-first' },
+    { name: 'align', type: 'select', label: 'Vertical alignment', options: ['start', 'center', 'end'], option_labels: ['Top', 'Middle', 'Bottom'], default: 'start' },
   ],
   template: `<div data-block="columns" data-stack-below="{{stack_below}}" data-ratio="{{ratio}}" data-gap="{{gap}}" data-align="{{align}}" data-mobile-order="{{mobile_order}}">
   <div class="block-columns-col">{{slot:Left}}</div>
@@ -337,7 +338,7 @@ const text: BlockType = {
   schema: [
     { name: 'text', type: 'textarea', label: 'Text' },
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'text', editor_group: 'content' },
-    { name: 'tag', type: 'select', label: 'HTML element', options: ['p', 'span', 'div', 'small', 'strong', 'em'], default: 'p' },
+    { name: 'tag', type: 'select', label: 'HTML element', options: ['p', 'span', 'div', 'small', 'strong', 'em'], option_labels: ['Paragraph (p)', 'Inline text (span)', 'Block (div)', 'Small print (small)', 'Strong importance (strong)', 'Emphasis (em)'], default: 'p' },
     { name: 'align', type: 'select', label: 'Alignment', options: ['inherit', 'start', 'center', 'end'], default: 'inherit' },
     { name: 'color', type: 'color', label: 'Text color' },
   ],
@@ -646,7 +647,7 @@ const button: BlockType = {
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'button', editor_group: 'content' },
     { name: 'label', type: 'text', label: 'Button text', required: true, default: 'Learn more', ui_text: 'learn_more' },
     { name: 'href', type: 'url', label: 'Link to', required: true },
-    { name: 'variant', type: 'select', label: 'Style', options: ['primary', 'secondary', 'ghost'], default: 'primary' },
+    { name: 'variant', type: 'select', label: 'Variant', options: ['primary', 'secondary', 'ghost'], option_labels: ['Primary', 'Secondary', 'Outline (no fill)'], default: 'primary' },
     { name: 'size', type: 'select', label: 'Size', options: ['sm', 'md', 'lg'], default: 'md' },
     { name: 'new_tab', type: 'boolean', label: 'Open in new tab' },
     { name: 'link_rel', type: 'text', label: 'Link relationship (e.g. nofollow sponsored)' },

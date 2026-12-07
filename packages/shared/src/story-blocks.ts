@@ -478,7 +478,7 @@ const scrollFilm: BlockType = {
       { name: 'text', type: 'richtext', label: 'Text' },
       { name: 'start', type: 'number', label: 'Show from (% of the film)', min: 0, max: 100 },
       { name: 'end', type: 'number', label: 'Show until (% of the film)', min: 0, max: 100 },
-      { name: 'position', type: 'select', label: 'Vertical position', options: ['end', 'center', 'start'], default: 'end' },
+      { name: 'position', type: 'select', label: 'Vertical position', options: ['end', 'center', 'start'], option_labels: ['Bottom', 'Middle', 'Top'], default: 'end' },
       { name: 'align', type: 'select', label: 'Horizontal position', options: ['start', 'center', 'end'], default: 'start' },
     ] },
   ],

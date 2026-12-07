@@ -257,6 +257,7 @@ export const tabs: BlockType = {
       type: "select",
       label: "Collapse on smaller screens",
       options: ["never", "576", "768", "769", "1024", "1025"],
+      option_labels: ["Never", "Below 576 px", "Below 768 px", "Below 769 px", "Below 1024 px", "Below 1025 px"],
       default: "never",
     },
     {

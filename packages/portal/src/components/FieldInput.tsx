@@ -128,7 +128,7 @@ export default function FieldInput({
       // instead of a cramped 4-row box. Everything stays resizable.
       const isCode = field.name === 'html' || field.name === 'css' || field.name === 'code';
       const tallStyle: React.CSSProperties = isCode
-        ? { ...textareaInput, minHeight: '75vh' }
+        ? { ...codeTextareaInput, minHeight: '75vh' }
         : textareaInput;
       return (
         <div style={fieldGroup}>
@@ -148,12 +148,12 @@ export default function FieldInput({
       // A font role: name each role's family, and hide display and accent below render version 15.
       const choices = isFontRoleField(field)
         ? fontRoleChoices(field.options ?? [], siteFonts, renderVersion, v).map(choice => ({ value: choice.value, label: siteFonts || !field.option_labels ? choice.label : field.option_labels[(field.options ?? []).indexOf(choice.value)] ?? choice.label }))
-        : (field.options ?? []).map((opt, index) => ({ value: opt, label: field.option_labels?.[index] ?? opt }));
+        : (field.options ?? []).map((opt, index) => ({ value: opt, label: optionLabel(field, opt, index) }));
       return (
         <div style={fieldGroup}>
           {label}
           <select id={fieldId} aria-label={field.label} aria-required={field.required || undefined} aria-describedby={describedBy} value={v} onChange={(e) => onChange(e.target.value)} style={selectInput}>
-            {!field.required && field.default == null && <option value="">{field.editor_group ? 'Default' : 'Choose…'}</option>}
+            {!field.required && field.default == null && !choices.some(choice => choice.value === '') && <option value="">{field.editor_group ? 'Default' : 'Choose…'}</option>}
             {choices.map(choice => (
               <option key={choice.value} value={choice.value}>{choice.label}</option>
             ))}
@@ -169,7 +169,7 @@ export default function FieldInput({
         {help}
         {(field.options ?? []).map((option, index) => <label key={option} style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
           <input type="checkbox" checked={selected.includes(option)} onChange={event => onChange(event.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />
-          {field.option_labels?.[index] ?? option}
+          {optionLabel(field, option, index)}
         </label>)}
       </fieldset>;
     }
@@ -254,6 +254,8 @@ export default function FieldInput({
       if (field.media && siteId) return <div style={fieldGroup}>{label}<MediaPicker id={fieldId} siteId={siteId} theme="dark" kind={field.media} value={v} onChange={onChange} /></div>;
       return (
         <UrlFieldInput
+          id={fieldId}
+          describedBy={describedBy}
           siteId={siteId}
           triState={triState}
           field={field}
@@ -436,7 +438,7 @@ function JsonFieldInput({
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         spellCheck={false}
-        style={textareaInput}
+        style={codeTextareaInput}
       />
       {error && <span role="alert" style={{ color: '#fca5a5', fontSize: '.75rem' }}>{error}</span>}
     </div>
@@ -480,8 +482,10 @@ function FormSubmitLabelInput({ id, siteId, label, value, onChange, describedBy 
 }
 
 function UrlFieldInput({
-  siteId, field, value, onChange, label, triState,
+  id, describedBy, siteId, field, value, onChange, label, triState,
 }: {
+  id: string;
+  describedBy?: string;
   siteId?: string;
   field: FieldDefinition;
   value: string;
@@ -502,7 +506,7 @@ function UrlFieldInput({
   return (
     <div style={fieldGroup}>
       {label}
-      <input type="text" inputMode="url" value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} style={textInput} />
+      <input id={id} type="text" inputMode="url" aria-required={field.required || undefined} aria-describedby={describedBy} value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} style={textInput} />
       {siteId && pages.length > 0 && (
         <select
           aria-label={`Choose internal page for ${field.label}`}
@@ -537,12 +541,44 @@ function ResponsiveBadge({
       <Monitor size={10} style={{ opacity: 0.7 }} />
       <span>{hasOwn ? label : `${label} · inherited`}</span>
       {hasOwn && (
-        <button type="button" onClick={onReset} style={respReset} title="Reset to inherited value">
+        <button type="button" onClick={onReset} style={respReset} title="Reset to inherited value" aria-label={`Reset ${label} value to inherited`}>
           ✕
         </button>
       )}
     </span>
   );
+}
+
+// Words for option values a field definition does not label itself.
+const OPTION_WORDS: Record<string, string> = {
+  xs: 'extra small', sm: 'small', md: 'medium', lg: 'large', xl: 'extra large', '2xl': '2× extra large', '3xl': '3× extra large',
+  auto: 'automatic', asc: 'ascending', desc: 'descending', bg: 'background', inherit: 'inherit from container', nowrap: 'no wrapping',
+  url: 'URL', html: 'HTML', css: 'CSS', svg: 'SVG', pdf: 'PDF',
+};
+const FONT_WEIGHT_NAMES: Record<string, string> = {
+  100: 'Thin', 200: 'Extra light', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semibold', 700: 'Bold', 800: 'Extra bold', 900: 'Black',
+};
+
+/**
+ * A readable name for a stored option value that has no label of its own:
+ * "two-columns" becomes "Two columns", "h2" "Heading 2", "sm" "Small". Values
+ * with digits or symbols (16:9, 768, 1px, video/mp4) read best as written.
+ */
+export function humanizeOptionValue(value: string, fieldName = ''): string {
+  if (value === '') return 'Default';
+  if (/weight/.test(fieldName) && FONT_WEIGHT_NAMES[value]) return `${FONT_WEIGHT_NAMES[value]} (${value})`;
+  const heading = /^h([1-6])$/i.exec(value);
+  if (heading) return `Heading ${heading[1]}`;
+  const word = OPTION_WORDS[value.toLowerCase()];
+  if (word) return word.charAt(0).toUpperCase() + word.slice(1);
+  if (!/^[a-z][a-z0-9]*(?:[-_ ][a-z0-9]+)*$/i.test(value)) return value;
+  const text = value.split(/[-_ ]+/).map(part => OPTION_WORDS[part.toLowerCase()] ?? part).join(' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The label of a select option: the field's own `option_labels` win, else a readable form of the value. */
+export function optionLabel(field: Pick<FieldDefinition, 'name' | 'options' | 'option_labels'>, value: string, index = field.options?.indexOf(value) ?? -1): string {
+  return (index >= 0 ? field.option_labels?.[index] : undefined) || humanizeOptionValue(value, field.name);
 }
 
 export const fieldGroup: React.CSSProperties = { marginBottom: '0.75rem' };
@@ -565,10 +601,12 @@ export const textInput: React.CSSProperties = {
   width: '100%', padding: '0.4rem 0.6rem', background: '#1f1f23', color: '#fafafa',
   border: '1px solid #2a2a30', borderRadius: 6, fontSize: '.85rem', boxSizing: 'border-box',
 };
+/** Prose (descriptions, lists) in the inspector's own font. */
 export const textareaInput: React.CSSProperties = {
-  ...textInput, fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace',
-  lineHeight: 1.5, resize: 'vertical', minHeight: '5.5rem',
+  ...textInput, fontFamily: 'inherit', lineHeight: 1.5, resize: 'vertical', minHeight: '5.5rem',
 };
+/** Markup, CSS and JSON keep a monospace font. */
+const codeTextareaInput: React.CSSProperties = { ...textareaInput, fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace' };
 const selectInput: React.CSSProperties = textInput;
 const smallActionBtn: React.CSSProperties = {
   padding: '0.3rem 0.55rem', fontSize: '.75rem', cursor: 'pointer',
@@ -609,7 +647,7 @@ function ScaleField({ id, field, scale, value, onChange }: { id: string; field: 
       const next = event.target.value; setCustom(next === '__custom'); if (next !== '__custom') onChange(next || undefined);
     }}>
       <option value="">Default</option>
-      {Object.keys(TOKEN_SCALES[scale]).map(step => <option key={step} value={step}>{step}</option>)}
+      {Object.keys(TOKEN_SCALES[scale]).map(step => <option key={step} value={step}>{humanizeOptionValue(step)}</option>)}
       <option value="__custom">Custom {scale === 'leading' ? 'line height' : field.label.includes('(em)') ? 'em' : 'pixels'} (exception)…</option>
     </select>
     {isCustom && <>

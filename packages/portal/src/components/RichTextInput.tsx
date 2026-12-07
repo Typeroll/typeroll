@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Unlink } from 'lucide-react';
 import { STYLE_ID_PATTERN, styleClassName, stylesForTarget } from '@typeroll/shared';
 import { SiteStylesContext } from './editor-context';
 
@@ -108,15 +109,16 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
     <p style={{ fontSize: '0.875rem' }}>This text uses HTML the visual editor cannot keep, such as custom classes, images or tables, so it is edited as source. To make it editable, rebuild it with headings, text, image and button blocks.</p>
     <textarea id={id} aria-label={label} aria-required={required || undefined} value={value} onChange={event => onChange(event.target.value)} rows={10} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', fontFamily: 'monospace', padding: 12, background: '#19191f', color: '#eee', border: '1px solid #3a3a42', borderRadius: 6 }} />
   </div>;
-  return <div style={{ border: '1px solid #3a3a42', borderRadius: 6, overflow: 'hidden' }}>
-    <div role="toolbar" aria-label="Text formatting" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: 6 }}>
+  const keepSelection = (event: { preventDefault: () => void }) => event.preventDefault();
+  return <div className="rich-text-input">
+    <div role="toolbar" aria-label="Text formatting" className="rich-text-input__toolbar">
       <select aria-label="Paragraph style" value={blockStyle} onMouseDown={() => {
         const current = window.getSelection();
         if (current?.rangeCount && editor.current?.contains(current.anchorNode)) selection.current = current.getRangeAt(0).cloneRange();
       }} onChange={e => {
         if (selection.current) { editor.current?.focus(); const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(selection.current); }
         applyBlockStyle(e.target.value);
-      }} style={{ padding: '6px 8px', maxWidth: '100%' }}>
+      }} className="rich-text-input__style">
         <option value="p">Paragraph</option>
         <option value="h2">Heading 2</option>
         <option value="h3">Heading 3</option>
@@ -126,20 +128,40 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
         </optgroup>}
         {blockStyle.startsWith('style:') && !textStyles.some(style => `style:${style.id}` === blockStyle) && <option value={blockStyle}>Missing style ({blockStyle.slice(6)})</option>}
       </select>
-      {([['Bold', 'bold'], ['Italic', 'italic'], ['Bullets', 'insertUnorderedList'], ['Numbered', 'insertOrderedList'], ['Unlink', 'unlink']] as const).map(([label, action]) =>
-        <button key={action} type="button" aria-label={label} onMouseDown={e => e.preventDefault()} onClick={() => command(action)} style={{ padding: '6px 8px' }}>{label}</button>)}
-      <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => {
-        const current = window.getSelection();
-        selection.current = current?.rangeCount ? current.getRangeAt(0).cloneRange() : null;
-        setLinkOpen(true);
-      }}>Link</button>
+      {/* Compact icon buttons, named for assistive technology and shown as a
+          tooltip. They stay together on one row; a narrow panel puts the
+          paragraph style above them. */}
+      <span className="rich-text-input__actions">
+        {FORMAT_ACTIONS.map(({ label: name, hint, action, Icon }) =>
+          <button key={action} type="button" className="rich-text-input__button" aria-label={name} title={hint} onMouseDown={keepSelection} onClick={() => command(action)}>
+            <Icon size={16} aria-hidden="true" />
+          </button>)}
+        <button type="button" className="rich-text-input__button" aria-label="Link" title="Link" aria-expanded={linkOpen} onMouseDown={keepSelection} onClick={() => {
+          const current = window.getSelection();
+          selection.current = current?.rangeCount && editor.current?.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null;
+          // Editing an existing link starts from its address.
+          let node: Node | null = selection.current?.startContainer ?? null;
+          while (node && node !== editor.current && !(node instanceof HTMLAnchorElement)) node = node.parentNode;
+          setHref(node instanceof HTMLAnchorElement ? node.getAttribute('href') ?? '' : '');
+          setLinkOpen(true);
+        }}><LinkIcon size={16} aria-hidden="true" /></button>
+      </span>
     </div>
-    {linkOpen && <div style={{ display: 'flex', gap: 6, padding: 6 }}><input aria-label="Link URL" placeholder="https:// or /page" value={href} onChange={e => setHref(e.target.value)} style={{ minWidth: 0, flex: 1 }} /><button type="button" onClick={() => {
+    {linkOpen && <div className="rich-text-input__link"><input aria-label="Link URL" placeholder="https:// or /page" value={href} onChange={e => setHref(e.target.value)} /><button type="button" onClick={() => {
       if (!/^(https?:|mailto:|tel:|\/|#)/i.test(href) || href.startsWith('//')) return;
       editor.current?.focus();
       if (selection.current) { const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(selection.current); }
       command('createLink', href); setLinkOpen(false); setHref('');
-    }}>Apply</button><button type="button" onClick={() => setLinkOpen(false)}>Cancel</button></div>}
+    }}>Apply</button><button type="button" aria-label="Remove link" title="Remove link" onClick={() => {
+      editor.current?.focus();
+      const range = selection.current;
+      // A caret inside a link removes that whole link.
+      let node: Node | null = range?.collapsed ? range.startContainer : null;
+      while (node && node !== editor.current && !(node instanceof HTMLAnchorElement)) node = node.parentNode;
+      if (range && node instanceof HTMLAnchorElement) range.selectNode(node);
+      if (range) { const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(range); }
+      command('unlink'); setLinkOpen(false); setHref('');
+    }}><Unlink size={16} aria-hidden="true" /></button><button type="button" onClick={() => setLinkOpen(false)}>Cancel</button></div>}
 
     <div id={id} className="rich-text-editor" aria-label={label} aria-required={required || undefined} ref={editor} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true"
       onInput={() => { dirty.current = true; emit(); }} onBlur={emit} onPaste={e => {
@@ -147,6 +169,40 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
         const html = e.clipboardData.getData('text/html');
         if (html) command('insertHTML', editableHtml(html));
         else command('insertText', e.clipboardData.getData('text/plain'));
-      }} style={{ minHeight: 140, padding: 12, background: '#19191f', color: '#eee', lineHeight: 1.6, overflowWrap: 'anywhere' }} />
+      }} />
+    <style>{RICH_TEXT_INPUT_CSS}</style>
   </div>;
 }
+
+const FORMAT_ACTIONS = [
+  { label: 'Bold', hint: 'Bold (⌘B / Ctrl+B)', action: 'bold', Icon: Bold },
+  { label: 'Italic', hint: 'Italic (⌘I / Ctrl+I)', action: 'italic', Icon: Italic },
+  { label: 'Bulleted list', hint: 'Bulleted list', action: 'insertUnorderedList', Icon: List },
+  { label: 'Numbered list', hint: 'Numbered list', action: 'insertOrderedList', Icon: ListOrdered },
+] as const;
+
+// The editable text matches the inspector's other inputs; touch screens get
+// 44 px targets and 16 px text (smaller text makes iOS zoom in on focus).
+const RICH_TEXT_INPUT_CSS = `
+.rich-text-input { border: 1px solid #3a3a42; border-radius: 6px; overflow: hidden; min-width: 0; }
+.rich-text-input__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; border-bottom: 1px solid #2a2a30; background: #18181b; }
+.rich-text-input__style { flex: 1 1 7rem; min-width: 0; max-width: 100%; height: 28px; padding: 0 6px; margin-right: 4px; font-size: .8rem; background: #1f1f23; color: #fafafa; border: 1px solid #3a3a42; border-radius: 4px; }
+.rich-text-input__actions { display: flex; flex-wrap: nowrap; gap: 2px; }
+.rich-text-input__button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; background: transparent; color: #e4e4e7; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.rich-text-input__button:hover { background: #27272a; border-color: #52525b; }
+.rich-text-input__button[aria-expanded="true"] { background: #27272a; border-color: #818cf8; }
+.rich-text-input__button:focus-visible, .rich-text-input__link button:focus-visible { outline: 2px solid #818cf8; outline-offset: 1px; }
+.rich-text-input__link { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid #2a2a30; }
+.rich-text-input__link input { flex: 1; min-width: 0; padding: .3rem .5rem; font-size: .85rem; background: #1f1f23; color: #fafafa; border: 1px solid #3a3a42; border-radius: 4px; }
+.rich-text-input__link button { display: inline-grid; place-items: center; padding: .25rem .6rem; font-size: .8rem; background: #27272a; color: #f4f4f5; border: 1px solid #52525b; border-radius: 4px; cursor: pointer; }
+.rich-text-editor { min-height: 140px; padding: 10px 12px; background: #19191f; color: #eee; font-size: .85rem; line-height: 1.6; overflow-wrap: anywhere; }
+.rich-text-editor:focus { outline: 2px solid #818cf8; outline-offset: -2px; }
+.rich-text-editor :is(p, ul, ol, blockquote) { margin: 0 0 .6em; }
+.rich-text-editor :is(p, ul, ol, blockquote):last-child { margin-bottom: 0; }
+@media (pointer: coarse), (max-width: 1000px) {
+  .rich-text-input__style { height: 44px; font-size: 16px; }
+  .rich-text-input__button { width: 44px; height: 44px; }
+  .rich-text-input__link input, .rich-text-input__link button { min-height: 44px; font-size: 16px; }
+  .rich-text-editor { font-size: 16px; }
+}
+`;

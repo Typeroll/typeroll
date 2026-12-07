@@ -47,7 +47,8 @@ const repeater: BlockType = {
   schema: [
     // SOURCE
     { name: 'source_type', type: 'select', label: 'Source',
-      options: ['static', 'pages', 'related', 'backlinks', 'children_blocks', 'derived'], default: 'static' },
+      options: ['static', 'pages', 'related', 'backlinks', 'children_blocks', 'derived'],
+      option_labels: ['Items entered here', 'Pages', 'Related pages', 'Pages that link here', 'Blocks inside', 'Derived source'], default: 'static' },
     { name: 'derived_source', type: 'text', label: 'Derived source id (e.g. directory.profiles)' },
     { name: 'items', type: 'array', label: 'Items',
       // The item-shape is dynamic — the editor mirrors the item_block's

@@ -8,7 +8,7 @@ export const navigationMenu: BlockType = {
     { name: 'aria_label', type: 'text', label: 'Accessible label', default: 'Main navigation' },
     { name: 'menu_label', type: 'text', label: 'Open label', default: 'Open menu', ui_text: 'open_menu' },
     { name: 'close_label', type: 'text', label: 'Close label', default: 'Close menu', ui_text: 'close_menu' },
-    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['never', '576', '768', '769', '1024'], default: '1024' },
+    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['never', '576', '768', '769', '1024'], option_labels: ['Never', '576 px', '768 px', '769 px', '1024 px'], default: '1024' },
     pixels('toggle_size_px', 'Menu icon size (px)', 16, 64),
     pixels('close_size_px', 'Close icon size (px)', 16, 64),
     { name: 'panel_padding', type: 'select', label: 'Mobile panel inset', options: ['auto', 'none'], default: 'auto' },
