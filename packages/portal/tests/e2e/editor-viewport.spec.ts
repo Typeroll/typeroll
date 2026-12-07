@@ -1,6 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, devices, type Page } from '@playwright/test';
 import { gotoReady } from './helpers/ready';
-import { DEFAULT_MAIN, e2eStore } from './helpers/store';
+import { DEFAULT_MAIN, e2eStore, PORTAL_ORIGIN } from './helpers/store';
 
 // On a tablet the editor is exactly one viewport tall: only its panels scroll.
 // A field low in the Settings panel that gets focus (as iOS does when the
@@ -129,5 +129,153 @@ test('the header editor shows one panel at a time with a preview on an iPad in p
   } finally {
     if (original) await e2eStore.set(headerFile, original);
     else await e2eStore.delete(headerFile);
+  }
+});
+
+// Touch screens have no double-click (a double-tap zooms) and often no click
+// on plain text: a tap in the canvas selects the block, keeps the canvas in
+// view with a bar that opens the block's fields, and a second tap on the
+// selected block's text edits it in place.
+test('a tap in the canvas selects a block and a second tap edits its text on an iPad in portrait', async ({ page }, info) => {
+  const id = `touch-canvas-${info.project.name}`;
+  const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+  await e2eStore.set(pageFile, { id, title: 'Touch canvas', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+    { id: 'touch-heading', type: 'core/heading', data: { text: 'Tap this heading', level: 'h2' } },
+    { id: 'touch-text', type: 'core/prose', data: { content: '<p>Plain paragraph</p>' } },
+  ] });
+  const workingCopy = async () => JSON.stringify((await (await page.request.get(`/api/sites/default/working-copy/page/${id}`)).json()).working_copy ?? null);
+  try {
+    await page.setViewportSize({ width: 834, height: 1194 });
+    await gotoReady(page, `/app/sites/default/pages/${id}`);
+    const panels = page.getByRole('navigation', { name: 'Editor panels' });
+    await panels.getByRole('button', { name: 'Preview', exact: true }).tap();
+    const preview = page.frameLocator('iframe[title="Preview"]');
+    const heading = preview.locator('[data-edit="touch-heading:text"]');
+    await expect(heading).toHaveText('Tap this heading');
+
+    await heading.tap();
+    const bar = page.getByRole('group', { name: 'Selected block' });
+    await expect(bar).toContainText('Tap this heading');
+    await expect(preview.locator('[data-block-id="touch-heading"]')).toHaveAttribute('data-tr-editor-highlight', 'selected');
+    // The canvas stays in view; the bar opens the block's fields.
+    await expect(panels.getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: info.outputPath('ipad-portrait-tap-selected.png') });
+
+    await heading.tap();
+    await expect(heading).toHaveAttribute('contenteditable', /.+/);
+    await heading.fill('Edited with a tap');
+    await heading.press('Enter');
+    await expect.poll(workingCopy).toContain('Edited with a tap');
+
+    await bar.getByRole('button', { name: 'Edit block', exact: true }).tap();
+    await expect(page.getByLabel('Heading text', { exact: true })).toHaveValue('Edited with a tap');
+  } finally {
+    await page.request.delete(`/api/sites/default/working-copy/page/${id}`, { headers: { Origin: PORTAL_ORIGIN } });
+    await e2eStore.deleteTree(pageFile);
+  }
+});
+
+// The same on iOS-like devices (WebKit with the device's viewport, touch and
+// mobile metrics). Playwright cannot swipe; a touch that moves or scrolls is
+// covered by the bridge's unit test.
+for (const name of ['iPad Pro 11', 'iPhone 13'] as const) {
+  test.describe(`on an ${name}`, () => {
+    const { defaultBrowserType: _browser, ...device } = devices[name];
+    test.use(device);
+    test.skip(({ browserName }) => browserName !== 'webkit', 'iOS device emulation runs in WebKit');
+
+    test(`a tap selects a block and a second tap edits it (${name})`, async ({ page }, info) => {
+      const id = `touch-device-${name.replace(/\W+/g, '-').toLowerCase()}`;
+      const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+      await e2eStore.set(pageFile, { id, title: 'Touch device', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+        { id: 'dev-heading', type: 'core/heading', data: { text: 'Device heading', level: 'h2' } },
+        ...Array.from({ length: 12 }, (_, index) => ({ id: `dev-text-${index}`, type: 'core/prose', data: { content: `<p>Paragraph ${index} with enough words to fill a line or two on a small screen.</p>` } })),
+      ] });
+      const workingCopy = async () => JSON.stringify((await (await page.request.get(`/api/sites/default/working-copy/page/${id}`)).json()).working_copy ?? null);
+      try {
+        await gotoReady(page, `/app/sites/default/pages/${id}`);
+        await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Preview', exact: true }).tap();
+        const preview = page.frameLocator('iframe[title="Preview"]');
+        const heading = preview.locator('[data-edit="dev-heading:text"]');
+        await expect(heading).toHaveText('Device heading');
+
+        const bar = page.getByRole('group', { name: 'Selected block' });
+
+        await heading.tap();
+        await expect(bar).toContainText('Device heading');
+        await heading.tap();
+        await expect(heading).toHaveAttribute('contenteditable', /.+/);
+        await heading.fill('Device heading edited');
+        await heading.press('Enter');
+        await expect.poll(workingCopy).toContain('Device heading edited');
+        await page.screenshot({ path: info.outputPath('device-tap-edit.png') });
+      } finally {
+        await page.request.delete(`/api/sites/default/working-copy/page/${id}`, { headers: { Origin: PORTAL_ORIGIN } });
+        await e2eStore.deleteTree(pageFile);
+      }
+    });
+  });
+}
+
+// iPad landscape gets three panes. The Structure names use the row's width
+// (the row actions show on the selected or hovered row), and the canvas takes
+// taps the same way.
+test('the Structure tree shows full names and the canvas takes taps on an iPad in landscape', async ({ page }, info) => {
+  const id = `touch-landscape-${info.project.name}`;
+  const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+  const names = ['Before and after', 'Two columns', 'Key figures', 'Studio Norrsken'];
+  await e2eStore.set(pageFile, { id, title: 'Touch landscape', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+    ...names.map((name, index) => ({ id: `land-${index}`, name, type: 'core/heading', data: { text: `${name} heading`, level: 'h2' } })),
+  ] });
+  try {
+    await page.setViewportSize({ width: 1194, height: 834 });
+    await gotoReady(page, `/app/sites/default/pages/${id}`);
+    await page.getByRole('button', { name: 'Structure', exact: true }).click();
+    for (const name of names) {
+      const row = page.getByRole('button', { name: `Edit ${name}`, exact: true });
+      await expect(row).toBeVisible();
+      expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth + 1), name).toBe(true);
+    }
+    await page.screenshot({ path: info.outputPath('ipad-landscape-tree.png') });
+
+    const preview = page.frameLocator('iframe[title="Preview"]');
+    const heading = preview.locator('[data-edit="land-3:text"]');
+    await heading.tap();
+    await expect(page.locator('.block-editor__tree-row[data-selected]')).toContainText('Studio Norrsken');
+    await expect(page.getByLabel('Heading text', { exact: true })).toHaveValue('Studio Norrsken heading');
+    await heading.tap();
+    await expect(heading).toHaveAttribute('contenteditable', /.+/);
+    await heading.press('Escape');
+    await expect(heading).not.toHaveAttribute('contenteditable', /.+/);
+  } finally {
+    await e2eStore.deleteTree(pageFile);
+  }
+});
+
+// P010: on a phone, the browser scrolling a control into view (as it does
+// after the file chooser) must not scroll the document under the editor.
+test('the block editor stays one viewport tall on a phone when a control is scrolled into view', async ({ page }, info) => {
+  const id = `phone-viewport-${info.project.name}`;
+  const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+  await e2eStore.set(pageFile, { id, title: 'Phone viewport', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+    { id: 'phone-image', name: 'Hero picture', type: 'core/image', data: { src: '', alt: '' } },
+  ] });
+  try {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await gotoReady(page, `/app/sites/default/pages/${id}`);
+    const panels = page.getByRole('navigation', { name: 'Editor panels' });
+    await panels.getByRole('button', { name: 'Blocks', exact: true }).click();
+    await page.getByRole('button', { name: 'Structure', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit Hero picture', exact: true }).click();
+    const controls = page.locator('.block-editor__fields input, .block-editor__fields button');
+    await expect(controls.last()).toBeAttached();
+    await controls.last().evaluate(element => element.scrollIntoView({ block: 'end' }));
+    await page.evaluate(() => window.scrollTo(0, 800));
+    const state = await layout(page);
+    expect(state).toMatchObject({ scrollY: 0, mainScroll: 0, editorScroll: 0, topbar: 0 });
+    expect(state.scrollHeight).toBeLessThanOrEqual(state.innerHeight);
+    await expect(page.locator('.block-editor__exit')).toBeInViewport();
+  } finally {
+    await e2eStore.deleteTree(pageFile);
   }
 });

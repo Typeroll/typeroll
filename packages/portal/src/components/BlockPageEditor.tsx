@@ -23,7 +23,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
 import type { Block, BlockTemplate, BlockType, Page, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
 } from '@dnd-kit/core';
@@ -45,6 +45,7 @@ import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
+import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
@@ -90,6 +91,8 @@ interface Props {
    * its template and content type. The server refuses those writes too.
    */
   structureLocked?: boolean;
+  /** The page's saved public address (a record's comes from its content type), shown in the title bar. */
+  address?: string | null;
 }
 
 export const STRUCTURE_LOCKED_NOTE = "The site's structure is locked; you can edit text and images.";
@@ -143,7 +146,7 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
@@ -160,6 +163,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   /** A message for the block an action just put in place (e.g. a new block type instance). */
   const [inspectorNotice, setInspectorNotice] = useState<{ blockId: string; text: string } | null>(null);
   const [mobilePane, setMobilePane] = useState<'blocks' | 'preview' | 'fields'>('blocks');
+  // Bumped when the selected block's data changes outside its form (an edit
+  // in the canvas, undo or redo), so the form shows the stored values again.
+  const [inspectorRevision, setInspectorRevision] = useState(0);
   function selectBlock(id: string | null) {
     setSelectedId(id);
     if (id) setMobilePane('fields');
@@ -385,11 +391,29 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     if (result?.added_id) selectBlock(result.added_id);
   }
 
+  // Deleting asks nothing: the notice offers Undo, which restores the block
+  // while the deletion is still the latest change.
   async function handleRemove(blockId: string): Promise<void> {
     if (lockedNotice()) return;
-    if (!confirm('Delete this block and everything inside it?')) return;
-    await callMutation({ method: 'DELETE', query: { block_id: blockId } });
-    if (selectedId === blockId) setSelectedId(null);
+    const removed = findBlock(draftRef.current.blocks ?? [], blockId)?.block;
+    if (!removed) return;
+    const result = await callMutation({ method: 'DELETE', query: { block_id: blockId } });
+    if (!result?.blocks) return;
+    const after = result.blocks;
+    setSelectedId((current) => current && findBlock(after, current) ? current : null);
+    const fullLabel = blockLabel(removed, registryRef.current.get(removed.type));
+    const label = fullLabel.length > 60 ? `${fullLabel.slice(0, 59)}…` : fullLabel;
+    showClipNotice(`Deleted ${label}.`, false, {
+      label: 'Undo',
+      run: () => {
+        if (draftRef.current.blocks !== after) {
+          showClipNotice('The page changed after the deletion. Use Undo (⌘Z) to step back.', true);
+          return;
+        }
+        setClipNotice(null);
+        void applyHistory('undo');
+      },
+    });
   }
 
   async function handleDuplicate(blockId: string): Promise<void> {
@@ -454,12 +478,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // pending field edits are saved first. Paste goes after the selected block
   // (else at the end); the server writes the working copy, so the draft is
   // reloaded from there, as after a collection insert.
-  const [clipNotice, setClipNotice] = useState<{ text: string; error?: boolean } | null>(null);
+  const [clipNotice, setClipNotice] = useState<{ text: string; error?: boolean; action?: { label: string; run: () => void } } | null>(null);
   const clipNoticeTimer = useRef<number | null>(null);
-  function showClipNotice(text: string, error = false): void {
+  function showClipNotice(text: string, error = false, action?: { label: string; run: () => void }): void {
     if (clipNoticeTimer.current) window.clearTimeout(clipNoticeTimer.current);
-    setClipNotice({ text, error });
-    clipNoticeTimer.current = window.setTimeout(() => setClipNotice(null), error ? 10000 : 6000);
+    setClipNotice({ text, error, action });
+    clipNoticeTimer.current = window.setTimeout(() => setClipNotice(null), error || action ? 10000 : 6000);
   }
 
   /** While the structure is locked: say so and refuse the action. */
@@ -485,6 +509,32 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     } catch (e) {
       showClipNotice((e as Error).message || 'Copying failed', true);
     }
+  }
+
+  /** Replace the page's blocks in one undoable step (the template picker's heading fix). */
+  async function replaceBlocks(blocks: Block[], sig: string): Promise<void> {
+    if (lockedNotice()) return;
+    await blockWrite.current.catch(() => {});
+    await fieldFlush.current?.();
+    return enqueueWrite(async () => {
+      setStatus('saving');
+      setError(null);
+      try {
+        const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks } }) });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Saving failed (${res.status})`);
+        setDraft((d) => ({ ...d, blocks }));
+        setHasWc(true);
+        historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
+        bumpHist();
+        setInspectorRevision((value) => value + 1);
+        reloadPreview();
+        setStatus('saved');
+        window.setTimeout(() => setStatus('idle'), 1200);
+      } catch (e) {
+        setError((e as Error).message);
+        setStatus('error');
+      }
+    });
   }
 
   async function pasteText(text: string, afterBlockId: string | null = selectedIdRef.current): Promise<void> {
@@ -695,6 +745,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         setDraft((d) => ({ ...d, blocks: snap }));
         setHasWc(true);
         if (selectedIdRef.current && !findBlock(snap, selectedIdRef.current)) setSelectedId(null);
+        setInspectorRevision((value) => value + 1);
         setStatus('saved');
         window.setTimeout(() => setStatus('idle'), 1200);
         reloadPreview();
@@ -837,7 +888,16 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       } else if (data.type === 'geometry' && Array.isArray(data.blocks) && data.body && typeof data.body === 'object') {
         canvasGeometryRef.current = { blocks: data.blocks.slice(0, 5000), body: data.body } as CanvasGeometry;
       } else if (data.type === 'select') {
-        selectBlock(firstExisting(data.ancestor_ids));
+        // Selecting in the canvas keeps the canvas in view on a phone or
+        // tablet; its selection bar opens the block's fields.
+        setSelectedId(firstExisting(data.ancestor_ids));
+      } else if (data.type === 'shortcut' && (data.action === 'remove' || data.action === 'duplicate')) {
+        // Delete/Backspace and ⌘D pressed while the canvas has focus.
+        const id = selectedIdRef.current;
+        if (id) {
+          editorFocusRef.current?.focus({ preventScroll: true });
+          void (data.action === 'remove' ? shortcutsRef.current.remove(id) : shortcutsRef.current.duplicate(id));
+        }
       } else if (data.type === 'hover') {
         const id = firstExisting(data.ancestor_ids);
         if (id !== hoverIdRef.current) {
@@ -850,7 +910,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const edit = accept();
         // A failed write is already shown as the editor's error. The patch is
         // rebuilt when the write runs, so quick edits of two items both stay.
-        if (edit) inlineCommitRef.current(edit.blockId, edit.data, () => accept()?.data ?? null).catch(() => {});
+        if (edit) inlineCommitRef.current(edit.blockId, edit.data, () => accept()?.data ?? null)
+          .then(() => { if (edit.blockId === selectedIdRef.current) setInspectorRevision((value) => value + 1); })
+          .catch(() => {});
         else inlineRefusedRef.current('panel', true);
       } else if (data.type === 'edit_locked') {
         inlineRefusedRef.current(data.lock, false);
@@ -1105,7 +1167,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             <ArrowLeft size={14} /> Exit editor
           </a>
           <strong className="block-editor__title" title={draft.title}>{draft.title}</strong>
-          <span className="block-editor__slug">{draft.slug.startsWith('/') ? draft.slug : `/${draft.slug}`}</span>
+          <span className="block-editor__slug">{address && draft.slug === page.slug && draft.path === page.path ? address : draft.slug.startsWith('/') ? draft.slug : `/${draft.slug}`}</span>
           <div className="block-editor__status" role="status"><DocStatus
             save={status}
             dirty={hasWc}
@@ -1114,7 +1176,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
           /></div>
-          {clipNotice && <p className="block-editor__clip-notice" role={clipNotice.error ? 'alert' : 'status'} data-error={clipNotice.error ? 'true' : undefined}>{clipNotice.text}</p>}
+          {clipNotice && <p className="block-editor__clip-notice" role={clipNotice.error ? 'alert' : 'status'} data-error={clipNotice.error ? 'true' : undefined}>
+            {clipNotice.text}
+            {clipNotice.action && <> <button type="button" className="block-editor__notice-action" onClick={clipNotice.action.run}>{clipNotice.action.label}</button></>}
+          </p>}
         </div>
         <div className="block-editor__actions">
           <div style={{ display: 'flex', gap: '0.125rem' }}>
@@ -1273,6 +1338,16 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             </div>
           </div>
           </div>
+          {selected && <div className="block-editor__canvas-selection" role="group" aria-label="Selected block">
+            <span className="block-editor__canvas-selection-label">
+              <strong>{blockLabel(selected.block, registry.get(selected.block.type))}</strong>
+              {inlineEditableTextFields(selected.block, registry).length > 0 && <small>Tap its text again to edit it here.</small>}
+            </span>
+            <button type="button" onClick={() => setMobilePane('fields')}>Edit block</button>
+            {!structureLocked && <button type="button" onClick={() => void handleRemove(selected.block.id)} aria-label={`Delete ${blockLabel(selected.block, registry.get(selected.block.type))}`} title="Delete">
+              <Trash2 size={16} aria-hidden="true" />
+            </button>}
+          </div>}
         </section>
 
         {/* Right: field form */}
@@ -1281,7 +1356,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           {selected ? (
             <BlockFieldForm
                 responsiveBreakpoints={responsiveBreakpoints}
-              key={selected.block.id}
+              key={`${selected.block.id}:${inspectorRevision}`}
               flushRef={fieldFlush}
               onDirty={() => setHasWc(true)}
               siteId={siteId}
@@ -1291,6 +1366,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               onChange={(data) => handleUpdateData(selected.block.id, data)}
               onStyleOverrides={(overrides) => handleUpdateOverrides(selected.block.id, overrides)}
               reuse={structureLocked ? undefined : reuseActions(selected.block)}
+              onRemove={structureLocked ? undefined : () => void handleRemove(selected.block.id)}
               blockTypeHref={canManageBlockTypes && registry.get(selected.block.type)?.origin === 'user' ? `/app/sites/${siteId}/blocks?type=${encodeURIComponent(selected.block.type)}` : undefined}
             />
           ) : (
@@ -1301,6 +1377,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               hasUnsaved={hasWc || status === 'saving'}
               draft={draft}
               onChange={updateMeta}
+              onFixHeadings={blocks => { void replaceBlocks(blocks, 'fix-headings'); }}
               structureLocked={structureLocked}
             />
           )}
@@ -1639,7 +1716,8 @@ function BlockNodeInner({
     <>
       <div
         className="block-editor__tree-row"
-        style={treeRow(isSelected, depth)}
+        data-selected={isSelected ? '' : undefined}
+        style={treeRow(depth)}
         onClick={() => onSelect(block.id)}
       >
         {locked ? <span style={{ width: 12 }} /> : <span {...dragHandleProps} style={{ ...dragHandle, touchAction: 'none' }} title="Drag to move">
@@ -1677,40 +1755,45 @@ function BlockNodeInner({
             {rowLabel}
           </button>
         )}
-        {!locked && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
-          title="Duplicate (⌘D)"
-        >
-          <Copy size={12} />
-        </button>}
-        {onCopy && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
-          title="Copy (⌘C) — paste on any page or site"
-          aria-label={`Copy ${rowLabel}`}
-        >
-          <ClipboardCopy size={12} />
-        </button>}
-        {onPaste && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
-          title="Paste after this block (⌘V)"
-          aria-label={`Paste after ${rowLabel}`}
-        >
-          <ClipboardPaste size={12} />
-        </button>}
-        {!locked && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
-          title="Delete"
-        >
-          <Trash2 size={12} />
-        </button>}
+        {/* On a wide screen the actions show on the selected or hovered row, so the name gets the row's width. */}
+        <span className="block-editor__tree-actions">
+          {!locked && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
+            title="Duplicate (⌘D)"
+            aria-label={`Duplicate ${rowLabel}`}
+          >
+            <Copy size={12} />
+          </button>}
+          {onCopy && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
+            title="Copy (⌘C) — paste on any page or site"
+            aria-label={`Copy ${rowLabel}`}
+          >
+            <ClipboardCopy size={12} />
+          </button>}
+          {onPaste && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
+            title="Paste after this block (⌘V)"
+            aria-label={`Paste after ${rowLabel}`}
+          >
+            <ClipboardPaste size={12} />
+          </button>}
+          {!locked && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
+            title="Delete"
+            aria-label={`Delete ${rowLabel}`}
+          >
+            <Trash2 size={12} />
+          </button>}
+        </span>
       </div>
       {open && isContainer && (
         <SortableList
@@ -1773,8 +1856,10 @@ function mergeResponsive(raw: unknown, bp: Breakpoint, value: unknown): unknown 
 // SEO, template, content mode — so block-mode pages can edit their title/SEO
 // without leaving the editor. Saves are debounced by the parent's updateMeta.
 function MetaPanel({
-  siteId, page, draft, onChange, contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, contentType, hasUnsaved, structureLocked = false,
 }: {
+  /** Replaces the page's blocks: the template picker's one-step heading fix. */
+  onFixHeadings?: (blocks: Block[]) => void;
   siteId: string;
   page: Page;
   draft: Page;
@@ -1818,7 +1903,7 @@ function MetaPanel({
         </div>
       )}
 
-      <label style={{ display: 'flex', gap: '.5rem', color: '#d4d4d8', marginBottom: '1rem' }}>
+      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
         <input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => onChange('footer_spacing', e.target.checked ? 'none' : 'auto')} />
         Meet the footer edge to edge
       </label>
@@ -1907,6 +1992,7 @@ function MetaPanel({
 
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
+        {!structureLocked && <PageSettingsActions siteId={siteId} page={page} hasUnsaved={hasUnsaved} />}
         {contentType ? <>
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
@@ -1917,7 +2003,7 @@ function MetaPanel({
         <label style={fieldLabel} htmlFor="page-sort-order">Page order</label>
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
         <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
-        {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} />}
+        {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
         <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" />
       </div>
 
@@ -1962,8 +2048,10 @@ function cssClassHints(styles: SiteStyle[] | null, blocks: Block[]): Array<{ cla
 }
 
 export function BlockFieldForm({
-  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref,
+  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref, onRemove,
 }: {
+  /** Delete the block (a Delete button beside its title). Omitted where it cannot be deleted. */
+  onRemove?: () => void;
   /** Make global, detach, save as template. Omitted where the editor cannot. */
   reuse?: ReuseActions;
   /**
@@ -2055,7 +2143,12 @@ export function BlockFieldForm({
   const composedCount = blockType.composition?.length ? countBlocks(blockType.composition) : 0;
   return (
     <div>
-      <h3 style={{ marginTop: 0, fontSize: '0.95rem' }}>{blockType.label}</h3>
+      <div className="block-editor__inspector-head">
+        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>{blockType.label}</h3>
+        {onRemove && <button type="button" className="block-editor__inspector-delete" onClick={onRemove} title="Delete this block (Delete key)">
+          <Trash2 size={14} aria-hidden="true" /> Delete
+        </button>}
+      </div>
       <p style={{ fontSize: '.75rem', color: '#a1a1aa', marginTop: 0, marginBottom: '1rem' }}>{blockType.id}</p>
       {blockType.description && <p className="block-type-description">{blockType.description}</p>}
       {composedCount > 0 && <p className="block-composed-note">
@@ -2304,6 +2397,11 @@ function fieldText(v: unknown): string {
   return '';
 }
 
+/** How the editor names a block: its own name, else its content, else its type. */
+export function blockLabel(block: Block, blockType: BlockType | undefined): string {
+  return block.name || blockSummary(block) || blockType?.label || block.type;
+}
+
 function stripHtml(s: string): string {
   // Strip markup before decoding so escaped literal markup stays visible text.
   return decodeHTML(s.replace(/<!--[\s\S]*?-->|<\/?[a-z][^>]*>/gi, ' ')).replace(/\s+/g, ' ').trim();
@@ -2473,11 +2571,11 @@ const libraryCard: React.CSSProperties = {
   borderRadius: 6, color: '#e4e4e7', cursor: 'pointer',
 };
 const treeList: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0 };
-const treeRow = (selected: boolean, depth: number): React.CSSProperties => ({
+// The row background (selected, hovered) is in BlockPageEditor.css, where the row actions match it.
+const treeRow = (depth: number): React.CSSProperties => ({
   display: 'flex', alignItems: 'center', gap: 4,
   padding: '.3rem .4rem',
   paddingLeft: `${0.4 + depth * 0.5}rem`,
-  background: selected ? '#1f1f3d' : 'transparent',
   borderRadius: 4,
   cursor: 'pointer',
 });

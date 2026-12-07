@@ -21,6 +21,29 @@
 .block-editor__canvas { flex: 1; min-height: 0; padding: 16px; overflow: hidden; }
 .block-editor__fields { border-left: 1px solid #2a2a30; padding: 16px; overflow: auto; min-width: 0; min-height: 0; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .block-editor__block-name { all: unset; cursor: pointer; text-align: left; min-width: 0; }
+/* Structure rows. The row actions carry the row's background so that, on a
+   wide screen, they can cover the end of a long name instead of taking its
+   width; they show on the selected, hovered or focused row there. */
+.block-editor__tree-row { --tree-row-bg: #0f0f12; }
+.block-editor__tree-row:hover { --tree-row-bg: #18181d; background: var(--tree-row-bg); }
+.block-editor__tree-row[data-selected] { --tree-row-bg: #1f1f3d; background: var(--tree-row-bg); }
+.block-editor__tree-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+@media (min-width: 1001px) {
+  .block-editor__tree-row { position: relative; }
+  .block-editor__tree-actions { position: absolute; top: 0; right: 0; bottom: 0; padding: 0 .4rem 0 1rem; border-radius: 0 4px 4px 0; background: linear-gradient(to right, transparent, var(--tree-row-bg) .75rem); opacity: 0; }
+  .block-editor__tree-row:is(:hover, :focus-within, [data-selected]) .block-editor__tree-actions { opacity: 1; }
+}
+/* Without hover (a touch screen), actions belong to the selected row only, so
+   a tap on a name never lands on an invisible button. */
+@media (min-width: 1001px) and (hover: none) {
+  .block-editor__tree-row:not([data-selected]) .block-editor__tree-actions { display: none; }
+}
+.block-editor__notice-action { margin-left: .35rem; padding: .1rem .5rem; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.block-editor__inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: .25rem; }
+.block-editor__inspector-delete { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: .3rem .6rem; border: 1px solid #3a3a42; border-radius: 6px; background: #1f1f23; color: #fca5a5; font-size: .8rem; cursor: pointer; }
+.block-editor__inspector-delete:hover, .block-editor__inspector-delete:focus-visible { border-color: #f87171; }
+/* Phone and tablet layout: what a tap in the canvas selected, and how to edit it. */
+.block-editor__canvas-selection { display: none; }
 .block-editor__block-name:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
 .block-editor__mobile-nav, .block-editor__mobile-devices { display: none; }
 
@@ -53,7 +76,14 @@
   .block-editor input:not([type="checkbox"]), .block-editor textarea, .block-editor select { font-size: 16px !important; min-height: 44px; max-width: 100%; }
   .block-editor textarea { min-height: 160px !important; }
   .block-editor__tree-row { min-height: 48px; }
-  .block-editor__tree-row > button:not(.block-editor__block-name), .block-editor__tree-row > [title="Drag to move"] { min-width: 36px; min-height: 44px; justify-content: center; flex-shrink: 0; }
+  .block-editor__tree-row > button:not(.block-editor__block-name), .block-editor__tree-actions > button, .block-editor__tree-row > [title="Drag to move"] { min-width: 36px; min-height: 44px; justify-content: center; flex-shrink: 0; }
+  .block-editor__inspector-delete, .block-editor__notice-action { min-height: 44px; }
+  .block-editor__canvas-selection { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 12px; padding-bottom: max(6px, env(safe-area-inset-bottom)); border-top: 1px solid #2a2a30; background: #18181b; }
+  .block-editor__canvas-selection-label { display: grid; flex: 1; min-width: 0; font-size: .85rem; }
+  .block-editor__canvas-selection-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .block-editor__canvas-selection-label small { color: #a1a1aa; font-size: .75rem; }
+  .block-editor__canvas-selection button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 .85rem; border: 1px solid #3a3a42; border-radius: 6px; background: #1f1f23; color: #fafafa; font: inherit; font-size: .85rem; cursor: pointer; flex-shrink: 0; }
+  .block-editor__canvas-selection button[title="Delete"] { padding: 0; color: #fca5a5; }
   .block-editor__block-name { min-height: 44px; }
   .block-editor__library-card { min-height: 64px; }
   .block-editor fieldset { min-width: 0; }
