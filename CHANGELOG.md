@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.97
+
+- Store backups preserve pending scheduled work. An installation can hold scheduled work while it restores a backup and checks the restored data.
+- A resumed restore uses the verified backup already in the bucket. A different backup requires a new run name, and a replacement upload must pass verification before the restore can continue.
+
 ## 0.3.96
 
 - The media library takes audio: MP3 (`audio/mpeg`), M4A (`audio/mp4`, `audio/x-m4a`) and OGG (`audio/ogg`) files up to 25 MB, in the library, the picker, upload links, the API, MCP uploads and site packages. Publishing serves them as passive files with their own Content-Type under `.mp3`, `.m4a` or `.ogg`. An Audio block's file field gets Upload, and the picker opened for audio offers it. A picker that takes one kind of file says so next to the file when it is given another, before anything is sent, instead of taking a sound file as a picture.
