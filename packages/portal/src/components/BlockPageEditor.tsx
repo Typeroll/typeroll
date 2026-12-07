@@ -197,6 +197,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const [committing, setCommitting] = useState(false);
   const hasWcRef = useRef(hasWc);
   hasWcRef.current = hasWc;
+  // Counts the edits written (or about to be written) to the working copy, so
+  // a save or a discard that ran meanwhile can tell it did not cover them.
+  const wcGeneration = useRef(0);
+  function markWorkingCopy(): void {
+    wcGeneration.current += 1;
+    setHasWc(true);
+  }
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** A message for the block an action just put in place (e.g. a new block type instance). */
   const [inspectorNotice, setInspectorNotice] = useState<{ blockId: string; text: string } | null>(null);
@@ -496,7 +503,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           setDraft((d) => ({ ...d, blocks: result.blocks }));
           // A queued write that builds on the stored blocks (a canvas item edit) runs before the next render.
           draftRef.current = { ...draftRef.current, blocks: result.blocks };
-          setHasWc(true);
+          markWorkingCopy();
           historyRef.current?.record(result.blocks, args.histSig);
           bumpHist();
           reloadPreview();
@@ -586,7 +593,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const result = await res.json().catch(() => ({})) as { blocks?: Block[]; added_ids?: string[]; reference_id?: string; global_block?: GlobalBlockSummary; error?: string };
       if (!res.ok || !result.blocks) throw new Error(result.error ?? `Request failed (${res.status})`);
       setDraft((d) => ({ ...d, blocks: result.blocks }));
-      setHasWc(true);
+      markWorkingCopy();
       historyRef.current?.record(result.blocks, `reusable:${String(body.action)}:${Date.now()}`);
       bumpHist();
       reloadPreview();
@@ -644,7 +651,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
       if (body.blocks) {
         setDraft((d) => ({ ...d, blocks: body.blocks }));
-        setHasWc(true);
+        markWorkingCopy();
         historyRef.current?.record(body.blocks, `collection:${entry.id}:${Date.now()}`);
         bumpHist();
       }
@@ -708,7 +715,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks } }) });
         if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Saving failed (${res.status})`);
         setDraft((d) => ({ ...d, blocks }));
-        setHasWc(true);
+        markWorkingCopy();
         historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
         bumpHist();
         setInspectorRevision((value) => value + 1);
@@ -736,7 +743,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
         const blocks = body.blocks ?? result.page.blocks;
         setDraft((d) => ({ ...d, blocks }));
-        setHasWc(true);
+        markWorkingCopy();
         historyRef.current?.record(blocks, `paste:${Date.now()}`);
         bumpHist();
         reloadPreview();
@@ -860,7 +867,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Could not save the page draft (${res.status})`);
       }
       setDraft((d) => ({ ...d, blocks }));
-      setHasWc(true);
+      markWorkingCopy();
       historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
       bumpHist();
       setStatus('saved');
@@ -954,6 +961,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     try {
       await metaWrite.current.catch(() => {});
       if (Object.keys(pendingMeta.current).length > 0) return false;
+      const generation = wcGeneration.current;
       // Cheap local check first: the blocks must match what was last saved.
       if (stableBlocks(draftRef.current.blocks) !== savedBlocksRef.current) return false;
       const [copyResponse, savedResponse] = await Promise.all([
@@ -964,8 +972,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const copy = (await copyResponse.json() as { working_copy?: WorkingCopy | null }).working_copy;
       const saved = await savedResponse.json() as Record<string, unknown>;
       if (copy && pageWorkingCopyDiffers(saved, copy.fields)) return false;
-      if (Object.keys(pendingMeta.current).length > 0) return false;
-      if (copy && !(await fetch(workingCopyUrl, { method: 'DELETE' })).ok) return false;
+      // An edit made while the copies were read (a meta field, an agent) keeps the copy.
+      if (Object.keys(pendingMeta.current).length > 0 || wcGeneration.current !== generation) return false;
+      const ifUnchanged = copy?.updated_at ? `?if_updated_at=${encodeURIComponent(copy.updated_at)}` : '';
+      if (copy && !(await fetch(`${workingCopyUrl}${ifUnchanged}`, { method: 'DELETE' })).ok) return false;
+      if (wcGeneration.current !== generation) return false;
       return true;
     } catch {
       return false;
@@ -1201,7 +1212,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const j = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(j.error ?? `Autosave failed (${res.status})`);
       }
-      setHasWc(true);
+      markWorkingCopy();
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       if (changesVisualPreview(fields)) reloadPreview();
@@ -1217,7 +1228,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   function updateMeta<K extends keyof Page>(key: K, value: Page[K]): void {
     if (JSON.stringify(draft[key]) === JSON.stringify(value) && !(key in pendingMeta.current)) return;
     setDraft((d) => ({ ...d, [key]: value }));
-    setHasWc(true);
+    markWorkingCopy();
     pendingMeta.current[key] = value;
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
     metaSaveTimer.current = window.setTimeout(() => { void flushMetaToWc().catch(() => {}); }, 700);
@@ -1260,6 +1271,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     try {
       await flushPendingDraft();
       const committedBlocks = draftRef.current.blocks;
+      const generation = wcGeneration.current;
       const res = await fetch(wcUrl, { method: 'POST' });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
@@ -1267,7 +1279,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       }
       const saved = await res.json();
       setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
-      setHasWc(false);
+      // An edit stored while the commit ran may have missed it: keep it unsaved.
+      if (wcGeneration.current === generation) setHasWc(false);
       savedBlocksRef.current = stableBlocks(committedBlocks);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
       if (announce) announceSaved({ status: draft.status, record: savedRecord });
@@ -1661,7 +1674,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 responsiveBreakpoints={responsiveBreakpoints}
               key={`${selected.block.id}:${inspectorRevision}`}
               flushRef={fieldFlush}
-              onDirty={() => setHasWc(true)}
+              onDirty={() => markWorkingCopy()}
               siteId={siteId}
               block={selected.block}
               blockType={registry.get(selected.block.type) ?? null}
