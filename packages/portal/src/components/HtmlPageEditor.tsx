@@ -18,6 +18,7 @@ import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import ChatInterface from './ChatInterface';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
+import { PageSettingsActions } from './PageActions';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 
 // Inline parser — keeps this file client-bundleable (the server-side
@@ -619,6 +620,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}
               </p>
               <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="html" />
+              <PageSettingsActions siteId={siteId} page={page} hasUnsaved={dirty || hasWc} />
             </div>
           )}
 
