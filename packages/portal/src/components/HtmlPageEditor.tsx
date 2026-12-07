@@ -6,7 +6,7 @@ import PageDraftRecovery from './PageDraftRecovery';
 import CustomCssEditor from './CustomCssEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Page, WorkingCopy } from '@typeroll/shared';
-import { Monitor, Tablet, Smartphone, ExternalLink, Copy, Check } from 'lucide-react';
+import { Monitor, Tablet, Smartphone, ExternalLink, Copy, Check, Save } from 'lucide-react';
 import CodeMirror from '@uiw/react-codemirror';
 import { html as htmlLang } from '@codemirror/lang-html';
 import { EditorView } from '@codemirror/view';
@@ -150,6 +150,24 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   const lastSaved = useRef<string>(JSON.stringify({ ...page, ...(workingCopy?.fields ?? {}) }));
 
   const dirty = useMemo(() => JSON.stringify(draft) !== lastSaved.current, [draft, status]);
+  const unsaved = dirty || hasWc;
+  /** A deliberate Save is committing the working copy (autosaves do not count). */
+  const [committing, setCommitting] = useState(false);
+  // ⌘S / Ctrl+S saves from anywhere in the editor, the code editor included,
+  // instead of opening the browser's save-page dialog.
+  const saveShortcut = useRef<() => void>(() => {});
+  saveShortcut.current = () => { if (unsaved) void saveAll(); };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      const target = event.target as HTMLElement | null;
+      if (document.querySelector('dialog[open]') || target?.closest?.('dialog,[role="dialog"],[aria-modal="true"]')) return;
+      saveShortcut.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (initialMount.current) {
@@ -212,6 +230,11 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
   async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    setCommitting(true);
+    try { return await commit(announce); } finally { setCommitting(false); }
+  }
+
+  function commit(announce: boolean): Promise<boolean> {
     return enqueueWrite(async () => {
       previewRefresh.hold();
       setStatus('saving');
@@ -355,7 +378,15 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
             docUpdatedAt={draft.date_updated}
             lastDeployedAt={lastDeployedAt}
           />
+          {/* Save commits the working copy to the page; going live stays in Publish (F011). */}
+          <button type="button" className="editor__save" data-unsaved={unsaved ? '' : undefined} disabled={!unsaved || committing}
+            onClick={() => { void saveAll(); }} aria-keyshortcuts="Meta+S Control+S"
+            title={unsaved ? 'Save your changes to the page (⌘S). Going live is in Publish.' : 'All changes are saved'}>
+            {unsaved || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+            <span>{committing ? 'Saving…' : unsaved ? 'Save changes' : 'Saved'}</span>
+          </button>
           <PublishMenu
+            saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
             statusOptions={PAGE_STATUS_OPTIONS}
@@ -822,6 +853,13 @@ const styles = `
 .editor__title-input:focus { background: var(--color-bg); }
 .editor__slug { color: var(--color-text-muted); font-size: 0.875rem; }
 .editor__actions { display: flex; align-items: center; gap: 0.75rem; }
+/* Save (F011), as in the block editor: highlighted while there is something to save. */
+.editor__save { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: .35rem .75rem; border: 1px solid #3f3f46; border-radius: 6px; background: #18181b; color: #a1a1aa; font: inherit; font-size: .85rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.editor__save[data-unsaved] { border-color: #4f46e5; background: #4f46e5; color: #fff; }
+.editor__save[data-unsaved]:not(:disabled):hover { background: #4338ca; }
+.editor__save:disabled { cursor: default; }
+.editor__save[data-unsaved]:disabled { opacity: .7; }
+.editor__save:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
 .editor__status-select {
   padding: 0.375rem 0.625rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface);
 }
@@ -953,6 +991,8 @@ const styles = `
   .editor__actions { justify-content: space-between; gap: 8px; min-width: 0; }
   .editor__actions > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
   .editor__actions .pmenu { flex-shrink: 0; }
+  .editor__actions > span { flex: 1; }
+  .editor__save { min-height: 44px; }
   .editor__mobile-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-shrink: 0; border-bottom: 1px solid var(--color-border); }
   .editor__mobile-nav button { min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: var(--color-surface); cursor: pointer; }
   .editor__mobile-nav button[aria-pressed="true"] { border-bottom-color: var(--color-primary); font-weight: 600; }

@@ -5,10 +5,11 @@ import { canRetryVerification } from './verificationStatus';
  * single, consistent answer to the question "is what I see live yet?":
  *
  *   ● Saving…
- *   ● Unsaved changes…
- *   ● Saved · published · pending deploy
- *   ● Saved · published · up to date with live
- *   ● Saved · draft · won't be in next deploy
+ *   ● Unsaved changes
+ *   ● Saved · pending deploy
+ *   ● Saved · not on the live site until the first deploy
+ *   ● Saved · up to date with live
+ *   ● Saved · draft — not on the live site yet
  *
  * Plus a one-click Deploy button that hits /api/sites/{id}/deploy and
  * refreshes the editor so the indicator flips to "up to date".
@@ -52,7 +53,7 @@ export function DocStatus({
   if (dirty) {
     return (
       <span className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-        <span style={{ color: '#f6c177' }}>● </span>Unsaved changes — save via Publish
+        <span style={{ color: '#f6c177' }}>● </span>Unsaved changes
       </span>
     );
   }
@@ -67,12 +68,12 @@ export function DocStatus({
   let hint: string;
   let dotColor: string;
   if (!shipsOnDeploy) {
-    hint = `Saved · ${pubStatus} — not on the live site yet`;
+    hint = `Saved · ${pubStatus === 'review' ? 'in review' : pubStatus} — not on the live site yet`;
     dotColor = 'var(--color-text-muted)';
   } else if (pendingDeploy) {
     hint = lastDeployedAt
       ? `Saved · pending deploy`
-      : `Saved · ${pubStatus}, never deployed`;
+      : 'Saved · not on the live site until the first deploy';
     dotColor = '#f6c177'; // amber — needs attention
   } else {
     hint = `Saved · up to date with live`;

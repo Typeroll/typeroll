@@ -33,6 +33,7 @@ import type { GlobalBlockSummary } from './editor-context';
 import { useBlockDnd } from './block-dnd';
 import type { Breakpoint } from '@typeroll/shared';
 import { blockUsageCount, describeBlockUsage, type BlockUsage } from '../lib/block-usage-summary';
+import { defaultPlacementKey, placementOptions, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 import { addBlockTo as addBlock, duplicateBlockIn, findBlockIn, moveBlockIn as moveBlockTo, removeBlockFrom as removeBlock, setBlockNameIn as setBlockName, setStyleOverridesIn as setStyleOverrides, updateBlockDataIn as updateBlockData } from '../lib/block-tree-ops';
 
 interface Props {
@@ -223,16 +224,40 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     }
   }
 
+  // ─── Where new blocks go (lib/editor-insert-placement.ts) ─────────────
+  // As in the page editor: shown above the library and changeable there.
+  // With nothing selected, a template whose blocks sit in one frame section
+  // (the starters' layout) gets new blocks inside that frame, so they line
+  // up with the title instead of running full width after it.
+  const [slotTarget, setSlotTarget] = useState<SlotTarget | null>(null);
+  const [placementChoice, setPlacementChoice] = useState<string | null>(null);
+  useEffect(() => { setPlacementChoice(null); setSlotTarget(null); }, [selectedId]);
+  const placements = useMemo(
+    () => placementOptions(draft.blocks ?? [], selectedId, registry, (block) => blockLabel(block, registry.get(block.type)), slotTarget,
+      { frame: true, endLabel: `At the end of the ${noun}` }),
+    [draft.blocks, selectedId, registry, slotTarget, noun],
+  );
+  const placementKey = placementChoice && placements.some(option => option.key === placementChoice)
+    ? placementChoice : defaultPlacementKey(placements, draft.blocks ?? [], selectedId);
+  const placement = placements.find(option => option.key === placementKey) ?? placements[placements.length - 1]!;
+  /** The chosen position; an empty list chosen in the tree is used once. */
+  function takeInsertTarget(): InsertTarget {
+    const target = placement.target;
+    setSlotTarget(null);
+    setPlacementChoice(null);
+    return target;
+  }
+  /** "Add block here" in the tree: open the library with that list as the place. */
+  function chooseInsertSlot(target: SlotTarget): void {
+    setSlotTarget(target);
+    setPlacementChoice(null);
+    setLeftTab('add');
+    setMobilePane('blocks');
+  }
+
   function handleAdd(typeId: string): void {
-    const bt = registry.get(typeId);
-    const data: Record<string, unknown> = {};
-    if (bt) for (const f of bt.schema) if (f.default !== undefined) data[f.name] = f.default;
-    const block: Block = { id: '', type: typeId, data };
-    const parentId = selected && (selected.block.children !== undefined || selected.block.slots !== undefined)
-      ? selected.block.id : null;
-    const { tree, addedId } = addBlock(draftRef.current.blocks ?? [], block, parentId, 0);
-    setSelectedId(addedId);
-    void changeTree(tree);
+    const target = takeInsertTarget();
+    handleAddAt(typeId, target.parent_id, target.slot_index, target.position);
   }
 
   function handleAddSlot(): void {
@@ -300,9 +325,8 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     duplicate: (id) => shortcutsRef.current.duplicate(id),
   }), []);
 
-  // Positional insert used by drag-from-library (click-to-add stays as
-  // handleAdd, which drops into the selected container).
-  function handleAddAt(typeId: string, parentId: string | null, slotIdx: number | undefined, position: number): void {
+  // Positional insert: drag-from-library gives the place, click-to-add the Insert choice.
+  function handleAddAt(typeId: string, parentId: string | null, slotIdx: number | undefined, position?: number): void {
     const bt = registry.get(typeId);
     const data: Record<string, unknown> = {};
     if (bt) for (const f of bt.schema) if (f.default !== undefined) data[f.name] = f.default;
@@ -445,6 +469,13 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
           <div className="block-editor__block-list">
             {leftTab === 'add' && (
               <>
+                <div className="block-editor__placement">
+                  <label htmlFor="template-editor-placement">Insert</label>
+                  <select id="template-editor-placement" value={placementKey} onChange={(event) => setPlacementChoice(event.target.value)}
+                    title="Where blocks you add from the library go">
+                    {placements.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+                  </select>
+                </div>
                 {!isGlobal && <button type="button" onClick={handleAddSlot} className="template-editor__slot-button">
                   <Plus size={14} />
                   <span>
@@ -467,6 +498,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
                 onRemove={(id) => void handleRemove(id)}
                 onDuplicate={handleDuplicate}
                 onRename={handleRename}
+                onInsertAt={chooseInsertSlot}
                 registry={registry}
                 dropTarget={dnd.dropTarget}
               />

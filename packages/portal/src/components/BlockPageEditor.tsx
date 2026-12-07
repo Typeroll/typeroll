@@ -39,10 +39,11 @@ import { acceptedCanvasEdit, canvasEditLockedNote } from '../lib/editor-canvas-e
 import {
   Monitor, Tablet, Smartphone, ChevronRight, ChevronDown,
   Trash2, Copy, GripVertical, Plus, Square, Columns, Type, Heading, Image as ImageIcon, MousePointerClick,
-  ArrowLeft, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal,
+  ArrowLeft, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal, Save, Check,
 } from 'lucide-react';
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
+import { pageWorkingCopyDiffers, stableJson } from '../lib/editor-saved-state';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
@@ -56,7 +57,7 @@ import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlock
 import { compositionFromSelection, detachComposedInstance, propCandidates } from '../lib/block-type-builder';
 import { newBlockId, replaceBlockIn } from '../lib/block-tree-ops';
 import { loadInternalPages } from './internal-pages';
-import { CollectionLibrarySection, useEditorCollection } from './CollectionLibrarySection';
+import { CollectionLibrarySection, alsoInCollection, collectionTwins, useEditorCollection } from './CollectionLibrarySection';
 import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
 import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
@@ -173,6 +174,10 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
+function stableBlocks(blocks: readonly Block[] | undefined): string {
+  return stableJson(blocks ?? []);
+}
+
 function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
@@ -186,6 +191,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const workingCopyUrl = `/api/sites/${siteId}/working-copy/page/${encodeURIComponent(page.id)}`;
   const [draft, setDraft] = useState<Page>({ ...page, ...(workingCopy?.fields ?? {}) } as Page);
   const [hasWc, setHasWc] = useState<boolean>(!!workingCopy);
+  /** The saved page's blocks as stable JSON: an undo back to them leaves nothing to save. */
+  const savedBlocksRef = useRef(stableBlocks(page.blocks));
+  /** A deliberate Save is committing the working copy (autosaves do not count). */
+  const [committing, setCommitting] = useState(false);
+  const hasWcRef = useRef(hasWc);
+  hasWcRef.current = hasWc;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** A message for the block an action just put in place (e.g. a new block type instance). */
   const [inspectorNotice, setInspectorNotice] = useState<{ blockId: string; text: string } | null>(null);
@@ -917,7 +928,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           throw new Error(j.error ?? `${direction} failed (${res.status})`);
         }
         setDraft((d) => ({ ...d, blocks: snap }));
-        setHasWc(true);
+        draftRef.current = { ...draftRef.current, blocks: snap };
+        // Back at the saved page (F063): nothing is left to save.
+        setHasWc(!(await dropRedundantWorkingCopy()));
         if (selectedIdRef.current && !findBlock(snap, selectedIdRef.current)) setSelectedId(null);
         setInspectorRevision((value) => value + 1);
         setStatus('saved');
@@ -930,6 +943,33 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       }
       bumpHist();
     });
+  }
+  /**
+   * Discards the working copy when it no longer changes the saved page (an
+   * undo back to the saved state), as the server sees both. Runs inside the
+   * write queue; a meta edit still waiting to be written keeps the copy.
+   * Resolves true when the copy is gone.
+   */
+  async function dropRedundantWorkingCopy(): Promise<boolean> {
+    try {
+      await metaWrite.current.catch(() => {});
+      if (Object.keys(pendingMeta.current).length > 0) return false;
+      // Cheap local check first: the blocks must match what was last saved.
+      if (stableBlocks(draftRef.current.blocks) !== savedBlocksRef.current) return false;
+      const [copyResponse, savedResponse] = await Promise.all([
+        fetch(workingCopyUrl, { cache: 'no-store' }),
+        fetch(resourceUrl, { cache: 'no-store' }),
+      ]);
+      if (!copyResponse.ok || !savedResponse.ok) return false;
+      const copy = (await copyResponse.json() as { working_copy?: WorkingCopy | null }).working_copy;
+      const saved = await savedResponse.json() as Record<string, unknown>;
+      if (copy && pageWorkingCopyDiffers(saved, copy.fields)) return false;
+      if (Object.keys(pendingMeta.current).length > 0) return false;
+      if (copy && !(await fetch(workingCopyUrl, { method: 'DELETE' })).ok) return false;
+      return true;
+    } catch {
+      return false;
+    }
   }
   // Keyboard shortcuts. Installed once; handlers go through a ref so the
   // stable listener always sees the latest closures. Editable targets are
@@ -957,12 +997,20 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      // A dialog, menu or overlay has the keys: Backspace in the media picker must not delete the block behind it.
-      if (document.querySelector('dialog[open]') || t?.closest?.('dialog,[role="dialog"],[aria-modal="true"],.pmenu__panel')) return;
       const s = shortcutsRef.current;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
+      const inDialog = Boolean(document.querySelector('dialog[open]') || t?.closest?.('dialog,[role="dialog"],[aria-modal="true"]'));
+      // ⌘S / Ctrl+S saves from anywhere in the editor, a text field included,
+      // instead of opening the browser's save-page dialog.
+      if (mod && !e.shiftKey && k === 's') {
+        e.preventDefault();
+        if (!inDialog && hasWcRef.current) void s.save();
+        return;
+      }
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // A dialog, menu or overlay has the keys: Backspace in the media picker must not delete the block behind it.
+      if (inDialog || t?.closest?.('.pmenu__panel')) return;
       if (mod && k === 'z') {
         e.preventDefault();
         void s.history(e.shiftKey ? 'redo' : 'undo');
@@ -972,10 +1020,6 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       } else if (mod && k === 'd' && selectedIdRef.current) {
         e.preventDefault();
         void s.duplicate(selectedIdRef.current);
-      } else if (mod && k === 's') {
-        // Take over the browser's save-page dialog even with nothing selected.
-        e.preventDefault();
-        void s.save();
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace') && selectedIdRef.current) {
         e.preventDefault();
         void s.remove(selectedIdRef.current);
@@ -1212,8 +1256,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     setError(null);
     const wcUrl = workingCopyUrl;
     previewRefresh.hold();
+    setCommitting(true);
     try {
       await flushPendingDraft();
+      const committedBlocks = draftRef.current.blocks;
       const res = await fetch(wcUrl, { method: 'POST' });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
@@ -1222,6 +1268,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const saved = await res.json();
       setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
       setHasWc(false);
+      savedBlocksRef.current = stableBlocks(committedBlocks);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
       if (announce) announceSaved({ status: draft.status, record: savedRecord });
       setStatus('saved');
@@ -1236,7 +1283,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setStatus('error');
       return false;
     }
-    finally { previewRefresh.release(); }
+    finally { previewRefresh.release(); setCommitting(false); }
   }
 
   async function discardWc(): Promise<void> {
@@ -1316,6 +1363,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const frameW: number | string = numericW ?? '100%';
   const frameH: number | string = numericW ? availH / previewScale : '100%';
   const selectedBlockType = selected ? registry.get(selected.block.type) : undefined;
+  // The top bar's Save (and its copy under More actions on a narrow phone).
+  const saveButtonProps = {
+    disabled: !hasWc || committing,
+    'data-unsaved': hasWc ? '' : undefined,
+    onClick: () => { void saveAll(); },
+    title: hasWc ? 'Save your changes to the page (⌘S). Going live is in Publish.' : 'All changes are saved',
+    'aria-keyshortcuts': 'Meta+S Control+S',
+  };
+  const saveButtonContent = <>
+    {hasWc || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+    <span>{committing ? 'Saving…' : hasWc ? 'Save changes' : 'Saved'}</span>
+  </>;
 
   function configureExtensionPreview(): void {
     const componentId = selectedBlockType?.extension?.component_id;
@@ -1381,13 +1440,15 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               <Undo2 size={14} aria-hidden="true" />
             </button>
             {/* On a phone the actions below collapse into a "More actions" menu, so the bar is one row. */}
-            <button type="button" className="block-editor__more-toggle" aria-label="More actions" aria-expanded={moreOpen}
+            <button type="button" className="block-editor__more-toggle" aria-label="More actions" aria-expanded={moreOpen} data-unsaved={hasWc ? '' : undefined}
               aria-controls="block-editor-more" onClick={() => setMoreOpen((open) => !open)}>
               <MoreHorizontal size={16} aria-hidden="true" />
             </button>
             <div id="block-editor-more" ref={moreRef} className="block-editor__more" data-open={moreOpen ? '' : undefined}
               onClick={(event) => { if ((event.target as HTMLElement).closest('button')) setMoreOpen(false); }}
               onKeyDown={(event) => { if (event.key === 'Escape') { setMoreOpen(false); moreRef.current?.parentElement?.querySelector<HTMLButtonElement>('.block-editor__more-toggle')?.focus(); } }}>
+              {/* A narrow phone has no room for Save in the bar: it leads this menu there. */}
+              <button type="button" className="block-editor__menu-save" {...saveButtonProps}>{saveButtonContent}</button>
               <button
                 type="button"
                 style={histBtn(!historyRef.current?.canRedo())}
@@ -1412,7 +1473,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             </div>
           </div>
           <div className="block-editor__desktop-devices"><DeviceToggle responsiveBreakpoints={effectiveWidths} activeBp={activeBp} onChange={setActiveBp} /></div>
+          {/* Save commits the working copy to the page; going live stays in Publish (F011). */}
+          <button type="button" className="block-editor__save" {...saveButtonProps}>{saveButtonContent}</button>
           <PublishMenu
+            saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
             statusOptions={PAGE_STATUS_OPTIONS}
@@ -1682,6 +1746,20 @@ const BLOCK_SEARCH_KEYWORDS: Record<string, string> = {
   'core/page_list': 'posts articles blog news list',
 };
 
+// Blocks with a near namesake say how they differ, instead of looking like duplicates (F008).
+export const BLOCK_LIBRARY_NOTES: Record<string, string> = {
+  'core/testimonial': 'One quote',
+  'core/testimonials': 'Several quotes',
+  'core/team_member': 'One person',
+  'core/team_grid': 'Several people',
+  'core/pricing_plan': 'One plan',
+  'core/pricing_table': 'Several plans',
+  'core/show_if': 'Shows blocks on a condition',
+  'template/show_if': 'Same as Show if',
+  'core/navigation': 'Links of a site menu',
+  'core/navigation_menu': 'A menu built from blocks',
+};
+
 /** Whether a block type matches the library search: its name or the words people use for it. */
 export function blockMatchesSearch(bt: BlockType, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1735,7 +1813,7 @@ export function BlockLibrary({
   registry: Map<string, BlockType>;
   customTypes: BlockType[];
   onAdd: (typeId: string) => void;
-  /** Global blocks and block templates, offered above the block types (page editor). */
+  /** Block templates, global blocks and the organization collection, offered after the block types (page editor). */
   reusable?: {
     globalBlocks: GlobalBlockSummary[];
     templates: BlockTemplate[];
@@ -1767,6 +1845,11 @@ export function BlockLibrary({
       || reusable.globalBlocks.some(block => block.content_mode === 'blocks' && matches(block.name))
       || (reusable.collection?.entries && filterEntries(reusable.collection.entries.filter(canInsertIntoPage), { query: filter, source: 'all' }).length > 0)
     ));
+  // A site template or global block that the collection also holds keeps both cards, each saying so.
+  const twins = useMemo(() => collectionTwins(reusable?.collection?.entries ?? null, {
+    templates: reusable?.templates.map(template => template.name) ?? [],
+    globalBlocks: reusable?.globalBlocks.filter(block => block.content_mode === 'blocks').map(block => block.name) ?? [],
+  }), [reusable?.collection?.entries, reusable?.templates, reusable?.globalBlocks]);
 
   return (
     <div>
@@ -1779,40 +1862,12 @@ export function BlockLibrary({
         style={searchInput}
       />
       {nothingFound && <p className="block-library__empty" role="status">No blocks match “{query}”.</p>}
-      {reusable && (() => {
-        const templates = reusable.templates.filter(template => matches(`${template.name} ${template.description ?? ''} ${template.category ?? ''}`));
-        const globals = reusable.globalBlocks.filter(block => block.content_mode === 'blocks' && matches(block.name));
-        return <>
-          {templates.length > 0 && <div style={{ marginTop: '1rem' }}>
-            <h4 style={catHeading}>Templates</h4>
-            <p className="block-library__hint">Inserts a copy you can change on this page.</p>
-            {groupBlockTemplates(templates).map(group => <div key={group.category ?? ''} className="block-library__reusable">
-              {group.category && <span className="block-library__category">{group.category}</span>}
-              {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
-                {template.preview && <img src={template.preview} alt="" loading="lazy" />}
-                <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
-                {template.description && <span>{template.description}</span>}
-                {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
-              </button>)}
-            </div>)}
-          </div>}
-          {reusable.collection && <CollectionLibrarySection siteId={reusable.collection.siteId} entries={reusable.collection.entries} filter={filter} onInsert={reusable.collection.onInsert} headingStyle={catHeading} />}
-          {globals.length > 0 && <div style={{ marginTop: '1rem' }}>
-            <h4 style={catHeading}>Global blocks</h4>
-            <p className="block-library__hint">Shared: the same content on every page that uses it.</p>
-            <div className="block-library__reusable">
-              {globals.map(block => <button key={block.id} type="button" className="block-library__item" onClick={() => reusable.onAddGlobal(block.id)}>
-                <strong>{block.name}</strong>{block.status === 'draft' && <span>Draft, not shown on pages</span>}
-              </button>)}
-            </div>
-          </div>}
-        </>;
-      })()}
+      {/* Order (F008): the blocks first, then the site's own templates and global blocks, the organization's Collection last. */}
       {(['layout', 'content', 'media', 'custom'] as const).map((cat) => {
         const items = grouped[cat] ?? [];
         if (!items.length) return null;
         return (
-          <div key={cat} style={{ marginTop: '1rem' }}>
+          <div key={cat} style={{ marginTop: '1rem' }} data-library-group={cat}>
             <h4 style={catHeading}>{cat}</h4>
             <div style={libraryGrid}>
               {items.map((bt) => (
@@ -1822,6 +1877,37 @@ export function BlockLibrary({
           </div>
         );
       })}
+      {reusable && (() => {
+        const templates = reusable.templates.filter(template => matches(`${template.name} ${template.description ?? ''} ${template.category ?? ''}`));
+        const globals = reusable.globalBlocks.filter(block => block.content_mode === 'blocks' && matches(block.name));
+        return <>
+          {templates.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="templates">
+            <h4 style={catHeading}>Templates</h4>
+            <p className="block-library__hint">Inserts a copy you can change on this page.</p>
+            {groupBlockTemplates(templates).map(group => <div key={group.category ?? ''} className="block-library__reusable">
+              {group.category && <span className="block-library__category">{group.category}</span>}
+              {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
+                {template.preview && <img src={template.preview} alt="" loading="lazy" />}
+                <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
+                {template.description && <span>{template.description}</span>}
+                {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
+                {alsoInCollection(twins.templates, template.name) && <span className="block-library__twin">Also in Collection</span>}
+              </button>)}
+            </div>)}
+          </div>}
+          {globals.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="global-blocks">
+            <h4 style={catHeading}>Global blocks</h4>
+            <p className="block-library__hint">Shared: the same content on every page that uses it.</p>
+            <div className="block-library__reusable">
+              {globals.map(block => <button key={block.id} type="button" className="block-library__item" onClick={() => reusable.onAddGlobal(block.id)}>
+                <strong>{block.name}</strong>{block.status === 'draft' && <span>Draft, not shown on pages</span>}
+                {alsoInCollection(twins.globalBlocks, block.name) && <span className="block-library__twin">Also in Collection</span>}
+              </button>)}
+            </div>
+          </div>}
+          {reusable.collection && <CollectionLibrarySection siteId={reusable.collection.siteId} entries={reusable.collection.entries} filter={filter} onInsert={reusable.collection.onInsert} headingStyle={catHeading} twinNotes={twins.entries} />}
+        </>;
+      })()}
     </div>
   );
 }
@@ -1840,7 +1926,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
       type="button"
       onClick={() => onAdd(bt.id)}
       style={{ ...libraryCard, opacity: isDragging ? 0.4 : 1, touchAction: 'pan-y' }}
-      title={`Add ${bt.label} — or drag it where you want it`}
+      title={`Add ${bt.label}${BLOCK_LIBRARY_NOTES[bt.id] ? `: ${BLOCK_LIBRARY_NOTES[bt.id]}` : ''} — or drag it where you want it`}
       {...attributes}
       {...listeners}
       className="block-editor__library-card"
@@ -1852,6 +1938,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
     >
       <Icon size={20} />
       <span style={{ fontSize: '.8rem' }}>{bt.label}</span>
+      {BLOCK_LIBRARY_NOTES[bt.id] && <small className="block-library__note">{BLOCK_LIBRARY_NOTES[bt.id]}</small>}
     </button>
   );
 }
@@ -2297,7 +2384,7 @@ function MetaPanel({
       </p>
 
       <p style={{ margin: '0 0 1rem', fontSize: '.72rem', color: '#a1a1aa' }}>
-        Status, saving and deploy live under the <strong>Publish</strong> button, top right.
+        Edits are kept as you work; <strong>Save changes</strong> makes them part of the page. Status and going live are under <strong>Publish</strong>.
       </p>
 
       <div style={fieldGroup}>

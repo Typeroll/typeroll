@@ -56,6 +56,17 @@
 .block-editor__more { display: contents; }
 .block-editor__more > :not(:first-child) { margin-left: 6px; }
 .block-editor__more-toggle, .block-editor__menu-label, .block-editor__nav-device { display: none; }
+/* Save (F011): commits the working copy; highlighted while there is something
+   to save, a muted "Saved" otherwise. Its copy in More actions is for narrow
+   phones only. */
+.block-editor__save { display: inline-flex; align-items: center; gap: 6px; padding: .35rem .75rem; border: 1px solid #3f3f46; border-radius: 6px; background: #18181b; color: #a1a1aa; font: inherit; font-size: .85rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.block-editor__save[data-unsaved] { border-color: #4f46e5; background: #4f46e5; color: #fff; }
+.block-editor__save[data-unsaved]:not(:disabled):hover { background: #4338ca; }
+.block-editor__save:disabled { cursor: default; }
+.block-editor__save[data-unsaved]:disabled { opacity: .7; }
+.block-editor__save:focus-visible, .block-editor__menu-save:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+.block-editor__menu-save { display: none; }
+.block-editor__more > .block-editor__menu-save + * { margin-left: 0; }
 /* Where blocks added from the library go (Add tab). */
 .block-editor__placement { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: .8rem; color: #a1a1aa; }
 .block-editor__placement select { flex: 1; min-width: 0; padding: .35rem .5rem; border-radius: 6px; font-size: .8rem; }
@@ -154,6 +165,17 @@
   .block-editor--page .block-editor__mobile-devices { display: none; }
   .block-editor--page .block-editor__mobile-nav { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: center; }
   .block-editor--page .block-editor__nav-device { display: block; width: 6.5rem; max-width: 28vw; margin: 0 6px; padding: 0 .4rem; border-radius: 6px; text-overflow: ellipsis; }
+  .block-editor--page .block-editor__save { padding: 0 .7rem; }
+}
+/* A phone in portrait has no room for Save beside Publish: it leads the
+   More actions menu, highlighted while there is something to save. */
+@media (max-width: 599px) {
+  .block-editor--page .block-editor__save { display: none; }
+  .block-editor--page .block-editor__more .block-editor__menu-save { display: inline-flex; align-items: center; font-weight: 600; }
+  .block-editor--page .block-editor__more .block-editor__menu-save[data-unsaved]:not(:disabled) { color: #a5b4fc !important; }
+  /* The menu holds Save: a dot on its button says there is something to save. */
+  .block-editor--page .block-editor__more-toggle { position: relative; }
+  .block-editor--page .block-editor__more-toggle[data-unsaved]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: #818cf8; }
 }
 /* Phone landscape: while a text field has the on-screen keyboard (AppLayout
    then sets --app-viewport-height), the bars step aside so the field stays
@@ -191,13 +213,17 @@
 /* Block library: templates and global blocks. */
 .block-library__hint { font-size: .75rem; color: #a1a1aa; margin: 0 0 .5rem; }
 .block-library__empty { margin: 1rem 0 0; font-size: .85rem; color: #a1a1aa; overflow-wrap: anywhere; }
-.block-library__reusable { display: grid; gap: 6px; }
+/* A wide panel (iPad, phone landscape) shows the cards side by side instead of one tall column. */
+.block-library__reusable { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); align-items: start; }
 .block-library__item { display: grid; gap: 2px; text-align: left; padding: .5rem .65rem; border-radius: 6px; border: 1px solid #3a3a42; background: #1f1f23; color: #fafafa; cursor: pointer; font-size: .85rem; }
 .block-library__item span { font-size: .75rem; color: #a1a1aa; }
 .block-library__item:hover, .block-library__item:focus-visible { border-color: #818cf8; }
-.block-library__item img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #27272a; margin-bottom: 2px; }
+/* Capped (I005): a full-width panel must not turn a thumbnail into a screen-tall picture. */
+.block-library__item img { width: 100%; aspect-ratio: 16 / 9; max-height: 8rem; object-fit: cover; object-position: top; border-radius: 4px; background: #27272a; margin-bottom: 2px; }
+.block-library__item .block-library__twin { color: #a5b4fc; }
+.block-library__note { font-size: .68rem; line-height: 1.2; color: #a1a1aa; }
 .block-library__kind { margin-left: .4rem; font-style: normal; font-size: .68rem; font-weight: 600; color: #a1a1aa; text-transform: uppercase; letter-spacing: .04em; }
-.block-library__category { font-size: .72rem; font-weight: 600; color: #a1a1aa; margin-top: 4px; }
+.block-library__category { grid-column: 1 / -1; font-size: .72rem; font-weight: 600; color: #a1a1aa; margin-top: 4px; }
 .block-library__reusable + .block-library__reusable { margin-top: 6px; }
 .block-reuse p { font-size: .8rem; color: #d4d4d8; }
 .block-reuse__form { display: grid; gap: 6px; margin-top: .75rem; }

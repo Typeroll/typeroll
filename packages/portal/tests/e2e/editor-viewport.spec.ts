@@ -252,6 +252,82 @@ test('the Structure tree shows full names and the canvas takes taps on an iPad i
   }
 });
 
+// I005: from 1024 px (iPad landscape) the canvas and the inspector sit side
+// by side, so an edit shows while the fields stay open, and Save is in the
+// top bar. Portrait keeps one panel at a time with the selection bar.
+test('the canvas and the inspector sit side by side from 1024 px on an iPad', async ({ page }, info) => {
+  const id = `ipad-panes-${info.project.name}`;
+  const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+  await e2eStore.set(pageFile, { id, title: 'iPad panes', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+    { id: 'pane-heading', name: 'Pane heading', type: 'core/heading', data: { text: 'Side by side', level: 'h2' } },
+  ] });
+  try {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await gotoReady(page, `/app/sites/default/pages/${id}`);
+    await expect(page.getByRole('navigation', { name: 'Editor panels' })).toBeHidden();
+    const preview = page.frameLocator('iframe[title="Preview"]');
+    const heading = preview.locator('[data-edit="pane-heading:text"]');
+    await heading.tap();
+    const field = page.getByLabel('Heading text', { exact: true });
+    await expect(field).toHaveValue('Side by side');
+    const canvas = (await page.locator('.block-editor__preview').boundingBox())!;
+    const fields = (await page.locator('.block-editor__fields').boundingBox())!;
+    expect(canvas.width).toBeGreaterThan(400);
+    expect(canvas.x + canvas.width).toBeLessThanOrEqual(fields.x + 1);
+    await expect(page.getByRole('group', { name: 'Selected block' })).toBeHidden();
+    await field.fill('Edited beside the canvas');
+    await field.press('Tab');
+    await expect(heading).toHaveText('Edited beside the canvas');
+    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    await expect(save).toBeInViewport();
+    await save.tap();
+    await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeDisabled();
+    await expect.poll(async () => (await e2eStore.read(pageFile)).blocks[0].data.text).toBe('Edited beside the canvas');
+    await page.screenshot({ path: info.outputPath('ipad-1024-panes.png') });
+
+    // Just below, one panel at a time with the selection bar, as in portrait.
+    await page.setViewportSize({ width: 1000, height: 768 });
+    await expect(page.getByRole('navigation', { name: 'Editor panels' })).toBeVisible();
+  } finally {
+    await page.request.delete(`/api/sites/default/working-copy/page/${id}`, { headers: { Origin: PORTAL_ORIGIN } });
+    await e2eStore.deleteTree(pageFile);
+  }
+});
+
+// P036: on a phone the Publish sheet takes the full height of the screen, in
+// portrait and in landscape, and scrolls inside.
+for (const [width, height] of [[390, 664], [734, 343]] as const) {
+  test(`the Publish sheet uses the full height of a phone at ${width}x${height}`, async ({ page }, info) => {
+    const id = `publish-sheet-${width}-${info.project.name}`;
+    const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+    await e2eStore.set(pageFile, { id, title: 'Publish sheet', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+      { id: 'sheet-heading', type: 'core/heading', data: { text: 'Sheet heading', level: 'h2' } },
+    ] });
+    try {
+      await page.setViewportSize({ width, height });
+      await gotoReady(page, `/app/sites/default/pages/${id}`);
+      await page.getByRole('button', { name: 'Publish', exact: true }).click();
+      const sheet = page.locator('.pmenu__panel');
+      await expect(sheet).toBeVisible();
+      const box = (await sheet.boundingBox())!;
+      expect(Math.round(box.y)).toBe(0);
+      expect(Math.round(box.y + box.height)).toBe(height);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      // Everything in it can be reached by scrolling inside the sheet, never the page.
+      const status = sheet.getByRole('combobox', { name: 'Publishing status' });
+      await status.scrollIntoViewIfNeeded();
+      await expect(status).toBeInViewport();
+      await expect(sheet.getByText('Live site', { exact: true })).toBeAttached();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await page.screenshot({ path: info.outputPath(`publish-sheet-${width}x${height}.png`) });
+      await page.getByRole('button', { name: 'Close publishing menu', exact: true }).click();
+      await expect(sheet).toBeHidden();
+    } finally {
+      await e2eStore.deleteTree(pageFile);
+    }
+  });
+}
+
 // P010: on a phone, the browser scrolling a control into view (as it does
 // after the file chooser) must not scroll the document under the editor.
 test('the block editor stays one viewport tall on a phone when a control is scrolled into view', async ({ page }, info) => {

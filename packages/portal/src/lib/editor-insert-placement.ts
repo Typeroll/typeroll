@@ -6,7 +6,10 @@
 // - With a block selected: after it, in the same list (so an image added
 //   while a text in a column is selected lands in that column), or inside it
 //   when it is a container. An empty container defaults to inside.
-// - Otherwise at the end of the page.
+// - Otherwise at the end of the page. The template editor first offers the
+//   inside of a single top-level frame (a starter template's section around
+//   the title), so new blocks line up with the title instead of landing
+//   after the frame at full width.
 
 import type { Block, BlockType } from '@typeroll/shared';
 
@@ -59,12 +62,27 @@ export function takesChildren(block: Block, type: BlockType | undefined): boolea
   return type?.container === true || (type?.container === 'repeater' && Array.isArray(block.children) && !block.data?.item_block);
 }
 
+export interface PlacementSettings {
+  /** The last option's label; the page editor's is "At the end of the page". */
+  endLabel?: string;
+  /** With nothing selected, offer (and default to) the inside of a single top-level frame. */
+  frame?: boolean;
+}
+
+/** The only top-level block, when it is a container that takes children (a starter template's frame section). */
+export function singleFrame(blocks: readonly Block[], registry: ReadonlyMap<string, BlockType>): Block | null {
+  if (blocks.length !== 1) return null;
+  const block = blocks[0]!;
+  return takesChildren(block, registry.get(block.type)) ? block : null;
+}
+
 export function placementOptions(
   blocks: readonly Block[],
   selectedId: string | null,
   registry: ReadonlyMap<string, BlockType>,
   labelOf: (block: Block) => string,
   slotTarget: SlotTarget | null = null,
+  settings: PlacementSettings = {},
 ): PlacementOption[] {
   const options: PlacementOption[] = [];
   if (slotTarget) {
@@ -88,13 +106,16 @@ export function placementOptions(
       target: { parent_id: location.parentId, ...(location.slotIndex === undefined ? {} : { slot_index: location.slotIndex }), position: location.index + 1 },
     });
   }
-  options.push({ key: 'end', label: 'At the end of the page', target: { parent_id: null } });
+  const frame = !selected && settings.frame ? singleFrame(blocks, registry) : null;
+  if (frame) options.push({ key: 'frame', label: `Inside ${quoted(labelOf(frame))}`, target: { parent_id: frame.id } });
+  options.push({ key: 'end', label: settings.endLabel ?? 'At the end of the page', target: { parent_id: null } });
   return options;
 }
 
 /** The option used unless the person picks another. */
 export function defaultPlacementKey(options: readonly PlacementOption[], blocks: readonly Block[], selectedId: string | null): string {
   if (options.some(option => option.key === 'slot-target')) return 'slot-target';
+  if (options.some(option => option.key === 'frame')) return 'frame';
   const selected = selectedId ? findById(blocks, selectedId) : null;
   const empty = !!selected && (selected.children?.length ?? 0) === 0 && (selected.slots ?? []).every(slot => slot.length === 0);
   const inside = options.find(option => option.key === 'inside' || option.key.startsWith('slot:'));

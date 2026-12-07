@@ -101,6 +101,9 @@ interface PublishMenuProps {
   onSchedule?: (field: 'publish_at' | 'unpublish_at', iso: string | null) => Promise<void> | void;
   /** Opens the saved-vs-draft review overlay (docs that support it). */
   onReviewChanges?: () => void;
+  /** The editor shows its own Save beside this menu: unsaved changes alone
+   *  do not highlight Publish, so one button at a time asks for attention. */
+  saveInToolbar?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -297,6 +300,7 @@ export default function PublishMenu({
   scheduledUnpublishAt,
   onSchedule,
   onReviewChanges,
+  saveInToolbar = false,
 }: PublishMenuProps) {
   const statusHintId = useId();
   const [open, setOpen] = useState(false);
@@ -315,7 +319,7 @@ export default function PublishMenu({
   if (busy) ranHere.current = true;
 
   const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
-  const attention = hasUnsaved || pending;
+  const attention = (hasUnsaved && !saveInToolbar) || pending;
 
   useEffect(() => {
     if (!open) return;
@@ -397,7 +401,7 @@ export default function PublishMenu({
       >
         <span
           className="pmenu__dot"
-          style={{ background: attention ? '#f6c177' : '#4ade80' }}
+          style={{ background: hasUnsaved || pending ? '#f6c177' : '#4ade80' }}
         />
         Publish
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -734,6 +738,31 @@ export default function PublishMenu({
           .pmenu__actions, .pmenu__row, .pmenu__state { flex-wrap: wrap; }
           .pmenu__btn, .pmenu__select { min-height: 44px; }
           .pmenu__select { font-size: 16px; min-width: 0; max-width: 100%; }
+        }
+        /* Phones (P036): the sheet takes the full height of the screen, edge to
+           edge in portrait and as a side sheet in landscape. */
+        @media (max-width: 599px), (max-width: 1000px) and (max-height: 500px) {
+          .pmenu__panel { top: 0; right: 0; bottom: 0; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); }
+          .pmenu__mobile-header { padding-top: max(4px, env(safe-area-inset-top)); }
+          .pmenu__deploy-footer { border-radius: 0; }
+        }
+        @media (max-width: 599px) {
+          .pmenu__panel { left: 0; width: auto; border-width: 0; }
+        }
+        @media (max-width: 1000px) and (min-width: 600px) and (max-height: 500px) {
+          .pmenu__panel { width: min(420px, 100vw); }
+        }
+        /* A short (landscape) screen scrolls the whole sheet as one, so a setup
+           notice or the change list cannot squeeze Status and the live site
+           away; the Deploy button stays pinned to the bottom while it scrolls. */
+        @media (max-width: 1000px) and (max-height: 500px) {
+          .pmenu__panel { overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__mobile-header, .pmenu__body, .pmenu__setup, .pmenu__error, .pmenu__change-details { flex-shrink: 0; }
+          .pmenu__body { flex: none; overflow: visible; }
+          .pmenu__deploy-footer { display: contents; }
+          .pmenu__setup, .pmenu__error { max-height: none; overflow: visible; padding-inline: 0.9rem; }
+          .pmenu__deploy-footer .pmenu__actions { position: sticky; bottom: 0; z-index: 1; flex-shrink: 0; margin: 0; padding: 0.5rem 0.9rem; background: #1f1f23; border-top: 1px solid #34343a; }
+          .pmenu__change-details { margin: 0 0.9rem 0.5rem; }
         }
       `}</style>
     </div>
