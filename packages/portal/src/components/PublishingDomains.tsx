@@ -218,7 +218,7 @@ export default function PublishingDomains({ siteId, currentAddress }: { siteId?:
       </select></label>
       <p className="muted">{siteId ? 'Saving only records future addresses. Publish for the new domain replaces the same main site with those addresses. Switch DNS afterward.' : dnsMode === 'automatic' ? 'Typeroll sets up the media hostname in the connected Cloudflare account after you save. The domain must already be active in that account. DNS at another provider still needs manual setup there.' : 'You or your AI agent set up the domain and DNS records, then Typeroll checks the result. This works with Cloudflare DNS or another DNS provider.'}</p>
       <p className="muted">External DNS for R2 media requires Cloudflare Business/Enterprise partial (CNAME) setup. Your nameservers and other DNS records stay where they are.</p>
-      <div><button className="btn" type="submit" disabled={busy || checking}>{busy ? 'Saving…' : siteId ? 'Save changes' : 'Save domain settings'}</button></div>
+      <div><button className="btn" type="submit" disabled={busy || checking}>{busy ? 'Saving…' : 'Save domain settings'}</button></div>
     {!siteId && feedbackLocation === 'manual' && organizationFeedback}
     </form></FormContainer>}
     {siteId && <PublishingDomainGuide siteId={siteId} />}

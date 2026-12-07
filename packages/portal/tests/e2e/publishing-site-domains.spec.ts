@@ -47,7 +47,7 @@ test('shows blockers, saves redirect hosts without rebuilding and renders at des
   await expect(page.getByText('example.com is pending.', { exact: false })).toBeVisible();
   await page.getByText('Edit website and media addresses', { exact: true }).click();
   await page.getByLabel('Redirect hosts', { exact: true }).fill('www.example.com, old.example.com');
-  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByRole('button', { name: 'Save domain settings' }).click();
   await expect(page.getByText('Future addresses saved.', { exact: false })).toBeVisible();
   expect(saved).toMatchObject({ revision: 'r1', website_host: 'example.com', redirect_hosts: 'www.example.com, old.example.com' });
   await expect(page.getByLabel('Redirect hosts', { exact: true })).toHaveValue('old.example.com, www.example.com');
@@ -96,8 +96,8 @@ test('cancelling a rebuild confirmation keeps the saved settings and candidate',
   await page.getByText('Edit website and media addresses', { exact: true }).click();
   await page.getByLabel('Website host', { exact: true }).fill('new.example.com');
   page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Save domain settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save domain settings' })).toBeEnabled();
   expect(saves).toBe(0);
   await expect(page.getByLabel('Website host', { exact: true })).toHaveValue('new.example.com');
 });

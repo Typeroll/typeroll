@@ -128,8 +128,8 @@ it('rejects malformed responsive JSON before saving',async()=>{
 });
 
 describe('the Save button of Site settings', () => {
-  it('appears for every section with settings, and not for Publishing, whose addresses have their own form', async () => {
+  it('appears for every section, Publishing included for its Preview address', async () => {
     const { SITE_SETTINGS_SECTIONS, sectionHasSettings } = await import('../../lib/site-settings-sections');
-    expect(SITE_SETTINGS_SECTIONS.filter(section => !sectionHasSettings(section.id)).map(section => section.id)).toEqual(['publishing']);
+    expect(SITE_SETTINGS_SECTIONS.filter(section => !sectionHasSettings(section.id)).map(section => section.id)).toEqual([]);
   });
 });

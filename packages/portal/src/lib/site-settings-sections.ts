@@ -24,9 +24,13 @@ export const SITE_SETTINGS_SECTION_FIELDS: Record<SiteSettingsSection, readonly 
   access: ['agent_instructions'],
   advanced: ['scripts_head', 'scripts_body_end', 'iframe_allowed_hosts'],
 };
-/** Whether a section has fields in the settings form, and so the form's Save button. Publishing saves its addresses in its own form. */
+/**
+ * Whether a section has fields in the settings form, and so the form's Save
+ * button. Publishing has the site's Preview address (staging_url, stored on
+ * the Site); its domains are saved in their own form.
+ */
 export function sectionHasSettings(section: SiteSettingsSection): boolean {
-  return SITE_SETTINGS_SECTION_FIELDS[section].length > 0;
+  return section === 'publishing' || SITE_SETTINGS_SECTION_FIELDS[section].length > 0;
 }
 export function scopedSettings(next: SiteSettings, section: SiteSettingsSection): Partial<SiteSettings> {
   return Object.fromEntries(SITE_SETTINGS_SECTION_FIELDS[section].map(key => [key, next[key]]));

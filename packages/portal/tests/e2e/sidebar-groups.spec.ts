@@ -107,7 +107,7 @@ test('the phone drawer shows the groups, fades at its bottom edge and keeps Clos
   await expect(page.getByRole('button', { name: 'Open navigation', exact: true })).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('Site settings sections have one Save changes button, and Access & AI saves AI block scripts with it', async ({ page }) => {
+test('Site settings sections have one Save changes button (Publishing keeps a named domain button), and Access & AI saves AI block scripts with it', async ({ page }) => {
   const siteDoc = DEFAULT_SITE;
   const original = await e2eStore.read(siteDoc);
   try {
@@ -119,10 +119,10 @@ test('Site settings sections have one Save changes button, and Access & AI saves
       await page.getByRole('navigation', { name: 'Site settings sections' }).getByRole('link', { name: section, exact: true }).click();
       await expect(saveButtons).toHaveText(['Save changes']);
     }
-    // Publishing has no settings in the shared form: only its addresses form saves.
+    // Publishing saves its Preview address with Save changes; its domains, when shown, have their own named button.
     await page.getByRole('navigation', { name: 'Site settings sections' }).getByRole('link', { name: 'Publishing', exact: true }).click();
-    await expect(page.locator('#settings-save-bar')).toBeHidden();
-    expect(await saveButtons.count()).toBeLessThanOrEqual(1);
+    await expect(page.locator('#settings-save-bar')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toHaveCount(1);
 
     await page.getByRole('navigation', { name: 'Site settings sections' }).getByRole('link', { name: 'Access & AI', exact: true }).click();
     await expect(saveButtons).toHaveText(['Save changes']);
