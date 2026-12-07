@@ -30,6 +30,19 @@ describe('emptyRequiredFieldFindings', () => {
     expect(emptyRequiredFieldLine(found[0]!)).toBe('About (/about/): the Image block has no "Image"');
   });
 
+  it('names a record at its content type address and leaves out a record without its own page', () => {
+    const button = { id: 'b1', type: 'core/button', data: { label: 'Read' } } as Block;
+    const news = { id: 'news', name: 'News', route_template: '/news/{slug}', fields: [] };
+    const found = emptyRequiredFieldFindings({
+      contentTypes: [news],
+      pages: [
+        { ...page('post', [button]), path: undefined, slug: 'my-post', content_type: 'news' },
+        { ...page('hidden', [{ ...button, id: 'b2' }]), path: undefined, slug: 'hidden', content_type: 'news', own_page: false },
+      ],
+    });
+    expect(found.map(item => item.path)).toEqual(['/news/my-post', undefined]);
+  });
+
   it('looks inside containers and slots, and counts a default as a value', () => {
     const found = emptyRequiredFieldFindings({ pages: [page('home', [
       { id: 'cols', type: 'core/columns', data: {}, slots: [[{ id: 'deep', type: 'core/button', data: {} }], []] },

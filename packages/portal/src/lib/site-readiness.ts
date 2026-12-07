@@ -320,7 +320,7 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
   } else items.push(item('placeholders', 'ok', 'No placeholder text is left on live pages.', 'None needed.'));
 
   // empty_required_fields: blocks whose required field is empty (an image without a file, a button without a link).
-  const emptyFields = emptyRequiredFieldFindings({ settings, pages: live, partials, pageTemplates: publishedTemplates, blockTypes: input.blockTypes as never });
+  const emptyFields = emptyRequiredFieldFindings({ settings, pages: live, partials, pageTemplates: publishedTemplates, blockTypes: input.blockTypes as never, contentTypes: input.contentTypes as never });
   if (emptyFields.length) {
     const shown = emptyFields.slice(0, MAX_DETAILS);
     items.push({

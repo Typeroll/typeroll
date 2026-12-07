@@ -9,7 +9,7 @@
 // `min_render_version`), core and site block types alike. Browser-safe: no
 // Node imports.
 
-import { BREAKPOINT_ORDER, CORE_BLOCK_TYPES, resolveRenderVersion, type Block, type BlockType, type FieldDefinition } from '@typeroll/shared';
+import { BREAKPOINT_ORDER, CORE_BLOCK_TYPES, DEFAULT_CONTENT_TYPE, contentPagePath, resolveRenderVersion, type Block, type BlockType, type ContentType, type FieldDefinition, type Page } from '@typeroll/shared';
 import { pageEditorHref } from './customer-messages';
 
 export interface EmptyRequiredField {
@@ -39,6 +39,19 @@ export interface EmptyRequiredFieldContent {
   pageTemplates?: readonly Doc[];
   /** The site's own block types; core types are added. */
   blockTypes?: readonly Doc[];
+  /** The site's content types, so a record is named at its real address (/news/my-post). */
+  contentTypes?: readonly Doc[];
+}
+
+/** A page's address as visitors reach it; undefined for a record without a page of its own. */
+function pageAddressIn(page: Doc, contentTypes: readonly Doc[] | undefined): string | undefined {
+  const typeId = typeof page.content_type === 'string' && page.content_type ? page.content_type : DEFAULT_CONTENT_TYPE.id;
+  const type = (contentTypes?.find(item => item.id === typeId) as ContentType | undefined)
+    ?? (typeId === DEFAULT_CONTENT_TYPE.id ? DEFAULT_CONTENT_TYPE : undefined);
+  if (type) {
+    try { return contentPagePath(page as unknown as Page, type) ?? undefined; } catch { /* fall back below */ }
+  }
+  return typeof page.path === 'string' && page.path ? page.path : typeof page.slug === 'string' ? `/${page.slug}` : undefined;
 }
 
 const LIVE = new Set(['published', 'unlisted']);
@@ -151,7 +164,7 @@ export function emptyRequiredFieldFindings(content: EmptyRequiredFieldContent): 
 
   for (const page of content.pages ?? []) {
     if (!LIVE.has(String(page.status)) || page.content_mode === 'html') continue;
-    const path = typeof page.path === 'string' && page.path ? page.path : typeof page.slug === 'string' ? `/${page.slug}` : undefined;
+    const path = pageAddressIn(page, content.contentTypes);
     visit(page.blocks, { kind: 'page', id: page.id, label: String(page.title || page.id), ...(path ? { path } : {}) });
   }
   for (const partial of content.partials ?? []) {
