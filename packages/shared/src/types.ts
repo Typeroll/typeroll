@@ -2151,6 +2151,12 @@ export interface DeployJob {
   /** Non-blocking editorial, preflight or hosting-cache findings. */
   warnings?: string[];
   /**
+   * Blocks published with a required field empty (an image without a file, a button without a link), at most 100;
+   * `warnings` holds the same finding as one sentence with the total. Non-blocking. See portal empty-required-fields.ts.
+   */
+  empty_required_fields?: Array<{ kind: 'page' | 'global_block' | 'page_template'; id: string; label: string; path?: string;
+    block_id: string; block_type: string; block_label: string; field: string; field_label: string }>;
+  /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for
    * `hosts`. Every other state keeps `no-transform`: HTML stays byte-exact and uncompressed. Never blocks a publication.

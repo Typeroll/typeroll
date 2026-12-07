@@ -14,6 +14,7 @@ import { checkInternalLinks, type InternalLinkReport } from './internal-link-che
 import { menuRefs } from './menu-usage';
 import { demoMediaReferenced } from './packages/demo-media';
 import { placeholderEditorHref, placeholderFindings, placeholderLine } from './placeholder-content';
+import { emptyRequiredFieldFindings, emptyRequiredFieldHref, emptyRequiredFieldLine } from './publishing/empty-required-fields';
 import { missingRequiredSiteFields } from './site-fields-write';
 import { vstore } from './version-store';
 import { compareZoneAiPolicy, type ZoneAiPolicyRead } from './publishing/zone-ai-policy';
@@ -23,7 +24,7 @@ import type { AnalyticsSiteCheck } from './apps/analytics-site-check';
 export const READINESS_ITEM_IDS = [
   'share_image', 'home_description', 'organization', 'same_as', 'favicon', 'analytics_consent', 'analytics_setup', 'search_console',
   'privacy_page', 'contact_page', 'not_found_page',
-  'indexable_pages', 'orphan_pages', 'menus', 'site_fields', 'live_snippets', 'demo_media', 'placeholders', 'time_zone', 'duplicate_titles', 'duplicate_descriptions', 'heading_h1', 'long_descriptions',
+  'indexable_pages', 'orphan_pages', 'menus', 'site_fields', 'live_snippets', 'demo_media', 'placeholders', 'empty_required_fields', 'time_zone', 'duplicate_titles', 'duplicate_descriptions', 'heading_h1', 'long_descriptions',
   'duplicate_fonts', 'custom_css_overrides',
   'ai_crawler_zone_conflict', 'structured_data',
 ] as const;
@@ -317,6 +318,17 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
       links: shown.map(entry => ({ label: entry.label, href: placeholderEditorHref(input.siteId, entry) })),
     });
   } else items.push(item('placeholders', 'ok', 'No placeholder text is left on live pages.', 'None needed.'));
+
+  // empty_required_fields: blocks whose required field is empty (an image without a file, a button without a link).
+  const emptyFields = emptyRequiredFieldFindings({ settings, pages: live, partials, pageTemplates: publishedTemplates, blockTypes: input.blockTypes as never });
+  if (emptyFields.length) {
+    const shown = emptyFields.slice(0, MAX_DETAILS);
+    items.push({
+      ...item('empty_required_fields', 'warning', `${emptyFields.length} block${emptyFields.length === 1 ? ' has' : 's have'} a required field left empty, such as an image without a file or a button without a link. ${emptyFields.length === 1 ? 'It is' : 'They are'} published without it, so visitors see a gap or nothing.`,
+        'Open each block and fill in the field, or remove the block.', shown.map(emptyRequiredFieldLine)),
+      links: shown.map(entry => ({ label: entry.label, href: emptyRequiredFieldHref(input.siteId, entry) })),
+    });
+  } else items.push(item('empty_required_fields', 'ok', 'Every block on live pages has its required fields filled in.', 'None needed.'));
 
   // time_zone: opening hours and dated snippets need the business's time zone (older sites may lack it).
   const timed = [

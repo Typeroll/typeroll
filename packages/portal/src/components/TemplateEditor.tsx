@@ -121,6 +121,11 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     setSelectedId(id);
     if (id) { setShowHistory(false); setMobilePane('fields'); }
   }
+  // A link to a block (a publication or readiness finding names it: ?block=<id>) opens with that block selected.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('block');
+    if (id && findIn(draft.blocks ?? [], id)) selectBlock(id);
+  }, []);
   function openHistory(): void {
     setSelectedId(null);
     setShowHistory((open) => !open || mobilePane !== 'fields');

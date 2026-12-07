@@ -126,9 +126,10 @@ one per line.
 **Warning** when no favicon is set: browsers and Google search results then show
 a generic icon.
 
-**Fix:** upload a square icon and enter its address in **Site settings →
-General → Favicon URL**. Add the 180 × 180 Apple touch icon and the
-192 × 192 app icon at the same time.
+**Fix:** choose or upload a square icon under **Site settings → General →
+Favicon** (`favicon`). Add the 180 × 180 home screen icon for Apple devices
+and the 192 × 192 app icon at the same time. Each field can also take an image
+address under **Use a URL instead**.
 
 ## Analytics consent
 
@@ -261,6 +262,19 @@ to edit it, and the publication lists them too; nothing is blocked. Markdown
 links and lower-case brackets such as `[note]` are not placeholders.
 
 **Fix:** replace each placeholder with the real text, or remove the block.
+
+## Empty required fields
+
+**Warning** when a block on a live page, a published global block (the header
+and footer included) or a published page template has a required field left
+empty: an Image, Video or Audio block without a file, a Button without a link,
+a Form block without a form, or a required field of a site block type. The
+published site leaves such a block out or shows an empty frame. The report
+names the page and the block with a link that opens the block in the editor.
+The publication lists them too (`warnings` and `empty_required_fields` on the
+deploy job); nothing is blocked.
+
+**Fix:** open each block and fill in the field, or remove the block.
 
 ## Time zone
 
