@@ -73,6 +73,9 @@
 
 [data-block="columns"]:has(> .block-columns-col:last-child > [data-block="table_of_contents"][data-empty="true"]):not(:has(> .block-columns-col:last-child > :not([data-block="table_of_contents"],style,script))) { grid-template-columns:minmax(0,1fr); }
 [data-block="columns"] > .block-columns-col:has(> [data-block="table_of_contents"][data-empty="true"]):not(:has(> :not([data-block="table_of_contents"],style,script))) { display:none; }
+[data-block="columns"]:not([data-block-id]):has(> .block-columns-col:empty) { grid-template-columns:minmax(0,1fr); }
+[data-block="columns"]:not([data-block-id]) > .block-columns-col:empty { display:none; }
+[data-block="columns"]:not([data-block-id]):not(:has(> .block-columns-col:not(:empty))) { display:none; }
 
 /* core/columns defaults */
 /* Containers and grids space their children with gap; children add no margin of their own.

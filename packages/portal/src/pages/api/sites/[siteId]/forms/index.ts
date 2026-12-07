@@ -7,6 +7,7 @@ import { getStore } from '../../../../../lib/datastore';
 import { paths, collectStepFields, fieldsToSteps, safeFormRedirectUrl } from '@typeroll/shared';
 import type { Form } from '@typeroll/shared';
 import { FORM_ID_RE, validateFields } from '../../../../../lib/forms-admin';
+import { newFormDefaultTexts } from '../../../../../lib/forms/default-texts';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -58,12 +59,13 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   }
   const redirect = body.success_redirect_url ? safeFormRedirectUrl(body.success_redirect_url) : '';
   if (body.success_redirect_url && !redirect) return json({ error: 'success_redirect_url must be an http(s) URL or a path starting with /' }, 400);
+  const defaults = await newFormDefaultTexts(owner_org_id, site.id);
   const doc: Omit<Form, 'id'> = {
     name: body.name,
     steps: fieldsToSteps(fields),
     actions: [],
-    submit_text: body.submit_text ?? 'Submit',
-    success_message: body.success_message ?? 'Thanks — your message has been received.',
+    submit_text: body.submit_text ?? defaults.submit_text,
+    success_message: body.success_message ?? defaults.success_message,
     ...(redirect ? { success_redirect_url: redirect } : {}),
     created_at: new Date().toISOString(),
   };

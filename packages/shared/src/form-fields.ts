@@ -9,7 +9,7 @@ import type { Block, Form, FormField, FormStep } from './types.js';
 const FIELD_BLOCK_TYPES = new Set([
   'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/textarea',
   'form/select', 'form/radio_group', 'form/checkbox_group', 'form/toggle',
-  'form/boolean', 'form/slider', 'form/date', 'form/consent', 'form/hidden',
+  'form/boolean', 'form/slider', 'form/date', 'form/time', 'form/consent', 'form/hidden',
 ]);
 
 const TYPE_BY_BLOCK: Record<string, string> = {
@@ -26,6 +26,7 @@ const TYPE_BY_BLOCK: Record<string, string> = {
   'form/toggle': 'checkbox',
   'form/slider': 'number',
   'form/date': 'date',
+  'form/time': 'time',
   'form/consent': 'gdpr_consent',
   'form/hidden': 'hidden',
 };
@@ -188,6 +189,8 @@ export function defaultErrorMessage(code: FieldError['code'], label: string, lan
 export type FormMessageKey =
   // Form shell
   | 'submit' | 'continue' | 'back' | 'progress' | 'thanks' | 'fail'
+  // A select's first, unselectable answer when it has no placeholder (render version 31)
+  | 'choose'
   | 'preview_notice' | 'preview_redirect' | 'preview_upgrade_required' | 'account_upgrade_required'
   // Yes / No answer (form/boolean, render version 16)
   | 'yes' | 'no' | 'clear_answer'
@@ -205,6 +208,7 @@ const FORM_MESSAGES: Record<FormMessageKey, { en: string; sv: string }> = {
   back: { en: 'Back', sv: 'Tillbaka' },
   progress: { en: 'Step {n} of {total}', sv: 'Steg {n} av {total}' },
   thanks: { en: 'Thanks!', sv: 'Tack!' },
+  choose: { en: 'Choose…', sv: 'Välj…' },
   fail: { en: 'Something went wrong — please try again.', sv: 'Något gick fel — försök igen.' },
   preview_notice: { en: 'Preview – nothing is sent', sv: 'Förhandsvisning – inget skickas' },
   preview_redirect: { en: 'Preview – would redirect to', sv: 'Förhandsvisning – skulle skicka vidare till' },
@@ -277,6 +281,17 @@ export function formMessage(key: FormMessageKey, lang: string | undefined): stri
 }
 
 /**
+ * The texts a new form stores when it is created without its own: the submit
+ * button and the message shown after a submission, in the site's language
+ * (Swedish for a language starting with "sv", English otherwise).
+ */
+export function defaultFormTexts(lang: string | undefined): { submit_text: string; success_message: string } {
+  return (lang ?? '').toLowerCase().startsWith('sv')
+    ? { submit_text: 'Skicka', success_message: 'Tack! Vi har tagit emot ditt meddelande.' }
+    : { submit_text: 'Submit', success_message: 'Thanks — your message has been received.' };
+}
+
+/**
  * Convert a flat `fields[]` list into form/* field blocks — the WRITE-TIME
  * half of the "fields is just sugar" model. create_form / update_form
  * accept a flat field list for simple forms; the server stores it as a
@@ -314,6 +329,8 @@ export function fieldsToStepBlocks(fields: FormField[]): Block[] {
       case 'hidden': return { id, type: 'form/hidden', data: { name: f.name, value: String(f.default ?? '') } };
       case 'gdpr_consent': return { id, type: 'form/consent', data: { ...base, text: f.label } };
       case 'url': return { id, type: 'form/url', data: base };
+      case 'date': return { id, type: 'form/date', data: base };
+      case 'time': return { id, type: 'form/time', data: base };
       case 'text':
       default:
         return { id, type: 'form/text', data: base };

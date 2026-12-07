@@ -349,6 +349,8 @@ const formSlider: BlockType = {
 };
 
 const formDate = inputBlock({ id: 'form/date', name: 'form_date', label: 'Date field', inputType: 'date', icon: 'calendar' });
+/** A time of day (HH:MM), as the Forms manager's "time" field type. New in Core 0.3.96, so it renders the same on every render version. */
+const formTime = inputBlock({ id: 'form/time', name: 'form_time', label: 'Time field', inputType: 'time', icon: 'clock' });
 
 const formHeading: BlockType = {
   id: 'form/heading',
@@ -554,6 +556,7 @@ export const FORM_BLOCK_TYPES: BlockType[] = [
   formToggle,
   formSlider,
   formDate,
+  formTime,
   formHeading,
   formHelp,
   formConsent,
@@ -613,4 +616,21 @@ select.form-input {
   background-repeat: no-repeat;
 }
 @media (forced-colors: active) { select.form-input { -webkit-appearance: auto; appearance: auto; background-image: none; padding-inline-end: 0.85rem; } }
+`.trim();
+
+/**
+ * Render version 31 (formShellCss): a consent checkbox is 24px with a row at
+ * least 44px tall, and the whole row (box and text) toggles it, so it is easy
+ * to hit on a phone. Before, the box was about 17px. A field that validation
+ * focuses (the first one left empty or invalid) stops 3.5rem below the top of
+ * the window, or below a sticky header (which sets scroll-padding-top), so its
+ * label stays in view instead of being cut off at the top edge. A time field
+ * (form/time) fills its row on iPhone, as a date field does.
+ */
+export const FORM_FIELD_TOUCH_CSS_V31 = `
+.form-field :is(input, select, textarea) { scroll-margin-top: 3.5rem; }
+.form-input[type="time"] { -webkit-appearance: none; appearance: none; min-inline-size: 0; inline-size: 100%; }
+.form-input[type="time"]::-webkit-date-and-time-value { min-width: 0; text-align: start; }
+[data-block="form_consent"] .form-choice { box-sizing: border-box; min-height: 2.75rem; padding-block: 0.625rem; gap: 0.75rem; }
+[data-block="form_consent"] .form-choice > input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; }
 `.trim();

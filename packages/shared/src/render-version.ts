@@ -333,6 +333,11 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Testimonial (and each quote of Testimonials) puts the comma between role and company only when it has both. Before, a role without a company was published as "Regular,".',
       'A Video block with a video file and no poster loads the file\'s first frame (preload="metadata"), so it no longer shows a black box until it is played. With a poster it still loads nothing until played.',
       'An Audio block without a file is not published, instead of a player that cannot play (0:00). An empty Testimonials, Gallery, Team, Timeline or other list block no longer leaves the space of a block between its neighbours.',
+      'A block placed directly in the page, outside a section, keeps the page margin outside its own box, as a block in a section does. A block that draws a box, such as an Audio card, a bordered Accordion or a pricing card, now lines up with the edges of the blocks above and below it and keeps its own inner padding. Before, its box reached a margin\'s width (about 28px on a computer) past them, and the margin replaced its padding. A feature row without a background and a search field still start at the same edge as the text. A call to action, a feature row with a background, a container and a repeater are bands of the page, like a section, and keep their geometry: their background reaches into the margin and their content starts where a section\'s does.',
+      'Blocks placed directly in the page after a narrow section without a background, up to the next section, keep that narrow width unless they set a width of their own. A button or text added after the frame of a Page template now lines up with the template\'s title; before, it started at the wider normal edge.',
+      'A Two columns block with one empty column gives the whole row to the other column instead of leaving half of it blank, and with both columns empty it takes no space. The editor still shows both columns.',
+      'A form\'s consent checkbox is 24px, in a row at least 44px tall that toggles it, instead of about 17px. The field that validation moves to (the first one left empty or invalid) stops 3.5rem below the top of the window, or below a sticky header, so its label stays in view.',
+      'A select without a placeholder shows "Choose…" ("Välj…" on Swedish sites) as its first answer, which cannot be chosen, instead of an empty line. A time field fills its row on iPhone, as a date field does.',
     ],
   },
 ];
@@ -352,6 +357,12 @@ export const VIDEO_FIRST_FRAME_RENDER_VERSION = 31;
 /** Render version from which an audio block without a file and an empty list block take no space (story-blocks.ts, repeater-blocks.ts). */
 export const EMPTY_BLOCKS_HIDDEN_RENDER_VERSION = 31;
 
+/** Render version from which a block placed directly in the page keeps the gutter outside its box, and blocks after a plain narrow section keep its width (content-well.ts). */
+export const PAGE_BLOCK_WIDTH_RENDER_VERSION = 31;
+
+/** Render version from which an empty half of Two columns takes no space and the other half fills the row (core-blocks.ts). */
+export const EMPTY_COLUMN_HIDDEN_RENDER_VERSION = 31;
+
 /** Render version from which an Image block (and a Gallery picture) with empty alt text takes the media library's alt text (render-blocks.ts, seo-transform.ts). */
 export const LIBRARY_ALT_RENDER_VERSION = 31;
 /** The attribute that marks such an image until the SEO transform has given it the library's alt text and removed it. */
@@ -359,6 +370,12 @@ export const LIBRARY_ALT_MARKER = 'data-tr-library-alt';
 
 /** Render version from which a form/select drops the browser's own drawing, so it is as tall as a text field (FORM_SELECT_CSS_V31 in form-blocks.ts). */
 export const FORM_SELECT_HEIGHT_RENDER_VERSION = 31;
+
+/** Render version from which a select without a placeholder shows "Choose…" ("Välj…") in the page language as its first answer instead of an empty one (render-form.ts). */
+export const SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION = 31;
+
+/** Render version from which a consent checkbox is 24px with a 44px tap row, and a field focused by validation keeps its label in view (FORM_FIELD_TOUCH_CSS_V31 in form-blocks.ts). */
+export const FORM_FIELD_TOUCH_RENDER_VERSION = 31;
 
 /** Render version from which a menu's auto_add_pages adds ordinary Pages only, not content type records (menus.ts resolveMenu). */
 export const MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION = 31;

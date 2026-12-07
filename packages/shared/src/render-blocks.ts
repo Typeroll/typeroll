@@ -2146,7 +2146,7 @@ function resolveSlotIndex(ref: string, blockType: BlockType): number {
  */
 /** Form fields whose control is one input, text area or select that takes aria-required. */
 const ARIA_REQUIRED_FIELD_TYPES: ReadonlySet<string> = new Set([
-  'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/textarea', 'form/select',
+  'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/time', 'form/textarea', 'form/select',
 ]);
 
 /**

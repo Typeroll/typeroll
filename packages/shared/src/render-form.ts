@@ -9,9 +9,9 @@
 
 import { renderBlocks, escapeHtml, type RenderBlocksOptions } from './render-blocks.js';
 import type { Block, Form, FormField, FormStep } from './types.js';
-import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29, FORM_SELECT_CSS_V31 } from './form-blocks.js';
+import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29, FORM_FIELD_TOUCH_CSS_V31, FORM_SELECT_CSS_V31 } from './form-blocks.js';
 import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
-import { FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { FORM_FIELD_TOUCH_RENDER_VERSION, FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { platformLayer } from './cascade-layers.js';
 
 export interface FormEmbed {
@@ -305,13 +305,20 @@ export function formStepBodyHtml(step: FormStep, registry: RenderBlocksOptions['
   // version (layered CSS, versioned markup) and a Yes / No answer speaks the
   // site's language.
   if (renderVersion < 16) return `${title}${renderBlocks(step.blocks ?? [], { registry })}`;
-  return `${title}${renderBlocks(localizeFormBlocks(step.blocks ?? [], lang), { registry, renderVersion })}`;
+  return `${title}${renderBlocks(localizeFormBlocks(step.blocks ?? [], lang, renderVersion), { registry, renderVersion })}`;
 }
 
-/** form/boolean texts left empty or at their English default, in the site's language. */
-function localizeFormBlocks(blocks: Block[], lang: string | undefined): Block[] {
+/**
+ * form/boolean texts left empty or at their English default, in the site's
+ * language. From render version 31 a select without a placeholder shows
+ * "Choose…" ("Välj…") as its first, unselectable answer instead of an empty one.
+ */
+function localizeFormBlocks(blocks: Block[], lang: string | undefined, renderVersion: number): Block[] {
   return blocks.map((block) => {
     let next = block;
+    if (block.type === 'form/select' && renderVersion >= SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION && !String(block.data?.placeholder ?? '').trim()) {
+      next = { ...block, data: { ...(block.data ?? {}), placeholder: formMessage('choose', lang) } };
+    }
     if (block.type === 'form/boolean') {
       const data: Record<string, unknown> = { ...(block.data ?? {}) };
       for (const [name, , english, key] of BOOLEAN_LABELS) {
@@ -320,8 +327,8 @@ function localizeFormBlocks(blocks: Block[], lang: string | undefined): Block[] 
       }
       next = { ...block, data };
     }
-    if (block.children) next = { ...next, children: localizeFormBlocks(block.children, lang) };
-    if (block.slots) next = { ...next, slots: block.slots.map((slot) => localizeFormBlocks(slot, lang)) };
+    if (block.children) next = { ...next, children: localizeFormBlocks(block.children, lang, renderVersion) };
+    if (block.slots) next = { ...next, slots: block.slots.map((slot) => localizeFormBlocks(slot, lang, renderVersion)) };
     return next;
   });
 }
@@ -403,7 +410,10 @@ const FORM_SHELL_V16_CSS = `
  */
 export function formShellCss(renderVersion: number | undefined): string {
   const version = resolveRenderVersion(renderVersion);
-  if (version >= FORM_SELECT_HEIGHT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}\n${FORM_SELECT_CSS_V31}`;
+  if (version >= FORM_SELECT_HEIGHT_RENDER_VERSION) {
+    const css = `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}\n${FORM_SELECT_CSS_V31}`;
+    return version >= FORM_FIELD_TOUCH_RENDER_VERSION ? `${css}\n${FORM_FIELD_TOUCH_CSS_V31}` : css;
+  }
   if (version >= READABLE_TEXT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}`;
   return version >= 16 ? `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}` : FORM_SHELL_CSS;
 }

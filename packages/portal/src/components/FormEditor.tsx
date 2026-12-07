@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { announceSaved } from './saved-notice';
 import { Plus, Trash2, Mail, ChevronUp, ChevronDown } from 'lucide-react';
 import { hasSubmittedRecipient } from '../lib/email/submitted-recipient';
+import { successEmailWarning, visitorEmailDefaults } from '../lib/forms/success-email';
 
 interface EmailActionConfig {
   to: string;
@@ -72,11 +73,13 @@ interface Props {
   hasConnector: boolean;
   canWrite: boolean;
   canManageActions: boolean;
+  /** The site's language: a new email to the visitor is written in it. */
+  siteLanguage?: string;
 }
 
 type Tab = 'overview' | 'email' | 'submissions';
 
-export default function FormEditor({ siteId, formId, initialForm, fields: initialFields, fieldsEditable, stepWarnings, hasConnector, canWrite, canManageActions }: Props) {
+export default function FormEditor({ siteId, formId, initialForm, fields: initialFields, fieldsEditable, stepWarnings, hasConnector, canWrite, canManageActions, siteLanguage }: Props) {
   const [tab, setTab] = useState<Tab>('overview');
   const [form, setForm] = useState<InitialForm>(initialForm);
   const [fields, setFields] = useState<FieldInfo[]>(initialFields);
@@ -170,7 +173,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
     const action: FormAction =
       kind === 'admin'
         ? { type: 'email', config: { to: '', subject: `New submission — ${form.name}`, body: '<p>You received a new submission.</p>', include_all: true, format: 'html' } }
-        : { type: 'email', config: { to: `{{${submitter}}}`, subject: 'Thanks for your message', body: '<p>Thanks — we received your message and will be in touch.</p>', format: 'html' } };
+        : { type: 'email', config: { to: `{{${submitter}}}`, ...visitorEmailDefaults(siteLanguage), format: 'html' } };
     patch('actions', [...form.actions, action]);
   }
   /** Email-only patcher; the generic one is updateActionConfig above. */
@@ -189,6 +192,8 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
   }
 
   const variables = fields.map((f) => `{{${f.name}}}`).join('  ');
+  // F062: a success message that promises an email the form never sends.
+  const emailWarning = successEmailWarning(form);
 
   function updateField(index: number, patch: Partial<FieldInfo>) {
     setFields((current) => current.map((field, i) => i === index ? { ...field, ...patch } : field));
@@ -232,8 +237,14 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
               <input value={form.submit_text} disabled={!canWrite} onChange={(e) => patch('submit_text', e.target.value)} />
             </label>
             <label className="field"><span>Success message</span>
-              <input value={form.success_message} disabled={!canWrite} onChange={(e) => patch('success_message', e.target.value)} />
+              <input value={form.success_message} disabled={!canWrite} aria-describedby={emailWarning ? 'form-success-email-warning' : undefined} onChange={(e) => patch('success_message', e.target.value)} />
             </label>
+            {emailWarning && (
+              <div className="row" style={{ gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <p id="form-success-email-warning" className="text-sm" role="status" style={{ color: 'var(--warning, #b45309)', margin: 0 }}>{emailWarning}</p>
+                {canManageActions && <button type="button" className="btn btn--ghost btn--sm" onClick={() => selectTab('email')}>Open Actions</button>}
+              </div>
+            )}
             <label className="field"><span>Redirect after submit (optional)</span>
               <input value={form.success_redirect_url} disabled={!canWrite} placeholder="https://… or /thank-you/"
                 onChange={(e) => patch('success_redirect_url', e.target.value)} />
@@ -309,11 +320,11 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                         <label className="field" style={{ flex: '1 1 160px' }}><span>Field name</span><input disabled={!canWrite} value={f.name} onChange={(e) => updateField(i, { name: e.target.value })} /></label>
                         <label className="field" style={{ flex: '1 1 140px' }}><span>Type</span>
                           <select disabled={!canWrite} value={f.type} onChange={(e) => updateField(i, { type: e.target.value })}>
-                            {['text', 'email', 'tel', 'url', 'number', 'textarea', 'select', 'radio', 'checkbox', 'gdpr_consent', 'hidden'].map((type) => <option key={type} value={type}>{type}</option>)}
+                            {['text', 'email', 'tel', 'url', 'number', 'date', 'time', 'textarea', 'select', 'radio', 'checkbox', 'gdpr_consent', 'hidden'].map((type) => <option key={type} value={type}>{type}</option>)}
                           </select>
                         </label>
                       </div>
-                      {!['gdpr_consent', 'hidden'].includes(f.type) && <label className="field"><span>Placeholder</span><input disabled={!canWrite} value={f.placeholder} onChange={(e) => updateField(i, { placeholder: e.target.value })} /></label>}
+                      {!['gdpr_consent', 'hidden', 'date', 'time'].includes(f.type) && <label className="field"><span>Placeholder</span><input disabled={!canWrite} value={f.placeholder} onChange={(e) => updateField(i, { placeholder: e.target.value })} /></label>}
                       {['select', 'radio', 'checkbox'].includes(f.type) && <label className="field"><span>Options (comma-separated)</span><OptionsInput disabled={!canWrite} options={f.options} onChange={(options) => updateField(i, { options })} /></label>}
                       <label className="row text-sm" style={{ gap: '0.4rem' }}><input type="checkbox" disabled={!canWrite || f.type === 'gdpr_consent'} checked={f.required || f.type === 'gdpr_consent'} onChange={(e) => updateField(i, { required: e.target.checked })} />Required</label>
                     </div>

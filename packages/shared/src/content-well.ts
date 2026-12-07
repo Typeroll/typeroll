@@ -1,3 +1,5 @@
+import { PAGE_BLOCK_WIDTH_RENDER_VERSION } from './render-version.js';
+
 /** Shared geometry for static output and editor preview. Full-bleed sections
  * own their gutter; semantic sections such as field lists are ordinary content. */
 export const CONTENT_WELL_CSS = `
@@ -102,8 +104,52 @@ export const CONTENT_WELL_V23_CSS = `${headingSpaceCss('before', '[data-heading-
 /** Render version from which a container's heading spacing decides the space around its headings. */
 export const HEADING_SPACE_RENDER_VERSION = 23;
 
+/**
+ * Render version 31: blocks placed directly in the page share the content
+ * width of the sections around them.
+ * - Such a block keeps the page gutter outside its box, as a block in a
+ *   section does. Before, the gutter was the block's own padding, so a block
+ *   that paints a box (an Audio card, a bordered Accordion, a card) reached
+ *   a gutter's width past the edge of the blocks above and below it, and the
+ *   gutter replaced its own padding. Its content width (the band) is
+ *   unchanged; a feature row without a background and a search field have no
+ *   side padding of their own, as in a section.
+ * - Blocks that act as a band of the page, like a section (a call to action,
+ *   a feature row with a background, a container or a repeater), keep the
+ *   version 30 geometry: their background reaches into the gutter and their
+ *   content starts where a section's content does.
+ * - Blocks that follow a plain narrow section (no background or shape), up to
+ *   the next section or hero, keep that narrow width unless they set a width
+ *   of their own. A Page template frames its title in such a section, so a
+ *   button or text added after the frame lines up with the title instead of
+ *   starting at the wider normal edge.
+ */
+const PAGE_BLOCK_PADDING = 'box-sizing:border-box; max-width:var(--container-medium); margin-inline:auto; padding-inline:var(--content-gutter);';
+const PAGE_BLOCK_BAND_NOTE = '/* A block placed directly in the page is its content width plus the page gutter, so its content starts where a section\'s does. */';
+const PAGE_BLOCK_BAND = 'max-width:calc(var(--band-width, var(--content-normal, 65rem)) + 2 * var(--content-gutter));';
+const PAGE_BREAK = ':is([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"])';
+const PLAIN_NARROW_SECTION = '[data-block="section"][data-width="narrow"][style*="--block-bg:;"]:not([style*="--surface"],[style*="--max_width_px"],[data-divtop="wave"],[data-divtop="curve"],[data-divtop="tilt"],[data-divbot="wave"],[data-divbot="curve"],[data-divbot="tilt"],[data-bg-media])';
+const PAGE_BAND = ':is([data-block="cta"],[data-block="feature_row"]:not([style$="--bg:"]),[data-block="container"],[data-block="semantic-container"],[data-block="repeater"])';
+const CONTENT_WELL_V31_CSS = `
+/* A band of the page, like a section, keeps the gutter as its padding: its background reaches into the gutter and its content starts where a section's does. */
+.page-content--blocks > ${PAGE_BAND}:not(${PAGE_BREAK}) { padding-inline:var(--content-gutter); ${PAGE_BLOCK_BAND} }
+/* As in a section: a feature row without a background and a search field have no side padding of their own. */
+.page-content--blocks > [data-block="feature_row"][style$="--bg:"], .page-content--blocks > [data-block="search"] { padding-inline:0; }
+/* Blocks after a plain narrow section, up to the next section or hero, keep its width unless they set their own. */
+.page-content--blocks > ${PLAIN_NARROW_SECTION} ~ :not(${PAGE_BREAK},[data-width="narrow"],[data-width="wide"],style,script):not(${PLAIN_NARROW_SECTION} ~ ${PAGE_BREAK} ~ *) { --band-width:var(--content-narrow, 42rem); }
+`.trim();
+
+function contentWellV31(css: string): string {
+  if (!css.includes(PAGE_BLOCK_PADDING) || !css.includes(PAGE_BLOCK_BAND) || !css.includes(PAGE_BLOCK_BAND_NOTE)) throw new Error('contentWellCss: the page block rules to move the gutter from were not found');
+  return `${css
+    .replace(PAGE_BLOCK_PADDING, 'box-sizing:border-box; max-width:var(--container-medium); margin-inline:auto;')
+    .replace(PAGE_BLOCK_BAND, 'max-width:min(var(--band-width, var(--content-normal, 65rem)), 100% - 2 * var(--content-gutter));')
+    .replace(PAGE_BLOCK_BAND_NOTE, '/* A block placed directly in the page is its content width with the page gutter outside it, so it starts where a section\'s content does. */')}\n${CONTENT_WELL_V31_CSS}`;
+}
+
 /** Preserve historical geometry; new versions consume the configurable scales. */
 export function contentWellCss(version: number): string {
+  if (version >= PAGE_BLOCK_WIDTH_RENDER_VERSION) return contentWellV31(contentWellCss(PAGE_BLOCK_WIDTH_RENDER_VERSION - 1));
   if (version < 10) return CONTENT_WELL_CSS;
   if (version >= HEADING_SPACE_RENDER_VERSION) return `${contentWellCss(HEADING_SPACE_RENDER_VERSION - 1)}\n${CONTENT_WELL_V23_CSS}`;
   if (version >= 14) return `${contentWellCss(13)}\n${CONTENT_WELL_V14_CSS}`;

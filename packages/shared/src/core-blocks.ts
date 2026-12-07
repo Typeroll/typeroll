@@ -26,7 +26,7 @@ import { SITE_FIELD_BLOCK_TYPES } from './site-field-blocks.js';
 import { SNIPPET_BLOCK_TYPES } from './snippet-blocks.js';
 import { SHARE_BLOCK_TYPES } from './share-blocks.js';
 import type { BlockType } from './types.js';
-import { blockOutputForVersion, READABLE_TEXT_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_COLUMN_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -194,6 +194,13 @@ ${EMPTY_OUTLINE_COLUMN_CSS}
 // of using !important, so site CSS can change them.
 if (!columns.styles!.includes(COLUMN_STACK_CSS)) throw new Error('columns styles changed; update the version 16 stacking rules');
 columns.render_versions = [{ from: 16, styles: columns.styles!.replace(COLUMN_STACK_CSS, COLUMN_STACK_CSS_V16) }];
+// Version 31: a column with no blocks takes no space, so the other column
+// fills the row instead of leaving half of it blank, and two empty columns
+// leave no gap. The editor canvas (data-block-id) keeps both to drop into.
+columns.render_versions.push({ from: EMPTY_COLUMN_HIDDEN_RENDER_VERSION, styles: `${columns.render_versions[0]!.styles}
+[data-block="columns"]:not([data-block-id]):has(> .block-columns-col:empty) { grid-template-columns:minmax(0,1fr); }
+[data-block="columns"]:not([data-block-id]) > .block-columns-col:empty { display:none; }
+[data-block="columns"]:not([data-block-id]):not(:has(> .block-columns-col:not(:empty))) { display:none; }` });
 
 const PROSE_STYLES = `
 [data-block="prose"] { min-width: 0; line-height: var(--line_height, var(--page-body-line-height, var(--body-leading-text, 1.65))); font-size: var(--font_size_px, var(--font_size, var(--page-body-font-size, var(--body-size, clamp(1rem, 0.95rem + 0.25vw, 1.125rem))))); --font_size:initial; --paragraph_spacing:initial; text-align:var(--text_align,inherit); font-weight:var(--font_weight,inherit); overflow-wrap: anywhere; }

@@ -6,6 +6,7 @@ import { paths, collectStepFields, formStepWarnings } from '@typeroll/shared';
 import type { Form, FormField, SiteIntegrations } from '@typeroll/shared';
 import FormEditor from '../../../../../components/FormEditor.tsx';
 import { maskFormActionsForAdmin } from '../../../../../lib/forms-admin';
+import { formSiteLanguage } from '../../../../../lib/forms/default-texts';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -22,6 +23,7 @@ if (!form) return Astro.redirect(`/app/sites/${siteId}/forms`);
 const fields: FormField[] = (form.steps ?? []).flatMap((s) => collectStepFields(s.blocks));
 const simpleFieldBlocks = new Set([
   'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/textarea',
+  'form/date', 'form/time',
   'form/select', 'form/radio_group', 'form/checkbox_group', 'form/toggle',
   'form/consent', 'form/hidden',
 ]);
@@ -31,6 +33,8 @@ const fieldsEditable = form.steps?.length === 1 && onlyStepBlocks.length > 0 &&
 
 const integrations = await store.getDoc<SiteIntegrations>(paths.integrations(orgId, siteId));
 const hasConnector = Boolean(integrations?.email);
+// Default texts the editor writes (a new email to the visitor) follow the site's language.
+const siteLanguage = await formSiteLanguage(orgId, siteId);
 ---
 <AppLayout title={`${form.name} — Forms`} siteId={siteId}>
   <div class="app-header">
@@ -81,6 +85,7 @@ const hasConnector = Boolean(integrations?.email);
       fieldsEditable={fieldsEditable}
       stepWarnings={formStepWarnings(form.steps)}
       hasConnector={hasConnector}
+      siteLanguage={siteLanguage}
       canWrite={permission !== 'read'}
       canManageActions={permission === 'admin'}
     />

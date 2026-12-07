@@ -49,7 +49,7 @@ for example a booking page. Other schemes are rejected; `""` clears it.
 
 Field names must match `[a-z][a-z0-9_-]*`. Labels may be localized. Supported
 simple types include `text`, `email`, `tel`, `url`, `number`, `textarea`,
-`select`, `radio`, `checkbox`, `hidden`, and `gdpr_consent`.
+`date`, `time`, `select`, `radio`, `checkbox`, `hidden`, and `gdpr_consent`.
 
 ## Place the form
 

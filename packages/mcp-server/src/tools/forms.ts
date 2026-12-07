@@ -11,7 +11,7 @@ import { ok, withErrorBoundary, type ToolDef } from './helpers.js';
 const fieldSchema = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
   type: z.enum([
-    'text', 'email', 'tel', 'url', 'number', 'textarea',
+    'text', 'email', 'tel', 'url', 'number', 'textarea', 'date', 'time',
     'select', 'checkbox', 'boolean', 'radio', 'hidden', 'gdpr_consent',
   ]),
   label: z.string(),
@@ -120,7 +120,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'create_form',
     description:
-      'Create a form. Steps are the ONLY stored model — a Block[] tree of form/* field blocks per step. Simple forms: pass `fields`, each { name, type, label, required?, placeholder?, options? } (allowed types: text, email, tel, url, number, textarea, select, checkbox, boolean (Yes/No/unanswered), radio, hidden, gdpr_consent) — the server converts them to a single static step; read_form returns the resulting steps. Multi-step funnels: pass `steps` directly (steps swap client-side, partial submissions persist per step; each step may set submit_label, and allow_back/show_progress control the Back button and progress indicator; `warnings` in the response flags steps whose title duplicates a leading form/heading). PLACING THE FORM: add a `core/form` block with data.form_id on block-mode pages, or `<x-form id="…" />` to HTML-mode page content. Both expand server-side to the same complete signed shell; never hand-write the form or add inline submit scripts.',
+      'Create a form. Steps are the ONLY stored model — a Block[] tree of form/* field blocks per step. Simple forms: pass `fields`, each { name, type, label, required?, placeholder?, options? } (allowed types: text, email, tel, url, number, textarea, date, time, select, checkbox, boolean (Yes/No/unanswered), radio, hidden, gdpr_consent) — the server converts them to a single static step; read_form returns the resulting steps. Multi-step funnels: pass `steps` directly (steps swap client-side, partial submissions persist per step; each step may set submit_label, and allow_back/show_progress control the Back button and progress indicator; `warnings` in the response flags steps whose title duplicates a leading form/heading). PLACING THE FORM: add a `core/form` block with data.form_id on block-mode pages, or `<x-form id="…" />` to HTML-mode page content. Both expand server-side to the same complete signed shell; never hand-write the form or add inline submit scripts.',
     inputSchema: {
       id: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
       name: z.string().min(1),
