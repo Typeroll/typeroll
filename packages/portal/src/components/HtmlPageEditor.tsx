@@ -235,13 +235,15 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
   }
 
   function commit(announce: boolean): Promise<boolean> {
+    // What this save sends; text typed while it runs stays unsaved and autosaves after.
+    const sent = draft;
     return enqueueWrite(async () => {
       previewRefresh.hold();
       setStatus('saving');
       setError(null);
       try {
         const wcUrl = `/api/sites/${siteId}/working-copy/page/${page.id}`;
-        const fields = changedEditorFields(contentFields(draft), contentFields(JSON.parse(lastSaved.current)));
+        const fields = changedEditorFields(contentFields(sent), contentFields(JSON.parse(lastSaved.current)));
         const flush = Object.keys(fields).length ? await fetch(wcUrl, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -260,12 +262,12 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         // Stamp date_updated AND move the dirty baseline in the same update,
         // otherwise the stamp re-dirties the draft and the autosave loop
         // immediately recreates the working copy we just promoted.
-        setDraft((d) => {
-          const updated = { ...d, date_updated: new Date().toISOString() };
-          lastSaved.current = JSON.stringify(updated);
-          return updated;
-        });
-        if (announce) announceSaved({ status: draft.status, record: savedRecord });
+        // Move the baseline before the stamp lands, so the stamp itself is
+        // not an edit; a queued autosave then compares against what was saved.
+        const stamp = new Date().toISOString();
+        lastSaved.current = JSON.stringify({ ...sent, date_updated: stamp });
+        setDraft((d) => ({ ...d, date_updated: stamp }));
+        if (announce) announceSaved({ status: sent.status, record: savedRecord });
         setLayoutWarnings((responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
