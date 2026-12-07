@@ -203,7 +203,8 @@ describe('every core block field changes what renders', () => {
         return second ? (value === max ? min : max) : value;
       }
       case 'boolean': return second ? field.default === true : field.default !== true;
-      case 'select': { const options = (field.options ?? []).filter(option => option !== field.default && option !== ''); return second ? options[1] ?? options[0] : options[0]; }
+      // A default that changed at a render version counts at the latest one (fieldDefaultAt).
+      case 'select': { const options = (field.options ?? []).filter(option => option !== field.default && option !== field.versioned_default?.from && option !== ''); return second ? options[1] ?? options[0] : options[0]; }
       case 'multiselect': return (field.options ?? []).slice(0, 1);
       case 'color': return second ? '#654321' : '#123456';
       case 'image': case 'file': return second ? '/media/sample-2.jpg' : '/media/sample.jpg';

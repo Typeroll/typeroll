@@ -1,6 +1,7 @@
 import { footerSpacingAttributes } from './footer-spacing.js';
 import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
 import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
+import { IMAGE_SHAPE_CSS, imageShapeOf, usesImageShape } from './image-shape.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
@@ -70,7 +71,7 @@ import type { RouteKind } from './page-identity.js';
 import { applyRouteOverrides, applyRouteOverridesToTree } from './route-overrides.js';
 import { renderIconHtml } from './icons.js';
 import { isMenuNavigation, renderMenuNavigation, usesMenuSubmenus, type MenuSource } from './menu-render.js';
-import { NAVIGATION_SUBMENU_SCRIPT } from './navigation-menu.js';
+import { menuCollapseSetting, NAVIGATION_SUBMENU_SCRIPT, resolveAutomaticMenuCollapse } from './navigation-menu.js';
 import { liveBaseUrlOf, prepareSiteField, siteFieldValues, SITE_FIELD_CLOCK_SCRIPT, SITE_FIELD_LIVE_SCRIPT, usesLiveSiteField, usesSiteFieldClock, type SiteFieldClockInput } from './site-field-blocks.js';
 import { prepareSnippet, SNIPPET_LIVE_SCRIPT, usesLiveSnippet, type SnippetSource } from './snippet-blocks.js';
 import { siteTimeZone } from './site-display-settings.js';
@@ -630,7 +631,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   if (effectiveBlock.type === 'core/testimonial') compiled.flatData.rating_html = ratingHtml(compiled.flatData.rating, options.context?.page?.language ?? options.context?.site?.language);
   if (effectiveBlock.type === 'core/navigation_form') prepareNavigationForm(compiled.flatData, effectiveBlock.id, effectiveBlock.data, effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints);
-  if (effectiveBlock.type === 'core/navigation_menu') compiled.flatData.menu_mobile_override = String(!!effectiveBlock.slots?.[1]?.length);
+  if (effectiveBlock.type === 'core/navigation_menu') {
+    compiled.flatData.menu_mobile_override = String(!!effectiveBlock.slots?.[1]?.length);
+    // Unset: 1024 before render version 31, from it the number of links decides (after the slots render).
+    compiled.flatData.collapse_below = menuCollapseSetting(compiled.flatData.collapse_below, resolveRenderVersion(options.renderVersion));
+  }
   if (['core/container', 'core/section'].includes(effectiveBlock.type)) {
     compiled.flatData.surface_gradient_css = surfaceGradientCss(compiled.flatData.background_gradient);
   }
@@ -823,6 +828,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     return marked;
   } : undefined);
   html = substituteSlots(html, effectiveBlock, blockType, options);
+  if (effectiveBlock.type === 'core/navigation_menu' && compiled.flatData.collapse_below === 'auto') html = resolveAutomaticMenuCollapse(html);
   // Insert prepared field rows after all template passes. Authored values and
   // row markup must never become a second Page-context template evaluation.
   if (fieldListHtml !== undefined) html = html.replace('<!--typeroll-field-list-->', () => fieldListHtml!);
@@ -1447,6 +1453,9 @@ function wrapRepeater(
   // one per group; absent without a choice, so output is otherwise unchanged.
   const partAttrs = blockType.parts?.length ? partStyleAttributes(blockType, data, options?.renderVersion) : {};
   Object.assign(partAttrs, versionSettingAttributes(blockType, data, options?.renderVersion));
+  // Render version 31: the list's pictures share one shape; Original adds nothing (image-shape.ts).
+  const imageShape = imageShapeOf(data, options?.renderVersion);
+  if (imageShape) partAttrs['data-image-shape'] = imageShape;
   const marked = (html: string) => Object.keys(partAttrs).length ? injectAttrsIntoFirstTag(html, partAttrs) : html;
   // Render version 7: a carousel's items scroll in a track, followed by the
   // controls its settings ask for (block-media.ts).
@@ -2928,6 +2937,8 @@ export function collectBlockAssets(
   }
   // The placeholder of an embed that waits for cookie consent; other embeds ship no CSS.
   if (used.includes('core/embed') && usesConsentGatedEmbed(blocks)) css.push(`/* core/embed consent */\n${CONSENT_EMBED_CSS}`);
+  // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
+  if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);

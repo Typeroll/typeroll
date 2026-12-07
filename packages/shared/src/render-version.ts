@@ -338,6 +338,8 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Two columns block with one empty column gives the whole row to the other column instead of leaving half of it blank, and with both columns empty it takes no space. The editor still shows both columns.',
       'A form\'s consent checkbox is 24px, in a row at least 44px tall that toggles it, instead of about 17px. The field that validation moves to (the first one left empty or invalid) stops 3.5rem below the top of the window, or below a sticky header, so its label stays in view.',
       'A select without a placeholder shows "Choose…" ("Välj…" on Swedish sites) as its first answer, which cannot be chosen, instead of an empty line. A time field fills its row on iPhone, as a date field does.',
+      'A Gallery, a Content type List and a Repeater can give all their pictures one shape (Image shape: Square 1:1, Landscape 4:3, Wide 16:9 or Portrait 3:4). Each picture, and each card\'s image, is then cropped to that shape (object-fit: cover, around its focal point), so a row of portrait and landscape pictures lines up and card titles start at the same height. Original, the default, keeps each picture\'s own shape and adds nothing to the page.',
+      'A Block menu (navigation_menu) whose "Collapse below" is not set chooses the width where its links fold into the menu button from how many there are: up to 3 links (and buttons) stay in a row from 768px, as on an iPad in portrait, 4 or 5 fold below 1024px as before, and 6 or more below 1280px. A width chosen in the block still applies. Before, every such menu folded below 1024px, so a header with three links showed the menu button on a tablet.',
     ],
   },
 ];
@@ -382,6 +384,12 @@ export const MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION = 31;
 
 /** Render version from which a Video block's source follows its address: a video file plays in the browser, a YouTube or Vimeo address embeds (block-media.ts videoSource). */
 export const VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION = 31;
+
+/** Render version from which a list's image_shape crops its pictures to one shape; Original adds nothing (image-shape.ts). */
+export const IMAGE_SHAPE_RENDER_VERSION = 31;
+
+/** Render version from which a Block menu without a chosen collapse width picks one from its number of links (navigation-menu.ts). */
+export const MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION = 31;
 
 /** Render version from which a click-to-load video's button is named in the page language (block-media.ts). */
 export const LOCALIZED_VIDEO_FACADE_RENDER_VERSION = 30;

@@ -1,5 +1,14 @@
 import type { BlockType } from './types.js';
 import { pixels } from './presentation-fields.js';
+import { MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION } from './render-version.js';
+
+/** A Block menu's links fold into the menu button below this width (render version 31 adds 1280, for automatic menus only). */
+const collapseCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
+[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > .block-menu-open { display:inline-flex; align-items:center; justify-content:center; }
+[data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-content { display:none; }
+[data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-mobile { display:block; }
+[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }
+}`;
 
 /** Shared navigation or an independent mobile tree, enhanced into a small-screen modal. */
 export const navigationMenu: BlockType = {
@@ -8,7 +17,11 @@ export const navigationMenu: BlockType = {
     { name: 'aria_label', type: 'text', label: 'Accessible label', default: 'Main navigation' },
     { name: 'menu_label', type: 'text', label: 'Open label', default: 'Open menu', ui_text: 'open_menu' },
     { name: 'close_label', type: 'text', label: 'Close label', default: 'Close menu', ui_text: 'close_menu' },
-    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['never', '576', '768', '769', '1024'], option_labels: ['Never', '576 px', '768 px', '769 px', '1024 px'], default: '1024' },
+    // No stored default: unset folds below 1024px before render version 31 and
+    // follows the number of links from it (menuCollapseSetting).
+    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['auto', 'never', '576', '768', '769', '1024'], option_labels: ['Automatic (by the number of links)', 'Never', '576 px', '768 px', '769 px', '1024 px'],
+      versioned_default: { render_version: MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION, before: '1024', from: 'auto' },
+      help: 'Where the links fold into the menu button. Automatic keeps up to 3 links in a row from 768 px (a tablet in portrait), folds 4 or 5 below 1024 px and 6 or more below 1280 px; before render version 31 it is 1024 px.' },
     pixels('toggle_size_px', 'Menu icon size (px)', 16, 64),
     pixels('close_size_px', 'Close icon size (px)', 16, 64),
     { name: 'panel_padding', type: 'select', label: 'Mobile panel inset', options: ['auto', 'none'], default: 'auto' },
@@ -34,12 +47,7 @@ export const navigationMenu: BlockType = {
 [data-block="navigation_menu"] .block-menu-close { position:absolute; top:var(--menu-toggle-top,0px); left:var(--menu-toggle-left,0px); width:var(--menu-toggle-width,44px); height:var(--menu-toggle-height,44px); background:var(--menu-background,#fff); }
 [data-block="navigation_menu"] .block-menu-scroll { position:absolute; inset:var(--menu-header-bottom,0px) 0 0; overflow:auto; overscroll-behavior:contain; background:var(--menu-background,#fff);padding:var(--space-4,1rem) var(--content-gutter,1.25rem); }
 [data-block="navigation_menu"][data-panel-padding="none"] .block-menu-scroll { padding:0; }
-${['576','768','769','1024'].map(width => `@media(max-width:${Number(width)-1}px) {
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > .block-menu-open { display:inline-flex; align-items:center; justify-content:center; }
-[data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-content { display:none; }
-[data-block="navigation_menu"][data-collapse="${width}"][data-mobile-override="true"] > .block-menu-mobile { display:block; }
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }
-}`).join('\n')}
+${['576','768','769','1024'].map(collapseCss).join('\n')}
 `,
   script: `
 window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };
@@ -108,12 +116,13 @@ const NAVIGATION_MENU_V16_TEMPLATE = navigationMenu.template!
   .replace(' data-panel-padding="{{panel_padding}}"', ' data-panel-padding="{{panel_padding}}" data-toggle-align="{{toggle_align}}"')
   .replace('style="--menu-background:{{background}}"', 'style="--menu-background:{{background}};--menu-toggle-color:{{toggle_color}}"')
   .replace('<path d="M3 6h18M3 12h18M3 18h18"/></svg></button>', '<path d="M3 6h18M3 12h18M3 18h18"/></svg>{{#show_toggle_label}}<span class="block-menu-open-label">{{toggle_label}}</span>{{/show_toggle_label}}</button>');
+const toggleAlignCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
+[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"]:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
+}`;
 const NAVIGATION_MENU_V16_CSS = `${navigationMenu.styles}
 [data-block="navigation_menu"] > .block-menu-open { color:var(--menu-toggle-color,inherit); }
 [data-block="navigation_menu"] > .block-menu-open:has(> .block-menu-open-label) { gap:.5em; padding-inline:.25em; font-size:inherit; }
-${['576','768','769','1024'].map(width => `@media(max-width:${Number(width)-1}px) {
-[data-block="navigation_menu"][data-collapse="${width}"][data-enhanced="true"]:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
-}`).join('\n')}
+${['576','768','769','1024'].map(toggleAlignCss).join('\n')}
 [data-block="navigation_menu"][data-toggle-align="center"] > .block-menu-open { margin-inline:auto; }
 [data-block="navigation_menu"][data-toggle-align="end"] > .block-menu-open { margin-inline-start:auto; }
 `;
@@ -127,6 +136,64 @@ navigationMenu.parts = [
 navigationMenu.render_versions = [
   { from: 16, template: NAVIGATION_MENU_V16_TEMPLATE, styles: NAVIGATION_MENU_V16_CSS },
 ];
+
+/**
+ * Render version 31 (UX audit I036): a Block menu without a chosen collapse
+ * width takes one from how many links (and buttons) its desktop content
+ * shows: up to 3 stay in a row from 768px, as on an iPad in portrait, 4 or 5
+ * fold below 1024px as before, and 6 or more below 1280px. The width is
+ * written into data-collapse, so the CSS and the script read it as they read
+ * a chosen one; 1280 is only reached automatically.
+ */
+const NAVIGATION_MENU_COLLAPSE_WIDTHS = "['576','768','769','1024']";
+if (!navigationMenu.script!.includes(NAVIGATION_MENU_COLLAPSE_WIDTHS)) throw new Error('navigation_menu script changed; update NAVIGATION_MENU_COLLAPSE_WIDTHS');
+navigationMenu.render_versions.push({
+  from: MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION,
+  styles: `${NAVIGATION_MENU_V16_CSS}${collapseCss('1280')}\n${toggleAlignCss('1280')}\n`,
+  script: navigationMenu.script!.replace(NAVIGATION_MENU_COLLAPSE_WIDTHS, "['576','768','769','1024','1280']"),
+});
+
+/** The collapse width an automatic Block menu takes for its number of links and buttons. */
+export function menuCollapseWidthForItems(count: number): '768' | '1024' | '1280' {
+  return count <= 3 ? '768' : count <= 5 ? '1024' : '1280';
+}
+
+/**
+ * A Block menu's collapse_below as rendered: the stored value, else (unset or
+ * "auto") 1024 before render version 31 and "auto" from it, which
+ * resolveAutomaticMenuCollapse replaces once the menu's content is rendered.
+ */
+export function menuCollapseSetting(value: unknown, renderVersion: number): unknown {
+  if (value !== undefined && value !== 'auto') return value;
+  return renderVersion >= MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION ? 'auto' : '1024';
+}
+
+/**
+ * Top-level links and buttons in a rendered Block menu's desktop content
+ * (`.block-menu-content`): list items directly in a link list, not those of
+ * submenus, and button blocks outside lists.
+ */
+export function countMenuItems(menuHtml: string): number {
+  const start = menuHtml.indexOf('<div class="block-menu-content">');
+  if (start < 0) return 0;
+  const tags = /<(\/?)(div|ul|ol|li)\b[^>]*>|data-block="button"/g;
+  tags.lastIndex = start + '<div class="block-menu-content">'.length;
+  let divs = 1, lists = 0, count = 0;
+  for (let match = tags.exec(menuHtml); match && divs > 0; match = tags.exec(menuHtml)) {
+    const [token, closing, tag] = match;
+    if (!tag) { if (lists === 0 && token) count++; continue; }
+    const delta = closing ? -1 : 1;
+    if (tag === 'div') divs += delta;
+    else if (tag === 'ul' || tag === 'ol') lists += delta;
+    else if (!closing && lists === 1) count++;
+  }
+  return count;
+}
+
+/** Replace an automatic Block menu's data-collapse="auto" with the width for its number of links (render version 31). */
+export function resolveAutomaticMenuCollapse(menuHtml: string): string {
+  return menuHtml.replace('data-collapse="auto"', `data-collapse="${menuCollapseWidthForItems(countMenuItems(menuHtml))}"`);
+}
 
 const NAVIGATION_LIST_TEMPLATE = `<ul data-block="navigation_links" data-font="{{font}}" data-density="{{density}}" style="--direction:{{direction}};--link_color:{{color}};--font_weight:{{font_weight}}">{{{navigation_links_html}}}</ul>`;
 

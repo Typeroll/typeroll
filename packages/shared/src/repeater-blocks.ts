@@ -12,6 +12,7 @@ import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, READABLE_TEX
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
+import { IMAGE_SHAPE_FIELD } from './image-shape.js';
 
 /** Render version from which a list's empty-state message can be aligned. */
 export const EMPTY_STATE_ALIGN_RENDER_VERSION = 23;
@@ -96,6 +97,8 @@ const repeater: BlockType = {
     // short last row, other grids start it at the left.
     { name: 'last_row', type: 'select', label: 'Last row alignment', options: ['start', 'center'], min_render_version: 16 },
     { ...pixels('logo_height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    // Render version 31: every item's picture cropped to one shape (image-shape.ts).
+    IMAGE_SHAPE_FIELD,
 
     // CAROUSEL OPTIONS
     { name: 'autoplay', type: 'boolean', label: 'Autoplay (carousel)' },
@@ -217,6 +220,7 @@ const gallery: BlockType = {
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
     { name: 'layout', type: 'select', label: 'Layout', options: ['grid', 'masonry', 'justified'], default: 'grid' },
+    IMAGE_SHAPE_FIELD,
     { name: 'gap', type: 'select', label: 'Gap', options: ['auto', 'none', 'xs', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true },
     { name: 'lightbox', type: 'boolean', label: 'Open images larger on click', default: true, min_render_version: 14, help: 'Images without a link open full size, with previous and next, the arrow keys and swiping.' },
   ],
@@ -476,6 +480,7 @@ const collectionList: BlockType = {
       { name: 'download_label', type: 'text', label: 'Download label', default: 'Download PDF', ui_text: 'download_pdf' },
     ] },
     { name: 'layout', type: 'select', label: 'Layout', options: ['grid', 'list', 'carousel', 'masonry'], default: 'grid' },
+    IMAGE_SHAPE_FIELD,
     { name: 'cols', type: 'number', label: 'Columns', default: 3, min: 1, max: 4, responsive: true },
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },

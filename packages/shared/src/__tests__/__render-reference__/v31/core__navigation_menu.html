@@ -1,4 +1,4 @@
-<nav data-block="navigation_menu" data-collapse="1024" data-mobile-override="false" data-panel-padding="auto" data-toggle-align="start" aria-label="Main navigation" style="--menu-background:#ffffff;--menu-toggle-color:" data-presentation="core%2Fnavigation_menu" data-block-type="core/navigation_menu"><button type="button" class="block-menu-open" aria-label="Open menu" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><div class="block-menu-content"></div><div class="block-menu-mobile"></div><dialog class="block-menu-dialog" aria-label="Main navigation"><button type="button" class="block-menu-close" aria-label="Close menu"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div class="block-menu-scroll"></div></dialog></nav>
+<nav data-block="navigation_menu" data-collapse="768" data-mobile-override="false" data-panel-padding="auto" data-toggle-align="start" aria-label="Main navigation" style="--menu-background:#ffffff;--menu-toggle-color:" data-presentation="core%2Fnavigation_menu" data-block-type="core/navigation_menu"><button type="button" class="block-menu-open" aria-label="Open menu" aria-expanded="false"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><div class="block-menu-content"></div><div class="block-menu-mobile"></div><dialog class="block-menu-dialog" aria-label="Main navigation"><button type="button" class="block-menu-close" aria-label="Close menu"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div class="block-menu-scroll"></div></dialog></nav>
 
 /* css */
 @layer typeroll.platform{
@@ -83,6 +83,15 @@
 }
 [data-block="navigation_menu"][data-toggle-align="center"] > .block-menu-open { margin-inline:auto; }
 [data-block="navigation_menu"][data-toggle-align="end"] > .block-menu-open { margin-inline-start:auto; }
+@media(max-width:1279px) {
+[data-block="navigation_menu"][data-collapse="1280"][data-enhanced="true"] > .block-menu-open { display:inline-flex; align-items:center; justify-content:center; }
+[data-block="navigation_menu"][data-collapse="1280"][data-mobile-override="true"] > .block-menu-content { display:none; }
+[data-block="navigation_menu"][data-collapse="1280"][data-mobile-override="true"] > .block-menu-mobile { display:block; }
+[data-block="navigation_menu"][data-collapse="1280"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }
+}
+@media(max-width:1279px) {
+[data-block="navigation_menu"][data-collapse="1280"][data-enhanced="true"]:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
+}
 
 
 /* block defaults */
