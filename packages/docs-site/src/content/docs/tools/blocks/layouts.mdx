@@ -69,8 +69,10 @@ their own `links`. Below render version 15 the fields have no effect.
 }
 ```
 
-`collapse_below` accepts `576`, `768`, `769`, `1024` or `never` (strings); default `1024`
-means modal below 1024px and inline at 1024px and above. The modal preserves the
+`collapse_below` accepts `auto`, `576`, `768`, `769`, `1024` or `never` (strings). Before render
+version 31 the default is `1024`: modal below 1024px and inline at 1024px and above. From render
+version 31, unset or `auto` collapses by the number of top-level links plus buttons in the desktop
+slot: 0–3 below 768px, 4–5 below 1024px, 6 or more below 1280px. A chosen width always wins. The modal preserves the
 header position, locks background interaction, contains keyboard focus, closes on
 Escape, link activation or desktop transition, and restores focus on dismissal.
 Without JavaScript, the appropriate menu content remains available in the page.

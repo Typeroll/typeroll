@@ -1877,7 +1877,7 @@ Explicitly retry one private questionnaire notification after a confirmed failur
 
 Permission: `read`
 
-List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission's webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site's form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one.
+List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission's webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site's form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form's current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -1891,7 +1891,7 @@ List submissions received for a form, newest first, cursor-paginated (cap 200 pe
 
 Permission: `read`
 
-Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion. Admins also see its webhook delivery status, as in the portal.
+Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion, `consents` with the wording of each ticked consent checkbox (when recorded) and `fields` with the form's field labels. Admins also see its webhook delivery status, as in the portal.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

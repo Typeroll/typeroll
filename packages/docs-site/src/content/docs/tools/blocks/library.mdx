@@ -650,6 +650,12 @@ The repeater abstraction collapses what used to be a dozen specialised widgets i
 - `core/logo_cloud` — client logos (greyscale by default)
 - `core/testimonials` — testimonial carousel
 
+From render version 31, a repeater, `core/gallery` and `core/page_list` (Content type List) take
+`image_shape`: `original` (default), `square`, `landscape` (4:3), `wide` (16:9)
+or `portrait` (3:4). Any shape but `original` crops every picture and card cover
+in the list to that shape around its focal point, so mixed pictures line up;
+`original` adds nothing to the output.
+
 From render version 7, a repeater with `layout: "carousel"` (testimonials by
 default) has previous and next buttons (`show_arrows`), a dot per item
 (`show_dots`) and, with `autoplay: true`, advances every 5 seconds with a pause

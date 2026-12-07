@@ -89,8 +89,7 @@ read it back. Localize both accessible labels and every link label.
             "data": {
               "aria_label": "Main navigation",
               "menu_label": "Open menu",
-              "close_label": "Close menu",
-              "collapse_below": "1024"
+              "close_label": "Close menu"
             },
             "slots": [
               [
@@ -129,7 +128,7 @@ for a site whose mobile navigation really differs. `submenus` defaults to
 `dropdown`, `accordion`, `expanded` or `none` to override it. Verify that
 submenu buttons open with Enter/Space, close with Escape and return focus, and
 that dropdown panels do not overflow the viewport at 1024 px.
-The default is drawer below 1024 px and inline from 1024 px. For responsive
+Leave `collapse_below` unset: from render version 31 the menu collapses by its number of top-level links and desktop buttons (0–3 inline from 768 px, 4–5 from 1024 px, 6 or more from 1280 px); before version 31 the default is drawer below 1024 px and inline from 1024 px. A chosen width always wins. For responsive
 link fields use matching `responsive_breakpoints` (tablet 768, laptop 1024,
 desktop 1280, wide 1536); do not independently hide all links at the menu boundary.
 Verify 1023/1024 px, Tab/Shift-Tab, Enter/Space, Escape returning focus,
