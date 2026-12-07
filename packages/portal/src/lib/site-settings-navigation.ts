@@ -62,6 +62,11 @@ export function initializeSiteSettings() {
     navigate(isSiteSettingsSection(value) ? value : 'general', false);
   });
   form.addEventListener('input', event => {
+    // A colour shows its hex value next to the swatch.
+    if (event.target instanceof HTMLInputElement && event.target.type === 'color') {
+      const shown = event.target.parentElement?.querySelector<HTMLElement>('[data-color-value]');
+      if (shown) shown.textContent = event.target.value;
+    }
     const section = (event.target as HTMLElement).closest<HTMLElement>('[data-settings-section]')?.dataset.settingsSection;
     if (!isSiteSettingsSection(section)) return;
     dirty.add(section);
@@ -111,10 +116,12 @@ export function initializeSiteSettings() {
         // The live site is static: its built-in texts change language only when it is built again.
         const languageChanged = section === 'general' && language !== undefined && language !== savedLanguage;
         if (languageChanged) savedLanguage = language;
+        // Sections that change the website also get the saved notice, which says when the website follows; one message is enough.
+        const announces = section !== 'publishing' && section !== 'access';
         messages.set(section, { text: languageChanged
           ? 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.'
-          : 'Saved. Publish the site when you want these changes to go live.' });
-        if (section !== 'publishing' && section !== 'access') announceSaved({ settings: true });
+          : announces ? 'Saved.' : 'Saved. Publish the site when you want these changes to go live.' });
+        if (announces) announceSaved({ settings: true });
       } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
     } catch (error) {
       messages.set(section, { text: error instanceof Error ? error.message : 'Could not save. Try again.', error: true });

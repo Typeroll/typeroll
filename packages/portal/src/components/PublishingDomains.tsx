@@ -29,7 +29,11 @@ type DomainData = {
   host_checks?: { blockers: HostCheckItem[]; warnings: HostCheckItem[] } | null;
 };
 
-export default function PublishingDomains({ siteId }: { siteId?: string }) {
+/**
+ * `currentAddress`: the address the site answers on before it has its own,
+ * such as its address under the organization's site address base.
+ */
+export default function PublishingDomains({ siteId, currentAddress }: { siteId?: string; currentAddress?: string }) {
   const FormContainer = 'details';
   const endpoint = siteId ? `/api/sites/${encodeURIComponent(siteId)}/publishing/domains` : '/api/orgs/publishing/domains';
   const [data, setData] = useState<DomainData | null>(null);
@@ -135,7 +139,10 @@ export default function PublishingDomains({ siteId }: { siteId?: string }) {
   const hostWarnings = data?.host_checks?.warnings ?? [];
   const alertStyle = { borderLeft: '4px solid var(--color-danger)', background: 'color-mix(in srgb, var(--color-danger) 6%, var(--color-surface))', padding: '1rem', borderRadius: 6 };
   const content = <>
-    <p>{siteId ? `Website: ${data?.desired?.website_host || 'Not set'}. Saving an address does not switch traffic.` : 'Choose addresses for your sites and media. Each site can also use its own domain.'}</p>
+    <p>{siteId ? data?.desired?.website_host || !currentAddress
+      ? `Website: ${data?.desired?.website_host || 'Not set'}. Saving an address does not switch traffic.`
+      : `Website: no address of its own yet. The site is published at ${currentAddress} until it has one. Saving an address does not switch traffic.`
+      : 'Choose addresses for your sites and media. Each site can also use its own domain.'}</p>
     {error && (siteId || !feedbackLocation) && <p role="alert">{error}</p>}
     {siteId && notice && <p role="status">{notice}</p>}
     {!data && !error && <p role="status">Loading domain settings…</p>}
@@ -192,7 +199,7 @@ export default function PublishingDomains({ siteId }: { siteId?: string }) {
         <label className="field">Redirect hosts<input name="redirect_hosts" defaultValue={(data.desired?.redirect_hosts ?? []).join(', ')} placeholder="www.example.com when the website host is example.com" autoCapitalize="none" spellCheck={false} /></label>
         <p className="muted">Each redirect host answers with a permanent redirect to the website host and keeps the path and query. It needs an active Cloudflare zone; a website host on the domain itself, such as example.com, must be an active zone in the hosting account.</p>
         <input type="hidden" name="www_redirect" value="false" />
-        <label className="field" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}><input type="checkbox" name="www_redirect" value="true" defaultChecked={data.www_redirect !== false} />Redirect the www counterpart automatically</label>
+        <label className="field" style={{ display: 'flex', flexDirection: 'row', gap: '0.5rem', alignItems: 'center' }}><input type="checkbox" name="www_redirect" value="true" defaultChecked={data.www_redirect !== false} style={{ width: 'auto', margin: 0, flex: 'none' }} />Redirect the www counterpart automatically</label>
         <p className="muted">With example.com as the website host, www.example.com redirects to it, and the other way round; you do not need to list it above. Typeroll adds only the zone's redirect rule, on the next publication, and never takes over a host that serves something else. Turn this off only when the counterpart is used for another purpose.</p>
         <label className="field">Media host<input name="media_host" defaultValue={data.desired?.media_host ?? ''} placeholder={data.desired?.website_host ? `media.${data.desired.website_host.replace(/^www\./, '')}` : 'media.example.com'} autoCapitalize="none" spellCheck={false} /></label>
         <p className="muted">Leave empty to serve images from the organization’s shared media host{data.media_host ? ` (${data.media_host})` : ''}. To keep the organization’s domain out of image addresses, use a host on this site’s own domain, such as media.{(data.desired?.website_host ?? 'example.com').replace(/^www\./, '')}. Its domain must be in the organization’s connected Cloudflare account; images are then served from the same storage.</p>

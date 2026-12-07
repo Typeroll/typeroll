@@ -1,0 +1,33 @@
+---
+// The portal's own "page not found" page, instead of the framework's. It
+// reads no session or site data, so it shows the same for everyone; the
+// links lead to pages that check access themselves. Published websites have
+// their own 404 page (site-template).
+import MarketingLayout from '../layouts/MarketingLayout.astro';
+import { isPreviewHost } from '../lib/preview-origin';
+import { notFoundWayBack } from '../lib/portal-not-found';
+
+const way = notFoundWayBack(Astro.url.pathname, isPreviewHost(Astro.url));
+if (way.plain) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+Astro.response.status = 404;
+const siteHref = way.siteId ? `/app/sites/${encodeURIComponent(way.siteId)}` : undefined;
+---
+<MarketingLayout title="Page not found — Typeroll">
+  <section class="container--narrow not-found" style="padding: 4rem 1.5rem;">
+    <div class="card stack">
+      <h1 style="font-size: 1.5rem;">Page not found</h1>
+      <p>There is no page at <code class="not-found__path">{Astro.url.pathname}</code>. The address may be mistyped, or the page has moved.</p>
+      <div class="not-found__actions">
+        {siteHref && way.settings && <a class="btn" href={`${siteHref}/settings`}>Open Site settings</a>}
+        {siteHref && <a class:list={['btn', way.settings && 'btn--secondary']} href={siteHref}>Go to the site's Overview</a>}
+        <a class:list={['btn', siteHref && 'btn--secondary']} href="/app">Go to your sites</a>
+      </div>
+    </div>
+  </section>
+</MarketingLayout>
+
+<style>
+  .not-found__path { overflow-wrap: anywhere; }
+  .not-found__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .not-found__actions .btn { min-height: 44px; }
+</style>
