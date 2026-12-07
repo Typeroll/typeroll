@@ -2406,7 +2406,8 @@ function MetaPanel({
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
         <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
         {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
-        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" />
+        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={draft.blocks?.length ?? 0} hasUnsaved={hasUnsaved}
+          beforeSwitch={beforeLeave ? async () => { try { await beforeLeave(); return true; } catch { return false; } } : undefined} />
       </div>
 
       <details className="block-field-settings" open={!!draft.custom_css}>
