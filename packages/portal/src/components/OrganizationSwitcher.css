@@ -1,71 +1,130 @@
+/* The organization a person works in. It sits above the Site and Version
+   pickers in the sidebar and matches them, one step smaller, because it
+   changes least often. Outside the sidebar (onboarding) the --sb-* variables
+   are absent and the light portal colours apply. */
 .organization-switcher {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
 
-.organization-switcher__control {
+.organization-switcher__trigger {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  background: var(--sb-bg-elevated, var(--color-bg));
+  gap: 3px;
+  width: 100%;
+  padding: 8px 11px;
+  background: var(--sb-bg-elevated, var(--color-surface));
   border: 1px solid var(--sb-border, var(--color-border));
-  border-radius: 10px;
+  border-radius: 8px;
   transition: border-color 120ms ease, background 120ms ease;
 }
-
-.organization-switcher__control:hover {
+.organization-switcher__trigger:hover:not(:disabled) {
   border-color: var(--sb-border-strong, var(--color-text-muted));
   background: var(--sb-bg-hover, var(--color-bg));
 }
-
-.organization-switcher__control:focus-within {
-  outline: 2px solid var(--sb-accent, var(--color-accent));
+.organization-switcher__trigger:focus-visible {
+  outline: 2px solid var(--color-focus, var(--color-accent));
   outline-offset: 1px;
 }
+.organization-switcher__trigger:disabled { cursor: wait; }
+.organization-switcher__trigger:disabled .organization-switcher__current { opacity: 0.65; }
 
-.organization-switcher__label {
-  font-size: 10px;
+.organization-switcher__label,
+.organization-switcher__menu-label {
+  font-size: 9.5px;
   text-transform: uppercase;
   letter-spacing: 0.16em;
   color: var(--sb-text-faint, var(--color-text-muted));
   font-weight: 500;
 }
 
-.organization-switcher__current { position: relative; }
-
-.organization-switcher__current select {
-  appearance: none;
-  -webkit-appearance: none;
-  display: block;
-  width: 100%;
+.organization-switcher__current {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
-  margin: 0;
-  padding: 0 20px 0 0;
-  border: 0;
-  border-radius: 0;
-  outline: none;
-  background: transparent;
   color: var(--sb-text, var(--color-text));
-  font-size: 0.92rem;
+  font-size: 0.85rem;
   font-weight: 500;
   line-height: 1.15;
-  text-overflow: ellipsis;
+}
+.organization-switcher__name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.organization-switcher__chevron { flex-shrink: 0; color: var(--sb-text-dim, var(--color-text-muted)); }
+
+.organization-switcher__menu {
+  position: absolute;
+  z-index: 31;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 5px;
+  background: var(--sb-bg-elevated, var(--color-surface));
+  border: 1px solid var(--sb-border-strong, var(--color-border));
+  border-radius: 11px;
+  box-shadow: 0 16px 32px -10px rgba(0, 0, 0, 0.45), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+}
+.organization-switcher__menu-label { display: block; padding: 7px 9px 3px; letter-spacing: 0.18em; }
+
+.organization-switcher__item { all: unset; }
+.organization-switcher__item,
+.organization-switcher__add {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 7px;
+  color: var(--sb-text-muted, var(--color-text));
+  font-size: 0.85rem;
+  text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
+.organization-switcher__item:hover,
+.organization-switcher__add:hover {
+  background: var(--sb-bg-hover, var(--color-bg));
+  color: var(--sb-text, var(--color-text));
+  text-decoration: none;
+}
+.organization-switcher__item--active { background: var(--sb-accent-soft, var(--color-bg)); color: var(--sb-text, var(--color-text)); }
+.organization-switcher__item--active svg { color: var(--color-focus, var(--color-accent)); flex-shrink: 0; }
+.organization-switcher__item-name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.organization-switcher__item:focus-visible,
+.organization-switcher__add:focus-visible {
+  outline: 2px solid var(--color-focus, var(--color-accent));
+  outline-offset: -2px;
+}
 
-.organization-switcher__current select:disabled { cursor: wait; opacity: 0.65; }
-.organization-switcher__current option { color: var(--color-text); background: var(--color-bg); }
-
-.organization-switcher__chevron {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
+.organization-switcher__add {
+  margin-top: 3px;
+  border-top: 1px dashed var(--sb-border, var(--color-border));
+  font-weight: 500;
+}
+.organization-switcher__add-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border: 1px dashed var(--sb-text-dim, var(--color-text-muted));
+  border-radius: 5px;
   color: var(--sb-text-dim, var(--color-text-muted));
 }
 
-.organization-switcher__add { font-size: 0.75rem; color: inherit; }
+.organization-switcher__notice,
+.organization-switcher__error { margin: 0; padding: 0 2px; font-size: 0.75rem; line-height: 1.35; }
+.organization-switcher__notice { color: var(--sb-text-dim, var(--color-text-muted)); }
+.organization-switcher__error { color: #f87171; }
+
+/* In the phone and tablet drawer the menu takes its place in the scrolling
+   list, as the Site and Version menus do, so a long list is never clipped. */
+@media (max-width: 960px) {
+  .app-sidebar .organization-switcher__menu { position: static; margin-top: 0; }
+}

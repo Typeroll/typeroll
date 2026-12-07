@@ -1,5 +1,5 @@
 ---
-import { SITE_SETTINGS_SECTIONS, isDesignSettingsSection, isSiteSettingsSection } from '../../../../lib/site-settings-sections';
+import { SITE_SETTINGS_SECTIONS, isDesignSettingsSection, isSiteSettingsSection, sectionHasSettings } from '../../../../lib/site-settings-sections';
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
@@ -552,19 +552,8 @@ const siteImageFields = [
       <textarea id="agent-instructions" name="agent_instructions" rows="6" maxlength="12000">{settings.agent_instructions ?? ''}</textarea></div>
       <p class="muted text-sm">Guidance does not grant permission to publish or change another site. Save settings to apply it.</p>
     </section>
-    <div class="settings-save">
-      <button type="submit" class="btn" id="settings-save-button">Save {sectionInfo.label}</button>
-      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? 'Saved.' : ''}</p>
-    </div>
-    </fieldset>
-  </form>
-
-  <div id="design-rendering" data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
-    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} />
-  </div>
-
-  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
-    <div class="card stack">
+    {/* Saved with the section's one Save button; the site flag has its own route (lib/site-settings-navigation.ts). */}
+    <section class="card stack" data-settings-section="access" hidden={section !== 'access'}>
       <h2 style="font-size: 1.125rem; margin: 0;">AI block scripts</h2>
       <details><summary>About AI-authored scripts</summary>
       <p class="muted text-sm">
@@ -576,17 +565,24 @@ const siteImageFields = [
         build:</strong> an agent that reads untrusted content can be tricked
         into embedding malicious code.
       </p></details>
-      <form method="POST" action={`/api/sites/${siteId}/ai-scripts`} class="row" style="align-items: center; gap: 0.75rem;">
-        <label style="display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer;">
-          <input type="checkbox" name="ai_scripts_enabled" checked={site.ai_scripts_enabled === true} />
-          <span>Allow AI to write block scripts</span>
-        </label>
-        <button type="submit" class="btn">Save</button>
-      </form>
+      <label style="display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer;">
+        <input type="checkbox" id="setting-ai_scripts_enabled" data-ai-scripts-endpoint={`/api/sites/${siteId}/ai-scripts`} checked={site.ai_scripts_enabled === true} style="width: auto; margin: 0;" />
+        <span>Allow AI to write block scripts</span>
+      </label>
+    </section>
+    {/* One Save button for every section that has settings here. Publishing has none: its addresses have their own form. */}
+    <div class="settings-save" id="settings-save-bar" hidden={!sectionHasSettings(section)}>
+      <button type="submit" class="btn" id="settings-save-button">Save changes</button>
+      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? 'Saved.' : ''}</p>
     </div>
+    </fieldset>
+  </form>
+
+  <div id="design-rendering" data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
+    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} />
   </div>
 
-  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">External access</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -747,6 +743,7 @@ const siteImageFields = [
   /* The portal's main column scrolls wide content sideways (overflow-x: auto), which would make it the save bar's sticky container instead of the window. Nothing here is wider than the column. */
   :global(.app-main:has(#site-settings-form)) { overflow-x: visible; overflow-x: clip; }
   /* Stays in view at the bottom of the window while any part of the section's form is on screen, so a change high up on a long section is saved without scrolling down. */
+  .settings-save[hidden] { display: none; }
   .settings-save { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px)); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 -6px 18px rgb(0 0 0 / 6%); }
   .settings-jump { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .9rem; max-width: 720px; margin-bottom: 1rem; }
   .settings-jump a { padding: .35rem 0; }

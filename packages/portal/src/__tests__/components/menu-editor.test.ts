@@ -98,7 +98,7 @@ describe('menu pages', () => {
 
   it('links Menus from the site sidebar', () => {
     const layout = fs.readFileSync(path.join(portal, 'layouts/AppLayout.astro'), 'utf8');
-    expect(layout).toContain('href={`/app/sites/${siteId}/menus`}');
+    expect(layout).toContain("siteLink('/menus', 'Menus'");
   });
 
   it('creates menus through the form route and opens them in the editor', () => {

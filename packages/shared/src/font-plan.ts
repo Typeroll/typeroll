@@ -213,7 +213,7 @@ export const FONT_SAMPLES: Readonly<Record<string, { heading: string; body: stri
   da: { heading: 'Høj bly gom vandt fræk sexquiz', body: 'Høj bly gom vandt fræk sexquiz på wc. Åbent mandag–fredag 9–17. ÆØÅ æøå 0123456789.' },
   fi: { heading: 'Törkylempijävongahdus', body: 'Charles Darwin jammaili Åken hevixylofonilla Qatarin yöpub Zeligissä. ÄÖ äö 0123456789.' },
   de: { heading: 'Zwölf Boxkämpfer jagen Viktor', body: 'Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich. ÄÖÜ äöüß 0123456789.' },
-  en: { heading: 'The quick brown fox jumps', body: 'The quick brown fox jumps over the lazy dog. Open Monday–Friday 9–5, 0123456789.' },
+  en: { heading: 'The quick brown fox jumps', body: 'The quick brown fox jumps over the lazy dog. Open Monday–Friday 9–5, ÅÄÖ åäö 0123456789.' },
 };
 
 /** Sample text for font previews, in the site's language. */

@@ -7,6 +7,10 @@
   --color-primary: #0f172a;
   --color-primary-hover: #1e293b;
   --color-accent: #f59e0b;
+  /* The keyboard focus ring everywhere in the portal. On light pages a darker
+     amber (#b45309, 4.9:1 on the page background) meets the 3:1 contrast a focus
+     indicator needs; the accent itself (#f59e0b) is only 2.1:1 there. */
+  --color-focus: #b45309;
   --color-danger: #dc2626;
   --color-success: #16a34a;
 
@@ -37,6 +41,16 @@ a { color: var(--color-primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
 h1, h2, h3, h4 { line-height: 1.2; font-weight: 600; }
+
+/* One focus ring colour in the whole portal. Elements without a focus style
+   of their own get the ring instead of the browser's blue; components keep
+   their width, offset and outline: none, but not their own colour, so the
+   editor's dark panels and dialogs show the same ring as the light pages.
+   Preview frames are separate documents and keep the site's own styles. */
+/* Dark surfaces (the sidebar and the editors) keep the bright accent: 6:1 or more there. */
+.app-sidebar, .block-editor, .block-builder, .editor--html { --color-focus: var(--color-accent); }
+:where(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+:focus-visible { outline-color: var(--color-focus) !important; }
 
 /* Buttons */
 .btn {
@@ -95,6 +109,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-weight: 600; }
   background: var(--color-surface);
   outline: none;
 }
+/* iOS Safari draws a select only as tall as its text; match the other fields. */
+.field select { min-height: 2.5rem; }
 .field input:focus, .field textarea:focus, .field select:focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(15,23,42,0.08);

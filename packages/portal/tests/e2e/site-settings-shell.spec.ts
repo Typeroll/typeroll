@@ -42,7 +42,7 @@ for (const width of [390, 1280]) test(`General picks the favicon from the media 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: info.outputPath(`general-icons-${width}.png`), fullPage: true });
 
-    await page.getByRole('button', { name: 'Save General', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toHaveText('Saved.');
     expect(await e2eStore.read(settingsDoc)).toMatchObject({ favicon: cdnUrl, apple_touch_icon: external, site_name: original.site_name });
   } finally {
@@ -57,7 +57,7 @@ for (const width of [390, 1280]) test(`Design keeps its save button in view at $
   try {
     await page.setViewportSize({ width, height: 800 });
     await gotoReady(page, '/app/sites/default/settings?section=design');
-    const save = page.getByRole('button', { name: 'Save Design', exact: true });
+    const save = page.getByRole('button', { name: 'Save changes', exact: true });
     await expect(page.getByRole('navigation', { name: 'Design settings' }).getByRole('link')).toHaveText(['Colors', 'Header', 'Widths', 'Space before the footer', 'Dates and motion', 'Typography', 'Images', 'Rendering']);
     await expect(page.getByText(/Render version \d/)).toHaveCount(0);
     await expect(page.getByText('text light', { exact: true })).toHaveCount(0);

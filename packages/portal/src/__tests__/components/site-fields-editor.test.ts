@@ -138,7 +138,7 @@ describe('site fields page', () => {
 
   it('is linked from the site sidebar for everyone with access', () => {
     const layout = fs.readFileSync(path.join(portal, 'layouts/AppLayout.astro'), 'utf8');
-    const link = layout.indexOf('href={`/app/sites/${siteId}/site-fields`}');
+    const link = layout.indexOf("siteLink('/site-fields', 'Site fields'");
     expect(link).toBeGreaterThan(0);
     // Not inside an admin-only block.
     const before = layout.slice(Math.max(0, link - 200), link);

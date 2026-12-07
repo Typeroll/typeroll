@@ -1,5 +1,5 @@
 import { announceSaved } from '../components/saved-notice';
-import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, type SiteSettingsSection } from './site-settings-sections';
+import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, sectionHasSettings, type SiteSettingsSection } from './site-settings-sections';
 
 /** Navigation stays in-document so unsaved values survive section changes. */
 export function initializeSiteSettings() {
@@ -8,6 +8,10 @@ export function initializeSiteSettings() {
   const picker = document.querySelector<HTMLSelectElement>('#settings-section');
   const save = document.querySelector<HTMLButtonElement>('#settings-save-button');
   const status = document.querySelector<HTMLElement>('#settings-save-status');
+  const saveBar = document.querySelector<HTMLElement>('#settings-save-bar');
+  // Saved with the Access & AI section, through the site's own route.
+  const aiScripts = form?.querySelector<HTMLInputElement>('#setting-ai_scripts_enabled') ?? null;
+  let savedAiScripts = aiScripts?.checked;
   if (!form || !scope || !picker || !save || !status) return;
   let selected: SiteSettingsSection = isSiteSettingsSection(scope.value) ? scope.value : 'general';
   const dirty = new Set<SiteSettingsSection>();
@@ -38,7 +42,14 @@ export function initializeSiteSettings() {
     }
     const info = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
     document.querySelector('#settings-description')!.textContent = info.description;
-    save!.textContent = `Save ${info.label}`;
+    if (saveBar) saveBar.hidden = !sectionHasSettings(section);
+    // The sidebar has links to Site settings and to its Publishing section.
+    for (const link of document.querySelectorAll<HTMLElement>('[data-settings-nav]')) {
+      const current = (link.dataset.settingsNav === 'publishing') === (section === 'publishing');
+      link.classList.toggle('app-sidebar__link--active', current);
+      if (current) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     renderMessage();
     if (push) {
       const url = new URL(location.href);
@@ -110,6 +121,15 @@ export function initializeSiteSettings() {
       }
       const result = await response.json();
       if (result.saved !== true) throw new Error('Could not confirm the save. Please try again.');
+      if (section === 'access' && aiScripts && !aiScripts.disabled && aiScripts.checked !== savedAiScripts) {
+        const enabled = aiScripts.checked;
+        const flag = new FormData();
+        if (enabled) flag.set('ai_scripts_enabled', 'on');
+        // The route answers a form post with a redirect back to this page; there is no need to load it.
+        const saved = await fetch(aiScripts.dataset.aiScriptsEndpoint!, { method: 'POST', body: flag, redirect: 'manual' });
+        if (!saved.ok && saved.type !== 'opaqueredirect') throw new Error('The instructions are saved, but AI block scripts could not be changed. Check your access and try again.');
+        savedAiScripts = enabled;
+      }
       if ((generations.get(section) ?? 0) === generation) {
         dirty.delete(section);
         document.querySelector<HTMLElement>(`[data-settings-dirty="${section}"]`)!.hidden = true;

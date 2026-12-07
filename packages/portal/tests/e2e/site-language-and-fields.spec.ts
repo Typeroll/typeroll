@@ -14,7 +14,7 @@ test('the site language is a choice in General and says when the live site follo
     await expect(language).toHaveValue('en');
     await expect(page.getByText('keeps the previous language until you deploy the site again')).toBeVisible();
     await language.selectOption('sv');
-    await page.getByRole('button', { name: 'Save General', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toContainText('The live site keeps its previous language');
     expect(await e2eStore.read(settingsDoc)).toMatchObject({ language: 'sv', site_name: original.site_name });
     await page.screenshot({ path: info.outputPath('settings-language.png'), fullPage: true });

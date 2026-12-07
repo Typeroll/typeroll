@@ -175,7 +175,7 @@ describe('snippet pages', () => {
 
   it('links Snippets from the site sidebar', () => {
     const layout = fs.readFileSync(path.join(portal, 'layouts/AppLayout.astro'), 'utf8');
-    expect(layout).toContain('href={`/app/sites/${siteId}/snippets`}');
+    expect(layout).toContain("siteLink('/snippets', 'Snippets'");
   });
 
   it('opens the editor with the site time zone', () => {

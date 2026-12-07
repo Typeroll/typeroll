@@ -126,3 +126,10 @@ it('rejects malformed responsive JSON before saving',async()=>{
   expect((await post({settings_section:'design','design_scales.type_size.xs':'{broken'})).status).toBe(400);
   expect(await read()).toEqual(before);
 });
+
+describe('the Save button of Site settings', () => {
+  it('appears for every section with settings, and not for Publishing, whose addresses have their own form', async () => {
+    const { SITE_SETTINGS_SECTIONS, sectionHasSettings } = await import('../../lib/site-settings-sections');
+    expect(SITE_SETTINGS_SECTIONS.filter(section => !sectionHasSettings(section.id)).map(section => section.id)).toEqual(['publishing']);
+  });
+});

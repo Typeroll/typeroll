@@ -119,6 +119,54 @@ function isActive(href: string, exact = false): boolean {
   return pathname === href || pathname.startsWith(href + '/');
 }
 
+// The site's navigation in three groups: what visitors read (Content), how
+// it looks (Design) and the website around it (Website). Overview and the AI
+// chat stay on top, ungrouped. Publishing is the Publishing section of Site
+// settings; that page marks the matching link when its sections change.
+interface SidebarLink { href: string; label: string; icon: string; active: boolean; accent?: boolean; settingsNav?: 'settings' | 'publishing' }
+interface SidebarGroup { id: string; label?: string; links: SidebarLink[] }
+const sitePath = `/app/sites/${siteId}`;
+const settingsPath = `${sitePath}/settings`;
+const onPublishingSection = pathname === settingsPath && Astro.url.searchParams.get('section') === 'publishing';
+const siteLink = (path: string, label: string, icon: string, extra: Partial<SidebarLink> = {}): SidebarLink =>
+  ({ href: `${sitePath}${path}`, label, icon, active: isActive(`${sitePath}${path}`), ...extra });
+const siteNavigation: SidebarGroup[] = siteId ? [
+  { id: 'site', links: [
+    siteLink('', 'Overview', 'LayoutDashboard', { active: isActive(sitePath, true) }),
+    ...(aiChatEnabled ? [siteLink('/ai', 'AI Chat', 'Sparkles', { accent: true })] : []),
+  ] },
+  { id: 'content', label: 'Content', links: [
+    siteLink('/pages', 'Pages', 'FileText', { active: isActive(`${sitePath}/pages`) || isActive(`${sitePath}/content-types`) }),
+    siteLink('/media', 'Media', 'Image'),
+    siteLink('/forms', 'Forms', 'Inbox'),
+    siteLink('/menus', 'Menus', 'ListTree'),
+    siteLink('/site-fields', 'Site fields', 'SlidersHorizontal'),
+    siteLink('/snippets', 'Snippets', 'Radio'),
+    siteLink('/workflows', 'Workflows', 'Workflow'),
+  ] },
+  { id: 'design', label: 'Design', links: [
+    siteLink('/templates', 'Page templates', 'FileSymlink'),
+    siteLink('/partials', 'Global blocks', 'Component'),
+    siteLink('/blocks', 'Block types', 'Box'),
+    siteLink('/fonts', 'Fonts', 'Type'),
+    siteLink('/styles', 'Styles', 'Palette'),
+    siteLink('/packages', 'Packages', 'Package'),
+    ...(canUseCollection ? [siteLink('/collection', 'Collection', 'Library')] : []),
+  ] },
+  { id: 'website', label: 'Website', links: [
+    siteLink('/settings', 'Site settings', 'Settings', {
+      active: !onPublishingSection && isActive(settingsPath) && !isActive(`${settingsPath}/extensions`),
+      settingsNav: 'settings',
+    }),
+    siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
+    siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
+    siteLink('/migration', 'Migration', 'ArrowDownToLine'),
+    ...(analyticsEnabled ? [siteLink('/insights', 'Insights', 'ChartLine')] : []),
+    ...extensionNavItems.map(({ installationId, page }) => siteLink(`/extensions/${installationId}/${page.id}`, page.label, 'AppWindow')),
+    ...(activePermission === 'admin' ? [siteLink('/settings/extensions', 'Extensions', 'PlugZap')] : []),
+  ] },
+] : [];
+
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
   .filter(Boolean)
@@ -160,7 +208,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       </button>
       <div class="app-shell__backdrop" data-shell-backdrop aria-hidden="true"></div>
       <aside class="app-sidebar" id="app-sidebar">
-        <div class="app-sidebar__scroll">
+        <div class="app-sidebar__scroll" data-scroll-fade>
         <div class="app-sidebar__top">
           <div class="app-sidebar__brand-row">
             <a href="/app" class="app-sidebar__brand" aria-label="Typeroll — go to dashboard">
@@ -182,110 +230,23 @@ const initials = (session.displayName ?? session.email ?? 'U')
           {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} />}
         </div>
 
-        <nav class="app-sidebar__nav" aria-label="Main navigation">
-          {siteId && (
-            <div class="app-sidebar__section">
-              <div class="app-sidebar__section-label">Manage site</div>
-              <a href={`/app/sites/${siteId}`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}`, true) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="LayoutDashboard" /></span>
-                <span>Overview</span>
-              </a>
-              <a href={`/app/sites/${siteId}/pages`} class:list={["app-sidebar__link", (isActive(`/app/sites/${siteId}/pages`) || isActive(`/app/sites/${siteId}/content-types`)) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="FileText" /></span>
-                <span>Pages</span>
-              </a>
-              <a href={`/app/sites/${siteId}/forms`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/forms`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Inbox" /></span>
-                <span>Forms</span>
-              </a>
-              <a href={`/app/sites/${siteId}/partials`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/partials`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Component" /></span>
-                <span>Global blocks</span>
-              </a>
-              <a href={`/app/sites/${siteId}/menus`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/menus`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ListTree" /></span>
-                <span>Menus</span>
-              </a>
-              <a href={`/app/sites/${siteId}/site-fields`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/site-fields`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="SlidersHorizontal" /></span>
-                <span>Site fields</span>
-              </a>
-              <a href={`/app/sites/${siteId}/snippets`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/snippets`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Radio" /></span>
-                <span>Snippets</span>
-              </a>
-              <a href={`/app/sites/${siteId}/fonts`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/fonts`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Type" /></span>
-                <span>Fonts</span>
-              </a>
-              <a href={`/app/sites/${siteId}/styles`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/styles`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Palette" /></span>
-                <span>Styles</span>
-              </a>
-              <a href={`/app/sites/${siteId}/blocks`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/blocks`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Box" /></span>
-                <span>Block types</span>
-              </a>
-              <a href={`/app/sites/${siteId}/templates`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/templates`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="FileSymlink" /></span>
-                <span>Page templates</span>
-              </a>
-              <a href={`/app/sites/${siteId}/packages`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/packages`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Package" /></span>
-                <span>Packages</span>
-              </a>
-              {canUseCollection && (
-                <a href={`/app/sites/${siteId}/collection`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/collection`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="Library" /></span>
-                  <span>Collection</span>
-                </a>
-              )}
-              <a href={`/app/sites/${siteId}/media`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/media`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Image" /></span>
-                <span>Media</span>
-              </a>
-              <a href={`/app/sites/${siteId}/redirects`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/redirects`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowRightLeft" /></span>
-                <span>Redirects</span>
-              </a>
-              <a href={`/app/sites/${siteId}/migration`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/migration`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowDownToLine" /></span>
-                <span>Migration</span>
-              </a>
-              <a href={`/app/sites/${siteId}/workflows`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/workflows`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Workflow" /></span>
-                <span>Workflows</span>
-              </a>
-              {analyticsEnabled && (
-                <a href={`/app/sites/${siteId}/insights`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/insights`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="ChartLine" /></span>
-                  <span>Insights</span>
-                </a>
-              )}
-              {extensionNavItems.map(({ installationId, page }) => (
-                <a href={`/app/sites/${siteId}/extensions/${installationId}/${page.id}`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/extensions/${installationId}/${page.id}`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="AppWindow" /></span>
-                  <span>{page.label}</span>
+        <nav class="app-sidebar__nav" aria-label="Main navigation" data-scroll-fade>
+          {siteNavigation.map((group) => (
+            <div class="app-sidebar__section" role={group.label ? 'group' : undefined} aria-labelledby={group.label ? `sidebar-group-${group.id}` : undefined} data-sidebar-group={group.id}>
+              {group.label && <div class="app-sidebar__section-label" id={`sidebar-group-${group.id}`}>{group.label}</div>}
+              {group.links.map((link) => (
+                <a
+                  href={link.href}
+                  class:list={["app-sidebar__link", link.accent && "app-sidebar__link--accent", link.active && "app-sidebar__link--active"]}
+                  aria-current={link.active ? 'page' : undefined}
+                  data-settings-nav={link.settingsNav}
+                >
+                  <span class="app-sidebar__link-icon" aria-hidden><Icon name={link.icon} /></span>
+                  <span>{link.label}</span>
                 </a>
               ))}
-              {aiChatEnabled && (
-                <a href={`/app/sites/${siteId}/ai`} class:list={["app-sidebar__link app-sidebar__link--accent", isActive(`/app/sites/${siteId}/ai`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="Sparkles" /></span>
-                  <span>AI Chat</span>
-                </a>
-              )}
-              <a href={`/app/sites/${siteId}/settings`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/settings`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Settings" /></span>
-                <span>Site settings</span>
-              </a>
-              {activePermission === 'admin' && (
-                <a href={`/app/sites/${siteId}/settings/extensions`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/settings/extensions`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="PlugZap" /></span>
-                  <span>Extensions</span>
-                </a>
-              )}
             </div>
-          )}
+          ))}
 
           {!siteId && (
             <div class="app-sidebar__section">
@@ -301,8 +262,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </div>
           )}
 
-          <div class="app-sidebar__section">
-            <div class="app-sidebar__section-label">Account</div>
+          <div class="app-sidebar__section" role="group" aria-labelledby="sidebar-group-account" data-sidebar-group="account">
+            <div class="app-sidebar__section-label" id="sidebar-group-account">Account</div>
             <a href="/app/settings" class:list={["app-sidebar__link", isActive('/app/settings', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="User" /></span>
               <span>Account</span>
@@ -311,9 +272,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Users" /></span>
               <span>Members</span>
             </a>
-            {serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class="app-sidebar__link">Organization access</a>}
+            {serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="ShieldCheck" /></span>
+              <span>Organization access</span>
+            </a>}
+            {/* The organization's publishing accounts; a site's own addresses are under Website → Publishing. */}
             {canManagePublishing && <a href="/app/settings/publishing" class:list={["app-sidebar__link", isActive('/app/settings/publishing', true) && "app-sidebar__link--active"]}>
-              <span class="app-sidebar__link-icon" aria-hidden><Icon name="PlugZap" /></span>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cloud" /></span>
               <span>Publishing</span>
             </a>}
             {canManagePublishing && <a href={AI_SETTINGS_PATH} class:list={["app-sidebar__link", isActive(AI_SETTINGS_PATH, true) && "app-sidebar__link--active"]}>
@@ -326,6 +291,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
                install showed that customers landing here for the first time
                can't find it — this top-level link saves the scroll. */}
             <a href="/app/settings/ai-connections" class:list={["app-sidebar__link", isActive('/app/settings/ai-connections', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cable" /></span>
               <span>AI connections</span>
             </a>
             <a href="/app/settings/api-keys" class:list={["app-sidebar__link", isActive('/app/settings/api-keys', true) && "app-sidebar__link--active"]}>
@@ -821,6 +787,18 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
       .app-sidebar__nav::-webkit-scrollbar { width: 6px; }
       .app-sidebar__nav::-webkit-scrollbar-thumb { background: var(--sb-border); border-radius: 999px; }
+      /* A fade at an edge where the list goes on, so it never looks complete
+         while links are hidden above or below. The script below sets the
+         attributes from the scroll position: the navigation scrolls on
+         desktop, the whole drawer on phones and tablets. */
+      [data-scroll-fade]:is([data-fade-top], [data-fade-bottom]) {
+        --fade-top: 0px;
+        --fade-bottom: 0px;
+        -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+      }
+      [data-scroll-fade][data-fade-top] { --fade-top: 28px; }
+      [data-scroll-fade][data-fade-bottom] { --fade-bottom: 44px; }
 
       .app-sidebar__section {
         padding: 8px 14px 2px;
@@ -1144,18 +1122,6 @@ const initials = (session.displayName ?? session.email ?? 'U')
         }
         .app-sidebar__top, .app-sidebar__user { flex-shrink: 0; }
         .app-sidebar__nav { flex: 1 0 auto; overflow-y: visible; padding-bottom: 20px; }
-        /* A fade at the bottom edge says the list goes on below. It covers
-           only the list's bottom padding once scrolled to the end. */
-        .app-sidebar__scroll::after {
-          content: '';
-          display: block;
-          position: sticky;
-          bottom: 0;
-          height: 20px;
-          margin-top: -20px;
-          background: linear-gradient(to bottom, rgba(22,22,26,0), var(--sb-bg));
-          pointer-events: none;
-        }
         .app-sidebar__close { display: inline-flex; }
         .app-sidebar .ws__menu, .app-sidebar .vp__menu {
           position: static;
@@ -1241,6 +1207,33 @@ const initials = (session.displayName ?? session.email ?? 'U')
         mql.addEventListener?.('change', (e) => {
           if (e.matches) setOpen(false);
         });
+      })();
+      (() => {
+        // Fade the edges of the sidebar list where it goes on (CSS in [data-scroll-fade]).
+        const lists = [...document.querySelectorAll<HTMLElement>('.app-sidebar [data-scroll-fade]')];
+        const update = (list: HTMLElement) => {
+          const hidden = list.scrollHeight - list.clientHeight;
+          list.toggleAttribute('data-fade-top', hidden > 1 && list.scrollTop > 1);
+          list.toggleAttribute('data-fade-bottom', hidden > 1 && list.scrollTop < hidden - 1);
+        };
+        const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => lists.forEach(update));
+        for (const list of lists) {
+          list.addEventListener('scroll', () => update(list), { passive: true });
+          // The list grows when a picker in it opens, so watch its parts too.
+          resize?.observe(list);
+          for (const child of list.children) resize?.observe(child);
+          update(list);
+        }
+        // On desktop, start with the current page's link in view. The phone
+        // and tablet drawer opens at its top, on Close and the pickers.
+        const active = document.querySelector<HTMLElement>('.app-sidebar__nav .app-sidebar__link--active');
+        const scroller = document.querySelector<HTMLElement>('.app-sidebar__nav');
+        if (active && scroller && scroller.scrollHeight - scroller.clientHeight > 1) {
+          const box = scroller.getBoundingClientRect();
+          const link = active.getBoundingClientRect();
+          if (link.bottom > box.bottom - 44) scroller.scrollTop += link.bottom - box.bottom + 60;
+          update(scroller);
+        }
       })();
     </script>
   </body>
