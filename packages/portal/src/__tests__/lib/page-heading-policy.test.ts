@@ -23,7 +23,7 @@ beforeEach(async () => {
 describe('Page heading write and preview boundaries', () => {
   it('rejects duplicate H1 at creation before persisting a Page', async () => {
     const { createPage } = await import('../../lib/page-create');
-    await expect(createPage(ctx, { title: 'Test', content_type: 'article', blocks: [heading] }, 'portal', 'editor')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Page template already provides') });
+    await expect(createPage(ctx, { title: 'Test', content_type: 'article', blocks: [heading] }, 'portal', 'editor')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('page template already shows the page title as the H1') });
     const { getStore } = await import('../../lib/datastore');
     expect(await getStore().listDocs(paths.pages(ctx.orgId, ctx.siteId))).toEqual([]);
   });
@@ -33,7 +33,7 @@ describe('Page heading write and preview boundaries', () => {
     const target = { kind: 'page' as const, id: page.id };
     const { mergeWorkingCopy, commitWorkingCopy, readWorkingCopy } = await import('../../lib/working-copy');
     await mergeWorkingCopy(ctx, target, { blocks: [heading] });
-    await expect(commitWorkingCopy(ctx, target, 'editor')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Change body H1') });
+    await expect(commitWorkingCopy(ctx, target, 'editor')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('"Body title" is also H1: change it to H2') });
     expect(await readWorkingCopy(ctx, target)).not.toBeNull();
     await mergeWorkingCopy(ctx, target, { blocks: [{ ...heading, data: { ...heading.data, level: 'h2' } }] });
     await commitWorkingCopy(ctx, target, 'editor');

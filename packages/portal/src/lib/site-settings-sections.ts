@@ -2,7 +2,7 @@ import type { SiteSettings } from '@typeroll/shared';
 
 /** The form's scope is explicit: saving one section never resets another. */
 export const SITE_SETTINGS_SECTIONS = [
-  { id: 'general', label: 'General', description: 'Your site name, identity and icons.' },
+  { id: 'general', label: 'General', description: 'Your site name, language, identity and icons.' },
   { id: 'design', label: 'Design', description: 'Colors, typography and rendering.' },
   { id: 'seo', label: 'SEO', description: 'Search visibility, sharing and structured data.' },
   { id: 'publishing', label: 'Publishing', description: 'Hosting, domains and preview addresses for this site.' },
@@ -15,9 +15,10 @@ export function isSiteSettingsSection(value: unknown): value is SiteSettingsSect
   return SITE_SETTINGS_SECTIONS.some(section => section.id === value);
 }
 export const SITE_SETTINGS_SECTION_FIELDS: Record<SiteSettingsSection, readonly (keyof SiteSettings)[]> = {
-  general: ['site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192'],
+  // Language and time zone are identity: what the site's own texts say and where the business is.
+  general: ['site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'language', 'time_zone'],
   design: ['colors', 'fonts', 'typography', 'design_scales', 'responsive_breakpoints', 'image_sizes_default', 'header_behavior', 'date_format', 'content_widths', 'footer_spacing', 'footer_min_spacing', 'motion'],
-  seo: ['default_seo_suffix', 'default_meta_description', 'default_og_image', 'language', 'time_zone', 'twitter_handle', 'organization', 'sitewide_noindex', 'sitewide_nofollow', 'seo_review', 'external_routes', 'robots_txt', 'ai_crawler_policy', 'trailing_slash'],
+  seo: ['default_seo_suffix', 'default_meta_description', 'default_og_image', 'twitter_handle', 'organization', 'sitewide_noindex', 'sitewide_nofollow', 'seo_review', 'external_routes', 'robots_txt', 'ai_crawler_policy', 'trailing_slash'],
   publishing: [], // staging_url lives on the Site; domains have their own lifecycle.
   integrations: ['cookie_consent'],
   access: ['agent_instructions'],

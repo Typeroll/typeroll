@@ -13,6 +13,7 @@ import { SiteHostingGroup } from '../../../../components/HostingGroups';
 import PublishingDomains from '../../../../components/PublishingDomains';
 import { organizationMembership } from '../../../../lib/organization-session';
 import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
+import { siteLanguageChoices } from '../../../../lib/site-language-choices';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -29,6 +30,8 @@ const scaleInput = (value: unknown): string => value && typeof value === 'object
 const typographyLabels: Record<string,string> = {ratio_mobile:'Phone scale ratio',ratio_desktop:'Desktop scale ratio',rhythm:'Spacing rhythm',line_length:'Maximum prose line length (ch)'};
 const settings = (await vstore.settings(orgId, siteId, versionId)) ?? defaultSiteSettings;
 const archived = isArchivedSite(site);
+const siteLanguage = settings.language || 'en';
+const languageChoices = siteLanguageChoices(siteLanguage);
 const render = renderVersionStatus(settings.render_version);
 // Same gate as POST /api/sites/{siteId}/render-version: design work.
 const canChangeRendering = ctx.design && !archived;
@@ -112,9 +115,32 @@ const domainBlocksArchiving =
         <label for="setting-icon_192">192×192 app icon URL</label>
         <input id="setting-icon_192" name="icon_192" value={settings.icon_192 ?? ''} />
       </div>
+    </div>
 
-
-
+    <div class="card stack" data-settings-section="general" hidden={section !== 'general'}>
+      <h2 style="font-size: 1.125rem;">Language and region</h2>
+      <div class="field">
+        <label for="setting-language">Site language</label>
+        <select id="setting-language" name="language" aria-describedby="setting-language-help setting-language-live">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === siteLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="setting-language-help" class="muted text-sm">The language of your pages and of the texts Typeroll writes on the site: the cookie banner, the 404 page, form messages, dates and screen-reader labels. It also sets <code>&lt;html lang&gt;</code> and the sharing locale. A page can have its own language in its settings.</p>
+        <p id="setting-language-live" class="muted text-sm">The editor preview shows a new language right away. The live site is built in advance, so it keeps the previous language until you deploy the site again.</p>
+      </div>
+      <details>
+        <summary>Another language tag or regional variant</summary>
+        <div class="field">
+          <label for="setting-language_tag">Language tag</label>
+          <input id="setting-language_tag" name="language_tag" placeholder="en-GB" pattern="[a-z]{2,3}(-[A-Za-z0-9]{2,8})?" aria-describedby="setting-language_tag-help" />
+          <p id="setting-language_tag-help" class="muted text-sm">A BCP 47 tag such as <code>en-GB</code> or <code>de-CH</code>, used instead of the choice above. A language without built-in texts gets English ones; write your own cookie banner text under Integrations.</p>
+        </div>
+      </details>
+      <div class="field">
+        <label for="setting-time_zone">Time zone</label>
+        <input id="setting-time_zone" name="time_zone" value={settings.time_zone ?? siteTimeZone(settings)} list="time-zones" required aria-describedby="setting-time_zone-help" />
+        <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
+        <p id="setting-time_zone-help" class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
+      </div>
     </div>
 
     <div class="card stack" data-settings-section="publishing" hidden={section !== 'publishing'}>
@@ -265,6 +291,7 @@ const domainBlocksArchiving =
 
     <div class="card stack" data-settings-section="seo" hidden={section !== 'seo'}>
       <h2 style="font-size: 1.125rem;">SEO defaults</h2>
+      <p class="muted text-sm">Fallback values used when a page doesn't set its own SEO. Yoast/RankMath/SEOPress/AIOSEO equivalents.</p>
       <div class="field">
         <label for="setting-robots_txt">robots.txt (leave blank for default)</label>
         <textarea id="setting-robots_txt" name="robots_txt" rows="3" style="font-family: var(--font-mono);">{settings.robots_txt ?? ''}</textarea>
@@ -302,8 +329,12 @@ const domainBlocksArchiving =
         <div class="field"><label for="seo-claims">Claims needing review (phrase | review instruction, one per line)</label><textarea id="seo-claims" name="seo_review.claims">{settings.seo_review?.claims?.map(rule => `${rule.phrase} | ${rule.guidance}`).join('\n') ?? ''}</textarea></div>
         <div class="field"><label for="seo-notes">Editorial constraints for reviewers (one per line)</label><textarea id="seo-notes" name="seo_review.notes">{settings.seo_review?.notes?.join('\n') ?? ''}</textarea></div>
       </details>
-      <label><input type="checkbox" name="sitewide_nofollow" checked={settings.sitewide_nofollow === true} /> Ask search engines not to follow links on this site (nofollow)</label>
-      <p class="muted text-sm">Fallback values used when a page doesn't set its own SEO. Yoast/RankMath/SEOPress/AIOSEO equivalents.</p>
+      <div class="field">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+          <input type="checkbox" name="sitewide_nofollow" checked={settings.sitewide_nofollow === true} style="width: auto; margin: 0;" />
+          <span>Ask search engines not to follow links on this site (nofollow)</span>
+        </label>
+      </div>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
           <input
@@ -315,15 +346,6 @@ const domainBlocksArchiving =
           <span>Hide every page from search engines (site-wide noindex)</span>
         </label>
         <p class="muted text-sm">Use for staging or review sites. This emits a noindex meta directive without changing robots.txt, so crawlers can still read the directive.</p>
-      </div>
-      <div class="field">
-        <label for="setting-language">Language</label>
-        <input id="setting-language" name="language" value={settings.language ?? 'en'} placeholder="en" />
-        <label for="setting-time_zone">Time zone</label>
-        <input id="setting-time_zone" name="time_zone" value={settings.time_zone ?? siteTimeZone(settings)} list="time-zones" required />
-        <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
-        <p class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
-        <p class="muted text-sm">BCP 47 tag — e.g. <code>en</code>, <code>sv</code>, <code>en-GB</code>. Sets the <code>&lt;html lang&gt;</code> attribute and the OpenGraph locale.</p>
       </div>
       <div class="field">
         <label for="setting-twitter_handle">Twitter / X handle</label>

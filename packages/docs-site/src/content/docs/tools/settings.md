@@ -16,7 +16,7 @@ Open your Site → **Settings**, then choose a section. On mobile, use the
 
 | Section      | What you can change                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------ |
-| General      | Site name, tagline, logo and icons                                                               |
+| General      | Site name, site language, time zone, tagline, logo and icons                                     |
 | Design       | Colors, typography, responsive widths, footer spacing, image sizes and render version            |
 | SEO          | Search visibility, title suffix, sharing metadata, structured data, paths and publication checks |
 | Publishing   | Hosting Group, website/media domains and preview address                                         |
@@ -29,6 +29,15 @@ Switching sections keeps your unsaved form edits while you stay on this page.
 each edited section before leaving or reloading. Settings are tied to the
 selected Site version unless a field is explicitly site-wide, such as the
 preview address. Publish to apply changes to the public site.
+
+The site language decides the texts Typeroll writes on the site itself: the
+cookie banner, the 404 page, form messages, dates and screen-reader labels.
+**General → Site language** lists the languages with built-in texts; **Another
+language tag or regional variant** takes any BCP 47 tag, such as `en-GB`. The
+editor preview shows a new language at once, but the live site is built in
+advance and keeps its previous language until the site is deployed again. A
+new site starts in the language chosen in the **New site** form, which
+suggests the language the organization's other sites use.
 
 Domains, rendering upgrades and access controls have their own actions. Saving
 general settings does not change the live domain or publish the website.

@@ -14,6 +14,10 @@ export function initializeSiteSettings() {
   const generations = new Map<SiteSettingsSection, number>();
   const messages = new Map<SiteSettingsSection, { text: string; error?: boolean }>();
   let saving: SiteSettingsSection | undefined;
+  const languageChoice = form.querySelector<HTMLSelectElement>('select[name="language"]');
+  const languageTag = form.querySelector<HTMLInputElement>('input[name="language_tag"]');
+  const languageValue = () => languageTag?.value.trim() || languageChoice?.value || '';
+  let savedLanguage = languageChoice ? languageValue() : undefined;
   document.querySelector('.settings-navigation')?.setAttribute('data-enhanced', '');
   form.noValidate = true; // Only validate the section being saved, including collapsed details.
 
@@ -90,6 +94,7 @@ export function initializeSiteSettings() {
     }
     saving = section;
     const generation = generations.get(section) ?? 0;
+    const language = savedLanguage === undefined ? undefined : languageValue();
     messages.set(section, { text: 'Saving…' });
     renderMessage();
     try {
@@ -103,7 +108,12 @@ export function initializeSiteSettings() {
       if ((generations.get(section) ?? 0) === generation) {
         dirty.delete(section);
         document.querySelector<HTMLElement>(`[data-settings-dirty="${section}"]`)!.hidden = true;
-        messages.set(section, { text: 'Saved. Publish the site when you want these changes to go live.' });
+        // The live site is static: its built-in texts change language only when it is built again.
+        const languageChanged = section === 'general' && language !== undefined && language !== savedLanguage;
+        if (languageChanged) savedLanguage = language;
+        messages.set(section, { text: languageChanged
+          ? 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.'
+          : 'Saved. Publish the site when you want these changes to go live.' });
         if (section !== 'publishing' && section !== 'access') announceSaved({ settings: true });
       } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
     } catch (error) {

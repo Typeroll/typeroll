@@ -58,17 +58,18 @@ export default function TemplateList({ siteId }: { siteId: string }) {
 
   return (
     <div style={shell}>
-      <header style={head}>
-        <h1 style={{ margin: 0, fontSize: '1.1rem' }}>Templates</h1>
+      <header className="app-header" style={head}>
+        <h1 style={{ margin: 0 }}>Templates</h1>
         <button type="button" onClick={() => setCreating(true)} style={primaryBtn}>
           <Plus size={14} /> New template
         </button>
       </header>
 
       <p style={muted}>
-        A template is a block tree that wraps a page's content. It contains at
-        least one block of type <code>template_content_slot</code>, which is
-        replaced by the page's own blocks at render time.
+        A template is the layout around a page's own blocks, such as the title,
+        breadcrumbs or a date. Its Page content block marks where the page's
+        blocks appear. Choose a template for a page in its settings, or make it a
+        content type's default.
       </p>
 
       {creating && (
@@ -79,7 +80,7 @@ export default function TemplateList({ siteId }: { siteId: string }) {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               style={input}
-              placeholder="blog_post"
+              placeholder="blog-post"
               autoFocus
             />
           </label>
@@ -132,12 +133,9 @@ export default function TemplateList({ siteId }: { siteId: string }) {
 }
 
 const shell: React.CSSProperties = {
-  padding: '2rem', maxWidth: 720, margin: '0 auto', color: 'var(--color-text)',
+  maxWidth: 760, color: 'var(--color-text)',
 };
-const head: React.CSSProperties = {
-  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-  marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem',
-};
+const head: React.CSSProperties = { marginBottom: '1rem' };
 const muted: React.CSSProperties = {
   color: 'var(--color-text-muted)', fontSize: '.9rem', margin: '0 0 1rem',
 };
@@ -147,11 +145,12 @@ const createCard: React.CSSProperties = {
 };
 const fieldLabel: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 4, marginBottom: '.75rem',
-  fontSize: '.75rem', color: 'var(--color-text-muted)',
+  fontSize: '.85rem', color: 'var(--color-text-muted)',
 };
+// 16px text and 44px targets: iOS Safari does not zoom into the form on focus.
 const input: React.CSSProperties = {
-  padding: '.4rem .6rem', background: 'var(--color-surface)', color: 'var(--color-text)',
-  border: '1px solid var(--color-border)', borderRadius: 6, fontSize: '.9rem',
+  minHeight: 44, padding: '.5rem .65rem', background: 'var(--color-surface)', color: 'var(--color-text)',
+  border: '1px solid var(--color-border)', borderRadius: 6, fontSize: '1rem',
 };
 const list: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0 };
 const row: React.CSSProperties = {

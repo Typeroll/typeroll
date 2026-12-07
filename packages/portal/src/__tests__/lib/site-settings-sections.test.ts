@@ -70,6 +70,24 @@ describe('independent Site settings sections', () => {
     expect((await post({ settings_section: 'general', site_name: 'Renamed' })).status).toBe(200);
     expect(await read()).toMatchObject({ design_scales: after!.design_scales, colors: after!.colors, fonts: after!.fonts });
   });
+  it('saves the site language and time zone in General, a typed tag over the choice', async () => {
+    const before = await read();
+    expect((await post({ settings_section: 'general', site_name: 'Original', tagline: 'Keep this', language: 'sv', language_tag: '', time_zone: 'Europe/Stockholm' })).status).toBe(200);
+    expect(await read()).toEqual({ ...before, language: 'sv', time_zone: 'Europe/Stockholm' });
+    expect((await post({ settings_section: 'general', site_name: 'Original', tagline: 'Keep this', language: 'en', language_tag: 'en-GB', time_zone: 'Europe/London' })).status).toBe(200);
+    expect(await read()).toMatchObject({ language: 'en-GB', time_zone: 'Europe/London' });
+    const refused = await post({ settings_section: 'general', site_name: 'Original', language: 'Swedish' });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toMatch(/BCP-47/);
+    expect(await read()).toMatchObject({ language: 'en-GB' });
+  });
+  it('keeps the language when SEO or an older General form without it is saved', async () => {
+    await post({ settings_section: 'general', site_name: 'Original', tagline: 'Keep this', language: 'sv', time_zone: 'Europe/Stockholm' });
+    const before = await read();
+    expect((await post({ settings_section: 'seo', language: 'de', time_zone: 'Europe/Berlin', sitewide_noindex: 'on' })).status).toBe(200);
+    expect((await post({ settings_section: 'general', site_name: 'Original', tagline: 'Keep this' })).status).toBe(200);
+    expect(await read()).toMatchObject({ language: before!.language, time_zone: before!.time_zone });
+  });
   it('accepts only CSS colours for the palette', async () => {
     const before = await read();
     for (const bad of ['red;}body{display:none', 'url(https://example.com/a.png)']) {

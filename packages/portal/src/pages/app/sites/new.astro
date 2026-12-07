@@ -8,7 +8,8 @@ import NewSiteFromTemplate from '../../../components/NewSiteFromTemplate.tsx';
 import { getStore } from '../../../lib/datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from '../../../lib/member-role';
 import { listCollection } from '../../../lib/collections/collections';
-import { isArchivedSite, paths, type Site } from '@typeroll/shared';
+import { isArchivedSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
+import { siteLanguageChoices, suggestedSiteLanguage } from '../../../lib/site-language-choices';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -21,10 +22,18 @@ const canManageAi = membership?.role === 'owner' || membership?.role === 'admin'
 // A new site can start as a copy of another site of this organization, or
 // from a whole-site package of the collection (owners, administrators and
 // builders, like the collection itself) or a .typeroll file.
-const sourceSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
-  .filter(site => site.id && !isArchivedSite(site))
+const activeSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
+  .filter(site => site.id && !isArchivedSite(site));
+const sourceSites = activeSites
   .map(site => ({ id: site.id, name: site.name || site.id }))
   .sort((a, b) => a.name.localeCompare(b.name));
+// A new site starts in the language the organization's sites already use
+// (or the browser's); the forms show it so it is a visible choice.
+const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
+  (await getStore().getDoc<SiteSettings>(paths.settings(session.orgId, site.id)).catch(() => null))?.language ?? site.language));
+const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
+const languageChoices = siteLanguageChoices(suggestedLanguage);
+const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
 const access = await resolveOwnerOrgAccess(session.orgId, session.userId);
 const sourcePackages = siteDesignAccess(access.permission, access.role)
   ? (await listCollection(session.orgId, { previewBase: '' })).filter(entry => entry.kind === 'package').map(entry => ({
@@ -52,6 +61,13 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
       <div class="field">
         <label for="domain">Primary domain (optional)</label>
         <input id="domain" name="domain" placeholder="example.com" />
+      </div>
+      <div class="field">
+        <label for="language">Site language</label>
+        <select id="language" name="language" aria-describedby="language-help">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="language-help" class="muted text-sm">{languageHelp}</p>
       </div>
       <button type="submit" class="btn">Create site</button>
     </form>
@@ -81,6 +97,13 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
       <div class="field">
         <label for="plan_desc">Business description</label>
         <textarea id="plan_desc" name="business_description" required rows="3" placeholder="A small hair salon in downtown Portland…"></textarea>
+      </div>
+      <div class="field">
+        <label for="plan_language">Site language</label>
+        <select id="plan_language" name="language" aria-describedby="plan-language-help">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="plan-language-help" class="muted text-sm">{languageHelp}</p>
       </div>
       {!aiForNewSites && <div role="status" data-ai-planning-unavailable>
         <p>Planning with AI needs your organization’s own Anthropic API key with “All sites, including sites created later” selected.</p>

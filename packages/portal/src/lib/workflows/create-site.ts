@@ -6,7 +6,7 @@
 // Unlike lib/site-create's blank-site bootstrap, no home page or header and
 // footer are seeded: the workflow produces the site's content.
 
-import { defaultSiteSettings, newSiteStyles, paths } from '@typeroll/shared';
+import { defaultSiteSettings, newSiteStyles, paths, siteTimeZone } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { requireImportStorage } from '../media/import-policy';
@@ -82,7 +82,9 @@ export async function createSiteWithWorkflow(input: {
     created_at: new Date().toISOString(),
   };
   await store.updateDoc(paths.site(orgId, siteId), site);
-  await store.setDoc(paths.settings(orgId, siteId), { ...defaultSiteSettings, styles: newSiteStyles(), site_name: request.name, ...(request.language ? { language: request.language } : {}) });
+  // Like a blank site (site-create.ts): the usual time zone for the language, changed in Settings when the business is elsewhere.
+  await store.setDoc(paths.settings(orgId, siteId), { ...defaultSiteSettings, styles: newSiteStyles(), site_name: request.name, ...(request.language ? { language: request.language } : {}),
+    time_zone: siteTimeZone({ language: request.language ?? defaultSiteSettings.language }) });
 
   const def = request.kind === 'migration' ? migrationWorkflow : sitePlanningWorkflow;
   const config: Record<string, unknown> = request.kind === 'migration'

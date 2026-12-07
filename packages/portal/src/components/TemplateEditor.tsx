@@ -325,7 +325,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
         </div>
         <div className="block-editor__actions">
           {!isGlobal && !hasContentSlot && (draft.blocks ?? []).length > 0 && (
-            <span className="template-editor__warn" title="This template has no template_content_slot — page content will render at the end">
+            <span className="template-editor__warn" title="This template has no Page content block, so the page's own blocks render at the end">
               ⚠ No content slot
             </span>
           )}
@@ -431,7 +431,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
                 <p>A global block shows on the pages that use it, so the preview needs one of them. No page uses this block yet: add it from a page's block library under Global blocks, and it appears here.</p>
               </> : <>
                 <p>A template only renders around a page, and no page uses this one yet. Choose it for a page (or as a content type's default) and that page appears here.</p>
-                <p>Blocks of type <code>template_content_slot</code> are replaced by the page's own blocks.</p>
+                <p>The Page content block is replaced by the page's own blocks.</p>
               </>}
             </div>
           </div>}
@@ -468,7 +468,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
             <div className="template-editor__empty">
               <p style={{ color: '#e4e4e7' }}>No block selected.</p>
               <p>
-                {isGlobal ? 'Select a block under Structure to edit it, or add one.' : 'Add a content slot first, then build blocks around it.'}
+                {isGlobal || hasContentSlot ? 'Select a block under Structure to edit it, or add one.' : 'Add a Page content block first, then build blocks around it.'}
               </p>
               {isGlobal && !isLayout && <GlobalBlockUsage siteId={siteId} usage={usage} />}
             </div>

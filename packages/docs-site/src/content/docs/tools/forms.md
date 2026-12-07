@@ -295,7 +295,7 @@ label.
 ### Visitor messages
 
 Everything a visitor reads that you did not write yourself follows the site's
-language (**Settings → SEO → Language**): Swedish on sites whose language is `sv`,
+language (**Settings → General → Site language**): Swedish on sites whose language is `sv`,
 English otherwise. That covers button defaults, validation messages, errors
 such as "Vänta en stund och försök igen." for a step sent too quickly, the
 fallback when something goes wrong and the confirmation page shown without

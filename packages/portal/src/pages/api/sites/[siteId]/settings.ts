@@ -9,6 +9,7 @@ import type { SiteSettings } from '@typeroll/shared';
 import { normalizeOrganization, normalizeStagingUrl, normalizeTwitterHandle } from '../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../lib/fonts/font-library';
 import { handoverWriteErrors, normalizedHandover } from '../../../../lib/site-handover-write';
+import { parseSiteLanguage } from '../../../../lib/site-create-input';
 
 export const POST: APIRoute = async ({ request, cookies, params, redirect, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -104,6 +105,15 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
   });
   const content_widths = contentWidthEntries.length ? Object.fromEntries(contentWidthEntries) : undefined;
   if (includesSection('design') && content_widths) { const error = contentWidthsError(content_widths); if (error) return new Response(error, { status: 400 }); }
+  // General sends a language choice and, optionally, a tag that replaces it
+  // (en-GB, de-CH). A save without either keeps the site's language.
+  const languageInput = String(form.get('language_tag') ?? '').trim() || String(form.get('language') ?? '').trim();
+  let language = existing.language;
+  if (languageInput) {
+    const parsed = parseSiteLanguage(languageInput);
+    if (parsed.error === undefined) language = parsed.language;
+    else if (includesSection('general')) return new Response(parsed.error, { status: 400 });
+  }
   const next: SiteSettings = {
     ...existing,
     responsive_breakpoints,
@@ -122,7 +132,7 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     default_meta_description: String(form.get('default_meta_description') ?? '') || undefined,
     image_sizes_default: String(form.get('image_sizes_default') ?? '') || undefined,
     default_og_image: String(form.get('default_og_image') ?? '') || undefined,
-    language: String(form.get('language') ?? 'en') || 'en',
+    language,
     twitter_handle: normalizeTwitterHandle(String(form.get('twitter_handle') ?? '')),
     organization,
     scripts_head: String(form.get('scripts_head') ?? '') || undefined,
@@ -139,7 +149,8 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     // medium is the default and is stored as an absent value.
     date_format: ['long', 'numeric', 'iso'].includes(String(form.get('date_format'))) ? String(form.get('date_format')) : undefined,
     // Never empty: an empty or unknown value keeps the zone the site has (or the usual one for its language).
-    time_zone: (() => { const value = String(form.get('time_zone') ?? '').trim(); return value && !timeZoneError(value) ? value : siteTimeZone({ time_zone: existing.time_zone, language: form.get('language') ?? existing.language }); })(),
+    // A save without the field (another section) keeps the zone as it is.
+    time_zone: (() => { if (!form.has('time_zone')) return existing.time_zone; const value = String(form.get('time_zone') ?? '').trim(); return value && !timeZoneError(value) ? value : siteTimeZone({ time_zone: existing.time_zone, language }); })(),
     content_widths,
     footer_spacing,
     footer_min_spacing,

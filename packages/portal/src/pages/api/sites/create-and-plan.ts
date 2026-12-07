@@ -18,6 +18,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     parsed = parseSiteWorkflowRequest('site_planning', {
       name: String(form.get('name') ?? ''),
       business_description: String(form.get('business_description') ?? ''),
+      ...(typeof form.get('language') === 'string' && form.get('language') ? { language: form.get('language') } : {}),
     });
   } catch (error) {
     if (error instanceof SiteWorkflowInputError) return new Response(error.message, { status: 400 });
