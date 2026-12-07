@@ -126,21 +126,33 @@ export async function prepareImageUpload(file: File, deps: HeicConversionDeps = 
   try { header = await deps.readHeader(file); } catch { return unchanged; }
   if (sniffImageFormat(header) !== 'heic') return unchanged;
   onConverting?.();
-  let picture: DecodedPicture | null = null;
-  try { picture = await deps.decode(file); } catch { picture = null; }
-  if (!picture) return unchanged;
-  try {
-    if (!(picture.width > 0) || !(picture.height > 0)) return unchanged;
-    const size = canvasSize(picture.width, picture.height);
-    const blob = await deps.encode(picture, size.width, size.height, HEIC_JPEG_QUALITY);
-    if (!blob || !blob.size) return unchanged;
-    return {
-      file: new File([blob], jpegFilename(file.name), { type: 'image/jpeg', lastModified: file.lastModified }),
-      converted: true, note: HEIC_CONVERTED_NOTE,
-    };
-  } catch {
-    return unchanged;
-  } finally {
-    picture.close();
-  }
+  return oneConversionAtATime(async () => {
+    let picture: DecodedPicture | null = null;
+    try { picture = await deps.decode(file); } catch { picture = null; }
+    if (!picture) return unchanged;
+    try {
+      if (!(picture.width > 0) || !(picture.height > 0)) return unchanged;
+      const size = canvasSize(picture.width, picture.height);
+      const blob = await deps.encode(picture, size.width, size.height, HEIC_JPEG_QUALITY);
+      if (!blob || !blob.size) return unchanged;
+      return {
+        file: new File([blob], jpegFilename(file.name), { type: 'image/jpeg', lastModified: file.lastModified }),
+        converted: true, note: HEIC_CONVERTED_NOTE,
+      };
+    } catch {
+      return unchanged;
+    } finally {
+      picture.close();
+    }
+  });
+}
+
+// A full-resolution decode of a 48 MP photo holds about 190 MB, so uploads that
+// run side by side convert their HEIC photos one at a time; several at once
+// can make iOS end the tab and the uploads with it.
+let conversionQueue: Promise<unknown> = Promise.resolve();
+function oneConversionAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const run = conversionQueue.then(task, task);
+  conversionQueue = run.catch(() => undefined);
+  return run;
 }

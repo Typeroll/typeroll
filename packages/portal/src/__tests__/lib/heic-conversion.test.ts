@@ -76,3 +76,24 @@ it('names the JPEG after the chosen file', () => {
   expect(jpegFilename('Summer party.heif')).toBe('Summer party.jpg');
   expect(jpegFilename('.heic')).toBe('image.jpg');
 });
+
+describe('prepareImageUpload concurrency', () => {
+  it('converts HEIC photos one at a time', async () => {
+    const { prepareImageUpload } = await import('../../lib/media/heic-conversion');
+    let running = 0;
+    let most = 0;
+    const deps = {
+      readHeader: async () => IPHONE_HEIC,
+      decode: async () => {
+        running += 1; most = Math.max(most, running);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        return { width: 10, height: 10, close: () => { running -= 1; } };
+      },
+      encode: async () => new Blob(['jpeg'], { type: 'image/jpeg' }),
+    };
+    const files = [1, 2, 3, 4].map(n => new File(['x'], `IMG_${n}.HEIC`, { type: 'image/heic' }));
+    const results = await Promise.all(files.map(file => prepareImageUpload(file, deps as never)));
+    expect(results.every(result => result.converted)).toBe(true);
+    expect(most).toBe(1);
+  });
+});
