@@ -167,6 +167,19 @@ describe('uploading from the picker', () => {
     expect(asked.some(url => url.includes('upload-url'))).toBe(false);
   });
 
+  it('refuses a text file named like a photo before sending it, without asking for its name or alt text', async () => {
+    const asked = library({});
+    void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+    await settle();
+    await pickFile(new File(['not an image\n'], 'broken.jpg', { type: 'image/jpeg' }));
+    await vi.waitFor(() => expect(document.querySelector('.tr-mp__problem')?.textContent).toContain('broken.jpg is not a picture'));
+    expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(true);
+    const fields = [...document.querySelectorAll<HTMLElement>('.tr-mp__field')];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.every(field => field.hidden)).toBe(true);
+    expect(asked.some(url => url.includes('upload-url'))).toBe(false);
+  });
+
   it('explains what to do with a phone video the library cannot take, without sending it', async () => {
     const asked = library({});
     void openMediaPicker({ siteId: 'site' });

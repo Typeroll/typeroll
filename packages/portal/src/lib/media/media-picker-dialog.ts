@@ -400,6 +400,10 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     if (!problem) void fileImageContentProblem(file, type).then((found) => {
       if (!found || done || !problemBox.isConnected || sending) return;
       problemBox.textContent = found.message; problemBox.hidden = false; send.disabled = true;
+      // Like any other refusal: no name or alt text to fill in for a file that cannot be sent.
+      const typing = fields.some(field => field.contains(document.activeElement));
+      for (const field of fields) field.hidden = true;
+      if (typing) back.focus();
     });
 
     let pending: UploadInfo | null = null;
