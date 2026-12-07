@@ -47,6 +47,7 @@ import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
+import SharingImageField from './SharingImageField';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
 import FieldInput, { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
@@ -1976,18 +1977,11 @@ function MetaPanel({
           onChange={(e) => onChange('og_description', e.target.value)} placeholder="Uses the meta description when empty" />
       </div>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-og-image" style={fieldLabel}>OG image (URL)</label>
-        <input id="block-og-image"
-          style={textInput}
-          value={draft.og_image ?? ''}
-          onChange={(e) => onChange('og_image', e.target.value)}
-          placeholder="https://…"
-        />
-      </div>
+      <SharingImageField id="block-og-image" siteId={siteId} theme="dark" groupStyle={fieldGroup} labelStyle={fieldLabel}
+        value={draft.og_image} onChange={(value) => onChange('og_image', value)} />
 
       <div style={fieldGroup}>
-        <label htmlFor="block-og-alt" style={fieldLabel}>OG image alt text</label>
+        <label htmlFor="block-og-alt" style={fieldLabel}>Sharing image alt text</label>
         <input id="block-og-alt"
           style={textInput}
           value={draft.seo_image_alt ?? ''}

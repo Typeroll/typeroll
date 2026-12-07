@@ -13,6 +13,7 @@ import { EditorView } from '@codemirror/view';
 import HistoryPanel from './HistoryPanel';
 import SerpPreview from './SerpPreview';
 import OgPreview from './OgPreview';
+import SharingImageField from './SharingImageField';
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import ChatInterface from './ChatInterface';
@@ -514,14 +515,11 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 <label htmlFor="html-og-description">Sharing description</label>
                 <textarea id="html-og-description" value={draft.og_description ?? ''} onChange={(e) => update('og_description', e.target.value)} placeholder="Uses the meta description when empty" rows={3} />
               </div>
+              <SharingImageField id="html-og-image" siteId={siteId} theme="light"
+                value={draft.og_image} onChange={(value) => update('og_image', value)} />
               <div className="field">
-                <label>OG image URL</label>
-                <input value={draft.og_image ?? ''} onChange={(e) => update('og_image', e.target.value)} />
-                <p className="muted text-sm">Must be a raster image (PNG/JPG, ~1200×630). SVGs don't render correctly on most social platforms.</p>
-              </div>
-              <div className="field">
-                <label>OG image alt text</label>
-                <input
+                <label htmlFor="html-og-alt">Sharing image alt text</label>
+                <input id="html-og-alt"
                   value={draft.seo_image_alt ?? ''}
                   onChange={(e) => update('seo_image_alt', e.target.value)}
                   placeholder="Uses the image description when empty."
