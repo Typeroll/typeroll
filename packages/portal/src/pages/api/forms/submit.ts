@@ -45,7 +45,7 @@ import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
 import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
-import { completedRetentionFields, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays } from '../../../lib/form-submissions';
+import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays } from '../../../lib/form-submissions';
 import {
   verifyFormToken,
   isFormsSigningConfigured,
@@ -627,6 +627,12 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
   // the first ones that arrive, and handed to app actions as `attribution`.
   const posted = postedAttribution(data);
   const attribution = Object.keys(sanitizeAttribution(existing?.attribution)).length ? null : (Object.keys(posted).length ? posted : null);
+  // The wording of the consent checkboxes ticked on this step, from the form
+  // definition this step was validated against, never from the post
+  // (lib/form-submissions). Earlier steps' records are kept.
+  const stepConsents = consentRecords(current, accepted, now.toISOString());
+  const consents = Object.keys(stepConsents).length
+    ? { ...((existing?.consents as Record<string, unknown> | undefined) ?? {}), ...stepConsents } : null;
   // A completed submission is kept until deleted unless the site opted into
   // a retention period (lib/form-submissions).
   const completion = next ? null : completedRetentionFields(
@@ -650,6 +656,7 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
         ...expiry,
         ...(!next?pendingCompletion(form):{}),
         ...(attribution ? { attribution } : {}),
+        ...(consents ? { consents } : {}),
         updated_at: now.toISOString(),
       },
     );
@@ -664,6 +671,7 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
       step: current.id,
       ...(!next?pendingCompletion(form):{}),
       ...(attribution ? { attribution } : {}),
+      ...(consents ? { consents } : {}),
       // No IP address or user agent: abuse limits use them in memory only.
       created_at: now.toISOString(),
       updated_at: now.toISOString(),

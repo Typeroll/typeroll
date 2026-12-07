@@ -92,7 +92,11 @@ the list as configured. See
 
 ## Privacy and retention
 
-A submission stores the answers, its status and step, and timestamps. The
+A submission stores the answers, its status and step, and timestamps. When the
+visitor ticks a consent checkbox, it also stores the wording of that checkbox
+as the saved form had it when the answer arrived (`consents`), so you can show
+what the person agreed to. Forms → Submissions shows it under the answer, and
+names each answer by its field label. The
 visitor's IP address and browser are used in memory for rate limiting only and
 are not stored. Submissions saved before this change may still hold them: API
 and MCP responses never return the IP address, and only site administrators see

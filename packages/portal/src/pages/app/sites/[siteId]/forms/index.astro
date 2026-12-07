@@ -40,9 +40,8 @@ const formNames = Object.fromEntries(forms.map((f) => [f.id, f.name]));
     <div>
       <h1>Forms</h1>
       <p class="muted text-sm" style="max-width: 720px;">
-        Contact forms, lead funnels, and their submissions. Configure
-        post-submission email and webhook actions per form on the
-        <a href={`/app/sites/${siteId}/forms`}>form</a> page, after setting up an
+        Contact forms, lead funnels and their submissions. Open a form to edit its fields,
+        its email and webhook actions and to read its submissions. Email actions need an{' '}
         <a href={`/app/sites/${siteId}/settings/email`}>email connector</a>.
       </p>
     </div>

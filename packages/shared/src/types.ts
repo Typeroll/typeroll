@@ -1815,6 +1815,24 @@ export interface FormSubmission {
   expires_at?: string | null;
   /** Legacy (admins only): the visitor's browser, truncated. No longer stored. */
   user_agent?: string;
+  /**
+   * The wording of each consent checkbox (form/consent) the visitor ticked,
+   * keyed by field name, recorded when the step with it was accepted.
+   * Submissions received before Core 0.3.96 have none.
+   */
+  consents?: Record<string, FormSubmissionConsent>;
+}
+
+/** The consent wording recorded with a submission (FormSubmission.consents). */
+export interface FormSubmissionConsent {
+  /** The consent text as visitors read it, without markup. */
+  text: string;
+  /** The same text as the form renders it, links included, after sanitizing. */
+  html: string;
+  /** The form step that showed the checkbox. */
+  step: string;
+  /** When the step with the ticked checkbox was accepted (ISO). */
+  accepted_at: string;
 }
 
 /** Operational log for one generic form-webhook event. While a delivery is

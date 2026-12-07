@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { Inbox, Trash2, Plus, Mail } from 'lucide-react';
+import { formIdFromName } from '../lib/forms/form-id';
 
 interface FormRow {
   id: string;
@@ -31,6 +32,8 @@ export default function FormsManager({ siteId, initialForms, canWrite, startCrea
   const [creating, setCreating] = useState(startCreating && canWrite);
   const [id, setId] = useState('');
   const [name, setName] = useState('');
+  // The ID follows the name until someone edits the ID itself.
+  const [idEdited, setIdEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -39,7 +42,7 @@ export default function FormsManager({ siteId, initialForms, canWrite, startCrea
     setError(null);
     const fid = id.trim();
     if (!ID_RE.test(fid)) {
-      setError('id must be lowercase, start with a letter, [a-z0-9_-]');
+      setError('The ID must start with a letter and use only lowercase letters, digits, "-" and "_" (at most 63 characters).');
       return;
     }
     setBusy(true);
@@ -124,16 +127,21 @@ export default function FormsManager({ siteId, initialForms, canWrite, startCrea
           <form onSubmit={createForm} className="card stack" style={{ maxWidth: 480 }}>
             <h2 style={{ fontSize: '1rem' }}>New form</h2>
             <label className="field">
-              <span>ID (URL-safe, immutable)</span>
-              <input value={id} onChange={(e) => setId(e.target.value)} placeholder="contact" autoFocus />
+              <span>Name</span>
+              <input value={name} placeholder="Contact form" autoFocus
+                onChange={(e) => { setName(e.target.value); if (!idEdited) setId(formIdFromName(e.target.value)); }} />
             </label>
             <label className="field">
-              <span>Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Contact form" />
+              <span>ID</span>
+              <input value={id} placeholder="contact" aria-describedby="new-form-id-help"
+                onChange={(e) => { setId(e.target.value); setIdEdited(e.target.value !== ''); }} />
+              <span id="new-form-id-help" className="muted text-sm">
+                Made from the name. Used by the Form block, the API and agents, and cannot be changed later.
+              </span>
             </label>
             <div className="row" style={{ gap: '0.5rem' }}>
               <button type="submit" className="btn btn-primary" disabled={busy}>Create</button>
-              <button type="button" className="btn btn--secondary" onClick={() => { setCreating(false); setError(null); }}>Cancel</button>
+              <button type="button" className="btn btn--secondary" onClick={() => { setCreating(false); setError(null); setIdEdited(false); }}>Cancel</button>
             </div>
           </form>
         ) : (

@@ -33,9 +33,11 @@
 //     completion) lets the store's TTL remove them. Partials saved before
 //     `delete_at` existed get it when a read meets them.
 
-import { paths } from '@typeroll/shared';
-import type { Form, FormSubmission, FormWebhookDelivery, Site } from '@typeroll/shared';
+import { Parser } from 'htmlparser2';
+import { collectStepFields, paths } from '@typeroll/shared';
+import type { Block, Form, FormStep, FormSubmission, FormSubmissionConsent, FormWebhookDelivery, Site } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { sanitizeBody } from './sanitize';
 
 export const SUBMISSIONS_DEFAULT_LIMIT = 50;
 export const SUBMISSIONS_MAX_LIMIT = 200;
@@ -57,6 +59,91 @@ type StoredSubmission = FormSubmission & {
   delete_at?: unknown;
   intake?: unknown;
 };
+
+// ─── Consent wording ────────────────────────────────────────────────────────
+// A ticked consent checkbox stores "yes"; as proof of what the visitor agreed
+// to, the submission also records the checkbox's wording (`consents`, keyed
+// by field name). The submit endpoint resolves it on the server from the
+// form definition it validates the posted step against, at the moment the
+// step is accepted, so nothing the browser sends can change it and the
+// published forms runtime stays as it is. Forms have no revision number, so
+// the text itself is the record. Older submissions have no `consents` and
+// read as before.
+
+/** Visible text of consent markup on one line: tags dropped, entities decoded, whitespace collapsed. */
+export function consentPlainText(html: string): string {
+  let text = '';
+  const parser = new Parser({
+    onopentag(name) { if (name === 'br' || name === 'p' || name === 'li') text += ' '; },
+    ontext(value) { text += value; },
+  }, { decodeEntities: true });
+  parser.end(html);
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function consentBlocks(blocks: Block[] | undefined, out: Block[] = []): Block[] {
+  for (const block of blocks ?? []) {
+    if (block.type === 'form/consent') out.push(block);
+    consentBlocks(block.children, out);
+    for (const slot of block.slots ?? []) consentBlocks(slot, out);
+  }
+  return out;
+}
+
+/**
+ * The wording of every consent checkbox on `step` that the accepted answers
+ * tick, keyed by field name: the text as the form renders it (sanitized
+ * markup, links included) and as plain text. A checkbox without text is
+ * left out rather than recorded with a made-up wording.
+ */
+export function consentRecords(step: Pick<FormStep, 'id' | 'blocks'>, accepted: Record<string, unknown>, acceptedAt: string): Record<string, FormSubmissionConsent> {
+  const records: Record<string, FormSubmissionConsent> = {};
+  for (const block of consentBlocks(step.blocks)) {
+    const data = (block.data ?? {}) as Record<string, unknown>;
+    const name = String(data.name ?? '').trim();
+    const value = name ? accepted[name] : undefined;
+    if (!name || value === undefined || value === null || value === '' || value === false) continue;
+    const html = typeof data.text === 'string' ? sanitizeBody(data.text).trim() : '';
+    const text = consentPlainText(html);
+    if (!text) continue;
+    records[name] = { text, html, step: step.id, accepted_at: acceptedAt };
+  }
+  return records;
+}
+
+/** A form field as the submissions inbox names it: its label, with the field name the data is keyed by. */
+export interface SubmissionField {
+  name: string;
+  label: string;
+  /** The wire type (text, email, tel, gdpr_consent, …). */
+  type: string;
+  step: string;
+}
+
+/**
+ * The form's current fields in step order, so a reader can show labels for
+ * the field names a submission's `data` is keyed by. A consent checkbox's
+ * label is its text without markup. A name that is no longer on the form has
+ * no entry; show the name itself then.
+ */
+export function submissionFields(form: Pick<Form, 'steps'> | null | undefined): SubmissionField[] {
+  const seen = new Set<string>();
+  const fields: SubmissionField[] = [];
+  for (const step of form?.steps ?? []) {
+    for (const field of collectStepFields(step.blocks)) {
+      if (seen.has(field.name)) continue;
+      seen.add(field.name);
+      const label = field.type === 'gdpr_consent' ? consentPlainText(sanitizeBody(String(field.label ?? ''))) : String(field.label ?? '').trim();
+      fields.push({ name: field.name, label: label || field.name, type: String(field.type), step: step.id });
+    }
+  }
+  return fields;
+}
+
+/** The fields of a stored form (empty when it does not exist). */
+export async function loadSubmissionFields(orgId: string, siteId: string, formId: string): Promise<SubmissionField[]> {
+  return submissionFields(await getStore().getDoc<Form>(`${paths.forms(orgId, siteId)}/${formId}`));
+}
 
 /** Validation message for a retention value, or null when it is valid (null clears). */
 export function submissionRetentionError(value: unknown): string | null {
@@ -241,12 +328,13 @@ export async function listFormSubmissions(
   siteId: string,
   formId: string,
   options: { limit?: unknown; cursor?: string | null; isAdmin: boolean },
-): Promise<{ submissions: SubmissionView[]; next_cursor: string | null; form_id: string }> {
+): Promise<{ submissions: SubmissionView[]; next_cursor: string | null; form_id: string; fields: SubmissionField[] }> {
   const limit = submissionsLimit(options.limit);
   const after = decodeCursor(options.cursor);
-  const [all, days] = await Promise.all([
+  const [all, days, fields] = await Promise.all([
     getStore().listDocs<StoredSubmission>(paths.submissions(orgId, siteId)),
     loadRetentionDays(orgId, siteId),
+    loadSubmissionFields(orgId, siteId, formId),
   ]);
   const now = Date.now();
   const expired = all.filter((submission) => isExpired(submission, days, now));
@@ -267,6 +355,7 @@ export async function listFormSubmissions(
     submissions: options.isAdmin ? await withDeliveries(orgId, siteId, slice) : slice,
     next_cursor,
     form_id: formId,
+    fields,
   };
 }
 

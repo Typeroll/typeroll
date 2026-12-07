@@ -4,7 +4,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../../../lib/access';
-import { deleteFormSubmission, readFormSubmission } from '../../../../../../../lib/form-submissions';
+import { deleteFormSubmission, loadSubmissionFields, readFormSubmission } from '../../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -14,7 +14,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   if (!formId || !submissionId) return json({ error: 'Missing id' }, 400);
   const submission = await readFormSubmission(owner_org_id, site.id, formId, submissionId, guard.value.permission === 'admin');
   if (!submission) return json({ error: 'Not found' }, 404);
-  return json({ submission });
+  return json({ submission, fields: await loadSubmissionFields(owner_org_id, site.id, formId) });
 };
 
 export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
