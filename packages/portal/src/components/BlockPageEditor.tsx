@@ -619,14 +619,16 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     } catch (e) { setError((e as Error).message); setStatus('error'); }
   }
 
-  // A collection entry goes after the selected block, else at the end; the
-  // server writes it into the working copy, so reload the draft from there.
+  // A collection entry goes to the Insert place shown above the library (after
+  // the selected block by default, else at the end); the server writes it into
+  // the working copy, so reload the draft from there.
   async function insertFromCollection(entry: CollectionEntryView): Promise<CollectionInsertResult> {
     if (structureLocked) throw new Error(STRUCTURE_LOCKED_NOTE);
     await blockWrite.current.catch(() => {});
     await fieldFlush.current?.();
+    const target = takeInsertTarget();
     return enqueueWrite(async () => {
-      const result = await collection.insertIntoPage(entry.id, page.id, selectedIdRef.current);
+      const result = await collection.insertIntoPage(entry.id, page.id, target);
       const res = await fetch(`${resourceUrl}/blocks`, { headers: { accept: 'application/json' } });
       const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
       if (body.blocks) {
@@ -1615,6 +1617,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               draft={draft}
               onChange={updateMeta}
               beforeLeave={flushPendingDraft}
+              beforeModeSwitch={() => saveAll({ announce: false })}
               canWrite={canWrite}
               onFixHeadings={() => { void replaceBlocks(current => resolveTemplateH1Conflict(current, draftRef.current.title ?? page.title), 'fix-headings'); }}
               structureLocked={structureLocked}
@@ -2261,9 +2264,16 @@ function mergeResponsive(raw: unknown, bp: Breakpoint, value: unknown): unknown 
 // via the "Meta" button in the top bar). Holds page-level metadata — title,
 // SEO, template, content mode — so block-mode pages can edit their title/SEO
 // without leaving the editor. Saves are debounced by the parent's updateMeta.
+/** Every block on the page, including those inside sections, columns and other containers. */
+export function countAllBlocks(blocks: readonly Block[]): number {
+  return blocks.reduce((n, block) => n + 1 + countAllBlocks(block.children ?? []) + (block.slots ?? []).reduce((m, slot) => m + countAllBlocks(slot), 0), 0);
+}
+
 function MetaPanel({
-  siteId, page, draft, onChange, onFixHeadings, beforeLeave, canWrite = true, contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, contentType, hasUnsaved, structureLocked = false,
 }: {
+  /** Commits the working copy before a mode switch, so the History copy includes it. */
+  beforeModeSwitch?: () => Promise<boolean>;
   /** Replaces the page's blocks: the template picker's one-step heading fix. */
   onFixHeadings?: (blocks: Block[]) => void;
   /** Lands edits still waiting to autosave, before the page is duplicated. */
@@ -2406,8 +2416,8 @@ function MetaPanel({
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
         <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
         {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
-        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={draft.blocks?.length ?? 0} hasUnsaved={hasUnsaved}
-          beforeSwitch={beforeLeave ? async () => { try { await beforeLeave(); return true; } catch { return false; } } : undefined} />
+        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={countAllBlocks(draft.blocks ?? [])} hasUnsaved={hasUnsaved}
+          beforeSwitch={beforeModeSwitch} />
       </div>
 
       <details className="block-field-settings" open={!!draft.custom_css}>

@@ -117,3 +117,15 @@ describe('drag-and-drop announcements', () => {
     }
   });
 });
+
+describe('countAllBlocks', () => {
+  it('counts blocks inside containers and slots', async () => {
+    const { countAllBlocks } = await import('../../components/BlockPageEditor');
+    const leaf = (id: string) => ({ id, type: 'core/text', data: {} });
+    expect(countAllBlocks([])).toBe(0);
+    expect(countAllBlocks([
+      { id: 's', type: 'core/section', data: {}, children: [leaf('a'), leaf('b')] },
+      { id: 'c', type: 'core/columns', data: {}, slots: [[leaf('l')], [leaf('r1'), leaf('r2')]] },
+    ] as never)).toBe(7);
+  });
+});
