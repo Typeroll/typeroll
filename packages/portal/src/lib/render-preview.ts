@@ -97,6 +97,7 @@ import siteGlobalCss from '../../../site-template/src/styles/global.css?raw';
 const SITE_BASE_CSS = `${siteResetCss}\n${siteGlobalCss}`;
 import { listWorkingCopies, overlayWorkingCopy } from './working-copy';
 import { editorCanvasBridgeScript } from './editor-canvas-bridge';
+import { withScriptEnhancedLayout } from './script-free-preview';
 import { buildPreviewNavigationBridgeScript, rewriteInternalHrefs } from './preview-navigation-bridge';
 
 // NOTE ON APPS: this renderer deliberately does NOT read the site's apps doc,
@@ -448,14 +449,16 @@ async function renderPreviewDocument(
 
   opts.onImageSizes?.(page.image_sizes_default || settings.image_sizes_default || undefined);
   opts.onRenderVersion?.(renderVersion);
+  // Without block scripts, blocks they would mark get the published layout (menu button, slider).
+  const scriptLayout = (html: string) => opts.allowScripts === true ? html : withScriptEnhancedLayout(html);
   const documentHtml = buildHtml({
     page,
     versionId,
     settings,
     fonts,
-    headerHtml,
-    footerHtml,
-    bodyHtml,
+    headerHtml: scriptLayout(headerHtml),
+    footerHtml: scriptLayout(footerHtml),
+    bodyHtml: scriptLayout(bodyHtml),
     blocksBody,
     blockCss,
     blockJs,

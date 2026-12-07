@@ -8,7 +8,7 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
@@ -552,6 +552,13 @@ const CAROUSEL_DOTS_V29 = `[data-block="repeater"] .tr-carousel-dot { inline-siz
 const repeaterStylesV28 = blockOutputForVersion(repeater, READABLE_TEXT_RENDER_VERSION - 1).styles;
 if (!repeaterStylesV28.includes(CAROUSEL_DOTS_V28)) throw new Error('repeater carousel dot styles changed; update CAROUSEL_DOTS_V28');
 repeater.render_versions.push({ from: READABLE_TEXT_RENDER_VERSION, styles: repeaterStylesV28.replace(CAROUSEL_DOTS_V28, CAROUSEL_DOTS_V29) });
+
+// Render version 31: a list without items and without an empty-state message
+// (an empty grid, or a carousel with an empty track) takes no space, so it
+// does not leave the gap of a block between its neighbours. A live list that
+// fills in later shows as soon as it has items.
+repeater.render_versions.push({ from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, styles: `${blockOutputForVersion(repeater, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
+[data-block="repeater"]:not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }` });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

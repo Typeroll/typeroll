@@ -20,7 +20,7 @@
 import type { BlockType } from './types.js';
 import { mediaAddress, videoFileAddress } from './block-media.js';
 import { uiLabel } from './ui-text.js';
-import { ACCESSIBLE_MOTION_RENDER_VERSION, BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, DEFERRED_FILM_VIDEO_RENDER_VERSION, READABLE_DIMMING_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
+import { ACCESSIBLE_MOTION_RENDER_VERSION, BEFORE_AFTER_PICTURE_RENDER_VERSION, BEFORE_AFTER_POINTER_RENDER_VERSION, blockOutputForVersion, DEFERRED_FILM_VIDEO_RENDER_VERSION, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, READABLE_DIMMING_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SCROLL_FILM_CAPTIONS_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION, TIMELINE_PROGRESS_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 const RUNTIME_GUARD = 'window.TyperollBlocks = window.TyperollBlocks || { register(){}, init(){} };';
@@ -1242,6 +1242,30 @@ const svgAnimationV29Motion = blockOutputForVersion(svgAnimation, READABLE_TEXT_
 svgAnimation.render_versions = [...(svgAnimation.render_versions ?? []), {
   from: READABLE_TEXT_RENDER_VERSION,
   styles: `${svgAnimationV29Motion.styles}\n/* Render version 29: a readable caption */\n[data-block="svg_animation"] .block-svg-caption { color:inherit; }`,
+}];
+
+// Render version 31: a published picture with smaller files sits in a
+// <picture>, which kept the image from filling its pane (a percentage height
+// does not resolve inside the inline <picture>). With another shape than the
+// other picture it covered only part of its half, the other showing beneath.
+beforeAfter.render_versions = [...(beforeAfter.render_versions ?? []), {
+  from: BEFORE_AFTER_PICTURE_RENDER_VERSION,
+  styles: `${blockOutputForVersion(beforeAfter, BEFORE_AFTER_PICTURE_RENDER_VERSION - 1).styles}
+[data-block="before_after"] .block-ba-pane > picture { display:contents; }`,
+}];
+
+// Render version 31: an audio block without a file is not shown (it was a
+// player that cannot play), except in the editor canvas, where it marks the
+// block to fill in. An empty timeline takes no space between its neighbours.
+audio.render_versions = [...(audio.render_versions ?? []), {
+  from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION,
+  styles: `${blockOutputForVersion(audio, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
+[data-block="audio"]:not([data-block-id]):has(.block-audio-player[src=""]) { display:none; }`,
+}];
+timeline.render_versions = [...(timeline.render_versions ?? []), {
+  from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION,
+  styles: `${blockOutputForVersion(timeline, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
+[data-block="timeline"]:not(:has(.block-timeline-item)) { display:none; }`,
 }];
 
 export const STORY_BLOCK_TYPES: BlockType[] = [stats, timeline, audio, beforeAfter, announcementBar, scrollSteps, scrollFilm, svgAnimation];

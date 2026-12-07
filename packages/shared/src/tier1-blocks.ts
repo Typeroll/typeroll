@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2455,6 +2455,37 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
   video.render_versions = [...(video.render_versions ?? []), {
     from: VIDEO_FACADE_FOCUS_RENDER_VERSION,
     styles: styles.replace(focus, '[data-block="video"] .tr-video-facade:focus-visible { outline:3px solid #111;outline-offset:3px;box-shadow:0 0 0 3px #fff; }'),
+  }];
+}
+
+// Render version 31: beside or above the text, a hero's aspect ratio shapes
+// its image, cropped by image_fit and the focal point, and the hero is as tall
+// as its content. Before, the ratio applied to the whole section: 4:3 made a
+// split hero 1080px tall on a 1440px screen, and on a phone the section
+// (overflow hidden) cut off the stacked image. A full-image hero keeps the
+// ratio for the whole hero.
+{
+  const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
+  const ratios: Array<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_IMAGE_ASPECT_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_IMAGE_ASPECT_RENDER_VERSION - 1).styles}
+${split}[data-aspect] { aspect-ratio:auto; }
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:${ratio}; }`).join('\n')}
+${split}:is(${ratios.map(([token]) => `[data-aspect="${token}"]`).join(', ')}) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`,
+  }];
+}
+
+// Render version 31: the comma between a testimonial's role and company only
+// when it has both. The rule that was to hide it never matched (the separator
+// is never empty), so "Regular," was published for a role without a company.
+{
+  const template = blockOutputForVersion(testimonial, TESTIMONIAL_SEPARATOR_RENDER_VERSION - 1).template;
+  const separator = '{{role}}<span class="block-testimonial-sep">, </span>{{company}}';
+  if (!template.includes(separator)) throw new Error('tier1 render version 31: core/testimonial template lacks the role separator');
+  testimonial.render_versions = [...(testimonial.render_versions ?? []), {
+    from: TESTIMONIAL_SEPARATOR_RENDER_VERSION,
+    template: template.replace(separator, '{{role}}{{#role}}{{#company}}<span class="block-testimonial-sep">, </span>{{/company}}{{/role}}{{company}}'),
   }];
 }
 

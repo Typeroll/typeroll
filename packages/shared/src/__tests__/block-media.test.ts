@@ -111,7 +111,8 @@ describe('core/video source from its address (render version 31)', () => {
   it('plays a file left at the default YouTube source in the browser\'s player', () => {
     for (const source of ['youtube', 'vimeo', undefined]) {
       const html = render(video({ ...(source ? { source } : {}), video_url: '/media/cafe-film.mp4' }), 31);
-      expect(html, String(source)).toContain('<video src="/media/cafe-film.mp4" controls muted playsinline preload="none" aria-label="Video"></video>');
+      // Without a poster, render version 31 loads the first frame (render-v31-layout-fixes.test.ts).
+      expect(html, String(source)).toContain('<video src="/media/cafe-film.mp4" controls muted playsinline preload="metadata" aria-label="Video"></video>');
       expect(html, String(source)).toContain('data-source="url"');
       expect(html, String(source)).not.toContain('<iframe');
     }

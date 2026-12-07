@@ -328,9 +328,29 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A menu that adds new top-level pages automatically (auto_add_pages, on in a new site\'s primary menu) adds ordinary Pages only. Records of a content type with their own address, such as news posts at /nyheter/{slug}, are no longer added to the header one by one; link their listing page instead. Records the menu links itself stay.',
       'A form\'s select field (form/select) is as tall as the text fields beside it, with the same padding, border and corners and a chevron in the text colour. Before, Safari (also on iPhone) drew it in its own compact style, about 23px tall next to 48px text fields, and Chromium a few pixels shorter. In Windows contrast themes the browser\'s own select is kept.',
       'An Image block, and each picture of a Gallery, whose own alt text is empty uses the alt text the picture has in the media library. Before, it was published with empty alt text (alt=""), so a description saved in Media never reached the page. Alt text written in the block still wins.',
+      'A Hero with its image beside or above the text (layout split-left, split-right or centered) and an Aspect ratio other than auto gives that ratio to the image, cropped by Image fit and the focal point; the hero is as tall as its content. Before, the ratio applied to the whole hero: 4:3 made it 1080px tall on a 1440px screen with the text at the top, and on a phone it cut off the image. A full-image hero keeps the ratio for the whole hero.',
+      'A published Before and after block whose pictures have smaller files (published in a <picture>) fills both halves. Before, a picture with another shape than the other one covered only part of its half, with the other picture showing beneath it.',
+      'A Testimonial (and each quote of Testimonials) puts the comma between role and company only when it has both. Before, a role without a company was published as "Regular,".',
+      'A Video block with a video file and no poster loads the file\'s first frame (preload="metadata"), so it no longer shows a black box until it is played. With a poster it still loads nothing until played.',
+      'An Audio block without a file is not published, instead of a player that cannot play (0:00). An empty Testimonials, Gallery, Team, Timeline or other list block no longer leaves the space of a block between its neighbours.',
     ],
   },
 ];
+
+/** Render version from which a split or centered hero's aspect ratio shapes its image, not the whole hero (tier1-blocks.ts). */
+export const HERO_IMAGE_ASPECT_RENDER_VERSION = 31;
+
+/** Render version from which a before-and-after picture published in a <picture> fills its pane (story-blocks.ts). */
+export const BEFORE_AFTER_PICTURE_RENDER_VERSION = 31;
+
+/** Render version from which a testimonial's role and company are separated only when both are set (tier1-blocks.ts). */
+export const TESTIMONIAL_SEPARATOR_RENDER_VERSION = 31;
+
+/** Render version from which a video file without a poster preloads its metadata, so its first frame shows (block-media.ts). */
+export const VIDEO_FIRST_FRAME_RENDER_VERSION = 31;
+
+/** Render version from which an audio block without a file and an empty list block take no space (story-blocks.ts, repeater-blocks.ts). */
+export const EMPTY_BLOCKS_HIDDEN_RENDER_VERSION = 31;
 
 /** Render version from which an Image block (and a Gallery picture) with empty alt text takes the media library's alt text (render-blocks.ts, seo-transform.ts). */
 export const LIBRARY_ALT_RENDER_VERSION = 31;

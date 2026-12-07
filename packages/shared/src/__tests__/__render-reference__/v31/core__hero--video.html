@@ -110,6 +110,12 @@
 [data-block="hero"][data-text-color]:not([data-text-color=""]) .block-hero-heading { color: inherit; }
 [data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty))::before { content: ""; position: absolute; inset: 0; z-index: 1; background: var(--hero-scrim, rgb(0 0 0 / .55)); pointer-events: none; }
 [data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty)) .block-btn-secondary { color: inherit; }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect] { aspect-ratio:auto; }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="21:9"] .block-hero-media img { aspect-ratio:21/9; }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="16:9"] .block-hero-media img { aspect-ratio:16/9; }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="4:3"] .block-hero-media img { aspect-ratio:4/3; }
+[data-block="hero"]:not([data-layout="full-image"])[data-aspect="1:1"] .block-hero-media img { aspect-ratio:1; }
+[data-block="hero"]:not([data-layout="full-image"]):is([data-aspect="21:9"], [data-aspect="16:9"], [data-aspect="4:3"], [data-aspect="1:1"]) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
 
 /* core/hero defaults */
 /* Centred heroes centre their buttons too. */

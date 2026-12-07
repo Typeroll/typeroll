@@ -8,7 +8,7 @@
 // their output byte for byte.
 
 import { uiLanguage, type UiLanguage } from './ui-text.js';
-import { LOCALIZED_VIDEO_FACADE_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION } from './render-version.js';
+import { LOCALIZED_VIDEO_FACADE_RENDER_VERSION, VIDEO_FIRST_FRAME_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION } from './render-version.js';
 
 type Data = Record<string, unknown>;
 type Lang = UiLanguage;
@@ -227,7 +227,9 @@ export function videoPlayerHtml(data: Data, options: { language?: unknown; rende
       autoplay || data.muted !== false ? 'muted' : '',
       loop ? 'loop' : '',
       'playsinline',
-      `preload="${lazy && !autoplay ? 'none' : 'metadata'}"`,
+      // From render version 31 a file without a poster loads its metadata, so
+      // the browser shows its first frame instead of a black box.
+      `preload="${lazy && !autoplay && (poster || (options.renderVersion ?? 1) < VIDEO_FIRST_FRAME_RENDER_VERSION) ? 'none' : 'metadata'}"`,
       `aria-label="${escapeAttr(title)}"`,
     ].filter(Boolean).join(' ');
     return `<video ${attrs}>${sourcesHtml}</video>`;
