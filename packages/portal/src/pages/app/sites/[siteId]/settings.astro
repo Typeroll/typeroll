@@ -37,6 +37,8 @@ const render = renderVersionStatus(settings.render_version);
 const canChangeRendering = ctx.design && !archived;
 // Same gate as POST /api/sites/{siteId}/settings: a builder saves the design and general sections.
 const canEditSection = isDesignSettingsSection(section) ? ctx.design : ctx.permission === 'admin';
+// Language and time zone sit in General but stay with administrators.
+const canChangeLanguage = ctx.permission === 'admin';
 // Archiving refuses a site that is still answering on a customer domain, so
 // the page says that up front instead of offering a button that 409s.
 // The outcome of Archive or Restore, which return here (lib/site-lifecycle-form.ts).
@@ -119,6 +121,8 @@ const domainBlocksArchiving =
 
     <div class="card stack" data-settings-section="general" hidden={section !== 'general'}>
       <h2 style="font-size: 1.125rem;">Language and region</h2>
+      {!canChangeLanguage && <p class="muted text-sm">A site admin can change the language and time zone.</p>}
+      <fieldset disabled={!canChangeLanguage} class="settings-fields stack">
       <div class="field">
         <label for="setting-language">Site language</label>
         <select id="setting-language" name="language" aria-describedby="setting-language-help setting-language-live">
@@ -141,6 +145,7 @@ const domainBlocksArchiving =
         <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
         <p id="setting-time_zone-help" class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
       </div>
+      </fieldset>
     </div>
 
     <div class="card stack" data-settings-section="publishing" hidden={section !== 'publishing'}>
