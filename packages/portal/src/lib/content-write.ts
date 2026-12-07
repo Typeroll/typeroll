@@ -11,7 +11,8 @@
 // equivalent so every surface shares one write semantics. Deploys, shared
 // preview links and default previews only ever see committed content.
 
-import { pageAuthorityFields, type Page } from '@typeroll/shared';
+import { contentPagePath, pageAuthorityFields, type Page } from '@typeroll/shared';
+import { addressOwner } from './page-manage';
 import { vstore } from './version-store';
 import { withWriteReadCache } from './datastore';
 import { measureRequestStep } from './runtime/request-timing';
@@ -26,6 +27,8 @@ import {
   commitWorkingCopy,
   filterWcFields,
   mergeWorkingCopy,
+  overlayWorkingCopy,
+  readWorkingCopy,
   WorkingCopyError,
   type CommitResult,
   type WcCtx,
@@ -134,6 +137,17 @@ async function applyContentWriteUncached(
     const authority = applyFieldAuthority({ fields: pageAuthorityFields(type), incoming: { ...fields, ...(fields.fields as Record<string, unknown> ?? {}) },
       existing: page, actor: opts.actor ?? 'agent', actorId: opts.updatedBy, overrideReason: opts.overrideReason });
     if (authority.rejected.length) throw new WorkingCopyError(apiConflictMessage(authority.rejected), 409);
+    // A new slug or path must not take another page's address (the Pages
+    // list and page creation refuse the same): fail at the write, not at the build.
+    if ('slug' in fields || 'path' in fields) {
+      const current = overlayWorkingCopy(page, await readWorkingCopy(ctx, target));
+      const before = contentPagePath(current, type);
+      const next = contentPagePath({ ...current, ...fields } as Page, type);
+      if (next && next !== before) {
+        const owner = await addressOwner(ctx, next, page.id);
+        if (owner) throw new WorkingCopyError(`${next} is already used by page ${owner.id} (“${owner.title || owner.id}”). Choose another ${fields.path ? 'path' : 'slug'}, or edit the existing page.`, 409, fields.path ? 'path_in_use' : 'slug_in_use', { page_id: owner.id, path: next });
+      }
+    }
   }
 
   // Content → working copy (whitelisted per kind).
@@ -171,10 +185,15 @@ async function applyImmediate(
   if (target.kind === 'page') {
     const existing = await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, target.id);
     if (!existing) throw new WorkingCopyError('Page not found', 404);
+    // The first publication dates an undated page, as the portal and the scheduler do.
+    const dated = immediate.status === 'published' && existing.status !== 'published' && !existing.date_published && !('date_published' in immediate)
+      ? { date_published: now } : {};
     await vstore.writePage(ctx.orgId, ctx.siteId, ctx.versionId, target.id, {
       ...immediate,
+      ...dated,
       date_updated: now,
     } as Partial<Page>);
+    if (dated.date_published) immediate.date_published = dated.date_published;
     // A page flipping live may take over a URL an existing redirect still
     // claims — retire it, or the deploy's `_redirects` shadows the page.
     if ('status' in immediate) {

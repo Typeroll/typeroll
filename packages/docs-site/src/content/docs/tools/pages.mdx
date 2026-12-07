@@ -271,6 +271,12 @@ Updates one or more fields on an existing page. Pass only the fields you want to
 Update the Services page: change the seo_description to "..."
 ```
 
+From Core 0.3.96, a new `slug` or `path` that another page already holds is
+refused the same way as on creation (`409` with `slug_in_use` or `path_in_use`
+and the page in `details`), so two pages never share an address. Setting
+`status` to `published` on a page without a publication date also sets
+`date_published`, as publishing in the portal does.
+
 ## Structured data tools
 
 `add_faq_schema`, `add_recipe_schema` and `add_event_schema` add schema.org JSON-LD to a page without hand-writing `json_ld`.

@@ -184,3 +184,30 @@ describe('page route', () => {
     expect((await del('old')).status).toBe(404);
   });
 });
+
+describe('agent writes (REST, MCP, chat)', () => {
+  it('refuses a slug or path another page holds', async () => {
+    const { applyContentWrite } = await import('../../lib/content-write');
+    await seed('a', { title: 'A', slug: 'taken' });
+    await seed('b', { title: 'B', slug: 'free' });
+    await expect(applyContentWrite(ctx, { kind: 'page', id: 'b' }, { slug: 'taken' }, { updatedBy: 'u1' }))
+      .rejects.toMatchObject({ status: 409, code: 'slug_in_use', details: { page_id: 'a', path: '/taken' } });
+    await expect(applyContentWrite(ctx, { kind: 'page', id: 'b' }, { path: '/taken' }, { updatedBy: 'u1' }))
+      .rejects.toMatchObject({ status: 409, code: 'path_in_use' });
+    // Its own address, or a free one, is fine.
+    await expect(applyContentWrite(ctx, { kind: 'page', id: 'b' }, { slug: 'free' }, { updatedBy: 'u1' })).resolves.toBeDefined();
+    await expect(applyContentWrite(ctx, { kind: 'page', id: 'b' }, { slug: 'other' }, { updatedBy: 'u1' })).resolves.toBeDefined();
+  });
+
+  it('dates a page the first time it is published, and keeps a set date', async () => {
+    const { applyContentWrite } = await import('../../lib/content-write');
+    await seed('draft', { title: 'Draft', status: 'draft' });
+    const result = await applyContentWrite(ctx, { kind: 'page', id: 'draft' }, { status: 'published' }, { updatedBy: 'u1' });
+    const page = await getStore().getDoc<Page>(`${paths.pages('org', 'site', MAIN_VERSION_ID)}/draft`);
+    expect(page?.date_published).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.applied_immediately).toContain('date_published');
+    await seed('dated', { title: 'Dated', status: 'draft', date_published: '2020-01-01T00:00:00.000Z' });
+    await applyContentWrite(ctx, { kind: 'page', id: 'dated' }, { status: 'published' }, { updatedBy: 'u1' });
+    expect((await getStore().getDoc<Page>(`${paths.pages('org', 'site', MAIN_VERSION_ID)}/dated`))?.date_published).toBe('2020-01-01T00:00:00.000Z');
+  });
+});
