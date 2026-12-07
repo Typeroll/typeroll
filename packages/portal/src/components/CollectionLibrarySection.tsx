@@ -16,7 +16,8 @@ export interface EditorCollection {
   /** Save an existing site item (a block template, global block…) to the collection. */
   save(kind: SaveKind, id: string, fields?: { name?: string; description?: string; category?: string }): Promise<CollectionEntryView>;
   /** Insert an entry into a page; resolves with the insert result. */
-  insertIntoPage(entryId: string, pageId: string, afterBlockId?: string | null): Promise<CollectionInsertResult>;
+  /** `place` is the block to insert after, or a parent, slot and position as the editor's Insert place gives. */
+  insertIntoPage(entryId: string, pageId: string, place?: string | null | { parent_id: string | null; slot_index?: number; position?: number }): Promise<CollectionInsertResult>;
 }
 
 /** Load the collection once for the editor; `entries` stays null on 404 or failure. */
@@ -48,15 +49,23 @@ export function useEditorCollection(siteId: string): EditorCollection {
       setEntries(list => list ? [...list.filter(item => item.id !== entry.id), entry] : list);
       return entry;
     },
-    async insertIntoPage(entryId, pageId, afterBlockId) {
+    async insertIntoPage(entryId, pageId, place) {
       // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
       const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entryId)}/insert`,
-        { target: 'page', page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) });
+        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) });
       const response = sent.response;
       const body = sent.body as CollectionInsertResult | null;
       if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting').message);
       return body;
     },
+  };
+}
+
+function placeFields(place: { parent_id: string | null; slot_index?: number; position?: number }): Record<string, unknown> {
+  return {
+    ...(place.parent_id ? { parent_id: place.parent_id } : {}),
+    ...(place.slot_index !== undefined ? { slot_index: place.slot_index } : {}),
+    ...(place.position !== undefined ? { position: place.position } : {}),
   };
 }
 
