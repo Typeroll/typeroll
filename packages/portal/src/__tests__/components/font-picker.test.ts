@@ -231,9 +231,14 @@ describe('FontLibrary', () => {
     await mount(createElement(FontLibrary, { siteId: 'site-1', canEdit: true }), false);
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.accept).toBe('.woff2,.woff,.ttf,.otf');
+    // A styled button over the native input names the chosen file.
+    expect(container.querySelector('.fl-file__button')!.textContent).toBe('Choose font file');
+    expect(container.querySelector('.fl-file__name')!.textContent).toBe('No file chosen');
     const file = new File([new Uint8Array(64)], 'BrandSans.ttf');
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.querySelector('.fl-file__name')!.textContent).toBe('BrandSans.ttf · 64 B');
+    expect(container.querySelector('.fl-file__button')!.textContent).toBe('Choose another file');
     expect(container.textContent).toContain('variable font, weights 100–900');
     expect(container.querySelector<HTMLInputElement>('input[placeholder="From the file"]')!.value).toBe('Brand Sans');
 

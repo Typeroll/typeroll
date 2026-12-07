@@ -60,7 +60,7 @@ export default function HostingGroups() {
             <label className="field">Group name<input name="name" defaultValue={group.name} maxLength={80} required /></label>
             <label className="field">Site address base<input name="sites_domain" defaultValue={group.sites_domain ?? ''} placeholder="sites2.example.com" autoCapitalize="none" spellCheck={false} /></label>
             <label className="field">DNS management<select name="dns_mode" defaultValue={group.dns_mode}><option value="automatic">Use organization DNS connection</option><option value="external">My DNS provider or agent</option></select></label>
-            <button className="btn" disabled={busy}>Save Hosting Group</button>
+            <button className="btn" disabled={busy}>Change Hosting Group</button>
           </form>
           <details><summary>Setup instructions</summary><p>The site address base may use a domain managed by your organization’s main Cloudflare account. Typeroll creates each site’s DNS record there and builds the site on this group’s account. Media storage remains shared.</p></details>
           <PublishingCloudflareConnection groupId={group.id} connection={group.connection} diagnosis={group.cloudflare_diagnosis} choices={group.account_choices} permissions={group.cloudflare_permissions}
@@ -97,7 +97,7 @@ export function SiteHostingGroup({ siteId }: { siteId: string }) {
       try { await request(url, 'PUT', { hosting_group_id: groupId, previous_group_id: data.selected.id }); setData(await request(url)); setError(false); setMessage('Hosting Group saved.'); }
       catch (error) { setError(true); setMessage(error instanceof Error ? error.message : 'Could not save Hosting Group.'); }
       finally { setBusy(false); }
-    }}><label className="field">Hosting Group<select name="hosting_group_id" key={data.selected.id} defaultValue={data.selected.id}>{data.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label><button className="btn" disabled={busy}>Save Hosting Group</button></form>}
+    }}><label className="field">Hosting Group<select name="hosting_group_id" key={data.selected.id} defaultValue={data.selected.id}>{data.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label><button className="btn" disabled={busy}>Change Hosting Group</button></form>}
     {message && <p role={error ? 'alert' : 'status'}>{message}</p>}
   </div>;
 }

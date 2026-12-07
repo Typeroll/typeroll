@@ -75,8 +75,15 @@ export interface FinalizeResult {
   size_bytes: number;
 }
 
-/** Upload corruption detected at finalize — callers map this to a 422. */
-export class MediaIntegrityError extends Error {}
+/**
+ * Upload corruption, or a picture whose bytes are not image data, detected at
+ * finalize. Callers map this to a 422 with `code`.
+ */
+export class MediaIntegrityError extends Error {
+  constructor(message: string, readonly code: 'media_integrity_failed' | 'media_not_an_image' | 'media_heic_renamed' = 'media_integrity_failed') {
+    super(message);
+  }
+}
 
 /** Truncation guard for SVGs: a partial upload loses the closing tag.
  *  (Mid-file mutations are the hash comparison's job — XML is too lenient
@@ -172,6 +179,11 @@ export async function finalizeMedia(
       '(never re-transcribe large payloads through upload_media_inline).',
     );
   }
+
+  // A picture whose bytes are not image data is never given immutable cache headers.
+  const { imageContentProblem } = await import('./media/image-content');
+  const notAnImage = imageContentProblem(media.mime_type, media.filename, bytes);
+  if (notAnImage) throw new MediaIntegrityError(notAnImage.message, notAnImage.code);
 
   await r2.send(new CopyObjectCommand({
     Bucket: config.bucket,

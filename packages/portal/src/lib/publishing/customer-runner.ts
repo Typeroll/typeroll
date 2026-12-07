@@ -46,6 +46,7 @@ import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } fro
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
+import { publicationEmptyFields } from './empty-required-fields';
 import { freezeSiteFonts } from './theme-font-freeze';
 import { mediaForwardRedirects, supportedForwardHosts, mediaForwardBulkRules } from '../media/forwarding';
 import { moveWebsiteMediaToMediaHost, retainDistinctMediaManifests, replacedMediaRedirects, selectRetainedMedia, publicationMediaManifest, collapseMediaHostChains } from './media-manifest';
@@ -516,8 +517,10 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         // A domain change rebuilds the last publication and never drops a file.
         acceptMissingMedia: job.publication_intent !== 'domain_prepare' && job.accept_missing_media === true }));
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
-      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen)];
-      if (warnings.length) await store.updateDoc(jobPath, { warnings });
+      // Blocks published with a required field empty (an image without a file, a button without a link): a warning, never a stop.
+      const emptyFields = publicationEmptyFields(frozen);
+      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
       // only its addresses replaced, so the next comparison has a baseline. Clearing authored noindex

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  blockStyleRefs, canonicalJson, freeId, packageLinkUrl, packageMediaRefs, planPackageImport, portableBlockType, replaceStrings,
-  rewriteBlockReferences, signSitePackage, sitePackageDigest, sitePackageErrors, verifySitePackage,
+  blockStyleRefs, canonicalJson, canonicalMediaType, UPLOADABLE_MEDIA_TYPE, freeId, packageLinkUrl, packageMediaRefs, planPackageImport, portableBlockType, replaceStrings,
+  rewriteBlockReferences, signSitePackage, sitePackageDigest, sitePackageErrors, unsupportedUploadReason, uploadTooLargeReason, verifySitePackage,
   type Block, type PackageImportTarget, type SitePackage, type SiteStyle,
 } from '../index.js';
 
@@ -58,11 +58,11 @@ describe('sitePackageErrors', () => {
   });
 
   it('limits package media to the types the Media library accepts', () => {
-    for (const type of ['image/png', 'image/svg+xml', 'application/pdf', 'video/mp4', 'video/webm']) {
+    for (const type of ['image/png', 'image/svg+xml', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg']) {
       expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toEqual([]);
     }
-    for (const type of ['text/html', 'application/xhtml+xml', 'application/javascript', 'text/plain', 'image/png; charset=x', 'Text/HTML']) {
-      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toContain('media photo: content_type must be an image, PDF, MP4 or WebM type');
+    for (const type of ['text/html', 'application/xhtml+xml', 'application/javascript', 'text/plain', 'image/png; charset=x', 'Text/HTML', 'video/quicktime', 'audio/wav']) {
+      expect(sitePackageErrors(pkg({ media: [{ ...pkg().media[0], content_type: type }] }))).toContain('media photo: content_type must be an image, PDF, MP4 or WebM video, or MP3, M4A or OGG audio type');
     }
   });
 
@@ -217,5 +217,42 @@ describe('signatures', () => {
   it('finds free ids', () => {
     expect(freeId('hero', new Set(['hero', 'hero-2']))).toBe('hero-3');
     expect(freeId('x', new Set())).toBe('x');
+  });
+});
+
+describe('upload refusals', () => {
+  it('accepts the library\'s types, audio included', () => {
+    for (const type of ['image/jpeg', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg', 'audio/mpeg; charset=binary']) {
+      expect(unsupportedUploadReason(type), type).toBeNull();
+    }
+  });
+
+  it('says what to do with a MOV video, by its type or its name', () => {
+    const mov = 'MOV videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.';
+    expect(unsupportedUploadReason('video/quicktime', 'IMG_2050.MOV')).toContain(mov);
+    expect(unsupportedUploadReason('application/octet-stream', 'IMG_2050.MOV')).toContain(mov);
+  });
+
+  it('names the accepted formats for other refused types', () => {
+    expect(unsupportedUploadReason('video/x-msvideo', 'clip.avi')).toBe('AVI videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.');
+    expect(unsupportedUploadReason('audio/wav', 'take.wav')).toBe('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
+    expect(unsupportedUploadReason('text/html', 'page.html')).toBe('text/html files cannot go into the media library. It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio, up to 25 MB each.');
+    expect(unsupportedUploadReason('', 'notes.xyz')).toMatch(/^\.xyz files cannot go into the media library\. It takes pictures/);
+    expect(unsupportedUploadReason('')).toMatch(/^This kind of file cannot go into the media library/);
+  });
+
+  it('gives the size of a file that is too large in megabytes', () => {
+    expect(uploadTooLargeReason(40 * 1024 * 1024)).toBe('The file is 40 MB; the media library takes files up to 25 MB.');
+    expect(uploadTooLargeReason(25 * 1024 * 1024)).toBeNull();
+    expect(uploadTooLargeReason(undefined)).toBeNull();
+  });
+});
+
+describe('canonicalMediaType', () => {
+  it('names an alias by its accepted type so the library takes it', () => {
+    expect(canonicalMediaType('audio/mp3')).toBe('audio/mpeg');
+    expect(canonicalMediaType('Application/OGG; codecs=vorbis')).toBe('audio/ogg');
+    expect(canonicalMediaType('video/mp4')).toBe('video/mp4');
+    expect(UPLOADABLE_MEDIA_TYPE.test(canonicalMediaType('audio/m4a'))).toBe(true);
   });
 });

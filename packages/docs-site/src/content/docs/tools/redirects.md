@@ -12,6 +12,11 @@ rules and Cloudflare Bulk Redirects for excess exact paths. Sites stay static.
 Query-string sources use the in-page delivery described below. Redirects use
 301 by default.
 
+The portal's **Redirects** page applies the same checks. A rule it refuses, such
+as one that would create a loop, is shown next to the form with the reason and
+the entered addresses, and a deleted rule can be restored with **Undo** right
+after.
+
 ## `create_redirect`
 
 Creates a redirect from one path to another.

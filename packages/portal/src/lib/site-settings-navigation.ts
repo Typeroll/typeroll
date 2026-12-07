@@ -1,5 +1,5 @@
 import { announceSaved } from '../components/saved-notice';
-import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, type SiteSettingsSection } from './site-settings-sections';
+import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, sectionHasSettings, type SiteSettingsSection } from './site-settings-sections';
 
 /** Navigation stays in-document so unsaved values survive section changes. */
 export function initializeSiteSettings() {
@@ -8,12 +8,20 @@ export function initializeSiteSettings() {
   const picker = document.querySelector<HTMLSelectElement>('#settings-section');
   const save = document.querySelector<HTMLButtonElement>('#settings-save-button');
   const status = document.querySelector<HTMLElement>('#settings-save-status');
+  const saveBar = document.querySelector<HTMLElement>('#settings-save-bar');
+  // Saved with the Access & AI section, through the site's own route.
+  const aiScripts = form?.querySelector<HTMLInputElement>('#setting-ai_scripts_enabled') ?? null;
+  let savedAiScripts = aiScripts?.checked;
   if (!form || !scope || !picker || !save || !status) return;
   let selected: SiteSettingsSection = isSiteSettingsSection(scope.value) ? scope.value : 'general';
   const dirty = new Set<SiteSettingsSection>();
   const generations = new Map<SiteSettingsSection, number>();
   const messages = new Map<SiteSettingsSection, { text: string; error?: boolean }>();
   let saving: SiteSettingsSection | undefined;
+  const languageChoice = form.querySelector<HTMLSelectElement>('select[name="language"]');
+  const languageTag = form.querySelector<HTMLInputElement>('input[name="language_tag"]');
+  const languageValue = () => languageTag?.value.trim() || languageChoice?.value || '';
+  let savedLanguage = languageChoice ? languageValue() : undefined;
   document.querySelector('.settings-navigation')?.setAttribute('data-enhanced', '');
   form.noValidate = true; // Only validate the section being saved, including collapsed details.
 
@@ -34,7 +42,14 @@ export function initializeSiteSettings() {
     }
     const info = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
     document.querySelector('#settings-description')!.textContent = info.description;
-    save!.textContent = `Save ${info.label}`;
+    if (saveBar) saveBar.hidden = !sectionHasSettings(section);
+    // The sidebar has links to Site settings and to its Publishing section.
+    for (const link of document.querySelectorAll<HTMLElement>('[data-settings-nav]')) {
+      const current = (link.dataset.settingsNav === 'publishing') === (section === 'publishing');
+      link.classList.toggle('app-sidebar__link--active', current);
+      if (current) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
     renderMessage();
     if (push) {
       const url = new URL(location.href);
@@ -58,6 +73,11 @@ export function initializeSiteSettings() {
     navigate(isSiteSettingsSection(value) ? value : 'general', false);
   });
   form.addEventListener('input', event => {
+    // A colour shows its hex value next to the swatch.
+    if (event.target instanceof HTMLInputElement && event.target.type === 'color') {
+      const shown = event.target.parentElement?.querySelector<HTMLElement>('[data-color-value]');
+      if (shown) shown.textContent = event.target.value;
+    }
     const section = (event.target as HTMLElement).closest<HTMLElement>('[data-settings-section]')?.dataset.settingsSection;
     if (!isSiteSettingsSection(section)) return;
     dirty.add(section);
@@ -90,6 +110,7 @@ export function initializeSiteSettings() {
     }
     saving = section;
     const generation = generations.get(section) ?? 0;
+    const language = savedLanguage === undefined ? undefined : languageValue();
     messages.set(section, { text: 'Saving…' });
     renderMessage();
     try {
@@ -100,11 +121,27 @@ export function initializeSiteSettings() {
       }
       const result = await response.json();
       if (result.saved !== true) throw new Error('Could not confirm the save. Please try again.');
+      if (section === 'access' && aiScripts && !aiScripts.disabled && aiScripts.checked !== savedAiScripts) {
+        const enabled = aiScripts.checked;
+        const flag = new FormData();
+        if (enabled) flag.set('ai_scripts_enabled', 'on');
+        // The route answers a form post with a redirect back to this page; there is no need to load it.
+        const saved = await fetch(aiScripts.dataset.aiScriptsEndpoint!, { method: 'POST', body: flag, redirect: 'manual' });
+        if (!saved.ok && saved.type !== 'opaqueredirect') throw new Error('The instructions are saved, but AI block scripts could not be changed. Check your access and try again.');
+        savedAiScripts = enabled;
+      }
       if ((generations.get(section) ?? 0) === generation) {
         dirty.delete(section);
         document.querySelector<HTMLElement>(`[data-settings-dirty="${section}"]`)!.hidden = true;
-        messages.set(section, { text: 'Saved. Publish the site when you want these changes to go live.' });
-        if (section !== 'publishing' && section !== 'access') announceSaved({ settings: true });
+        // The live site is static: its built-in texts change language only when it is built again.
+        const languageChanged = section === 'general' && language !== undefined && language !== savedLanguage;
+        if (languageChanged) savedLanguage = language;
+        // Sections that change the website also get the saved notice, which says when the website follows; one message is enough.
+        const announces = section !== 'publishing' && section !== 'access';
+        messages.set(section, { text: languageChanged
+          ? 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.'
+          : announces ? 'Saved.' : 'Saved. Publish the site when you want these changes to go live.' });
+        if (announces) announceSaved({ settings: true });
       } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
     } catch (error) {
       messages.set(section, { text: error instanceof Error ? error.message : 'Could not save. Try again.', error: true });

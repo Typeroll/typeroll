@@ -46,7 +46,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
     await requestMediaMigration(owner_org_id, site.id);
     return json({ ok: true, result });
   } catch (e) {
-    if (e instanceof MediaIntegrityError) return json({ error: e.message }, 422);
+    if (e instanceof MediaIntegrityError) return json({ error: e.message, code: e.code }, 422);
     if (e instanceof ConnectionError) return connectionFailure(e);
     return json(
       { error: `Finalize failed: ${e instanceof Error ? e.message : String(e)}` },

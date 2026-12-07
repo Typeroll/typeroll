@@ -322,7 +322,7 @@ test('owners can find GitHub and Cloudflare directly from navigation and site se
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/app/sites/e2e-core-site/pages');
     if (width < 768) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    const link = page.getByRole('link', { name: 'Publishing', exact: true });
+    const link = page.getByRole('group', { name: 'Account', exact: true }).getByRole('link', { name: 'Publishing', exact: true });
     await link.scrollIntoViewIfNeeded();
     await expect(link).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

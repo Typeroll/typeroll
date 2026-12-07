@@ -4,10 +4,13 @@ import { mediaReadiness } from '../lib/media/readiness';
 import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, type MediaFilter } from './MediaThumb';
 import { publicMediaUrl } from '../lib/media/presentation';
 import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
-import { sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
+import { LIBRARY_ACCEPT_ALL, sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
 import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
+import { heicWarning } from '../lib/media/image-content';
+import { prepareImageUpload } from '../lib/media/heic-conversion';
+import { libraryFiles, mediaCountLabel, preparationSummary, type PreparationStatus } from '../lib/media/library-status';
 
 interface UploadState {
   id: string;
@@ -18,6 +21,10 @@ interface UploadState {
   retryable?: boolean;
   cdnUrl?: string;
   error?: string;
+  /** Uploaded, but with a problem to know about (a HEIC picture); the row stays until dismissed. */
+  warning?: string;
+  /** What happened to the file on the way, such as a HEIC photo converted to JPEG. */
+  note?: string;
 }
 
 interface Props {
@@ -38,16 +45,25 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string } | null>(null);
-  const [preparation, setPreparation] = useState<{ state: string; completed: number; total: number; error: string | null } | null>(null);
+  const [preparation, setPreparation] = useState<PreparationStatus | null>(null);
   const [preparationError, setPreparationError] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
   // A file shown as another one was removed with a replacement; it is only the forwarding entry.
-  const shown = filterMedia(items.filter(item => !item.replacement_media_id), filter, query);
+  const files = libraryFiles(items);
+  const shown = filterMedia(files, filter, query);
   const demoCount = items.filter((m) => m.demo).length;
   const inputRef = useRef<HTMLInputElement>(null);
   const queuedUploads = useRef<Array<{ id: string; file: File; siteId: string }>>([]);
   const activeUploads = useRef(0);
+  const refreshPreparation = useRef<() => void>(() => {});
+
+  // The page header counts the files too (media.astro); keep it in step with uploads and deletions.
+  useEffect(() => {
+    for (const count of document.querySelectorAll<HTMLElement>('[data-media-count]')) {
+      if (count.dataset.mediaCount === siteId) count.textContent = mediaCountLabel(files.length);
+    }
+  }, [siteId, files.length]);
 
   // A file's details open over the library; a variant made there opens next.
   async function openDetails(start: Media) {
@@ -92,8 +108,10 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         const value = await response.json(); if (!stopped) setPreparation(value);
       } catch { /* A later poll resumes progress after connectivity returns. */ }
     };
+    // Polled while the page is open; an upload asks again at once, so a new batch shows without waiting.
+    refreshPreparation.current = () => void refresh();
     void refresh(); const timer = setInterval(refresh, 10000);
-    return () => { stopped = true; clearInterval(timer); };
+    return () => { stopped = true; clearInterval(timer); refreshPreparation.current = () => {}; };
   }, [siteId]);
 
   async function retryPreparation() {
@@ -147,7 +165,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
 
   async function uploadDescribed(file: File) {
     const uploaded = await openMediaUpload({ siteId, file, title: 'Upload to the media library' });
-    if (uploaded) setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
+    if (uploaded) { setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]); refreshPreparation.current(); }
   }
 
   function drainUploads() {
@@ -161,10 +179,13 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   async function runUpload(task: { id: string; file: File; siteId: string }) {
     setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
     try {
-      const uploaded = await uploadOne(task.siteId, task.file, (pct) => {
+      // A HEIC photo becomes a JPEG where the browser can decode it (Safari); elsewhere it uploads as it is, with the HEIC warning.
+      const prepared = await prepareImageUpload(task.file);
+      if (prepared.note) setUploads((u) => u.map((x) => x.id === task.id ? { ...x, filename: prepared.file.name, note: prepared.note } : x));
+      const uploaded = await uploadOne(task.siteId, prepared.file, (pct) => {
         setUploads((u) => u.map((x) => (x.id === task.id ? { ...x, progress: pct } : x)));
       }, info => setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'verifying', progress: 100, finalize: info } : x)));
-      completeUpload(task.id, uploaded);
+      completeUpload(task.id, uploaded, prepared.note ? 6000 : undefined);
     } catch (error) {
       setUploads((u) => u.map((x) => x.id === task.id
         ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Failed' }
@@ -175,10 +196,14 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     }
   }
 
-  function completeUpload(id: string, uploaded: Media) {
+  /** `keepFor`: how long a finished row stays (longer when it says something, such as a conversion). */
+  function completeUpload(id: string, uploaded: Media, keepFor = 1200) {
     setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
-    setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100, cdnUrl: uploaded.cdn_url, error: undefined, retryable: false } : x));
-    window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
+    // A HEIC picture is kept, but its row stays with the warning until it is dismissed.
+    const warning = heicWarning(uploaded) ?? undefined;
+    setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100, cdnUrl: uploaded.cdn_url, error: undefined, retryable: false, warning } : x));
+    if (!warning) window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), keepFor);
+    refreshPreparation.current();
   }
 
   async function retryVerification(upload: UploadState) {
@@ -198,18 +223,18 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   return (
     <div className="media">
       <p className="text-sm muted">Upload your original images. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>
-      {preparation && filter !== 'pdf' && (
-        <div className="media__alert" role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      {preparation && filter !== 'pdf' && (() => { const summary = preparationSummary(preparation); return (
+        <div className={`media__alert media__alert--${summary.tone}`} role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-            <strong>{preparation.state === 'complete' ? 'Images prepared' : preparation.state === 'failed' ? 'Image preparation needs attention' : preparation.state === 'waiting' ? 'Image preparation is waiting for setup' : 'Preparing images in the background'}</strong>
-            <div className="text-sm">{preparation.error || (preparation.state === 'complete' ? 'Prepared variants will be reused when you publish.' : `${preparation.completed} of ${preparation.total} files ready. You can keep editing or close this page.`)}</div>
-            <div className="text-sm muted">This status applies to image variants only. PDFs can be published individually from their details, without image preparation.</div>
+            <strong>{summary.title}</strong>
+            <div className="text-sm">{summary.detail}</div>
+            {summary.tone !== 'done' && <div className="text-sm muted">This status applies to image variants only. PDFs can be published individually from their details, without image preparation.</div>}
           </div>
           {preparation.state === 'failed' && <button type="button" className="btn btn--secondary" onClick={retryPreparation}>Retry preparation</button>}
           {preparation.state === 'waiting' && <a href="/app/settings/publishing">Open Publishing</a>}
           {preparationError && <div role="alert">{preparationError}</div>}
         </div>
-      )}
+      ); })()}
       {uploadStatus && !uploadStatus.enabled && (
         <div className="media__alert" role="alert">
           <div className="media__alert-icon" aria-hidden>⚠</div>
@@ -237,13 +262,13 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         <button className="btn" onClick={() => inputRef.current?.click()}>
           + Upload files
         </button>
-        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs and MP4 or WebM video up to 25 MB.</span>
+        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio up to 25 MB.</span>
         {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
           pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,application/pdf,video/mp4,video/webm"
+          accept={LIBRARY_ACCEPT_ALL}
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {
@@ -259,10 +284,12 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
       {uploads.length > 0 && (
         <div className="media__uploads">
           {uploads.map((u) => (
-            <div key={u.id} className={`media__upload ${u.error ? 'media__upload--error' : ''}`}>
+            <div key={u.id} className={`media__upload ${u.error ? 'media__upload--error' : u.warning ? 'media__upload--warning' : ''}`}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="text-sm" style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.filename}</div>
-                {!u.error && (
+                {u.note && <div className="media__upload-note" role="status">{u.note}</div>}
+                {u.warning && <div className="media__upload-warning" role="note"><strong>Uploaded with a warning.</strong> {u.warning}</div>}
+                {!u.error && !u.warning && (
                   <div className="media__bar">
                     <div className="media__bar-fill" style={{ width: `${u.progress}%`, background: 'var(--color-primary)' }} />
                   </div>
@@ -277,12 +304,12 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
                 {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
               </div>
               {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>Retry verification</button>}
-              {u.error && (
+              {(u.error || u.warning) && (
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
                   onClick={() => setUploads((cur) => cur.filter((x) => x.id !== u.id))}
-                  aria-label="Dismiss error"
+                  aria-label={u.error ? 'Dismiss error' : 'Dismiss warning'}
                   title="Dismiss"
                 >
                   ×
@@ -293,7 +320,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
         </div>
       )}
 
-      {items.length === 0 ? (
+      {files.length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
           <div style={{ fontSize: 36 }}>🖼️</div>
           <p className="muted" style={{ marginTop: '0.75rem' }}>No media yet. Drop files anywhere or click upload.</p>
@@ -306,7 +333,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
           </p>
         )}
         <div className="media__filters">
-          <MediaKindFilter items={items} value={filter} onChange={setFilter} />
+          <MediaKindFilter items={files} value={filter} onChange={setFilter} />
           <input type="search" className="media__search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or description" aria-label="Search the media library" />
         </div>
         {shown.length === 0 && <p className="muted">Nothing matches. Clear the search or choose another type.</p>}
@@ -413,6 +440,12 @@ const styles = `
   text-align: right;
 }
 .media__upload--error .media__upload-status { color: var(--color-danger); font-size: 1.1rem; }
+.media__upload--warning {
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
+}
+.media__upload-warning { margin-top: 4px; font-size: 0.85rem; line-height: 1.35; }
+.media__upload-note { margin-top: 2px; font-size: 0.8rem; color: var(--color-text-muted); }
 .media__alert {
   display: flex;
   align-items: flex-start;
@@ -422,6 +455,16 @@ const styles = `
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
   border-radius: 0.6rem;
+}
+.media__alert--working {
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-primary) 25%, var(--color-border));
+}
+.media__alert--done {
+  padding: 0.6rem 0.9rem;
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  border-left: 3px solid var(--color-success);
 }
 .media__alert-icon {
   width: 1.75rem; height: 1.75rem;

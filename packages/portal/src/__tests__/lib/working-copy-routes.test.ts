@@ -68,7 +68,7 @@ async function callWc(
   });
   return handler({
     request: req,
-    params: { siteId: SITE, target },
+    params: { siteId: SITE, target: target.split('?')[0] },
     cookies: { get: () => undefined } as any,
     locals: {} as any,
   } as any) as Promise<Response>;
@@ -156,6 +156,16 @@ describe('working-copy routes', () => {
     await callWc('DELETE', 'page/home');
     const after = await (await callWc('GET', 'page/home')).json() as { working_copy: WorkingCopy | null };
     expect(after.working_copy).toBeNull();
+  });
+
+  it('DELETE with if_updated_at keeps a copy written after it was read', async () => {
+    await seedPage('home');
+    await callWc('PUT', 'page/home', { fields: { title: 'Nytt' } });
+    const read = (await (await callWc('GET', 'page/home')).json() as { working_copy: WorkingCopy }).working_copy;
+    expect((await callWc('DELETE', `page/home?if_updated_at=${encodeURIComponent('2000-01-01T00:00:00.000Z')}`)).status).toBe(409);
+    expect((await (await callWc('GET', 'page/home')).json() as { working_copy: WorkingCopy | null }).working_copy?.fields.title).toBe('Nytt');
+    expect((await callWc('DELETE', `page/home?if_updated_at=${encodeURIComponent(read.updated_at)}`)).status).toBe(200);
+    expect((await (await callWc('GET', 'page/home')).json() as { working_copy: WorkingCopy | null }).working_copy).toBeNull();
   });
 
   it('rejects a malformed target', async () => {

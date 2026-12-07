@@ -8,7 +8,8 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Menu } from '@typeroll/shared';
-import MenuEditor, { conflictKind, menuSaveBody, takenLocationNote, type MenuEditorPage } from '../../components/MenuEditor';
+import MenuEditor, { autoAddHelp, conflictKind, menuSaveBody, takenLocationNote, type MenuEditorPage } from '../../components/MenuEditor';
+import { menuCounts, menuCountText, menuLocationLabel, menuUpdatedDate } from '../../components/menu-list-model';
 
 const pages: MenuEditorPage[] = [
   { id: 'about', title: 'About us', path: '/about/', parent: null, status: 'published' },
@@ -97,7 +98,7 @@ describe('menu pages', () => {
 
   it('links Menus from the site sidebar', () => {
     const layout = fs.readFileSync(path.join(portal, 'layouts/AppLayout.astro'), 'utf8');
-    expect(layout).toContain('href={`/app/sites/${siteId}/menus`}');
+    expect(layout).toContain("siteLink('/menus', 'Menus'");
   });
 
   it('creates menus through the form route and opens them in the editor', () => {
@@ -106,5 +107,72 @@ describe('menu pages', () => {
     expect(list).toContain('href={`/app/sites/${siteId}/menus/${menu.id}`}');
     const editor = fs.readFileSync(path.join(portal, 'pages/app/sites/[siteId]/menus/[menuId].astro'), 'utf8');
     expect(editor).toContain('<MenuEditor client:load');
+  });
+});
+
+describe('automatic pages and content type records', () => {
+  it('explains what auto-add leaves out at the site\'s render version', () => {
+    expect(autoAddHelp(31)).toMatch(/records of content types such as news posts\.$/);
+    expect(autoAddHelp(30)).toMatch(/added too until the site uses render version 31/);
+  });
+
+  it('previews a news post in the menu only below render version 31', () => {
+    const withPost: MenuEditorPage[] = [...pages, { id: 'post', title: 'Julbord', path: '/nyheter/julbord/', parent: null, status: 'published', content_type: 'nyhet' }];
+    const auto = { ...menu, auto_add_pages: true };
+    // The preview section only; the add panel still offers the post to link by hand.
+    const preview = (renderVersion: number) => renderToString(createElement(MenuEditor, { siteId: 'site', menu: auto, pages: withPost, takenLocations: {}, canEdit: true, renderVersion }))
+      .split('What visitors get once published')[1]!.split('Where it shows')[0]!;
+    expect(preview(30)).toContain('Julbord');
+    expect(preview(31)).not.toContain('Julbord');
+  });
+});
+
+describe('menu counts, marks and wording (UX audit F047, I028)', () => {
+  const site: MenuEditorPage[] = [
+    { id: 'home', title: 'Home', path: '/', parent: null, status: 'published' },
+    { id: 'about', title: 'About us', path: '/about/', parent: null, status: 'published' },
+    { id: 'contact', title: 'Contact', path: '/contact/', parent: null, status: 'published' },
+    { id: 'draft', title: 'Coming soon', path: '/soon/', parent: null, status: 'draft' },
+  ];
+
+  it('counts what visitors get: automatic pages in, unpublished pages out', () => {
+    const auto: Menu = { id: 'primary', name: 'Main menu', locations: ['primary'], auto_add_pages: true, items: [{ id: 'i1', type: 'page', page_id: 'home' }] };
+    const counts = menuCounts(auto, site, 31);
+    expect(counts).toEqual({ items: 1, shown: 3, automatic: 2, hidden: 0 });
+    expect(menuCountText(counts)).toEqual({ main: '3 entries on the site', detail: '1 item in the menu · 2 pages added automatically' });
+    const withDraft: Menu = { ...auto, auto_add_pages: false, items: [{ id: 'i1', type: 'page', page_id: 'about' }, { id: 'i2', type: 'page', page_id: 'draft' }] };
+    expect(menuCountText(menuCounts(withDraft, site, 31))).toEqual({ main: '1 entry on the site', detail: '2 items in the menu · 1 not shown until its page is published' });
+    expect(menuCountText(menuCounts({ ...withDraft, items: [withDraft.items[0]!] }, site, 31))).toEqual({ main: '1 item', detail: null });
+  });
+
+  it('dates a change in the site\'s date format, language and time zone', () => {
+    // 23:30 UTC on 6 December is already 7 December in Stockholm.
+    expect(menuUpdatedDate('2026-12-06T23:30:00.000Z', { language: 'sv' })).toBe('7 dec. 2026');
+    expect(menuUpdatedDate('2026-12-06T10:00:00.000Z', { language: 'en', date_format: 'iso' })).toBe('2026-12-06');
+    expect(menuUpdatedDate('2026-12-06T10:00:00.000Z', { language: 'en-GB', date_format: 'long', time_zone: 'Europe/London' })).toBe('6 December 2026');
+    expect(menuUpdatedDate(undefined, {})).toBe('—');
+  });
+
+  it('names locations in words', () => {
+    expect(menuLocationLabel('primary')).toBe('Primary');
+    expect(menuLocationLabel('sidebar')).toBe('sidebar');
+  });
+
+  it('marks pages already in the menu in the add list and notes automatic pages', () => {
+    const auto: Menu = { id: 'primary', name: 'Main menu', locations: ['primary'], auto_add_pages: true, items: [{ id: 'i1', type: 'page', page_id: 'about' }] };
+    const html = renderToString(createElement(MenuEditor, { siteId: 'site', menu: auto, pages: site, takenLocations: {}, canEdit: true, renderVersion: 31 }));
+    const add = html.split('Add items')[1]!.split('Preview')[0]!;
+    expect(add).toMatch(/aria-label="About us \/about\/, already in the menu"/);
+    expect(add.match(/In the menu/g)).toHaveLength(1);
+    expect(html).toContain('1 more page is added automatically (see Preview)');
+    expect(html).toContain('Main menu fills the Primary location.');
+    expect(html).toContain('(the Primary location)');
+  });
+
+  it('gives item actions 44px targets and sets Remove apart from the level controls', () => {
+    const css = [...render().matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1]).find((text) => text!.includes('.menu-editor__row'))!;
+    expect(css).toMatch(/\.menu-editor__actions button, \.menu-editor__handle \{[^}]*width: 44px; height: 44px;/);
+    expect(css).toMatch(/\.menu-editor__actions \.menu-editor__remove \{ margin-left: 12px;/);
+    expect(render()).toMatch(/<button type="button" class="menu-editor__remove" aria-label="Remove Shop"/);
   });
 });

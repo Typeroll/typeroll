@@ -1,7 +1,10 @@
 // The organization collection inside the page editor's block library:
 // sections, block templates and global blocks to insert into the page. The
 // section appears only when the collection loads; the API answers 404 to
-// people who may not use it, and the editor then shows nothing.
+// people who may not use it, and the editor then shows nothing. It comes
+// last in the library, after the blocks and the site's own templates; an
+// entry the site also has by the same name says so on both cards instead of
+// looking like a duplicate.
 
 import { useEffect, useState } from 'react';
 import {
@@ -16,7 +19,8 @@ export interface EditorCollection {
   /** Save an existing site item (a block template, global block…) to the collection. */
   save(kind: SaveKind, id: string, fields?: { name?: string; description?: string; category?: string }): Promise<CollectionEntryView>;
   /** Insert an entry into a page; resolves with the insert result. */
-  insertIntoPage(entryId: string, pageId: string, afterBlockId?: string | null): Promise<CollectionInsertResult>;
+  /** `place` is the block to insert after, or a parent, slot and position as the editor's Insert place gives. */
+  insertIntoPage(entryId: string, pageId: string, place?: string | null | { parent_id: string | null; slot_index?: number; position?: number }): Promise<CollectionInsertResult>;
 }
 
 /** Load the collection once for the editor; `entries` stays null on 404 or failure. */
@@ -48,15 +52,60 @@ export function useEditorCollection(siteId: string): EditorCollection {
       setEntries(list => list ? [...list.filter(item => item.id !== entry.id), entry] : list);
       return entry;
     },
-    async insertIntoPage(entryId, pageId, afterBlockId) {
+    async insertIntoPage(entryId, pageId, place) {
       // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
       const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entryId)}/insert`,
-        { target: 'page', page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) });
+        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) });
       const response = sent.response;
       const body = sent.body as CollectionInsertResult | null;
       if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting').message);
       return body;
     },
+  };
+}
+
+/** The site's own list an entry kind matches: block templates and sections are Templates. */
+const siteListOf = (kind: CollectionEntryView['kind']): 'templates' | 'global_blocks' | null =>
+  kind === 'section' || kind === 'block_template' ? 'templates' : kind === 'global_block' ? 'global_blocks' : null;
+const nameKey = (name: string) => name.trim().toLocaleLowerCase();
+
+export interface CollectionTwins {
+  /** Names (lower case) of site templates that the collection also holds. */
+  templates: ReadonlySet<string>;
+  /** Names (lower case) of site global blocks that the collection also holds. */
+  globalBlocks: ReadonlySet<string>;
+  /** Per entry id, the note on the collection card. */
+  entries: ReadonlyMap<string, string>;
+}
+
+/**
+ * Site templates and global blocks that have a collection entry of the same
+ * kind and name (typically saved from this site, or added to it from the
+ * collection): both cards stay, each saying where the other one is.
+ */
+export function collectionTwins(entries: readonly CollectionEntryView[] | null, site: { templates: readonly string[]; globalBlocks: readonly string[] }): CollectionTwins {
+  const siteNames = { templates: new Set(site.templates.map(nameKey)), global_blocks: new Set(site.globalBlocks.map(nameKey)) };
+  const templates = new Set<string>();
+  const globalBlocks = new Set<string>();
+  const notes = new Map<string, string>();
+  for (const entry of entries ?? []) {
+    const list = siteListOf(entry.kind);
+    const key = nameKey(entry.name);
+    if (!list || !siteNames[list].has(key)) continue;
+    (list === 'templates' ? templates : globalBlocks).add(key);
+    notes.set(entry.id, list === 'templates' ? 'Also in this site’s Templates' : 'Also in this site’s Global blocks');
+  }
+  return { templates, globalBlocks, entries: notes };
+}
+
+/** Whether a site template or global block also has a card in the Collection. */
+export const alsoInCollection = (names: ReadonlySet<string>, name: string) => names.has(nameKey(name));
+
+function placeFields(place: { parent_id: string | null; slot_index?: number; position?: number }): Record<string, unknown> {
+  return {
+    ...(place.parent_id ? { parent_id: place.parent_id } : {}),
+    ...(place.slot_index !== undefined ? { slot_index: place.slot_index } : {}),
+    ...(place.position !== undefined ? { position: place.position } : {}),
   };
 }
 
@@ -67,10 +116,12 @@ interface SectionProps {
   /** Insert into the page being edited; resolves with the insert result. */
   onInsert: (entry: CollectionEntryView) => Promise<CollectionInsertResult>;
   headingStyle?: React.CSSProperties;
+  /** Per entry id, a note that the site has the same item (collectionTwins). */
+  twinNotes?: ReadonlyMap<string, string>;
 }
 
 /** The block library's Collection section. Renders nothing without entries to place. */
-export function CollectionLibrarySection({ siteId, entries, filter, onInsert, headingStyle }: SectionProps) {
+export function CollectionLibrarySection({ siteId, entries, filter, onInsert, headingStyle, twinNotes }: SectionProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   if (!entries) return null;
@@ -89,10 +140,10 @@ export function CollectionLibrarySection({ siteId, entries, filter, onInsert, he
   }
 
   return (
-    <div style={{ marginTop: '1rem' }}>
+    <div style={{ marginTop: '1rem' }} data-library-group="collection">
       <h4 style={headingStyle}>Collection</h4>
       <p className="block-library__hint">
-        From the organization’s collection. Inserts a copy after the selected block, or at the end, and creates the styles it uses on this site (never mapped to the nearest style).
+        Shared by your organization. Inserts a copy at the Insert place and creates the styles it uses (never mapped to the nearest style).
         {' '}<a href={collectionPageHref(siteId)} style={{ color: 'inherit' }}>Open the collection</a>
       </p>
       {message && <p className="block-library__hint" role={message.error ? 'alert' : 'status'} style={message.error ? { color: '#fca5a5' } : undefined}>{message.text}</p>}
@@ -107,6 +158,7 @@ export function CollectionLibrarySection({ siteId, entries, filter, onInsert, he
                 <strong>{entry.name}<em className="block-library__kind">{COLLECTION_KIND_LABELS[entry.kind].one}</em></strong>
                 {entry.description && <span>{entry.description}</span>}
                 {publisher && <span>{publisher.name}{publisher.verified ? ' ✓' : ''}</span>}
+                {twinNotes?.get(entry.id) && <span className="block-library__twin">{twinNotes.get(entry.id)}</span>}
                 {busy === entry.id && <span>Inserting…</span>}
               </button>
             );

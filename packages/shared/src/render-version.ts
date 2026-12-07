@@ -321,7 +321,75 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A select field (form/select) shows its placeholder (placeholder, such as "Välj") as the first answer until the visitor chooses one; it cannot be chosen and sends nothing. A placeholder stored on a select before was not shown.',
     ],
   },
+  {
+    version: 31, core_version: '0.3.96', title: 'Video blocks play what their address is, and automatic menus list ordinary pages only',
+    changes: [
+      'A Video block plays its address the way the address calls for, whatever its Source says: a video file (an .mp4, .webm, .m4v, .mov or .ogv address, or a file from the media library) plays in the browser\'s own player, and a YouTube or Vimeo address becomes that provider\'s player. Before, a file with Source left at YouTube or Vimeo was put in an embedded frame and showed nothing, and a YouTube or Vimeo address with Source "Video file" did not play. An address that is neither keeps the chosen Source.',
+      'A menu that adds new top-level pages automatically (auto_add_pages, on in a new site\'s primary menu) adds ordinary Pages only. Records of a content type with their own address, such as news posts at /nyheter/{slug}, are no longer added to the header one by one; link their listing page instead. Records the menu links itself stay.',
+      'A form\'s select field (form/select) is as tall as the text fields beside it, with the same padding, border and corners and a chevron in the text colour. Before, Safari (also on iPhone) drew it in its own compact style, about 23px tall next to 48px text fields, and Chromium a few pixels shorter. In Windows contrast themes the browser\'s own select is kept.',
+      'An Image block, and each picture of a Gallery, whose own alt text is empty uses the alt text the picture has in the media library. Before, it was published with empty alt text (alt=""), so a description saved in Media never reached the page. Alt text written in the block still wins.',
+      'A Hero with its image beside or above the text (layout split-left, split-right or centered) and an Aspect ratio other than auto gives that ratio to the image, cropped by Image fit and the focal point; the hero is as tall as its content. Before, the ratio applied to the whole hero: 4:3 made it 1080px tall on a 1440px screen with the text at the top, and on a phone it cut off the image. A full-image hero keeps the ratio for the whole hero.',
+      'A published Before and after block whose pictures have smaller files (published in a <picture>) fills both halves. Before, a picture with another shape than the other one covered only part of its half, with the other picture showing beneath it.',
+      'A Testimonial (and each quote of Testimonials) puts the comma between role and company only when it has both. Before, a role without a company was published as "Regular,".',
+      'A Video block with a video file and no poster loads the file\'s first frame (preload="metadata"), so it no longer shows a black box until it is played. With a poster it still loads nothing until played.',
+      'An Audio block without a file is not published, instead of a player that cannot play (0:00). An empty Testimonials, Gallery, Team, Timeline or other list block no longer leaves the space of a block between its neighbours.',
+      'A block placed directly in the page, outside a section, keeps the page margin outside its own box, as a block in a section does. A block that draws a box, such as an Audio card, a bordered Accordion or a pricing card, now lines up with the edges of the blocks above and below it and keeps its own inner padding. Before, its box reached a margin\'s width (about 28px on a computer) past them, and the margin replaced its padding. A feature row without a background and a search field still start at the same edge as the text. A call to action, a feature row with a background, a container and a repeater are bands of the page, like a section, and keep their geometry: their background reaches into the margin and their content starts where a section\'s does.',
+      'Blocks placed directly in the page after a narrow section without a background, up to the next section, keep that narrow width unless they set a width of their own. A button or text added after the frame of a Page template now lines up with the template\'s title; before, it started at the wider normal edge.',
+      'A Two columns block with one empty column gives the whole row to the other column instead of leaving half of it blank, and with both columns empty it takes no space. The editor still shows both columns.',
+      'A form\'s consent checkbox is 24px, in a row at least 44px tall that toggles it, instead of about 17px. The field that validation moves to (the first one left empty or invalid) stops 3.5rem below the top of the window, or below a sticky header, so its label stays in view.',
+      'A select without a placeholder shows "Choose…" ("Välj…" on Swedish sites) as its first answer, which cannot be chosen, instead of an empty line. A time field fills its row on iPhone, as a date field does.',
+      'A Gallery, a Content type List and a Repeater can give all their pictures one shape (Image shape: Square 1:1, Landscape 4:3, Wide 16:9 or Portrait 3:4). Each picture, and each card\'s image, is then cropped to that shape (object-fit: cover, around its focal point), so a row of portrait and landscape pictures lines up and card titles start at the same height. Original, the default, keeps each picture\'s own shape and adds nothing to the page.',
+      'A Block menu (navigation_menu) whose "Collapse below" is not set chooses the width where its links fold into the menu button from how many there are: up to 3 links (and buttons) stay in a row from 768px, as on an iPad in portrait, 4 or 5 fold below 1024px as before, and 6 or more below 1280px. A width chosen in the block still applies. Before, every such menu folded below 1024px, so a header with three links showed the menu button on a tablet.',
+    ],
+  },
 ];
+
+/** Render version from which a split or centered hero's aspect ratio shapes its image, not the whole hero (tier1-blocks.ts). */
+export const HERO_IMAGE_ASPECT_RENDER_VERSION = 31;
+
+/** Render version from which a before-and-after picture published in a <picture> fills its pane (story-blocks.ts). */
+export const BEFORE_AFTER_PICTURE_RENDER_VERSION = 31;
+
+/** Render version from which a testimonial's role and company are separated only when both are set (tier1-blocks.ts). */
+export const TESTIMONIAL_SEPARATOR_RENDER_VERSION = 31;
+
+/** Render version from which a video file without a poster preloads its metadata, so its first frame shows (block-media.ts). */
+export const VIDEO_FIRST_FRAME_RENDER_VERSION = 31;
+
+/** Render version from which an audio block without a file and an empty list block take no space (story-blocks.ts, repeater-blocks.ts). */
+export const EMPTY_BLOCKS_HIDDEN_RENDER_VERSION = 31;
+
+/** Render version from which a block placed directly in the page keeps the gutter outside its box, and blocks after a plain narrow section keep its width (content-well.ts). */
+export const PAGE_BLOCK_WIDTH_RENDER_VERSION = 31;
+
+/** Render version from which an empty half of Two columns takes no space and the other half fills the row (core-blocks.ts). */
+export const EMPTY_COLUMN_HIDDEN_RENDER_VERSION = 31;
+
+/** Render version from which an Image block (and a Gallery picture) with empty alt text takes the media library's alt text (render-blocks.ts, seo-transform.ts). */
+export const LIBRARY_ALT_RENDER_VERSION = 31;
+/** The attribute that marks such an image until the SEO transform has given it the library's alt text and removed it. */
+export const LIBRARY_ALT_MARKER = 'data-tr-library-alt';
+
+/** Render version from which a form/select drops the browser's own drawing, so it is as tall as a text field (FORM_SELECT_CSS_V31 in form-blocks.ts). */
+export const FORM_SELECT_HEIGHT_RENDER_VERSION = 31;
+
+/** Render version from which a select without a placeholder shows "Choose…" ("Välj…") in the page language as its first answer instead of an empty one (render-form.ts). */
+export const SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION = 31;
+
+/** Render version from which a consent checkbox is 24px with a 44px tap row, and a field focused by validation keeps its label in view (FORM_FIELD_TOUCH_CSS_V31 in form-blocks.ts). */
+export const FORM_FIELD_TOUCH_RENDER_VERSION = 31;
+
+/** Render version from which a menu's auto_add_pages adds ordinary Pages only, not content type records (menus.ts resolveMenu). */
+export const MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION = 31;
+
+/** Render version from which a Video block's source follows its address: a video file plays in the browser, a YouTube or Vimeo address embeds (block-media.ts videoSource). */
+export const VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION = 31;
+
+/** Render version from which a list's image_shape crops its pictures to one shape; Original adds nothing (image-shape.ts). */
+export const IMAGE_SHAPE_RENDER_VERSION = 31;
+
+/** Render version from which a Block menu without a chosen collapse width picks one from its number of links (navigation-menu.ts). */
+export const MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION = 31;
 
 /** Render version from which a click-to-load video's button is named in the page language (block-media.ts). */
 export const LOCALIZED_VIDEO_FACADE_RENDER_VERSION = 30;

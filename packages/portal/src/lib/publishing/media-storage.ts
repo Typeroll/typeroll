@@ -2,7 +2,7 @@ import { organizationUploadTtl } from '../organization-access';
 import { remoteTransfersEnabled, verifyWithTransferService, type TransferReceipt } from '../media/remote-transfer';
 import { createHash, randomUUID } from 'node:crypto';
 import { S3Client, PutObjectCommand, GetObjectCommand, CopyObjectCommand, getSignedUrl } from '../net/s3';
-import { paths, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
+import { paths, unsupportedUploadReason, UPLOADABLE_MEDIA_TYPE, type Media } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { getConnection, connectionSummary, openCredentials, ConnectionError } from './connections';
@@ -10,6 +10,7 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 import { r2Endpoint } from '../r2-endpoint';
 
 import { requiresSvgSanitization, withMediaExtension } from '../media/file-types';
+import { checksImageContent, IMAGE_HEADER_BYTES, imageContentProblem } from '../media/image-content';
 import { preparedImageReceiptKey, validPreparedImageReceipt } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 type Location = NonNullable<Media['storage']>;
@@ -53,7 +54,7 @@ async function uploadDestination(orgId: string) {
 }
 
 /**
- * Media people can upload: images, PDFs and web-ready video (MP4, WebM), the
+ * Media people can upload: images, PDFs, web-ready video (MP4, WebM) and audio (MP3, M4A, OGG), the
  * same types a package may carry (shared site-package.ts). Video follows the
  * same 25 MB limit as everything else, because publication reads each file
  * whole; a phone original is prepared to fit first (Advanced Design).
@@ -70,12 +71,14 @@ export function directUploadSignedHeaders(): Set<string> {
 }
 
 export async function createMediaUpload(orgId: string, siteId: string, input: { filename: string; contentType: string; size?: number; altText?: string; actor: string }) {
-  if (typeof input.filename !== 'string' || !input.filename || input.filename.length > 255 || typeof input.contentType !== 'string' ||
-      !UPLOADABLE_MEDIA_TYPE.test(input.contentType)) throw new ConnectionError('Choose an image, PDF or MP4 or WebM video with a valid filename.', 415);
+  if (typeof input.filename !== 'string' || !input.filename || input.filename.length > 255) throw new ConnectionError('Give the file a name of at most 255 characters.', 415);
+  if (typeof input.contentType !== 'string' || !UPLOADABLE_MEDIA_TYPE.test(input.contentType)) {
+    throw new ConnectionError(unsupportedUploadReason(typeof input.contentType === 'string' ? input.contentType : '', input.filename)!, 415, 'media_type_unsupported');
+  }
   // Static hosts serve a file by its extension: a name without the type's
   // extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(input.filename, input.contentType);
-  if (filename.length > 255) throw new ConnectionError('Choose an image, PDF or MP4 or WebM video with a valid filename.', 415);
+  if (filename.length > 255) throw new ConnectionError('Give the file a name of at most 255 characters.', 415);
   if (input.size !== undefined && (!Number.isSafeInteger(input.size) || input.size < 1 || input.size > MAX_BYTES)) throw new ConnectionError('The file must be between 1 byte and 25 MB.', 413);
   const uploadTtl = await organizationUploadTtl(orgId);
   const destination = await uploadDestination(orgId);
@@ -121,24 +124,51 @@ export async function finalizeStoredMedia(orgId: string, siteId: string, mediaId
     if (await remoteTransfersEnabled(orgId)) {
       const receipt = await verifyWithTransferService(orgId, r2, location.bucket, location.key, expectedSha256, media.size_bytes);
       ({ sha256, size, etag } = receipt);
+      // The transfer service hashed the file; a picture's header is read here, pinned to the verified version.
+      await assertStoredImageContent(r2, media, etag);
     } else {
       const object = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key }), { abortSignal: AbortSignal.timeout(30_000) });
       if (!object.Body || !object.ETag || !object.ContentLength || object.ContentLength > MAX_BYTES || (media.size_bytes && media.size_bytes !== object.ContentLength)) throw new ConnectionError('The uploaded file has an unexpected size. Upload it again.', 422, 'media_integrity_failed');
       const bytes = await object.Body.transformToByteArray();
       sha256 = createHash('sha256').update(bytes).digest('hex'); size = bytes.length; etag = object.ETag;
       if (expectedSha256 && expectedSha256.toLowerCase() !== sha256) throw new ConnectionError('The stored image does not match expected_sha256. Upload it again.', 422, 'media_integrity_failed');
+      assertImageContent(media, bytes);
     }
     return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, { sha256, size, etag });
   } finally { r2.destroy(); }
 }
 
-/** Internal importer entry point: callers must obtain the receipt from the authenticated transfer service. */
+/**
+ * A picture whose bytes are not image data (a text file named photo.jpg) is
+ * refused before it is frozen: 422, and the uploaders delete the record again.
+ */
+function assertImageContent(media: Media, bytes: Uint8Array): void {
+  const problem = imageContentProblem(media.mime_type, media.filename, bytes.subarray(0, IMAGE_HEADER_BYTES));
+  if (problem) throw new ConnectionError(problem.message, 422, problem.code);
+}
+
+/** The same check for a file hashed elsewhere: only its header is read, pinned to the verified version (`etag`). */
+async function assertStoredImageContent(r2: S3Client, media: Media, etag: string): Promise<void> {
+  if (!checksImageContent(media.mime_type)) return;
+  const location = media.storage!;
+  const head = await r2.send(new GetObjectCommand({ Bucket: location.bucket, Key: location.key, Range: `bytes=0-${IMAGE_HEADER_BYTES - 1}`, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
+  assertImageContent(media, head.Body ? await head.Body.transformToByteArray() : new Uint8Array());
+}
+
+/**
+ * Internal importer entry point: callers must obtain the receipt from the
+ * authenticated transfer service. A picture whose bytes are not image data
+ * is refused like an upload (422 media_not_an_image or media_heic_renamed);
+ * the importer then deletes the record as it does for other refused sources.
+ */
 export async function finalizeTransferredMedia(orgId: string, siteId: string, mediaId: string, receipt: TransferReceipt) {
   const media = await getStore().getDoc<Media>(`${paths.media(orgId, siteId)}/${mediaId}`);
   if (!media?.storage || media.storage.state !== 'uploading') throw new ConnectionError('Media upload changed before transfer completed.', 409, 'media_revision_conflict');
   const r2 = await storageClient(orgId, media.storage);
-  try { return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt); }
-  finally { r2.destroy(); }
+  try {
+    await assertStoredImageContent(r2, media, receipt.etag);
+    return await freezeVerifiedMedia(orgId, siteId, mediaId, r2, media, receipt);
+  } finally { r2.destroy(); }
 }
 async function freezeVerifiedMedia(orgId: string, siteId: string, mediaId: string, r2: S3Client, media: Media, { sha256, size, etag }: Pick<TransferReceipt, 'sha256' | 'size' | 'etag'>) {
   const location = media.storage!, store = getStore(), path = `${paths.media(orgId, siteId)}/${mediaId}`;

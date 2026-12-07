@@ -8,10 +8,11 @@ import { pixels } from './presentation-fields.js';
 // with curated defaults — see `BlockType.expand_to`.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { LIST_LIVE_FIELD } from './live-list.js';
 import { LIST_DATE_FIELDS, LIST_FILTER_FIELDS } from './list-view.js';
 import { CAROUSEL_RUNTIME, CAROUSEL_RUNTIME_V14 } from './block-media.js';
+import { IMAGE_SHAPE_FIELD } from './image-shape.js';
 
 /** Render version from which a list's empty-state message can be aligned. */
 export const EMPTY_STATE_ALIGN_RENDER_VERSION = 23;
@@ -47,7 +48,8 @@ const repeater: BlockType = {
   schema: [
     // SOURCE
     { name: 'source_type', type: 'select', label: 'Source',
-      options: ['static', 'pages', 'related', 'backlinks', 'children_blocks', 'derived'], default: 'static' },
+      options: ['static', 'pages', 'related', 'backlinks', 'children_blocks', 'derived'],
+      option_labels: ['Items entered here', 'Pages', 'Related pages', 'Pages that link here', 'Blocks inside', 'Derived source'], default: 'static' },
     { name: 'derived_source', type: 'text', label: 'Derived source id (e.g. directory.profiles)' },
     { name: 'items', type: 'array', label: 'Items',
       // The item-shape is dynamic — the editor mirrors the item_block's
@@ -95,6 +97,8 @@ const repeater: BlockType = {
     // short last row, other grids start it at the left.
     { name: 'last_row', type: 'select', label: 'Last row alignment', options: ['start', 'center'], min_render_version: 16 },
     { ...pixels('logo_height_px', 'Logo height (px)', 16, 240), min_render_version: 16 },
+    // Render version 31: every item's picture cropped to one shape (image-shape.ts).
+    IMAGE_SHAPE_FIELD,
 
     // CAROUSEL OPTIONS
     { name: 'autoplay', type: 'boolean', label: 'Autoplay (carousel)' },
@@ -216,6 +220,7 @@ const gallery: BlockType = {
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
     { name: 'layout', type: 'select', label: 'Layout', options: ['grid', 'masonry', 'justified'], default: 'grid' },
+    IMAGE_SHAPE_FIELD,
     { name: 'gap', type: 'select', label: 'Gap', options: ['auto', 'none', 'xs', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true },
     { name: 'lightbox', type: 'boolean', label: 'Open images larger on click', default: true, min_render_version: 14, help: 'Images without a link open full size, with previous and next, the arrow keys and swiping.' },
   ],
@@ -475,6 +480,7 @@ const collectionList: BlockType = {
       { name: 'download_label', type: 'text', label: 'Download label', default: 'Download PDF', ui_text: 'download_pdf' },
     ] },
     { name: 'layout', type: 'select', label: 'Layout', options: ['grid', 'list', 'carousel', 'masonry'], default: 'grid' },
+    IMAGE_SHAPE_FIELD,
     { name: 'cols', type: 'number', label: 'Columns', default: 3, min: 1, max: 4, responsive: true },
     pixels('gap_px', 'Gap (px)', 0, 240),
     { name: 'mobile_cols', type: 'number', label: 'Mobile columns (below 768px)', min: 1, max: 6 },
@@ -552,6 +558,13 @@ const CAROUSEL_DOTS_V29 = `[data-block="repeater"] .tr-carousel-dot { inline-siz
 const repeaterStylesV28 = blockOutputForVersion(repeater, READABLE_TEXT_RENDER_VERSION - 1).styles;
 if (!repeaterStylesV28.includes(CAROUSEL_DOTS_V28)) throw new Error('repeater carousel dot styles changed; update CAROUSEL_DOTS_V28');
 repeater.render_versions.push({ from: READABLE_TEXT_RENDER_VERSION, styles: repeaterStylesV28.replace(CAROUSEL_DOTS_V28, CAROUSEL_DOTS_V29) });
+
+// Render version 31: a list without items and without an empty-state message
+// (an empty grid, or a carousel with an empty track) takes no space, so it
+// does not leave the gap of a block between its neighbours. A live list that
+// fills in later shows as soon as it has items.
+repeater.render_versions.push({ from: EMPTY_BLOCKS_HIDDEN_RENDER_VERSION, styles: `${blockOutputForVersion(repeater, EMPTY_BLOCKS_HIDDEN_RENDER_VERSION - 1).styles}
+[data-block="repeater"]:not([data-block-id]):not(:has(> :not(.tr-carousel-track), > .tr-carousel-track > *)) { display: none; }` });
 
 export const REPEATER_BLOCK_TYPES: readonly BlockType[] = [
   repeater,

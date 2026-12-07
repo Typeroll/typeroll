@@ -176,8 +176,15 @@ export default function FontLibrary({ siteId, canEdit, language, initial }: Prop
           <h2 id={`${domId}-upload`}>Upload a font</h2>
           <div className="field">
             <label htmlFor={`${domId}-file`}>Font file</label>
-            <input key={fileInputKey} id={`${domId}-file`} type="file" accept={ACCEPTED_FONT_FILES} aria-describedby={`${domId}-file-help${show('file') ? ` ${domId}-file-error` : ''}`}
-              aria-invalid={!!show('file') || undefined} onChange={event => void chooseFile(event.target.files?.[0] ?? null)} />
+            {/* The native input, invisible over a styled button: its label, keyboard focus, file dialog and drop target stay the browser's own. */}
+            <div className="fl-file">
+              <span className="fl-file__control">
+                <input key={fileInputKey} id={`${domId}-file`} className="fl-file__input" type="file" accept={ACCEPTED_FONT_FILES} aria-describedby={`${domId}-file-help${show('file') ? ` ${domId}-file-error` : ''}`}
+                  aria-invalid={!!show('file') || undefined} onChange={event => void chooseFile(event.target.files?.[0] ?? null)} />
+                <span className="btn btn--secondary btn--sm fl-file__button" aria-hidden="true">{draft.file ? 'Choose another file' : 'Choose font file'}</span>
+              </span>
+              <span className="fl-file__name" aria-hidden="true">{draft.file ? `${draft.file.name} · ${formatBytes(draft.file.size)}` : 'No file chosen'}</span>
+            </div>
             <p id={`${domId}-file-help`} className="muted text-sm">WOFF2, WOFF, TTF or OTF, at most {formatBytes(MAX_FONT_UPLOAD_BYTES)}. TTF, OTF and WOFF are converted to WOFF2; the original is kept. One variable file can cover all weights.</p>
             {show('file') && <p id={`${domId}-file-error`} className="fl-error">{problems.file}</p>}
             {inspecting && <p className="muted text-sm" role="status">Reading the font…</p>}
@@ -359,6 +366,14 @@ export const FONT_LIBRARY_CSS = `
 .font-library { max-width: 960px; min-width: 0; }
 .font-library h2 { font-size: 1.125rem; margin: 0; }
 .fl-intro { max-width: 760px; margin: 0; }
+.fl-file { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-width: 0; }
+.fl-file__control { position: relative; display: inline-flex; border-radius: var(--radius-md); }
+.fl-file__control .fl-file__input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.fl-file__button { pointer-events: none; min-height: 2.5rem; }
+.fl-file__control:hover .fl-file__button { background: var(--color-bg); }
+.fl-file__control:has(.fl-file__input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.fl-file__control:has(.fl-file__input[aria-invalid="true"]) .fl-file__button { border-color: var(--color-danger); }
+.fl-file__name { min-width: 0; font-size: .875rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
 .fl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
 .fl-check { display: flex !important; align-items: flex-start; gap: .5rem; cursor: pointer; font-weight: 500; }
 .fl-check input { width: auto; margin-top: 3px; }

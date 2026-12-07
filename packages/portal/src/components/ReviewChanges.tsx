@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { BlockChange } from '@typeroll/shared';
+import { CORE_BLOCK_TYPES, type BlockChange } from '@typeroll/shared';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 
 interface Props {
@@ -27,16 +27,29 @@ interface Summary {
   block_changes: BlockChange[];
 }
 
-const KIND_LABEL: Record<BlockChange['kind'], { label: string; color: string }> = {
-  added: { label: 'Ny', color: '#22c55e' },
+export const KIND_LABEL: Record<BlockChange['kind'], { label: string; color: string }> = {
+  added: { label: 'Added', color: '#22c55e' },
   changed: { label: 'Changed', color: '#eab308' },
-  moved: { label: 'Flyttad', color: '#818cf8' },
-  removed: { label: 'Borttagen', color: '#f87171' },
+  moved: { label: 'Moved', color: '#818cf8' },
+  removed: { label: 'Removed', color: '#f87171' },
 };
+
+const CORE_TYPES = new Map(CORE_BLOCK_TYPES.map(type => [type.id, type]));
+
+/** One change as a chip reads it: "Changed: Heading (Subtitle)", with the block's own name when it has one. */
+export function changeLabel(change: BlockChange): string {
+  const type = CORE_TYPES.get(change.type);
+  const what = change.name || type?.label || change.type.replace(/^core\//, '');
+  const fields = change.kind === 'changed' && change.fields?.length
+    ? ` (${change.fields.map(field => field === 'name' ? 'Name' : type?.schema?.find(entry => entry.name === field)?.label ?? field).join(', ')})` : '';
+  return `${KIND_LABEL[change.kind].label}: ${what}${fields}`;
+}
 
 export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigin, onClose, changesUrl }: Props) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Phones show one version at a time: two stacked page renders would show only their headers.
+  const [shown, setShown] = useState<'saved' | 'draft'>('draft');
   const leftRef = useRef<HTMLIFrameElement>(null);
   const rightRef = useRef<HTMLIFrameElement>(null);
 
@@ -102,12 +115,11 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
             <span style={{ opacity: 0.7, fontSize: '.8rem' }}>No unsaved changes.</span>
           )}
           {summary?.meta_changed.map((f) => (
-            <span key={`m-${f}`} style={chip('#38bdf8')}>meta: {f}</span>
+            <span key={`m-${f}`} style={chip('#38bdf8')}>Page settings: {f.replaceAll('_', ' ')}</span>
           ))}
           {changes.map((c, i) => (
             <span key={i} style={chip(KIND_LABEL[c.kind].color)} title={c.fields?.join(', ')}>
-              {KIND_LABEL[c.kind].label}: {c.name || c.type.replace(/^core\//, '')}
-              {c.kind === 'changed' && c.fields?.length ? ` (${c.fields.join(', ')})` : ''}
+              {changeLabel(c)}
             </span>
           ))}
         </div>
@@ -115,25 +127,34 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
           <X size={16} />
         </button>
       </header>
-      <div className="review-changes__panes" style={panes}>
-        <div style={pane}>
+      <div className="review-changes__switch" role="group" aria-label="Version to show">
+        <button type="button" aria-pressed={shown === 'saved'} onClick={() => setShown('saved')}>Saved</button>
+        <button type="button" aria-pressed={shown === 'draft'} onClick={() => setShown('draft')}>Unsaved changes</button>
+      </div>
+      <div className="review-changes__panes" style={panes} data-shown={shown}>
+        <div style={pane} className="review-changes__pane--saved">
           <div style={paneLabel}>Saved</div>
           {leftCanvasId && <iframe ref={leftRef} src={frameUrl('embed=1&saved=1', leftCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title="Saved version" style={frame} />}
         </div>
-        <div style={pane}>
-          <div style={{ ...paneLabel, color: '#fbbf24' }}>Utkast (osparat)</div>
-          {rightCanvasId && <iframe ref={rightRef} src={frameUrl('embed=1', rightCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title="Utkast" style={frame} />}
+        <div style={pane} className="review-changes__pane--draft">
+          <div style={{ ...paneLabel, color: '#fbbf24' }}>With unsaved changes</div>
+          {rightCanvasId && <iframe ref={rightRef} src={frameUrl('embed=1', rightCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title="Version with unsaved changes" style={frame} />}
         </div>
       </div>
       <style>{`
         .review-changes__header > strong, .review-changes__header > button { flex-shrink: 0; }
+        .review-changes__switch { display: none; }
         @media (max-width: 700px) {
           .review-changes { height: 100dvh; }
           .review-changes__header { flex-wrap: wrap; }
           .review-changes__header > div { order: 3; flex-basis: 100% !important; max-height: 20dvh; overflow: auto; }
           .review-changes__header > button { margin-left: auto; min-width: 44px; min-height: 44px; }
-          .review-changes__panes { flex-direction: column; }
+          .review-changes__switch { display: flex; gap: 6px; padding: 6px 0.75rem; background: #18181b; border-bottom: 1px solid #2a2a30; }
+          .review-changes__switch button { flex: 1; min-height: 44px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 0.875rem; color: #d4d4d8; background: #1f1f23; border: 1px solid #34343a; }
+          .review-changes__switch button[aria-pressed="true"] { color: #fff; background: #4f46e5; border-color: #4f46e5; }
           .review-changes__panes > div { min-height: 0; }
+          .review-changes__panes[data-shown="saved"] .review-changes__pane--draft,
+          .review-changes__panes[data-shown="draft"] .review-changes__pane--saved { display: none !important; }
         }
       `}</style>
     </div>

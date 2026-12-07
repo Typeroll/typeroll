@@ -15,7 +15,8 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
   });
   let status = 'running';
   await page.route('**/api/sites/default/deploys/e2e', route => route.fulfill({ json: { id: 'e2e', status } }));
-  page.on('dialog', dialog => dialog.accept());
+  // Publishing asks in the page, never with a browser dialog.
+  page.on('dialog', dialog => { throw new Error(`unexpected browser dialog: ${dialog.message()}`); });
 
   await page.goto('/app/sites/default/pages/home');
   await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
@@ -25,12 +26,15 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
     await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
     await page.locator('.pmenu__trigger').click();
     await page.getByRole('button', { name: /^save$/i }).click();
+    await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
+    // The notice waits while the Publish menu is open, so it never covers the menu's rows.
+    await expect(page.getByRole('region', { name: 'Saved changes' })).toBeHidden();
+    await page.keyboard.press('Escape');
   };
   const notice = page.getByRole('region', { name: 'Saved changes' });
 
   await save(`Notice ${Date.now()}`);
   await expect(notice).toContainText('Visitors see it after the next publication.');
-  await page.keyboard.press('Escape');
   await page.screenshot({ path: info.outputPath('saved.png') });
   await notice.getByRole('button', { name: 'Make more changes' }).click();
   await expect(notice).toHaveCount(0);
@@ -38,11 +42,41 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
 
   await save(`Notice again ${Date.now()}`);
   await notice.getByRole('button', { name: 'Publish now' }).click();
+  const question = page.getByRole('dialog', { name: 'Publish the site?' });
+  await expect(question).toBeVisible();
+  await expect(question).toContainText('You can keep working meanwhile');
+  await page.screenshot({ path: info.outputPath('confirm.png') });
+  expect(deploys).toEqual([]);
+  await question.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(question).toHaveCount(0);
   await expect(notice).toContainText('You can keep working.');
+  await expect(notice.getByRole('link', { name: 'Follow it on Overview' })).toHaveAttribute('href', '/app/sites/default');
   expect(deploys).toHaveLength(1);
   status = 'succeeded';
   await expect(notice).toContainText('Published.', { timeout: 10_000 });
   await page.screenshot({ path: info.outputPath('published.png') });
+});
+
+test('a status change saves the unsaved edits with it', async ({ page }) => {
+  await page.route('**/api/sites/default/publishing', route => route.fulfill({ json: READY }));
+  await page.goto('/app/sites/default/pages/home');
+  await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
+  await waitForHydration(page);
+  const title = `Status save ${Date.now()}`;
+  await page.getByLabel('Page title', { exact: true }).fill(title);
+  await expect(page.locator('text=/Unsaved changes/i').first()).toBeVisible({ timeout: 10_000 });
+  await page.locator('.pmenu__trigger').click();
+  const status = page.getByRole('combobox', { name: 'Publishing status' });
+  await status.selectOption('unlisted');
+  // The notice is there, waiting until the Publish menu closes.
+  await expect(page.locator('section.saved-notice')).toBeAttached();
+  await expect(page.locator('section.saved-notice')).toBeHidden();
+  await expect(page.locator('text=/Unsaved changes/i')).toHaveCount(0);
+  const saved = await page.request.get('/api/sites/default/pages/home');
+  expect(await saved.json()).toMatchObject({ title, status: 'unlisted' });
+  // Leave the fixture as it was for the other specs.
+  await status.selectOption('published');
+  await expect(status.locator('option:checked')).toHaveText('Published');
 });
 
 test('the notice fits a phone', async ({ page }, info) => {
@@ -55,6 +89,11 @@ test('the notice fits a phone', async ({ page }, info) => {
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   for (const name of ['Publish now', 'Make more changes']) expect((await notice.getByRole('button', { name }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // A compact bar (UX audit P007): far less than a third of the screen, buttons side by side.
+  expect(box.height).toBeLessThanOrEqual(160);
+  const [publish, more] = await Promise.all(['Publish now', 'Make more changes'].map(name => notice.getByRole('button', { name }).boundingBox()));
+  expect(Math.abs(publish!.y - more!.y)).toBeLessThan(2);
+  await expect(notice.getByRole('status')).toBeAttached();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const last = (await page.locator('.card').last().boundingBox())!;
   expect(last.y + last.height, 'the last card scrolls clear of the notice').toBeLessThanOrEqual(box.y);

@@ -1,0 +1,56 @@
+/* Header, footer, global block and page-template editor. The layout (three
+   panes on a wide screen, one panel at a time with tabs at 1000px and below)
+   comes from the page editor's .block-editor classes in BlockPageEditor.css;
+   only what this editor adds is styled here. */
+
+.template-editor__save-model { margin: 0; font-size: .75rem; line-height: 1.35; color: #a1a1aa; min-width: 0; overflow-wrap: anywhere; }
+.template-editor__save-model strong { color: #e4e4e7; font-weight: 600; }
+.template-editor__status-select { padding: .3rem .5rem; background: #1f1f23; color: #fafafa; border: 1px solid #2a2a30; border-radius: 6px; font-size: .8rem; }
+.template-editor__history-btn { display: inline-flex; align-items: center; gap: 5px; padding: .45rem .7rem; border-radius: 6px; cursor: pointer; font-size: .8rem; background: #1f1f23; color: #d4d4d8; border: 1px solid #2a2a30; }
+.template-editor__history-btn[aria-pressed="true"] { background: #1f1f3d; color: #c7d2fe; border-color: #4f46e5; }
+.template-editor__warn { font-size: .7rem; padding: .2rem .5rem; background: #3b2410; color: #fbbf24; border-radius: 999px; border: 1px solid #92400e; }
+
+/* What the preview shows, above the canvas. */
+.template-editor__preview-note { flex-shrink: 0; margin: 0; padding: 8px 16px; border-bottom: 1px solid #2a2a30; font-size: .8rem; line-height: 1.45; color: #d4d4d8; overflow-wrap: anywhere; }
+.template-editor__preview-note a { color: #a5b4fc; }
+.template-editor__preview-note[data-tone="warning"] { background: #422006; color: #fef3c7; }
+
+/* Without a page to preview on, the canvas explains where the result shows. */
+.template-editor__info { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.template-editor__info-card { max-width: 36rem; background: #161618; border: 1px solid #2a2a30; border-radius: 8px; padding: 1.25rem 1.5rem; }
+.template-editor__info-card h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.template-editor__info-card h4 { font-size: .9rem; margin: 1rem 0 .5rem; color: #e4e4e7; }
+.template-editor__info-card h5 { font-size: .8rem; margin: .75rem 0 .35rem; color: #d4d4d8; }
+.template-editor__info-card p { color: #a1a1aa; font-size: .85rem; line-height: 1.5; margin: 0 0 .5rem; }
+.template-editor__info-card ul { margin: 0; padding-left: 1.1rem; color: #e4e4e7; font-size: .85rem; line-height: 1.6; }
+.template-editor__info-card a { color: #a5b4fc; }
+.template-editor__info-card code { background: #1f1f23; padding: 0 .3rem; border-radius: 3px; }
+.template-editor__usage-note { color: #a1a1aa; font-size: .8rem; }
+
+.template-editor__empty { color: #a1a1aa; }
+.template-editor__empty p { margin: 0 0 .5rem; font-size: .85rem; line-height: 1.5; }
+.template-editor__slot-button { display: flex; align-items: center; gap: 10px; padding: .6rem .75rem; margin-bottom: .75rem; width: 100%; background: #1a1a3d; color: #fafafa; border: 1px solid #4338ca; border-radius: 6px; cursor: pointer; text-align: left; }
+.template-editor__slot-button small { display: block; font-size: .75rem; color: #d4d4d8; }
+
+/* History: every save keeps the previous version; restoring one is the undo. */
+.template-editor__history h3 { margin: 0 0 .35rem; font-size: .95rem; }
+.template-editor__history > p { margin: 0 0 .75rem; font-size: .8rem; line-height: 1.5; color: #a1a1aa; }
+.template-editor .hist__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.template-editor .hist__row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #2a2a30; border-radius: 6px; background: #161618; }
+.template-editor .hist__when { font-size: .85rem; color: #fafafa; }
+.template-editor .hist__by, .template-editor .hist .muted { color: #a1a1aa; font-size: .75rem; }
+.template-editor .hist--error { color: #fca5a5; }
+
+/* The page preview, scaled to fit like the page editor's canvas. */
+.editor-preview-frame { position: relative; width: 100%; height: 100%; display: flex; justify-content: center; align-items: flex-start; overflow: hidden; }
+.editor-preview-frame__page { position: relative; flex: 0 0 auto; transform-origin: top center; box-shadow: 0 0 0 1px #2a2a30; border-radius: 8px; overflow: hidden; background: #fff; }
+.editor-preview-frame__page iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; }
+/* The next revision loads behind the frame on screen and is swapped in once loaded. */
+.editor-preview-frame__page iframe[data-pending] { opacity: 0; pointer-events: none; }
+
+@media (max-width: 1000px) {
+  .template-editor__save-model { grid-column: 1 / -1; }
+  .template-editor__status-select, .template-editor__history-btn { min-height: 44px; font-size: 16px; }
+  .template-editor__history-btn { min-width: 44px; justify-content: center; }
+  .template-editor .hist__row .btn { min-height: 44px; }
+}

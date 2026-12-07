@@ -72,7 +72,19 @@ optional scripts:
 
 The gate needs the cookie banner (`cookie_consent.enabled`). Without it
 visitors can never accept, so the embed stays a note; a write that gates an
-embed on such a site returns a `consent_embed_without_banner` warning.
+embed on such a site returns a `consent_embed_without_banner` warning, and the
+block's inspector says so under **Load after cookie consent**, with a link to
+**Site settings › Integrations** where the banner is turned on.
+
+An iframe in the HTML loads only from an allowed host: YouTube, Vimeo,
+`www.google.com` and `maps.google.com` (Google Maps embeds), Calendly, and the
+hosts listed under **Site settings › Advanced › Additional iframe hosts**
+(`iframe_allowed_hosts`). On any other host, OpenStreetMap
+(`www.openstreetmap.org`) for example, the published page drops the iframe's
+address, so it stays an empty box, also after "Accept all". The inspector names
+such a host under the HTML field, and a write returns an
+`embed_iframe_host_blocked` warning with the host; add the exact hostname to
+the site's iframe hosts, or use an address on an allowed host.
 
 `consent` defaults to `"none"`, which renders the embed exactly as before.
 Keep that for a vendor snippet that brings its own consent dialog or checks
@@ -380,6 +392,10 @@ chosen for that kind apply.
 |                                                      | `help`              | Help text                                    | text       | `part_styles`          |
 |                                                      | `error`             | Error message                                | text       | `part_styles`          |
 | Text field (`form/text`)                             | `label`             | Label                                        | text       | `part_styles`          |
+|                                                      | `input`             | Input                                        | container  | `part_styles`          |
+|                                                      | `help`              | Help text                                    | text       | `part_styles`          |
+|                                                      | `error`             | Error message                                | text       | `part_styles`          |
+| Time field (`form/time`)                             | `label`             | Label                                        | text       | `part_styles`          |
 |                                                      | `input`             | Input                                        | container  | `part_styles`          |
 |                                                      | `help`              | Help text                                    | text       | `part_styles`          |
 |                                                      | `error`             | Error message                                | text       | `part_styles`          |

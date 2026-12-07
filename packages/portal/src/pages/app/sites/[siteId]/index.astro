@@ -13,6 +13,8 @@ import SiteReadiness from '../../../../components/SiteReadiness.tsx';
 import { siteDisplayHost, liveBaseFor } from '../../../../lib/site-urls';
 import { domainState, DOMAIN_STATE_LABEL } from '../../../../lib/site-public-urls';
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
+import { publicationTargets } from '../../../../lib/publishing/publication-targets';
+import { pageAddress } from '../../../../lib/page-fields';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -53,10 +55,18 @@ const counts = {
 
 
 const hostInfo = siteDisplayHost(site);
+// Without a domain, a publication goes to the site's test address: name it instead of "No domain".
+const testAddress = hostInfo ? null : await publicationTargets(orgId, siteId, versionId)
+  .then(targets => targets.production ? null : targets.targets[0] ?? null).catch(() => null);
+const testAddressLive = Boolean(testAddress && lastDeployedAt && !versionDoc?.distributing_deploy_id);
 
 // After a handover: people without design rights see a start view first;
 // administrators and builders a small card with the progress.
 const handover = settings?.handover;
+// A record's address comes from its content type (/news/{slug}), not its slug alone.
+const recentPages = await Promise.all([...pages].sort((a, b) => (b.date_updated ?? '').localeCompare(a.date_updated ?? '')).slice(0, 8).map(async page => ({
+  page, address: await pageAddress({ orgId, siteId, versionId }, page).catch(() => null),
+})));
 const pageLink = (page: Page) => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') });
 const startPage = handover?.start_page ? pages.find(page => page.id === handover.start_page) : undefined;
 const startView = handover && !design ? {
@@ -81,10 +91,16 @@ const startView = handover && !design ? {
               <span class="text-sm" style="margin-left: 0.5em;">— preview URL; set your real domain in Settings</span>
             )}
           </>
+        ) : testAddress ? (
+          <span data-test-address>
+            Test address:{' '}
+            {testAddressLive ? <a href={testAddress} target="_blank" rel="noopener">{testAddress.replace(/^https?:\/\//, '')}</a> : <span>{testAddress.replace(/^https?:\/\//, '')}</span>}
+            {' '}— {testAddressLive ? 'not your live website yet' : 'not published yet'}
+          </span>
         ) : (
-          <>No domain</>
+          <>No domain yet</>
         )}
-        {!versionDoc?.distributing_deploy_id && <span data-live-site-link>{' '}&middot;{' '}{DOMAIN_STATE_LABEL[domainState(site)]}</span>}
+        {!versionDoc?.distributing_deploy_id && domainState(site) !== 'none' && <span data-live-site-link>{' '}&middot;{' '}{DOMAIN_STATE_LABEL[domainState(site)]}</span>}
       </p>
     </div>
     <div class="row" style="flex-wrap: wrap;">
@@ -143,10 +159,10 @@ const startView = handover && !design ? {
       <p class="muted">No pages yet.</p>
     ) : (
       <ul style="list-style: none; padding: 0; margin: 0;">
-        {pages.slice(0, 8).map(page => (
-          <li style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-top: 1px solid var(--color-border);">
+        {recentPages.map(({ page, address }) => (
+          <li style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--color-border);">
             <a href={`/app/sites/${siteId}/pages/${page.id}`}>{page.title}</a>
-            <span class="muted text-sm">/{page.slug} &middot; {page.status}</span>
+            <span class="muted text-sm" data-page-address style="overflow-wrap: anywhere;">{address ?? 'No address'} &middot; {page.status}</span>
           </li>
         ))}
       </ul>

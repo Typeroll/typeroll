@@ -3,12 +3,23 @@
 .saved-notice__error { margin-block-start: .5rem !important; color: var(--color-danger); }
 .saved-notice__setup { margin-block-start: .5rem !important; color: var(--color-text-muted); }
 .saved-notice__setup a { color: inherit; text-decoration: underline; }
+.saved-notice__progress { margin-block-start: .5rem !important; color: var(--color-text-muted); }
+.saved-notice__progress a { color: inherit; text-decoration: underline; }
 .saved-notice__actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
 .saved-notice__actions button { min-block-size: 44px; justify-content: center; text-align: center; }
-@media (max-width: 480px) { .saved-notice__actions button { flex: 1 1 100%; } }
+/* Phones: a compact bar along the bottom edge, buttons side by side, so it covers little of the screen. */
+@media (max-width: 480px) {
+  .saved-notice { inset-inline: .5rem; inset-block-end: max(.5rem, env(safe-area-inset-bottom)); inline-size: auto; padding: .5rem .75rem; font-size: .875rem; line-height: 1.35; border-radius: var(--radius-md, .5rem); }
+  .saved-notice__actions { flex-wrap: nowrap; gap: .4rem; margin-block-start: .4rem; }
+  .saved-notice__actions button { flex: 1 1 0; min-inline-size: 0; padding-inline: .5rem; }
+}
 /* Everything on the page can be scrolled clear of the notice. */
 html:has(.saved-notice) { scroll-padding-block-end: 14rem; }
 body:has(.saved-notice) .app-main:not(.app-main--bare) { padding-block-end: 15rem; }
-/* It waits while a dialog is open, so it never covers the dialog's own buttons. */
+@media (max-width: 480px) {
+  html:has(.saved-notice) { scroll-padding-block-end: 9rem; }
+  body:has(.saved-notice) .app-main:not(.app-main--bare) { padding-block-end: 10rem; }
+}
+/* It waits while a dialog or the Publish menu is open, so it never covers their own rows and buttons. */
 body:has([role="dialog"], dialog[open]) .saved-notice { display: none; }
-@media (max-width: 1000px) { body:has(.pmenu__panel) .saved-notice { display: none; } }
+body:has(.pmenu__panel) .saved-notice { display: none; }

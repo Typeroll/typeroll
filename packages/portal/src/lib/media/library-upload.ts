@@ -1,21 +1,42 @@
-import type { Media } from '@typeroll/shared';
+import { canonicalMediaType, UPLOAD_MAX_BYTES, UPLOADABLE_MEDIA_TYPE, unsupportedUploadReason, type Media } from '@typeroll/shared';
 import { finalizedMediaRecord, finalizeUpload, type UploadInfo } from './client-upload';
+import { fileImageContentProblem } from './image-content';
 
 /** The media library's per-file limit (the upload route refuses larger files). */
-export const LIBRARY_MAX_BYTES = 25 * 1024 * 1024;
-/** What the upload route takes: pictures, PDFs and MP4 or WebM videos. */
-const UPLOADABLE = /^(image\/[a-z0-9.+-]+|application\/pdf|video\/mp4|video\/webm)$/i;
+export const LIBRARY_MAX_BYTES = UPLOAD_MAX_BYTES;
+
+/**
+ * What a file input offers for each kind the library takes. Audio lists the
+ * extensions too: some systems give an .m4a or .mp3 no type, or another one.
+ */
+export const LIBRARY_ACCEPT = {
+  image: 'image/*',
+  video: 'video/mp4,video/webm',
+  pdf: 'application/pdf',
+  audio: 'audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg,.oga',
+} as const;
+/** Every kind the library takes. */
+export const LIBRARY_ACCEPT_ALL = Object.values(LIBRARY_ACCEPT).join(',');
+
+// The type from the extension when the browser gives none (aliases: canonicalMediaType).
+const TYPE_BY_EXTENSION: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf' };
+
+/** The type a file is uploaded as: its own, a known alias of it, or (when it has none) the one its extension names. */
+export function uploadContentType(file: Pick<File, 'name' | 'type'>): string {
+  const own = (file.type || '').toLowerCase();
+  if (own && own !== 'application/octet-stream') return canonicalMediaType(own);
+  const extension = /\.([a-z0-9]{1,5})$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
+  return TYPE_BY_EXTENSION[extension] ?? (own || 'application/octet-stream');
+}
 
 /** Why a file cannot go into the library, in words for the person choosing it; null when it can. */
 export function uploadProblem(file: Pick<File, 'name' | 'type' | 'size'>): string | null {
-  const type = (file.type || '').toLowerCase();
-  const name = file.name.toLowerCase();
-  if (type === 'video/quicktime' || name.endsWith('.mov'))
-    return 'This video is a MOV file, the format iPhones record, and not every browser can play it. Save or export it as MP4, then upload that.';
-  if (type.startsWith('video/') && !/^video\/(mp4|webm)$/.test(type)) return 'Upload videos as MP4 or WebM.';
-  if (type && !UPLOADABLE.test(type)) return 'The library takes pictures, PDFs and MP4 or WebM videos.';
+  const type = uploadContentType(file);
+  // A MOV is refused by its name too: iPhones record it, and not every browser plays it.
+  if (/\.(mov|qt)$/i.test(file.name)) return unsupportedUploadReason('video/quicktime', file.name);
+  if (!UPLOADABLE_MEDIA_TYPE.test(type)) return unsupportedUploadReason(type, file.name);
   if (file.size > LIBRARY_MAX_BYTES)
-    return `This file is ${(file.size / 1024 / 1024).toFixed(0)} MB; the library takes files up to 25 MB.${type.startsWith('video/') ? ' Shorten the video or export it at a lower resolution, then upload it.' : ''}`;
+    return `This file is ${(file.size / 1024 / 1024).toFixed(0)} MB; the library takes files up to 25 MB.${type.startsWith('video/') ? ' Shorten the video or export it at a lower resolution, then upload it.' : type.startsWith('audio/') ? ' Export the sound at a lower bit rate, then upload it.' : ''}`;
   return null;
 }
 
@@ -32,10 +53,17 @@ export function libraryFilename(chosen: string, file: Pick<File, 'name'>): strin
  * is verified (`verifyLibraryUpload`).
  */
 export async function sendToLibrary(siteId: string, file: File, options: { filename?: string; onProgress?: (percent: number) => void; signal?: AbortSignal } = {}): Promise<UploadInfo> {
+  // Refuse a file the library cannot take before sending it, with what to do instead.
+  const problem = uploadProblem(file);
+  if (problem) throw new Error(problem);
+  const contentType = uploadContentType(file);
+  // A picture whose bytes are not image data (a renamed text file) is refused here too, without sending it.
+  const notAnImage = await fileImageContentProblem(file, contentType);
+  if (notAnImage) throw new Error(notAnImage.message);
   const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename: options.filename ?? file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
+    body: JSON.stringify({ filename: options.filename ?? file.name, contentType, size: file.size }),
   });
   const presignData = await presign.json();
   if (!presign.ok) throw new Error(presignData.error ?? 'Could not get upload URL');
@@ -43,7 +71,8 @@ export async function sendToLibrary(siteId: string, file: File, options: { filen
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', presignData.uploadUrl);
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    // The type the upload was granted for (uploadContentType), or storage refuses the PUT.
+    xhr.setRequestHeader('Content-Type', contentType);
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) options.onProgress?.((event.loaded / event.total) * 100); };
     xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
     xhr.onerror = () => reject(new Error('The upload was interrupted. Check the connection and try again.'));

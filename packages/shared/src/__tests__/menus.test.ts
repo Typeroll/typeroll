@@ -74,6 +74,24 @@ describe('resolveMenu', () => {
     const auto: Menu = { ...menu, auto_add_pages: true, items: [{ id: 'services', type: 'page', page_id: 'services' }] };
     expect(resolveMenu(auto, pages, '/').items.map((item) => item.label)).toEqual(['Services', 'About us', 'Contact']);
   });
+
+  it('adds ordinary pages only, not content type records, from render version 31', () => {
+    // F021: three published news posts at /nyheter/{slug} each became a header item.
+    const news: MenuPage[] = [
+      { id: 'post-1', title: 'Julbord', path: '/nyheter/julbord', status: 'published', content_type: 'nyhet' },
+      { id: 'post-2', title: 'Söndagar', path: '/nyheter/sondagar', status: 'published', content_type: 'nyhet' },
+      { id: 'own-page', title: 'Nyheter', path: '/nyheter', status: 'published', content_type: 'page', sort_order: 4 },
+    ];
+    const auto: Menu = { ...menu, auto_add_pages: true, items: [{ id: 'services', type: 'page', page_id: 'services' }] };
+    const labels = (renderVersion?: number) => resolveMenu(auto, [...pages, ...news], '/', { renderVersion }).items.map((item) => item.label);
+    expect(labels(31)).toEqual(['Services', 'About us', 'Contact', 'Nyheter']);
+    // Earlier render versions, and callers that do not say, keep what they published.
+    expect(labels(30)).toEqual(['Services', 'Julbord', 'Söndagar', 'About us', 'Contact', 'Nyheter']);
+    expect(labels()).toEqual(labels(1));
+    // A record the menu links itself stays.
+    const linked: Menu = { ...auto, items: [...auto.items, { id: 'post', type: 'page', page_id: 'post-1' }] };
+    expect(resolveMenu(linked, [...pages, ...news], '/', { renderVersion: 31 }).items.map((item) => item.label)).toEqual(['Services', 'Julbord', 'About us', 'Contact', 'Nyheter']);
+  });
 });
 
 describe('renderMenuItems', () => {

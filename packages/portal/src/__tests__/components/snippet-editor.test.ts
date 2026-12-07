@@ -47,7 +47,7 @@ describe('SnippetEditor', () => {
   it('says which time zone the days follow and links to the setting', () => {
     const html = editor(lunch, true, { timeZone: 'Europe/Oslo' });
     expect(html).toContain('Days follow <!-- -->Europe/Oslo<!-- --> (the site&#x27;s time zone).');
-    expect(html).toContain('href="/app/sites/site/settings?section=seo">Change it in Settings, next to Language.</a>');
+    expect(html).toContain('href="/app/sites/site/settings?section=general">Change it in Settings, next to Language.</a>');
     expect(html).toContain('in <!-- -->Europe/Oslo');
   });
 
@@ -175,7 +175,7 @@ describe('snippet pages', () => {
 
   it('links Snippets from the site sidebar', () => {
     const layout = fs.readFileSync(path.join(portal, 'layouts/AppLayout.astro'), 'utf8');
-    expect(layout).toContain('href={`/app/sites/${siteId}/snippets`}');
+    expect(layout).toContain("siteLink('/snippets', 'Snippets'");
   });
 
   it('opens the editor with the site time zone', () => {

@@ -53,7 +53,7 @@ export const SITE_FIELD_BLOCK: BlockType = {
       default: 'auto' },
     { name: 'label', type: 'text', label: 'Label (optional)', help: 'Shown before the value, or as the caption of the week.' },
     { name: 'empty_text', type: 'text', label: 'Text when empty', help: 'Shown when the field has no value. Without it the block renders nothing.' },
-    { name: 'tag', type: 'select', label: 'HTML element', options: ['p', 'span', 'div'], default: 'p',
+    { name: 'tag', type: 'select', label: 'HTML element', options: ['p', 'span', 'div'], option_labels: ['Paragraph (p)', 'Inline text (span)', 'Block (div)'], default: 'p',
       help: 'The week, lists and rich text always use div.' },
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'text', editor_group: 'content' },
   ],

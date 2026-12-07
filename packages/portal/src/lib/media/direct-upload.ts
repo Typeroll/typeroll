@@ -8,12 +8,13 @@
 // finalize routes and upload links (upload-links.ts) all come through here.
 
 import crypto from 'node:crypto';
-import { paths, type Site } from '@typeroll/shared';
+import { canonicalMediaType, paths, unsupportedUploadReason, uploadTooLargeReason, type Media, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { organizationUploadTtl } from '../organization-access';
 import { usesPrivateMedia } from '../publishing/media-policy';
-import { createMediaUpload, directUploadSignedHeaders, UPLOADABLE_MEDIA_TYPE } from '../publishing/media-storage';
+import { createMediaUpload, directUploadSignedHeaders, storageClient, UPLOADABLE_MEDIA_TYPE } from '../publishing/media-storage';
+import { DeleteObjectCommand } from '../net/s3';
 import { requestMediaMigration } from '../publishing/media-migration';
 import { ConnectionError } from '../publishing/connections';
 import { withMediaExtension } from './file-types';
@@ -63,10 +64,11 @@ function platformConfig() {
 
 /** Grant a direct upload and record the media item it will become. */
 export async function mintMediaUpload(input: UploadRequest): Promise<MintedUpload> {
-  const { orgId, siteId, contentType, size } = input;
+  const { orgId, siteId, size } = input;
+  const contentType = canonicalMediaType(input.contentType);
   if (!input.filename || !contentType) throw new UploadRequestError('filename and content_type are required', 400);
-  if (size && size > MAX_UPLOAD_BYTES) throw new UploadRequestError(`File too large (max ${MAX_UPLOAD_BYTES} bytes)`, 413);
-  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) throw new UploadRequestError('Unsupported content type', 415);
+  if (size && size > MAX_UPLOAD_BYTES) throw new UploadRequestError(uploadTooLargeReason(size)!, 413, 'media_too_large');
+  if (!UPLOADABLE_MEDIA_TYPE.test(contentType)) throw new UploadRequestError(unsupportedUploadReason(contentType, input.filename)!, 415, 'media_type_unsupported');
   // Static website hosts serve media by file extension: a name without the
   // type's extension gets it appended (415 for a type that cannot be published).
   const filename = withMediaExtension(String(input.filename), contentType);
@@ -115,8 +117,9 @@ export async function mintMediaUpload(input: UploadRequest): Promise<MintedUploa
 
 /**
  * Verify and freeze an uploaded file. `expectedSha256` compares the stored
- * bytes; a mismatch is a MediaIntegrityError (organization storage reports it
- * as a ConnectionError with code media_integrity_failed).
+ * bytes; a mismatch, or a picture whose bytes are not image data, is a
+ * MediaIntegrityError carrying its code (organization storage reports the
+ * same refusals as a ConnectionError with that code).
  */
 export async function finalizeMediaUpload(orgId: string, siteId: string, mediaId: string, expectedSha256?: string): Promise<unknown> {
   const media = await getStore().getDoc<{ storage?: unknown }>(`${paths.media(orgId, siteId)}/${mediaId}`);
@@ -143,26 +146,75 @@ export interface StoredUpload {
  * Store bytes that reached Typeroll: grant the upload for their exact size
  * and type, send them to storage, then finalize against their own sha256.
  * `expectedSha256` is the sender's hash of the file; a different file is
- * refused before anything is stored.
+ * refused before anything is stored. When finalize refuses the stored file
+ * (422 media_not_an_image, for example), the record and its objects are
+ * deleted again and the refusal is thrown with its own code.
  */
 export async function storeMediaBytes(input: Omit<UploadRequest, 'size'> & { bytes: Uint8Array; expectedSha256?: string }): Promise<StoredUpload> {
   const { bytes } = input;
+  const contentType = canonicalMediaType(input.contentType);
   if (bytes.byteLength < 1) throw new ConnectionError('The file is empty.', 400, 'media_empty');
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new ConnectionError(`File too large (max ${MAX_UPLOAD_BYTES} bytes)`, 413);
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new ConnectionError(uploadTooLargeReason(bytes.byteLength)!, 413, 'media_too_large');
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
   const expected = input.expectedSha256?.trim().toLowerCase();
   if (expected && expected !== sha256) {
     throw new ConnectionError(`The file Typeroll received does not match the sha256 that was sent (received ${sha256}). Send it again.`, 422, 'media_integrity_failed');
   }
-  const minted = await mintMediaUpload({ ...input, size: bytes.byteLength });
-  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': input.contentType }, body: bytes as BodyInit });
-  if (!put.ok) throw new ConnectionError(`Storage refused the file (${put.status}). Try again.`, 502, 'media_storage_failed');
+  const minted = await mintMediaUpload({ ...input, contentType, size: bytes.byteLength });
+  const put = await fetch(minted.uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bytes as BodyInit }).catch(() => null);
+  if (!put?.ok) {
+    // A retry mints a new record: remove this one so no "Pending" item is left behind.
+    await discardRefusedUpload(input.orgId, input.siteId, minted.mediaId).catch(() => {});
+    throw new ConnectionError(put ? `Storage refused the file (${put.status}). Try again.` : 'Storage could not be reached. Try again.', 502, 'media_storage_failed');
+  }
   let finalize: unknown;
   try {
     finalize = await finalizeMediaUpload(input.orgId, input.siteId, minted.mediaId, sha256);
   } catch (error) {
-    if (error instanceof MediaIntegrityError) throw new ConnectionError(error.message, 422, 'media_integrity_failed');
-    throw error;
+    const refusal = finalizeRefusal(error);
+    if (!refusal) throw error;
+    // Sending the same bytes again would be refused again, and a retry mints
+    // a new record: remove this one so no "Pending" item is left behind.
+    await discardRefusedUpload(input.orgId, input.siteId, minted.mediaId);
+    throw refusal;
   }
-  return { media_id: minted.mediaId, cdn_url: minted.cdnUrl, filename: minted.filename, content_type: input.contentType, size_bytes: bytes.byteLength, sha256, finalize };
+  return { media_id: minted.mediaId, cdn_url: minted.cdnUrl, filename: minted.filename, content_type: contentType, size_bytes: bytes.byteLength, sha256, finalize };
+}
+
+/**
+ * A finalize failure that is about the file itself (the refusals the portal's
+ * uploader also deletes the record for, lib/media/client-upload.ts), as the
+ * ConnectionError to report with its specific code; null for anything else.
+ */
+function finalizeRefusal(error: unknown): ConnectionError | null {
+  if (error instanceof MediaIntegrityError) return new ConnectionError(error.message, 422, error.code);
+  if (!(error instanceof ConnectionError)) return null;
+  if (error.status === 415 || error.status === 422) return error;
+  return error.status === 400 && (error.code === 'media_svg_invalid' || error.code === 'media_extension_mismatch') ? error : null;
+}
+
+/**
+ * Delete a record minted for a refused upload and the objects its bytes were
+ * stored at. A record that became ready meanwhile is left alone: its original
+ * is content-addressed and may be shared with another record.
+ */
+async function discardRefusedUpload(orgId: string, siteId: string, mediaId: string): Promise<void> {
+  const path = `${paths.media(orgId, siteId)}/${mediaId}`;
+  const store = getStore();
+  const media = await store.getDoc<Media & { svg_staging_key?: string | null }>(path);
+  if (!media || media.storage?.state === 'ready') return;
+  await store.deleteDoc(path);
+  const failed: string[] = [];
+  const { deleteMediaObjects } = await import('../media-deletion');
+  const removed = await deleteMediaObjects(orgId, { ...media, id: mediaId }).catch(error => ({ failed: [{ key: media.r2_key ?? '', reason: String(error) }] }));
+  failed.push(...removed.failed.map(entry => entry.key));
+  if (media.svg_staging_key) {
+    // Platform storage stages an SVG in the private bucket until finalize publishes it.
+    try {
+      const staging = await storageClient(orgId, { provider: 'draft_r2', account_id: process.env.R2_ACCOUNT_ID ?? '', bucket: process.env.R2_PRIVATE_BUCKET ?? '' });
+      try { await staging.send(new DeleteObjectCommand({ Bucket: process.env.R2_PRIVATE_BUCKET!, Key: media.svg_staging_key }), { abortSignal: AbortSignal.timeout(20_000) }); }
+      finally { staging.destroy(); }
+    } catch { failed.push(media.svg_staging_key); }
+  }
+  if (failed.length) console.warn(`[direct-upload] refused upload ${mediaId} of site ${siteId}: record removed, ${failed.length} stored object(s) could not be deleted`);
 }

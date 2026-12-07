@@ -1249,6 +1249,12 @@ export interface FieldDefinition {
    * variants the installed app lists for the edited block's component.
    */
   extension_variants?: boolean;
+  /**
+   * A text field holding the id of one of the site's records: the editor
+   * offers that list by name (`forms`: the site's forms) and flags a stored
+   * id that matches none. The stored value is the id, as typed by hand.
+   */
+  options_source?: 'forms';
   /** Human-readable labels for `options`, matched by index. Stored values
    * remain the corresponding option so labels can be localized safely. */
   option_labels?: string[];
@@ -1809,6 +1815,24 @@ export interface FormSubmission {
   expires_at?: string | null;
   /** Legacy (admins only): the visitor's browser, truncated. No longer stored. */
   user_agent?: string;
+  /**
+   * The wording of each consent checkbox (form/consent) the visitor ticked,
+   * keyed by field name, recorded when the step with it was accepted.
+   * Submissions received before Core 0.3.96 have none.
+   */
+  consents?: Record<string, FormSubmissionConsent>;
+}
+
+/** The consent wording recorded with a submission (FormSubmission.consents). */
+export interface FormSubmissionConsent {
+  /** The consent text as visitors read it, without markup. */
+  text: string;
+  /** The same text as the form renders it, links included, after sanitizing. */
+  html: string;
+  /** The form step that showed the checkbox. */
+  step: string;
+  /** When the step with the ticked checkbox was accepted (ISO). */
+  accepted_at: string;
 }
 
 /** Operational log for one generic form-webhook event. While a delivery is
@@ -2144,6 +2168,12 @@ export interface DeployJob {
     expected_status: 404; actual_status: 200; uncached_status: 404; response_headers: Record<string, string | number> }>;
   /** Non-blocking editorial, preflight or hosting-cache findings. */
   warnings?: string[];
+  /**
+   * Blocks published with a required field empty (an image without a file, a button without a link), at most 100;
+   * `warnings` holds the same finding as one sentence with the total. Non-blocking. See portal empty-required-fields.ts.
+   */
+  empty_required_fields?: Array<{ kind: 'page' | 'global_block' | 'page_template'; id: string; label: string; path?: string;
+    block_id: string; block_type: string; block_label: string; field: string; field_label: string }>;
   /**
    * Whether this publication sends compressed HTML on its website host. `enabled`: Typeroll's Configuration Rule
    * (`response_body_buffering: "none"`) was read back in the host's zone and the publication drops `no-transform` for

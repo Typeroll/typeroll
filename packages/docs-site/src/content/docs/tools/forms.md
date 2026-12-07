@@ -134,6 +134,22 @@ with its webhook delivery records. `list_forms` includes each form's
 `submission_count`. Reading submissions works with read permission; deleting
 needs write permission.
 
+A submission's `data` is keyed by field name. Both read tools also return
+`fields`: the form's current fields in step order, each with `name`, `label`,
+`type` and `step`, so you can name answers the way the form does (a consent
+checkbox's label is its text without markup). A name that is no longer on the
+form has no entry.
+
+When a visitor ticks a consent checkbox (`form/consent`), the submission also
+records the wording they agreed to in `consents`, keyed by field name:
+`text` (plain text), `html` (as the form renders it, links included),
+`step` and `accepted_at`. Typeroll takes the wording from the saved form when
+the step is accepted, not from the visitor's browser. Forms have no revision
+number, so the text itself is the record. Publish the site right after you
+change a consent text: until then published pages still show the old text,
+while new submissions record the saved one. Submissions received before Core
+0.3.96 have no `consents`.
+
 Submissions contain no visitor IP address or user agent. Entries saved before
 this change never return the IP address; only admins see their earlier
 `user_agent`, shortened to 256 characters. When the site sets
@@ -295,7 +311,7 @@ label.
 ### Visitor messages
 
 Everything a visitor reads that you did not write yourself follows the site's
-language (**Settings → SEO → Language**): Swedish on sites whose language is `sv`,
+language (**Settings → General → Site language**): Swedish on sites whose language is `sv`,
 English otherwise. That covers button defaults, validation messages, errors
 such as "Vänta en stund och försök igen." for a step sent too quickly, the
 fallback when something goes wrong and the confirmation page shown without

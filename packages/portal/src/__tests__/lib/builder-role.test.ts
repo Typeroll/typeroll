@@ -59,6 +59,9 @@ describe('builder role', () => {
     expect((await call(await settings(), 'POST', { form: { settings_section: 'design', 'colors.primary': '#0a6b45' } })).status).toBe(200);
     expect(((await (await import('../../lib/version-store')).vstore.settings(ORG, SITE, MAIN_VERSION_ID)) as { colors: { primary: string } }).colors.primary).toBe('#0a6b45');
     expect((await call(await settings(), 'POST', { form: { settings_section: 'general', site_name: 'Renamed' } })).status).toBe(200);
+    // The site language and time zone are part of General: a builder sets up the site's identity.
+    expect((await call(await settings(), 'POST', { form: { settings_section: 'general', site_name: 'Renamed', language: 'de', time_zone: 'Europe/Berlin' } })).status).toBe(200);
+    expect(await (await import('../../lib/version-store')).vstore.settings(ORG, SITE, MAIN_VERSION_ID)).toMatchObject({ language: 'de', time_zone: 'Europe/Berlin' });
     expect((await call(await customCss(), 'PUT', { body: { css: '.hero { color: red; }' } })).status).toBe(200);
     expect((await call(await renderVersion(), 'POST', { body: { render_version: 14 } })).status).toBe(200);
     expect((await call(await siteFields(), 'PUT', { body: { groups, expected_updated_at: '' } })).status).toBe(200);

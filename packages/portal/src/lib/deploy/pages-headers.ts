@@ -104,7 +104,7 @@ export function buildPagesHeaders(baseDomain?: string): string {
  */
 export const NO_TRANSFORM_EXTENSIONS: readonly string[] = Object.freeze([
   'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'apng', 'gif', 'webp', 'avif', 'ico', 'bmp', 'tif', 'tiff', 'heic', 'heif', 'jxl',
-  'mp4', 'm4v', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'oga',
+  'mp4', 'm4v', 'webm', 'mov', 'mp3', 'm4a', 'wav', 'ogg', 'oga',
   'woff', 'woff2', 'ttf', 'otf', 'eot',
   'pdf', 'bin',
 ]);

@@ -42,11 +42,11 @@ export default function PageDraftRecovery({ siteId, pageId, workingCopy, childre
   if (chosen) return <>{children(copy)}</>;
   return <section className="draft-recovery" aria-labelledby="draft-recovery-title">
     <h2 id="draft-recovery-title" ref={heading} tabIndex={-1}>Continue your autosaved draft?</h2>
-    <p>This page has changes that were autosaved but not saved to the CMS. Choose which version to edit.</p>
+    <p>This page has autosaved changes that were never saved. Choose which version to edit.</p>
     <div className="draft-recovery__choices">
       <div><h3>Autosaved draft</h3><p>Continue your unfinished changes. The saved page stays unchanged until you choose Save.</p>
         <button type="button" disabled={busy} onClick={() => setChosen(true)}>Continue autosaved draft</button></div>
-      <div><h3>Last saved version</h3><p>Discard the autosaved draft and open the last version explicitly saved in the CMS. This may differ from the live website.</p>
+      <div><h3>Last saved version</h3><p>Discard the autosaved draft and open the version you last saved. This may differ from the live website.</p>
         <button type="button" disabled={busy} onClick={() => void openSaved()}>{busy ? 'Opening saved version…' : 'Discard draft and open saved version'}</button></div>
     </div>
     {error && <p role="alert">{error}</p>}

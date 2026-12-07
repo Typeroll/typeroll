@@ -119,6 +119,54 @@ function isActive(href: string, exact = false): boolean {
   return pathname === href || pathname.startsWith(href + '/');
 }
 
+// The site's navigation in three groups: what visitors read (Content), how
+// it looks (Design) and the website around it (Website). Overview and the AI
+// chat stay on top, ungrouped. Publishing is the Publishing section of Site
+// settings; that page marks the matching link when its sections change.
+interface SidebarLink { href: string; label: string; icon: string; active: boolean; accent?: boolean; settingsNav?: 'settings' | 'publishing' }
+interface SidebarGroup { id: string; label?: string; links: SidebarLink[] }
+const sitePath = `/app/sites/${siteId}`;
+const settingsPath = `${sitePath}/settings`;
+const onPublishingSection = pathname === settingsPath && Astro.url.searchParams.get('section') === 'publishing';
+const siteLink = (path: string, label: string, icon: string, extra: Partial<SidebarLink> = {}): SidebarLink =>
+  ({ href: `${sitePath}${path}`, label, icon, active: isActive(`${sitePath}${path}`), ...extra });
+const siteNavigation: SidebarGroup[] = siteId ? [
+  { id: 'site', links: [
+    siteLink('', 'Overview', 'LayoutDashboard', { active: isActive(sitePath, true) }),
+    ...(aiChatEnabled ? [siteLink('/ai', 'AI Chat', 'Sparkles', { accent: true })] : []),
+  ] },
+  { id: 'content', label: 'Content', links: [
+    siteLink('/pages', 'Pages', 'FileText', { active: isActive(`${sitePath}/pages`) || isActive(`${sitePath}/content-types`) }),
+    siteLink('/media', 'Media', 'Image'),
+    siteLink('/forms', 'Forms', 'Inbox'),
+    siteLink('/menus', 'Menus', 'ListTree'),
+    siteLink('/site-fields', 'Site fields', 'SlidersHorizontal'),
+    siteLink('/snippets', 'Snippets', 'Radio'),
+    siteLink('/workflows', 'Workflows', 'Workflow'),
+  ] },
+  { id: 'design', label: 'Design', links: [
+    siteLink('/templates', 'Page templates', 'FileSymlink'),
+    siteLink('/partials', 'Global blocks', 'Component'),
+    siteLink('/blocks', 'Block types', 'Box'),
+    siteLink('/fonts', 'Fonts', 'Type'),
+    siteLink('/styles', 'Styles', 'Palette'),
+    siteLink('/packages', 'Packages', 'Package'),
+    ...(canUseCollection ? [siteLink('/collection', 'Collection', 'Library')] : []),
+  ] },
+  { id: 'website', label: 'Website', links: [
+    siteLink('/settings', 'Site settings', 'Settings', {
+      active: !onPublishingSection && isActive(settingsPath) && !isActive(`${settingsPath}/extensions`),
+      settingsNav: 'settings',
+    }),
+    siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
+    siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
+    siteLink('/migration', 'Migration', 'ArrowDownToLine'),
+    ...(analyticsEnabled ? [siteLink('/insights', 'Insights', 'ChartLine')] : []),
+    ...extensionNavItems.map(({ installationId, page }) => siteLink(`/extensions/${installationId}/${page.id}`, page.label, 'AppWindow')),
+    ...(activePermission === 'admin' ? [siteLink('/settings/extensions', 'Extensions', 'PlugZap')] : []),
+  ] },
+] : [];
+
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
   .filter(Boolean)
@@ -140,7 +188,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
-  <body>
+  <body class:list={[bare && 'app-body--bare']}>
     {bare ? (
       <main class="app-main app-main--bare"><OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} /><slot /></main>
     ) : (
@@ -160,11 +208,17 @@ const initials = (session.displayName ?? session.email ?? 'U')
       </button>
       <div class="app-shell__backdrop" data-shell-backdrop aria-hidden="true"></div>
       <aside class="app-sidebar" id="app-sidebar">
-        <div class="app-sidebar__scroll">
+        <div class="app-sidebar__scroll" data-scroll-fade>
         <div class="app-sidebar__top">
-          <a href="/app" class="app-sidebar__brand" aria-label="Typeroll — go to dashboard">
-            <img src="/brand/typeroll-main-white.svg" alt="Typeroll" width="248" height="54" />
-          </a>
+          <div class="app-sidebar__brand-row">
+            <a href="/app" class="app-sidebar__brand" aria-label="Typeroll — go to dashboard">
+              <img src="/brand/typeroll-main-white.svg" alt="Typeroll" width="248" height="54" />
+            </a>
+            {/* Only in the phone and tablet drawer, which otherwise closes only by tapping outside it. */}
+            <button type="button" class="app-sidebar__close" aria-label="Close navigation" data-shell-close>
+              <Icon name="X" />
+            </button>
+          </div>
 
           <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId} />
           <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
@@ -176,110 +230,23 @@ const initials = (session.displayName ?? session.email ?? 'U')
           {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} />}
         </div>
 
-        <nav class="app-sidebar__nav" aria-label="Main navigation">
-          {siteId && (
-            <div class="app-sidebar__section">
-              <div class="app-sidebar__section-label">Manage site</div>
-              <a href={`/app/sites/${siteId}`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}`, true) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="LayoutDashboard" /></span>
-                <span>Overview</span>
-              </a>
-              <a href={`/app/sites/${siteId}/pages`} class:list={["app-sidebar__link", (isActive(`/app/sites/${siteId}/pages`) || isActive(`/app/sites/${siteId}/content-types`)) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="FileText" /></span>
-                <span>Pages</span>
-              </a>
-              <a href={`/app/sites/${siteId}/forms`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/forms`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Inbox" /></span>
-                <span>Forms</span>
-              </a>
-              <a href={`/app/sites/${siteId}/partials`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/partials`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Component" /></span>
-                <span>Global blocks</span>
-              </a>
-              <a href={`/app/sites/${siteId}/menus`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/menus`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ListTree" /></span>
-                <span>Menus</span>
-              </a>
-              <a href={`/app/sites/${siteId}/site-fields`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/site-fields`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="SlidersHorizontal" /></span>
-                <span>Site fields</span>
-              </a>
-              <a href={`/app/sites/${siteId}/snippets`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/snippets`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Radio" /></span>
-                <span>Snippets</span>
-              </a>
-              <a href={`/app/sites/${siteId}/fonts`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/fonts`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Type" /></span>
-                <span>Fonts</span>
-              </a>
-              <a href={`/app/sites/${siteId}/styles`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/styles`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Palette" /></span>
-                <span>Styles</span>
-              </a>
-              <a href={`/app/sites/${siteId}/blocks`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/blocks`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Box" /></span>
-                <span>Block types</span>
-              </a>
-              <a href={`/app/sites/${siteId}/templates`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/templates`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="FileSymlink" /></span>
-                <span>Page templates</span>
-              </a>
-              <a href={`/app/sites/${siteId}/packages`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/packages`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Package" /></span>
-                <span>Packages</span>
-              </a>
-              {canUseCollection && (
-                <a href={`/app/sites/${siteId}/collection`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/collection`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="Library" /></span>
-                  <span>Collection</span>
-                </a>
-              )}
-              <a href={`/app/sites/${siteId}/media`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/media`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Image" /></span>
-                <span>Media</span>
-              </a>
-              <a href={`/app/sites/${siteId}/redirects`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/redirects`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowRightLeft" /></span>
-                <span>Redirects</span>
-              </a>
-              <a href={`/app/sites/${siteId}/migration`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/migration`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowDownToLine" /></span>
-                <span>Migration</span>
-              </a>
-              <a href={`/app/sites/${siteId}/workflows`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/workflows`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Workflow" /></span>
-                <span>Workflows</span>
-              </a>
-              {analyticsEnabled && (
-                <a href={`/app/sites/${siteId}/insights`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/insights`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="ChartLine" /></span>
-                  <span>Insights</span>
-                </a>
-              )}
-              {extensionNavItems.map(({ installationId, page }) => (
-                <a href={`/app/sites/${siteId}/extensions/${installationId}/${page.id}`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/extensions/${installationId}/${page.id}`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="AppWindow" /></span>
-                  <span>{page.label}</span>
+        <nav class="app-sidebar__nav" aria-label="Main navigation" data-scroll-fade>
+          {siteNavigation.map((group) => (
+            <div class="app-sidebar__section" role={group.label ? 'group' : undefined} aria-labelledby={group.label ? `sidebar-group-${group.id}` : undefined} data-sidebar-group={group.id}>
+              {group.label && <div class="app-sidebar__section-label" id={`sidebar-group-${group.id}`}>{group.label}</div>}
+              {group.links.map((link) => (
+                <a
+                  href={link.href}
+                  class:list={["app-sidebar__link", link.accent && "app-sidebar__link--accent", link.active && "app-sidebar__link--active"]}
+                  aria-current={link.active ? 'page' : undefined}
+                  data-settings-nav={link.settingsNav}
+                >
+                  <span class="app-sidebar__link-icon" aria-hidden><Icon name={link.icon} /></span>
+                  <span>{link.label}</span>
                 </a>
               ))}
-              {aiChatEnabled && (
-                <a href={`/app/sites/${siteId}/ai`} class:list={["app-sidebar__link app-sidebar__link--accent", isActive(`/app/sites/${siteId}/ai`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="Sparkles" /></span>
-                  <span>AI Chat</span>
-                </a>
-              )}
-              <a href={`/app/sites/${siteId}/settings`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/settings`) && "app-sidebar__link--active"]}>
-                <span class="app-sidebar__link-icon" aria-hidden><Icon name="Settings" /></span>
-                <span>Site settings</span>
-              </a>
-              {activePermission === 'admin' && (
-                <a href={`/app/sites/${siteId}/settings/extensions`} class:list={["app-sidebar__link", isActive(`/app/sites/${siteId}/settings/extensions`) && "app-sidebar__link--active"]}>
-                  <span class="app-sidebar__link-icon" aria-hidden><Icon name="PlugZap" /></span>
-                  <span>Extensions</span>
-                </a>
-              )}
             </div>
-          )}
+          ))}
 
           {!siteId && (
             <div class="app-sidebar__section">
@@ -295,8 +262,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </div>
           )}
 
-          <div class="app-sidebar__section">
-            <div class="app-sidebar__section-label">Account</div>
+          <div class="app-sidebar__section" role="group" aria-labelledby="sidebar-group-account" data-sidebar-group="account">
+            <div class="app-sidebar__section-label" id="sidebar-group-account">Account</div>
             <a href="/app/settings" class:list={["app-sidebar__link", isActive('/app/settings', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="User" /></span>
               <span>Account</span>
@@ -305,9 +272,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Users" /></span>
               <span>Members</span>
             </a>
-            {serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class="app-sidebar__link">Organization access</a>}
+            {serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="ShieldCheck" /></span>
+              <span>Organization access</span>
+            </a>}
+            {/* The organization's publishing accounts; a site's own addresses are under Website → Publishing. */}
             {canManagePublishing && <a href="/app/settings/publishing" class:list={["app-sidebar__link", isActive('/app/settings/publishing', true) && "app-sidebar__link--active"]}>
-              <span class="app-sidebar__link-icon" aria-hidden><Icon name="PlugZap" /></span>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cloud" /></span>
               <span>Publishing</span>
             </a>}
             {canManagePublishing && <a href={AI_SETTINGS_PATH} class:list={["app-sidebar__link", isActive(AI_SETTINGS_PATH, true) && "app-sidebar__link--active"]}>
@@ -320,6 +291,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
                install showed that customers landing here for the first time
                can't find it — this top-level link saves the scroll. */}
             <a href="/app/settings/ai-connections" class:list={["app-sidebar__link", isActive('/app/settings/ai-connections', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cable" /></span>
               <span>AI connections</span>
             </a>
             <a href="/app/settings/api-keys" class:list={["app-sidebar__link", isActive('/app/settings/api-keys', true) && "app-sidebar__link--active"]}>
@@ -335,25 +307,29 @@ const initials = (session.displayName ?? session.email ?? 'U')
         </nav>
         </div>
 
-        <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
-          <button type="submit" class="app-sidebar__link app-sidebar__link--button">
-            <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
-            <span>Sign out</span>
-          </button>
-        </form>
-
-        {/* Whole card is now a link to /app/settings so the visually-
-           prominent "Account" area at the bottom of the sidebar actually
-           navigates somewhere — matches user expectation. The text
-           "Account" inside also no longer competes with the section
-           label above (which is also "Account"). */}
-        <a href="/app/settings" class="app-sidebar__user" aria-label="Account settings">
-          <div class="app-sidebar__avatar" aria-hidden>{initials}</div>
-          <div class="app-sidebar__user-meta">
-            <div class="app-sidebar__user-name">{session.displayName ?? 'Account'}</div>
-            <div class="app-sidebar__user-email">{session.email}</div>
-          </div>
-        </a>
+        {/* Separated from the navigation above, with Sign out last, so the
+           navigation does not look as if it ends at Sign out and a thumb
+           scrolling the list does not land on it. */}
+        <div class="app-sidebar__footer">
+          {/* Whole card is now a link to /app/settings so the visually-
+             prominent "Account" area at the bottom of the sidebar actually
+             navigates somewhere — matches user expectation. The text
+             "Account" inside also no longer competes with the section
+             label above (which is also "Account"). */}
+          <a href="/app/settings" class="app-sidebar__user" aria-label="Account settings">
+            <div class="app-sidebar__avatar" aria-hidden>{initials}</div>
+            <div class="app-sidebar__user-meta">
+              <div class="app-sidebar__user-name">{session.displayName ?? 'Account'}</div>
+              <div class="app-sidebar__user-email">{session.email}</div>
+            </div>
+          </a>
+          <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
+            <button type="submit" class="app-sidebar__link app-sidebar__link--button">
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
+              <span>Sign out</span>
+            </button>
+          </form>
+        </div>
       </aside>
       <main class="app-main">
         <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />
@@ -428,6 +404,23 @@ const initials = (session.displayName ?? session.email ?? 'U')
         display: block;
       }
       .app-sidebar__brand:hover { text-decoration: none; }
+      .app-sidebar__brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .app-sidebar__close {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        margin: -10px -8px -10px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--sb-text-muted);
+        cursor: pointer;
+      }
+      .app-sidebar__close:hover { color: var(--sb-text); background: var(--sb-bg-hover); }
+      .app-sidebar__close:focus-visible { outline: 2px solid var(--sb-accent, currentColor); outline-offset: -2px; }
 
       /* ─────────── Shared-site badge ─────────── */
       .shared-badge {
@@ -794,6 +787,20 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
       .app-sidebar__nav::-webkit-scrollbar { width: 6px; }
       .app-sidebar__nav::-webkit-scrollbar-thumb { background: var(--sb-border); border-radius: 999px; }
+      /* A fade at an edge where the list goes on, so it never looks complete
+         while links are hidden above or below. The script below sets the
+         attributes from the scroll position: the navigation scrolls on
+         desktop, the whole drawer on phones and tablets. */
+      [data-scroll-fade]:is([data-fade-top], [data-fade-bottom]) {
+        --fade-top: 0px;
+        --fade-bottom: 0px;
+        -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+      }
+      [data-scroll-fade][data-fade-top] { --fade-top: 28px; }
+      [data-scroll-fade][data-fade-bottom] { --fade-bottom: 44px; }
+      /* Keyboard focus scrolls a link clear of the fades, so it and its ring stay visible. */
+      [data-scroll-fade] { scroll-padding-block: 32px 48px; }
 
       .app-sidebar__section {
         padding: 8px 14px 2px;
@@ -824,7 +831,16 @@ const initials = (session.displayName ?? session.email ?? 'U')
         padding: 8px 8px 6px;
       }
 
-      .app-sidebar__signout-form { display: block; flex-shrink: 0; padding: 0 14px; }
+      .app-sidebar__footer {
+        flex-shrink: 0;
+        margin: 0 12px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sb-border);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .app-sidebar__signout-form { display: block; }
 
       .app-sidebar__link {
         position: relative;
@@ -888,13 +904,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
       /* ─────────── User footer ─────────── */
       .app-sidebar__user {
         flex-shrink: 0;
-        margin: 8px 12px 0;
-        padding: 10px 10px;
+        padding: 8px 10px;
         display: flex;
         align-items: center;
         gap: 10px;
-        border-top: 1px solid var(--sb-border);
-        padding-top: 14px;
         /* Now a real anchor — kill default link decoration and add a
            subtle hover so users can tell it's clickable. */
         text-decoration: none;
@@ -946,21 +959,46 @@ const initials = (session.displayName ?? session.email ?? 'U')
         overflow-x: auto;
         min-width: 0;
       }
-      /* Full-bleed editor mode — no sidebar, slot owns the viewport. The
-         editor components render their own 100vh shell + "Exit editor". */
+      /* Full-bleed editor mode — no sidebar, the slot owns the viewport and
+         the editor renders its own shell + "Exit editor". The shell is
+         exactly the visible viewport and the document never scrolls: only
+         the editor's panels do. A field low in a panel that gets focus (iOS
+         scrolls one into view when its keyboard opens) then scrolls that
+         panel, not the window, so the header and panel tabs stay put, and
+         content positioned outside the editor's flow cannot make the page
+         taller. --app-viewport-top/height follow the visual viewport while
+         the on-screen keyboard is open (script below). */
+      html:has(> body.app-body--bare),
+      body.app-body--bare {
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
       .app-main.app-main--bare {
+        position: fixed;
+        top: var(--app-viewport-top, 0px);
+        right: 0;
+        bottom: 0;
+        left: 0;
+        height: var(--app-viewport-height, auto);
+        display: flex;
+        flex-direction: column;
         padding: 0;
         max-width: none;
-        overflow: hidden;
-        height: 100vh;
-        height: 100dvh;
         min-height: 0;
+        overflow: hidden;
+        overflow: clip;
       }
-      /* HtmlPageEditor's .editor uses negative margins to cancel the normal
-         .app-main padding; in bare mode there is none, so reset it to fill. */
+      /* The editors fill what the access notice above them leaves. (Astro
+         islands are display: contents, so the editor is a flex item here.)
+         HtmlPageEditor's .editor also cancels the normal .app-main padding
+         with negative margins; in bare mode there is none. */
+      .app-main--bare .block-editor,
+      .app-main--bare .template-editor,
       .app-main--bare .editor {
-        height: 100vh;
-        height: 100dvh;
+        flex: 1 1 auto;
+        height: auto !important;
+        min-height: 0;
         margin: 0;
       }
       .app-header {
@@ -988,9 +1026,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
         align-items: center;
         gap: 12px;
         padding: 12px 16px;
-        background: rgba(250,250,249,0.88);
-        backdrop-filter: saturate(160%) blur(8px);
-        -webkit-backdrop-filter: saturate(160%) blur(8px);
+        /* Opaque: page text scrolling underneath must not show through. */
+        background: var(--color-bg);
         border: 0;
         border-bottom: 1px solid var(--color-border);
         font: inherit;
@@ -1074,8 +1111,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
           padding-bottom: max(12px, env(safe-area-inset-bottom));
           z-index: 50;
           transform: translateX(-100%);
-          transition: transform 220ms cubic-bezier(.2,.7,.3,1);
-          box-shadow: 12px 0 32px -12px rgba(0,0,0,0.45);
+          transition: transform 220ms cubic-bezier(.2,.7,.3,1), box-shadow 220ms ease;
         }
         /* Keep expanded pickers in the drawer's scroll flow. An absolute menu
            can extend beyond the viewport and be clipped by the sidebar. */
@@ -1087,12 +1123,14 @@ const initials = (session.displayName ?? session.email ?? 'U')
           overscroll-behavior-y: contain;
         }
         .app-sidebar__top, .app-sidebar__user { flex-shrink: 0; }
-        .app-sidebar__nav { flex: 1 0 auto; overflow-y: visible; }
+        .app-sidebar__nav { flex: 1 0 auto; overflow-y: visible; padding-bottom: 20px; }
+        .app-sidebar__close { display: inline-flex; }
         .app-sidebar .ws__menu, .app-sidebar .vp__menu {
           position: static;
           margin-top: 6px;
         }
-        .app-shell.is-sidebar-open .app-sidebar { transform: translateX(0); }
+        /* The shadow only on the open drawer: on the closed one it fell on the page's left edge. */
+        .app-shell.is-sidebar-open .app-sidebar { transform: translateX(0); box-shadow: 12px 0 32px -12px rgba(0,0,0,0.45); }
         .app-shell.is-sidebar-open .app-shell__backdrop { display: block; opacity: 1; }
       }
 
@@ -1107,24 +1145,58 @@ const initials = (session.displayName ?? session.email ?? 'U')
     {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublishSite} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
 
     <script>
+      // Bare editor pages: keep the editor inside the visual viewport while
+      // the on-screen keyboard is open, and keep the focused field visible in
+      // its panel. Pinch zoom also changes the visual viewport; leave that alone.
+      (() => {
+        const viewport = window.visualViewport;
+        if (!viewport || !document.body.classList.contains('app-body--bare')) return;
+        const root = document.documentElement;
+        const sync = () => {
+          const keyboard = Math.abs(viewport.scale - 1) < 0.01 && window.innerHeight - viewport.height > 1;
+          if (keyboard) {
+            root.style.setProperty('--app-viewport-top', `${viewport.offsetTop}px`);
+            root.style.setProperty('--app-viewport-height', `${viewport.height}px`);
+          } else {
+            root.style.removeProperty('--app-viewport-top');
+            root.style.removeProperty('--app-viewport-height');
+          }
+          if (window.scrollY) window.scrollTo(0, 0);
+          const focused = document.activeElement;
+          if (keyboard && focused instanceof HTMLElement && focused.matches('input, textarea, select, [contenteditable]')) {
+            focused.scrollIntoView({ block: 'nearest' });
+          }
+        };
+        viewport.addEventListener('resize', sync);
+        viewport.addEventListener('scroll', sync);
+        sync();
+      })();
+    </script>
+    <script>
       (() => {
         const shell = document.querySelector<HTMLElement>('[data-shell]');
         const toggle = document.querySelector<HTMLButtonElement>('[data-shell-toggle]');
         const backdrop = document.querySelector<HTMLElement>('[data-shell-backdrop]');
+        const close = document.querySelector<HTMLButtonElement>('[data-shell-close]');
         if (!shell || !toggle) return;
 
-        function setOpen(open: boolean) {
+        function setOpen(open: boolean, moveFocus = false) {
+          const wasOpen = shell!.classList.contains('is-sidebar-open');
           shell!.classList.toggle('is-sidebar-open', open);
           toggle!.setAttribute('aria-expanded', open ? 'true' : 'false');
           document.body.style.overflow = open ? 'hidden' : '';
+          // Opened by the menu button: start on Close. Closed with Close or Escape: back to the menu button.
+          if (moveFocus && open && !wasOpen) close?.focus({ preventScroll: true });
+          else if (moveFocus && !open && wasOpen) toggle!.focus({ preventScroll: true });
         }
 
         toggle.addEventListener('click', () => {
-          setOpen(!shell.classList.contains('is-sidebar-open'));
+          setOpen(!shell.classList.contains('is-sidebar-open'), true);
         });
+        close?.addEventListener('click', () => setOpen(false, true));
         backdrop?.addEventListener('click', () => setOpen(false));
         document.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape' && shell.classList.contains('is-sidebar-open')) setOpen(false);
+          if (e.key === 'Escape' && shell.classList.contains('is-sidebar-open')) setOpen(false, true);
         });
 
         // Close after navigating via a sidebar link (only fires on actual <a> clicks).
@@ -1137,6 +1209,33 @@ const initials = (session.displayName ?? session.email ?? 'U')
         mql.addEventListener?.('change', (e) => {
           if (e.matches) setOpen(false);
         });
+      })();
+      (() => {
+        // Fade the edges of the sidebar list where it goes on (CSS in [data-scroll-fade]).
+        const lists = [...document.querySelectorAll<HTMLElement>('.app-sidebar [data-scroll-fade]')];
+        const update = (list: HTMLElement) => {
+          const hidden = list.scrollHeight - list.clientHeight;
+          list.toggleAttribute('data-fade-top', hidden > 1 && list.scrollTop > 1);
+          list.toggleAttribute('data-fade-bottom', hidden > 1 && list.scrollTop < hidden - 1);
+        };
+        const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => lists.forEach(update));
+        for (const list of lists) {
+          list.addEventListener('scroll', () => update(list), { passive: true });
+          // The list grows when a picker in it opens, so watch its parts too.
+          resize?.observe(list);
+          for (const child of list.children) resize?.observe(child);
+          update(list);
+        }
+        // On desktop, start with the current page's link in view. The phone
+        // and tablet drawer opens at its top, on Close and the pickers.
+        const active = document.querySelector<HTMLElement>('.app-sidebar__nav .app-sidebar__link--active');
+        const scroller = document.querySelector<HTMLElement>('.app-sidebar__nav');
+        if (active && scroller && scroller.scrollHeight - scroller.clientHeight > 1) {
+          const box = scroller.getBoundingClientRect();
+          const link = active.getBoundingClientRect();
+          if (link.bottom > box.bottom - 44) scroller.scrollTop += link.bottom - box.bottom + 60;
+          update(scroller);
+        }
       })();
     </script>
   </body>

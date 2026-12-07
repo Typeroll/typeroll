@@ -18,7 +18,7 @@
 // - events: `typeroll:motion-in` (bubbles) on each element that enters.
 
 import type { Block, BlockType, FieldDefinition } from './types.js';
-import { heroVideoFile, mediaAddress, videoFileAddress, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
+import { heroVideoFile, mediaAddress, videoFileAddress, videoSource, videoSoundControlsHtml, videoSources, PAUSE_ICON, PLAY_ICON, SOUND_OFF_ICON, SOUND_ON_ICON } from './block-media.js';
 import { uiLabel } from './ui-text.js';
 import { ACCESSIBLE_MOTION_RENDER_VERSION, BACKGROUND_VIDEO_PAUSE_OPTIONAL_RENDER_VERSION, BACKGROUND_VIDEO_SOUND_RENDER_VERSION, HOVER_ZOOM_RENDER_VERSION, LATEST_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, fieldDefaultAt } from './render-version.js';
 
@@ -118,7 +118,7 @@ export function backgroundMediaFields(withImage: boolean): FieldDefinition[] {
       help: 'A muted, looping video file behind the content. It starts when the block is in view, pauses out of view and never plays for visitors who prefer reduced motion. It has a pause button when "Pause button on the video" is on, and plays without sound unless "Sound" is on. YouTube and Vimeo addresses are not used as backgrounds.' },
     { name: 'background_video_sources', type: 'array', label: 'Background video sizes and formats', min_render_version: 14, editor_group: 'appearance',
       help: 'The same loop in several widths and formats (MP4, WebM); the smallest that fills the block is played. Advanced Design fills this in.',
-      fields: [{ name: 'src', type: 'url', label: 'File', media: 'video' }, { name: 'width', type: 'number', label: 'Width (px)', min: 1, max: 7680 }, { name: 'type', type: 'select', label: 'Format', options: ['video/mp4', 'video/webm'] }] },
+      fields: [{ name: 'src', type: 'url', label: 'File', media: 'video' }, { name: 'width', type: 'number', label: 'Width (px)', min: 1, max: 7680 }, { name: 'type', type: 'select', label: 'Format', options: ['video/mp4', 'video/webm'], option_labels: ['MP4', 'WebM'] }] },
     { name: 'background_overlay', type: 'number', label: 'Background darkening (0-100)', min: 0, max: 100, default: 40, min_render_version: 14, editor_group: 'appearance',
       help: 'Darkens a background image or video so white text stays readable. 0 turns it off; then set a text color that suits the image.' },
     { name: 'background_video_phones', type: 'select', label: 'Background video on phones', options: ['poster', 'play'], option_labels: ['Show the image only', 'Play the video'], default: 'poster', min_render_version: 14, editor_group: 'appearance' },
@@ -386,7 +386,7 @@ export function usedEffects(blocks: readonly Block[], renderVersion: number = LA
       if (block.type === 'core/hero' && heroVideoFile(data.video_url) && backgroundVideoSound(data, renderVersion)) used.videoSound = true;
       // A hero's video, and a video file that autoplays and loops without controls: decorative motion.
       if (block.type === 'core/hero' && heroVideoFile(data.video_url)) used.decorativeVideo = true;
-      if (block.type === 'core/video' && data.source === 'url' && data.autoplay === true && data.loop === true && data.controls === false
+      if (block.type === 'core/video' && videoSource(data, renderVersion) === 'url' && data.autoplay === true && data.loop === true && data.controls === false
         && (mediaAddress(data.video_url) || videoSources(data.sources).length)) used.decorativeVideo = true;
       if (OVERLAY_ONLY_TYPES.has(block.type) && (['gradient', 'spot'].includes(String(data.overlay_style)) || data.overlay_color)) used.textOverMedia = true;
       if (block.type in TEXT_OVER_MEDIA_TYPES && (['gradient', 'spot'].includes(String(data.overlay_style)) || (data.text_panel && data.text_panel !== 'none') || data.overlay_color || (TEXT_OVER_MEDIA_TYPES[block.type] && ((data.text_position && data.text_position !== 'top-center') || (data.min_height && data.min_height !== 'auto'))))) used.textOverMedia = true;

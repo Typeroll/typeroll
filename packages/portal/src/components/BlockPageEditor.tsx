@@ -22,10 +22,10 @@ import PageDraftRecovery from './PageDraftRecovery';
 
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './block-template-model';
-import type { Block, BlockTemplate, BlockType, Page, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
-import { CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
+import type { Block, BlockTemplate, BlockType, Page, PageTemplate, Breakpoint, WorkingCopy, FieldDefinition, ContentType, SiteSettings, SiteStyle } from '@typeroll/shared';
+import { resolveTemplateH1Conflict, CORE_BLOCK_TYPES, GLOBAL_BLOCK_TYPE_ID, inlineEditableTextFields, videoSourceForAddress, fieldDefaultAt, resolveResponsive, isResponsiveValue, resolveBreakpointWidths, breakpointPreviewWidth, type ResponsiveBreakpoints } from '@typeroll/shared';
 import {
-  DndContext, DragOverlay, useDraggable, useDroppable,
+  DndContext, DragOverlay, useDraggable, useDroppable, type Announcements, type UniqueIdentifier,
 } from '@dnd-kit/core';
 import {
   SortableContext, useSortable, verticalListSortingStrategy,
@@ -35,28 +35,32 @@ import { useBlockDnd, type CanvasGeometry, type DropTarget } from './block-dnd';
 import { createBlockHistory } from './block-history';
 import ReviewChanges from './ReviewChanges';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
-import { acceptedCanvasEdit } from '../lib/editor-canvas-edit';
+import { acceptedCanvasEdit, canvasEditLockedNote } from '../lib/editor-canvas-edit';
 import {
   Monitor, Tablet, Smartphone, ChevronRight, ChevronDown,
   Trash2, Copy, GripVertical, Plus, Square, Columns, Type, Heading, Image as ImageIcon, MousePointerClick,
-  ArrowLeft, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste,
+  ArrowLeft, SlidersHorizontal, Undo2, Redo2, ClipboardCopy, ClipboardPaste, MoreHorizontal, Save, Check,
 } from 'lucide-react';
 import { DocStatus } from './EditorStatus';
 import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
+import { pageWorkingCopyDiffers, stableJson } from '../lib/editor-saved-state';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import TemplatePicker from './TemplatePicker';
+import { PageSettingsActions } from './PageActions';
 import PageContentTypePicker from './PageContentTypePicker';
+import SharingImageField from './SharingImageField';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
-import FieldInput, { EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
+import FieldInput, { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlockType';
 import { compositionFromSelection, detachComposedInstance, propCandidates } from '../lib/block-type-builder';
 import { newBlockId, replaceBlockIn } from '../lib/block-tree-ops';
 import { loadInternalPages } from './internal-pages';
-import { CollectionLibrarySection, useEditorCollection } from './CollectionLibrarySection';
-import { templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
+import { CollectionLibrarySection, alsoInCollection, collectionTwins, useEditorCollection } from './CollectionLibrarySection';
+import { canInsertIntoPage, filterEntries, templateSaveKind, type CollectionEntryView, type CollectionInsertResult } from './collection-model';
 import { copiedLine, copyBlocksToClipboard, installClipboardShortcuts, pasteClipboardText, pastedLine, readBlockClipboard } from './block-clipboard';
+import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -90,6 +94,10 @@ interface Props {
    * its template and content type. The server refuses those writes too.
    */
   structureLocked?: boolean;
+  /** The page's saved public address (a record's comes from its content type), shown in the title bar. */
+  address?: string | null;
+  /** Write access: a reader gets no address, duplicate or delete actions. */
+  canWrite?: boolean;
 }
 
 export const STRUCTURE_LOCKED_NOTE = "The site's structure is locked; you can edit text and images.";
@@ -113,17 +121,40 @@ interface DevicePreset {
   landscape?: boolean;
   /** Preview frame width. '100%' fills the panel (widest preset). */
   width: number | '100%';
+  /** Name in the phone's compact preview-width choice. */
+  short: string;
 }
 
 const DEVICES: DevicePreset[] = [
-  { bp: 'mobile', label: 'Phone', icon: Smartphone as IconCmp, width: 390 },
-  { bp: 'tablet', label: 'Phone — landscape', icon: Smartphone as IconCmp, landscape: true, width: 740 },
-  { bp: 'laptop', label: 'Tablet', icon: Tablet as IconCmp, width: 1024 },
-  { bp: 'desktop', label: 'Tablet — landscape', icon: Tablet as IconCmp, landscape: true, width: 1280 },
-  { bp: 'wide', label: 'Desktop', icon: Monitor as IconCmp, width: '100%' },
+  { bp: 'mobile', label: 'Phone', short: 'Phone', icon: Smartphone as IconCmp, width: 390 },
+  { bp: 'tablet', label: 'Phone — landscape', short: 'Phone wide', icon: Smartphone as IconCmp, landscape: true, width: 740 },
+  { bp: 'laptop', label: 'Tablet', short: 'Tablet', icon: Tablet as IconCmp, width: 1024 },
+  { bp: 'desktop', label: 'Tablet — landscape', short: 'Tablet wide', icon: Tablet as IconCmp, landscape: true, width: 1280 },
+  { bp: 'wide', label: 'Desktop', short: 'Desktop', icon: Monitor as IconCmp, width: '100%' },
 ];
 
 export const DEFAULT_BP: Breakpoint = 'desktop';
+
+/** The canvas frame on screen and the one loading behind it (see refreshCanvas). */
+interface CanvasFrames { shown: number; pending: number | null }
+const INITIAL_CANVAS_FRAMES: CanvasFrames = { shown: 0, pending: null };
+/** A frame still loading after this long is replaced by the next refresh. */
+const PENDING_CANVAS_MAX_MS = 15_000;
+/** How long a loaded frame may take to answer before it is shown as it is. */
+const PENDING_CANVAS_BRIDGE_WAIT_MS = 1_500;
+
+export const PREVIEW_BP_STORAGE_KEY = 'typeroll.block-editor.preview-width';
+
+function readStoredPreviewBreakpoint(): string | null {
+  try { return window.sessionStorage.getItem(PREVIEW_BP_STORAGE_KEY); } catch { return null; }
+}
+
+/** The preview width to open with: the one chosen earlier in this session, else Phone on a narrow screen. */
+export function initialPreviewBreakpoint(stored: string | null, narrow: boolean): Breakpoint {
+  const chosen = DEVICES.find(device => device.bp === stored);
+  if (chosen) return chosen.bp;
+  return narrow ? 'mobile' : DEFAULT_BP;
+}
 
 type IconCmp = React.ComponentType<{ size?: number }>;
 export const ICONS: Record<string, IconCmp> = {
@@ -143,7 +174,11 @@ export default function BlockPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false }: Props) {
+function stableBlocks(blocks: readonly Block[] | undefined): string {
+  return stableJson(blocks ?? []);
+}
+
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [globalBlocks, setGlobalBlocks] = useState(initialGlobalBlocks);
   const [blockTemplates, setBlockTemplates] = useState(initialTemplates);
@@ -156,14 +191,43 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const workingCopyUrl = `/api/sites/${siteId}/working-copy/page/${encodeURIComponent(page.id)}`;
   const [draft, setDraft] = useState<Page>({ ...page, ...(workingCopy?.fields ?? {}) } as Page);
   const [hasWc, setHasWc] = useState<boolean>(!!workingCopy);
+  /** The saved page's blocks as stable JSON: an undo back to them leaves nothing to save. */
+  const savedBlocksRef = useRef(stableBlocks(page.blocks));
+  /** A deliberate Save is committing the working copy (autosaves do not count). */
+  const [committing, setCommitting] = useState(false);
+  const hasWcRef = useRef(hasWc);
+  hasWcRef.current = hasWc;
+  // Counts the edits written (or about to be written) to the working copy, so
+  // a save or a discard that ran meanwhile can tell it did not cover them.
+  const wcGeneration = useRef(0);
+  function markWorkingCopy(): void {
+    wcGeneration.current += 1;
+    setHasWc(true);
+  }
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** A message for the block an action just put in place (e.g. a new block type instance). */
   const [inspectorNotice, setInspectorNotice] = useState<{ blockId: string; text: string } | null>(null);
   const [mobilePane, setMobilePane] = useState<'blocks' | 'preview' | 'fields'>('blocks');
+  // Bumped when the selected block's data changes outside its form (an edit
+  // in the canvas, undo or redo), so the form shows the stored values again.
+  const [inspectorRevision, setInspectorRevision] = useState(0);
+  // A canvas edit that arrived while someone typed in the block panel: the
+  // panel reloads once focus leaves it and its own edit has landed.
+  const inspectorReloadWaiting = useRef(false);
+  function reloadInspector(): void {
+    const panel = document.getElementById('block-editor-fields');
+    if (panel?.contains(document.activeElement)) { inspectorReloadWaiting.current = true; return; }
+    setInspectorRevision((value) => value + 1);
+  }
   function selectBlock(id: string | null) {
     setSelectedId(id);
     if (id) setMobilePane('fields');
   }
+  // A link to a block (a publication problem names it: ?block=<id>) opens with that block selected.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('block');
+    if (id && findBlock(draft.blocks ?? [], id)) selectBlock(id);
+  }, []);
   function showPageSettings() {
     setSelectedId(null);
     setMobilePane('fields');
@@ -175,10 +239,16 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [layoutWarnings, setLayoutWarnings] = useState<string[]>([]);
-  const [activeBp, setActiveBp] = useState<Breakpoint>(DEFAULT_BP);
+  const [activeBp, setActiveBpState] = useState<Breakpoint>(DEFAULT_BP);
+  // The preview width the person chose stays for the browser session; until
+  // they choose, a narrow screen starts at Phone.
   useEffect(() => {
-    if (window.matchMedia('(max-width: 1000px)').matches) setActiveBp('mobile');
+    setActiveBpState(initialPreviewBreakpoint(readStoredPreviewBreakpoint(), window.matchMedia('(max-width: 1000px)').matches));
   }, []);
+  function setActiveBp(bp: Breakpoint): void {
+    setActiveBpState(bp);
+    try { window.sessionStorage.setItem(PREVIEW_BP_STORAGE_KEY, bp); } catch { /* storage unavailable: not remembered */ }
+  }
   // Undo/redo over the block tree. Snapshots record every successful block
   // mutation (server-authoritative state); applying a step PUTs the
   // snapshot back into the working copy — undo never touches the saved
@@ -192,20 +262,86 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const [, setHistTick] = useState(0);
   const bumpHist = () => setHistTick((t) => t + 1);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
+  // The phone top bar's "More actions" menu (Redo, Page settings).
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (moreRef.current?.contains(target) || moreRef.current?.parentElement?.querySelector('.block-editor__more-toggle')?.contains(target))) return;
+      setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', close, true);
+    return () => document.removeEventListener('pointerdown', close, true);
+  }, [moreOpen]);
+  /** The canvas frame on screen. */
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const editorFocusRef = useRef<HTMLDivElement>(null);
-  const [canvasLoading, setCanvasLoading] = useState(true);
+  /** True until the first canvas frame reports ready. */
+  const [canvasLoading, setCanvasLoadingState] = useState(true);
+  const canvasLoadingRef = useRef(true);
+  /** The first frame loaded but never answered (an error page): stop saying it loads. */
+  const [canvasStalled, setCanvasStalled] = useState(false);
+  function setCanvasLoading(loading: boolean): void {
+    canvasLoadingRef.current = loading;
+    setCanvasLoadingState(loading);
+    setCanvasStalled(false);
+  }
   const canvasId = useEditorCanvasId('canvas');
   const canvasGeometryRef = useRef<CanvasGeometry | null>(null);
   const canvasScrollRef = useRef(0);
-  const [canvasRevision, setCanvasRevision] = useState(0);
-  const restoreCanvasScrollRef = useRef<number | null>(null);
   const extensionPreviewContextRef = useRef<Record<string, Record<string, string>>>({});
-  function postCanvasCommand(command: Record<string, unknown>): void {
+  // Double-buffered canvas (F007): a refresh loads the page in a second,
+  // hidden frame while the current one stays on screen; once the new frame
+  // is ready, has the scroll position and the selection, it is swapped in.
+  // A refresh asked for while one loads waits for it, so continuous edits
+  // still show intermediate results instead of a blank canvas.
+  const [canvasFrames, setCanvasFrames] = useState<CanvasFrames>(INITIAL_CANVAS_FRAMES);
+  const canvasFramesRef = useRef(canvasFrames);
+  canvasFramesRef.current = canvasFrames;
+  const canvasFrameEls = useRef(new Map<number, HTMLIFrameElement>());
+  const canvasPending = useRef<{ revision: number; startedAt: number; ready: boolean; geometry: CanvasGeometry | null; timer: number | null }>({ revision: -1, startedAt: 0, ready: false, geometry: null, timer: null });
+  const canvasQueued = useRef(false);
+  const canvasRevisionSeq = useRef(0);
+  function postCanvasCommandTo(frame: HTMLIFrameElement | null | undefined, command: Record<string, unknown>): void {
     if (!canvasId) return;
-    iframeRef.current?.contentWindow?.postMessage({
+    frame?.contentWindow?.postMessage({
       channel: 'typeroll.editor-canvas', version: 1, canvas_id: canvasId, ...command,
     }, previewOrigin || '*');
+  }
+  function postCanvasCommand(command: Record<string, unknown>): void {
+    postCanvasCommandTo(iframeRef.current, command);
+  }
+  /** Selection, empty-block states, Extension context, scroll and a geometry report for a frame that just loaded. */
+  function prepareCanvasFrame(frame: HTMLIFrameElement | null | undefined): void {
+    postCanvasCommandTo(frame, { action: 'highlight', selected_id: selectedIdRef.current, hover_id: hoverIdRef.current });
+    postCanvasCommandTo(frame, { action: 'placeholders', ...canvasEmptyStates(draftRef.current.blocks ?? [], registryRef.current) });
+    postCanvasCommandTo(frame, { action: 'extension_context', context: extensionPreviewContextRef.current });
+    if (canvasScrollRef.current > 0) postCanvasCommandTo(frame, { action: 'scroll', scroll_y: canvasScrollRef.current });
+    postCanvasCommandTo(frame, { action: 'geometry' });
+    // Answered once the frame has applied the commands above: a pending frame is swapped in then.
+    postCanvasCommandTo(frame, { action: 'sync' });
+  }
+  function clearPendingTimer(): void {
+    if (canvasPending.current.timer !== null) window.clearTimeout(canvasPending.current.timer);
+    canvasPending.current.timer = null;
+  }
+  /** Show the pending frame in place of the current one. */
+  function swapCanvas(revision: number): void {
+    const frames = canvasFramesRef.current;
+    if (frames.pending !== revision) return;
+    clearPendingTimer();
+    // Keep shortcuts in the parent when the focused frame goes away.
+    const shown = canvasFrameEls.current.get(frames.shown);
+    if (shown && document.activeElement === shown) editorFocusRef.current?.focus({ preventScroll: true });
+    canvasGeometryRef.current = canvasPending.current.geometry;
+    setCanvasFrames({ shown: revision, pending: null });
+    setCanvasLoading(false);
+    if (canvasQueued.current) {
+      canvasQueued.current = false;
+      window.setTimeout(refreshCanvas, 0);
+    }
   }
   // Live preview zoom, read by the canvas hit-test to map on-screen pointer
   // coords into the (unscaled) iframe coordinate space.
@@ -213,17 +349,34 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const previewRefresh = usePreviewRefresh(refreshCanvas);
   function reloadPreview(): void { previewRefresh.request(); }
   function refreshCanvas(): void {
-    const ifr = iframeRef.current;
-    if (!ifr) return;
-    restoreCanvasScrollRef.current = canvasScrollRef.current;
-    canvasGeometryRef.current = null;
-    setCanvasLoading(true);
-    // Keep shortcuts in the parent while the focused frame is navigating.
-    if (document.activeElement === ifr) editorFocusRef.current?.focus({ preventScroll: true });
+    if (!canvasId) return;
+    const frames = canvasFramesRef.current;
+    const pending = canvasPending.current;
+    // One frame loads at a time; a stalled one is replaced after a while.
+    if (frames.pending !== null && Date.now() - pending.startedAt < PENDING_CANVAS_MAX_MS) {
+      canvasQueued.current = true;
+      return;
+    }
+    clearPendingTimer();
+    const revision = ++canvasRevisionSeq.current;
     // A fresh frame keeps the navigation initiated by the authenticated parent.
     // Reloading inside an opaque sandbox can omit SameSite session cookies;
     // assigning src to the existing frame adds unwanted browser Back entries.
-    setCanvasRevision((value) => value + 1);
+    if (canvasLoadingRef.current) {
+      // Nothing worth keeping on screen yet: load the new page in its place.
+      canvasGeometryRef.current = null;
+      setCanvasFrames({ shown: revision, pending: null });
+      return;
+    }
+    canvasPending.current = { revision, startedAt: Date.now(), ready: false, geometry: null, timer: null };
+    setCanvasFrames({ shown: frames.shown, pending: revision });
+  }
+  /** A pending frame that loaded without a working canvas bridge (an error page) is shown anyway. */
+  function pendingCanvasLoaded(revision: number): void {
+    const pending = canvasPending.current;
+    if (pending.revision !== revision || pending.ready) return;
+    clearPendingTimer();
+    pending.timer = window.setTimeout(() => swapCanvas(revision), PENDING_CANVAS_BRIDGE_WAIT_MS);
   }
   // Center-panel size, tracked so a fixed-width device preset wider than the
   // panel scales DOWN to fit (instead of being capped to the panel width,
@@ -282,6 +435,21 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     return m;
   }, [customTypes]);
 
+  // The page's template (its own choice, else its content type's default):
+  // the template's blocks are shown around the page's own in Structure (F057).
+  const templateId = draft.template || contentType?.template || null;
+  const [pageTemplates, setPageTemplates] = useState<PageTemplate[] | null>(null);
+  useEffect(() => {
+    if (!templateId || pageTemplates) return;
+    let cancelled = false;
+    fetch(`/api/sites/${siteId}/templates`, { headers: { accept: 'application/json' } })
+      .then((response) => response.ok ? response.json() as Promise<{ templates?: PageTemplate[] }> : { templates: [] })
+      .then((body) => { if (!cancelled) setPageTemplates(body.templates ?? []); })
+      .catch(() => { if (!cancelled) setPageTemplates([]); });
+    return () => { cancelled = true; };
+  }, [siteId, templateId, pageTemplates]);
+  const pageTemplate = templateId ? pageTemplates?.find((template) => template.id === templateId) ?? null : null;
+
   const selected = useMemo(() => {
     if (!selectedId) return null;
     return findBlock(draft.blocks ?? [], selectedId);
@@ -333,7 +501,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const result = await res.json() as { blocks?: Block[]; added_id?: string };
         if (result.blocks) {
           setDraft((d) => ({ ...d, blocks: result.blocks }));
-          setHasWc(true);
+          // A queued write that builds on the stored blocks (a canvas item edit) runs before the next render.
+          draftRef.current = { ...draftRef.current, blocks: result.blocks };
+          markWorkingCopy();
           historyRef.current?.record(result.blocks, args.histSig);
           bumpHist();
           reloadPreview();
@@ -378,11 +548,32 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     if (result?.added_id) selectBlock(result.added_id);
   }
 
+  // Deleting asks nothing: the notice offers Undo, which restores the block
+  // while the deletion is still the latest change.
   async function handleRemove(blockId: string): Promise<void> {
     if (lockedNotice()) return;
-    if (!confirm('Delete this block and everything inside it?')) return;
-    await callMutation({ method: 'DELETE', query: { block_id: blockId } });
-    if (selectedId === blockId) setSelectedId(null);
+    // Land a field edit still on its way first, so it is not lost or sent to a deleted block.
+    await fieldFlush.current?.();
+    await blockWrite.current.catch(() => {});
+    const removed = findBlock(draftRef.current.blocks ?? [], blockId)?.block;
+    if (!removed) return;
+    const result = await callMutation({ method: 'DELETE', query: { block_id: blockId } });
+    if (!result?.blocks) return;
+    const after = result.blocks;
+    setSelectedId((current) => current && findBlock(after, current) ? current : null);
+    const fullLabel = blockLabel(removed, registryRef.current.get(removed.type));
+    const label = fullLabel.length > 60 ? `${fullLabel.slice(0, 59)}…` : fullLabel;
+    showClipNotice(`Deleted ${label}.`, false, {
+      label: 'Undo',
+      run: () => {
+        if (draftRef.current.blocks !== after) {
+          showClipNotice('The page changed after the deletion. Use Undo (⌘Z) to step back.', true);
+          return;
+        }
+        setClipNotice(null);
+        void applyHistory('undo');
+      },
+    });
   }
 
   async function handleDuplicate(blockId: string): Promise<void> {
@@ -402,7 +593,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const result = await res.json().catch(() => ({})) as { blocks?: Block[]; added_ids?: string[]; reference_id?: string; global_block?: GlobalBlockSummary; error?: string };
       if (!res.ok || !result.blocks) throw new Error(result.error ?? `Request failed (${res.status})`);
       setDraft((d) => ({ ...d, blocks: result.blocks }));
-      setHasWc(true);
+      markWorkingCopy();
       historyRef.current?.record(result.blocks, `reusable:${String(body.action)}:${Date.now()}`);
       bumpHist();
       reloadPreview();
@@ -410,30 +601,57 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     });
   }
 
-  const insertTarget = (): { parent_id: string | null; position?: number } =>
-    selected?.block.children !== undefined || selected?.block.slots !== undefined ? { parent_id: selected!.block.id, position: 0 } : { parent_id: null };
+  // ─── Where new blocks go (editor-insert-placement.ts) ─────────────────
+  // Shown above the block library and changeable there: after the selected
+  // block, inside it, in an empty list chosen in the tree, or at the end.
+  const [slotTarget, setSlotTarget] = useState<SlotTarget | null>(null);
+  const [placementChoice, setPlacementChoice] = useState<string | null>(null);
+  // Another selection starts from its own default.
+  useEffect(() => { setPlacementChoice(null); setSlotTarget(null); }, [selectedId]);
+  const placements = useMemo(
+    () => placementOptions(draft.blocks ?? [], selectedId, registry, (block) => blockLabel(block, registry.get(block.type)), slotTarget),
+    [draft.blocks, selectedId, registry, slotTarget],
+  );
+  const placementKey = placementChoice && placements.some(option => option.key === placementChoice)
+    ? placementChoice : defaultPlacementKey(placements, draft.blocks ?? [], selectedId);
+  const placement = placements.find(option => option.key === placementKey) ?? placements[placements.length - 1]!;
+  /** The chosen position; an empty list chosen in the tree is used once. */
+  function takeInsertTarget(): InsertTarget {
+    const target = placement.target;
+    setSlotTarget(null);
+    setPlacementChoice(null);
+    return target;
+  }
+  /** "Add block here" in the tree: open the library with that list as the place. */
+  function chooseInsertSlot(target: SlotTarget): void {
+    setSlotTarget(target);
+    setPlacementChoice(null);
+    setLeftTab('add');
+  }
 
   async function insertTemplate(templateId: string): Promise<void> {
     if (lockedNotice()) return;
     try {
-      const result = await callReusable({ action: 'insert_template', template_id: templateId, ...insertTarget() });
+      const result = await callReusable({ action: 'insert_template', template_id: templateId, ...takeInsertTarget() });
       if (result.added_ids?.[0]) selectBlock(result.added_ids[0]);
     } catch (e) { setError((e as Error).message); setStatus('error'); }
   }
 
-  // A collection entry goes after the selected block, else at the end; the
-  // server writes it into the working copy, so reload the draft from there.
+  // A collection entry goes to the Insert place shown above the library (after
+  // the selected block by default, else at the end); the server writes it into
+  // the working copy, so reload the draft from there.
   async function insertFromCollection(entry: CollectionEntryView): Promise<CollectionInsertResult> {
     if (structureLocked) throw new Error(STRUCTURE_LOCKED_NOTE);
     await blockWrite.current.catch(() => {});
     await fieldFlush.current?.();
+    const target = takeInsertTarget();
     return enqueueWrite(async () => {
-      const result = await collection.insertIntoPage(entry.id, page.id, selectedIdRef.current);
+      const result = await collection.insertIntoPage(entry.id, page.id, target);
       const res = await fetch(`${resourceUrl}/blocks`, { headers: { accept: 'application/json' } });
       const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
       if (body.blocks) {
         setDraft((d) => ({ ...d, blocks: body.blocks }));
-        setHasWc(true);
+        markWorkingCopy();
         historyRef.current?.record(body.blocks, `collection:${entry.id}:${Date.now()}`);
         bumpHist();
       }
@@ -447,12 +665,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // pending field edits are saved first. Paste goes after the selected block
   // (else at the end); the server writes the working copy, so the draft is
   // reloaded from there, as after a collection insert.
-  const [clipNotice, setClipNotice] = useState<{ text: string; error?: boolean } | null>(null);
+  const [clipNotice, setClipNotice] = useState<{ text: string; error?: boolean; action?: { label: string; run: () => void } } | null>(null);
   const clipNoticeTimer = useRef<number | null>(null);
-  function showClipNotice(text: string, error = false): void {
+  function showClipNotice(text: string, error = false, action?: { label: string; run: () => void }): void {
     if (clipNoticeTimer.current) window.clearTimeout(clipNoticeTimer.current);
-    setClipNotice({ text, error });
-    clipNoticeTimer.current = window.setTimeout(() => setClipNotice(null), error ? 10000 : 6000);
+    setClipNotice({ text, error, action });
+    clipNoticeTimer.current = window.setTimeout(() => setClipNotice(null), error || action ? 10000 : 6000);
   }
 
   /** While the structure is locked: say so and refuse the action. */
@@ -480,6 +698,37 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     }
   }
 
+  /**
+   * Replace the page's blocks in one undoable step (the template picker's
+   * heading fix). The change is computed from the blocks as they are once
+   * every queued write has landed, so it never restores an older state.
+   */
+  async function replaceBlocks(change: (current: Block[]) => Block[], sig: string): Promise<void> {
+    if (lockedNotice()) return;
+    await blockWrite.current.catch(() => {});
+    await fieldFlush.current?.();
+    return enqueueWrite(async () => {
+      setStatus('saving');
+      setError(null);
+      try {
+        const blocks = change(draftRef.current.blocks ?? []);
+        const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks } }) });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Saving failed (${res.status})`);
+        setDraft((d) => ({ ...d, blocks }));
+        markWorkingCopy();
+        historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
+        bumpHist();
+        setInspectorRevision((value) => value + 1);
+        reloadPreview();
+        setStatus('saved');
+        window.setTimeout(() => setStatus('idle'), 1200);
+      } catch (e) {
+        setError((e as Error).message);
+        setStatus('error');
+      }
+    });
+  }
+
   async function pasteText(text: string, afterBlockId: string | null = selectedIdRef.current): Promise<void> {
     if (lockedNotice()) return;
     await blockWrite.current.catch(() => {});
@@ -494,7 +743,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
         const blocks = body.blocks ?? result.page.blocks;
         setDraft((d) => ({ ...d, blocks }));
-        setHasWc(true);
+        markWorkingCopy();
         historyRef.current?.record(blocks, `paste:${Date.now()}`);
         bumpHist();
         reloadPreview();
@@ -531,9 +780,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   }
 
   function addGlobalBlock(globalBlockId: string): void {
-    const target = insertTarget();
+    const target = takeInsertTarget();
     const name = globalBlocks.find(block => block.id === globalBlockId)?.name;
-    void handleAddBlock(GLOBAL_BLOCK_TYPE_ID, target.parent_id, target.parent_id ? 0 : undefined, target.position, { global_block_id: globalBlockId }, name);
+    void handleAddBlock(GLOBAL_BLOCK_TYPE_ID, target.parent_id, target.slot_index, target.position, { global_block_id: globalBlockId }, name);
   }
 
   const reuseActions = (block: Block): ReuseActions => ({
@@ -618,7 +867,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         throw new Error(j.error ?? `Could not save the page draft (${res.status})`);
       }
       setDraft((d) => ({ ...d, blocks }));
-      setHasWc(true);
+      markWorkingCopy();
       historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
       bumpHist();
       setStatus('saved');
@@ -636,11 +885,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     return write;
   }
 
-  function handleUpdateData(blockId: string, data: Record<string, unknown>): Promise<void> {
+  /**
+   * `build`, when given, makes the patch once the earlier writes are stored, so
+   * a patch built from the block's current data (a canvas item edit replaces the
+   * whole list) keeps the edits queued before it.
+   */
+  function handleUpdateData(blockId: string, data: Record<string, unknown>, build?: () => Record<string, unknown> | null): Promise<void> {
     // Serialize edits so a slower response cannot overwrite a newer block tree.
     const sig = `patch:${blockId}:${Object.keys(data).sort().join(',')}`;
     const write = blockWrite.current.catch(() => {}).then(async () => {
-      const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, data }, histSig: sig });
+      const patch = build ? build() : data;
+      if (!patch) return;
+      const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, data: patch }, histSig: sig });
       if (!result) throw new Error('Could not save the block draft. Retry the edit before saving.');
     });
     blockWrite.current = write;
@@ -679,8 +935,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           throw new Error(j.error ?? `${direction} failed (${res.status})`);
         }
         setDraft((d) => ({ ...d, blocks: snap }));
-        setHasWc(true);
+        draftRef.current = { ...draftRef.current, blocks: snap };
+        // Back at the saved page (F063): nothing is left to save.
+        setHasWc(!(await dropRedundantWorkingCopy()));
         if (selectedIdRef.current && !findBlock(snap, selectedIdRef.current)) setSelectedId(null);
+        setInspectorRevision((value) => value + 1);
         setStatus('saved');
         window.setTimeout(() => setStatus('idle'), 1200);
         reloadPreview();
@@ -691,6 +950,37 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       }
       bumpHist();
     });
+  }
+  /**
+   * Discards the working copy when it no longer changes the saved page (an
+   * undo back to the saved state), as the server sees both. Runs inside the
+   * write queue; a meta edit still waiting to be written keeps the copy.
+   * Resolves true when the copy is gone.
+   */
+  async function dropRedundantWorkingCopy(): Promise<boolean> {
+    try {
+      await metaWrite.current.catch(() => {});
+      if (Object.keys(pendingMeta.current).length > 0) return false;
+      const generation = wcGeneration.current;
+      // Cheap local check first: the blocks must match what was last saved.
+      if (stableBlocks(draftRef.current.blocks) !== savedBlocksRef.current) return false;
+      const [copyResponse, savedResponse] = await Promise.all([
+        fetch(workingCopyUrl, { cache: 'no-store' }),
+        fetch(resourceUrl, { cache: 'no-store' }),
+      ]);
+      if (!copyResponse.ok || !savedResponse.ok) return false;
+      const copy = (await copyResponse.json() as { working_copy?: WorkingCopy | null }).working_copy;
+      const saved = await savedResponse.json() as Record<string, unknown>;
+      if (copy && pageWorkingCopyDiffers(saved, copy.fields)) return false;
+      // An edit made while the copies were read (a meta field, an agent) keeps the copy.
+      if (Object.keys(pendingMeta.current).length > 0 || wcGeneration.current !== generation) return false;
+      const ifUnchanged = copy?.updated_at ? `?if_updated_at=${encodeURIComponent(copy.updated_at)}` : '';
+      if (copy && !(await fetch(`${workingCopyUrl}${ifUnchanged}`, { method: 'DELETE' })).ok) return false;
+      if (wcGeneration.current !== generation) return false;
+      return true;
+    } catch {
+      return false;
+    }
   }
   // Keyboard shortcuts. Installed once; handlers go through a ref so the
   // stable listener always sees the latest closures. Editable targets are
@@ -718,10 +1008,20 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       const s = shortcutsRef.current;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
+      const inDialog = Boolean(document.querySelector('dialog[open]') || t?.closest?.('dialog,[role="dialog"],[aria-modal="true"]'));
+      // ⌘S / Ctrl+S saves from anywhere in the editor, a text field included,
+      // instead of opening the browser's save-page dialog.
+      if (mod && !e.shiftKey && k === 's') {
+        e.preventDefault();
+        if (!inDialog && hasWcRef.current) void s.save();
+        return;
+      }
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // A dialog, menu or overlay has the keys: Backspace in the media picker must not delete the block behind it.
+      if (inDialog || t?.closest?.('.pmenu__panel')) return;
       if (mod && k === 'z') {
         e.preventDefault();
         void s.history(e.shiftKey ? 'redo' : 'undo');
@@ -731,10 +1031,6 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       } else if (mod && k === 'd' && selectedIdRef.current) {
         e.preventDefault();
         void s.duplicate(selectedIdRef.current);
-      } else if (mod && k === 's') {
-        // Take over the browser's save-page dialog even with nothing selected.
-        e.preventDefault();
-        void s.save();
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace') && selectedIdRef.current) {
         e.preventDefault();
         void s.remove(selectedIdRef.current);
@@ -782,6 +1078,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       sendCommand: postCanvasCommand,
     },
   });
+  const dndAnnouncements = useMemo(() => blockDndAnnouncements(draft.blocks ?? [], registry), [draft.blocks, registry]);
 
   // ─── Page meta (title + SEO) ──────────────────────────────────────────
   // Block content autosaves through the /blocks endpoint (working-copy
@@ -795,16 +1092,42 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // ─── Opaque-origin editor canvas bridge ───────────────────────────────
   const inlineCommitRef = useRef(handleUpdateData);
   inlineCommitRef.current = handleUpdateData;
+  // An edit the canvas cannot store must not look stored: say where the text
+  // is edited and redraw the canvas so it shows the saved text again.
+  const inlineRefusedRef = useRef<(lock: unknown, refused: boolean) => void>(() => {});
+  inlineRefusedRef.current = (lock, refused) => {
+    showClipNotice(canvasEditLockedNote(lock), refused);
+    if (refused) reloadPreview();
+  };
 
   useEffect(() => {
-    const ifr = iframeRef.current;
-    if (!ifr) return;
+    if (!canvasId) return;
     const firstExisting = (ids: unknown): string | null => {
       if (!Array.isArray(ids)) return null;
       return ids.find((id): id is string => typeof id === 'string' && Boolean(findBlock(draftRef.current.blocks ?? [], id))) ?? null;
     };
     const receive = (event: MessageEvent) => {
-      if (!isEditorCanvasMessage(event, ifr, canvasId, previewOrigin)) return;
+      const frames = canvasFramesRef.current;
+      // The hidden frame that is loading only reports that it is ready.
+      const pendingFrame = frames.pending === null ? null : canvasFrameEls.current.get(frames.pending);
+      if (pendingFrame && isEditorCanvasMessage(event, pendingFrame, canvasId, previewOrigin)) {
+        const pending = canvasPending.current;
+        if (pending.revision !== frames.pending) return;
+        if (event.data.type === 'ready') {
+          pending.ready = true;
+          clearPendingTimer();
+          prepareCanvasFrame(pendingFrame);
+          // The answer normally arrives at once; do not wait long for it.
+          const revision = frames.pending;
+          pending.timer = window.setTimeout(() => swapCanvas(revision), PENDING_CANVAS_BRIDGE_WAIT_MS);
+        } else if (event.data.type === 'geometry' && Array.isArray(event.data.blocks) && event.data.body && typeof event.data.body === 'object') {
+          pending.geometry = { blocks: event.data.blocks.slice(0, 5000), body: event.data.body } as CanvasGeometry;
+        } else if (event.data.type === 'synced' && pending.ready) {
+          swapCanvas(frames.pending);
+        }
+        return;
+      }
+      if (!isEditorCanvasMessage(event, canvasFrameEls.current.get(frames.shown), canvasId, previewOrigin)) return;
       const data = event.data;
       if (data.type === 'history' && (data.direction === 'undo' || data.direction === 'redo')) {
         void shortcutsRef.current.history(data.direction);
@@ -816,7 +1139,16 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       } else if (data.type === 'geometry' && Array.isArray(data.blocks) && data.body && typeof data.body === 'object') {
         canvasGeometryRef.current = { blocks: data.blocks.slice(0, 5000), body: data.body } as CanvasGeometry;
       } else if (data.type === 'select') {
-        selectBlock(firstExisting(data.ancestor_ids));
+        // Selecting in the canvas keeps the canvas in view on a phone or
+        // tablet; its selection bar opens the block's fields.
+        setSelectedId(firstExisting(data.ancestor_ids));
+      } else if (data.type === 'shortcut' && (data.action === 'remove' || data.action === 'duplicate')) {
+        // Delete/Backspace and ⌘D pressed while the canvas has focus.
+        const id = selectedIdRef.current;
+        if (id) {
+          editorFocusRef.current?.focus({ preventScroll: true });
+          void (data.action === 'remove' ? shortcutsRef.current.remove(id) : shortcutsRef.current.duplicate(id));
+        }
       } else if (data.type === 'hover') {
         const id = firstExisting(data.ancestor_ids);
         if (id !== hoverIdRef.current) {
@@ -825,35 +1157,34 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         }
       } else if (data.type === 'edit') {
         // Only a field the renderer marked inline-editable for this block.
-        const edit = acceptedCanvasEdit(data, (id) => findBlock(draftRef.current.blocks ?? [], id)?.block, registryRef.current);
-        if (edit) void inlineCommitRef.current(edit.blockId, edit.data);
+        const accept = () => acceptedCanvasEdit(data, (id) => findBlock(draftRef.current.blocks ?? [], id)?.block, registryRef.current);
+        const edit = accept();
+        // A failed write is already shown as the editor's error. The patch is
+        // rebuilt when the write runs, so quick edits of two items both stay.
+        if (edit) inlineCommitRef.current(edit.blockId, edit.data, () => accept()?.data ?? null)
+          .then(() => { if (edit.blockId === selectedIdRef.current) reloadInspector(); })
+          .catch(() => {});
+        else inlineRefusedRef.current('panel', true);
+      } else if (data.type === 'edit_locked') {
+        inlineRefusedRef.current(data.lock, false);
       } else if (data.type === 'scroll' && typeof data.scroll_y === 'number' && Number.isFinite(data.scroll_y)) {
         canvasScrollRef.current = data.scroll_y;
       } else if (data.type === 'ready') {
+        // The first frame, or one that replaced it while it was still loading.
         setCanvasLoading(false);
-        postCanvasCommand({ action: 'highlight', selected_id: selectedIdRef.current, hover_id: hoverIdRef.current });
-        const labels: Record<string, string> = {};
-        forEachBlock(draftRef.current.blocks ?? [], (block) => {
-          const label = placeholderLabelFor(block, registryRef.current.get(block.type));
-          if (label) labels[block.id] = label;
-        });
-        postCanvasCommand({ action: 'placeholders', labels });
-        postCanvasCommand({ action: 'extension_context', context: extensionPreviewContextRef.current });
-        if (restoreCanvasScrollRef.current !== null) {
-          postCanvasCommand({ action: 'scroll', scroll_y: restoreCanvasScrollRef.current });
-          restoreCanvasScrollRef.current = null;
-        }
-        postCanvasCommand({ action: 'geometry' });
+        prepareCanvasFrame(canvasFrameEls.current.get(frames.shown));
       }
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [canvasId, canvasRevision]);
+  }, [canvasId, previewOrigin]);
 
-  // Keep the canvas outline in sync when selection changes from the tree.
+  // Keep the canvas outline in sync when selection changes from the tree,
+  // and on a frame that was just swapped in.
   useEffect(() => {
     postCanvasCommand({ action: 'highlight', selected_id: selectedId, hover_id: hoverIdRef.current });
-  }, [selectedId, canvasId, previewOrigin]);
+  }, [selectedId, canvasId, previewOrigin, canvasFrames.shown]);
+  useEffect(() => () => clearPendingTimer(), []);
 
   const metaSaveTimer = useRef<number | null>(null);
   const pendingMeta = useRef<Record<string, unknown>>({});
@@ -881,7 +1212,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const j = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(j.error ?? `Autosave failed (${res.status})`);
       }
-      setHasWc(true);
+      markWorkingCopy();
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       if (changesVisualPreview(fields)) reloadPreview();
@@ -897,7 +1228,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   function updateMeta<K extends keyof Page>(key: K, value: Page[K]): void {
     if (JSON.stringify(draft[key]) === JSON.stringify(value) && !(key in pendingMeta.current)) return;
     setDraft((d) => ({ ...d, [key]: value }));
-    setHasWc(true);
+    markWorkingCopy();
     pendingMeta.current[key] = value;
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
     metaSaveTimer.current = window.setTimeout(() => { void flushMetaToWc().catch(() => {}); }, 700);
@@ -929,14 +1260,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
    *  its own action below and never rides along with a content save. */
   const savedRecord = { content_type: draft.content_type, own_page: draft.own_page !== false && Boolean(contentType?.route_template) };
 
-  async function saveAll(): Promise<void> {
+  /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
+  async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
     setStatus('saving');
     setError(null);
     const wcUrl = workingCopyUrl;
     previewRefresh.hold();
+    setCommitting(true);
     try {
       await flushPendingDraft();
+      const committedBlocks = draftRef.current.blocks;
+      const generation = wcGeneration.current;
       const res = await fetch(wcUrl, { method: 'POST' });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
@@ -944,20 +1279,24 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       }
       const saved = await res.json();
       setLayoutWarnings((saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message));
-      setHasWc(false);
+      // An edit stored while the commit ran may have missed it: keep it unsaved.
+      if (wcGeneration.current === generation) setHasWc(false);
+      savedBlocksRef.current = stableBlocks(committedBlocks);
       setDraft((d) => ({ ...d, date_updated: new Date().toISOString() }));
-      announceSaved({ status: draft.status, record: savedRecord });
+      if (announce) announceSaved({ status: draft.status, record: savedRecord });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
       // The flush above may already have reloaded the canvas, but that render
       // ran during the commit and can read the page before it and the working
       // copy after it (the edits before this save). Render the saved page.
       reloadPreview();
+      return true;
     } catch (e) {
       setError((e as Error).message);
       setStatus('error');
+      return false;
     }
-    finally { previewRefresh.release(); }
+    finally { previewRefresh.release(); setCommitting(false); }
   }
 
   async function discardWc(): Promise<void> {
@@ -997,6 +1336,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   }
 
   async function changeStatus(next: string): Promise<void> {
+    // A status applies to the saved page: save unsaved edits with it, so the
+    // notice never says "Saved" while they are still only in the draft.
+    if (hasWc && !(await saveAll({ announce: false }))) return;
     setStatus('saving');
     setError(null);
     try {
@@ -1034,6 +1376,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const frameW: number | string = numericW ?? '100%';
   const frameH: number | string = numericW ? availH / previewScale : '100%';
   const selectedBlockType = selected ? registry.get(selected.block.type) : undefined;
+  // The top bar's Save (and its copy under More actions on a narrow phone).
+  const saveButtonProps = {
+    disabled: !hasWc || committing,
+    'data-unsaved': hasWc ? '' : undefined,
+    onClick: () => { void saveAll(); },
+    title: hasWc ? 'Save your changes to the page (⌘S). Going live is in Publish.' : 'All changes are saved',
+    'aria-keyshortcuts': 'Meta+S Control+S',
+  };
+  const saveButtonContent = <>
+    {hasWc || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+    <span>{committing ? 'Saving…' : hasWc ? 'Save changes' : 'Saved'}</span>
+  </>;
 
   function configureExtensionPreview(): void {
     const componentId = selectedBlockType?.extension?.component_id;
@@ -1065,15 +1419,15 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     <SiteFontsContext.Provider value={siteFonts ?? null}>
     <SiteColorsContext.Provider value={siteColors ?? null}>
     <GlobalBlocksContext.Provider value={{ siteId, blocks: globalBlocks }}>
-    <div ref={editorFocusRef} tabIndex={-1} className="block-editor" data-mobile-pane={mobilePane}>
+    <div ref={editorFocusRef} tabIndex={-1} className="block-editor block-editor--page" data-mobile-pane={mobilePane}>
       <header className="block-editor__topbar">
         <div className="block-editor__identity">
           <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title="Exit editor">
-            <ArrowLeft size={14} /> Exit editor
+            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">Exit editor</span>
           </a>
           <strong className="block-editor__title" title={draft.title}>{draft.title}</strong>
-          <span className="block-editor__slug">{draft.slug.startsWith('/') ? draft.slug : `/${draft.slug}`}</span>
-          <div className="block-editor__status" role="status"><DocStatus
+          <span className="block-editor__slug">{address && draft.slug === page.slug && draft.path === page.path ? address : draft.slug.startsWith('/') ? draft.slug : `/${draft.slug}`}</span>
+          <div className="block-editor__status" role="status" data-error={status === 'error' ? 'true' : undefined}><DocStatus
             save={status}
             dirty={hasWc}
             error={error}
@@ -1081,7 +1435,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             docUpdatedAt={draft.date_updated ?? null}
             lastDeployedAt={lastDeployedAt}
           /></div>
-          {clipNotice && <p className="block-editor__clip-notice" role={clipNotice.error ? 'alert' : 'status'} data-error={clipNotice.error ? 'true' : undefined}>{clipNotice.text}</p>}
+          {clipNotice && <p className="block-editor__clip-notice" role={clipNotice.error ? 'alert' : 'status'} data-error={clipNotice.error ? 'true' : undefined}>
+            {clipNotice.text}
+            {clipNotice.action && <> <button type="button" className="block-editor__notice-action" onClick={clipNotice.action.run}>{clipNotice.action.label}</button></>}
+          </p>}
         </div>
         <div className="block-editor__actions">
           <div style={{ display: 'flex', gap: '0.125rem' }}>
@@ -1091,33 +1448,48 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               disabled={!historyRef.current?.canUndo()}
               onClick={() => void applyHistory('undo')}
               title="Undo (⌘Z)"
+              aria-label="Undo"
             >
-              <Undo2 size={14} />
+              <Undo2 size={14} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              style={histBtn(!historyRef.current?.canRedo())}
-              disabled={!historyRef.current?.canRedo()}
-              onClick={() => void applyHistory('redo')}
-              title="Redo (⇧⌘Z)"
-            >
-              <Redo2 size={14} />
+            {/* On a phone the actions below collapse into a "More actions" menu, so the bar is one row. */}
+            <button type="button" className="block-editor__more-toggle" aria-label="More actions" aria-expanded={moreOpen} data-unsaved={hasWc ? '' : undefined}
+              aria-controls="block-editor-more" onClick={() => setMoreOpen((open) => !open)}>
+              <MoreHorizontal size={16} aria-hidden="true" />
             </button>
+            <div id="block-editor-more" ref={moreRef} className="block-editor__more" data-open={moreOpen ? '' : undefined}
+              onClick={(event) => { if ((event.target as HTMLElement).closest('button')) setMoreOpen(false); }}
+              onKeyDown={(event) => { if (event.key === 'Escape') { setMoreOpen(false); moreRef.current?.parentElement?.querySelector<HTMLButtonElement>('.block-editor__more-toggle')?.focus(); } }}>
+              {/* A narrow phone has no room for Save in the bar: it leads this menu there. */}
+              <button type="button" className="block-editor__menu-save" {...saveButtonProps}>{saveButtonContent}</button>
+              <button
+                type="button"
+                style={histBtn(!historyRef.current?.canRedo())}
+                disabled={!historyRef.current?.canRedo()}
+                onClick={() => void applyHistory('redo')}
+                title="Redo (⇧⌘Z)"
+                aria-label="Redo"
+              >
+                <Redo2 size={14} aria-hidden="true" /><span className="block-editor__menu-label">Redo</span>
+              </button>
+              {selectedBlockType?.extension && <button type="button" style={metaBtn(false)} onClick={configureExtensionPreview} title="Set URL values for the Extension preview without saving them">
+                URL context
+              </button>}
+              <button
+                type="button"
+                style={metaBtn(!selectedId)}
+                onClick={showPageSettings}
+                title="Page metadata — title & SEO"
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" /> Page settings
+              </button>
+            </div>
           </div>
           <div className="block-editor__desktop-devices"><DeviceToggle responsiveBreakpoints={effectiveWidths} activeBp={activeBp} onChange={setActiveBp} /></div>
-          {selectedBlockType?.extension && <button type="button" style={metaBtn(false)} onClick={configureExtensionPreview} title="Set URL values for the Extension preview without saving them">
-            URL context
-          </button>}
-          <button
-            type="button"
-            style={metaBtn(!selectedId)}
-            onClick={showPageSettings}
-            aria-label="Page settings"
-            title="Page metadata — title & SEO"
-          >
-            <SlidersHorizontal size={14} /> Meta
-          </button>
+          {/* Save commits the working copy to the page; going live stays in Publish (F011). */}
+          <button type="button" className="block-editor__save" {...saveButtonProps}>{saveButtonContent}</button>
           <PublishMenu
+            saveInToolbar
             siteId={siteId}
             pubStatus={draft.status}
             statusOptions={PAGE_STATUS_OPTIONS}
@@ -1160,8 +1532,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             {pane === 'blocks' ? 'Blocks' : pane === 'preview' ? 'Preview' : selectedId ? 'Edit block' : 'Settings'}
           </button>
         ))}
+        {/* Phones: the preview width as a compact choice in this row instead of a bar of its own. */}
+        <select className="block-editor__nav-device" aria-label="Preview width" value={activeBp} onChange={(event) => setActiveBp(event.target.value as Breakpoint)}>
+          {DEVICES.map((device) => <option key={device.bp} value={device.bp}>{device.short}</option>)}
+        </select>
       </nav>
-      <DndContext {...dnd.contextProps}>
+      <DndContext {...dnd.contextProps} accessibility={{ announcements: dndAnnouncements }}>
       <div className="block-editor__body">
         {/* Left panel: tabs + content */}
         <aside id="block-editor-blocks" className="block-editor__blocks">
@@ -1183,20 +1559,25 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           </div>
           <div className="block-editor__block-list">
             {structureLocked && <p role="note" className="block-editor__locked-note" data-structure-locked>{STRUCTURE_LOCKED_NOTE}</p>}
-            {leftTab === 'add' && !structureLocked && (
+            {leftTab === 'add' && !structureLocked && <>
+              <div className="block-editor__placement">
+                <label htmlFor="block-editor-placement">Insert</label>
+                <select id="block-editor-placement" value={placementKey} onChange={(event) => setPlacementChoice(event.target.value)}
+                  title="Where blocks you add from the library go">
+                  {placements.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+                </select>
+              </div>
               <BlockLibrary
                 registry={registry}
                 customTypes={customTypes}
                 reusable={{ globalBlocks, templates: blockTemplates, onAddGlobal: addGlobalBlock, onInsertTemplate: (id) => void insertTemplate(id), collection: { siteId, entries: collection.entries, onInsert: insertFromCollection } }}
                 onAdd={(typeId) => {
-                  if (selected?.block.children !== undefined || selected?.block.slots !== undefined) {
-                    handleAddBlock(typeId, selected.block.id, 0);
-                  } else {
-                    handleAddBlock(typeId);
-                  }
+                  const target = takeInsertTarget();
+                  void handleAddBlock(typeId, target.parent_id, target.slot_index, target.position);
                 }}
               />
-            )}
+            </>}
+            {(leftTab === 'structure' || structureLocked) && pageTemplate && <TemplateFrame part="before" siteId={siteId} template={pageTemplate} registry={registry} />}
             {(leftTab === 'structure' || structureLocked) && (
               <BlockTree
                 locked={structureLocked}
@@ -1208,10 +1589,12 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 onCopy={(id) => void copyBlock(id)}
                 onPaste={(id) => void pasteFromButton(id)}
                 onRename={handleRename}
+                onInsertAt={structureLocked ? undefined : chooseInsertSlot}
                 registry={registry}
                 dropTarget={dnd.dropTarget}
               />
             )}
+            {(leftTab === 'structure' || structureLocked) && pageTemplate && <TemplateFrame part="after" siteId={siteId} template={pageTemplate} registry={registry} />}
           </div>
         </aside>
 
@@ -1219,38 +1602,79 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         <section id="block-editor-preview" className="block-editor__preview">
           <div className="block-editor__mobile-devices"><DeviceToggle responsiveBreakpoints={effectiveWidths} activeBp={activeBp} onChange={setActiveBp} /></div>
           <div ref={centerRef} className="block-editor__canvas">
+          {/* The frame on screen stays while the next one loads; this says that it is being updated. */}
+          {canvasId && (canvasFrames.pending !== null || (canvasLoading && !canvasStalled)) && <p className="block-editor__canvas-status" aria-hidden="true">
+            {canvasLoading ? 'Loading preview…' : 'Updating preview…'}
+          </p>}
           <div style={frameOuter}>
             <div style={{
               width: typeof frameW === 'number' ? `${frameW}px` : frameW,
               height: typeof frameH === 'number' ? `${frameH}px` : frameH,
               flex: '0 0 auto',
+              position: 'relative',
               transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
               transformOrigin: 'top center',
               boxShadow: '0 0 0 1px #2a2a30', borderRadius: 8, overflow: 'hidden', background: '#fff',
             }}>
-              {canvasId && <iframe
-                key={canvasRevision}
-                ref={iframeRef}
-                src={previewUrl + (previewUrl.includes('?') ? '&' : '?') + `embed=1&interactive=1&canvas=${encodeURIComponent(canvasId)}`}
-                title="Preview"
-                sandbox={editorCanvasSandbox(previewOrigin)}
-                aria-busy={canvasLoading}
-                style={{ width: '100%', height: '100%', border: 'none', pointerEvents: canvasLoading ? 'none' : undefined }}
-              />}
+              {canvasId && [canvasFrames.shown, canvasFrames.pending].map((revision) => {
+                if (revision === null) return null;
+                const onScreen = revision === canvasFrames.shown;
+                return <iframe
+                  key={revision}
+                  ref={(element) => {
+                    if (element) {
+                      canvasFrameEls.current.set(revision, element);
+                      if (revision === canvasFramesRef.current.shown) iframeRef.current = element;
+                    } else {
+                      const previous = canvasFrameEls.current.get(revision);
+                      canvasFrameEls.current.delete(revision);
+                      if (previous && iframeRef.current === previous) iframeRef.current = null;
+                    }
+                  }}
+                  src={previewUrl + (previewUrl.includes('?') ? '&' : '?') + `embed=1&interactive=1&canvas=${encodeURIComponent(canvasId)}`}
+                  title={onScreen ? 'Preview' : 'Preview (updating)'}
+                  sandbox={editorCanvasSandbox(previewOrigin)}
+                  aria-busy={onScreen ? canvasLoading || canvasFrames.pending !== null : true}
+                  aria-hidden={onScreen ? undefined : true}
+                  tabIndex={onScreen ? undefined : -1}
+                  onLoad={() => {
+                    if (!onScreen) pendingCanvasLoaded(revision);
+                    else if (canvasLoadingRef.current) window.setTimeout(() => { if (canvasLoadingRef.current) setCanvasStalled(true); }, PENDING_CANVAS_BRIDGE_WAIT_MS * 2);
+                  }}
+                  style={{
+                    position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none',
+                    ...(onScreen ? { pointerEvents: canvasLoading ? 'none' : undefined } : { opacity: 0, pointerEvents: 'none' }),
+                  }}
+                />;
+              })}
             </div>
           </div>
           </div>
+          {selected && <div className="block-editor__canvas-selection" role="group" aria-label="Selected block">
+            <span className="block-editor__canvas-selection-label">
+              <strong>{blockLabel(selected.block, registry.get(selected.block.type))}</strong>
+              {inlineEditableTextFields(selected.block, registry).length > 0 && <small>Tap its text again to edit it here.</small>}
+            </span>
+            <button type="button" onClick={() => setMobilePane('fields')}>Edit block</button>
+            {!structureLocked && <button type="button" onClick={() => void handleRemove(selected.block.id)} aria-label={`Delete ${blockLabel(selected.block, registry.get(selected.block.type))}`} title="Delete">
+              <Trash2 size={16} aria-hidden="true" />
+            </button>}
+          </div>}
         </section>
 
         {/* Right: field form */}
-        <aside id="block-editor-fields" className="block-editor__fields">
+        <aside id="block-editor-fields" className="block-editor__fields" onBlur={(event) => {
+          if (!inspectorReloadWaiting.current || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          inspectorReloadWaiting.current = false;
+          void Promise.resolve(fieldFlush.current?.()).then(() => blockWrite.current).catch(() => {}).then(() => setInspectorRevision((value) => value + 1));
+        }}>
           {selected && inspectorNotice?.blockId === selected.block.id && <p role="status" className="block-composed-note">{inspectorNotice.text}</p>}
           {selected ? (
             <BlockFieldForm
                 responsiveBreakpoints={responsiveBreakpoints}
-              key={selected.block.id}
+              key={`${selected.block.id}:${inspectorRevision}`}
               flushRef={fieldFlush}
-              onDirty={() => setHasWc(true)}
+              onDirty={() => markWorkingCopy()}
               siteId={siteId}
               block={selected.block}
               blockType={registry.get(selected.block.type) ?? null}
@@ -1258,6 +1682,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               onChange={(data) => handleUpdateData(selected.block.id, data)}
               onStyleOverrides={(overrides) => handleUpdateOverrides(selected.block.id, overrides)}
               reuse={structureLocked ? undefined : reuseActions(selected.block)}
+              onRemove={structureLocked ? undefined : () => void handleRemove(selected.block.id)}
               blockTypeHref={canManageBlockTypes && registry.get(selected.block.type)?.origin === 'user' ? `/app/sites/${siteId}/blocks?type=${encodeURIComponent(selected.block.type)}` : undefined}
             />
           ) : (
@@ -1268,6 +1693,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               hasUnsaved={hasWc || status === 'saving'}
               draft={draft}
               onChange={updateMeta}
+              beforeLeave={flushPendingDraft}
+              beforeModeSwitch={() => saveAll({ announce: false })}
+              canWrite={canWrite}
+              onFixHeadings={() => { void replaceBlocks(current => resolveTemplateH1Conflict(current, draftRef.current.title ?? page.title), 'fix-headings'); }}
               structureLocked={structureLocked}
             />
           )}
@@ -1286,6 +1715,108 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
 
 // ─── Block library ──────────────────────────────────────────────────────
 
+// Words people search for that are not in a block's name (F039).
+const BLOCK_SEARCH_KEYWORDS: Record<string, string> = {
+  'core/accordion': 'faq questions answers collapse expand toggle',
+  'core/testimonial': 'quote review customer recommendation',
+  'core/testimonials': 'quotes reviews customers recommendations',
+  'core/embed': 'map maps location google iframe widget script calendar booking',
+  'core/html': 'code custom markup',
+  'core/pricing_plan': 'price prices plan cost',
+  'core/pricing_table': 'price prices plans cost packages',
+  'core/share_buttons': 'social share facebook linkedin',
+  'core/team_member': 'person people staff employee',
+  'core/team_grid': 'people staff employees members',
+  'core/stats': 'numbers figures statistics metrics',
+  'core/timeline': 'history events dates schedule',
+  'core/columns': 'two columns side by side layout split',
+  'core/grid': 'columns cards layout',
+  'core/section': 'band background wrapper',
+  'core/container': 'wrapper box group',
+  'core/hero': 'banner header intro cover',
+  'core/cta': 'call to action banner',
+  'core/prose': 'paragraph text body rich text',
+  'core/rich_heading': 'title heading',
+  'core/heading': 'title',
+  'core/gallery': 'images photos pictures',
+  'core/image': 'photo picture',
+  'core/video': 'youtube vimeo film movie',
+  'core/audio': 'podcast sound music mp3',
+  'core/form': 'contact form signup newsletter',
+  'core/list': 'bullets checklist',
+  'core/table': 'rows columns data opening hours',
+  'core/spacer': 'space gap',
+  'core/divider': 'line separator rule',
+  'core/logo_cloud': 'clients partners brands logos',
+  'core/feature_grid': 'features benefits services usp',
+  'core/step_card': 'steps process how it works',
+  'core/navigation': 'menu links nav',
+  'core/search': 'find',
+  'core/before_after': 'compare comparison slider',
+  'core/media_card': 'image text card',
+  'core/icon_box': 'feature service',
+  'core/announcement_bar': 'notice banner alert',
+  'core/page_list': 'posts articles blog news list',
+};
+
+// Blocks with a near namesake say how they differ, instead of looking like duplicates (F008).
+export const BLOCK_LIBRARY_NOTES: Record<string, string> = {
+  'core/testimonial': 'One quote',
+  'core/testimonials': 'Several quotes',
+  'core/team_member': 'One person',
+  'core/team_grid': 'Several people',
+  'core/pricing_plan': 'One plan',
+  'core/pricing_table': 'Several plans',
+  'core/show_if': 'Shows blocks on a condition',
+  'template/show_if': 'Same as Show if',
+  'core/navigation': 'Links of a site menu',
+  'core/navigation_menu': 'A menu built from blocks',
+};
+
+/** Whether a block type matches the library search: its name or the words people use for it. */
+export function blockMatchesSearch(bt: BlockType, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const haystack = `${bt.label} ${BLOCK_SEARCH_KEYWORDS[bt.id] ?? ''}`.toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}
+
+/** What the screen reader hears while a block is dragged: block names and places, never internal ids. */
+export function blockDndAnnouncements(blocks: Block[], registry: ReadonlyMap<string, BlockType>): Announcements {
+  const named = (block: Block) => `“${blockLabel(block, registry.get(block.type))}”`;
+  const dragged = (id: UniqueIdentifier): string => {
+    const key = String(id);
+    if (key.startsWith('lib:')) {
+      const type = registry.get(key.slice(4));
+      return `New ${type?.label ?? 'block'} block`;
+    }
+    const found = findBlock(blocks, key);
+    return found ? named(found.block) : 'Block';
+  };
+  const place = (id: UniqueIdentifier): string => {
+    const key = String(id);
+    if (key === 'root') return 'on the page';
+    const slot = key.match(/^block:(.+):slot:(\d+)$/);
+    const children = key.match(/^block:(.+):children$/);
+    const parent = slot ?? children;
+    if (parent) {
+      const found = findBlock(blocks, parent[1]!);
+      if (!found) return 'in a container';
+      if (!slot) return `inside ${named(found.block)}`;
+      const slotLabel = slotNames(found.block, registry.get(found.block.type))[Number(slot[2])] ?? `Column ${Number(slot[2]) + 1}`;
+      return `in ${slotLabel} of ${named(found.block)}`;
+    }
+    const found = findBlock(blocks, key);
+    return found ? `at ${named(found.block)}` : 'in the page';
+  };
+  return {
+    onDragStart: ({ active }) => `Picked up ${dragged(active.id)}.`,
+    onDragOver: ({ active, over }) => over ? `${dragged(active.id)} is ${place(over.id)}.` : `${dragged(active.id)} is not over a place it can go.`,
+    onDragEnd: ({ active, over }) => over ? `${dragged(active.id)} was dropped ${place(over.id)}.` : `${dragged(active.id)} was put back.`,
+    onDragCancel: ({ active }) => `Moving ${dragged(active.id)} was cancelled.`,
+  };
+}
+
 export function BlockLibrary({
   registry,
   customTypes,
@@ -1295,7 +1826,7 @@ export function BlockLibrary({
   registry: Map<string, BlockType>;
   customTypes: BlockType[];
   onAdd: (typeId: string) => void;
-  /** Global blocks and block templates, offered above the block types (page editor). */
+  /** Block templates, global blocks and the organization collection, offered after the block types (page editor). */
   reusable?: {
     globalBlocks: GlobalBlockSummary[];
     templates: BlockTemplate[];
@@ -1312,56 +1843,44 @@ export function BlockLibrary({
     for (const bt of registry.values()) {
       if (bt.id === 'template_content_slot') continue; // Hide reserved type
       if (bt.id === GLOBAL_BLOCK_TYPE_ID && reusable) continue; // Offered by name under Global blocks
-      if (filter && !bt.label.toLowerCase().includes(filter.toLowerCase())) continue;
+      if (filter && !blockMatchesSearch(bt, filter)) continue;
       const cat = customTypes.find((c) => c.id === bt.id) ? 'custom' : bt.category;
       (m[cat] ||= []).push(bt);
     }
     return m;
   }, [registry, customTypes, filter]);
+  // A search that finds nothing says so, instead of leaving the panel empty.
+  const query = filter.trim();
+  const nothingFound = query !== ''
+    && Object.values(grouped).every((items) => items.length === 0)
+    && !(reusable && (
+      reusable.templates.some(template => matches(`${template.name} ${template.description ?? ''} ${template.category ?? ''}`))
+      || reusable.globalBlocks.some(block => block.content_mode === 'blocks' && matches(block.name))
+      || (reusable.collection?.entries && filterEntries(reusable.collection.entries.filter(canInsertIntoPage), { query: filter, source: 'all' }).length > 0)
+    ));
+  // A site template or global block that the collection also holds keeps both cards, each saying so.
+  const twins = useMemo(() => collectionTwins(reusable?.collection?.entries ?? null, {
+    templates: reusable?.templates.map(template => template.name) ?? [],
+    globalBlocks: reusable?.globalBlocks.filter(block => block.content_mode === 'blocks').map(block => block.name) ?? [],
+  }), [reusable?.collection?.entries, reusable?.templates, reusable?.globalBlocks]);
 
   return (
     <div>
       <input
         type="search"
         placeholder="Search blocks…"
+        aria-label="Search blocks"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
         style={searchInput}
       />
-      {reusable && (() => {
-        const templates = reusable.templates.filter(template => matches(`${template.name} ${template.description ?? ''} ${template.category ?? ''}`));
-        const globals = reusable.globalBlocks.filter(block => block.content_mode === 'blocks' && matches(block.name));
-        return <>
-          {templates.length > 0 && <div style={{ marginTop: '1rem' }}>
-            <h4 style={catHeading}>Templates</h4>
-            <p className="block-library__hint">Inserts a copy you can change on this page.</p>
-            {groupBlockTemplates(templates).map(group => <div key={group.category ?? ''} className="block-library__reusable">
-              {group.category && <span className="block-library__category">{group.category}</span>}
-              {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
-                {template.preview && <img src={template.preview} alt="" loading="lazy" />}
-                <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
-                {template.description && <span>{template.description}</span>}
-                {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
-              </button>)}
-            </div>)}
-          </div>}
-          {reusable.collection && <CollectionLibrarySection siteId={reusable.collection.siteId} entries={reusable.collection.entries} filter={filter} onInsert={reusable.collection.onInsert} headingStyle={catHeading} />}
-          {globals.length > 0 && <div style={{ marginTop: '1rem' }}>
-            <h4 style={catHeading}>Global blocks</h4>
-            <p className="block-library__hint">Shared: the same content on every page that uses it.</p>
-            <div className="block-library__reusable">
-              {globals.map(block => <button key={block.id} type="button" className="block-library__item" onClick={() => reusable.onAddGlobal(block.id)}>
-                <strong>{block.name}</strong>{block.status === 'draft' && <span>Draft, not shown on pages</span>}
-              </button>)}
-            </div>
-          </div>}
-        </>;
-      })()}
+      {nothingFound && <p className="block-library__empty" role="status">No blocks match “{query}”.</p>}
+      {/* Order (F008): the blocks first, then the site's own templates and global blocks, the organization's Collection last. */}
       {(['layout', 'content', 'media', 'custom'] as const).map((cat) => {
         const items = grouped[cat] ?? [];
         if (!items.length) return null;
         return (
-          <div key={cat} style={{ marginTop: '1rem' }}>
+          <div key={cat} style={{ marginTop: '1rem' }} data-library-group={cat}>
             <h4 style={catHeading}>{cat}</h4>
             <div style={libraryGrid}>
               {items.map((bt) => (
@@ -1371,6 +1890,37 @@ export function BlockLibrary({
           </div>
         );
       })}
+      {reusable && (() => {
+        const templates = reusable.templates.filter(template => matches(`${template.name} ${template.description ?? ''} ${template.category ?? ''}`));
+        const globals = reusable.globalBlocks.filter(block => block.content_mode === 'blocks' && matches(block.name));
+        return <>
+          {templates.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="templates">
+            <h4 style={catHeading}>Templates</h4>
+            <p className="block-library__hint">Inserts a copy you can change on this page.</p>
+            {groupBlockTemplates(templates).map(group => <div key={group.category ?? ''} className="block-library__reusable">
+              {group.category && <span className="block-library__category">{group.category}</span>}
+              {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
+                {template.preview && <img src={template.preview} alt="" loading="lazy" />}
+                <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
+                {template.description && <span>{template.description}</span>}
+                {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
+                {alsoInCollection(twins.templates, template.name) && <span className="block-library__twin">Also in Collection</span>}
+              </button>)}
+            </div>)}
+          </div>}
+          {globals.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="global-blocks">
+            <h4 style={catHeading}>Global blocks</h4>
+            <p className="block-library__hint">Shared: the same content on every page that uses it.</p>
+            <div className="block-library__reusable">
+              {globals.map(block => <button key={block.id} type="button" className="block-library__item" onClick={() => reusable.onAddGlobal(block.id)}>
+                <strong>{block.name}</strong>{block.status === 'draft' && <span>Draft, not shown on pages</span>}
+                {alsoInCollection(twins.globalBlocks, block.name) && <span className="block-library__twin">Also in Collection</span>}
+              </button>)}
+            </div>
+          </div>}
+          {reusable.collection && <CollectionLibrarySection siteId={reusable.collection.siteId} entries={reusable.collection.entries} filter={filter} onInsert={reusable.collection.onInsert} headingStyle={catHeading} twinNotes={twins.entries} />}
+        </>;
+      })()}
     </div>
   );
 }
@@ -1389,7 +1939,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
       type="button"
       onClick={() => onAdd(bt.id)}
       style={{ ...libraryCard, opacity: isDragging ? 0.4 : 1, touchAction: 'pan-y' }}
-      title={`Add ${bt.label} — or drag it where you want it`}
+      title={`Add ${bt.label}${BLOCK_LIBRARY_NOTES[bt.id] ? `: ${BLOCK_LIBRARY_NOTES[bt.id]}` : ''} — or drag it where you want it`}
       {...attributes}
       {...listeners}
       className="block-editor__library-card"
@@ -1401,6 +1951,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
     >
       <Icon size={20} />
       <span style={{ fontSize: '.8rem' }}>{bt.label}</span>
+      {BLOCK_LIBRARY_NOTES[bt.id] && <small className="block-library__note">{BLOCK_LIBRARY_NOTES[bt.id]}</small>}
     </button>
   );
 }
@@ -1436,10 +1987,12 @@ type TreeCtx = {
   dropTarget: DropTarget | null;
   /** The structure is locked: no dragging, duplicating, pasting or deleting. */
   locked?: boolean;
+  /** Tapping an empty list ("Add block here") chooses it as the place for the next block. */
+  onInsertAt?: (target: SlotTarget) => void;
 };
 
 export function BlockTree({
-  blocks, selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste, onRename, registry, dropTarget, locked = false,
+  blocks, selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste, onRename, registry, dropTarget, locked = false, onInsertAt,
 }: {
   blocks: Block[];
   selectedId: string | null;
@@ -1452,8 +2005,10 @@ export function BlockTree({
   registry: Map<string, BlockType>;
   dropTarget: DropTarget | null;
   locked?: boolean;
+  /** Makes each empty list's "Drop block here" a button that chooses it for the next added block. */
+  onInsertAt?: (target: SlotTarget) => void;
 }) {
-  const ctx: TreeCtx = { selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste: locked ? undefined : onPaste, onRename, registry, dropTarget, locked };
+  const ctx: TreeCtx = { selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste: locked ? undefined : onPaste, onRename, registry, dropTarget, locked, onInsertAt: locked ? undefined : onInsertAt };
 
   // Empty page: still render the (droppable) root list so a block dragged
   // from the library has a landing zone, with a hint above it.
@@ -1466,7 +2021,7 @@ export function BlockTree({
             Drag a block here from <strong>Add</strong> — or click one to append it.
           </p>
         </div>
-        <SortableList containerId="root" blocks={[]} depth={0} ctx={ctx} />
+        <SortableList containerId="root" blocks={[]} depth={0} ctx={ctx} insertAt={{ parentId: null, label: 'At the end of the page' }} />
       </div>
     );
   }
@@ -1475,12 +2030,14 @@ export function BlockTree({
 }
 
 function SortableList({
-  containerId, blocks, depth, ctx,
+  containerId, blocks, depth, ctx, insertAt,
 }: {
   containerId: string;
   blocks: Block[];
   depth: number;
   ctx: TreeCtx;
+  /** The place this list is, for its "Add block here" button while it is empty. */
+  insertAt?: SlotTarget;
 }) {
   const droppable = useDroppable({ id: containerId, data: { containerId } });
   // Include the containerId in items so the empty area is droppable
@@ -1506,11 +2063,16 @@ function SortableList({
           transition: 'background 0.1s',
         }}
       >
-        {blocks.length === 0 && gap === null && (
-          <li style={emptyDropHint}>
-            Drop block here
+        {blocks.length === 0 && gap === null && (ctx.onInsertAt && insertAt
+          ? <li style={{ listStyle: 'none' }}>
+            <button type="button" className="block-editor__slot-add" onClick={() => ctx.onInsertAt!(insertAt)}
+              aria-label={`Add block here: ${insertAt.label}`} title="Choose a block to add here, or drag one here">
+              <Plus size={12} aria-hidden="true" /> Add block here
+            </button>
           </li>
-        )}
+          : <li style={emptyDropHint}>
+            Drop block here
+          </li>)}
         {blocks.map((b, i) => (
           <Fragment key={b.id}>
             {gap === i && <DropLine />}
@@ -1578,7 +2140,7 @@ function BlockNodeInner({
   const isSelected = selectedId === block.id;
   const hasChildren = bt?.container === true || bt?.container === false && (block.children?.length ?? 0) > 0;
   // A repeater without an item block repeats its children once per item.
-  const isContainer = bt?.container === true || (bt?.container === 'repeater' && Array.isArray(block.children) && !block.data?.item_block);
+  const isContainer = takesChildren(block, bt);
   const isSlotContainer = bt?.container === 'slots';
   const expandable = isContainer || isSlotContainer
     || (block.children?.length ?? 0) > 0 || (block.slots?.length ?? 0) > 0;
@@ -1586,12 +2148,14 @@ function BlockNodeInner({
 
   // Row label priority: a user-given name (double-click to rename) wins;
   // otherwise the block's own content (heading/prose text, button label, image
-  // filename, …) — the icon already conveys the type; otherwise the type label
-  // for content-less blocks (sections, grids, columns). The fallback reads
-  // muted+italic to signal "no content / name yet".
+  // alt text or filename, …) — the icon already conveys the type; otherwise
+  // the type label for content-less blocks (sections, grids, columns). A block
+  // with nothing to show yet says so ("Empty"), the same blocks the canvas
+  // shows an empty state for.
   const summary = blockSummary(block);
   const rowLabel = block.name || summary || bt?.label || block.type;
-  const derivedTypeOnly = !block.name && !summary;
+  const shortLabel = rowLabel.length > 40 ? `${rowLabel.slice(0, 39)}…` : rowLabel;
+  const empty = placeholderLabelFor(block, bt) !== null;
 
   function startRename(): void {
     setNameDraft(block.name ?? '');
@@ -1606,7 +2170,8 @@ function BlockNodeInner({
     <>
       <div
         className="block-editor__tree-row"
-        style={treeRow(isSelected, depth)}
+        data-selected={isSelected ? '' : undefined}
+        style={treeRow(depth)}
         onClick={() => onSelect(block.id)}
       >
         {locked ? <span style={{ width: 12 }} /> : <span {...dragHandleProps} style={{ ...dragHandle, touchAction: 'none' }} title="Drag to move">
@@ -1634,50 +2199,55 @@ function BlockNodeInner({
           />
         ) : (
           <button type="button" className="block-editor__block-name" aria-label={`Edit ${rowLabel}`}
-            title={`${rowLabel} — double-click to rename`}
+            title={rowLabel}
             onDoubleClick={(e) => { e.stopPropagation(); startRename(); }}
             style={{
               flex: 1, fontSize: '.85rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              fontStyle: derivedTypeOnly ? 'italic' : 'normal', opacity: derivedTypeOnly ? 0.7 : 1,
             }}
           >
             {rowLabel}
           </button>
         )}
-        {!locked && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
-          title="Duplicate (⌘D)"
-        >
-          <Copy size={12} />
-        </button>}
-        {onCopy && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
-          title="Copy (⌘C) — paste on any page or site"
-          aria-label={`Copy ${rowLabel}`}
-        >
-          <ClipboardCopy size={12} />
-        </button>}
-        {onPaste && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
-          title="Paste after this block (⌘V)"
-          aria-label={`Paste after ${rowLabel}`}
-        >
-          <ClipboardPaste size={12} />
-        </button>}
-        {!locked && <button
-          type="button"
-          style={iconBtn}
-          onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
-          title="Delete"
-        >
-          <Trash2 size={12} />
-        </button>}
+        {empty && !renaming && <span className="block-editor__empty-badge" title="Nothing to show yet: select it to add content">Empty</span>}
+        {/* On a wide screen the actions show on the selected or hovered row, so the name gets the row's width. */}
+        <span className="block-editor__tree-actions">
+          {!locked && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
+            title="Duplicate (⌘D)"
+            aria-label={`Duplicate ${rowLabel}`}
+          >
+            <Copy size={12} />
+          </button>}
+          {onCopy && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
+            title="Copy (⌘C) — paste on any page or site"
+            aria-label={`Copy ${rowLabel}`}
+          >
+            <ClipboardCopy size={12} />
+          </button>}
+          {onPaste && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
+            title="Paste after this block (⌘V)"
+            aria-label={`Paste after ${rowLabel}`}
+          >
+            <ClipboardPaste size={12} />
+          </button>}
+          {!locked && <button
+            type="button"
+            style={iconBtn}
+            onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
+            title="Delete"
+            aria-label={`Delete ${rowLabel}`}
+          >
+            <Trash2 size={12} />
+          </button>}
+        </span>
       </div>
       {open && isContainer && (
         <SortableList
@@ -1685,6 +2255,7 @@ function BlockNodeInner({
           blocks={block.children ?? []}
           depth={depth + 1}
           ctx={ctx}
+          insertAt={{ parentId: block.id, label: `Inside “${shortLabel}”` }}
         />
       )}
       {open && isSlotContainer && (
@@ -1697,12 +2268,66 @@ function BlockNodeInner({
                 blocks={slot}
                 depth={depth + 1}
                 ctx={ctx}
+                insertAt={{ parentId: block.id, slotIndex: slotIdx, label: `In ${bt?.slot_labels?.[slotIdx] ?? `Slot ${slotIdx + 1}`} of “${shortLabel}”` }}
               />
             </div>
           ))}
         </div>
       )}
     </>
+  );
+}
+
+// ─── Template blocks around the page's own (Structure) ─────────────────
+
+/**
+ * A page template's blocks in tree order, split where the page's own blocks
+ * go (the Page content block). Without one, the page's blocks follow the
+ * template's, as the renderer does.
+ */
+export function templateRows(blocks: readonly Block[]): { before: Array<{ block: Block; depth: number }>; after: Array<{ block: Block; depth: number }>; hasSlot: boolean } {
+  const before: Array<{ block: Block; depth: number }> = [];
+  const after: Array<{ block: Block; depth: number }> = [];
+  let hasSlot = false;
+  const visit = (list: readonly Block[], depth: number) => {
+    for (const block of list) {
+      if (block.type === 'template_content_slot') { hasSlot = true; continue; }
+      (hasSlot ? after : before).push({ block, depth });
+      visit(block.children ?? [], depth + 1);
+      for (const slot of block.slots ?? []) visit(slot, depth + 1);
+    }
+  };
+  visit(blocks, 0);
+  return { before, after, hasSlot };
+}
+
+/** The template's blocks above or below the page's own: read-only, with a link to edit the template. */
+function TemplateFrame({ part, siteId, template, registry }: { part: 'before' | 'after'; siteId: string; template: PageTemplate; registry: Map<string, BlockType> }) {
+  const rows = templateRows(template.blocks ?? []);
+  const list = part === 'before' ? rows.before : rows.after;
+  const name = template.label || template.name || template.id;
+  const href = `/app/sites/${siteId}/templates/${encodeURIComponent(template.id)}`;
+  if (part === 'after' && !list.length) return null;
+  return (
+    <div className="block-editor__template-frame" data-template-part={part}>
+      {part === 'before' && <p className="block-editor__template-head">
+        <span>From template <strong>“{name}”</strong>{template.status !== 'published' && ' (draft)'}</span>
+        <a href={href}>Edit template</a>
+      </p>}
+      {part === 'after' && <p className="block-editor__template-slot">End of this page’s content</p>}
+      {list.length > 0 && <ul className="block-editor__template-rows" aria-label={part === 'before' ? 'Template blocks above this page’s content' : 'Template blocks below this page’s content'}>
+        {list.map(({ block, depth }, index) => {
+          const bt = registry.get(block.type);
+          const Icon = bt ? (ICONS[bt.name] ?? Square) : Square;
+          return <li key={`${block.id ?? 'block'}-${index}`} className="block-editor__template-row" style={{ paddingLeft: `${0.4 + depth * 0.5}rem` }}
+            title="From the template. Edit the template to change it.">
+            <Icon size={14} />
+            <span>{blockLabel(block, bt)}</span>
+          </li>;
+        })}
+      </ul>}
+      {part === 'before' && <p className="block-editor__template-slot">{rows.hasSlot ? 'This page’s content' : 'This page’s content (after the template)'}</p>}
+    </div>
   );
 }
 
@@ -1739,9 +2364,21 @@ function mergeResponsive(raw: unknown, bp: Breakpoint, value: unknown): unknown 
 // via the "Meta" button in the top bar). Holds page-level metadata — title,
 // SEO, template, content mode — so block-mode pages can edit their title/SEO
 // without leaving the editor. Saves are debounced by the parent's updateMeta.
+/** Every block on the page, including those inside sections, columns and other containers. */
+export function countAllBlocks(blocks: readonly Block[]): number {
+  return blocks.reduce((n, block) => n + 1 + countAllBlocks(block.children ?? []) + (block.slots ?? []).reduce((m, slot) => m + countAllBlocks(slot), 0), 0);
+}
+
 function MetaPanel({
-  siteId, page, draft, onChange, contentType, hasUnsaved, structureLocked = false,
+  siteId, page, draft, onChange, onFixHeadings, beforeLeave, beforeModeSwitch, canWrite = true, contentType, hasUnsaved, structureLocked = false,
 }: {
+  /** Commits the working copy before a mode switch, so the History copy includes it. */
+  beforeModeSwitch?: () => Promise<boolean>;
+  /** Replaces the page's blocks: the template picker's one-step heading fix. */
+  onFixHeadings?: (blocks: Block[]) => void;
+  /** Lands edits still waiting to autosave, before the page is duplicated. */
+  beforeLeave?: () => Promise<unknown>;
+  canWrite?: boolean;
   siteId: string;
   page: Page;
   draft: Page;
@@ -1760,7 +2397,7 @@ function MetaPanel({
       </p>
 
       <p style={{ margin: '0 0 1rem', fontSize: '.72rem', color: '#a1a1aa' }}>
-        Status, saving and deploy live under the <strong>Publish</strong> button, top right.
+        Edits are kept as you work; <strong>Save changes</strong> makes them part of the page. Status and going live are under <strong>Publish</strong>.
       </p>
 
       <div style={fieldGroup}>
@@ -1785,7 +2422,7 @@ function MetaPanel({
         </div>
       )}
 
-      <label style={{ display: 'flex', gap: '.5rem', color: '#d4d4d8', marginBottom: '1rem' }}>
+      <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
         <input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => onChange('footer_spacing', e.target.checked ? 'none' : 'auto')} />
         Meet the footer edge to edge
       </label>
@@ -1829,18 +2466,11 @@ function MetaPanel({
           onChange={(e) => onChange('og_description', e.target.value)} placeholder="Uses the meta description when empty" />
       </div>
 
-      <div style={fieldGroup}>
-        <label htmlFor="block-og-image" style={fieldLabel}>OG image (URL)</label>
-        <input id="block-og-image"
-          style={textInput}
-          value={draft.og_image ?? ''}
-          onChange={(e) => onChange('og_image', e.target.value)}
-          placeholder="https://…"
-        />
-      </div>
+      <SharingImageField id="block-og-image" siteId={siteId} theme="dark" groupStyle={fieldGroup} labelStyle={fieldLabel}
+        value={draft.og_image} onChange={(value) => onChange('og_image', value)} />
 
       <div style={fieldGroup}>
-        <label htmlFor="block-og-alt" style={fieldLabel}>OG image alt text</label>
+        <label htmlFor="block-og-alt" style={fieldLabel}>Sharing image alt text</label>
         <input id="block-og-alt"
           style={textInput}
           value={draft.seo_image_alt ?? ''}
@@ -1874,6 +2504,7 @@ function MetaPanel({
 
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
+        {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         {contentType ? <>
           <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
@@ -1884,8 +2515,9 @@ function MetaPanel({
         <label style={fieldLabel} htmlFor="page-sort-order">Page order</label>
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
         <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
-        {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} />}
-        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" />
+        {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
+        <ContentModeSwitcher siteId={siteId} pageId={page.id} currentMode="blocks" blockCount={countAllBlocks(draft.blocks ?? [])} hasUnsaved={hasUnsaved}
+          beforeSwitch={beforeModeSwitch} />
       </div>
 
       <details className="block-field-settings" open={!!draft.custom_css}>
@@ -1929,8 +2561,10 @@ function cssClassHints(styles: SiteStyle[] | null, blocks: Block[]): Array<{ cla
 }
 
 export function BlockFieldForm({
-  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref,
+  siteId, block, blockType, activeBp = DEFAULT_BP, onChange, onStyleOverrides, reuse, flushRef, onDirty, responsiveBreakpoints, fieldDecorator, blockTypeHref, onRemove,
 }: {
+  /** Delete the block (a Delete button beside its title). Omitted where it cannot be deleted. */
+  onRemove?: () => void;
   /** Make global, detach, save as template. Omitted where the editor cannot. */
   reuse?: ReuseActions;
   /**
@@ -1997,6 +2631,11 @@ export function BlockFieldForm({
   function set(fieldName: string, value: unknown, responsive: boolean, fallback: unknown) {
     if (!responsive) {
       commit(fieldName, value);
+      // A pasted video address picks its own source, so a file or Vimeo link does not stay on "YouTube".
+      if (blockType?.id === 'core/video' && fieldName === 'video_url') {
+        const source = videoSourceForAddress(value);
+        if (source && source !== local.source) commit('source', source);
+      }
       return;
     }
     const merged = mergeResponsive(local[fieldName], activeBp, value);
@@ -2017,13 +2656,18 @@ export function BlockFieldForm({
   const composedCount = blockType.composition?.length ? countBlocks(blockType.composition) : 0;
   return (
     <div>
-      <h3 style={{ marginTop: 0, fontSize: '0.95rem' }}>{blockType.label}</h3>
-      <p style={{ fontSize: '.75rem', color: '#a1a1aa', marginTop: 0, marginBottom: '1rem' }}>{blockType.id}</p>
+      <div className="block-editor__inspector-head" style={{ marginBottom: '1rem' }}>
+        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>{blockType.label}</h3>
+        {onRemove && <button type="button" className="block-editor__inspector-delete" onClick={onRemove} title="Delete this block (Delete key)">
+          <Trash2 size={14} aria-hidden="true" /> Delete
+        </button>}
+      </div>
       {blockType.description && <p className="block-type-description">{blockType.description}</p>}
       {composedCount > 0 && <p className="block-composed-note">
         Built from {composedCount} {composedCount === 1 ? 'block' : 'blocks'}. Edit its fields here; its layout is set in the block type.
         {blockTypeHref && <> <a href={blockTypeHref}>Edit the block type</a></>}
       </p>}
+      <EditedBlockDataContext.Provider value={local}>
       <EditedBlockTypeContext.Provider value={blockType}>
       <form onSubmit={(e) => e.preventDefault()}>
         {(['content', 'appearance', 'advanced'] as const).map(group => {
@@ -2031,7 +2675,8 @@ export function BlockFieldForm({
           const classAndAnchor = group === 'advanced' && onStyleOverrides
             ? <ClassAndAnchor key={block.id} block={block} onSave={onStyleOverrides} onElement={!!blockType.style_element_class && (renderVersion ?? 1) >= 2} showAnchor={!blockType.schema.some(field => field.name === 'anchor_id')} />
             : null;
-          if (!fields.length && !classAndAnchor) return null;
+          // The block type's id is for developers and agents: under Advanced, which every block has.
+          if (!fields.length && !classAndAnchor && group !== 'advanced') return null;
           const inputs = fields.map((f) => {
             const raw = local[f.name];
             const responsive = !!(f as { responsive?: boolean }).responsive;
@@ -2067,10 +2712,12 @@ export function BlockFieldForm({
             <p>{group === 'appearance' ? 'Defaults follow the block and Site theme.' : 'Exact measurements and component-specific overrides.'}</p>
             {inputs}
             {classAndAnchor}
+            {group === 'advanced' && <p className="block-editor__type-id">Block type id: <code>{blockType.id}</code></p>}
           </details>;
         })}
       </form>
       </EditedBlockTypeContext.Provider>
+      </EditedBlockDataContext.Provider>
       {reuse && <ReusePanel key={block.id} block={block} actions={reuse} siteId={siteId} />}
     </div>
   );
@@ -2264,10 +2911,17 @@ function fieldText(v: unknown): string {
   return '';
 }
 
+/** How the editor names a block: its own name, else its content, else its type. */
+export function blockLabel(block: Block, blockType: BlockType | undefined): string {
+  return block.name || blockSummary(block) || blockType?.label || block.type;
+}
+
 function stripHtml(s: string): string {
   // Strip markup before decoding so escaped literal markup stays visible text.
   return decodeHTML(s.replace(/<!--[\s\S]*?-->|<\/?[a-z][^>]*>/gi, ' ')).replace(/\s+/g, ' ').trim();
 }
+
+const GENERIC_FILE_NAMES = /^(content|download|file|raw|original|media)$/i;
 
 function fileName(url: string): string {
   const clean = url.split(/[?#]/)[0]!.replace(/\/+$/, '');
@@ -2284,11 +2938,15 @@ function fileName(url: string): string {
 export function blockSummary(block: Block): string {
   const data = (block.data ?? {}) as Record<string, unknown>;
 
-  // Image-ish fields → filename.
+  // Image-ish fields → filename. A media library address ends in `/content`,
+  // which names nothing: the image's alt text or the block's text names it.
   for (const k of ['src', 'image', 'background_image']) {
     const s = fieldText(data[k]);
     if (s && (k === 'src' || /\.(png|jpe?g|gif|webp|avif|svg)(\?|#|$)/i.test(s))) {
-      return fileName(s);
+      const name = fileName(s);
+      if (!GENERIC_FILE_NAMES.test(name)) return name;
+      const alt = stripHtml(fieldText(data.alt) || fieldText(data.image_alt));
+      if (alt) return alt.length > 80 ? `${alt.slice(0, 80)}…` : alt;
     }
   }
 
@@ -2350,6 +3008,12 @@ function isEmptyContent(v: unknown): boolean {
   return false; // objects (e.g. responsive values) → treat as "has a value"
 }
 
+// The fields that hold a media block's media: a new video has the default
+// title "Video", but nothing to play until one of these is set.
+const MEDIA_FIELDS: Record<string, string[]> = {
+  'core/video': ['video_url', 'sources'], 'core/audio': ['src'], 'core/before_after': ['before_image', 'after_image'],
+};
+
 /** The ghost label for a block that would render empty, or null when it has
  *  visible content (or isn't a kind we placeholder). */
 export function placeholderLabelFor(block: Block, bt: BlockType | undefined): string | null {
@@ -2369,9 +3033,74 @@ export function placeholderLabelFor(block: Block, bt: BlockType | undefined): st
   // *all* of them (not just one) avoids false-flagging a block that has, say, a
   // filled heading but an empty secondary field (a hero with no button label).
   const data = (block.data ?? {}) as Record<string, unknown>;
+  // A media block is empty without its media, whatever default title or label it has.
+  const media = MEDIA_FIELDS[bt.id];
+  if (media) return media.every((name) => isEmptyContent(data[name])) ? bt.label : null;
   const contentFields = (bt.schema ?? []).filter((f) => CONTENT_FIELD_TYPES.has(f.type));
   if (contentFields.length === 0) return null;
   return contentFields.every((f) => isEmptyContent(data[f.name])) ? bt.label : null;
+}
+
+// What an empty block in the canvas asks for, under its name (F040).
+const EMPTY_STATE_ACTIONS: Record<string, string> = {
+  'core/video': 'Add a video', 'core/audio': 'Choose an audio file', 'core/image': 'Choose an image',
+  'core/gallery': 'Choose images', 'core/logo_item': 'Choose a logo', 'core/logo_cloud': 'Add logos',
+  'core/before_after': 'Choose the two images', 'core/accordion': 'Add questions and answers',
+  'core/testimonials': 'Add testimonials', 'core/testimonial': 'Add a quote', 'core/timeline': 'Add events',
+  'core/team_grid': 'Add people', 'core/team_member': 'Add a person', 'core/stats': 'Add key figures',
+  'core/list': 'Add list items', 'core/pricing_table': 'Add plans', 'core/feature_grid': 'Add features',
+  'core/scroll_steps': 'Add steps', 'core/table': 'Add rows', 'core/form': 'Choose a form',
+  'core/columns': 'Add blocks to its columns', 'core/heading': 'Add a heading', 'core/prose': 'Add text',
+  'core/text': 'Add text', 'core/button': 'Add a button label',
+};
+// Blocks whose empty markup looks like content (an audio player at 0:00):
+// the canvas shows only the empty state for them.
+const EMPTY_STATE_HIDES_CONTENT = new Set(['core/audio', 'core/video', 'core/image', 'core/before_after', 'core/logo_item']);
+
+/** The empty state's call to action for a block placeholderLabelFor flags. */
+export function emptyStateAction(block: Block, bt: BlockType): string {
+  const known = EMPTY_STATE_ACTIONS[bt.id];
+  if (known) return known;
+  if (bt.container === true || bt.container === 'slots') return 'Add blocks inside';
+  const first = (bt.schema ?? []).find(field => CONTENT_FIELD_TYPES.has(field.type));
+  if (first?.type === 'image') return 'Choose an image';
+  if (first?.type === 'array' || first?.type === 'list_simple') return 'Add items';
+  return 'Add content';
+}
+
+/**
+ * The canvas `placeholders` command: each empty block's name and call to
+ * action, the blocks to show only as their empty state, and the empty columns
+ * of a slot container that has content elsewhere ("Right" of Two columns).
+ */
+export function canvasEmptyStates(blocks: Block[], registry: Map<string, BlockType>): {
+  labels: Record<string, string>;
+  actions: Record<string, string>;
+  hide: Record<string, true>;
+  slots: Record<string, Array<{ index: number; count: number; label: string }>>;
+} {
+  const labels: Record<string, string> = {};
+  const actions: Record<string, string> = {};
+  const hide: Record<string, true> = {};
+  const slots: Record<string, Array<{ index: number; count: number; label: string }>> = {};
+  forEachBlock(blocks, (block) => {
+    const bt = registry.get(block.type);
+    if (!bt) return;
+    const label = placeholderLabelFor(block, bt);
+    if (label) {
+      labels[block.id] = label;
+      actions[block.id] = emptyStateAction(block, bt);
+      if (EMPTY_STATE_HIDES_CONTENT.has(bt.id)) hide[block.id] = true;
+      return;
+    }
+    if (bt.container === 'slots' && block.slots?.length) {
+      const names = slotNames(block, bt);
+      const empty = block.slots.map((slot, index) => ({ index, count: block.slots!.length, label: names[index] ?? `Column ${index + 1}` }))
+        .filter(({ index }) => block.slots![index]!.length === 0);
+      if (empty.length) slots[block.id] = empty;
+    }
+  });
+  return { labels, actions, hide, slots };
 }
 
 function forEachBlock(blocks: Block[], cb: (b: Block) => void): void {
@@ -2433,11 +3162,11 @@ const libraryCard: React.CSSProperties = {
   borderRadius: 6, color: '#e4e4e7', cursor: 'pointer',
 };
 const treeList: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0 };
-const treeRow = (selected: boolean, depth: number): React.CSSProperties => ({
+// The row background (selected, hovered) is in BlockPageEditor.css, where the row actions match it.
+const treeRow = (depth: number): React.CSSProperties => ({
   display: 'flex', alignItems: 'center', gap: 4,
   padding: '.3rem .4rem',
   paddingLeft: `${0.4 + depth * 0.5}rem`,
-  background: selected ? '#1f1f3d' : 'transparent',
   borderRadius: 4,
   cursor: 'pointer',
 });

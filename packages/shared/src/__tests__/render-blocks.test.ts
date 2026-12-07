@@ -1099,6 +1099,42 @@ describe('inline-edit stamping (options.editable)', () => {
     );
     expect(html).not.toContain('data-edit');
   });
+
+  const features = { id: 'fg1', type: 'core/feature_grid', data: { items: [
+    { icon: 'leaf', heading: 'Rostade rödbetor', text: '<p>Med getost.</p>' },
+    { icon: 'fish', heading: 'Dagens fisk', text: '<p>Stekt.</p>' },
+  ] } } as Block;
+
+  it('stamps static repeater item texts with their path in the authored block', () => {
+    const html = renderBlock(features, { registry, editable: true, annotate: true });
+    expect(html).toContain('<span data-edit="fg1:items.0.heading" data-edit-kind="text">Rostade rödbetor</span>');
+    expect(html).toContain('<span data-edit="fg1:items.1.heading" data-edit-kind="text">Dagens fisk</span>');
+    // The synthetic item blocks are not in the page tree: never an edit target.
+    expect(html).not.toMatch(/data-edit="fg1__i\d/);
+    expect(html).not.toContain('items.0.text');
+    expect(html.match(/data-edit-locked="panel"/g)).toHaveLength(2);
+  });
+
+  it('does not stamp item fields locked by item_overrides', () => {
+    const html = renderBlock({ ...features, data: { ...features.data, item_overrides: { heading: 'Samma rubrik' } } }, { registry, editable: true });
+    expect(html).not.toContain('data-edit="fg1:items.0.heading"');
+    expect(html).toContain('Samma rubrik');
+  });
+
+  it('keeps list items from Pages out of inline editing and marks them as edited at the source', () => {
+    const html = renderBlock(
+      { id: 'list1', type: 'core/repeater', data: { source_type: 'pages', item_block: 'core/icon_box' } } as Block,
+      { registry, editable: true, pageSource: () => [{ id: 'p1', heading: 'Vårstädning' }] },
+    );
+    expect(html).toContain('Vårstädning');
+    expect(html).not.toContain('data-edit=');
+    expect(html).toContain('data-edit-locked="source"');
+  });
+
+  it('adds no item edit markers outside the editor', () => {
+    const html = renderBlock(features, { registry });
+    expect(html).not.toContain('data-edit');
+  });
 });
 
 describe('schema defaults for imported and repeated blocks', () => {

@@ -5,11 +5,14 @@ import { mediaKind, MediaThumb, mediaThumbStyles, thumbnailSource, type MediaKin
 import { openMediaPicker } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { replaceDeletedFile } from '../lib/media/media-actions';
+import { LIBRARY_ACCEPT, LIBRARY_ACCEPT_ALL } from '../lib/media/library-upload';
+import { heicWarning } from '../lib/media/image-content';
+import { rememberMedia } from '../lib/media/media-records';
 
 /** What a field takes: an image, a video, a sound, or any file. */
 export type PickerKind = 'image' | 'video' | 'audio' | 'any';
 const KINDS: Record<PickerKind, MediaKind[] | undefined> = { image: ['image'], video: ['video'], audio: ['audio'], any: undefined };
-const ACCEPT: Record<PickerKind, string> = { image: 'image/*', video: 'video/mp4,video/webm', audio: '', any: 'image/*,application/pdf,video/mp4,video/webm' };
+const ACCEPT: Record<PickerKind, string> = { image: LIBRARY_ACCEPT.image, video: LIBRARY_ACCEPT.video, audio: LIBRARY_ACCEPT.audio, any: LIBRARY_ACCEPT_ALL };
 
 interface Props {
   value: string;
@@ -23,12 +26,14 @@ interface Props {
   theme?: 'light' | 'dark';
   /** What the field takes; the library shows only that, or every kind with a filter for `any`. */
   kind?: PickerKind;
+  /** Leave out the note about uploading originals, for a form that says it once for several fields. */
+  uploadNote?: boolean;
 }
 
 // Compact field used inside other forms (page editor inspector, block type
 // preview data) to pick an image, a video or any file from the media library
 // (the shared media picker), upload one, or type an address.
-export default function MediaPicker({ value, onChange, siteId, id, label, theme = 'light', kind = 'image' }: Props) {
+export default function MediaPicker({ value, onChange, siteId, id, label, theme = 'light', kind = 'image', uploadNote = true }: Props) {
   const fallbackId = useId(), buttonId = id ?? `media-${fallbackId}`, addressId = `${buttonId}-address`, selectionId = `${buttonId}-selection`;
   const [open, setOpen] = useState(false);
   // Files this field has picked or uploaded, to show the chosen one.
@@ -39,7 +44,9 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
   const selected = items.find(item => item.cdn_url === value);
   const noun = kind === 'any' ? 'file' : kind;
   const action = `${value ? 'Change' : 'Choose'} ${noun}`;
-  const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : 'File'} address`;
+  // A HEIC picture is chosen: most visitors' browsers cannot show it.
+  const heic = value ? heicWarning(selected ?? { name: value.split(/[?#]/)[0] }) : null;
+  const addressLabel = label ? `${label} address` : `${kind === 'image' ? 'Image' : kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : 'File'} address`;
 
   // The chosen library file's own record, for its thumbnail and readiness.
   useEffect(() => {
@@ -60,6 +67,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         if (result.removed) { setDeleted(result.removed); return; }
         const item = result.item;
         if (!item?.id || item.cdn_url !== value) return;
+        rememberMedia(item);
         setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       })
       .catch(() => {});
@@ -86,6 +94,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const [item] = await openMediaPicker({ siteId, kinds: KINDS[kind], title: `${action} from the media library`, selected: value ? [value] : [] }) ?? [];
       if (!item) return;
+      rememberMedia(item);
       setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       onChange(item.cdn_url);
     } finally { setOpen(false); }
@@ -97,8 +106,8 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const outcome = await openMediaDetail({ siteId, item, variantLabel: 'Save and use',
         pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
-      if (outcome.action === 'closed' && outcome.changed) setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other));
-      else if (outcome.action === 'created') { setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
+      if (outcome.action === 'closed' && outcome.changed) { rememberMedia(outcome.item); setItems(current => current.map(other => other.id === outcome.item.id ? outcome.item : other)); }
+      else if (outcome.action === 'created') { rememberMedia(outcome.item); setItems(current => [outcome.item, ...current]); onChange(outcome.item.cdn_url); }
       else if (outcome.action === 'deleted') {
         const next = outcome.usages;
         if (next && typeof next !== 'string') { setItems(current => [next, ...current.filter(other => other.id !== next.id)]); onChange(next.cdn_url); }
@@ -113,6 +122,7 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
     try {
       const [item] = await openMediaPicker({ siteId, kinds: KINDS[kind], file, title: `${action} from the media library` }) ?? [];
       if (!item) return;
+      rememberMedia(item);
       setItems(current => [item, ...current.filter(other => other.id !== item.id)]);
       onChange(item.cdn_url);
     } catch (e) {
@@ -146,17 +156,19 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         {selected && <button type="button" className="media-picker__btn" disabled={open} aria-label={`Edit ${selected.filename}`} onClick={() => void edit(selected)}>Edit</button>}
         {value && <button type="button" className="media-picker__btn" disabled={open} onClick={() => onChange('')}>Remove</button>}
       </div>
+      {/* Right under this field's buttons, so a refused upload is explained where it was started. */}
+      {error && <p role="alert" className="media-picker__error">{error}</p>}
 
       {deleted && deleted.cdn_url === value && <p role="status" className="media-picker__error">{deleted.filename ?? 'This file'} was deleted, so the published site shows no file here. <button type="button" className="media-picker__btn" disabled={open} onClick={() => void replaceDeleted(deleted)}>Replace…</button></p>}
-      {kind === 'image' && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
+      {kind === 'image' && uploadNote && <p className="media-picker__note">Upload your original image. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>}
       {value && <div id={selectionId}><p className="media-picker__note">{selected?.filename ?? `Selected ${noun}`}</p><Selected value={value} items={items} kind={kind} /></div>}
+      {heic && <p className="media-picker__warning" role="note">{heic}</p>}
       <details className="media-picker__advanced">
         <summary>Use a URL instead</summary>
         <label htmlFor={addressId}>{addressLabel}</label>
         <input id={addressId} aria-label={addressLabel} type="text" inputMode="url" value={value}
           onChange={(e) => onChange(e.target.value)} placeholder="https://…" className="media-picker__input" />
       </details>
-      {error && <p role="alert" className="media-picker__error">{error}</p>}
 
       <style>{`
         .media-picker { display: grid; gap: 6px; min-width: 0; }
@@ -176,10 +188,12 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
         .media-picker__file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
         .media-picker__preview { max-height: 80px; max-width: 100%; width: auto; border-radius: 6px; border: 1px solid #52525b; }
         .media-picker__error { margin: 0; font-size: .8rem; color: ${theme === 'dark' ? '#fca5a5' : '#b91c1c'}; }
+        .media-picker__warning { margin: 0; padding: .4rem .55rem; border-radius: 6px; font-size: .8rem; line-height: 1.4; ${theme === 'dark' ? 'background: #422006; color: #fde68a; border: 1px solid #854d0e;' : 'background: #fffbeb; color: #92400e; border: 1px solid #fcd34d;'} }
         .media-picker__note { margin: 0; font-size: .85rem; }
         .media-picker--light .media-picker__note { color: var(--color-text-muted); }
         .media-picker--dark .media-picker__note { color: #d4d4d8; }
         .media-picker__chosen { max-width: 100%; max-height: 120px; width: auto; border-radius: 6px; border: 1px solid #52525b; }
+        .media-picker__audio { width: 100%; }
         .media-picker__file-chosen { display: flex; gap: .5rem; align-items: center; font-size: .8rem; }
         .media-picker__file-chosen .mthumb { width: 48px; }
         ${mediaThumbStyles}
@@ -192,8 +206,9 @@ export default function MediaPicker({ value, onChange, siteId, id, label, theme 
 function Selected({ value, items, kind }: { value: string; items: Media[]; kind: PickerKind }) {
   const item = items.find((m) => m.cdn_url === value);
   if (item && !mediaReadiness(item).selectable) return <p className="media-picker__error" role="status">{mediaReadiness(item).message}</p>;
-  const shown = item ? mediaKind(item) : kind === 'video' || /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(value) ? 'video' : kind === 'image' || /\.(png|jpe?g|gif|webp|avif|svg)(?:$|[?#])/i.test(value) ? 'image' : 'other';
+  const shown = item ? mediaKind(item) : kind === 'video' || /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(value) ? 'video' : kind === 'image' || /\.(png|jpe?g|gif|webp|avif|svg)(?:$|[?#])/i.test(value) ? 'image' : kind === 'audio' || /\.(mp3|m4a|ogg|oga)(?:$|[?#])/i.test(value) ? 'audio' : 'other';
   if (shown === 'image') return <img className="media-picker__chosen" src={item ? thumbnailSource(item, 240) : value} alt="" />;
   if (shown === 'video') return <video className="media-picker__chosen" src={value} controls muted playsInline preload="metadata" />;
+  if (shown === 'audio') return <audio className="media-picker__audio" src={value} controls preload="metadata" />;
   return item ? <div className="media-picker__file-chosen"><MediaThumb item={item} size={48} /><span>{item.filename}</span></div> : null;
 }

@@ -203,7 +203,8 @@ describe('every core block field changes what renders', () => {
         return second ? (value === max ? min : max) : value;
       }
       case 'boolean': return second ? field.default === true : field.default !== true;
-      case 'select': { const options = (field.options ?? []).filter(option => option !== field.default && option !== ''); return second ? options[1] ?? options[0] : options[0]; }
+      // A default that changed at a render version counts at the latest one (fieldDefaultAt).
+      case 'select': { const options = (field.options ?? []).filter(option => option !== field.default && option !== field.versioned_default?.from && option !== ''); return second ? options[1] ?? options[0] : options[0]; }
       case 'multiselect': return (field.options ?? []).slice(0, 1);
       case 'color': return second ? '#654321' : '#123456';
       case 'image': case 'file': return second ? '/media/sample-2.jpg' : '/media/sample.jpg';
@@ -243,6 +244,10 @@ describe('every core block field changes what renders', () => {
   const WHEN: Record<string, Record<string, unknown>> = {
     'core/post_card.image_alt': { image:'/card.webp', show_image:true },
     'core/video.click_to_load': { source:'youtube', video_url:'https://youtu.be/dQw4w9WgXcQ' },
+    // From render version 31 a file or provider address decides; source still decides an address it cannot tell.
+    'core/video.source': { source: 'url', video_url: 'https://stream.example.test/live' },
+    // From render version 31 a file without a poster loads its first frame (preload="metadata") whether lazy or not.
+    'core/video.lazy_load': { poster: '/still.jpg' },
     'core/embed.consent_placeholder': { consent: 'optional' },
     'template/site_logo.mode': { image:'/logo.svg' },
     ...Object.fromEntries(['limit', 'sort_by', 'sort_order', 'filter_field', 'filter_value', 'pinned_ids', 'exclude_current', 'paginate']
@@ -304,7 +309,7 @@ describe('every core block field changes what renders', () => {
     'core/show_if.condition': 'needs site field or page values the condition can test (site-field-blocks.test.ts)',
     ...Object.fromEntries(['field', 'format', 'label', 'tag', 'part_styles'].map(name => [`core/site_field.${name}`, 'needs the site\'s field values (site-field-blocks.test.ts)'])),
     ...Object.fromEntries(['snippet', 'tag', 'live'].map(name => [`core/snippet.${name}`, 'needs the site\'s snippets and live base URL (snippet-blocks.test.ts)'])),
-    ...Object.fromEntries(['text', 'email', 'phone', 'url', 'number', 'textarea', 'select', 'radio_group', 'boolean', 'checkbox_group', 'toggle', 'slider', 'date', 'consent']
+    ...Object.fromEntries(['text', 'email', 'phone', 'url', 'number', 'textarea', 'select', 'radio_group', 'boolean', 'checkbox_group', 'toggle', 'slider', 'date', 'time', 'consent']
       .map(name => [`form/${name}.required_message`, 'the form\'s validation message for a required field (form-fields.ts, tested in form-fields.test.ts); not part of the field markup'])),
   };
   /**

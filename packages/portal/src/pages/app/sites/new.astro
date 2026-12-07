@@ -8,11 +8,13 @@ import NewSiteFromTemplate from '../../../components/NewSiteFromTemplate.tsx';
 import { getStore } from '../../../lib/datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from '../../../lib/member-role';
 import { listCollection } from '../../../lib/collections/collections';
-import { isArchivedSite, paths, type Site } from '@typeroll/shared';
+import { isArchivedSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
+import { siteLanguageChoices, suggestedSiteLanguage } from '../../../lib/site-language-choices';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 if (!session.orgId) return Astro.redirect('/onboarding');
+const orgId = session.orgId;
 const importStorage = await importStorageStatus(session.orgId);
 // AI planning needs the organization's own key for sites created later.
 const aiForNewSites = settingsCoverNewSites(await readAiSettings(session.orgId));
@@ -21,10 +23,18 @@ const canManageAi = membership?.role === 'owner' || membership?.role === 'admin'
 // A new site can start as a copy of another site of this organization, or
 // from a whole-site package of the collection (owners, administrators and
 // builders, like the collection itself) or a .typeroll file.
-const sourceSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
-  .filter(site => site.id && !isArchivedSite(site))
+const activeSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
+  .filter(site => site.id && !isArchivedSite(site));
+const sourceSites = activeSites
   .map(site => ({ id: site.id, name: site.name || site.id }))
   .sort((a, b) => a.name.localeCompare(b.name));
+// A new site starts in the language the organization's sites already use
+// (or the browser's); the forms show it so it is a visible choice.
+const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
+  (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(() => null))?.language ?? site.language));
+const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
+const languageChoices = siteLanguageChoices(suggestedLanguage);
+const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
 const access = await resolveOwnerOrgAccess(session.orgId, session.userId);
 const sourcePackages = siteDesignAccess(access.permission, access.role)
   ? (await listCollection(session.orgId, { previewBase: '' })).filter(entry => entry.kind === 'package').map(entry => ({
@@ -41,8 +51,9 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
     <h1>Create a new site</h1>
   </div>
 
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
-    <form method="POST" action="/api/sites/create" class="card stack">
+  <div class="ns-grid">
+    <form method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your site…"
+      data-busy-message="Creating your site. This takes a few seconds; it opens when it is ready.">
       <h2 style="font-size: 1.125rem;">Start from scratch</h2>
       <p class="muted text-sm">Create a blank site you can populate yourself or with AI.</p>
       <div class="field">
@@ -53,10 +64,19 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
         <label for="domain">Primary domain (optional)</label>
         <input id="domain" name="domain" placeholder="example.com" />
       </div>
+      <div class="field">
+        <label for="language">Site language</label>
+        <select id="language" name="language" aria-describedby="language-help">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="language-help" class="muted text-sm">{languageHelp}</p>
+      </div>
       <button type="submit" class="btn">Create site</button>
+      <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
-    <form method="POST" action="/api/sites/create-and-migrate" class="card stack">
+    <form method="POST" action="/api/sites/create-and-migrate" class="card stack" data-busy-label="Starting the migration…"
+      data-busy-message="Creating the site and starting the migration. This takes a few seconds; its progress opens when it is ready.">
       <h2 style="font-size: 1.125rem;">Migrate from WordPress</h2>
       <p class="muted text-sm">Point us at your WordPress site. We render every page as clean semantic HTML and bring over images, menus, and SEO data.</p>
       <div class="field">
@@ -67,11 +87,13 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
         <label for="wp_url">WordPress URL</label>
         <input id="wp_url" name="wp_url" type="url" required placeholder="https://oldsite.com" />
       </div>
-      {!importStorage.ready && <div role="status"><p>{importStorage.message}</p><a class="btn btn-secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
-      <button type="submit" class="btn" disabled={!importStorage.ready}>Start migration</button>
+      {!importStorage.ready && <div role="status" id="migrate-unavailable" class="stack-sm"><p class="muted text-sm">{importStorage.message}</p><a class="btn btn--secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
+      <button type="submit" class="btn" disabled={!importStorage.ready} aria-describedby={importStorage.ready ? undefined : 'migrate-unavailable'}>Start migration</button>
+      <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
-    <form method="POST" action="/api/sites/create-and-plan" class="card stack">
+    <form method="POST" action="/api/sites/create-and-plan" class="card stack" data-busy-label="Creating your site…"
+      data-busy-message="Creating the site and starting the plan. This takes a few seconds; the plan opens when it is ready.">
       <h2 style="font-size: 1.125rem;">Plan a new site with AI</h2>
       <p class="muted text-sm">Describe your business; AI proposes a site structure and writes every page.</p>
       <div class="field">
@@ -82,12 +104,20 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
         <label for="plan_desc">Business description</label>
         <textarea id="plan_desc" name="business_description" required rows="3" placeholder="A small hair salon in downtown Portland…"></textarea>
       </div>
-      {!aiForNewSites && <div role="status" data-ai-planning-unavailable>
-        <p>Planning with AI needs your organization’s own Anthropic API key with “All sites, including sites created later” selected.</p>
+      <div class="field">
+        <label for="plan_language">Site language</label>
+        <select id="plan_language" name="language" aria-describedby="plan-language-help">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="plan-language-help" class="muted text-sm">{languageHelp}</p>
+      </div>
+      {!aiForNewSites && <div role="status" id="plan-unavailable" class="stack-sm" data-ai-planning-unavailable>
+        <p class="muted text-sm">Planning with AI needs your organization’s own Anthropic API key with “All sites, including sites created later” selected.</p>
         {canManageAi ? <a class="btn btn--secondary" href={AI_SETTINGS_PATH}>Open AI assistant settings</a>
           : <p class="muted text-sm">Ask an organization owner or admin to set up the AI assistant.</p>}
       </div>}
-      <button type="submit" class="btn" disabled={!aiForNewSites}>Plan & generate</button>
+      <button type="submit" class="btn" disabled={!aiForNewSites} aria-describedby={aiForNewSites ? undefined : 'plan-unavailable'}>{aiForNewSites ? 'Plan & generate' : 'Plan & generate (needs an API key)'}</button>
+      <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
     <div class="ns-wide">
@@ -95,9 +125,56 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
     </div>
   </div>
 
+  <script>
+    // Creating a site takes a few seconds before the next page arrives. Keep
+    // the form on screen, disable its button and say what is happening, so
+    // the wait does not look like a crash and a second click adds no second site.
+    const reset = (form: HTMLFormElement) => {
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      const status = form.querySelector<HTMLElement>('[data-busy-status]');
+      if (!button || form.getAttribute('aria-busy') !== 'true') return;
+      button.textContent = button.dataset.idleLabel ?? button.textContent;
+      button.disabled = false;
+      form.removeAttribute('aria-busy');
+      if (status) status.textContent = '';
+    };
+    const forms = [...document.querySelectorAll<HTMLFormElement>('form[data-busy-label]')];
+    for (const form of forms) {
+      form.addEventListener('submit', (event) => {
+        if (form.getAttribute('aria-busy') === 'true') { event.preventDefault(); return; }
+        const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        const status = form.querySelector<HTMLElement>('[data-busy-status]');
+        if (!button) return;
+        button.dataset.idleLabel = button.textContent ?? '';
+        button.textContent = form.dataset.busyLabel ?? 'Creating your site…';
+        // Disabled after the browser has taken the submission: the button sends no value of its own.
+        button.disabled = true;
+        form.setAttribute('aria-busy', 'true');
+        if (status) status.textContent = form.dataset.busyMessage ?? '';
+      });
+    }
+    // Back from the next page restores this one from the cache: ready again.
+    window.addEventListener('pageshow', (event) => { if (event.persisted) forms.forEach(reset); });
+  </script>
+
   <style is:global>
+    .ns-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; align-items: start; }
     .ns-wide { grid-column: 1 / -1; min-width: 0; }
-    .ns-wide .ns-card { max-width: 760px; }
+    .ns-busy-status:empty { display: none; }
+    .ns-grid form[aria-busy="true"] button[type="submit"]::before {
+      content: ""; width: .9em; height: .9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+      animation: ns-spin .8s linear infinite;
+    }
+    @keyframes ns-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .ns-grid form[aria-busy="true"] button[type="submit"]::before { animation: none; } }
+    /* Touch targets: fields, selects and buttons at least 44px, radios and checkboxes 20px. */
+    .ns-grid .field input, .ns-grid .field select, .ns-grid .btn { min-height: 44px; }
+    .ns-grid .field select {
+      -webkit-appearance: none; appearance: none; padding-right: 2.25rem; color: var(--color-text);
+      background: var(--color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2378716c' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right .85rem center;
+    }
+    .ns-grid .ns-radio, .ns-grid .ns-check { min-height: 44px; padding-block: .6rem; }
+    .ns-grid .ns-radio input, .ns-grid .ns-check input { width: 20px; height: 20px; margin-top: 0; accent-color: var(--color-primary); }
     .ns-card h2 { font-size: 1.125rem; margin: 0; }
     .ns-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .ns-fieldset { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: .65rem .85rem; display: grid; gap: .45rem; min-width: 0; margin: 0; }
@@ -117,7 +194,9 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
     .ns-facts dt { color: var(--color-text-muted); }
     .ns-facts dd { margin: 0; overflow-wrap: anywhere; }
     .ns-warnings { padding: .5rem .75rem; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--color-accent) 50%, var(--color-border)); background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface)); font-size: .875rem; }
-    .ns-warnings ul, .ns-error ul, .ns-blockers { margin: .25rem 0 0; padding-left: 1.2rem; }
+    .ns-warnings ul, .ns-error ul { margin: .25rem 0 0; padding-left: 1.2rem; }
+    /* What is still missing before the template card can create: a quiet note inside the card, not a bullet list. */
+    .ns-blockers { list-style: none; margin: 0; padding: .5rem .75rem; border-left: 3px solid var(--color-border); display: grid; gap: .15rem; }
     .ns-error { color: var(--color-danger); font-size: .875rem; padding: .5rem .75rem; border: 1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border)); border-radius: var(--radius-md); }
     @media (max-width: 480px) { .ns-facts { grid-template-columns: minmax(0, 1fr); } .ns-facts dd { margin-bottom: .3rem; } }
   </style>

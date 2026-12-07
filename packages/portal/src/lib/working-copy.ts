@@ -283,10 +283,19 @@ async function sanitizeSiteHtml(ctx: WcCtx, html: string): Promise<string> {
   return sanitizeBody(html, settings?.iframe_allowed_hosts);
 }
 
-export async function discardWorkingCopy(ctx: WcCtx, target: WcTarget): Promise<void> {
-  await getStore()
-    .deleteDoc(paths.workingCopy(ctx.orgId, ctx.siteId, wcKey(target), ctx.versionId))
-    .catch(() => {});
+/**
+ * Discard a working copy. With `ifUpdatedAt`, only the copy last written at
+ * that time is discarded; a newer one (an edit made meanwhile) is kept and
+ * the call resolves false.
+ */
+export async function discardWorkingCopy(ctx: WcCtx, target: WcTarget, ifUpdatedAt?: string): Promise<boolean> {
+  const path = paths.workingCopy(ctx.orgId, ctx.siteId, wcKey(target), ctx.versionId);
+  if (ifUpdatedAt) {
+    const current = await getStore().getDoc<WorkingCopy>(path).catch(() => null);
+    if (current && current.updated_at !== ifUpdatedAt) return false;
+  }
+  await getStore().deleteDoc(path).catch(() => {});
+  return true;
 }
 
 /** List every working copy on the active version (preview overlay). */

@@ -26,7 +26,7 @@ test('text on a theme colour shows both measures and saves a chosen colour', asy
     await page.locator('input[name="colors.secondary"]').fill('#00a19c');
     await page.locator('.card').filter({ has: mode }).screenshot({ path: info.outputPath('colors-card.png') });
 
-    await page.getByRole('button', { name: 'Save Design' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     const saved = await e2eStore.read(settingsDoc);
     expect(saved.colors.on_secondary).toBe('#ffffff');
@@ -35,7 +35,7 @@ test('text on a theme colour shows both measures and saves a chosen colour', asy
 
     await gotoReady(page, '/app/sites/default/settings?section=design');
     await page.getByLabel('Text on secondary', { exact: true }).selectOption('auto');
-    await page.getByRole('button', { name: 'Save Design' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     expect((await e2eStore.read(settingsDoc)).colors).not.toHaveProperty('on_secondary');
   } finally {

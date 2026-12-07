@@ -82,7 +82,8 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
 
   // Deliberate Save — flush the latest draft into the working copy, then
   // COMMIT it server-side (shared path with the v1 API agents use).
-  async function saveAll() {
+  /** Saves the working copy; `announce: false` leaves the notice to a caller that saves more. Resolves with success. */
+  async function saveAll({ announce = true }: { announce?: boolean } = {}): Promise<boolean> {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     setStatus('saving');
     setError(null);
@@ -108,12 +109,14 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         lastSaved.current = JSON.stringify(updated);
         return updated;
       });
-      announceSaved({ status: draft.status });
+      if (announce) announceSaved({ status: draft.status });
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed');
       setStatus('error');
+      return false;
     }
   }
 
@@ -123,6 +126,9 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
   }
 
   async function changeStatus(next: string) {
+    // A status applies to the saved partial: save unsaved edits with it, so the
+    // notice never says "Saved" while they are still only in the draft.
+    if ((dirty || hasWc) && !(await saveAll({ announce: false }))) return;
     setStatus('saving');
     setError(null);
     try {

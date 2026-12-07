@@ -97,7 +97,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
   }
 };
 
-export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
+export const DELETE: APIRoute = async ({ cookies, params, locals, request }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
   const writeCheck = requirePermission(guard.value, 'write');
@@ -105,6 +105,10 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   const { site, versionId, owner_org_id } = guard.value;
   const target = parseWcTarget(params.target);
   if (!target) return json({ error: 'Bad working-copy target' }, 400);
-  await discardWorkingCopy({ orgId: owner_org_id, siteId: site.id, versionId }, target);
+  // ?if_updated_at= discards only the copy the caller read; a newer edit is kept (409).
+  const ifUpdatedAt = new URL(request.url).searchParams.get('if_updated_at') || undefined;
+  if (!(await discardWorkingCopy({ orgId: owner_org_id, siteId: site.id, versionId }, target, ifUpdatedAt))) {
+    return json({ error: 'The draft changed after it was read; it was kept.', code: 'working_copy_changed' }, 409);
+  }
   return json({ ok: true });
 };

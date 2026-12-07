@@ -302,6 +302,10 @@ describe('searchFontCatalog', () => {
     expect(fontSampleText('en-GB').heading).toMatch(/quick brown fox/);
     expect(fontSampleText('xx').heading).toBe(fontSampleText('en').heading);
   });
+
+  it('shows å, ä and ö in the English and fallback previews too, so Swedish glyph support is visible', () => {
+    for (const language of ['en', 'sv', 'xx', undefined]) expect(fontSampleText(language).body).toMatch(/ÅÄÖ åäö/);
+  });
 });
 
 describe('font CSS', () => {

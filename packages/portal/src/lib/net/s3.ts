@@ -48,6 +48,8 @@ export interface GetObjectInput extends ObjectInput {
   ResponseContentDisposition?: string;
   /** An HTTP byte range (`bytes=0-1023`); the answer is 206 with only those bytes. */
   Range?: string;
+  /** Read only this version (ETag); another version answers 412 PreconditionFailed. */
+  IfMatch?: string;
 }
 export interface CopyObjectInput extends ObjectInput {
   CopySource: string;
@@ -148,6 +150,7 @@ export class S3Client {
         ['response-content-type', command.input.ResponseContentType], ['response-content-disposition', command.input.ResponseContentDisposition]];
       for (const [name, value] of query) if (value !== undefined) url.searchParams.set(name, value);
       set('range', command.input.Range);
+      set('if-match', command.input.IfMatch);
       return { method: 'GET', url, headers };
     }
     if (command instanceof HeadObjectCommand) return { method: 'HEAD', url, headers };

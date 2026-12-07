@@ -19,10 +19,12 @@ import { PublishingRequirements } from './PublishingRequirements';
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { isPendingDeploy } from './EditorStatus';
-import { useDeployProgress, queueSentence } from './useDeployProgress';
+import { useDeployProgress } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
 import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
+import { customerDeployError, customerDeployWarnings, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 
 export interface StatusOption {
   value: string;
@@ -82,7 +84,7 @@ interface PublishMenuProps {
   hasUnsaved: boolean;
   /** An autosave/save is in flight. */
   saving?: boolean;
-  onSave: () => Promise<void> | void;
+  onSave: () => Promise<unknown> | void;
   onDiscard: () => Promise<void> | void;
   onStatusChange: (status: string) => Promise<void> | void;
   docUpdatedAt?: string | null;
@@ -99,20 +101,135 @@ interface PublishMenuProps {
   onSchedule?: (field: 'publish_at' | 'unpublish_at', iso: string | null) => Promise<void> | void;
   /** Opens the saved-vs-draft review overlay (docs that support it). */
   onReviewChanges?: () => void;
+  /** The editor shows its own Save beside this menu: unsaved changes alone
+   *  do not highlight Publish, so one button at a time asks for attention. */
+  saveInToolbar?: boolean;
 }
 
-/** ISO ↔ datetime-local (browser inputs speak local time without a zone). */
-function isoToLocalInput(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * A moment as separate local date and time input values (browser inputs speak
+ * local time without a zone). Without a moment: the next full hour, so an
+ * opened form never shows an empty field that a browser draws as a value.
+ */
+export function scheduleInputs(iso: string | null | undefined, now = new Date()): { date: string; time: string } {
+  let d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) { d = new Date(now); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); }
+  return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
 }
-function localInputToIso(v: string): string | null {
-  if (!v) return null;
-  const d = new Date(v);
+
+/** Local date and time input values as an ISO moment, or null when incomplete. */
+export function scheduleIso(date: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}/.test(time)) return null;
+  const d = new Date(`${date}T${time.slice(0, 5)}`);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** A scheduled moment in the person's own language and clock, e.g. "7 Dec 2026, 14:30". */
+export function scheduleText(iso: string, locale?: string | string[]): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+}
+
+/** What the next publication contains, in one plain sentence. */
+export function changeSummary(changes: Pick<ChangesResponse, 'total' | 'changes' | 'never_deployed' | 'impact'>): string {
+  const count = deployableChangeCount(changes);
+  const items = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`;
+  if (changes.never_deployed) return count ? `${items(count)} go into the first publication.` : 'Nothing is ready for the first publication yet.';
+  if (!count) return 'No saved changes since the last publication.';
+  const impact = changes.impact;
+  if (impact && impact.comparison !== 'baseline_unavailable') {
+    const pages = (impact.changed_pages ?? 0) + (impact.added_pages ?? 0);
+    const removed = impact.removed_pages ?? 0;
+    const other = Math.max(0, count - pages - removed);
+    const parts = [pages && `${pages} ${pages === 1 ? 'page' : 'pages'} changed`, removed && `${removed} ${removed === 1 ? 'page' : 'pages'} removed`,
+      other && `${other} other ${other === 1 ? 'change' : 'changes'}`].filter(Boolean);
+    if (parts.length) return `Since the last publication: ${parts.join(', ')}.`;
+  }
+  return `${items(count)} changed since the last publication.`;
+}
+
+/** The comparison and build details behind "Technical details". */
+function impactDetails(impact: PublicationImpact, total: number): string[] {
+  const lines = [impact.comparison === 'baseline_unavailable'
+    ? 'A verified content comparison is not available yet. This list currently uses save dates.'
+    : `Pages added or changed: ${impact.changed_pages + impact.added_pages}. Pages to remove: ${impact.removed_pages}. Total changes: ${total}.`];
+  if (impact.build_forecast) lines.push(forecastSummary(impact.build_forecast));
+  if (impact.metadata_only > 0) lines.push(`Items with updated publication timestamps: ${impact.metadata_only}.`);
+  if (impact.reasons.includes('toolchain_changed')) lines.push('The build runtime has changed since the last publication.');
+  lines.push('This compares saved content. Unchanged pages may be reused; every deployment publishes a complete site.');
+  return lines;
+}
+
+interface ScheduleFieldProps {
+  label: string;
+  value: string | null | undefined;
+  disabled: boolean;
+  /** What happens at the time, e.g. "Publishes". */
+  verb: string;
+  note?: string;
+  onChange: (iso: string | null) => Promise<void> | void;
+}
+
+/**
+ * A scheduled time: "Not scheduled" with Set a time, or the time in the
+ * person's own format with Change and Clear. The date and time inputs appear
+ * only while a time is being chosen.
+ */
+function ScheduleField({ label, value, disabled, verb, note, onChange }: ScheduleFieldProps) {
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(() => scheduleInputs(value));
+  const [problem, setProblem] = useState<string | null>(null);
+  const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })();
+
+  function open() { setDraft(scheduleInputs(value)); setProblem(null); setEditing(true); }
+  async function apply() {
+    const iso = scheduleIso(draft.date, draft.time);
+    if (!iso) { setProblem('Choose a date and a time.'); return; }
+    if (Date.parse(iso) <= Date.now()) { setProblem('Choose a time in the future.'); return; }
+    await onChange(iso);
+    setEditing(false);
+  }
+
+  return (
+    <div className="pmenu__schedule" role="group" aria-labelledby={`${id}-label`}>
+      <div className="pmenu__label" id={`${id}-label`} style={{ marginTop: 8 }}>{label}</div>
+      {editing ? (
+        <>
+          <div className="pmenu__schedule-inputs">
+            <label>
+              <span className="pmenu__muted">Date</span>
+              <input type="date" className="pmenu__select" value={draft.date} disabled={disabled}
+                onChange={(event) => setDraft(current => ({ ...current, date: event.target.value }))} />
+            </label>
+            <label>
+              <span className="pmenu__muted">Time</span>
+              <input type="time" step={60} className="pmenu__select" value={draft.time} disabled={disabled}
+                onChange={(event) => setDraft(current => ({ ...current, time: event.target.value }))} />
+            </label>
+          </div>
+          {zone && <p className="pmenu__hint">Time zone: {zone.replaceAll('_', ' ')}.</p>}
+          {problem && <p role="alert" className="pmenu__hint pmenu__hint--error">{problem}</p>}
+          <div className="pmenu__actions">
+            <button type="button" className="pmenu__btn pmenu__btn--primary" disabled={disabled} onClick={() => void apply()}>Schedule</button>
+            <button type="button" className="pmenu__btn pmenu__btn--ghost" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="pmenu__hint" data-schedule-state={value ? 'scheduled' : 'none'}>
+            {value ? `${verb} ${scheduleText(value)}.${note ? ` ${note}` : ''}` : 'Not scheduled.'}
+          </p>
+          <div className="pmenu__actions">
+            <button type="button" className="pmenu__btn pmenu__btn--ghost" disabled={disabled} onClick={open}>{value ? 'Change' : 'Set a time…'}</button>
+            {value && <button type="button" className="pmenu__btn pmenu__btn--ghost" disabled={disabled} onClick={() => void onChange(null)}>Clear</button>}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function rel(iso: string): string {
@@ -124,6 +241,35 @@ function rel(iso: string): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   return `${d} d ago`;
+}
+
+/**
+ * Saved changes the next deploy publishes: included items and removals. The
+ * list is capped; items beyond it are counted as changes too.
+ */
+export function deployableChangeCount(changes: Pick<ChangesResponse, 'total' | 'changes'>): number {
+  const listed = changes.changes.filter(change => change.will_deploy || change.action === 'removed').length;
+  return listed + Math.max(0, changes.total - changes.changes.length);
+}
+
+/** The deploy button's label and whether it is the finished, disabled state. */
+export function deployButtonState(input: { job: { status: string; phase?: string; pages_cache_retention?: unknown[] } | null; changes: ChangesResponse | null; lastDeployedAt?: string | null; ranHere: boolean }): { label: string; done: boolean } {
+  const { job, changes } = input;
+  if (job?.status === 'queued') return { label: 'Queued…', done: false };
+  if (job?.phase === 'distributing') return { label: 'Distributing…', done: false };
+  if (job?.status === 'running') { const phase = customerPhase(job); return { label: phase ? `${phase}…` : 'Building…', done: false }; }
+  const neverDeployed = changes ? changes.never_deployed : !input.lastDeployedAt;
+  const count = changes && !neverDeployed ? deployableChangeCount(changes) : null;
+  // The change list this menu loaded predates a publication that just finished
+  // here. Only that one is known to include everything: the list can miss
+  // changes (an unverified comparison, a new Core release), so a deploy stays
+  // possible otherwise.
+  if (job?.status === 'succeeded' && input.ranHere)
+    return job.pages_cache_retention?.length ? { label: 'Deployed · cache warning', done: false } : { label: 'Deployed ✓', done: true };
+  if (neverDeployed) return { label: 'Deploy site', done: false };
+  if (count) return { label: `Deploy ${count} ${count === 1 ? 'change' : 'changes'}`, done: false };
+  if (job?.status === 'failed') return { label: 'Retry deploy', done: false };
+  return { label: 'Redeploy site', done: false };
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -154,6 +300,7 @@ export default function PublishMenu({
   scheduledUnpublishAt,
   onSchedule,
   onReviewChanges,
+  saveInToolbar = false,
 }: PublishMenuProps) {
   const statusHintId = useId();
   const [open, setOpen] = useState(false);
@@ -168,17 +315,22 @@ export default function PublishMenu({
   const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
   const { job, setJob, watch } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
   const busy = job?.status === 'queued' || job?.status === 'running';
+  const ranHere = useRef(false);
+  if (busy) ranHere.current = true;
 
   const pending = isPendingDeploy(pubStatus, docUpdatedAt, lastDeployedAt);
-  const attention = hasUnsaved || pending;
+  const attention = (hasUnsaved && !saveInToolbar) || pending;
 
   useEffect(() => {
     if (!open) return;
+    // A confirmation dialog opened from the menu is not "outside": the menu stays open behind it.
+    const inDialog = (target: EventTarget | null) => target instanceof Element && target.closest('dialog') !== null;
     const onDown = (e: MouseEvent) => {
+      if (inDialog(e.target)) return;
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape' && !inDialog(e.target)) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -206,14 +358,19 @@ export default function PublishMenu({
     return () => controller.abort();
   }, [open, siteId, docUpdatedAt, hasUnsaved]);
 
-  async function deploy() {
-    if (busy) return;
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
+  async function deploy(control?: HTMLElement) {
+    if (busy || starting.current) return;
+    starting.current = true;
+    try { await startDeploy(control); } finally { starting.current = false; }
+  }
+  async function startDeploy(control?: HTMLElement) {
     const setup = await refreshSetup();
     if (!setup?.ready) return;
     setDeployErr(null);
-    setJob({ status: 'queued', phase: 'starting' });
     try {
-      const started = await startPublication(siteId, setup, 'Deploy the saved site to production? Visitors see the new version when it finishes.');
+      const started = await startPublication(siteId, setup, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(null); return; }
       if ('setupRequired' in started) { await refreshSetup(); setJob(null); return; }
       watch(started.jobId);
@@ -223,14 +380,10 @@ export default function PublishMenu({
     }
   }
 
-  const deployLabel = (() => {
-    if (!job) return (changes ? changes.never_deployed : !lastDeployedAt) ? 'Deploy site' : 'Redeploy site';
-    if (job.status === 'queued') return 'Queued…';
-    if (job.phase === 'distributing') return 'Distributing…';
-    if (job.status === 'running') return job.phase ? `${job.phase}…` : 'Building…';
-    if (job.status === 'succeeded') return job.pages_cache_retention?.length ? 'Deployed · cache warning' : 'Deployed ✓';
-    return 'Failed';
-  })();
+  const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current });
+  const deployLabel = deployState.label;
+  const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
   async function handleDiscard() {
     if (!confirm('Discard your unsaved changes and go back to the last saved version?')) return;
@@ -248,7 +401,7 @@ export default function PublishMenu({
       >
         <span
           className="pmenu__dot"
-          style={{ background: attention ? '#f6c177' : '#4ade80' }}
+          style={{ background: hasUnsaved || pending ? '#f6c177' : '#4ade80' }}
         />
         Publish
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -271,9 +424,10 @@ export default function PublishMenu({
                 <div className="pmenu__row">
                   <span className="pmenu__state">
                     <span className="pmenu__dot" style={{ background: '#f6c177' }} />
-                    Unsaved changes <span className="pmenu__muted">(autosaved as a working copy)</span>
+                    Unsaved changes
                   </span>
                 </div>
+                <p className="pmenu__hint">Your edits are kept while you work. Save to make them part of the page.</p>
                 <div className="pmenu__actions">
                   <button type="button" className="pmenu__btn pmenu__btn--primary" disabled={saving} onClick={() => void onSave()}>
                     {saving ? 'Saving…' : 'Save'}
@@ -335,54 +489,12 @@ export default function PublishMenu({
             </p>
 
             {onSchedule && pubStatus !== 'published' && (
-              <>
-                <div className="pmenu__label" style={{ marginTop: 8 }}>Publish automatically</div>
-                <div className="pmenu__row">
-                  <input
-                    type="datetime-local"
-                    className="pmenu__select"
-                    value={isoToLocalInput(scheduledPublishAt)}
-                    disabled={saving}
-                    onChange={(e) => void onSchedule('publish_at', localInputToIso(e.target.value))}
-                  />
-                  {scheduledPublishAt && (
-                    <button type="button" className="pmenu__btn pmenu__btn--ghost" disabled={saving}
-                      onClick={() => void onSchedule('publish_at', null)}>
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <p className="pmenu__hint">
-                  {scheduledPublishAt
-                    ? `Publishes and deploys ${new Date(scheduledPublishAt).toLocaleString()}. Schedules apply to SAVED content — save your draft first.`
-                    : 'Pick a time to publish + deploy automatically.'}
-                </p>
-              </>
+              <ScheduleField label="Publish automatically" value={scheduledPublishAt} disabled={saving} verb="Publishes, and the site is deployed,"
+                note="Only saved content is published, so save your changes first." onChange={(iso) => onSchedule('publish_at', iso)} />
             )}
             {onSchedule && pubStatus === 'published' && (
-              <>
-                <div className="pmenu__label" style={{ marginTop: 8 }}>Unpublish automatically</div>
-                <div className="pmenu__row">
-                  <input
-                    type="datetime-local"
-                    className="pmenu__select"
-                    value={isoToLocalInput(scheduledUnpublishAt)}
-                    disabled={saving}
-                    onChange={(e) => void onSchedule('unpublish_at', localInputToIso(e.target.value))}
-                  />
-                  {scheduledUnpublishAt && (
-                    <button type="button" className="pmenu__btn pmenu__btn--ghost" disabled={saving}
-                      onClick={() => void onSchedule('unpublish_at', null)}>
-                      Clear
-                    </button>
-                  )}
-                </div>
-                {scheduledUnpublishAt && (
-                  <p className="pmenu__hint">
-                    Reverts to draft and redeploys {new Date(scheduledUnpublishAt).toLocaleString()}.
-                  </p>
-                )}
-              </>
+              <ScheduleField label="Unpublish automatically" value={scheduledUnpublishAt} disabled={saving} verb="Goes back to draft, and the site is deployed,"
+                onChange={(iso) => onSchedule('unpublish_at', iso)} />
             )}
           </div>
 
@@ -404,11 +516,12 @@ export default function PublishMenu({
               </p>
             )}
 
-            {busy && job?.verification_message && <p role="status" className="pmenu__hint">{job.verification_message}</p>}
-            {!!job?.warnings?.length && <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
-              <summary>{job.pages_cache_retention?.length ? job.status === 'succeeded' ? 'Published with a cache warning' : 'Cache retention observed' : 'Publication warnings'}</summary>
-              {job.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
-            </details>}
+            {notice && <VerificationNoticeView notice={notice} className="pmenu__hint" />}
+            {!!job?.warnings?.length && (() => { const warnings = customerDeployWarnings(job.warnings); return <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
+              <summary>{job.pages_cache_retention?.length ? job.status === 'succeeded' ? 'Published with a cache warning' : 'Cache retention observed' : 'Publication notes'}</summary>
+              {warnings.notes.map((note, index) => <p key={index}>{note}</p>)}
+              {warnings.technical.length > 0 && <details className="pmenu__tech"><summary>Technical details</summary>{warnings.technical.map((line, index) => <p key={index}>{line}</p>)}</details>}
+            </details>; })()}
             {job?.seo_report && <details className="pmenu__hint pmenu__validation">
               <summary>Publication checks: {job.seo_report.error_count} errors · {job.seo_report.warning_count} editorial warnings</summary>
               <p>{job.seo_report.checked_pages} built pages checked. Editorial warnings need review; no content was rewritten.</p>
@@ -417,8 +530,8 @@ export default function PublishMenu({
               </div>)}
             </details>}
             {job?.render_report && <p role="status" className="pmenu__hint">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</p>}
-            {job?.render_report?.cache && cacheSummary(job.render_report.cache) && <p className="pmenu__hint" role="status">{cacheSummary(job.render_report.cache)}</p>}
-            {job?.build_progress?.queue && <p className="pmenu__hint" role="status">{queueSentence(job.build_progress.queue.message)} The build starts automatically; there is no need to publish again.</p>}
+            {job?.render_report?.cache && cacheSummary(job.render_report.cache) && <details className="pmenu__hint pmenu__tech" data-render-cache><summary>Technical details</summary><p>{cacheSummary(job.render_report.cache)}</p></details>}
+            {busy && customerQueueNotice(job) && <p className="pmenu__hint" role="status">{customerQueueNotice(job)} There is no need to publish again.</p>}
             {job?.build_progress && !job.build_progress.queue && <p className="pmenu__hint" role="status">{job.build_progress.step.replaceAll('_', ' ')} — {(job.build_progress.media_continuations ?? 0) > 0 ? `part ${job.build_progress.media_continuations! + 1}${job.build_progress.retries ? `, ${job.build_progress.retries} retried` : ''}` : `attempt ${job.build_progress.attempt}`}{job.build_progress.total > 0 ? ` · ${job.build_progress.completed}/${job.build_progress.total} files` : ''}</p>}
             {job?.phase === 'distributing' && <p className="pmenu__hint" role="status">Distributing… Your site is being made publicly available. The link will appear automatically when ready.</p>}
             {changesLoading && <p className="pmenu__hint">Checking what changed…</p>}
@@ -428,24 +541,25 @@ export default function PublishMenu({
             )}
             {!changesLoading && changes?.impact && (
               <div className="pmenu__hint" role="status">
-                {changes.impact.comparison === 'baseline_unavailable'
-                  ? 'A verified content comparison is not available yet. This list currently uses save dates.'
-                  : changes.total === 0 ? 'No saved public content changes.'
-                  : `Pages added or changed: ${changes.impact.changed_pages + changes.impact.added_pages}. Pages to remove: ${changes.impact.removed_pages}. Total changes: ${changes.total}.`}
-                {changes.impact.build_forecast && <p>{forecastSummary(changes.impact.build_forecast)}</p>}
-                {changes.impact.metadata_only > 0 && <p>Items with updated publication timestamps: {changes.impact.metadata_only}.</p>}
-                {changes.impact.reasons.includes('toolchain_changed') && <p>The build runtime has changed since the last publication.</p>}
-                <p>This compares saved content. Unchanged pages may be reused; every deployment publishes a complete site.</p>
+                <p className="pmenu__summary">{changeSummary(changes)}</p>
+                <details className="pmenu__tech" data-impact-details>
+                  <summary>Technical details</summary>
+                  {impactDetails(changes.impact, changes.total).map((line, index) => <p key={index}>{line}</p>)}
+                </details>
               </div>
             )}
             {hasUnsaved && (
               <p className="pmenu__hint pmenu__hint--warn">
-                Your unsaved changes are NOT included in a deploy — Save first.
+                Unsaved changes are not included in a deploy. Save them first.
               </p>
             )}
 
             {!busy && previewUrl && (!liveUrl || pending) && (pubStatus === 'published' || pubStatus === 'unlisted') && (
-              <p className="pmenu__hint">No live URL yet — deploy the saved page first. Preview is available above.</p>
+              <p className="pmenu__hint">
+                {neverDeployed ? 'No live URL yet — deploy the saved page first. Preview is available above.'
+                  : pending ? 'Your latest saved changes to this page are not on the live site yet. Deploy to publish them; Preview shows them now.'
+                  : 'No live link is available for this page yet. Preview is available above.'}
+              </p>
             )}
             {liveUrl && !pending && !busy && (
               (pubStatus === 'published' || pubStatus === 'unlisted') ? (
@@ -467,7 +581,9 @@ export default function PublishMenu({
             {plan && (plan.blockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
               <div className="pmenu__plan" aria-label="Before you deploy">
                 {plan.blockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
-                {plan.notes.map(item => <p key={item.code} className="pmenu__hint">{item.message}</p>)}
+                {plan.notes.map(item => { const note = customerPlanNote(item); return (
+                  <p key={item.code} className="pmenu__hint">{note.text}{note.technical && <span className="pmenu__technical">Technical details: {note.technical}</span>}</p>
+                ); })}
                 {plan.estimate && (
                   <p className="pmenu__hint">
                     Usually takes about {plan.estimate.typical_minutes} min{plan.estimate.longer_because.length ? '; this one takes longer' : ''}.
@@ -484,13 +600,14 @@ export default function PublishMenu({
               <button
                 type="button"
                 className="pmenu__btn pmenu__btn--primary"
-                disabled={busy || publishingSetup?.ready !== true}
-                onClick={() => void deploy()}
+                disabled={busy || deployState.done || publishingSetup?.ready !== true}
+                title={deployState.done ? 'The live site has your saved content' : undefined}
+                onClick={(event) => void deploy(event.currentTarget)}
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>
             </div>
-            {deployErr && <p className="pmenu__hint pmenu__hint--error">{deployErr}</p>}
+            {deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>
@@ -498,7 +615,7 @@ export default function PublishMenu({
                 </summary>
                 <div className="pmenu__change-list">
                   <p className="pmenu__hint">
-                    {changes.impact?.comparison === 'verified_snapshot' ? 'Net public content changes compared with this version’s last verified publication. Draft-only and reverted content edits are excluded.' : changes.never_deployed
+                    {changes.impact?.comparison === 'verified_snapshot' ? 'What changed since the last publication. Drafts and edits that were undone are left out.' : changes.never_deployed
                       ? 'Saved content before the first deploy.'
                       : 'Saved content changed since the last deploy.'}
                     {' '}Each item appears once, even after multiple edits. Deploy rebuilds the whole site.
@@ -598,6 +715,13 @@ export default function PublishMenu({
         .pmenu__included { color: #a1a1aa; }
         .pmenu__skip { color: #f6c177; }
         .pmenu__plan { margin-top: 8px; }
+        .pmenu__summary { margin: 0; color: #e4e4e7; }
+        .pmenu__tech { margin-top: 4px; overflow-wrap: anywhere; }
+        .pmenu__tech summary { cursor: pointer; font-size: 0.8rem; }
+        .pmenu__tech p { margin: 0.3rem 0 0; font-size: 0.8rem; }
+        .pmenu__schedule-inputs { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 6px; }
+        .pmenu__schedule-inputs label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .pmenu__technical { display: block; margin-top: 2px; font-size: 0.75rem; overflow-wrap: anywhere; }
         .pmenu__detail { grid-column: 2; font-size: 0.75rem; color: #a1a1aa; overflow-wrap: anywhere; }
         .pmenu__by { display: block; margin-top: 2px; }
         @media (max-width: 1000px) {
@@ -606,7 +730,7 @@ export default function PublishMenu({
           .pmenu__body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
           .pmenu__deploy-footer { flex-shrink: 0; background: #1f1f23; border-radius: 0 0 10px 10px; }
           /* A long setup notice scrolls on its own, so it cannot squeeze the body away on short (landscape) screens. */
-          .pmenu__setup { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__setup, .pmenu__error { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
           .pmenu__deploy-footer .pmenu__actions { flex-wrap: nowrap; margin-top: 0; }
           .pmenu__deploy-footer .pmenu__btn { flex: 1; }
           .pmenu__mobile-header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; padding: 4px 12px; background: #1f1f23; border-bottom: 1px solid #34343a; z-index: 1; }
@@ -614,6 +738,31 @@ export default function PublishMenu({
           .pmenu__actions, .pmenu__row, .pmenu__state { flex-wrap: wrap; }
           .pmenu__btn, .pmenu__select { min-height: 44px; }
           .pmenu__select { font-size: 16px; min-width: 0; max-width: 100%; }
+        }
+        /* Phones (P036): the sheet takes the full height of the screen, edge to
+           edge in portrait and as a side sheet in landscape. */
+        @media (max-width: 599px), (max-width: 1000px) and (max-height: 500px) {
+          .pmenu__panel { top: 0; right: 0; bottom: 0; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); }
+          .pmenu__mobile-header { padding-top: max(4px, env(safe-area-inset-top)); }
+          .pmenu__deploy-footer { border-radius: 0; }
+        }
+        @media (max-width: 599px) {
+          .pmenu__panel { left: 0; width: auto; border-width: 0; }
+        }
+        @media (max-width: 1000px) and (min-width: 600px) and (max-height: 500px) {
+          .pmenu__panel { width: min(420px, 100vw); }
+        }
+        /* A short (landscape) screen scrolls the whole sheet as one, so a setup
+           notice or the change list cannot squeeze Status and the live site
+           away; the Deploy button stays pinned to the bottom while it scrolls. */
+        @media (max-width: 1000px) and (max-height: 500px) {
+          .pmenu__panel { overflow-y: auto; overscroll-behavior: contain; }
+          .pmenu__mobile-header, .pmenu__body, .pmenu__setup, .pmenu__error, .pmenu__change-details { flex-shrink: 0; }
+          .pmenu__body { flex: none; overflow: visible; }
+          .pmenu__deploy-footer { display: contents; }
+          .pmenu__setup, .pmenu__error { max-height: none; overflow: visible; padding-inline: 0.9rem; }
+          .pmenu__deploy-footer .pmenu__actions { position: sticky; bottom: 0; z-index: 1; flex-shrink: 0; margin: 0; padding: 0.5rem 0.9rem; background: #1f1f23; border-top: 1px solid #34343a; }
+          .pmenu__change-details { margin: 0 0.9rem 0.5rem; }
         }
       `}</style>
     </div>

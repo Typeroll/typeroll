@@ -11,6 +11,7 @@ import { mediaReadiness } from './readiness';
 import { announceSaved } from '../../components/saved-notice';
 import { thumbnailSource } from './thumbnail-source';
 import { publicMediaUrl } from './presentation';
+import { heicWarning } from './image-content';
 
 /**
  * One library file's details: a preview in its own proportions, what it is,
@@ -62,6 +63,11 @@ function largePreview(item: Media): HTMLElement {
   } else if (kind === 'image') {
     const image = el('img'); image.src = thumbnailSource(item, 1600); image.alt = item.alt_text ?? '';
     if (/svg|png|gif|icon/.test(item.mime_type ?? '')) box.classList.add('tr-md__preview--graphic');
+    // A HEIC picture (or a damaged file) shows no broken-image icon: say that this browser cannot show it.
+    image.addEventListener('error', () => {
+      box.classList.add('tr-md__preview--file');
+      image.replaceWith(el('p', '', 'This browser cannot show this picture.'));
+    }, { once: true });
     box.append(image);
   } else if (kind === 'video') {
     const video = el('video'); video.src = item.cdn_url; video.controls = true; video.playsInline = true; video.preload = 'metadata';
@@ -75,6 +81,17 @@ function largePreview(item: Media): HTMLElement {
     box.append(el('span', 'tr-md__type', (extensionOf(item.filename ?? '').slice(1) || kind).toUpperCase()));
   }
   return box;
+}
+
+/** What keeps a file from working on the published site, for its details. */
+export function mediaWarnings(item: Media): string[] {
+  const warnings: string[] = [];
+  const heic = heicWarning(item);
+  if (heic) warnings.push(heic);
+  else if (item.preparation?.state === 'unreadable' && item.preparation.source_sha256 === item.sha256) {
+    warnings.push('This picture could not be read when its web versions were prepared, so the file may be damaged. Open the original in an image app, export it as JPEG or PNG and upload that file.');
+  }
+  return warnings;
 }
 
 function facts(item: Media): HTMLElement {
@@ -193,7 +210,8 @@ export function openMediaDetail(options: MediaDetailOptions): Promise<MediaDetai
         where.append(publish);
       } else if (options.canPublishFiles === false) where.append(el('small', '', 'A Site administrator can publish this PDF.'));
     }
-    about.replaceChildren(largePreview(item), facts(item), where);
+    const warnings = mediaWarnings(item).map((text) => { const note = el('p', 'tr-mp__warning', text); note.setAttribute('role', 'note'); return note; });
+    about.replaceChildren(largePreview(item), ...warnings, facts(item), where);
   };
   const drawFields = () => {
     fields = describeFields(item, { name: baseOf(item.filename ?? ''), alt: item.alt_text ?? '', title: item.title ?? '', caption: item.caption ?? '' },

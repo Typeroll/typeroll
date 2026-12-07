@@ -5,7 +5,7 @@
 // the address, so the page sends no referrer and is never cached or indexed.
 
 import type { APIRoute } from 'astro';
-import { paths, type Site } from '@typeroll/shared';
+import { canonicalMediaType, paths, uploadTooLargeReason, type Site } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
 import { MAX_UPLOAD_BYTES } from '../../lib/media/direct-upload';
 import { openUploadLink, receiveUploadLinkFile, uploadLinkView } from '../../lib/media/upload-links';
@@ -38,14 +38,16 @@ export const GET: APIRoute = async ({ params }) => {
   const site = await getStore().getDoc<Site>(paths.site(opened.link.org_id, opened.link.site_id));
   const name = escapeHtml(String(site?.name ?? opened.link.site_id));
   return page(`Upload a file to ${name}`, `<h1>Upload a file to ${name}</h1>
-<p>The file goes to the site's media library. Images, PDF files and MP4 or WebM videos up to 25 MB. This link takes one file and works until ${escapeHtml(new Date(view.expires_at).toUTCString())}.</p>
-<label class="drop" id="drop"><span>Drop the file here, or <u>choose a file</u></span><input type="file" id="file" accept="image/*,application/pdf,video/mp4,video/webm"></label>
+<p>The file goes to the site's media library. Images, PDF files, MP4 or WebM videos and MP3, M4A or OGG audio up to 25 MB. MOV videos from an iPhone or iPad do not work: export them as MP4 first. This link takes one file and works until ${escapeHtml(new Date(view.expires_at).toUTCString())}.</p>
+<label class="drop" id="drop"><span>Drop the file here, or <u>choose a file</u></span><input type="file" id="file" accept="image/*,application/pdf,video/mp4,video/webm,audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg,.oga"></label>
 <p role="status" id="status"></p>
 <p class="small">When the file is in, go back to your conversation and tell the assistant.</p>
 <script>
 (function () {
   var input = document.getElementById('file'), drop = document.getElementById('drop'), status = document.getElementById('status');
   function hex(buffer) { return Array.prototype.map.call(new Uint8Array(buffer), function (b) { return b.toString(16).padStart(2, '0'); }).join(''); }
+  // Some systems give an .m4a or .mp3 no type; the library takes them by their extension.
+  function contentType(file) { return file.type || ({ mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', oga: 'audio/ogg' })[(file.name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream'; }
   async function send(file) {
     if (!file) return;
     if (file.size > ${MAX_UPLOAD_BYTES}) { status.textContent = 'The file is larger than 25 MB.'; return; }
@@ -54,7 +56,7 @@ export const GET: APIRoute = async ({ params }) => {
     try {
       var bytes = await file.arrayBuffer();
       var sum = hex(await crypto.subtle.digest('SHA-256', bytes));
-      var response = await fetch(location.pathname, { method: 'PUT', body: bytes, headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'X-Content-SHA256': sum } });
+      var response = await fetch(location.pathname, { method: 'PUT', body: bytes, headers: { 'Content-Type': contentType(file), 'X-Filename': encodeURIComponent(file.name), 'X-Content-SHA256': sum } });
       var result = await response.json().catch(function () { return {}; });
       if (!response.ok) { status.textContent = result.error || 'The upload failed. Try again.'; input.disabled = false; return; }
       status.textContent = 'Uploaded: ' + (result.stored_filename || file.name) + '. Go back to your conversation and tell the assistant.';
@@ -78,8 +80,8 @@ export const PUT: APIRoute = async ({ params, request, url }) => {
   const opened = await openUploadLink(params.token);
   if (!opened) return privateJson({ error: 'Upload link not found.', code: 'upload_link_not_found' }, 404);
   const declared = Number(request.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) return privateJson({ error: `File too large (max ${MAX_UPLOAD_BYTES} bytes)`, code: 'media_too_large' }, 413);
-  const contentType = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) return privateJson({ error: uploadTooLargeReason(declared), code: 'media_too_large' }, 413);
+  const contentType = canonicalMediaType(request.headers.get('content-type'));
   try {
     const bytes = new Uint8Array(await request.arrayBuffer());
     const view = await receiveUploadLinkFile(opened, {

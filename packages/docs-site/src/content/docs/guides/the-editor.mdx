@@ -102,15 +102,27 @@ selector separately controls which responsive breakpoint you are editing.
 
 Open the **Add** tab and either:
 
-- **Click** a block — it's appended to the end of the page, or
+- **Click** a block — it goes to the place shown in **Insert** above the
+  library: after the selected block (in the same column or container), inside
+  an empty container, a list you chose with **Add block here** in the
+  **Structure** tree, or at the end of the page, or
 - **Drag** it into the **Structure** tree — a coloured drop-line follows your
   pointer showing exactly where it will land, including inside containers
 
-Dragging is how you place a block precisely. Clicking is faster when you're just
-appending.
+Dragging is how you place a block precisely. Clicking is faster when the
+**Insert** place is already right; change it there when it is not. In the
+template editor, a template whose blocks sit in one frame section (as the
+starter templates do) gets new blocks inside that frame, so they line up with
+the title.
 
-Search the library by name at the top of the tab. Built-in type IDs are stable; custom types are Site-specific. Your
-custom blocks appear in the same list as the built-in ones.
+Search the library by name or by the words people use for a block (for
+example "faq" finds Accordion) at the top of the tab. The library lists the
+blocks first, then the Site's own templates and global blocks, and the
+Organization's collection last. Blocks with a near namesake, such as
+Testimonial and Testimonials, say how they differ, and a template that is also
+in the collection says so on both cards. Built-in type IDs are stable; custom
+types are Site-specific. Your custom blocks appear in the same list as the
+built-in ones.
 
 ## Editing content
 
@@ -275,11 +287,45 @@ genuinely needs something different.
 ## Page metadata
 
 Click **Meta** in the header, or just deselect the current block, to get the
-page's own fields: page title, SEO title, meta description, OG image and alt
-text, canonical URL, and the noindex toggle.
+page's own fields: page title, SEO title, meta description, sharing title,
+description and image, canonical URL, and the noindex toggle. Choose the
+**Sharing image** from the media library or upload one; **Use a URL instead**
+takes an image address from elsewhere. Without one, the site's default share
+image is used.
 
 The same panel holds the **Template** picker and the **Content mode** switch
 (blocks ↔ HTML).
+
+New pages start with an empty Text block. The editor shows a placeholder in it;
+the website shows nothing there until you write.
+
+## Address, date, copies and deletion
+
+From Core 0.3.96, each row in **Pages** has **Page settings** (the gear),
+**Duplicate** and **Delete**. Readers do not see them, and a site with a locked
+structure offers only Page settings.
+
+- **Slug** changes the last part of the page's address; the content type's URL
+  pattern supplies the rest, for example `/news/{slug}`. A page with its own
+  path changes its whole **Path** instead. Typeroll refuses an address that
+  another page uses and adds a permanent (301) redirect from the old address,
+  so links and search results keep working. Save or discard the page's unsaved
+  changes first. The homepage keeps `/`. When a content type builds the address
+  from other fields, edit those fields to change it.
+- **Publication date** is shown by date blocks and used by lists sorted by
+  publication date. The first publication sets it when it is empty; you can
+  change or remove it.
+- **Duplicate** creates a draft named “(copy)” with the same body, custom
+  fields, template and SEO texts, and opens it. Its canonical URL, structured
+  data, translations, schedule and publication date are not copied.
+- **Delete** asks first. The page, its unsaved changes and its revision history
+  are removed and cannot be restored. A published page stays on the live
+  website until the next publication; after that its address shows “Page not
+  found”. Automatic redirects to it are removed; to send visitors elsewhere,
+  add a redirect under **Redirects**.
+
+These changes reach the live website at the next publication. Agents use
+`update_page` (`slug`, `date_published`), `clone_page` and `delete_page`.
 
 ## Saving and publishing
 
@@ -330,7 +376,10 @@ global blocks, templates, menus, site fields, styles, forms and settings.
   a minute.
 - What you save while a publication is running needs another one; the message
   offers it when the first is finished.
-- **Publish now** is there for people who may publish the site.
+- **Publish now** is there for people who may publish the site. It asks first,
+  naming where the site is published, then shows the progress in the message,
+  including when the build waits for other builds of your organization, with a
+  link to follow it on the Overview.
 
 ### Reviewing before you save
 

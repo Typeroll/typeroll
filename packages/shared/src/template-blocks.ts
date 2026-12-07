@@ -323,7 +323,7 @@ const siteTitle: BlockType = {
   category: 'content',
   container: false,
   schema: [
-    { name: 'level', type: 'select', label: 'Level', options: ['h1', 'h2', 'h3', 'span'], default: 'h1' },
+    { name: 'level', type: 'select', label: 'Level', options: ['h1', 'h2', 'h3', 'span'], option_labels: ['Heading 1', 'Heading 2', 'Heading 3', 'Plain text (not a heading)'], default: 'h1' },
     { name: 'size', type: 'select', label: 'Visual size',
       options: ['sm', 'md', 'lg', 'xl', '2xl'], default: 'lg', responsive: true },
     // Render version 16. The default keeps the alignment of the text around it.

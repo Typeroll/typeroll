@@ -1,7 +1,7 @@
 // Page templates apply to every Page; content-type restrictions filter choices.
 
 import { useEffect, useState } from 'react';
-import { contentTypeAllowsTemplate, type ContentType, type PageTemplate } from '@typeroll/shared';
+import { contentTypeAllowsTemplate, countBlockH1s, isRepeatedPageTitle, pageBodyH1s, resolveTemplateH1Conflict, type Block, type ContentType, type PageTemplate } from '@typeroll/shared';
 import { ExternalLink } from 'lucide-react';
 
 interface Props {
@@ -11,10 +11,34 @@ interface Props {
   contentType?: string;
   defaultTemplate?: string;
   onChange: (template: string) => void;
+  /** The page's current blocks and title: with `onFixHeadings`, a template that shows the title as H1 offers to fix the page's own H1s. */
+  blocks?: Block[];
+  pageTitle?: string;
+  /** Replaces the page's blocks with the fixed ones (lib: resolveTemplateH1Conflict). */
+  onFixHeadings?: (blocks: Block[]) => void;
 }
 
-export default function TemplatePicker({ siteId, currentTemplate, contentType = 'page', defaultTemplate, onChange }: Props) {
+/**
+ * The page's own H1s that clash with a template showing the title as H1, and
+ * the button text for the one-step fix: a heading that only repeats the title
+ * is removed, any other H1 becomes an H2. Null when nothing clashes.
+ */
+export function templateHeadingConflict(template: Pick<PageTemplate, 'blocks'> | undefined, blocks: Block[] | undefined, title: string): { headings: string[]; action: string } | null {
+  if (!template || !blocks || !countBlockH1s(template.blocks ?? [])) return null;
+  const h1s = pageBodyH1s(blocks);
+  if (!h1s.length) return null;
+  const repeated = new Set<string>();
+  const walk = (list: Block[]) => { for (const block of list) { if (isRepeatedPageTitle(block, title)) repeated.add(block.id); walk(block.children ?? []); for (const slot of block.slots ?? []) walk(slot); } };
+  walk(blocks);
+  const removed = h1s.filter(h1 => repeated.has(h1.block_id)).length;
+  const action = removed === h1s.length ? (removed === 1 ? 'Remove the repeated title' : 'Remove the repeated titles')
+    : removed ? 'Remove the repeated title, change the rest to H2' : 'Change to H2';
+  return { headings: h1s.map(h1 => h1.text ? `“${h1.text}”` : h1.type === 'template/page_title' ? 'the Page title block' : 'an H1 in the HTML'), action };
+}
+
+export default function TemplatePicker({ siteId, currentTemplate, contentType = 'page', defaultTemplate, onChange, blocks, pageTitle = '', onFixHeadings }: Props) {
   const [templates, setTemplates] = useState<PageTemplate[]>([]);
+  const [allTemplates, setAllTemplates] = useState<PageTemplate[]>([]);
   const [selected, setSelected] = useState<string>(currentTemplate ?? '');
   const [type, setType] = useState<ContentType | undefined>();
   const [loading, setLoading] = useState(true);
@@ -31,12 +55,16 @@ export default function TemplatePicker({ siteId, currentTemplate, contentType = 
       .then(([data, definitions]) => {
         const definition = (definitions.content_types as ContentType[]).find(type => type.id === contentType);
         setType(definition);
+        setAllTemplates(data.templates as PageTemplate[]);
         setTemplates((data.templates as PageTemplate[]).filter(template => template.status === 'published' && definition && contentTypeAllowsTemplate(definition, template)));
         setLoading(false);
       }).catch(error => { if (error.name !== 'AbortError') { setError(error.message); setLoading(false); } });
     return () => controller.abort();
   }, [siteId, contentType]);
   useEffect(() => { setSelected(currentTemplate ?? ''); }, [currentTemplate]);
+  // The template the page uses: its own choice, else the content type's default.
+  const effectiveId = selected || type?.template || defaultTemplate;
+  const conflict = onFixHeadings ? templateHeadingConflict(allTemplates.find(template => template.id === effectiveId), blocks, pageTitle) : null;
 
   return (
     <div style={shell}>
@@ -69,8 +97,17 @@ export default function TemplatePicker({ siteId, currentTemplate, contentType = 
           </select>
           {selected && (
             <p style={muted}>
-              The page's blocks render where the template's <code>template_content_slot</code> sits.
+              The page's own blocks appear where the template's Page content block is.
             </p>
+          )}
+          {conflict && (
+            <div role="status" data-template-heading-conflict style={conflictBox}>
+              <p style={{ margin: 0 }}>
+                This template shows the page title as the main heading (H1), and a page has only one H1.
+                The page's own H1 {conflict.headings.length === 1 ? 'heading' : 'headings'} {conflict.headings.join(', ')} must go or become H2 before the page can be saved.
+              </p>
+              <button type="button" className="btn btn--secondary" style={fixButton} onClick={() => onFixHeadings!(resolveTemplateH1Conflict(blocks ?? [], pageTitle))}>{conflict.action}</button>
+            </div>
           )}
         </>
       )}
@@ -101,3 +138,8 @@ const muted: React.CSSProperties = {
 };
 const link: React.CSSProperties = { color: '#a5b4fc' };
 const errorMsg: React.CSSProperties = { marginTop: 8, color: '#ef4444', fontSize: '.85rem' };
+const conflictBox: React.CSSProperties = {
+  display: 'grid', gap: 8, marginTop: 8, padding: '.6rem .7rem', borderRadius: 6, fontSize: '.82rem', lineHeight: 1.45,
+  color: '#fde68a', background: 'rgba(245, 158, 11, .1)', border: '1px solid rgba(245, 158, 11, .45)',
+};
+const fixButton: React.CSSProperties = { justifySelf: 'start', minHeight: 36 };

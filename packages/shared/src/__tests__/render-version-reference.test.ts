@@ -231,6 +231,22 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     name: 'core__show_if--site-field', from: 15, options: SITE_FIELDS,
     block: { id: 'ref', type: 'core/show_if', data: { condition: 'site.fields.show_booking' }, children: [{ id: 'ref-child', type: 'core/prose', data: { html: '<p>Book a time</p>' } }] },
   },
+  // Render version 31: a list's pictures cropped to one shape (image-shape.ts).
+  {
+    name: 'core__gallery--square', from: 31,
+    block: { id: 'ref', type: 'core/gallery', data: { image_shape: 'square', items: [{ src: '/media/portrait.jpg', alt: 'Portrait' }, { src: '/media/landscape.jpg', alt: 'Landscape' }] } },
+  },
+  {
+    name: 'core__page_list--wide-covers', from: 31,
+    options: { pageSource: () => [{ id: 'one', title: 'One', url: '/news/one/', image: '/media/portrait.jpg' }, { id: 'two', title: 'Two', url: '/news/two/', image: '/media/landscape.jpg' }] },
+    block: { id: 'ref', type: 'core/page_list', data: { content_type: 'news', image_shape: 'wide' } },
+  },
+  // Render version 31: a Block menu without a chosen width folds by its number of links.
+  {
+    name: 'core__navigation_menu--six-links', from: 31,
+    block: { id: 'ref', type: 'core/navigation_menu', data: {}, slots: [[{ id: 'ref-links', type: 'core/navigation_links', data: { direction: 'row',
+      links: ['Home', 'Work', 'Team', 'News', 'Jobs', 'Contact'].map(label => ({ label, href: `/${label.toLowerCase()}/` })) } }], []] },
+  },
 ];
 
 function render(type: BlockType, renderVersion: number, sample?: Block, options: Partial<RenderBlocksOptions> = {}): string {

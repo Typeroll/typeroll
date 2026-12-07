@@ -11,7 +11,7 @@ test('shared footer spacing persists and the editor explains a zero-space ending
     await gotoReady(page, '/app/sites/default/settings?section=design');
     await page.locator('#setting-footer-spacing-mobile').fill('lg');
     await page.locator('#setting-footer-spacing-laptop').fill('xl');
-    await page.getByRole('button', { name: 'Save Design', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     expect((await e2eStore.read(settingsDoc)).footer_spacing).toEqual({ mobile: 'lg', laptop: 'xl' });
     await page.reload();

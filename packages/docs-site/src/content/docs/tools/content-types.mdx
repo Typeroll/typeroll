@@ -23,6 +23,12 @@ or publication status. Choose **Content types** to create or edit a type.
 Each page already has its title, slug, block body, SEO settings and status;
 do not add duplicate custom fields for these values.
 
+In **New content type**, start with the singular and plural names. From Core
+0.3.96 the form makes the ID from the singular name (“Nyhet” → `nyhet`) and
+the URL pattern from the plural name (“Nyheter” → `/nyheter/{slug}`), and each
+new field's ID from its label. Change them before saving if needed; the type
+ID cannot be changed later. An ID the server refuses is marked at its input.
+
 On a saved page, use **Content type** in its metadata to change type. Save or
 discard pending edits first. The page keeps its identity, body, status and
 existing URL. Fill in the new type’s required fields before saving the change. Fields removed by the change remain in revision history.
@@ -197,6 +203,14 @@ features. Product-specific app recipes are available through
 `read_app_documentation` when the relevant app is installed and enabled.
 
 ## Present structured fields
+
+A custom field is saved with each Page but shows on it only where the Page's
+template has a block for it. With **Page body only** as the default template,
+visitors see none of the fields. Under **Shown on the page**, the content type
+editor names the fields its default template leaves out and adds them in one
+step: to the default template, just before the Page content block, or, without
+a default template, in a new template made the default, after the Page's own
+content. Rich text, files, lists and objects need a block of their own.
 
 Use the native [Page field list](../blocks/library/#structured-page-fields-without-empty-labels)
 in a shared Page template to show labels and typed values without empty rows.

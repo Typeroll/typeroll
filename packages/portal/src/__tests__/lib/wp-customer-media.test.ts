@@ -17,7 +17,8 @@ import { ConnectionError, connectionPath, sealCredentials } from '../../lib/publ
 import { WPMediaTransfer } from '../../lib/wp/media';
 import { runMigrationPreflight } from '../../lib/migration-preflight';
 
-const bytes = Buffer.from('synthetic-image');
+/** A PNG's signature, then synthetic data: imports check that an image is image data. */
+const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('synthetic-image')]);
 const url = 'https://wordpress.example.com/uploads/photo.png';
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore();
@@ -61,7 +62,9 @@ it.each(['url', 'item'] as const)('imports WordPress %s media directly to custom
   expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(1);
   expect(copyWithTransferService).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();
-  expect(vi.mocked(S3Client.prototype.send).mock.calls.some(([command]) => command instanceof GetObjectCommand)).toBe(false);
+  // The worker hashed the file: the portal reads only a picture's header, pinned to the verified version.
+  const reads = vi.mocked(S3Client.prototype.send).mock.calls.map(([command]) => command).filter(command => command instanceof GetObjectCommand) as GetObjectCommand[];
+  expect(reads.map(read => [read.input.Range, read.input.IfMatch])).toEqual([['bytes=0-63', '"synthetic-etag"']]);
 });
 
 it.each(['url', 'item'] as const)('blocks %s imports before connecting storage, even with configured draft storage', async kind => {
@@ -159,6 +162,27 @@ it('leaves no new media record after a permanent copy failure', async () => {
   expect(await response.json()).toMatchObject({ code: 'media_source_unavailable' });
   expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
   expect(vi.mocked(S3Client.prototype.send).mock.calls.some(([command]) => command instanceof DeleteObjectCommand)).toBe(true);
+  expect(await getStore().listDocs('publishing_media_migrations')).toHaveLength(0);
+});
+
+it.each([
+  ['media_not_an_image', 'photo.png', 'image/png', Buffer.from('<!doctype html><html><body>Not found</body></html>')],
+  ['media_heic_renamed', 'IMG_2043.jpg', 'image/jpeg', Buffer.from('00000024667479706865696300000000' + '6d6966314d6950726d6961664d694842' + '686569630000' + '0c236d657461', 'hex')],
+] as const)('refuses an imported picture that fails the content check with 422 %s and leaves no record', async (code, name, contentType, body) => {
+  await connect();
+  const sha = createHash('sha256').update(body).digest('hex');
+  vi.mocked(copyWithTransferService).mockResolvedValueOnce({ protocol: 1, id: 'synthetic-request', sha256: sha, size: body.length, etag: '"imported"' } as never);
+  const send = vi.mocked(S3Client.prototype.send);
+  send.mockImplementation(async command => command instanceof GetObjectCommand
+    ? { Body: { transformToByteArray: async () => body.subarray(0, 64) }, ContentLength: Math.min(body.length, 64), ETag: '"imported"' } : {});
+  const { POST } = await import('../../pages/api/v1/sites/[siteId]/media/import');
+  const response = await POST(importRequest({ source_url: `https://source.example.com/${name}`, content_type: contentType }));
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ code });
+  const reads = send.mock.calls.map(([command]) => command).filter(command => command instanceof GetObjectCommand) as GetObjectCommand[];
+  expect(reads.map(read => [read.input.Range, read.input.IfMatch])).toEqual([['bytes=0-63', '"imported"']]);
+  expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
+  expect(send.mock.calls.some(([command]) => command instanceof DeleteObjectCommand)).toBe(true);
   expect(await getStore().listDocs('publishing_media_migrations')).toHaveLength(0);
 });
 

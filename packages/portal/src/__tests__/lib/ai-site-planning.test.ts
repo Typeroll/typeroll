@@ -37,11 +37,11 @@ async function enable(mode: 'all' | 'selected') {
   await setAiSiteAccess(ORG, { userId: 'owner' }, mode === 'all' ? { mode } : { mode, site_ids: [EXISTING] });
 }
 
-async function plan() {
+async function plan(extra: Record<string, string> = {}) {
   const { POST } = await import('../../pages/api/sites/create-and-plan');
   const response = await POST({
     request: new Request('https://portal.test/api/sites/create-and-plan', {
-      method: 'POST', body: new URLSearchParams({ name: 'Harbor Bakery', business_description: 'A bakery by the harbor.' }),
+      method: 'POST', body: new URLSearchParams({ name: 'Harbor Bakery', business_description: 'A bakery by the harbor.', ...extra }),
     }),
     cookies: { get: () => undefined },
     redirect: (url: string) => new Response(null, { status: 302, headers: { location: url } }),
@@ -75,6 +75,13 @@ describe('planning a new site with AI', () => {
     expect(started).toHaveLength(1);
     const { isAiEnabledForSite } = await import('../../lib/ai/organization-ai');
     expect(await isAiEnabledForSite({ orgId: ORG, siteId: 'harbor-bakery' })).toBe(true);
+  });
+
+  it('creates the site in the language the form chose', async () => {
+    await enable('all');
+    expect((await plan({ language: 'sv' })).status).toBe(302);
+    expect(await (await store()).getDoc(paths.settings(ORG, 'harbor-bakery'))).toMatchObject({ language: 'sv', time_zone: 'Europe/Stockholm' });
+    expect((await plan({ language: 'Swedish' })).status).toBe(400);
   });
 
   it('reports whether new Sites are covered', async () => {

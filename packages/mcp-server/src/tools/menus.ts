@@ -16,7 +16,7 @@ const MENU_MODEL =
   '`url` (href and label; an external address, a path or an #anchor), `children` (page_id; lists that page\'s published child pages automatically: with a label they form a submenu under it, without one they sit in place) ' +
   'and `heading` (label only, no link; a column title in a wide submenu). Any item may set `description` (a short line in submenus), `icon` and `link_rel`. Items with `children` get a submenu. ' +
   'Locations: `primary` (header), `footer` and `mobile`, or another short lowercase name; one menu per location per site. A site can have any number of menus: a menu without locations is shown by its id (menu: "<id>"). To put your own menu in a location another menu fills (a new site\'s `primary` and `footer` menus fill those two), save it with take_locations: true: the location moves to your menu and the other menu keeps its items, so nothing has to be deleted first. ' +
-  '`auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically. ' +
+  '`auto_add_pages: true` appends new top-level published pages (other than the home page) to the end automatically; from render version 31 only ordinary Pages, never records of a content type such as news posts. ' +
   'To show a menu, use a `core/navigation_links` block with data { source: "menu", menu: "location:primary" } (or a menu id) and optionally `submenus`: auto (dropdown in a row, accordion in a column and the mobile drawer), dropdown, accordion, expanded or none. It needs render version 15 (read_site_settings → render.version; raise it with tr-upgrade-rendering).';
 
 // Nested items have the same shape; they stay untyped here so the schema is

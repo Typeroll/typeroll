@@ -128,7 +128,8 @@ test('create a form, attach an email action, and manage a submission on mobile',
 
   await page.setViewportSize({ width: 390, height: 844 });
   await submissionToggle.click();
-  await expect(page.locator('.submission-data')).toContainText('email');
+  // The answer is named by its field label, with the field name beside it.
+  await expect(page.locator('.submission-data dt')).toHaveText('Emailemail');
   await expect(page.locator('.submission-data')).toContainText('mobile@example.test');
   await expect(page.getByRole('button', { name: 'Delete submission' })).toHaveCSS('width', '40px');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

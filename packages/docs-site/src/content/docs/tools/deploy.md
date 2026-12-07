@@ -70,8 +70,10 @@ acknowledgement. Dry runs, `get_preview_link` (including
 verification retry of an already-confirmed job does not ask again. Use
 `get_preview_link` with `include_working_copy: true` to review changes on a
 live site without publishing. A production `rebuild_deploy` workflow takes the
-same `confirm_live_domains: true` in its config. In the portal, the Publish
-button names the live domains in its confirmation before it publishes.
+same `confirm_live_domains: true` in its config. In the portal, every Publish
+control asks in the page before it publishes: the question names the live
+domains, or the site's test address before a domain is live, and says that the
+saved content is built and published.
 
 ### Dry runs
 

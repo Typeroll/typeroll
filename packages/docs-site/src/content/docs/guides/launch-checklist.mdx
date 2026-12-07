@@ -5,8 +5,10 @@ description: Check a site before it goes live with the launch readiness report, 
 
 The launch readiness report lists what a site still needs to be found, shared
 and understood. Each item is either a **warning** or a **suggestion**, with a
-one-line fix and a link to its section on this page. Nothing in the report
-blocks a publication, and a clean report is not approval to publish.
+one-line fix and a link to its section on this page. The report itself never
+blocks a publication, and a clean report is not approval to publish; a missing
+home page at `/` is reported here because the publication's own checks stop
+without one.
 
 Run it before the first production publication, again after it, and after
 larger changes such as a redesign or a migration.
@@ -15,7 +17,9 @@ larger changes such as a redesign or a migration.
 
 - **Portal:** on the site's overview page, select **Check readiness** in the
   **Launch readiness** panel. The report runs when you ask for it, not after
-  every publication.
+  every publication. The portal says what to do in plain words, with a button
+  that opens the screen or setting that fixes each item; API and MCP keep the
+  settings keys shown below.
 - **AI agent:** ask it to run `read_site_readiness`. The
   [bundled recipes](../../skills/overview/) for new sites, migrations and
   redesigns end with this step.
@@ -90,8 +94,10 @@ colour.
 The home page's meta description is the text search engines most often show
 for the site's name.
 
-- **Warning** when there is no published home page at `/`, or no description
-  at all.
+- **Warning** when there is no published home page at `/` (code
+  `home_page_missing`: a publication stops until there is one), or no
+  description at all. A site created before new sites got a page at `/`
+  publishes its Home there, so the report counts it as the home page too.
 - **Suggestion** when the home page uses the site-wide fallback description.
 
 **Fix:** write a specific **Meta description** for the home page in the editor's
@@ -120,9 +126,10 @@ one per line.
 **Warning** when no favicon is set: browsers and Google search results then show
 a generic icon.
 
-**Fix:** upload a square icon and enter its address in **Site settings →
-General → Favicon URL**. Add the 180 × 180 Apple touch icon and the
-192 × 192 app icon at the same time.
+**Fix:** choose or upload a square icon under **Site settings → General →
+Favicon** (`favicon`). Add the 180 × 180 home screen icon for Apple devices
+and the 192 × 192 app icon at the same time. Each field can also take an image
+address under **Use a URL instead**.
 
 ## Analytics consent
 
@@ -256,14 +263,27 @@ links and lower-case brackets such as `[note]` are not placeholders.
 
 **Fix:** replace each placeholder with the real text, or remove the block.
 
+## Empty required fields
+
+**Warning** when a block on a live page, a published global block (the header
+and footer included) or a published page template has a required field left
+empty: an Image, Video or Audio block without a file, a Button without a link,
+a Form block without a form, or a required field of a site block type. The
+published site leaves such a block out or shows an empty frame. The report
+names the page and the block with a link that opens the block in the editor.
+The publication lists them too (`warnings` and `empty_required_fields` on the
+deploy job); nothing is blocked.
+
+**Fix:** open each block and fill in the field, or remove the block.
+
 ## Time zone
 
 **Warning** when the site shows opening hours or dated snippets but has no time
 zone, which only older sites lack. Which entry is today's, and whether the
 business is open now, depend on it.
 
-**Fix:** choose the site's time zone in **Site settings → SEO**, next to
-**Language**. It
+**Fix:** choose the site's time zone in **Site settings → General**, next to
+**Site language**. It
 decides which day and hour it is at the business.
 
 ## Duplicate titles

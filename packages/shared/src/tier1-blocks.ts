@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -144,7 +144,7 @@ const container: BlockType = {
     { name: 'layout', type: 'select', label: 'Layout', options: ['flex', 'flow'], default: 'flex' },
     { name: 'rhythm', type: 'select', label: 'Content spacing', options: ['default', 'article'], default: 'default' },
     { name: 'direction', type: 'select', label: 'Direction', options: ['row', 'column'], default: 'column', responsive: true },
-    { name: 'wrap', type: 'select', label: 'Wrap', options: ['nowrap', 'wrap'], default: 'wrap', responsive: true },
+    { name: 'wrap', type: 'select', label: 'Wrap', options: ['nowrap', 'wrap'], option_labels: ['Keep on one line', 'Wrap onto more lines'], default: 'wrap', responsive: true },
     { name: 'gap', type: 'select', label: 'Gap', options: ['auto', 'none', 'xs', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true },
     { name: 'align_main', type: 'select', label: 'Main-axis alignment',
       options: ['start', 'center', 'end', 'space-between', 'space-around'], default: 'start', responsive: true },
@@ -170,7 +170,7 @@ const container: BlockType = {
     ...focalPointFields,
     { name: 'background_fit', type: 'select', label: 'Background fit', options: ['cover','contain'], default: 'cover', responsive: true, responsive_css: { cover:'background-size:cover;',contain:'background-size:contain;background-repeat:no-repeat;' } },
     { name: 'background_image', type: 'image', label: 'Background image' },
-    { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], default: 'auto' },
+    { name: 'min_height', type: 'select', label: 'Minimum height', options: ['auto', 'sm', 'md', 'lg', 'screen'], option_labels: ['Content', 'Small', 'Medium', 'Large', 'Full screen'], default: 'auto' },
     { name: 'text_color', type: 'color', label: 'Text color', min_render_version: 16 },
     // Render version 26: a card in a grid with one link destination opens it from anywhere (clickable-cards.ts).
     { name: 'clickable', type: 'select', label: 'Clickable card', options: ['auto', 'off'], option_labels: ['Automatic (in a grid, a card whose links all go to one address opens it from anywhere on the card)', 'Off (only the links themselves are clickable)'], default: 'auto', min_render_version: 26,
@@ -442,14 +442,14 @@ const iconBox: BlockType = {
     { name: 'text', type: 'richtext', label: 'Body text' },
     { name: 'link', type: 'url', label: 'Link to' },
     { name: 'link_label', type: 'text', label: 'Link label', default: 'Learn more', ui_text: 'learn_more' },
-    { name: 'layout', type: 'select', label: 'Layout', options: ['icon-top', 'icon-left', 'icon-right'], default: 'icon-top', responsive: true,
+    { name: 'layout', type: 'select', label: 'Layout', options: ['icon-top', 'icon-left', 'icon-right'], option_labels: ['Icon above the text', 'Icon left of the text', 'Icon right of the text'], default: 'icon-top', responsive: true,
       // Token → flex-direction. The mobile baseline is handled by the
       // [style*="--layout:…"] rules below; these drive the per-breakpoint
       // overrides (icon-top on mobile, icon-left on tablet, …).
       responsive_css: { 'icon-top': '--layout-dir: column;', 'icon-left': '--layout-dir: row;', 'icon-right': '--layout-dir: row-reverse;' } },
     { name: 'align', type: 'select', label: 'Alignment', options: ['left', 'center'], default: 'left', responsive: true,
       responsive_css: { 'left': '--align-text: left; --align-items: flex-start;', 'center': '--align-text: center; --align-items: center;' } },
-    { name: 'vertical_align', type: 'select', label: 'Vertical alignment (icon beside the text)', options: ['top', 'center', 'end'], default: 'top', min_render_version: 16 },
+    { name: 'vertical_align', type: 'select', label: 'Vertical alignment (icon beside the text)', options: ['top', 'center', 'end'], option_labels: ['Top', 'Middle', 'Bottom'], default: 'top', min_render_version: 16 },
   ],
   template: `<div data-block="icon_box" data-icon-style="{{icon_style}}" data-whole-link="{{whole_card_link}}" data-shadow="{{shadow}}" style="--layout:{{layout}};--align:{{align}};--icon-color:{{icon_color}};--icon-bg:{{icon_bg}};--card-background:{{background}}">
   <div class="block-iconbox-icon" data-icon="{{icon}}">{{{icon_svg}}}</div>
@@ -544,13 +544,13 @@ const hero: BlockType = {
     { name: 'video_phone', type: 'url', label: 'Video file on phones (optional)', media: 'video',
       help: 'A smaller copy of the video above for screens up to 767 pixels wide, often upright (about 720 pixels wide). Phones then do not download the large video. Used only with a video file above.' },
     { name: 'layout', type: 'select', label: 'Layout',
-      options: ['split-left', 'split-right', 'centered', 'full-image'], default: 'centered', responsive: true },
+      options: ['split-left', 'split-right', 'centered', 'full-image'], option_labels: ['Text left, image right', 'Image left, text right', 'Centered', 'Image behind the text'], default: 'centered', responsive: true },
     ...focalPointFields,
     { name: 'image_fit', type: 'select', label: 'Background image fit', options: ['cover','contain'], default: 'cover', responsive: true, responsive_css: { cover:'--hero-fit:cover;', contain:'--hero-fit:contain;' } },
     { name: 'aspect_ratio', type: 'select', label: 'Aspect ratio', options: ['auto','21:9','16:9','4:3','1:1'], default: 'auto', responsive: true, responsive_css: Object.fromEntries(Object.entries({auto:'auto','21:9':'21/9','16:9':'16/9','4:3':'4/3','1:1':'1'}).map(([key,value])=>[key,`aspect-ratio:${value};`])) },
-    { name: 'text_vertical', type: 'select', label: 'Text position', options: ['start','center','end'], default: 'center', responsive: true, responsive_css: { start:'--hero-align:start;',center:'--hero-align:center;',end:'--hero-align:end;' } },
+    { name: 'text_vertical', type: 'select', label: 'Text position', options: ['start','center','end'], option_labels: ['Top', 'Middle', 'Bottom'], default: 'center', responsive: true, responsive_css: { start:'--hero-align:start;',center:'--hero-align:center;',end:'--hero-align:end;' } },
     { name: 'text_align', type: 'select', label: 'Text alignment', options: ['start','center','end'], default: 'start', responsive: true, responsive_css: { start:'--hero-justify:start;--hero-text-align:start;',center:'--hero-justify:center;--hero-text-align:center;',end:'--hero-justify:end;--hero-text-align:end;' } },
-    { name: 'height', type: 'select', label: 'Height', options: ['auto', 'half-screen', 'screen'], default: 'auto' },
+    { name: 'height', type: 'select', label: 'Height', options: ['auto', 'half-screen', 'screen'], option_labels: ['Content', 'Half the screen', 'Full screen'], default: 'auto' },
     { name: 'width', type: 'select', label: 'Content width', options: ['narrow', 'normal', 'wide'], default: 'normal', min_render_version: 14 },
     { name: 'overlay_opacity', type: 'number', label: 'Overlay opacity (0-100)', default: 0, min: 0, max: 100 },
     { name: 'background', type: 'color', label: 'Background color' },
@@ -816,7 +816,8 @@ const teamMember: BlockType = {
     { name: 'socials', type: 'array', label: 'Social links',
       fields: [
         { name: 'network', type: 'select', label: 'Network',
-          options: ['twitter', 'linkedin', 'github', 'instagram', 'facebook', 'youtube', 'website', 'email'] },
+          options: ['twitter', 'linkedin', 'github', 'instagram', 'facebook', 'youtube', 'website', 'email'],
+          option_labels: ['X (Twitter)', 'LinkedIn', 'GitHub', 'Instagram', 'Facebook', 'YouTube', 'Website', 'Email'] },
         { name: 'url', type: 'url', label: 'URL' },
       ] },
     { name: 'link', type: 'url', label: 'Profile link' },
@@ -1008,7 +1009,7 @@ const postCard: BlockType = {
     { name: 'download_behavior', type: 'select', label: 'Download link behavior', options: ['navigate', 'download'], default: 'navigate' },
     { name: 'download_label', type: 'text', label: 'Download label', default: 'Download PDF', ui_text: 'download_pdf' },
     { name: 'show_image', type: 'boolean', label: 'Show image', default: true },
-    { name: 'missing_image', type: 'select', label: 'When the image is missing', options: ['omit', 'placeholder'], default: 'omit' },
+    { name: 'missing_image', type: 'select', label: 'When the image is missing', options: ['omit', 'placeholder'], option_labels: ['Leave the image out', 'Show a placeholder'], default: 'omit' },
     { name: 'placeholder_icon', type: 'icon', label: 'Placeholder icon (optional)' },
     { name: 'placeholder_background', type: 'color', label: 'Placeholder background' },
     { name: 'placeholder_color', type: 'color', label: 'Placeholder icon color' },
@@ -1270,7 +1271,7 @@ const navigation: BlockType = {
       { name: 'href', type: 'url', label: 'Link', required: true },
       { name: 'link_rel', type: 'text', label: 'Link relationship (e.g. nofollow sponsored)' },
     ] },
-    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['never', '576', '768', '769', '1024'], default: '1024', min_render_version: 16 },
+    { name: 'collapse_below', type: 'select', label: 'Collapse below (px)', options: ['never', '576', '768', '769', '1024'], option_labels: ['Never', '576 px', '768 px', '769 px', '1024 px'], default: '1024', min_render_version: 16 },
     { ...pixels('toggle_size_px', 'Menu symbol size (px)', 12, 64), min_render_version: 16 },
     { ...pixels('gap_px', 'Link gap (px)', 0, 120), min_render_version: 16 },
     { name: 'color', type: 'color', label: 'Link color', min_render_version: 16 },
@@ -1391,12 +1392,12 @@ const video: BlockType = {
     { name: 'caption', label: 'Caption', selector: '.block-video-caption', target: 'text', min_render_version: 16 },
   ],
   schema: [
-    { name: 'source', type: 'select', label: 'Source', options: ['youtube', 'vimeo', 'url'], default: 'youtube' },
+    { name: 'source', type: 'select', label: 'Source', options: ['youtube', 'vimeo', 'url'], option_labels: ['YouTube', 'Vimeo', 'Video file'], default: 'youtube' },
     { name: 'video_url', type: 'url', label: 'Video URL', media: 'video', help: 'A YouTube or Vimeo address, or a video file from the media library.' },
     { name: 'poster', type: 'image', label: 'Poster image' },
     { name: 'sources', type: 'array', label: 'Sizes and formats (video files)', min_render_version: 14,
       help: 'The same video in several widths and formats (MP4, WebM). The browser picks the smallest that is sharp on the screen. Advanced Design fills this in.',
-      fields: [{ name: 'src', type: 'url', label: 'File', media: 'video' }, { name: 'width', type: 'number', label: 'Width (px)', min: 1, max: 7680 }, { name: 'type', type: 'select', label: 'Format', options: ['video/mp4', 'video/webm'] }] },
+      fields: [{ name: 'src', type: 'url', label: 'File', media: 'video' }, { name: 'width', type: 'number', label: 'Width (px)', min: 1, max: 7680 }, { name: 'type', type: 'select', label: 'Format', options: ['video/mp4', 'video/webm'], option_labels: ['MP4', 'WebM'] }] },
     { name: 'autoplay', type: 'boolean', label: 'Autoplay (muted)' },
     { name: 'loop', type: 'boolean', label: 'Loop' },
     { name: 'muted', type: 'boolean', label: 'Muted', default: true },
@@ -1451,13 +1452,15 @@ const form: BlockType = {
   category: 'content',
   container: false,
   schema: [
-    { name: 'form_id', type: 'text', label: 'Form id (from create_form)', required: true },
-    { name: 'submit_label', type: 'text', label: 'Submit button label' },
+    // The stored value is the form's id (create_form / Forms); the editor lists the site's forms by name.
+    { name: 'form_id', type: 'text', label: 'Form', required: true, options_source: 'forms' },
+    // Empty: the form's own submit text (render-form.ts renderFormHtml).
+    { name: 'submit_label', type: 'text', label: 'Submit button label', help: 'Leave empty to use the button text set on the form.' },
     // Render version 16: passed to formSource (render-form.ts formPresentationOptions).
     { name: 'max_width_px', type: 'number', label: 'Maximum width', min: 240, max: 2400, css_unit: 'px', min_render_version: 16 },
-    { name: 'align', type: 'select', label: 'Alignment', options: ['start', 'center', 'end'], default: 'start', min_render_version: 16 },
-    { name: 'submit_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end'], default: 'start', min_render_version: 16 },
-    { name: 'submit_width', type: 'select', label: 'Button width', options: ['auto', 'full'], default: 'auto', min_render_version: 16 },
+    { name: 'align', type: 'select', label: 'Alignment', options: ['start', 'center', 'end'], option_labels: ['Left', 'Center', 'Right'], default: 'start', min_render_version: 16 },
+    { name: 'submit_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end'], option_labels: ['Left', 'Center', 'Right'], default: 'start', min_render_version: 16 },
+    { name: 'submit_width', type: 'select', label: 'Button width', options: ['auto', 'full'], option_labels: ['Fit the text', 'Full width'], default: 'auto', min_render_version: 16 },
   ],
   // Rendered via RenderBlocksOptions.formSource (Forms 2.0): the caller
   // loads the Form doc, mints the submit token, prerenders static steps
@@ -1501,7 +1504,7 @@ const mediaCard: BlockType = {
     { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], default: 'contain' },
     { name: 'image_alt', type: 'text', label: 'Image alt text' },
     { name: 'image_side', type: 'select', label: 'Image side', options: ['right', 'left'], default: 'right' },
-    { name: 'image_width', type: 'select', label: 'Image width', options: ['third', 'two-fifths', 'half'], default: 'two-fifths' },
+    { name: 'image_width', type: 'select', label: 'Image width', options: ['third', 'two-fifths', 'half'], option_labels: ['One third', 'Two fifths', 'Half'], default: 'two-fifths' },
     { name: 'eyebrow', type: 'text', label: 'Eyebrow', min_render_version: 16 },
     { name: 'heading', type: 'text', label: 'Heading' },
     { name: 'heading_level', type: 'select', label: 'Heading level', options: ['h2', 'h3'], default: 'h2' },
@@ -1513,7 +1516,7 @@ const mediaCard: BlockType = {
     { name: 'actions_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end', 'stretch'], default: 'start', min_render_version: 16 },
     { name: 'background', type: 'color', label: 'Card background' },
     { name: 'radius', type: 'select', label: 'Corner radius', options: ['none', 'md', 'lg', 'xl'], default: 'lg' },
-    { name: 'vertical_align', type: 'select', label: 'Vertical alignment', options: ['center', 'top', 'end'], default: 'center', min_render_version: 16 },
+    { name: 'vertical_align', type: 'select', label: 'Vertical alignment', options: ['center', 'top', 'end'], option_labels: ['Middle', 'Top', 'Bottom'], default: 'center', min_render_version: 16 },
     { name: 'stack_order', type: 'select', label: 'Stacked order (mobile)', options: ['image-first', 'text-first'], default: 'image-first', min_render_version: 16 },
     { name: 'gap', type: 'select', label: 'Column gap', options: ['auto', 'sm', 'md', 'lg', 'xl'], default: 'auto', responsive: true, responsive_css: gapTokenCss('--mc-gap'), min_render_version: 16 },
     { ...pixels('padding_px', 'Padding (px)', 0, 120), min_render_version: 16 },
@@ -1602,7 +1605,7 @@ const featureRow: BlockType = {
     { name: 'image_aspect', type: 'select', label: 'Image aspect', options: ['auto', 'landscape', 'square', 'portrait'], default: 'auto', min_render_version: 16 },
     { name: 'image_fit', type: 'select', label: 'Image fit (with an image aspect)', options: ['cover', 'contain'], default: 'cover', min_render_version: 16 },
     // `end` renders from render version 16.
-    { name: 'vertical_align', type: 'select', label: 'Vertical alignment', options: ['center', 'top', 'end'], default: 'center' },
+    { name: 'vertical_align', type: 'select', label: 'Vertical alignment', options: ['center', 'top', 'end'], option_labels: ['Middle', 'Top', 'Bottom'], default: 'center' },
     { name: 'text_align', type: 'select', label: 'Text alignment', options: ['start', 'center', 'end'], default: 'start', responsive: true, min_render_version: 16,
       responsive_css: { start: '--frow-text-align:start;', center: '--frow-text-align:center;', end: '--frow-text-align:end;' } },
     { name: 'actions_align', type: 'select', label: 'Button alignment', options: ['start', 'center', 'end', 'stretch'], default: 'start', min_render_version: 16 },
@@ -1830,7 +1833,7 @@ const tableOfContents: BlockType = {
     { name: 'border', type: 'boolean', label: 'Border', default: true },
     { name: 'shadow', type: 'select', label: 'Shadow', options: ['none', 'subtle'], default: 'none' },
     { name: 'title', type: 'text', label: 'Title', default: 'On this page', ui_text: 'on_this_page' },
-    { name: 'levels', type: 'select', label: 'Heading levels', options: ['h2', 'h2-h3', 'h2-h4'], default: 'h2-h3' },
+    { name: 'levels', type: 'select', label: 'Heading levels', options: ['h2', 'h2-h3', 'h2-h4'], option_labels: ['Heading 2 only', 'Headings 2 and 3', 'Headings 2 to 4'], default: 'h2-h3' },
     { name: 'appearance', type: 'select', label: 'Appearance', options: ['card', 'plain'], default: 'card' },
     { name: 'mobile_display', type: 'select', label: 'Mobile display', options: ['visible', 'hidden'], default: 'visible' },
     { name: 'list_style', type: 'select', label: 'List style', options: ['numbered', 'plain', 'chevron'], default: 'numbered' },
@@ -2003,7 +2006,7 @@ const embed: BlockType = {
   category: 'content',
   container: false,
   schema: [
-    { name: 'html', type: 'textarea', label: 'HTML', default: '' },
+    { name: 'html', type: 'textarea', label: 'HTML', default: '', help: 'An iframe loads only from an allowed host: YouTube, Vimeo, Google (Maps), Calendly and the hosts added under Site settings › Advanced › Additional iframe hosts. On other hosts the published iframe stays empty.' },
     {
       name: 'js',
       type: 'textarea',
@@ -2018,7 +2021,7 @@ const embed: BlockType = {
       options: ['none', 'optional'],
       option_labels: ['Always', 'Only after the visitor accepts all cookies'],
       default: 'none',
-      help: 'Choose "Only after…" for a third-party widget that sets cookies or tracks visitors. Its HTML and JavaScript then stay off until the visitor accepts all cookies in the cookie banner; until then a short note with a button that opens the banner is shown. Needs the cookie banner (Settings → Cookie consent). Leave "Always" for a vendor snippet that asks for consent itself.',
+      help: 'Choose "Only after…" for a third-party widget that sets cookies or tracks visitors. Its HTML and JavaScript then stay off until the visitor accepts all cookies in the cookie banner; until then a short note with a button that opens the banner is shown. Needs the cookie banner (Site settings › Integrations). Leave "Always" for a vendor snippet that asks for consent itself.',
     },
     {
       name: 'consent_placeholder',
@@ -2453,6 +2456,37 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
   video.render_versions = [...(video.render_versions ?? []), {
     from: VIDEO_FACADE_FOCUS_RENDER_VERSION,
     styles: styles.replace(focus, '[data-block="video"] .tr-video-facade:focus-visible { outline:3px solid #111;outline-offset:3px;box-shadow:0 0 0 3px #fff; }'),
+  }];
+}
+
+// Render version 31: beside or above the text, a hero's aspect ratio shapes
+// its image, cropped by image_fit and the focal point, and the hero is as tall
+// as its content. Before, the ratio applied to the whole section: 4:3 made a
+// split hero 1080px tall on a 1440px screen, and on a phone the section
+// (overflow hidden) cut off the stacked image. A full-image hero keeps the
+// ratio for the whole hero.
+{
+  const split = '[data-block="hero"]:not([style*="--layout:full-image"])';
+  const ratios: Array<[string, string]> = [['21:9', '21/9'], ['16:9', '16/9'], ['4:3', '4/3'], ['1:1', '1']];
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_IMAGE_ASPECT_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_IMAGE_ASPECT_RENDER_VERSION - 1).styles}
+${split}[data-aspect] { aspect-ratio:auto; }
+${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:${ratio}; }`).join('\n')}
+${split}:is(${ratios.map(([token]) => `[data-aspect="${token}"]`).join(', ')}) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`,
+  }];
+}
+
+// Render version 31: the comma between a testimonial's role and company only
+// when it has both. The rule that was to hide it never matched (the separator
+// is never empty), so "Regular," was published for a role without a company.
+{
+  const template = blockOutputForVersion(testimonial, TESTIMONIAL_SEPARATOR_RENDER_VERSION - 1).template;
+  const separator = '{{role}}<span class="block-testimonial-sep">, </span>{{company}}';
+  if (!template.includes(separator)) throw new Error('tier1 render version 31: core/testimonial template lacks the role separator');
+  testimonial.render_versions = [...(testimonial.render_versions ?? []), {
+    from: TESTIMONIAL_SEPARATOR_RENDER_VERSION,
+    template: template.replace(separator, '{{role}}{{#role}}{{#company}}<span class="block-testimonial-sep">, </span>{{/company}}{{/role}}{{company}}'),
   }];
 }
 

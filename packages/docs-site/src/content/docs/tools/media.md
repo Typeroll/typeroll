@@ -120,7 +120,8 @@ itself. Make the link when the file is about to come, not in advance.
    `GET /api/v1/sites/{siteId}/media/upload-links/{link_id}`, until `status`
    is `uploaded`. Then use its `media_id`.
 
-A link takes one file: an image, a PDF, or an MP4 or WebM video up to 25 MB.
+A link takes one file: an image, a PDF, an MP4 or WebM video, or MP3, M4A or
+OGG audio, up to 25 MB.
 It works for 60 minutes by default and for at most 24 hours. A used link
 answers 409 and an expired one 410. `upload_url` holds a secret, so give it
 only to the person who adds the file.
@@ -256,12 +257,23 @@ regard to case.
 | `application/pdf`                          | `.pdf`                           |
 | `video/mp4`                                | `.mp4`, `.m4v`                   |
 | `video/webm`                               | `.webm`                          |
+| `audio/mpeg`                               | `.mp3`                           |
+| `audio/mp4`, `audio/x-m4a`                 | `.m4a`                           |
+| `audio/ogg`                                | `.ogg`, `.oga`                   |
 
-Uploads accept images, PDFs and MP4 or WebM video of these types, up to 25 MB
-per file. A longer or larger video is compressed to fit first (`ffmpeg` with
-H.264 for MP4 or VP9 for WebM; a 1080p clip of about 90 seconds fits at 2
-Mbit/s). Records from earlier imports can also be QuickTime video (`.mov`),
-audio (`.mp3`, `.wav`, `.ogg`) or fonts (`.woff`, `.woff2`).
+Uploads accept images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio of
+these types, up to 25 MB per file. Publishing serves audio as a passive file
+with its own type, like video. A longer or larger video is compressed to fit
+first (`ffmpeg` with H.264 for MP4 or VP9 for WebM; a 1080p clip of about 90
+seconds fits at 2 Mbit/s). Records from earlier imports can also be QuickTime
+video (`.mov`), WAV audio (`.wav`) or fonts (`.woff`, `.woff2`).
+
+A refused type answers 415 `media_type_unsupported` with an `error` that names
+what works, for example `MOV videos are not supported. Export the video as MP4
+(H.264) or WebM and upload that.` for an iPhone or iPad video
+(`video/quicktime`); Typeroll does not convert MOV. A file over 25 MB answers
+413 `media_too_large` with its size in MB. The portal says the same before
+sending the file.
 
 A block can offer the same video in several sizes and formats: `core/video`
 takes `sources` and sections, containers and calls to action take
@@ -501,6 +513,12 @@ build engine; missing variants can also be prepared at publication. PDFs need
 no image variants. Finalize does not encode images synchronously, publish a
 public URL or build the website. Repeating it is safe. A file that cannot be
 verified is not ready to select.
+
+A picture whose bytes are not image data, such as a text file named
+`photo.jpg`, is refused with HTTP 422 and `media_not_an_image`; a HEIC photo
+uploaded under another picture type (an iPhone photo renamed to `.jpg`) is
+refused with 422 and `media_heic_renamed`. Finalize reads only the first 64
+bytes for this check. Upload the picture again as JPEG, PNG, WebP, AVIF or GIF.
 
 Legacy files without a storage receipt use the compatibility finalize path to
 verify bytes and apply immutable cache metadata, then request migration to
@@ -800,6 +818,21 @@ AVIF, GIF and TIFF, including their supported MIME aliases. SVG stays vector.
 Other accepted storage types, such as HEIC, BMP and JPEG XL, do not gain
 automatic website-image conversion from the bundled build engine. Storage
 acceptance alone is not a guarantee of browser display or an installed decoder.
+
+HEIC (the iPhone camera's default) is the common case: only Safari shows it, so
+visitors using Chrome, Firefox or an Android phone see a broken image, and the
+build engine's image library cannot decode it to make web versions. In Safari
+(iPhone, iPad and Mac), the portal's media library and upload form convert a
+picture whose bytes are HEIC/HEIF to JPEG before it is sent: drawn the right
+way up at full size (scaled down only above Safari's canvas limit of about
+16.7 million pixels), at JPEG quality 0.9, under the same name with `.jpg`, and
+without the photo's metadata such as its location. The person is told
+"Converted from HEIC to JPEG". Where the browser cannot decode HEIC (Chrome,
+Firefox), the file is uploaded as it is. The portal warns when a HEIC picture
+is uploaded, opened in the media library or chosen in an image field, and a
+publication that contains one lists it among its warnings. Uploads through the
+API and MCP are never converted: export the picture as JPEG and upload that
+instead.
 
 ## Background preparation
 

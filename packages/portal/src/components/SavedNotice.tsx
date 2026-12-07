@@ -4,9 +4,14 @@ import { usePublishingReadiness } from './usePublishingReadiness';
 import { startPublication } from './startPublication';
 import { PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
 import type { DeployProgress } from './useDeployProgress';
+import { customerPhase, customerQueueNotice } from '../lib/publishing/customer-messages';
 
 interface Props { siteId: string; canPublish: boolean; version?: string }
-type Phase = 'saved' | 'publishing' | 'published' | 'failed';
+type Phase = 'saved' | 'starting' | 'publishing' | 'published' | 'failed';
+
+/** How long a notice that asks nothing urgent stays in view. Paused while pointed at, focused or hidden. */
+export const SAVED_NOTICE_VISIBLE_MS = 8000;
+const TICK_MS = 500;
 
 /** After a save: when visitors see it, and the choice to publish now or go on editing. */
 export default function SavedNotice({ siteId, canPublish, version }: Props) {
@@ -16,6 +21,8 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DeployProgress | null>(null);
   const dismissed = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  const pointed = useRef(false);
   const running = useRef<{ id: string; at: string; earlier: boolean; detail: SavedDetail } | null>(null);
   /** Something was saved while a publication was running. */
   const later = useRef<SavedDetail | null>(null);
@@ -83,16 +90,22 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     setPhase('published');
   }
 
-  async function publish() {
-    if (running.current) return;
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
+  async function publish(control?: HTMLElement) {
+    if (running.current || starting.current) return;
+    starting.current = true;
+    try { await startPublish(control); } finally { starting.current = false; }
+  }
+  async function startPublish(control?: HTMLElement) {
     setError(null);
     const current = await refresh();
     if (!current?.ready) return;
     const at = new Date().toISOString();
     try {
-      const started = await startPublication(siteId, current, 'Publish the saved site? Visitors see the new version when it finishes.');
-      if ('cancelled' in started) return;
-      if ('setupRequired' in started) { await refresh(); return; }
+      const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => { setProgress(null); setPhase('starting'); } });
+      if ('cancelled' in started) { setPhase(value => value === 'starting' ? 'saved' : value); return; }
+      if ('setupRequired' in started) { setPhase('saved'); await refresh(); return; }
       running.current = { id: started.jobId, at, earlier: started.alreadyRunning, detail: detail! };
       setProgress(null);
       setPhase('publishing');
@@ -103,25 +116,50 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     }
   }
 
-  function close() { dismissed.current = true; setDetail(null); }
+  function close() { dismissed.current = true; pointed.current = false; setDetail(null); }
+
+  // After a save or a finished publication the notice goes away on its own, so it
+  // never stays over the editor. It counts only while it can be seen and read: not
+  // while a dialog or the Publish menu hides it, nor while pointed at or focused.
+  const fades = Boolean(detail) && (phase === 'saved' || phase === 'published');
+  useEffect(() => {
+    if (!fades) return;
+    let shown = 0;
+    const timer = setInterval(() => {
+      const element = section.current;
+      if (!element) return;
+      if (getComputedStyle(element).display === 'none') { shown = 0; return; }
+      if (pointed.current || element.contains(document.activeElement)) return;
+      shown += TICK_MS;
+      if (shown >= SAVED_NOTICE_VISIBLE_MS) close();
+    }, TICK_MS);
+    return () => clearInterval(timer);
+  }, [fades, detail, phase]);
 
   if (!detail || !message) return null;
   const earlier = running.current?.earlier;
   const asks = message.publish && (phase === 'saved' || phase === 'failed');
+  const step = phase === 'publishing' ? customerPhase(progress) : null;
+  const queued = phase === 'publishing' ? customerQueueNotice(progress) : null;
   return (
-    <section className="saved-notice" aria-label="Saved changes">
+    <section ref={section} className="saved-notice" aria-label="Saved changes"
+      onPointerEnter={() => { pointed.current = true; }} onPointerLeave={() => { pointed.current = false; }}>
       <div role="status">
         {phase === 'saved' && <p>{message.text}</p>}
-        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{progress?.phase ? ` (${progress.phase})` : ''}</p>}
+        {phase === 'starting' && <p>Starting the publication…</p>}
+        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{step && !queued ? ` (${step})` : ''}</p>}
+        {queued && <p className="saved-notice__progress">{queued}</p>}
         {phase === 'published' && <p>{progress?.warnings?.length ? 'Published with warnings. See Overview.' : 'Published. Visitors see the saved changes.'}</p>}
         {phase === 'failed' && <p>The changes are saved but not published.</p>}
       </div>
       {error && <p className="saved-notice__error" role="alert">{error}</p>}
       {asks && setup && !setup.ready && <p className="saved-notice__setup">Publishing is not set up for this site. {setup.required[0] && <a href={setup.required[0].settings_url}>Set up publishing</a>}</p>}
       {asks && setupError && <p className="saved-notice__setup">{setupError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void refresh(); }}>Check again</button></p>}
+      {(phase === 'starting' || phase === 'publishing') && <p className="saved-notice__progress"><a href={`/app/sites/${encodeURIComponent(siteId)}`}>Follow it on Overview</a></p>}
       <div className="saved-notice__actions">
         {asks && !(setup && !setup.ready) && (
-          <button type="button" className="btn btn--sm" disabled={setup?.ready !== true} onClick={() => { void publish(); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
+          // Enabled while the setup check runs: the click waits for it (publish → refresh), so the button never looks unavailable.
+          <button type="button" className="btn btn--sm" onClick={(event) => { void publish(event.currentTarget); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
         )}
         <button type="button" className="btn btn--secondary btn--sm" onClick={close}>{phase === 'saved' && message.publish ? 'Make more changes' : 'Close'}</button>
       </div>

@@ -291,3 +291,9 @@ it('ships background picture styles for a picture bound to a page field', () => 
   expect(usedEffects(section('') as any).backgroundMedia).toBe(false);
   expect(usedEffects(section('not a picture') as any).backgroundMedia).toBe(false);
 });
+
+it('a looping video file on the default source pauses for reduced motion from render version 31', () => {
+  const video = { id: 'v', type: 'core/video', data: { source: 'youtube', video_url: '/clip.mp4', autoplay: true, loop: true, controls: false } };
+  expect(usedEffects([video] as any, 30).decorativeVideo).toBeFalsy();
+  expect(usedEffects([video] as any, 31).decorativeVideo).toBe(true);
+});

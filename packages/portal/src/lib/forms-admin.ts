@@ -19,7 +19,7 @@ import type { ConnectorActionInfo } from './connectors/actions';
 export const FORM_ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
 export const ALLOWED_FIELD_TYPES = new Set([
-  'text', 'email', 'tel', 'url', 'number', 'textarea',
+  'text', 'email', 'tel', 'url', 'number', 'textarea', 'date', 'time',
   'select', 'checkbox', 'radio', 'hidden', 'gdpr_consent',
 ]);
 

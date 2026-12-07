@@ -14,7 +14,7 @@ test('sections retain edits and save only the selected section', async ({ page }
     await page.getByLabel('Site name', { exact: true }).fill('Unsaved identity');
     await page.getByRole('link', { name: 'SEO', exact: true }).click();
     await page.getByLabel('Default meta description').fill('Saved separately');
-    await page.getByRole('button', { name: 'Save SEO', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     const afterSeo = await e2eStore.read(settingsDoc);
     expect(afterSeo.site_name).toBe(original.site_name);
@@ -22,7 +22,7 @@ test('sections retain edits and save only the selected section', async ({ page }
     await page.getByRole('link', { name: /^General/ }).click();
     await expect(page.getByLabel('Site name', { exact: true })).toHaveValue('Unsaved identity');
     await expect(page.locator('#settings-save-status')).toContainText('Unsaved changes');
-    await page.getByRole('button', { name: 'Save General', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     expect((await e2eStore.read(settingsDoc)).site_name).toBe('Unsaved identity');
     await page.screenshot({ path: info.outputPath('settings-desktop.png'), fullPage: true });
@@ -66,7 +66,7 @@ test('save failure keeps edits and shows an actionable inline error', async ({ p
   await gotoReady(page, '/app/sites/default/settings');
   await page.getByLabel('Site name', { exact: true }).fill('Keep my edits');
   await page.route('**/api/sites/default/settings', route => route.fulfill({ status: 409, body: 'Settings changed. Reload before saving.' }));
-  await page.getByRole('button', { name: 'Save General' }).click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.locator('#settings-save-status')).toHaveText('Settings changed. Reload before saving.');
   await expect(page.getByLabel('Site name', { exact: true })).toHaveValue('Keep my edits');
 });
@@ -87,7 +87,7 @@ test('edits during saving remain unsaved and label clicks affect the right contr
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true, section: 'general' }) });
   });
   try {
-    await page.getByRole('button', { name: 'Save General' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.locator('#settings-save-status')).toHaveText('Saving…');
     await page.getByLabel('Site name', { exact: true }).fill('Newer edit');
   } finally { release(); }

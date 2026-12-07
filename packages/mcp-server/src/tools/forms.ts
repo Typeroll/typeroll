@@ -11,7 +11,7 @@ import { ok, withErrorBoundary, type ToolDef } from './helpers.js';
 const fieldSchema = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
   type: z.enum([
-    'text', 'email', 'tel', 'url', 'number', 'textarea',
+    'text', 'email', 'tel', 'url', 'number', 'textarea', 'date', 'time',
     'select', 'checkbox', 'boolean', 'radio', 'hidden', 'gdpr_consent',
   ]),
   label: z.string(),
@@ -120,7 +120,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'create_form',
     description:
-      'Create a form. Steps are the ONLY stored model — a Block[] tree of form/* field blocks per step. Simple forms: pass `fields`, each { name, type, label, required?, placeholder?, options? } (allowed types: text, email, tel, url, number, textarea, select, checkbox, boolean (Yes/No/unanswered), radio, hidden, gdpr_consent) — the server converts them to a single static step; read_form returns the resulting steps. Multi-step funnels: pass `steps` directly (steps swap client-side, partial submissions persist per step; each step may set submit_label, and allow_back/show_progress control the Back button and progress indicator; `warnings` in the response flags steps whose title duplicates a leading form/heading). PLACING THE FORM: add a `core/form` block with data.form_id on block-mode pages, or `<x-form id="…" />` to HTML-mode page content. Both expand server-side to the same complete signed shell; never hand-write the form or add inline submit scripts.',
+      'Create a form. Steps are the ONLY stored model — a Block[] tree of form/* field blocks per step. Simple forms: pass `fields`, each { name, type, label, required?, placeholder?, options? } (allowed types: text, email, tel, url, number, textarea, date, time, select, checkbox, boolean (Yes/No/unanswered), radio, hidden, gdpr_consent) — the server converts them to a single static step; read_form returns the resulting steps. Multi-step funnels: pass `steps` directly (steps swap client-side, partial submissions persist per step; each step may set submit_label, and allow_back/show_progress control the Back button and progress indicator; `warnings` in the response flags steps whose title duplicates a leading form/heading). PLACING THE FORM: add a `core/form` block with data.form_id on block-mode pages, or `<x-form id="…" />` to HTML-mode page content. Both expand server-side to the same complete signed shell; never hand-write the form or add inline submit scripts.',
     inputSchema: {
       id: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
       name: z.string().min(1),
@@ -218,7 +218,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'list_form_submissions',
     description:
-      'List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission\'s webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site\'s form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one.',
+      'List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission\'s webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site\'s form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form\'s current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none.',
     inputSchema: {
       form_id: z.string(),
       limit: z.number().int().min(1).max(200).optional(),
@@ -237,7 +237,7 @@ export const formTools: ToolDef[] = [
   {
     name: 'read_form_submission',
     description:
-      'Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion. Admins also see its webhook delivery status, as in the portal.',
+      'Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion, `consents` with the wording of each ticked consent checkbox (when recorded) and `fields` with the form\'s field labels. Admins also see its webhook delivery status, as in the portal.',
     inputSchema: {
       form_id: z.string(),
       submission_id: z.string(),

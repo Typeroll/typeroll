@@ -9,7 +9,7 @@
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../../lib/api-auth';
-import { deleteFormSubmission, formExists, readFormSubmission } from '../../../../../../../../lib/form-submissions';
+import { deleteFormSubmission, formExists, loadSubmissionFields, readFormSubmission } from '../../../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -22,7 +22,8 @@ export const GET: APIRoute = async ({ request, params }) => {
   const submission = await readFormSubmission(ctx.orgId, ctx.siteId, formId, submissionId,
     ctx.permission === 'admin' && !ctx.extensionIdentity);
   if (!submission) return apiError('Submission not found', 404, ctx);
-  return apiResponse(ctx, { submission, form_id: formId });
+  // `fields` names the form's current fields (label, type) for the keys in `data`.
+  return apiResponse(ctx, { submission, form_id: formId, fields: await loadSubmissionFields(ctx.orgId, ctx.siteId, formId) });
 };
 
 export const DELETE: APIRoute = async ({ request, params }) => {

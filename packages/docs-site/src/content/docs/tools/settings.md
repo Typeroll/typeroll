@@ -16,7 +16,7 @@ Open your Site → **Settings**, then choose a section. On mobile, use the
 
 | Section      | What you can change                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------ |
-| General      | Site name, tagline, logo and icons                                                               |
+| General      | Site name, site language, time zone, tagline, logo and icons                                     |
 | Design       | Colors, typography, responsive widths, footer spacing, image sizes and render version            |
 | SEO          | Search visibility, title suffix, sharing metadata, structured data, paths and publication checks |
 | Publishing   | Hosting Group, website/media domains and preview address                                         |
@@ -29,6 +29,15 @@ Switching sections keeps your unsaved form edits while you stay on this page.
 each edited section before leaving or reloading. Settings are tied to the
 selected Site version unless a field is explicitly site-wide, such as the
 preview address. Publish to apply changes to the public site.
+
+The site language decides the texts Typeroll writes on the site itself: the
+cookie banner, the 404 page, form messages, dates and screen-reader labels.
+**General → Site language** lists the languages with built-in texts; **Another
+language tag or regional variant** takes any BCP 47 tag, such as `en-GB`. The
+editor preview shows a new language at once, but the live site is built in
+advance and keeps its previous language until the site is deployed again. A
+new site starts in the language chosen in the **New site** form, which
+suggests the language the organization's other sites use.
 
 Domains, rendering upgrades and access controls have their own actions. Saving
 general settings does not change the live domain or publish the website.
@@ -830,6 +839,7 @@ deploy. Sites created before render versions existed render with version 1.
 | 28      | A text size in a style's own CSS (`css`), such as a different section title size on phones, applies again where the block has no size of its own. From version 25 the style's base size overrode it. A block's own `font_size_px` still wins over both. The standard Heading 1 and Heading 2 styles get line height 1.2 instead of `tight` (1.1); a site's stored styles do not change when it upgrades. Headings (H1 to H6) hyphenate words of at least 10 letters in the page language; a style's own CSS can turn it off with `hyphens: manual`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 29      | Inactive scroll steps fade only as far as their text keeps WCAG 2 AA contrast (4.5:1, 3:1 for large text) against the colour behind it, measured on the page. Secondary text in blocks uses the full text colour instead of a fixed fade, text over pictures and videos sits on scrims or plates that keep AA over any picture (a full-image hero with text gets a 55% scrim, `--hero-scrim`), and carousel dots, form field outlines and unchecked toggles reach 3:1. Hero and looping decorative videos pause off-screen and show their poster for reduced motion; SVG animations show the finished drawing for reduced motion. A scroll film's video is still found a screen ahead but waits for the page's load event unless the film reaches the screen first. Key figures can sit beside their text on phones (`phone_layout: beside`). From render version 29 a page includes its self-hosted font rules and preloads up to three font files; /_typeroll/fonts/fonts.css is still published for pages built earlier. |
 | 30      | A YouTube or Vimeo video that loads after a click (`click_to_load`) names its button in the page language ("Spela video: Title" on a Swedish site instead of "Load video: Title"); without a title, or with the English default "Video", the button reads and shows "Play video" in that language. The button's focus ring is white inside and near-black outside, so it shows on light and dark pages. A select field shows its `placeholder` (such as "Välj") as the first answer, which cannot be chosen and sends nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 31      | A Video block plays its address the way the address calls for: a video file (an `.mp4`, `.webm`, `.m4v`, `.mov` or `.ogv` address, or a media library file) plays in the browser's player even with Source left at YouTube, and a YouTube or Vimeo address embeds even with Source set to Video file. Other addresses keep their Source.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ## Site-specific responsive widths (Core 0.2.28)
 

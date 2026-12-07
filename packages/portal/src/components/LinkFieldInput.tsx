@@ -88,7 +88,7 @@ export default function LinkFieldInput({ id, siteId, value, onChange, label }: {
         </div>
       ) : (
         <input id={inputId} type="text" inputMode="url" placeholder="https://example.com or mailto:…" value={link.page_id ? '' : link.url ?? ''}
-          aria-label={id ? undefined : `${label} address`}
+          aria-label={`${label}: web address`}
           onChange={e => write({ url: e.target.value, new_tab: link.new_tab })} />
       )}
       <label htmlFor={newTabId} className="link-input__tab">

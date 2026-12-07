@@ -1,5 +1,5 @@
 ---
-import { SITE_SETTINGS_SECTIONS, isDesignSettingsSection, isSiteSettingsSection } from '../../../../lib/site-settings-sections';
+import { SITE_SETTINGS_SECTIONS, isDesignSettingsSection, isSiteSettingsSection, sectionHasSettings } from '../../../../lib/site-settings-sections';
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
@@ -11,7 +11,12 @@ import OnColorFields from '../../../../components/OnColorFields';
 import DomainManager from '../../../../components/DomainManager.tsx';
 import { SiteHostingGroup } from '../../../../components/HostingGroups';
 import PublishingDomains from '../../../../components/PublishingDomains';
+import SiteImageSetting from '../../../../components/SiteImageSetting';
+import { siteDisplayHost } from '../../../../lib/site-urls';
 import { organizationMembership } from '../../../../lib/organization-session';
+import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
+import { siteLanguageChoices } from '../../../../lib/site-language-choices';
+import { COLOR_ROLES, COLOR_ROLE_LABELS, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -28,15 +33,28 @@ const scaleInput = (value: unknown): string => value && typeof value === 'object
 const typographyLabels: Record<string,string> = {ratio_mobile:'Phone scale ratio',ratio_desktop:'Desktop scale ratio',rhythm:'Spacing rhythm',line_length:'Maximum prose line length (ch)'};
 const settings = (await vstore.settings(orgId, siteId, versionId)) ?? defaultSiteSettings;
 const archived = isArchivedSite(site);
+const siteLanguage = settings.language || 'en';
+const languageChoices = siteLanguageChoices(siteLanguage);
 const render = renderVersionStatus(settings.render_version);
+const renderVersion = resolveRenderVersion(settings.render_version);
 // Same gate as POST /api/sites/{siteId}/render-version: design work.
 const canChangeRendering = ctx.design && !archived;
 // Same gate as POST /api/sites/{siteId}/settings: a builder saves the design and general sections.
 const canEditSection = isDesignSettingsSection(section) ? ctx.design : ctx.permission === 'admin';
 // Archiving refuses a site that is still answering on a customer domain, so
 // the page says that up front instead of offering a button that 409s.
+// The outcome of Archive or Restore, which return here (lib/site-lifecycle-form.ts).
+const lifecycleResult = lifecycleNotice(Astro.url.searchParams.get('lifecycle'));
 const domainBlocksArchiving =
   Boolean(site.domain) && (site.domain_status === 'live' || site.domain_status === 'verified');
+// The address the site answers on before it has its own, as the Overview shows it.
+const siteHost = siteDisplayHost(site);
+const siteImageFields = [
+  { name: 'logo', label: 'Logo', help: 'Your logo as an image file, for example an SVG or PNG.' },
+  { name: 'favicon', label: 'Favicon', help: 'The small icon in browser tabs and bookmarks. A square PNG, SVG or ICO.' },
+  { name: 'apple_touch_icon', label: 'Home screen icon (Apple)', help: 'Shown when someone adds the site to the home screen of an iPhone or iPad. A square PNG of 180 × 180 px.' },
+  { name: 'icon_192', label: 'App icon', help: 'Shown when someone adds the site to the home screen on Android and in other browsers. A square PNG of 192 × 192 px.' },
+] as const;
 ---
 <AppLayout title={`Settings — ${site.name}`} siteId={siteId}>
   <div class="app-header">
@@ -53,6 +71,10 @@ const domainBlocksArchiving =
   </div>
   <p class="muted" id="settings-description">{sectionInfo.description}</p>
   {archived ? <p class="muted">This site is archived. Restore it under Advanced to edit its settings.</p> : !canEditSection && <p class="muted">A site admin can change these settings.</p>}
+  <nav class="settings-jump" aria-label="Design settings" data-settings-section="design" hidden={section !== 'design'}>
+    <span class="muted text-sm">Go to</span>
+    {DESIGN_CARDS.map(card => <a href={`#${card.id}`}>{card.label}</a>)}
+  </nav>
 
   <section data-settings-section="publishing" hidden={section !== 'publishing'} class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
     <h2 style="font-size: 1.125rem;">Publishing</h2>
@@ -69,7 +91,7 @@ const domainBlocksArchiving =
     must walk through pending → verified → live. See
     docs/domain-lifecycle-plan.md.
   -->
-  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
+  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} currentAddress={siteHost?.isFallback ? siteHost.host : undefined} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
     <h2 style="font-size: 1.125rem;">Custom domain</h2>
     <DomainManager
       client:load
@@ -93,25 +115,41 @@ const domainBlocksArchiving =
         <label for="setting-tagline">Tagline</label>
         <input id="setting-tagline" name="tagline" value={settings.tagline ?? ''} />
       </div>
-      <div class="field">
-        <label for="setting-logo">Logo URL</label>
-        <input id="setting-logo" name="logo" value={settings.logo ?? ''} placeholder="https://cdn.example.com/sites/.../logo.png" />
-      </div>
-      <div class="field">
-        <label for="setting-favicon">Favicon URL</label>
-        <input id="setting-favicon" name="favicon" value={settings.favicon ?? ''} />
-      </div>
-      <div class="field">
-        <label for="setting-apple_touch_icon">Apple touch icon URL <span class="muted text-sm">(180×180 PNG, home-screen bookmarks)</span></label>
-        <input id="setting-apple_touch_icon" name="apple_touch_icon" value={settings.apple_touch_icon ?? ''} />
-      </div>
-      <div class="field">
-        <label for="setting-icon_192">192×192 app icon URL</label>
-        <input id="setting-icon_192" name="icon_192" value={settings.icon_192 ?? ''} />
-      </div>
+      {/* Chosen from the media library. Each stores the image address in its named input, as the address fields did. */}
+      {siteImageFields.map(field => (
+        <div class="settings-image-field" id={`setting-${field.name}`} role="group" aria-labelledby={`setting-${field.name}-label`} aria-describedby={`setting-${field.name}-help`}>
+          <label id={`setting-${field.name}-label`} for={`setting-${field.name}-choose`}>{field.label}</label>
+          <p id={`setting-${field.name}-help`} class="muted text-sm">{field.help}</p>
+          <input type="hidden" id={`setting-${field.name}-value`} name={field.name} value={settings[field.name] ?? ''} />
+          <SiteImageSetting client:load siteId={siteId} inputId={`setting-${field.name}-value`} buttonId={`setting-${field.name}-choose`} label={field.label} value={settings[field.name] ?? ''} uploadNote={field.name === 'logo'} />
+        </div>
+      ))}
+    </div>
 
-
-
+    <div class="card stack" data-settings-section="general" hidden={section !== 'general'}>
+      <h2 style="font-size: 1.125rem;">Language and region</h2>
+      <div class="field">
+        <label for="setting-language">Site language</label>
+        <select id="setting-language" name="language" aria-describedby="setting-language-help setting-language-live">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === siteLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="setting-language-help" class="muted text-sm">The language of your pages and of the texts Typeroll writes on the site: the cookie banner, the 404 page, form messages, dates and screen-reader labels. It also sets <code>&lt;html lang&gt;</code> and the sharing locale. A page can have its own language in its settings.</p>
+        <p id="setting-language-live" class="muted text-sm">The editor preview shows a new language right away. The live site is built in advance, so it keeps the previous language until you deploy the site again.</p>
+      </div>
+      <details>
+        <summary>Another language tag or regional variant</summary>
+        <div class="field">
+          <label for="setting-language_tag">Language tag</label>
+          <input id="setting-language_tag" name="language_tag" placeholder="en-GB" pattern="[a-z]{2,3}(-[A-Za-z0-9]{2,8})?" aria-describedby="setting-language_tag-help" />
+          <p id="setting-language_tag-help" class="muted text-sm">A BCP 47 tag such as <code>en-GB</code> or <code>de-CH</code>, used instead of the choice above. A language without built-in texts gets English ones; write your own cookie banner text under Integrations.</p>
+        </div>
+      </details>
+      <div class="field">
+        <label for="setting-time_zone">Time zone</label>
+        <input id="setting-time_zone" name="time_zone" value={settings.time_zone ?? siteTimeZone(settings)} list="time-zones" required aria-describedby="setting-time_zone-help" />
+        <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
+        <p id="setting-time_zone-help" class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
+      </div>
     </div>
 
     <div class="card stack" data-settings-section="publishing" hidden={section !== 'publishing'}>
@@ -123,24 +161,27 @@ const domainBlocksArchiving =
       </div>
     </div>
 
-    <div class="card stack" data-settings-section="design" hidden={section !== 'design'}>
+    <div class="card stack" id="design-colors" data-settings-section="design" hidden={section !== 'design'}>
       <h2 style="font-size: 1.125rem;">Colors</h2>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem;">
-        {(['primary', 'secondary', 'accent', 'background', 'surface', 'text', 'text_light'] as const).map(key => (
+        {COLOR_ROLES.map(key => (
           <div class="field">
-            <label for={`setting-color-${key}`}>{key.replace('_', ' ')}</label>
-            <input id={`setting-color-${key}`} name={`colors.${key}`} type="color" value={settings.colors[key]} style="height: 40px; padding: 0.25rem;" />
+            <label for={`setting-color-${key}`}>{COLOR_ROLE_LABELS[key]}</label>
+            <div class="settings-color">
+              <input id={`setting-color-${key}`} name={`colors.${key}`} type="color" value={settings.colors[key]} style="height: 40px; padding: 0.25rem;" />
+              <code class="settings-color__value" data-color-value aria-hidden="true">{settings.colors[key]}</code>
+            </div>
           </div>
         ))}
       </div>
       <div class="field">
-        <label>Surface hover (optional)</label>
-        <input name="colors.surface_hover" value={settings.colors.surface_hover ?? ''} placeholder="Automatic: darker surface" />
+        <label for="setting-color-surface_hover">Surface on hover (optional)</label>
+        <input id="setting-color-surface_hover" name="colors.surface_hover" value={settings.colors.surface_hover ?? ''} placeholder="Automatic: darker surface" />
         <p class="muted text-sm">Leave empty for a shade derived from surface and text. Use a hex colour to override it.</p>
       </div>
-      <OnColorFields client:load colors={settings.colors} renderVersion={resolveRenderVersion(settings.render_version)} />
+      <OnColorFields client:load colors={settings.colors} renderVersion={renderVersion} />
     </div>
-    <div class="card stack" data-settings-section="design" hidden={section !== 'design'}>
+    <div class="card stack" id="design-header" data-settings-section="design" hidden={section !== 'design'}>
       <h2 style="font-size: 1.125rem;">Header</h2>
       <div class="field">
         <label for="setting-header_behavior">Header while scrolling</label>
@@ -153,7 +194,26 @@ const domainBlocksArchiving =
       </div>
     </div>
 
-    <div class="card stack" data-settings-section="design" hidden={section !== 'design'}>
+    <div class="card stack" id="design-widths" data-settings-section="design" hidden={section !== 'design'}>
+      <h2 style="font-size: 1.125rem;">Widths</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1rem">
+        {(['narrow', 'normal', 'wide'] as const).map(key => (
+          <div class="field">
+            <label for={`setting-content_widths-${key}`}>{key[0]!.toUpperCase() + key.slice(1)} content width (px)</label>
+            <input id={`setting-content_widths-${key}`} type="number" name={`content_widths.${key}`} min={CONTENT_WIDTH_LIMITS[key][0]} max={CONTENT_WIDTH_LIMITS[key][1]} step="1" value={settings.content_widths?.[key] ?? ''} placeholder={String(CONTENT_WIDTH_DEFAULTS[key])} />
+          </div>
+        ))}
+      </div>
+      <p class="muted text-sm">Sections, containers, heroes, feature rows and calls to action share these widths, so blocks of the same width line up. Leave a field empty for the default.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
+      <details>
+        <summary>Responsive block widths</summary>
+        <p>Viewport width where each block editing range starts. Use increasing widths. These control authored responsive fields and block visibility; menu collapse and other explicit component thresholds remain separate.</p>
+        {BREAKPOINTS_ABOVE_MOBILE.map(name => <div class="field"><label for={`responsive-${name}`}>{name} starts at (px)</label><input id={`responsive-${name}`} name={`responsive_breakpoints.${name}`} type="number" min="320" max="2560" step="1" required value={resolveBreakpointWidths(settings.responsive_breakpoints)[name]} /></div>)}
+        <p>Defaults: 640, 1024, 1280 and 1536. Reload an open editor after changing these widths.</p>
+      </details>
+    </div>
+
+    <div class="card stack" id="design-footer-space" data-settings-section="design" hidden={section !== 'design'}>
       <h2 style="font-size: 1.125rem;">Space before the footer</h2>
       <p class="muted text-sm">One shared default for page endings. Choose a spacing step, or enter pixels. Explicit bottom spacing in the final block wins, including zero. Leave every field empty to keep existing block spacing.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem">
@@ -171,11 +231,11 @@ const domainBlocksArchiving =
         </div>)}
       </div>
       <datalist id="footer-spacing-steps">{Object.keys(TOKEN_SCALES.space).map(step => <option value={step} />)}</datalist>
-      <p class="muted text-sm">Steps follow Design scales → Space. Breakpoints follow the site widths. Page metadata → Meet the footer edge to edge omits this gap for an intentional full-bleed ending.</p>
+      <p class="muted text-sm">Steps follow Typography → Named typography and spacing scales → Space. Breakpoints follow the responsive block widths. Page metadata → Meet the footer edge to edge omits this gap for an intentional full-bleed ending.</p>
     </div>
 
-    <div class="card stack" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Dates, content widths and motion</h2>
+    <div class="card stack" id="design-dates-motion" data-settings-section="design" hidden={section !== 'design'}>
+      <h2 style="font-size: 1.125rem;">Dates and motion</h2>
       <div class="field">
         <label for="setting-date_format">Date format</label>
         <select id="setting-date_format" name="date_format">
@@ -184,37 +244,28 @@ const domainBlocksArchiving =
           <option value="numeric" selected={settings.date_format === 'numeric'}>Numbers in the site language's order (10/12/2026, 2026-10-12)</option>
           <option value="iso" selected={settings.date_format === 'iso'}>ISO (2026-10-12)</option>
         </select>
-        <p class="muted text-sm">Page dates and card dates, in the page language. A Page date block with its own format keeps it. Render version 14.</p>
+        <p class="muted text-sm">Page dates and card dates, in the page language. A Page date block with its own format keeps it.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1rem">
-        {(['narrow', 'normal', 'wide'] as const).map(key => (
-          <div class="field">
-            <label for={`setting-content_widths-${key}`}>{key[0]!.toUpperCase() + key.slice(1)} width (px)</label>
-            <input id={`setting-content_widths-${key}`} type="number" name={`content_widths.${key}`} min={CONTENT_WIDTH_LIMITS[key][0]} max={CONTENT_WIDTH_LIMITS[key][1]} step="1" value={settings.content_widths?.[key] ?? ''} placeholder={String(CONTENT_WIDTH_DEFAULTS[key])} />
-          </div>
-        ))}
-      </div>
-      <p class="muted text-sm">Sections, containers, heroes, feature rows and calls to action share these widths, so blocks of the same width line up. Leave a field empty for the default. Render version 14.</p>
       <div class="field">
         <label for="setting-motion">Motion</label>
         <select id="setting-motion" name="motion">
           <option value="full" selected={settings.motion !== 'reduced'}>As each block says — default</option>
           <option value="reduced" selected={settings.motion === 'reduced'}>Reduced for every visitor</option>
         </select>
-        <p class="muted text-sm">Reduced turns off entrance animations, carousel autoplay, background videos, moving logo rows and scroll films for everyone; they show their still image or content instead. Visitors who ask their device for reduced motion always get this. Render version 14.</p>
+        <p class="muted text-sm">Reduced turns off entrance animations, carousel autoplay, background videos, moving logo rows and scroll films for everyone; they show their still image or content instead. Visitors who ask their device for reduced motion always get this.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
       </div>
     </div>
 
-    <div class="card stack" data-settings-section="design" hidden={section !== 'design'}>
+    <div class="card stack" id="design-typography" data-settings-section="design" hidden={section !== 'design'}>
       <h2 style="font-size: 1.125rem;">Typography</h2>
+      <h3 style="font-size: 1rem; margin: 0;">Fonts</h3>
+      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language} renderVersion={renderVersion} disabled={!ctx.design || archived} />
+      <h3 style="font-size: 1rem; margin: 1rem 0 0;">Sizes and spacing</h3>
       <div class="field">
-        <label for="setting-image_sizes_default">Default image <code>sizes</code></label>
-        <input id="setting-image_sizes_default" name="image_sizes_default" value={settings.image_sizes_default ?? ''} placeholder="(max-width: 640px) 360px, 560px" />
-        <p class="muted text-sm">Site-wide <code>sizes</code> for responsive images, telling the browser how wide images actually render so it picks the smallest sufficient variant. A page can override this, and a per-image <code>sizes</code> attribute wins over both. Leave blank for the generic <code>(max-width: 768px) 100vw, 800px</code> default.</p>
+        <label for="setting-fonts-size_base">Base font size (px)</label>
+        <input id="setting-fonts-size_base" name="fonts.size_base" type="number" min="12" max="24" value={settings.fonts.size_base} />
+        <p class="muted text-sm">Sets the size of body text, and every other size grows or shrinks with it. Headings and spacing adjust smoothly between phone and desktop; sizes you set yourself keep their values.{renderVersionNote(renderVersion, 10) && <> {renderVersionNote(renderVersion, 10)}</>}</p>
       </div>
-      <h3 style="font-size: 1rem; margin: 1.5rem 0 0;">Fonts</h3>
-      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language} renderVersion={resolveRenderVersion(settings.render_version)} disabled={!ctx.design || archived} />
-      <p>Base size below controls all rem-based sizes. Render version 10 adds fluid defaults; explicit role and step overrides keep their values.</p>
       {Object.entries(TYPOGRAPHY_DEFAULTS).map(([key, fallback]) => <div class="field">
         <label for={`typography-${key}`}>{typographyLabels[key]}</label>
         <input id={`typography-${key}`} name={`typography.${key}`} type="number" min={key === 'line_length' ? 40 : key === 'rhythm' ? 0.5 : 1.1} max={key === 'line_length' ? 90 : key === 'rhythm' ? 2 : 1.5} step={key === 'line_length' ? 1 : 0.01} required value={typeof settings.typography?.[key as keyof typeof TYPOGRAPHY_DEFAULTS] === 'number' ? settings.typography[key as keyof typeof TYPOGRAPHY_DEFAULTS] : fallback} />
@@ -223,7 +274,7 @@ const domainBlocksArchiving =
       <TypographyPreview settings={settings} siteId={siteId} client:load />
       <details>
         <summary>Named typography and spacing scales</summary>
-        <p>Blocks can use these step names instead of fixed pixels. Empty fields use platform defaults (fluid on render version 10). Enter a length, clamp(1.5rem, 1rem + 2vw, 3rem), or a JSON map such as <code>{'{"mobile":"1rem","desktop":"2rem"}'}</code>. Changes apply to every block using that step.</p>
+        <p>Blocks can use these step names instead of fixed pixels. Empty fields use the built-in defaults. Enter a length, clamp(1.5rem, 1rem + 2vw, 3rem), or a JSON map such as <code>{'{"mobile":"1rem","desktop":"2rem"}'}</code>. Changes apply to every block using that step.</p>
         {Object.entries(TOKEN_SCALES).map(([scale, steps]) => <fieldset>
           <legend>{scale.replace('_', ' ')}</legend>
           {Object.entries(steps).map(([step, fallback]) => <div class="field">
@@ -231,20 +282,11 @@ const domainBlocksArchiving =
           </div>)}
         </fieldset>)}
       </details>
-      <details>
-        <summary>Responsive block widths</summary>
-        <p>Viewport width where each block editing range starts. Use increasing widths. These control authored responsive fields and block visibility; menu collapse and other explicit component thresholds remain separate.</p>
-        {BREAKPOINTS_ABOVE_MOBILE.map(name => <div class="field"><label for={`responsive-${name}`}>{name} starts at (px)</label><input id={`responsive-${name}`} name={`responsive_breakpoints.${name}`} type="number" min="320" max="2560" step="1" required value={resolveBreakpointWidths(settings.responsive_breakpoints)[name]} /></div>)}
-        <p>Defaults: 640, 1024, 1280 and 1536. Reload an open editor after changing these widths.</p>
-      </details>
-      <div class="field">
-        <label for="setting-fonts-size_base">Base font size (px)</label>
-        <input id="setting-fonts-size_base" name="fonts.size_base" type="number" min="12" max="24" value={settings.fonts.size_base} />
-      </div>
+      <h3 style="font-size: 1rem; margin: 1rem 0 0;">Font display and delivery</h3>
       <div class="field">
         <label for="fonts-smoothing">Font smoothing</label>
         <select id="fonts-smoothing" name="fonts.smoothing">
-          <option value="" selected={!settings.fonts.smoothing}>Default for the render version ({resolveRenderVersion(settings.render_version) >= 6 ? 'browser default' : 'antialiased'})</option>
+          <option value="" selected={!settings.fonts.smoothing}>Default ({renderVersion >= 6 ? 'browser default' : 'antialiased'})</option>
           <option value="auto" selected={settings.fonts.smoothing === 'auto'}>Browser default (auto)</option>
           <option value="antialiased" selected={settings.fonts.smoothing === 'antialiased'}>Antialiased (thinner text on macOS)</option>
         </select>
@@ -260,8 +302,18 @@ const domainBlocksArchiving =
       </div>
     </div>
 
+    <div class="card stack" id="design-images" data-settings-section="design" hidden={section !== 'design'}>
+      <h2 style="font-size: 1.125rem;">Images</h2>
+      <div class="field">
+        <label for="setting-image_sizes_default">How wide images are shown (<code>sizes</code>)</label>
+        <input id="setting-image_sizes_default" name="image_sizes_default" value={settings.image_sizes_default ?? ''} placeholder="(max-width: 640px) 360px, 560px" />
+        <p class="muted text-sm">Tells browsers how wide images appear on your pages, so they download the smallest version that still looks sharp. A page can override this, and a <code>sizes</code> attribute on a single image wins over both. Leave blank for the generic <code>(max-width: 768px) 100vw, 800px</code> default.</p>
+      </div>
+    </div>
+
     <div class="card stack" data-settings-section="seo" hidden={section !== 'seo'}>
       <h2 style="font-size: 1.125rem;">SEO defaults</h2>
+      <p class="muted text-sm">Fallback values used when a page doesn't set its own SEO. Yoast/RankMath/SEOPress/AIOSEO equivalents.</p>
       <div class="field">
         <label for="setting-robots_txt">robots.txt (leave blank for default)</label>
         <textarea id="setting-robots_txt" name="robots_txt" rows="3" style="font-family: var(--font-mono);">{settings.robots_txt ?? ''}</textarea>
@@ -299,8 +351,12 @@ const domainBlocksArchiving =
         <div class="field"><label for="seo-claims">Claims needing review (phrase | review instruction, one per line)</label><textarea id="seo-claims" name="seo_review.claims">{settings.seo_review?.claims?.map(rule => `${rule.phrase} | ${rule.guidance}`).join('\n') ?? ''}</textarea></div>
         <div class="field"><label for="seo-notes">Editorial constraints for reviewers (one per line)</label><textarea id="seo-notes" name="seo_review.notes">{settings.seo_review?.notes?.join('\n') ?? ''}</textarea></div>
       </details>
-      <label><input type="checkbox" name="sitewide_nofollow" checked={settings.sitewide_nofollow === true} /> Ask search engines not to follow links on this site (nofollow)</label>
-      <p class="muted text-sm">Fallback values used when a page doesn't set its own SEO. Yoast/RankMath/SEOPress/AIOSEO equivalents.</p>
+      <div class="field">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+          <input type="checkbox" name="sitewide_nofollow" checked={settings.sitewide_nofollow === true} style="width: auto; margin: 0;" />
+          <span>Ask search engines not to follow links on this site (nofollow)</span>
+        </label>
+      </div>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
           <input
@@ -312,15 +368,6 @@ const domainBlocksArchiving =
           <span>Hide every page from search engines (site-wide noindex)</span>
         </label>
         <p class="muted text-sm">Use for staging or review sites. This emits a noindex meta directive without changing robots.txt, so crawlers can still read the directive.</p>
-      </div>
-      <div class="field">
-        <label for="setting-language">Language</label>
-        <input id="setting-language" name="language" value={settings.language ?? 'en'} placeholder="en" />
-        <label for="setting-time_zone">Time zone</label>
-        <input id="setting-time_zone" name="time_zone" value={settings.time_zone ?? siteTimeZone(settings)} list="time-zones" required />
-        <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
-        <p class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
-        <p class="muted text-sm">BCP 47 tag — e.g. <code>en</code>, <code>sv</code>, <code>en-GB</code>. Sets the <code>&lt;html lang&gt;</code> attribute and the OpenGraph locale.</p>
       </div>
       <div class="field">
         <label for="setting-twitter_handle">Twitter / X handle</label>
@@ -405,7 +452,7 @@ const domainBlocksArchiving =
       <div class="field">
         <label for="setting-cookie_consent-manage_button">How visitors reopen the banner</label>
         <select id="setting-cookie_consent-manage_button" name="cookie_consent.manage_button">
-          <option value="" selected={!settings.cookie_consent?.manage_button}>Default for the render version ({resolveRenderVersion(settings.render_version) >= COOKIE_FOOTER_LINK_RENDER_VERSION ? '"Cookie settings" link in the footer' : 'floating "Cookies" button'})</option>
+          <option value="" selected={!settings.cookie_consent?.manage_button}>Default ({renderVersion >= COOKIE_FOOTER_LINK_RENDER_VERSION ? '"Cookie settings" link in the footer' : 'floating "Cookies" button'})</option>
           <option value="footer" selected={settings.cookie_consent?.manage_button === 'footer'}>"Cookie settings" link at the end of the footer</option>
           <option value="floating" selected={settings.cookie_consent?.manage_button === 'floating'}>Floating "Cookies" button, bottom-left</option>
           <option value="none" selected={settings.cookie_consent?.manage_button === 'none'}>None: the site links to #cookie-settings</option>
@@ -505,19 +552,8 @@ const domainBlocksArchiving =
       <textarea id="agent-instructions" name="agent_instructions" rows="6" maxlength="12000">{settings.agent_instructions ?? ''}</textarea></div>
       <p class="muted text-sm">Guidance does not grant permission to publish or change another site. Save settings to apply it.</p>
     </section>
-    <div class="settings-save">
-      <button type="submit" class="btn" id="settings-save-button">Save {sectionInfo.label}</button>
-      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? 'Saved.' : ''}</p>
-    </div>
-    </fieldset>
-  </form>
-
-  <div data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
-    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} />
-  </div>
-
-  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
-    <div class="card stack">
+    {/* Saved with the section's one Save button; the site flag has its own route (lib/site-settings-navigation.ts). */}
+    <section class="card stack" data-settings-section="access" hidden={section !== 'access'}>
       <h2 style="font-size: 1.125rem; margin: 0;">AI block scripts</h2>
       <details><summary>About AI-authored scripts</summary>
       <p class="muted text-sm">
@@ -529,17 +565,24 @@ const domainBlocksArchiving =
         build:</strong> an agent that reads untrusted content can be tricked
         into embedding malicious code.
       </p></details>
-      <form method="POST" action={`/api/sites/${siteId}/ai-scripts`} class="row" style="align-items: center; gap: 0.75rem;">
-        <label style="display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer;">
-          <input type="checkbox" name="ai_scripts_enabled" checked={site.ai_scripts_enabled === true} />
-          <span>Allow AI to write block scripts</span>
-        </label>
-        <button type="submit" class="btn">Save</button>
-      </form>
+      <label style="display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer;">
+        <input type="checkbox" id="setting-ai_scripts_enabled" data-ai-scripts-endpoint={`/api/sites/${siteId}/ai-scripts`} checked={site.ai_scripts_enabled === true} style="width: auto; margin: 0;" />
+        <span>Allow AI to write block scripts</span>
+      </label>
+    </section>
+    {/* One Save button for every section that has settings here. Publishing has none: its addresses have their own form. */}
+    <div class="settings-save" id="settings-save-bar" hidden={!sectionHasSettings(section)}>
+      <button type="submit" class="btn" id="settings-save-button">Save changes</button>
+      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? 'Saved.' : ''}</p>
     </div>
+    </fieldset>
+  </form>
+
+  <div id="design-rendering" data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
+    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} />
   </div>
 
-  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">External access</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -614,6 +657,7 @@ const domainBlocksArchiving =
 
   <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
+      {lifecycleResult && <p class={`lifecycle-notice${lifecycleResult.kind === 'failed' ? ' lifecycle-notice--error' : ''}`} role={lifecycleResult.kind === 'failed' ? 'alert' : 'status'}>{lifecycleResult.text}</p>}
       <h2 style="font-size: 1.125rem; margin: 0;">{archived ? 'Archived' : 'Archive this site'}</h2>
       {archived ? (
         <>
@@ -625,9 +669,10 @@ const domainBlocksArchiving =
           {site.lifecycle?.reason && (
             <p class="muted text-sm" style="margin: 0; font-style: italic;">{site.lifecycle.reason}</p>
           )}
-          <form method="POST" action={`/api/sites/${siteId}/lifecycle`}>
+          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-site-id={siteId}>
             <input type="hidden" name="action" value="restore" />
-            <button type="submit" class="btn">Restore this site</button>
+            <div><button type="submit" class="btn">Restore this site</button></div>
+            <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
           </form>
         </>
       ) : (
@@ -644,12 +689,27 @@ const domainBlocksArchiving =
               stops publishing, so the live site would keep answering with no way to update it.
             </p>
           ) : (
-            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack">
+            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-site-id={siteId}
+              data-confirm-dialog="archive-confirm" data-confirm-text={`Archive ${site.name}? It leaves the dashboard and refuses changes and publications until you restore it. Nothing is deleted.`}>
               <input type="hidden" name="action" value="archive" />
               <label class="text-sm" for="archive-reason">Why (optional, shown here later)</label>
               <input id="archive-reason" name="reason" type="text" maxlength="500" placeholder="Superseded by the new migration" />
-              <div><button type="submit" class="btn">Archive this site</button></div>
+              <div><button type="submit" class="btn btn--danger">Archive this site</button></div>
+              <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
             </form>
+            <dialog id="archive-confirm" class="lifecycle-dialog" aria-labelledby="archive-confirm-title" aria-describedby="archive-confirm-text">
+              <form method="dialog" class="stack">
+                <h2 id="archive-confirm-title" style="font-size: 1.125rem; margin: 0;">Archive {site.name}?</h2>
+                <p id="archive-confirm-text" class="text-sm" style="margin: 0;">
+                  The site leaves the dashboard and refuses every change and publication, also from API keys and agents,
+                  until you restore it here. Nothing is deleted, and the live site is not taken down.
+                </p>
+                <div class="lifecycle-dialog__actions">
+                  <button type="submit" value="cancel" class="btn btn--secondary" autofocus>Cancel</button>
+                  <button type="submit" value="confirm" class="btn btn--danger">Archive site</button>
+                </div>
+              </form>
+            </dialog>
           )}
         </>
       )}
@@ -680,16 +740,42 @@ const domainBlocksArchiving =
   .settings-navigation a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .settings-mobile-nav { display: none; }
   .settings-fields { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
-  .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+  /* The portal's main column scrolls wide content sideways (overflow-x: auto), which would make it the save bar's sticky container instead of the window. Nothing here is wider than the column. */
+  :global(.app-main:has(#site-settings-form)) { overflow-x: visible; overflow-x: clip; }
+  /* Stays in view at the bottom of the window while any part of the section's form is on screen, so a change high up on a long section is saved without scrolling down. */
+  .settings-save[hidden] { display: none; }
+  .settings-save { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px)); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 -6px 18px rgb(0 0 0 / 6%); }
+  .settings-jump { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .9rem; max-width: 720px; margin-bottom: 1rem; }
+  .settings-jump a { padding: .35rem 0; }
+  [id^="design-"] { scroll-margin-top: 1rem; }
+  .settings-color { display: flex; align-items: center; gap: .5rem; }
+  .settings-color input[type="color"] { flex: 0 0 3.5rem; }
+  .settings-color__value { font-size: .85rem; color: var(--color-text-muted); }
+  .settings-image-field { display: flex; flex-direction: column; gap: .375rem; min-width: 0; scroll-margin-top: 1rem; }
+  .settings-image-field > label { font-size: .875rem; font-weight: 500; color: var(--color-text); }
+  .settings-image-field > p { margin: 0; }
   #settings-save-status { margin: 0; }
   #settings-save-status[data-error] { color: var(--color-danger); }
+  .lifecycle-status { margin: 0; }
+  .lifecycle-status[data-error], .lifecycle-notice--error { color: var(--color-danger); }
+  .lifecycle-notice { margin: 0; padding: .75rem 1rem; border-radius: 6px; background: var(--color-bg); border: 1px solid var(--color-border); }
+  .lifecycle-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; }
+  .lifecycle-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+  .lifecycle-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+  .lifecycle-dialog__actions .btn { min-height: 44px; }
   @media (max-width: 767px) {
     .settings-navigation[data-enhanced] nav { display: none; }
     .settings-navigation[data-enhanced] .settings-mobile-nav { display: grid; gap: .5rem; font-weight: 600; }
     .settings-mobile-nav select { width: 100%; min-height: 44px; }
   }
+  @media (max-width: 960px) {
+    /* Below the phone and tablet title bar, which stays at the top. */
+    [id^="design-"], .settings-image-field { scroll-margin-top: 4.5rem; }
+  }
 </style>
 <script>
   import { initializeSiteSettings } from '../../../../lib/site-settings-navigation';
+  import { initializeSiteLifecycleForms } from '../../../../lib/site-lifecycle-form';
   initializeSiteSettings();
+  initializeSiteLifecycleForms();
 </script>

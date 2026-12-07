@@ -8,7 +8,7 @@
 // their output byte for byte.
 
 import { uiLanguage, type UiLanguage } from './ui-text.js';
-import { LOCALIZED_VIDEO_FACADE_RENDER_VERSION } from './render-version.js';
+import { LOCALIZED_VIDEO_FACADE_RENDER_VERSION, VIDEO_FIRST_FRAME_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION } from './render-version.js';
 
 type Data = Record<string, unknown>;
 type Lang = UiLanguage;
@@ -95,6 +95,38 @@ export function videoFileAddress(value: unknown): string {
   return address && !YOUTUBE.test(address) && !VIMEO.test(address) ? address : '';
 }
 
+const VIDEO_FILE_EXTENSION = /\.(?:mp4|m4v|webm|mov|ogv)(?:$|[?#])/i;
+// A media library file before publication: /api/sites/<site>/media/<id>/content (portal readiness.ts).
+const LIBRARY_FILE = /\/api\/sites\/[^/?#]+\/media\/[^/?#]+\/content(?:$|[?#])/;
+
+/**
+ * The `core/video` source an address calls for: 'youtube' or 'vimeo' for those
+ * providers' addresses, 'url' for a video file (a video file extension or a
+ * media library file), and '' for any other address, whose source cannot be told.
+ */
+export function videoSourceForAddress(value: unknown): 'youtube' | 'vimeo' | 'url' | '' {
+  const address = mediaAddress(value);
+  if (!address) return '';
+  if (YOUTUBE.test(address)) return 'youtube';
+  if (VIMEO.test(address)) return 'vimeo';
+  return VIDEO_FILE_EXTENSION.test(address) || LIBRARY_FILE.test(address) ? 'url' : '';
+}
+
+/**
+ * The source a `core/video` renders with. Up to render version 30 it is the
+ * stored `source`. From version 31 the address decides when it can (a file
+ * plays in the browser, a YouTube or Vimeo address embeds), so a file with
+ * `source` left at its default "youtube" plays instead of showing an empty
+ * frame; video files only in `sources` count as a file.
+ */
+export function videoSource(data: Data, renderVersion = 1): string {
+  const stored = String(data.source ?? '');
+  if (renderVersion < VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION) return stored;
+  const derived = videoSourceForAddress(data.video_url);
+  if (derived) return derived;
+  return !mediaAddress(data.video_url) && videoSources(data.sources).length ? 'url' : stored;
+}
+
 /** Seconds from a YouTube `t`/`start` value such as 90, 90s or 1m30s. */
 function startSeconds(url: URL): number {
   const raw = url.searchParams.get('start') ?? url.searchParams.get('t') ?? '';
@@ -170,10 +202,12 @@ export function videoSourcesHtml(value: unknown): string {
  * version 30 in the page language ("Spela video: <title>"), and without a
  * title (or with the English default "Video") just "Play video" in that
  * language, shown on the button too. Earlier versions keep
- * "Load video: <title>" with "Video" as the title.
+ * "Load video: <title>" with "Video" as the title. From render version 31
+ * the address decides between the file player and the embed (videoSource).
  */
 export function videoPlayerHtml(data: Data, options: { language?: unknown; renderVersion?: number } = {}): string {
-  const sourcesHtml = data.source === 'url' ? videoSourcesHtml(data.sources) : '';
+  const source = videoSource(data, options.renderVersion);
+  const sourcesHtml = source === 'url' ? videoSourcesHtml(data.sources) : '';
   const address = mediaAddress(data.video_url) || (sourcesHtml ? videoSources(data.sources).at(-1)!.src : '');
   if (!address) return '';
   const title = String(data.title ?? '').trim() || 'Video';
@@ -181,7 +215,7 @@ export function videoPlayerHtml(data: Data, options: { language?: unknown; rende
   const loop = data.loop === true;
   const controls = data.controls !== false;
   const lazy = data.lazy_load !== false;
-  if (data.source === 'url') {
+  if (source === 'url') {
     const poster = mediaAddress(data.poster);
     const attrs = [
       // With several sizes and formats the <source> elements choose; otherwise the one file.
@@ -193,7 +227,9 @@ export function videoPlayerHtml(data: Data, options: { language?: unknown; rende
       autoplay || data.muted !== false ? 'muted' : '',
       loop ? 'loop' : '',
       'playsinline',
-      `preload="${lazy && !autoplay ? 'none' : 'metadata'}"`,
+      // From render version 31 a file without a poster loads its metadata, so
+      // the browser shows its first frame instead of a black box.
+      `preload="${lazy && !autoplay && (poster || (options.renderVersion ?? 1) < VIDEO_FIRST_FRAME_RENDER_VERSION) ? 'none' : 'metadata'}"`,
       `aria-label="${escapeAttr(title)}"`,
     ].filter(Boolean).join(' ');
     return `<video ${attrs}>${sourcesHtml}</video>`;

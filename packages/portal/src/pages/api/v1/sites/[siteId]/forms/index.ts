@@ -4,6 +4,7 @@ import { resolveAppFormEndpoint, installedFormEmbedInfo, validInstallationFormTa
 
 import type { APIRoute } from 'astro';
 import { parsePartialTtlDays } from '../../../../../../lib/forms/partial-ttl';
+import { newFormDefaultTexts } from '../../../../../../lib/forms/default-texts';
 import { formActionsPermission, formActionsView, validateFormActionsInput } from '../../../../../../lib/form-actions-api';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { getStore } from '../../../../../../lib/datastore';
@@ -96,13 +97,14 @@ export const POST: APIRoute = async ({ request, params }) => {
   }
   const partialTtl = parsePartialTtlDays(body.partial_ttl_days);
   if (typeof partialTtl === 'string') return apiError(partialTtl, 400);
+  const defaults = await newFormDefaultTexts(ctx.orgId, ctx.siteId);
   const doc: Omit<Form, 'id'> = {
     name: body.name,
     ...(body.target ? { target: body.target } : {}),
     actions,
     ...(body.option_sources!==undefined?{option_sources:body.option_sources}:{}),
-    submit_text: body.submit_text ?? 'Submit',
-    success_message: body.success_message ?? 'Thanks — your message has been received.',
+    submit_text: body.submit_text ?? defaults.submit_text,
+    success_message: body.success_message ?? defaults.success_message,
     ...(redirect ? { success_redirect_url: redirect } : {}),
     ...(body.conversion ? { conversion: body.conversion } : {}),
     steps,

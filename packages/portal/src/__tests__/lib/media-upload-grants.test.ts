@@ -14,13 +14,14 @@ vi.mock('../../lib/access', async importOriginal => ({
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { paths } from '@typeroll/shared';
-import { S3Client, GetObjectCommand, CopyObjectCommand } from '../../lib/net/s3';
+import { S3Client, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { createApiKey } from '../../lib/api-keys';
 import { connectionPath, sealCredentials } from '../../lib/publishing/connections';
 import { createMediaUpload } from '../../lib/publishing/media-storage';
 import { finalizeMedia, MediaIntegrityError } from '../../lib/media-finalize';
+import { storeMediaBytes } from '../../lib/media/direct-upload';
 
 const signedHeaders = (url: string) => new URL(url).searchParams.get('X-Amz-SignedHeaders')?.split(';');
 
@@ -117,11 +118,51 @@ describe('platform storage finalize', () => {
     await getStore().setDoc(`${paths.media('org', 'site')}/m1`, { filename: 'photo.png', mime_type: 'image/png', r2_key: 'media/abcdefghij/1-photo.png',
       cdn_url: 'https://cdn.example.com/media/abcdefghij/1-photo.png', size_bytes: 3, created_at: new Date().toISOString() });
     const send = vi.spyOn(S3Client.prototype, 'send').mockImplementation(async (command: any) => {
-      if (command instanceof GetObjectCommand) return { Body: { transformToByteArray: async () => new Uint8Array([1, 2, 3]) }, ContentLength: 3, ContentType: 'text/html', ETag: '"e"' } as never;
+      if (command instanceof GetObjectCommand) return { Body: { transformToByteArray: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }, ContentLength: 8, ContentType: 'text/html', ETag: '"e"' } as never;
       return {} as never;
     });
     await finalizeMedia('org', 'site', 'm1', config);
     const copy = send.mock.calls.map(([command]) => command).find(command => command instanceof CopyObjectCommand) as CopyObjectCommand;
     expect(copy.input).toMatchObject({ MetadataDirective: 'REPLACE', ContentType: 'image/png' });
+  });
+});
+
+describe('platform storage refusals of files that are not image data', () => {
+  const TEXT = new TextEncoder().encode('not an image\n');
+  /** The first 40 bytes of an iPhone HEIC photo. */
+  const HEIC = Uint8Array.from(Buffer.from('00000024667479706865696300000000' + '6d6966314d6950726d6961664d694842' + '686569630000' + '0c236d657461', 'hex'));
+  const stored = (body: Uint8Array) => vi.spyOn(S3Client.prototype, 'send').mockImplementation(async (command: any) =>
+    command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => body }, ContentLength: body.length, ETag: '"e"' } as never : {} as never);
+  const seed = async (filename: string, mime: string) => getStore().setDoc(`${paths.media('org', 'site')}/m1`, { filename, mime_type: mime,
+    r2_key: `media/abcdefghij/1-${filename}`, cdn_url: `https://cdn.example.com/media/abcdefghij/1-${filename}`, size_bytes: 13, created_at: new Date().toISOString() });
+
+  it('keeps the refusal code at the v1 and the portal finalize routes', async () => {
+    const { token } = await createApiKey({ orgId: 'org', siteId: 'site', name: 'test', createdBy: 'test' });
+    const context = (request: Request) => ({ request, params: { siteId: 'site', mediaId: 'm1' }, cookies: { get: () => undefined }, locals: {} } as unknown as Parameters<APIRoute>[0]);
+    const send = stored(TEXT);
+    await seed('broken.jpg', 'image/jpeg');
+    const v1 = await import('../../pages/api/v1/sites/[siteId]/media/[mediaId]/finalize');
+    const api = await v1.POST(context(new Request('https://cms.example.com/api', { method: 'POST', headers: { authorization: `Bearer ${token}` } }))) as Response;
+    expect(api.status).toBe(422);
+    expect(await api.json()).toMatchObject({ code: 'media_not_an_image', error: expect.stringContaining('broken.jpg is not a picture') });
+    send.mockRestore(); stored(HEIC);
+    await seed('IMG_2043.jpg', 'image/jpeg');
+    const portal = await import('../../pages/api/sites/[siteId]/media/[mediaId]/finalize');
+    const cookie = await portal.POST(context(new Request('https://cms.example.com/api', { method: 'POST' }))) as Response;
+    expect(cookie.status).toBe(422);
+    expect(await cookie.json()).toMatchObject({ code: 'media_heic_renamed' });
+  });
+
+  it('removes the record and the public object of a refused upload link file, and reports its code', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    try {
+      const send = stored(TEXT);
+      await expect(storeMediaBytes({ orgId: 'org', siteId: 'site', site: { publishing_mode: 'hosted' } as never, bytes: TEXT, contentType: 'image/png', filename: 'broken.png', actor: 'test' }))
+        .rejects.toMatchObject({ status: 422, code: 'media_not_an_image' });
+      expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
+      const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectCommand) as DeleteObjectCommand[];
+      expect(deleted.map(command => [command.input.Bucket, command.input.Key])).toEqual([['legacy-public', expect.stringMatching(/^media\/.+-broken\.png$/)]]);
+      expect(send.mock.calls.some(([command]) => command instanceof CopyObjectCommand)).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
   });
 });

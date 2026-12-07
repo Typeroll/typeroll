@@ -41,11 +41,66 @@ export function demoteBodyH1s(blocks: Block[]): Block[] {
   }));
 }
 
+/** Visible text of a heading's stored HTML or text, on one line. */
+function plainText(value: unknown): string {
+  return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+/** One H1 of a Page body: the block holding it and its visible text ('' when it has none). */
+export interface PageBodyH1 { block_id: string; type: string; text: string }
+
+/** The H1s of a Page body, in order, with the block that holds each (HTML blocks once per H1). */
+export function pageBodyH1s(blocks: Block[]): PageBodyH1[] {
+  return blocks.flatMap(block => [
+    ...(isH1(block) ? [{ block_id: block.id, type: block.type, text: block.type === 'template/page_title' ? '' : plainText(block.data?.text ?? block.data?.html) }] : []),
+    ...(['core/html', 'core/prose'].includes(block.type)
+      ? Array.from(String(block.data?.html ?? '').matchAll(HTML_H1)).filter(match => match[2] !== undefined)
+        .map(match => ({ block_id: block.id, type: block.type, text: plainText(match[3]) }))
+      : []),
+    ...pageBodyH1s(block.children ?? []),
+    ...(block.slots ?? []).flatMap(slot => pageBodyH1s(slot)),
+  ]);
+}
+
+const sameText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+
+/** Heading blocks that only repeat the page title as an H1, which a title-providing template shows already. */
+export function isRepeatedPageTitle(block: Block, title: string): boolean {
+  return ['core/heading', 'core/rich_heading'].includes(block.type) && isH1(block)
+    && Boolean(plainText(title)) && sameText(plainText(block.data?.text ?? block.data?.html), plainText(title));
+}
+
+/**
+ * The one-step fix when a Page template provides the H1: heading blocks that
+ * only repeat the page title are removed (the template shows that title) and
+ * every other body H1 becomes an H2, its text and IDs kept.
+ */
+export function resolveTemplateH1Conflict(blocks: Block[], title: string): Block[] {
+  const strip = (list: Block[]): Block[] => list.filter(block => !isRepeatedPageTitle(block, title)).map(block => ({
+    ...block,
+    ...(block.children ? { children: strip(block.children) } : {}),
+    ...(block.slots ? { slots: block.slots.map(strip) } : {}),
+  }));
+  return demoteBodyH1s(strip(blocks));
+}
+
+function quoted(h1s: PageBodyH1[]): string {
+  const names = [...new Set(h1s.map(h1 => h1.type === 'template/page_title' ? 'the Page title block'
+    : h1.text ? `"${h1.text.length > 60 ? `${h1.text.slice(0, 57)}…` : h1.text}"` : ['core/html', 'core/prose'].includes(h1.type) ? 'the H1 in the HTML' : 'an empty H1 heading'))];
+  const shown = names.slice(0, 3);
+  const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? 'the H1';
+  return names.length > 3 ? `${list} and ${names.length - 3} more` : list;
+}
+
 export function pageHeadingError(body: { blocks?: Block[]; content_mode?: string; html_content?: string }, templateBlocks: Block[] = []): string | null {
   const bodyCount = body.content_mode === 'html'
     ? countHtmlH1s(body.html_content ?? '') : countBlockH1s(body.blocks ?? []);
   const templateCount = body.content_mode === 'html' ? 0 : countBlockH1s(templateBlocks);
-  if (templateCount && bodyCount) return 'The Page template already provides the H1. Change body H1 headings to H2 or remove the duplicate title before saving.';
+  if (templateCount && bodyCount) {
+    const h1s = pageBodyH1s(body.blocks ?? []);
+    return `The page template already shows the page title as the H1, and a page has only one H1. On this page, ${quoted(h1s)} ${h1s.length === 1 ? 'is' : 'are'} also H1: change ${h1s.length === 1 ? 'it' : 'them'} to H2, or remove a heading that repeats the title, then save.`;
+  }
   if (bodyCount > 1) return 'A Page should have one H1. Keep the main title as H1 and change the other headings to H2 before saving.';
   return null;
 }

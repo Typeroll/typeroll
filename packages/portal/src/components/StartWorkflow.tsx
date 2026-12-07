@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { WorkflowType } from '@typeroll/shared';
 import { LIVE_DOMAIN_CONFIRMATION_CODE, liveDomainConfirmMessage } from './liveDomainConfirmation';
 
@@ -112,6 +112,8 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const fieldId = (name: string) => `${baseId}-${name}`;
 
   async function start(e: React.FormEvent) {
     e.preventDefault();
@@ -152,9 +154,11 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
       ) : (
         fields.map((f) => (
           <div key={f.name} className="field">
-            <label>{f.label}</label>
+            <label htmlFor={fieldId(f.name)}>{f.label}</label>
             {f.type === 'textarea' ? (
               <textarea
+                id={fieldId(f.name)}
+                aria-describedby={f.help ? `${fieldId(f.name)}-help` : undefined}
                 rows={5}
                 value={values[f.name] ?? ''}
                 onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
@@ -163,6 +167,8 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
               />
             ) : f.type === 'select' ? (
               <select
+                id={fieldId(f.name)}
+                aria-describedby={f.help ? `${fieldId(f.name)}-help` : undefined}
                 value={values[f.name] ?? ''}
                 onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
               >
@@ -172,6 +178,8 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
               </select>
             ) : (
               <input
+                id={fieldId(f.name)}
+                aria-describedby={f.help ? `${fieldId(f.name)}-help` : undefined}
                 type={f.type === 'number' || f.type === 'password' ? f.type : 'text'}
                 autoComplete={f.type === 'password' ? 'off' : undefined}
                 value={values[f.name] ?? ''}
@@ -180,17 +188,18 @@ export default function StartWorkflow({ siteId, type, importStorage }: Props) {
                 required={!f.optional}
               />
             )}
-            {f.help && <span className="muted text-sm">{f.help}</span>}
+            {f.help && <span id={`${fieldId(f.name)}-help`} className="muted text-sm">{f.help}</span>}
           </div>
         ))
       )}
 
-      {importStorage?.ready === false && <div role="status"><p>{importStorage.message}</p><a className="btn btn-secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
-      {error && <div style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
+      {importStorage?.ready === false && <div role="status"><p>{importStorage.message}</p><a className="btn btn--secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
+      {error && <div role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
 
       <div>
-        <button type="submit" className="btn" disabled={busy || (type === 'migration' && importStorage?.ready === false)}>{busy ? 'Starting…' : 'Start workflow'}</button>
+        <button type="submit" className="btn" aria-busy={busy || undefined} disabled={busy || (type === 'migration' && importStorage?.ready === false)}>{busy ? 'Starting…' : 'Start workflow'}</button>
       </div>
+      {busy && <p className="muted text-sm" role="status" style={{ margin: 0 }}>Starting the workflow. Its progress page opens when it is ready.</p>}
     </form>
   );
 }

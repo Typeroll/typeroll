@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Media } from '@typeroll/shared';
 import { openMediaPicker } from '../../lib/media/media-picker-dialog';
-import { libraryFilename, uploadProblem } from '../../lib/media/library-upload';
+import { libraryFilename, sendToLibrary, uploadContentType, uploadProblem } from '../../lib/media/library-upload';
 import { appMediaFile, appPickOptions } from '../../lib/extensions/native-admin-client';
 
 const item = (id: string, extra: Partial<Media> = {}) => ({ id, filename: `${id}.jpg`, mime_type: 'image/jpeg', cdn_url: `/api/sites/site/media/${id}/content`,
@@ -18,7 +18,7 @@ function library(pages: Record<string, Media[] | { media: Media[]; next_cursor: 
   }));
   return asked;
 }
-afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('the media picker', () => {
   it('searches on the server as you type and resolves with the file clicked', async () => {
@@ -91,6 +91,14 @@ describe('the media picker', () => {
     expect(document.querySelector('dialog.tr-mp')).toBeNull();
   });
 
+  it('centres the dialog although the portal resets every margin', async () => {
+    library({});
+    void openMediaPicker({ siteId: 'site' });
+    await settle();
+    // The UA centres a modal dialog with margin:auto; the portal's `* { margin: 0 }` would pin it top-left.
+    expect(document.getElementById('tr-mp-css')?.textContent).toMatch(/\.tr-mp\{[^}]*margin:auto/);
+  });
+
   it('says when nothing matches and when the library cannot be read', async () => {
     library({});
     void openMediaPicker({ siteId: 'site' });
@@ -121,10 +129,55 @@ describe('uploading from the picker', () => {
     expect(document.querySelector<HTMLInputElement>('.tr-mp input[type="file"]')!.accept).toBe('video/mp4,video/webm');
     expect(document.querySelector('.tr-mp__status')?.textContent).toBe('There are no files here yet. Upload one from this device.');
     document.body.replaceChildren();
+    // Sound files upload too: an Audio block's field opens the picker with kinds ['audio'].
     void openMediaPicker({ siteId: 'site', kinds: ['audio'] });
+    await settle();
+    expect(document.querySelector('.tr-mp button[aria-label="Upload from this device"]')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('.tr-mp input[type="file"]')!.accept).toBe('audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg,.oga');
+    expect(document.querySelector('.tr-mp__status')?.textContent).toBe('There are no files here yet. Upload one from this device.');
+    document.body.replaceChildren();
+    void openMediaPicker({ siteId: 'site' });
+    await settle();
+    expect(document.querySelector<HTMLInputElement>('.tr-mp input[type="file"]')!.accept).toContain('audio/mpeg');
+    document.body.replaceChildren();
     void openMediaPicker({ siteId: 'site', kinds: ['image'], upload: false });
     await settle();
     expect(document.querySelector('.tr-mp button[aria-label="Upload from this device"]')).toBeNull();
+  });
+
+  it('uploads a sound file and previews it before sending', async () => {
+    library({});
+    void openMediaPicker({ siteId: 'site', kinds: ['audio'] });
+    await settle();
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sound');
+    await pickFile(new File(['ID3'], 'jingle.mp3', { type: 'audio/mpeg' }));
+    expect(document.querySelector('.tr-mp h2')?.textContent).toBe('Upload a sound file');
+    expect(document.querySelector('.tr-mp__problem')?.hasAttribute('hidden')).toBe(true);
+    expect(document.querySelector<HTMLAudioElement>('.tr-mp__preview audio')?.src).toBe('blob:sound');
+    expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(false);
+  });
+
+  it('says next to the file when a field that takes one kind is given another', async () => {
+    const asked = library({});
+    void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+    await settle();
+    await pickFile(new File(['ID3'], 'jingle.mp3', { type: 'audio/mpeg' }));
+    expect(document.querySelector('.tr-mp__problem')?.textContent).toBe('jingle.mp3 is a sound file, and this asks for an image. Choose an image instead.');
+    expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(true);
+    expect(asked.some(url => url.includes('upload-url'))).toBe(false);
+  });
+
+  it('refuses a text file named like a photo before sending it, without asking for its name or alt text', async () => {
+    const asked = library({});
+    void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+    await settle();
+    await pickFile(new File(['not an image\n'], 'broken.jpg', { type: 'image/jpeg' }));
+    await vi.waitFor(() => expect(document.querySelector('.tr-mp__problem')?.textContent).toContain('broken.jpg is not a picture'));
+    expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(true);
+    const fields = [...document.querySelectorAll<HTMLElement>('.tr-mp__field')];
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.every(field => field.hidden)).toBe(true);
+    expect(asked.some(url => url.includes('upload-url'))).toBe(false);
   });
 
   it('explains what to do with a phone video the library cannot take, without sending it', async () => {
@@ -133,7 +186,7 @@ describe('uploading from the picker', () => {
     await settle();
     await pickFile(new File(['x'], 'IMG_4410.MOV', { type: 'video/quicktime' }));
     expect(document.querySelector('.tr-mp h2')?.textContent).toBe('Upload a video');
-    expect(document.querySelector('.tr-mp__problem')?.textContent).toContain('Save or export it as MP4');
+    expect(document.querySelector('.tr-mp__problem')?.textContent).toContain('MOV videos are not supported. Export the video as MP4 (H.264) or WebM and upload that.');
     expect(document.querySelector('.tr-mp__name-row')).toBeNull();
     expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(true);
     expect(asked.some(url => url.includes('upload-url'))).toBe(false);
@@ -142,6 +195,43 @@ describe('uploading from the picker', () => {
     expect(document.querySelector('.tr-mp')).toBeTruthy();
     expect(document.querySelector('.tr-mp h2')?.textContent).toBe('Choose a file');
     expect(visibleButtons()).toContain('Upload');
+  });
+
+  describe('a HEIC photo', () => {
+    // The first 40 bytes of an iPhone HEIC photo; Safari decodes the rest, happy-dom cannot, so decoding is stubbed.
+    const heic = () => new File([Uint8Array.from(Buffer.from('00000024667479706865696300000000' + '6d6966314d6950726d6961664d694842' + '686569630000' + '0c236d657461', 'hex'))], 'IMG_2043.HEIC', { type: 'image/heic' });
+
+    it('is converted to a JPEG where the browser can decode it (Safari), and the person is told', async () => {
+      library({});
+      const drawn: unknown[] = [];
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4032, height: 3024, close() {} })));
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect() {}, drawImage(...args: unknown[]) { drawn.push(args.slice(1)); } } as never);
+      vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => callback(new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])], { type })));
+      void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+      await settle();
+      await pickFile(heic());
+      await vi.waitFor(() => expect(document.querySelector('.tr-mp__note')?.textContent).toBe('Converted from HEIC to JPEG.'));
+      expect(drawn).toEqual([[0, 0, 4032, 3024]]);
+      expect(document.querySelector('.tr-mp__warning')).toBeNull();
+      expect(document.querySelector<HTMLInputElement>('.tr-mp__name-row input')?.value).toBe('IMG_2043');
+      expect(document.querySelector('.tr-mp__ext')?.textContent).toBe('.jpg');
+      expect(document.querySelector('.tr-mp textarea')).toBeTruthy();
+    });
+
+    it('is uploaded as it is, with the HEIC warning, where the browser cannot decode it', async () => {
+      library({});
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new DOMException('The source image could not be decoded.', 'InvalidStateError'); }));
+      vi.stubGlobal('Image', class { onload: (() => void) | null = null; onerror: (() => void) | null = null; set src(_url: string) { queueMicrotask(() => this.onerror?.()); } });
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:heic');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+      await settle();
+      await pickFile(heic());
+      await vi.waitFor(() => expect(document.querySelector('.tr-mp__warning')?.textContent).toContain('HEIC pictures don’t show in most browsers'));
+      expect(document.querySelector('.tr-mp__note')).toBeNull();
+      expect(document.querySelector('.tr-mp__ext')?.textContent).toBe('.heic');
+      expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(false);
+    });
   });
 
   it('adds an uploaded file to a multiple choice and returns to the library', async () => {
@@ -175,7 +265,27 @@ describe('uploading from the picker', () => {
     expect(libraryFilename('a/b', { name: 'x.webp' })).toBe('a-b.webp');
     expect(uploadProblem({ name: 'clip.mp4', type: 'video/mp4', size: 80 * 1024 * 1024 })).toContain('up to 25 MB. Shorten the video');
     expect(uploadProblem({ name: 'clip.mp4', type: 'video/mp4', size: 1024 })).toBeNull();
-    expect(uploadProblem({ name: 'song.mp3', type: 'audio/mpeg', size: 1024 })).toBe('The library takes pictures, PDFs and MP4 or WebM videos.');
+    for (const [name, type] of [['song.mp3', 'audio/mpeg'], ['song.mp3', 'audio/mp3'], ['memo.m4a', 'audio/x-m4a'], ['memo.m4a', ''], ['take.ogg', 'audio/ogg']]) {
+      expect(uploadProblem({ name, type, size: 1024 }), `${name} ${type}`).toBeNull();
+    }
+    expect(uploadProblem({ name: 'song.mp3', type: 'audio/mpeg', size: 30 * 1024 * 1024 })).toContain('up to 25 MB. Export the sound at a lower bit rate');
+    expect(uploadProblem({ name: 'take.wav', type: 'audio/wav', size: 1024 })).toBe('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
+    expect(uploadProblem({ name: 'IMG_2050.MOV', type: 'video/quicktime', size: 1024 })).toMatch(/^MOV videos are not supported\. Export the video as MP4 \(H\.264\) or WebM/);
+    expect(uploadProblem({ name: 'page.html', type: 'text/html', size: 1024 })).toContain('It takes pictures (JPEG, PNG, WebP, AVIF, GIF or SVG), PDFs, MP4 or WebM videos and MP3, M4A or OGG audio');
+  });
+
+  it('uploads a file under the type the library takes it as', () => {
+    expect(uploadContentType({ name: 'memo.m4a', type: '' })).toBe('audio/mp4');
+    expect(uploadContentType({ name: 'song.mp3', type: 'audio/mp3' })).toBe('audio/mpeg');
+    expect(uploadContentType({ name: 'memo.m4a', type: 'audio/x-m4a' })).toBe('audio/x-m4a');
+    expect(uploadContentType({ name: 'x.bin', type: '' })).toBe('application/octet-stream');
+  });
+
+  it('refuses a file the library cannot take before asking for an upload address', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    await expect(sendToLibrary('site', new File(['x'], 'IMG_2050.MOV', { type: 'video/quicktime' }))).rejects.toThrow('MOV videos are not supported');
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
 

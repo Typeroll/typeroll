@@ -1,6 +1,7 @@
 import { footerSpacingAttributes } from './footer-spacing.js';
 import { HEADING_SPACE_RENDER_VERSION, headingSpaceCss } from './content-well.js';
 import { EMPTY_STATE_ALIGN_RENDER_VERSION } from './repeater-blocks.js';
+import { IMAGE_SHAPE_CSS, imageShapeOf, usesImageShape } from './image-shape.js';
 import type { SiteStyle } from './site-styles.js';
 import { colorCss, tokenScale, scaleValue } from './design-tokens.js';
 import { linkTargetAttributes } from './link-attributes.js';
@@ -11,7 +12,7 @@ import { queryDerivedSource, type DerivedQuery } from './derived-source.js';
 import { prepareTabs } from './tabs.js';
 import { prepareNavigationForm } from './navigation-form.js';
 import { coerceFieldValue } from './block-field-types.js';
-import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml } from './block-media.js';
+import { carouselControlsHtml, carouselRegionLabel, heroVideoHtml, ratingHtml, videoPlayerHtml, videoSource } from './block-media.js';
 import { prepareStoryBlock } from './story-blocks.js';
 import { CONSENT_EMBED_CSS, consentEmbedHtml, consentEmbedScript, isConsentGatedEmbed } from './consent-embed.js';
 import { datedItems, filterOptions, initiallyShown, listChoices, listItemAttributes, listView, LIST_VIEW_CSS, LIST_VIEW_RUNTIME, sectionOfEmptyList, usesListView, wrapListView, type ListView } from './list-view.js';
@@ -70,7 +71,7 @@ import type { RouteKind } from './page-identity.js';
 import { applyRouteOverrides, applyRouteOverridesToTree } from './route-overrides.js';
 import { renderIconHtml } from './icons.js';
 import { isMenuNavigation, renderMenuNavigation, usesMenuSubmenus, type MenuSource } from './menu-render.js';
-import { NAVIGATION_SUBMENU_SCRIPT } from './navigation-menu.js';
+import { menuCollapseSetting, NAVIGATION_SUBMENU_SCRIPT, resolveAutomaticMenuCollapse } from './navigation-menu.js';
 import { liveBaseUrlOf, prepareSiteField, siteFieldValues, SITE_FIELD_CLOCK_SCRIPT, SITE_FIELD_LIVE_SCRIPT, usesLiveSiteField, usesSiteFieldClock, type SiteFieldClockInput } from './site-field-blocks.js';
 import { prepareSnippet, SNIPPET_LIVE_SCRIPT, usesLiveSnippet, type SnippetSource } from './snippet-blocks.js';
 import { siteTimeZone } from './site-display-settings.js';
@@ -86,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -285,7 +286,31 @@ export interface RenderBlocksOptions {
    * conditionals and composed blocks pass it to their own blocks.
    */
   gridCell?: boolean;
+  /**
+   * Internal, editor only (set by the repeater when `editable` is on): the
+   * block with `itemId` is item `index` of the static repeater `repeaterId`.
+   * Its plain-text fields are stamped as `{repeaterId}:items.{index}.{field}`
+   * so an inline edit is stored in the authored item, never addressed to the
+   * synthetic item block, which is not in the page tree. `locked` fields come
+   * from the repeater's item_overrides and are not stamped.
+   */
+  repeaterItemEdit?: RepeaterItemEdit;
 }
+
+export interface RepeaterItemEdit {
+  itemId: string;
+  repeaterId: string;
+  index: number;
+  locked: readonly string[];
+}
+
+/**
+ * Editor only: why the text of a repeater item cannot be edited in place.
+ * `panel`: a static item; texts that are not marked editable are edited in
+ * the block panel. `source`: the item comes from Pages, references or an app
+ * and is edited where it is stored.
+ */
+export type RepeaterItemEditLock = 'panel' | 'source';
 
 const HTML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -375,6 +400,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   // Per-route settings first, so the alias defaults, bindings and validation
   // below see the data this route renders (route-overrides.ts).
   block = applyRouteOverrides(block, options.context?.route);
+  // A repeater item's inline-edit target applies to that item block only.
+  const itemEdit = options.repeaterItemEdit?.itemId === block.id ? options.repeaterItemEdit : undefined;
+  if (options.repeaterItemEdit) options = { ...options, repeaterItemEdit: undefined };
   // Asset collection uses the same alias defaults and traversal limit.
   const expanded = expandBlockAlias(block, options.registry);
   if (!expanded) {
@@ -466,8 +494,12 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   let template = blockOutputForVersion(blockType, options.renderVersion).template;
   // Inline-edit stamping happens on the TEMPLATE (before substitution) so
   // the wrapper always encloses exactly the field's own token.
-  if (options.editable && block.id) {
-    template = stampEditableTextTokens(template, blockType, effectiveBlock, block.id);
+  if (itemEdit) {
+    template = stampEditableTextTokens(template, blockType, effectiveBlock, (name) => itemEdit.locked.includes(name)
+      ? null : `${itemEdit.repeaterId}:items.${itemEdit.index}.${name}`);
+  } else if (options.editable && block.id) {
+    const blockId = block.id;
+    template = stampEditableTextTokens(template, blockType, effectiveBlock, (name) => `${blockId}:${name}`);
   }
   const compiled = compileResponsiveData(effectiveBlock, blockType, options.renderVersion);
 
@@ -555,6 +587,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
         currentPath: String(page?.path ?? page?.url ?? (page?.slug ? `/${String(page.slug)}` : '/')),
         language: page?.language ?? options.context?.site?.language,
         pageSource: options.pageSource as Parameters<typeof renderMenuNavigation>[2]['pageSource'],
+        renderVersion: options.renderVersion,
       });
       compiled.flatData.navigation_links_html = menu.html;
       if (menu.submenus) compiled.flatData.navigation_submenus = 'true';
@@ -570,10 +603,13 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   if (effectiveBlock.type === 'core/tabs') prepareTabs(compiled.flatData, effectiveBlock.id, effectiveBlock.slots, { authored: effectiveBlock.data, language: options.context?.page?.language ?? options.context?.site?.language });
   // Read only by the render version 7 templates (block-media.ts).
   if (effectiveBlock.type === 'core/video') {
+    const renderVersion = resolveRenderVersion(options.renderVersion);
     compiled.flatData.video_html = videoPlayerHtml(compiled.flatData, {
       language: options.context?.page?.language ?? options.context?.site?.language,
-      renderVersion: resolveRenderVersion(options.renderVersion),
+      renderVersion,
     });
+    // data-source names what plays (render version 31: the address decides).
+    if (renderVersion >= VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION) compiled.flatData.source = videoSource(compiled.flatData, renderVersion);
   }
   if (effectiveBlock.type === 'core/hero') {
     // A site with reduced motion shows the hero image instead of its video (render version 14).
@@ -595,7 +631,11 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
   }
   if (effectiveBlock.type === 'core/testimonial') compiled.flatData.rating_html = ratingHtml(compiled.flatData.rating, options.context?.page?.language ?? options.context?.site?.language);
   if (effectiveBlock.type === 'core/navigation_form') prepareNavigationForm(compiled.flatData, effectiveBlock.id, effectiveBlock.data, effectiveBlock.data?.responsive_breakpoints ?? options.context?.site?.responsive_breakpoints);
-  if (effectiveBlock.type === 'core/navigation_menu') compiled.flatData.menu_mobile_override = String(!!effectiveBlock.slots?.[1]?.length);
+  if (effectiveBlock.type === 'core/navigation_menu') {
+    compiled.flatData.menu_mobile_override = String(!!effectiveBlock.slots?.[1]?.length);
+    // Unset: 1024 before render version 31, from it the number of links decides (after the slots render).
+    compiled.flatData.collapse_below = menuCollapseSetting(compiled.flatData.collapse_below, resolveRenderVersion(options.renderVersion));
+  }
   if (['core/container', 'core/section'].includes(effectiveBlock.type)) {
     compiled.flatData.surface_gradient_css = surfaceGradientCss(compiled.flatData.background_gradient);
   }
@@ -701,7 +741,9 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     if (maximum && v16Image) d.image_spacing_attrs_v16 = ' data-max-width';
     // A capped image never renders wider than its maximum.
     const sizes = maximum ? ` sizes="(max-width: ${maximum}px) 100vw, ${maximum}px"` : '';
-    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}"${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}${sizes} loading="lazy" decoding="async" />`;
+    // From render version 31 an image without alt text of its own is marked, and the SEO transform gives it the media library's (LIBRARY_ALT_MARKER).
+    const libraryAlt = d.src && !d.alt && resolveRenderVersion(options.renderVersion) >= LIBRARY_ALT_RENDER_VERSION ? ` ${LIBRARY_ALT_MARKER}` : '';
+    const img = `<img src="${escapeHtml(d.src ?? '')}" alt="${escapeHtml(d.alt ?? '')}"${libraryAlt}${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}${sizes} loading="lazy" decoding="async" />`;
     // The marker lets the SEO transform add AVIF/WebP sources for both images.
     const picture = d.mobile_src ? `<picture data-tr-art-direction><source media="${mobileImageMedia(effectiveBlock.data, options)}" srcset="${escapeHtml(d.mobile_src)}" />${img}</picture>` : img;
     const frame = `<span class="block-image-frame">${picture}</span>`;
@@ -786,6 +828,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     return marked;
   } : undefined);
   html = substituteSlots(html, effectiveBlock, blockType, options);
+  if (effectiveBlock.type === 'core/navigation_menu' && compiled.flatData.collapse_below === 'auto') html = resolveAutomaticMenuCollapse(html);
   // Insert prepared field rows after all template passes. Authored values and
   // row markup must never become a second Page-context template evaluation.
   if (fieldListHtml !== undefined) html = html.replace('<!--typeroll-field-list-->', () => fieldListHtml!);
@@ -1249,10 +1292,21 @@ function renderRepeaterItems(
   // The collection name flows along too for `{{collection.name}}`.
   const collectionName = String(data.content_type ?? '');
   const itemSizes = repeaterItemSizes(data);
+  // Editor only. Looped items are synthetic blocks, not in the page tree, so
+  // they are never stamped under their own ids (an edit there could not be
+  // stored). A static item's text fields are stamped with their path in the
+  // authored repeater instead; every item says why the rest of its text is not
+  // editable in place, so the canvas can point to the panel or the source.
+  const editable = options.editable === true;
+  const editSource = editable && block.id && data.item_block ? inlineEditableRepeaterSource(block, options.registry) : null;
+  const sourceIndex = editSource ? new Map(editSource.items.map((item, index) => [item, index])) : null;
+  const editLock: RepeaterItemEditLock = ((data.source_type as string) || 'static') === 'static' ? 'panel' : 'source';
+  const withEditLock = (html: string) => editable && /^\s*<[a-zA-Z]/.test(html) ? injectAttrsIntoFirstTag(html.trimStart(), { 'data-edit-locked': editLock }) : html;
   const renderItems = (source: Record<string, unknown>[], offset = 0) => source
     .map((item, i) => {
       const iterOptions: RenderBlocksOptions = {
         ...options,
+        ...(editable ? { editable: false } : {}),
         context: {
           ...options.context,
           item,
@@ -1264,7 +1318,7 @@ function renderRepeaterItems(
       const itemTemplate = !data.item_block && block.children?.length ? block.children : undefined;
       if (itemTemplate) {
         const parts = withImageSizes(instanceTree(itemTemplate, `${sanitizeCssId(block.id)}__i${offset + i}`)
-          .map(child => renderBlock(child, iterOptions)).join(''), itemSizes);
+          .map(child => withEditLock(renderBlock(child, iterOptions))).join(''), itemSizes);
         // Several blocks per item show and hide together.
         return marked(view && itemTemplate.length > 1 ? `<div>${parts}</div>` : parts, item);
       }
@@ -1276,7 +1330,12 @@ function renderRepeaterItems(
         // regardless of item data).
         data: { ...item, ...overrides },
       };
-      return marked(withImageSizes(renderBlock(itemBlock, iterOptions), itemSizes), item);
+      const index = sourceIndex?.get(item);
+      const itemOptions: RenderBlocksOptions = index === undefined ? iterOptions : {
+        ...iterOptions,
+        repeaterItemEdit: { itemId: itemBlock.id, repeaterId: block.id, index, locked: Object.keys(overrides) },
+      };
+      return marked(withImageSizes(withEditLock(renderBlock(itemBlock, itemOptions)), itemSizes), item);
     })
     .map(html => { renderedItems.push(html); return html; })
     .join('');
@@ -1394,6 +1453,9 @@ function wrapRepeater(
   // one per group; absent without a choice, so output is otherwise unchanged.
   const partAttrs = blockType.parts?.length ? partStyleAttributes(blockType, data, options?.renderVersion) : {};
   Object.assign(partAttrs, versionSettingAttributes(blockType, data, options?.renderVersion));
+  // Render version 31: the list's pictures share one shape; Original adds nothing (image-shape.ts).
+  const imageShape = imageShapeOf(data, options?.renderVersion);
+  if (imageShape) partAttrs['data-image-shape'] = imageShape;
   const marked = (html: string) => Object.keys(partAttrs).length ? injectAttrsIntoFirstTag(html, partAttrs) : html;
   // Render version 7: a carousel's items scroll in a track, followed by the
   // controls its settings ask for (block-media.ts).
@@ -1725,6 +1787,54 @@ export function inlineEditableTextFields(block: Block, registry: RenderBlocksOpt
     .filter(name => isInlineEditableTextField(blockType, effectiveBlock, name));
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The repeater's items as the renderer reads them when the editor may stamp
+ * them for inline editing: a static source with an item block, whose items
+ * no route override replaces. Null when its items cannot be edited in place.
+ */
+function inlineEditableRepeaterSource(block: Block, registry: RenderBlocksOptions['registry']): { items: unknown[]; itemBlockType: BlockType; overrides: Record<string, unknown> } | null {
+  const expanded = expandBlockAlias(block, registry);
+  if (!expanded || expanded.blockType.container !== 'repeater') return null;
+  const data = expanded.block.data ?? {};
+  if (((data.source_type as string) || 'static') !== 'static') return null;
+  const itemBlockType = data.item_block ? getRegistryEntry(registry, String(data.item_block)) : undefined;
+  // Items the block omits render from the schema default, as compileResponsiveData does.
+  const items = data.items !== undefined ? data.items : expanded.blockType.schema?.find(field => field.name === 'items')?.default;
+  if (!itemBlockType || !Array.isArray(items)) return null;
+  if (isRecord(block.route_overrides) && Object.values(block.route_overrides).some(override =>
+    isRecord(override) && isRecord(override.data_overrides) && 'items' in override.data_overrides)) return null;
+  const overrides = isRecord(data.item_overrides) ? data.item_overrides : {};
+  return { items, itemBlockType, overrides };
+}
+
+/**
+ * The text fields of item `index` of a static repeater (or one of its
+ * aliases, such as core/feature_grid) that the editor canvas marks as
+ * `{repeaterId}:items.{index}.{field}` and may write back to that item.
+ * Fields locked by `item_overrides` are excluded: the rendered text is the
+ * override, not the item's own value.
+ */
+export function inlineEditableRepeaterItemFields(block: Block, registry: RenderBlocksOptions['registry'], index: number): string[] {
+  const source = inlineEditableRepeaterSource(block, registry);
+  const item = source?.items[index];
+  if (!source || !Number.isInteger(index) || !isRecord(item)) return [];
+  const itemBlock: Block = { id: `${block.id}__i${index}`, type: source.itemBlockType.id, data: { ...item, ...source.overrides } };
+  return inlineEditableTextFields(itemBlock, registry).filter(name => !(name in source.overrides));
+}
+
+/**
+ * The block-data patch that stores an inline edit of `field` in item `index`
+ * of a static repeater: the whole `items` list with that one value replaced.
+ * Null when the renderer would not have marked that field editable.
+ */
+export function inlineRepeaterItemPatch(block: Block, registry: RenderBlocksOptions['registry'], index: number, field: string, value: string): { items: unknown[] } | null {
+  if (!inlineEditableRepeaterItemFields(block, registry, index).includes(field)) return null;
+  const source = inlineEditableRepeaterSource(block, registry)!;
+  return { items: source.items.map((item, i) => (i === index ? { ...(item as Record<string, unknown>), [field]: value } : item)) };
+}
+
 /**
  * Wrap text-context `{{field}}` tokens of plain-text schema fields in an
  * inline-edit marker span. Attribute-context tokens (href, style vars) are
@@ -1737,18 +1847,20 @@ function stampEditableTextTokens(
   template: string,
   blockType: BlockType,
   block: Block,
-  blockId: string,
+  target: (field: string) => string | null,
 ): string {
   let out = template;
   for (const field of blockType.schema ?? []) {
     if (!isInlineEditableTextField(blockType, block, field.name)) continue;
+    const marker = target(field.name);
+    if (!marker) continue;
     const src = out;
     const re = new RegExp(`\\{\\{\\s*${field.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'g');
     out = src.replace(re, (m, offset: number) => {
       // Part of a {{{raw}}} token or inside a tag → leave untouched.
       if (src[offset - 1] === '{' || src[offset + m.length] === '}') return m;
       if (insideTag(src, offset)) return m;
-      return `<span data-edit="${escapeHtml(blockId)}:${field.name}" data-edit-kind="text">${m}</span>`;
+      return `<span data-edit="${escapeHtml(marker)}" data-edit-kind="text">${m}</span>`;
     });
   }
   return out;
@@ -2043,7 +2155,7 @@ function resolveSlotIndex(ref: string, blockType: BlockType): number {
  */
 /** Form fields whose control is one input, text area or select that takes aria-required. */
 const ARIA_REQUIRED_FIELD_TYPES: ReadonlySet<string> = new Set([
-  'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/textarea', 'form/select',
+  'form/text', 'form/email', 'form/phone', 'form/url', 'form/number', 'form/date', 'form/time', 'form/textarea', 'form/select',
 ]);
 
 /**
@@ -2825,6 +2937,8 @@ export function collectBlockAssets(
   }
   // The placeholder of an embed that waits for cookie consent; other embeds ship no CSS.
   if (used.includes('core/embed') && usesConsentGatedEmbed(blocks)) css.push(`/* core/embed consent */\n${CONSENT_EMBED_CSS}`);
+  // Lists whose pictures share one shape (render version 31); a list left at Original adds no CSS.
+  if (usesImageShape(blocks, type => getRegistryEntry(registry, type)?.container === 'repeater', opts?.renderVersion)) css.push(`/* image shape */\n${IMAGE_SHAPE_CSS}`);
   // Today's opening hours and the like refresh in the browser; other site fields need no script.
   if (used.includes('core/site_field') && usesSiteFieldClock(blocks, opts?.siteFieldValues)) {
     js.push(`/* core/site_field opening hours */\n${SITE_FIELD_CLOCK_SCRIPT}`);

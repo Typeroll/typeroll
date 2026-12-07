@@ -2,10 +2,19 @@
  * Recent deploy jobs for the site. Lazy-fetched on mount so the dashboard
  * server-render stays fast — most users glance at the deploy banner and
  * never look down here.
+ *
+ * Customer wording comes from customer-messages.ts; the engine's own status
+ * words, runner, compression and warning text stay under "Technical details".
+ * The list reloads while a publication in it runs and when the deploy button
+ * on the same page reports a change (DEPLOY_JOB_EVENT).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DeployJob } from '@typeroll/shared';
 import { BuildFailureDetails } from './BuildFailureDetails';
+import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, publishingSettingsHref } from '../lib/publishing/customer-messages';
+
+/** Dispatched on window when a publication starts, changes phase or finishes on this page. */
+export const DEPLOY_JOB_EVENT = 'typeroll:deploy-job';
 
 interface Props {
   siteId: string;
@@ -43,6 +52,22 @@ function runnerLine(job: DeployJob): string | null {
   return null;
 }
 
+type Compression = NonNullable<DeployJob['transport_compression']>;
+
+/** The compression result for a person: nothing when it worked, one sentence when pages go out uncompressed. */
+function compressionNote(compression: Compression): string | null {
+  if (compression.action === 'approve_update') return 'Pages are sent uncompressed, so they load a little slower. Approve the update of the Cloudflare connection in Publishing settings to send them compressed.';
+  if (compression.state === 'degraded' || compression.state === 'unavailable') return 'Pages are sent uncompressed, so they load a little slower. The website itself is fine.';
+  return null;
+}
+
+function compressionTechnical(compression: Compression): string | null {
+  if (!(['enabled', 'unavailable', 'degraded'].includes(compression.state) || compression.action === 'approve_update')) return null;
+  return compression.state === 'enabled' ? `Compressed HTML on ${compression.hosts?.join(', ')}`
+    : compression.state === 'degraded' ? `Compression rule changed before going live: ${compression.message}`
+    : `HTML sent uncompressed: ${compression.message}`;
+}
+
 const STATUS_COLOR: Record<string, string> = {
   succeeded: 'var(--color-success)',
   failed: 'var(--color-danger)',
@@ -50,26 +75,50 @@ const STATUS_COLOR: Record<string, string> = {
   queued: 'var(--color-text-muted)',
 };
 
+const active = (jobs: DeployJob[] | null) => Boolean(jobs?.some(job => job.status === 'queued' || job.status === 'running'));
+
 export default function DeployHistory({ siteId }: Props) {
   const [jobs, setJobs] = useState<DeployJob[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const latest = useRef<DeployJob[] | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
       try {
-        const res = await fetch(`/api/sites/${siteId}/deploy`);
+        const res = await fetch(`/api/sites/${siteId}/deploy`, { cache: 'no-store', signal: controller.signal });
         const data = await res.json();
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (!res.ok) throw new Error(data.error ?? 'Failed to load history');
-        setJobs(data.jobs ?? []);
+        latest.current = data.jobs ?? [];
+        setJobs(latest.current);
+        setErr(null);
       } catch (e) {
-        if (!cancelled) setErr(e instanceof Error ? e.message : 'Failed to load history');
+        if (controller.signal.aborted) return;
+        // A list already shown stays; a failed refresh says nothing new about the publications.
+        if (!latest.current) setErr(e instanceof Error ? e.message : 'Failed to load history');
       }
+      // While a publication in the list runs, follow it until it finishes.
+      if (!controller.signal.aborted && active(latest.current)) timer = setTimeout(load, 5000);
     }
     void load();
-    return () => { cancelled = true; };
-  }, [siteId]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [siteId, revision]);
+
+  useEffect(() => {
+    let last = '';
+    const changed = (event: Event) => {
+      const job = (event as CustomEvent<{ id?: string; status?: string; phase?: string }>).detail ?? {};
+      const key = `${job.id ?? ''}:${job.status ?? ''}`;
+      if (key === last) return;
+      last = key;
+      setRevision(value => value + 1);
+    };
+    window.addEventListener(DEPLOY_JOB_EVENT, changed);
+    return () => window.removeEventListener(DEPLOY_JOB_EVENT, changed);
+  }, []);
 
   if (err) {
     return <p className="text-sm" style={{ color: 'var(--color-danger)' }}>{err}</p>;
@@ -83,49 +132,56 @@ export default function DeployHistory({ siteId }: Props) {
 
   return (
     <ul className="dh">
-      {jobs.map((j) => (
-        <li key={j.id} className="dh__row">
-          <span className="dh__pip" style={{ background: (j.serving?.state === 'live_unverified' || j.pages_cache_retention?.length ? '#e9a83b' : STATUS_COLOR[j.status]) ?? '#aaa' }} aria-hidden />
-          <div className="dh__main">
-            <div className="dh__top">
-              <span className="dh__status">{j.serving?.state === 'live_unverified' ? 'Live · unverified' : j.status === 'succeeded' && j.pages_cache_retention?.length ? 'Published · cache warning' : j.status}</span>
-              <span className="muted text-sm">· {j.environment}</span>
-              {j.status === 'running' && j.phase && (
-                <span className="muted text-sm">· {j.phase}</span>
+      {jobs.map((j) => {
+        const target = customerJobTarget(j);
+        const by = customerTriggeredBy(j.triggered_by);
+        const phase = j.status === 'running' ? customerPhase(j) : null;
+        const warnings = customerDeployWarnings(j.warnings);
+        const runner = runnerLine(j);
+        const compression = j.transport_compression ? { note: compressionNote(j.transport_compression), technical: compressionTechnical(j.transport_compression) } : null;
+        const error = j.error ? customerDeployError(j, j.error, siteId) : null;
+        const technical = [`${j.status}${j.environment ? ` · ${j.environment}` : ''}${j.phase ? ` · ${j.phase}` : ''}`,
+          ...(j.error && error?.text !== j.error ? [`Error: ${j.error}`] : []), ...warnings.technical.map(warning => `Warning: ${warning}`)];
+        return (
+          <li key={j.id} className="dh__row">
+            <span className="dh__pip" style={{ background: (j.serving?.state === 'live_unverified' || j.pages_cache_retention?.length ? '#e9a83b' : STATUS_COLOR[j.status]) ?? '#aaa' }} aria-hidden />
+            <div className="dh__main">
+              <div className="dh__top">
+                <span className="dh__status">{customerJobStatus(j)}</span>
+                {target && <span className="muted text-sm">· {target}</span>}
+                {phase && <span className="muted text-sm">· {phase}</span>}
+              </div>
+              <div className="muted text-sm">
+                {relTime(j.started_at)}
+                {j.finished_at && ` · ${duration(j)}`}
+                {by && ` · ${by}`}
+              </div>
+              {/* History, not news: no alert role, so a list that loads never interrupts a screen reader. The banner above reports the latest failure. */}
+              {error && <div className="text-sm dh__error">{error.text}{error.href && <> <a href={error.href}>{error.hrefLabel ?? 'Open Publishing settings'}</a></>}</div>}
+              {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
+              {compression?.note && (
+                <div className="text-sm dh__note">
+                  {compression.note}{j.transport_compression?.action === 'approve_update' && <> <a href={publishingSettingsHref(siteId)}>Open Publishing settings</a></>}
+                </div>
               )}
+              {warnings.notes.map((note) => (
+                <div key={note} className="text-sm dh__note">{note}</div>
+              ))}
+              <details className="dh__technical text-sm">
+                <summary>Technical details</summary>
+                {runner && <div data-runner={j.runner?.type ?? j.execution_backend}>{runner}</div>}
+                {compression?.technical && <div data-transport-compression={j.transport_compression!.state}>{compression.technical}</div>}
+                {technical.map((line, index) => <div key={index}>{line}</div>)}
+              </details>
             </div>
-            <div className="muted text-sm">
-              {relTime(j.started_at)}
-              {j.finished_at && ` · ${duration(j)}`}
-              {j.triggered_by && ` · ${j.triggered_by}`}
-            </div>
-            {runnerLine(j) && <div className="muted text-sm" data-runner={j.runner?.type ?? j.execution_backend}>{runnerLine(j)}</div>}
-            {j.error && (
-              <div className="text-sm" style={{ color: 'var(--color-danger)', marginTop: 2 }}>
-                {j.error}
-              </div>
+            {j.deploy_url && j.status === 'succeeded' && (
+              <a href={j.deploy_url} target="_blank" rel="noopener noreferrer" className="text-sm">
+                Open ↗
+              </a>
             )}
-            {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
-            {j.transport_compression && (['enabled', 'unavailable', 'degraded'].includes(j.transport_compression.state) || j.transport_compression.action === 'approve_update') && (
-              <div className="muted text-sm" style={{ marginTop: 2 }} data-transport-compression={j.transport_compression.state}>
-                {j.transport_compression.state === 'enabled' ? `Compressed HTML on ${j.transport_compression.hosts?.join(', ')}`
-                  : j.transport_compression.state === 'degraded' ? `Compression rule changed before going live: ${j.transport_compression.message}`
-                  : `HTML sent uncompressed: ${j.transport_compression.message}`}
-              </div>
-            )}
-            {j.warnings?.map((warning) => (
-              <div key={warning} className="text-sm" style={{ color: '#b7791f', marginTop: 2 }}>
-                Warning: {warning}
-              </div>
-            ))}
-          </div>
-          {j.deploy_url && j.status === 'succeeded' && (
-            <a href={j.deploy_url} target="_blank" rel="noopener noreferrer" className="text-sm">
-              Open ↗
-            </a>
-          )}
-        </li>
-      ))}
+          </li>
+        );
+      })}
       <style>{`
         .dh { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
         .dh__row {
@@ -139,9 +195,16 @@ export default function DeployHistory({ siteId }: Props) {
           width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0;
           margin-top: 0.45rem;
         }
-        .dh__main { flex: 1; min-width: 0; }
-        .dh__top { display: inline-flex; align-items: baseline; gap: 0.4rem; }
-        .dh__status { font-weight: 600; text-transform: capitalize; font-size: 0.92rem; }
+        .dh__main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .dh__top { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
+        .dh__status { font-weight: 600; font-size: 0.92rem; }
+        .dh__error { color: var(--color-danger); margin-top: 2px; }
+        .dh__error a { color: inherit; text-decoration: underline; }
+        .dh__note { color: #b7791f; margin-top: 2px; }
+        .dh__note a { color: inherit; text-decoration: underline; }
+        .dh__technical { margin-top: 4px; color: var(--color-text-muted); }
+        .dh__technical summary { cursor: pointer; }
+        .dh__technical div { margin-top: 2px; }
       `}</style>
     </ul>
   );

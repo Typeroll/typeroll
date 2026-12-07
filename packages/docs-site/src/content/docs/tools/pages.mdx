@@ -51,6 +51,15 @@ Core 0.2.0 uses one Page model for all content. See [Content types](../content-t
 
 The homepage has `slug: ""` and is stored with `id: "home"`. The AI agent uses this automatically when you say "the homepage" or "the start page".
 
+A new site's homepage is stored with `id: "home"`, `slug: "home"` and
+`path: "/"`; the explicit path serves it at `/`. Sites created before Core
+0.3.95 got `slug: "home"` without a path, which routes to `/home` while the
+starter header, footer, 404 page and breadcrumbs link to `/`. When no page of a
+site is at `/`, a publication serves the published ordinary Page with slug
+`home` (or `index`) and no path at `/` instead, so such a site publishes
+without changes. Setting the page's `path` to `/` makes that permanent and
+shows the same address in the editor.
+
 <Aside type="caution">
   There can only be one homepage per site. Creating a second page with `slug:
   ""` returns a 409 error with `code: "slug_in_use"` and the existing homepage's
@@ -261,6 +270,12 @@ Updates one or more fields on an existing page. Pass only the fields you want to
 ```
 Update the Services page: change the seo_description to "..."
 ```
+
+From Core 0.3.96, a new `slug` or `path` that another page already holds is
+refused the same way as on creation (`409` with `slug_in_use` or `path_in_use`
+and the page in `details`), so two pages never share an address. Setting
+`status` to `published` on a page without a publication date also sets
+`date_published`, as publishing in the portal does.
 
 ## Structured data tools
 

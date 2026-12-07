@@ -29,6 +29,14 @@ or block ID when available, and suggested remediation. Shared partial issues
 carry their block ID on every affected page. Review the counts as well as the
 examples: reports retain up to 100 examples per severity and have a bounded size.
 
+When a technical check stops a publication, the portal's Publish menu and
+Overview state that the site was not published and list each problem in plain
+language, grouped by problem, with links that open the pages it was found on.
+The same link on several pages usually comes from a menu, header or footer. The
+validator's original message stays available under **Technical details**. The
+Publish menu keeps this list until the next deploy, so you can fix the pages
+before deploying again.
+
 Technical failures include broken internal page targets, redirect loops, malformed
 JSON-LD, unsupported schema mappings, incorrect generated breadcrumb routes,
 conflicting canonicals, invalid sitemap routes and unnamed linked images.

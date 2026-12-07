@@ -5,7 +5,9 @@ import { mediaKind, type MediaKind } from './media-search';
 import { button, el, injectMediaDialogStyles } from './dialog-kit';
 import { openMediaDetail } from './media-detail-dialog';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
-import { describeLibraryFile, libraryFilename, sendToLibrary, uploadProblem, verifyLibraryUpload } from './library-upload';
+import { describeLibraryFile, LIBRARY_ACCEPT, libraryFilename, sendToLibrary, uploadContentType, uploadProblem, verifyLibraryUpload } from './library-upload';
+import { fileImageContentProblem, heicWarning } from './image-content';
+import { prepareImageUpload } from './heic-conversion';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -28,7 +30,7 @@ export interface MediaPickerOptions {
   selected?: readonly string[];
   /** A short label on some files' tiles, by media id (an app's "Print", say). */
   marks?: Readonly<Record<string, string>>;
-  /** Offer uploading a file from this device (on by default for pictures, videos and PDFs). */
+  /** Offer uploading a file from this device (on by default for pictures, videos, PDFs and audio). */
   upload?: boolean;
   /** Open straight on uploading this file: name it, describe it, send it. */
   file?: File;
@@ -43,7 +45,7 @@ export interface MediaPickerOptions {
 }
 
 /** What the file input offers for each kind the library takes uploads of. */
-const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = { image: 'image/*', video: 'video/mp4,video/webm', pdf: 'application/pdf' };
+const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = LIBRARY_ACCEPT;
 
 const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', audio: 'Audio', other: 'Other files' };
 const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', audio: 'a sound file', other: 'a file' };
@@ -93,7 +95,7 @@ export async function openMediaUpload(options: { siteId: string; file: File; tit
   return (await openDialog({ ...options, upload: true }, true))?.[0] ?? null;
 }
 
-const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type === 'application/pdf' ? 'a PDF' : 'a file';
+const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type.startsWith('audio/') ? 'a sound file' : type === 'application/pdf' ? 'a PDF' : 'a file';
 
 function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
   injectMediaDialogStyles();
@@ -149,7 +151,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const body = el('div', 'tr-mp__body'); body.append(library, panel);
 
   // Upload from this device: on a phone, the photo library, the camera or files.
-  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
+  const uploadKinds = (kinds.length ? kinds : ['image', 'video', 'pdf', 'audio'] as MediaKind[]).filter(value => UPLOAD_ACCEPT[value]);
   const fileInput = el('input');
   fileInput.type = 'file'; fileInput.hidden = true; fileInput.tabIndex = -1;
   fileInput.accept = uploadKinds.map(value => UPLOAD_ACCEPT[value]).join(',');
@@ -327,24 +329,46 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     heading.textContent = originalHeading;
   };
 
+  /**
+   * A chosen file. A HEIC picture becomes a JPEG first where the browser can
+   * decode it (Safari); elsewhere it is described as chosen, with the HEIC warning.
+   */
+  async function describeChosen(file: File) {
+    const prepared = await prepareImageUpload(file, undefined, () => {
+      showLibrary();
+      library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
+      const converting = el('p', 'tr-mp__note', 'Converting the HEIC picture to JPEG…'); converting.setAttribute('role', 'status');
+      panel.replaceChildren(converting);
+    });
+    if (!done) describe(prepared.file, prepared.note);
+  }
+
   /** The upload form for one file: what it is called, what it shows, and sending it. */
-  function describe(file: File) {
+  function describe(file: File, note?: string) {
     showLibrary();
     library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
-    const type = (file.type || '').toLowerCase();
+    const type = uploadContentType(file);
     if (!uploadOnly) heading.textContent = `Upload ${fileNoun(type)}`;
-    const problem = uploadProblem(file);
+    // A field that takes one kind says so here, next to the file, instead of taking a sound file as a picture.
+    const fileKind = mediaKind({ mime_type: type, filename: file.name });
+    const wrongKind = kinds.length && !kinds.includes(fileKind)
+      ? `${file.name} is ${KIND_NOUNS[fileKind]}, and this asks for ${kinds.map(value => KIND_NOUNS[value]).join(' or ')}. Choose ${kinds.length === 1 ? KIND_NOUNS[kinds[0]!] : 'one of those'} instead.`
+      : null;
+    const problem = uploadProblem(file) ?? wrongKind;
     const suffix = /\.[a-z0-9]{1,5}$/i.exec(file.name)?.[0]?.toLowerCase() ?? '';
     const ids = (part: string) => `${titleId}-${part}`;
 
     const preview = el('div', 'tr-mp__preview');
     const label = suffix.slice(1).toUpperCase() || 'FILE';
-    if (!problem && /^(image|video)\//.test(type) && typeof URL.createObjectURL === 'function') {
+    if (!problem && /^(image|video|audio)\//.test(type) && typeof URL.createObjectURL === 'function') {
       previewUrl = URL.createObjectURL(file);
       if (type.startsWith('image/')) {
         const image = el('img'); image.src = previewUrl; image.alt = '';
         image.addEventListener('error', () => image.replaceWith(label));
         preview.append(image);
+      } else if (type.startsWith('audio/')) {
+        const audio = el('audio'); audio.src = previewUrl; audio.controls = true; audio.preload = 'metadata';
+        preview.append(label, audio);
       } else {
         const video = el('video'); video.src = previewUrl; video.controls = true; video.muted = true; video.playsInline = true; video.preload = 'metadata';
         preview.append(video);
@@ -383,7 +407,21 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const send = el('button', 'tr-mp__primary', uploadOnly || multiple ? 'Upload' : 'Upload and choose'); send.type = 'submit';
     send.disabled = Boolean(problem);
     const actions = el('div', 'tr-mp__actions'); actions.append(back, skip, send);
-    panel.replaceChildren(preview, ...(problem ? [] : fields), problemBox, progressBox, actions);
+    // HEIC uploads, but most visitors' browsers cannot show it: say so before it is sent.
+    const heic = problem ? null : heicWarning({ type, name: file.name });
+    const warningBox = el('p', 'tr-mp__warning', heic ?? ''); warningBox.setAttribute('role', 'note');
+    // A HEIC picture this browser turned into a JPEG (describeChosen) says so.
+    const noteBox = el('p', 'tr-mp__note', note ?? ''); noteBox.setAttribute('role', 'status');
+    panel.replaceChildren(preview, ...(note ? [noteBox] : []), ...(heic ? [warningBox] : []), ...(problem ? [] : fields), problemBox, progressBox, actions);
+    // A picture whose bytes are not image data is refused before it is sent (the server checks again).
+    if (!problem) void fileImageContentProblem(file, type).then((found) => {
+      if (!found || done || !problemBox.isConnected || sending) return;
+      problemBox.textContent = found.message; problemBox.hidden = false; send.disabled = true;
+      // Like any other refusal: no name or alt text to fill in for a file that cannot be sent.
+      const typing = fields.some(field => field.contains(document.activeElement));
+      for (const field of fields) field.hidden = true;
+      if (typing) back.focus();
+    });
 
     let pending: UploadInfo | null = null;
     let uploaded: Media | null = null;
@@ -452,7 +490,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
-    if (file) describe(file);
+    if (file) void describeChosen(file);
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -496,7 +534,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   document.body.append(dialog);
   if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
   updateCount();
-  if (options.file) describe(options.file);
+  if (options.file) void describeChosen(options.file);
   else if (!coarse) search.focus();
   // Not the Close button, which would otherwise take the focus and its ring.
   if (coarse && !options.file) { heading.tabIndex = -1; heading.focus(); }

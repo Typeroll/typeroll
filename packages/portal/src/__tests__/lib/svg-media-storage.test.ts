@@ -142,7 +142,7 @@ describe('organization storage uploads', () => {
   });
 
   it('leaves other media byte-identical', async () => {
-    const png = Buffer.from('synthetic-png-bytes');
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('synthetic-png-bytes')]);
     const created = await upload(png, 'image/png', 'photo.png');
     await finalizeOrganizationMedia('org', 'site', created.mediaId, sha(png));
     const saved = await mediaDoc(created.mediaId);

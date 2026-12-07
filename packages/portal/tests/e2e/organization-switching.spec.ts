@@ -2,16 +2,27 @@ import { test, expect } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
 import { gotoReady } from './helpers/ready';
 import { PORTAL_ORIGIN as origin, e2eStore } from './helpers/store';
+import type { Page } from '@playwright/test';
+
+// The switcher is a menu: nothing changes until an organization is picked in it.
+const switcher = (page: Page) => page.getByRole('button', { name: /^Organization\b/ });
+async function switchOrganization(page: Page, name: string) {
+  await switcher(page).click();
+  await page.getByRole('listbox', { name: 'Organizations', exact: true }).getByRole('option', { name, exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/app`);
+  await expect(switcher(page)).toContainText(name);
+}
 
 test('creates another organization, switches back on desktop and mobile, and rejects cross-organization access', async ({ page }, testInfo) => {
   await authenticatePersona(page, 'owner');
   await page.goto('/app');
   expect((await page.request.get('/api/sites/e2e-core-site/pages')).status()).toBe(200);
+  await switcher(page).click();
   await page.getByRole('link', { name: 'Create or join organization' }).click();
   await page.getByLabel('Organization name', { exact: true }).fill('Browser Customer');
   await page.getByRole('button', { name: 'Create organization', exact: true }).last().click();
   await expect(page).toHaveURL(`${origin}/app`);
-  await expect(page.getByLabel('Organization', { exact: true })).toHaveValue('browser-customer');
+  await expect(switcher(page)).toContainText('Browser Customer');
   const listing = await page.request.get('/api/orgs');
   expect(listing.headers()['cache-control']).toBe('no-store');
   expect((await listing.json()).organizations.map((org: { id: string }) => org.id)).toEqual(['browser-customer', 'e2e-core']);
@@ -22,14 +33,13 @@ test('creates another organization, switches back on desktop and mobile, and rej
     await page.setViewportSize({ width, height: 900 });
     await page.reload();
     if (width < 768) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    await page.getByLabel('Organization', { exact: true }).selectOption('e2e-core');
-    await expect(page.getByLabel('Organization', { exact: true })).toHaveValue('e2e-core');
+    await switchOrganization(page, 'Typeroll E2E Core');
+    await expect(page.getByRole('status').filter({ hasText: 'Switched to Typeroll E2E Core.' })).toBeVisible();
     expect((await page.request.get('/api/orgs/publishing')).status()).toBe(200);
     if (width < 768) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`organization-switcher-${width}.png`), animations: 'disabled' });
-    await page.getByLabel('Organization', { exact: true }).selectOption('browser-customer');
-    await expect(page.getByLabel('Organization', { exact: true })).toHaveValue('browser-customer');
+    await switchOrganization(page, 'Browser Customer');
   }
 });
 
@@ -51,8 +61,7 @@ test('an existing owner joins as editor, keeps their first membership, and loses
   expect((await page.request.get('/api/orgs/publishing')).status()).toBe(403);
   await page.goto('/app');
   await expect(page).toHaveURL(`${origin}/onboarding`);
-  await page.getByLabel('Organization', { exact: true }).selectOption('e2e-core');
-  await expect(page).toHaveURL(`${origin}/app`);
+  await switchOrganization(page, 'Typeroll E2E Core');
   await customer.close();
 });
 
@@ -64,13 +73,13 @@ test('a new account recovers its organization after logout and a fresh login wit
     await page.getByLabel('Organization name', { exact: true }).fill('First Organization');
     await page.getByRole('button', { name: 'Create organization', exact: true }).last().click();
     await expect(page).toHaveURL(`${origin}/app`);
-    await expect(page.getByLabel('Organization', { exact: true })).toHaveValue('first-organization');
+    await expect(switcher(page)).toContainText('First Organization');
     await page.request.post('/api/auth/logout', { headers: { Origin: origin } });
     expect((await page.context().cookies()).some(cookie => cookie.name === 'typeroll_organization')).toBe(false);
     await authenticatePersona(page, 'pending');
     await page.goto('/app');
     await expect(page).toHaveURL(`${origin}/app`);
-    await expect(page.getByLabel('Organization', { exact: true })).toHaveValue('first-organization');
+    await expect(switcher(page)).toContainText('First Organization');
     expect((await page.request.get('/api/orgs/publishing')).status()).toBe(200);
   } finally {
     await e2eStore.deleteTree('organizations/first-organization', 'user_organizations/typeroll-e2e-pending');

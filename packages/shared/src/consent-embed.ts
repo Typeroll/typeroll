@@ -20,6 +20,7 @@
 
 import { cookieConsentLanguage, cookieConsentManageLabel, type CookieConsentLanguage } from './cookie-consent.js';
 import type { BlockTreeWarning } from './block-tree-warnings.js';
+import { blockedIframeSources } from './iframe-policy.js';
 
 export const CONSENT_EMBED_VALUES = ['none', 'optional'] as const;
 export type ConsentEmbedValue = typeof CONSENT_EMBED_VALUES[number];
@@ -165,4 +166,43 @@ export function consentEmbedBlockWarnings(block: { id?: string; type?: string; d
 
 function consentEmbedWarning(blockId: string | undefined, path: string): BlockTreeWarning {
   return { code: 'consent_embed_without_banner', ...(blockId ? { block_id: blockId } : {}), block_type: 'core/embed', path, key: 'consent', message: NO_BANNER_MESSAGE };
+}
+
+/** What an embed's blocked iframe means, for API, MCP and the inspector. */
+export function embedIframeHostMessage(host: string | null): string {
+  return host
+    ? `The iframe address on ${host} is not an allowed iframe host, so the published page drops it and the iframe stays empty, also after cookie consent. Add ${host} to the site's iframe_allowed_hosts (Site settings → Advanced → Additional iframe hosts) or use an address on an allowed host.`
+    : 'The iframe has a relative or unreadable address, which the published page drops, so the iframe stays empty. Use a full https:// address on an allowed iframe host.';
+}
+
+function embedIframeWarnings(blockId: string | undefined, html: unknown, allowedHosts: unknown, path: string): BlockTreeWarning[] {
+  const hosts = new Set<string | null>(blockedIframeSources(html, allowedHosts).map(iframe => iframe.host));
+  return [...hosts].map(host => ({ code: 'embed_iframe_host_blocked' as const, ...(blockId ? { block_id: blockId } : {}), block_type: 'core/embed', path, key: 'html', message: embedIframeHostMessage(host) }));
+}
+
+/**
+ * `embed_iframe_host_blocked` warnings for core/embed blocks in a tree whose
+ * html has an iframe the sanitizer empties (iframe-policy.ts
+ * blockedIframeSources): one per host and block.
+ */
+export function embedIframeTreeWarnings(value: unknown, allowedHosts: unknown, root = 'blocks'): BlockTreeWarning[] {
+  const warnings: BlockTreeWarning[] = [];
+  const visit = (node: unknown, path: string) => {
+    if (!Array.isArray(node)) return;
+    node.forEach((block, index) => {
+      if (!block || typeof block !== 'object' || Array.isArray(block)) return;
+      const b = block as { id?: unknown; type?: unknown; data?: Record<string, unknown>; children?: unknown; slots?: unknown };
+      const at = `${path}[${index}]`;
+      if (b.type === 'core/embed') warnings.push(...embedIframeWarnings(typeof b.id === 'string' ? b.id : undefined, b.data?.html, allowedHosts, `${at}.data.html`));
+      visit(b.children, `${at}.children`);
+      if (Array.isArray(b.slots)) b.slots.forEach((slot, s) => visit(slot, `${at}.slots[${s}]`));
+    });
+  };
+  visit(value, root);
+  return warnings;
+}
+
+/** The single-block form, for add_block / update_block writes that set `html`. */
+export function embedIframeBlockWarnings(block: { id?: string; type?: string; data?: Record<string, unknown> }, allowedHosts: unknown, path = 'block'): BlockTreeWarning[] {
+  return block.type === 'core/embed' ? embedIframeWarnings(block.id, block.data?.html, allowedHosts, `${path}.data.html`) : [];
 }

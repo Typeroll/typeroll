@@ -5,10 +5,11 @@ import { canRetryVerification } from './verificationStatus';
  * single, consistent answer to the question "is what I see live yet?":
  *
  *   ● Saving…
- *   ● Unsaved changes…
- *   ● Saved · published · pending deploy
- *   ● Saved · published · up to date with live
- *   ● Saved · draft · won't be in next deploy
+ *   ● Unsaved changes
+ *   ● Saved · pending deploy
+ *   ● Saved · not on the live site until the first deploy
+ *   ● Saved · up to date with live
+ *   ● Saved · draft — not on the live site yet
  *
  * Plus a one-click Deploy button that hits /api/sites/{id}/deploy and
  * refreshes the editor so the indicator flips to "up to date".
@@ -16,10 +17,13 @@ import { canRetryVerification } from './verificationStatus';
 
 import { usePublishingReadiness } from './usePublishingReadiness';
 import { PublishingRequirements } from './PublishingRequirements';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
+import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
+import { DEPLOY_JOB_EVENT } from './DeployHistory';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -49,7 +53,7 @@ export function DocStatus({
   if (dirty) {
     return (
       <span className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
-        <span style={{ color: '#f6c177' }}>● </span>Unsaved changes — save via Publish
+        <span style={{ color: '#f6c177' }}>● </span>Unsaved changes
       </span>
     );
   }
@@ -64,12 +68,12 @@ export function DocStatus({
   let hint: string;
   let dotColor: string;
   if (!shipsOnDeploy) {
-    hint = `Saved · ${pubStatus} — not on the live site yet`;
+    hint = `Saved · ${pubStatus === 'review' ? 'in review' : pubStatus} — not on the live site yet`;
     dotColor = 'var(--color-text-muted)';
   } else if (pendingDeploy) {
     hint = lastDeployedAt
       ? `Saved · pending deploy`
-      : `Saved · ${pubStatus}, never deployed`;
+      : 'Saved · not on the live site until the first deploy';
     dotColor = '#f6c177'; // amber — needs attention
   } else {
     hint = `Saved · up to date with live`;
@@ -99,18 +103,34 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   const { job, setJob, watch } = useDeployProgress(siteId, setErr, onDeployed);
 
   useEffect(() => { onProgress?.(job); }, [job, onProgress]);
+  // Recent deploys on the same page follows the publication this button watches.
+  useEffect(() => {
+    if (job?.status) window.dispatchEvent(new CustomEvent(DEPLOY_JOB_EVENT, { detail: { id: job.id, status: job.status, phase: job.phase } }));
+  }, [job?.id, job?.status, job?.phase]);
 
   const verificationFailed = canRetryVerification(job);
   const busy = job?.status === 'queued' || job?.status === 'running';
+  // A publication that finished while this page watched it: the pending
+  // counts this page was rendered with predate it (the page reloads shortly).
+  const ranHere = useRef(false);
+  if (busy) ranHere.current = true;
+  // Only a publication watched here is known to include everything: the pending
+  // count covers pages and partials, not settings, media, menus or a new Core.
+  const upToDate = job?.status === 'succeeded' && ranHere.current;
 
-  async function go() {
-    if (busy) return;
+  // Set on the click itself: a second click while setup is checked or the question is open does nothing.
+  const starting = useRef(false);
+  async function go(event: { currentTarget: HTMLElement }) {
+    if (busy || starting.current) return;
+    starting.current = true;
+    try { await start(event.currentTarget); } finally { starting.current = false; }
+  }
+  async function start(control: HTMLElement) {
     const current = await refresh();
     if (!current?.ready) return;
     setErr(null);
-    setJob({ status: 'queued', phase: 'starting' });
     try {
-      const started = await startPublication(siteId, current, 'Deploy to your live production site? This rebuilds the static files and uploads them. Visitors will see the new version once it finishes.');
+      const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(null); return; }
       if ('setupRequired' in started) { await refresh(); setJob(null); return; }
       watch(started.jobId);
@@ -136,38 +156,46 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     if (!job) return pendingDeploy ? 'Deploy →' : 'Redeploy';
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
-    if (job.status === 'running') return job.phase ? `${job.phase}…` : 'Running…';
-    if (job.status === 'succeeded') return 'Deployed ✓';
+    if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : 'Running…'; }
+    if (job.status === 'succeeded') return upToDate ? 'Deployed ✓' : pendingDeploy ? 'Deploy →' : 'Redeploy';
     return 'Rebuild…';
   })();
+  const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const queued = busy ? customerQueueNotice(job) : null;
 
   return (
     <>
-      <button
-        type="button"
-        className={pendingDeploy && !job ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
-        onClick={go}
-        disabled={busy || setup?.ready !== true}
-        title={pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
-      >
-        {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
-      </button>
-      {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
-      {busy && job?.verification_message && <span role="status" className="text-sm">{job.verification_message}</span>}
-      {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
-      {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
-      <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
-      {err && setup?.ready && (
-        <div className="deploy-error text-sm" role="alert">
-          {verificationFailed ? <>
+      <div className="deploy-control__buttons">
+        <button
+          type="button"
+          className={pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
+          onClick={go}
+          disabled={busy || upToDate || setup?.ready !== true}
+          title={upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
+        >
+          {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
+        </button>
+        {canRetryVerification(job) && <button type="button" className="btn btn--secondary btn--sm" onClick={() => retryVerification()} title="Check the same published files again. No rebuild, upload or DNS change.">Retry verification</button>}
+      </div>
+      <div className="deploy-control__details">
+        {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
+        {queued && <span role="status" className="text-sm">{queued}</span>}
+        {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
+        {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
+        <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />
+        {err && setup?.ready && (verificationFailed ? (
+          <div className="deploy-error text-sm" role="alert">
             <p>The files have been published, but the final checks have not passed. Retry verification without rebuilding.</p>
             <details><summary>Technical details</summary><p>{err}</p></details>
-          </> : <p>{err}</p>}
-        </div>
-      )}
-      {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}
+          </div>
+        ) : <DeployErrorView error={customerDeployError(job, err, siteId)} className="deploy-error text-sm" />)}
+        {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}
+      </div>
       <style>{`
-        .deploy-error { flex: 1 0 100%; min-width: 0; color: var(--color-danger); overflow-wrap: anywhere; }
+        .deploy-control__buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+        .deploy-control__details { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; overflow-wrap: anywhere; }
+        .deploy-control__details:empty { display: none; }
+        .deploy-error { min-width: 0; color: var(--color-danger); overflow-wrap: anywhere; }
         .deploy-error p { margin: 0; }
         .deploy-error details { margin-top: 0.5rem; }
         .deploy-error summary { cursor: pointer; color: var(--color-text-muted); }

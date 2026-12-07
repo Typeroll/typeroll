@@ -1,7 +1,7 @@
 // Imported originals always go directly to the organization’s verified storage.
 import { copyWithTransferService } from '../media/remote-transfer';
 import { importStorageStatus, requireImportStorage } from '../media/import-policy';
-import { paths, type Media } from '@typeroll/shared';
+import { canonicalMediaType, paths, type Media } from '@typeroll/shared';
 import type { ReadWriteStore } from '../datastore';
 import { createMediaUpload, finalizeTransferredMedia, storageClient } from '../publishing/media-storage';
 import { preferredPublicMediaPath, wordpressMediaPath } from '../media/public-path';
@@ -88,7 +88,7 @@ export class WPMediaTransfer {
   async importUrl(sourceUrl: string, options: { filename?: string; contentType?: string; altText?: string } = {}): Promise<UploadedMedia> {
     await requireImportStorage(this.orgId);
     const derived = options.filename ?? sanitizeFilename(filenameFromUrl(sourceUrl));
-    const contentType = options.contentType ?? guessMimeType(derived);
+    const contentType = options.contentType ? canonicalMediaType(options.contentType) : guessMimeType(derived);
     // A name without the type's extension gets it appended, whether chosen or
     // taken from the source URL; createMediaUpload answers 415 for other types.
     const filename = derivedFilename(derived, contentType);
@@ -99,7 +99,7 @@ export class WPMediaTransfer {
   async transfer(item: WPMedia): Promise<UploadedMedia> {
     await requireImportStorage(this.orgId);
     const derived = sanitizeFilename(filenameFromUrl(item.source_url));
-    const contentType = item.mime_type ?? guessMimeType(derived);
+    const contentType = item.mime_type ? canonicalMediaType(item.mime_type) : guessMimeType(derived);
     return this.declareUploads(await this.transferPrivate(item.source_url, derivedFilename(derived, contentType), contentType, item.alt_text ?? '', item.media_details?.width, item.media_details?.height), item.source_url);
   }
 
@@ -220,6 +220,10 @@ function guessMimeType(filename: string): string {
     case 'pdf':  return 'application/pdf';
     case 'mp4':  return 'video/mp4';
     case 'webm': return 'video/webm';
+    case 'mp3':  return 'audio/mpeg';
+    case 'm4a':  return 'audio/mp4';
+    case 'ogg':
+    case 'oga':  return 'audio/ogg';
     default:     return 'application/octet-stream';
   }
 }

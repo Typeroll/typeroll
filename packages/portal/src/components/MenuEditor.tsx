@@ -5,7 +5,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, GripVertical, IndentDecrease, IndentIncrease, Pencil, Trash2 } from 'lucide-react';
 import {
-  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_LOCATIONS, resolveMenu,
+  MAX_MENU_DEPTH, MAX_MENU_ITEMS, MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION, MENU_LOCATIONS, resolveMenu, resolveRenderVersion,
   type Menu, type MenuItem, type MenuItemType, type MenuPage, type MenuValidationError, type ResolvedMenuItem,
 } from '@typeroll/shared';
 import HistoryPanel from './HistoryPanel';
@@ -15,6 +15,15 @@ import {
   addItem, canAddTo, canIndent, canMove, canOutdent, countItems, errorsByItem, findItem, flattenItems, hrefProblem,
   indentItem, moveItem, moveToIndex, nextItemId, normalizeLocation, outdentItem, removeItem, updateItem,
 } from './menu-tree';
+import { MENU_LOCATION_LABELS as LOCATION_LABELS, menuCounts, menuLocationLabel } from './menu-list-model';
+
+/** What "Add new top-level pages automatically" does at the site's render version. */
+export function autoAddHelp(renderVersion: unknown): string {
+  const base = 'Published pages without a parent that the menu does not link yet are added at the end, in page order. The home page is left out';
+  return resolveRenderVersion(renderVersion) >= MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION
+    ? `${base}, and so are records of content types such as news posts.`
+    : `${base}. Records of content types such as news posts are added too until the site uses render version ${MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION} (Site settings › Advanced).`;
+}
 
 /** A routed page of the site, as the menu editor needs it. */
 export type MenuEditorPage = MenuPage;
@@ -26,6 +35,8 @@ interface Props {
   /** Locations other menus fill → that menu's name. */
   takenLocations: Record<string, string>;
   canEdit: boolean;
+  /** The site's render version: from 31 automatic pages leave out content type records. */
+  renderVersion?: number;
 }
 
 interface Draft { name: string; locations: string[]; auto_add_pages: boolean; items: MenuItem[] }
@@ -34,7 +45,6 @@ interface Problem { kind: 'stale' | 'location' | 'error'; message: string }
 interface UsageResponse extends BlockUsage { menu_id: string; locations: string[] }
 
 const TYPE_LABELS: Record<MenuItemType, string> = { page: 'Page', url: 'Link', children: "Page's children", heading: 'Heading' };
-const LOCATION_LABELS: Record<string, string> = { primary: 'Primary', footer: 'Footer', mobile: 'Mobile' };
 
 const toDraft = (menu: Menu): Draft => ({
   name: menu.name, locations: menu.locations ?? [], auto_add_pages: menu.auto_add_pages === true, items: menu.items ?? [],
@@ -66,7 +76,7 @@ export function conflictKind(message: string): 'stale' | 'location' {
   return /\blocation\b/i.test(message) && !/saved by someone else/i.test(message) ? 'location' : 'stale';
 }
 
-export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit }: Props) {
+export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion }: Props) {
   // Locations other menus fill; a save that moves one here drops it.
   const [takenLocations, setTakenLocations] = useState(initialTaken);
   const menuUrl = `/api/sites/${encodeURIComponent(siteId)}/menus/${encodeURIComponent(menu.id)}`;
@@ -271,13 +281,23 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   }
 
   const preview = useMemo(
-    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, ''),
-    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id],
+    () => resolveMenu({ id: menu.id, name: draft.name || menu.id, items: draft.items, auto_add_pages: draft.auto_add_pages }, pages, '', { renderVersion }),
+    [draft.items, draft.auto_add_pages, draft.name, pages, menu.id, renderVersion],
   );
   const menuErrors = itemErrors.get('') ?? [];
   const nameError = menuErrors.find((message) => message.startsWith('name:'));
   const usageCount = usage ? usage.pages.length + usage.templates.length + usage.global_blocks.length : 0;
   const reference = draft.locations[0] ? `location:${draft.locations[0]}` : menu.id;
+  const automatic = useMemo(
+    () => (draft.auto_add_pages ? menuCounts({ ...menu, items: draft.items, auto_add_pages: true }, pages, renderVersion).automatic : 0),
+    [draft.items, draft.auto_add_pages, pages, menu, renderVersion],
+  );
+  const linkedPages = useMemo(() => {
+    const ids = new Set<string>();
+    const walk = (list: MenuItem[]) => list.forEach((item) => { if (item.type === 'page' && item.page_id) ids.add(item.page_id); walk(item.children ?? []); });
+    walk(draft.items);
+    return ids;
+  }, [draft.items]);
 
   const renderList = (items: MenuItem[], depth: number) => (
     <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
@@ -312,7 +332,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                           disabled={!canOutdent(draft.items, item.id)} onClick={() => outdent(item)}><IndentDecrease size={15} aria-hidden="true" /></button>
                         <button id={ctrlId(item.id, 'indent')} type="button" aria-label={`Move ${label} under the item above`} title={`Move under the item above (at most ${MAX_MENU_DEPTH} levels)`}
                           disabled={!canIndent(draft.items, item.id)} onClick={() => indent(item)}><IndentIncrease size={15} aria-hidden="true" /></button>
-                        <button type="button" aria-label={`Remove ${label}`} title="Remove" onClick={() => remove(item)}><Trash2 size={15} aria-hidden="true" /></button>
+                        <button type="button" className="menu-editor__remove" aria-label={`Remove ${label}`} title="Remove" onClick={() => remove(item)}><Trash2 size={15} aria-hidden="true" /></button>
                       </span>
                     )}
                   </div>
@@ -382,7 +402,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                   onChange={(event) => setDraft({ ...draft, auto_add_pages: event.target.checked })} />
                 <span>
                   <strong>Add new top-level pages automatically</strong>
-                  <span className="muted text-sm"> Published pages without a parent that the menu does not link yet are added at the end, in page order. The home page is left out.</span>
+                  <span className="muted text-sm"> {autoAddHelp(renderVersion)}</span>
                 </span>
               </label>
               {menuErrors.filter((message) => message !== nameError).map((message) => <p key={message} className="menu-editor__field-error">{message}</p>)}
@@ -391,7 +411,10 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
             <section className="card" aria-labelledby={`${domId}-items`}>
               <div className="menu-editor__section-head">
                 <h2 id={`${domId}-items`} className="menu-editor__h">Items</h2>
-                <span className="muted text-sm">{total} of at most {MAX_MENU_ITEMS} · up to {MAX_MENU_DEPTH} levels</span>
+                <span className="muted text-sm menu-editor__count">
+                  {total} of at most {MAX_MENU_ITEMS} · up to {MAX_MENU_DEPTH} levels
+                  {automatic > 0 && <> · {`${automatic} more ${automatic === 1 ? 'page is' : 'pages are'} added automatically (see Preview)`}</>}
+                </span>
               </div>
               {draft.items.length === 0 ? (
                 <p className="muted menu-editor__empty">No items yet. Add pages, links or headings from the panel{canEdit ? '' : ' (needs write access)'}.</p>
@@ -411,7 +434,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
           </div>
 
           <aside className="menu-editor__side">
-            {canEdit && <AddPanel items={draft.items} pages={pages} labelOf={labelOf} atLimit={atLimit} onAdd={add} />}
+            {canEdit && <AddPanel items={draft.items} pages={pages} linkedPages={linkedPages} labelOf={labelOf} atLimit={atLimit} onAdd={add} />}
 
             <section className="card stack-sm" aria-labelledby={`${domId}-preview`}>
               <h2 id={`${domId}-preview`} className="menu-editor__h">Preview</h2>
@@ -436,10 +459,15 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                     {usage.pages.map((page) => <li key={`p-${page.page_id}`}><a href={`/app/sites/${siteId}/pages/${page.page_id}`}>{page.title || page.slug}</a> <span className="muted text-sm">page</span></li>)}
                   </ul>
                 )}
+              {draft.locations.length > 0 && (
+                <p className="text-sm">
+                  {`${draft.name.trim() || menu.id} fills the ${draft.locations.map(menuLocationLabel).join(', ')} ${draft.locations.length === 1 ? 'location' : 'locations'}.`}
+                </p>
+              )}
               <p className="muted text-sm">
-                To show it, add a <strong>Navigation links</strong> block (for example in the header), set <strong>Links from</strong> to <strong>A site menu</strong> and
-                <strong> Menu</strong> to <code className="menu-editor__code">{reference}</code>.
-                {draft.locations.length ? ' A location follows whichever menu fills it.' : ' Give the menu a location to let blocks follow the location instead of this menu.'}
+                To show it somewhere, add a <strong>Navigation links</strong> block (for example in the header), set <strong>Links from</strong> to <strong>A site menu</strong> and
+                in <strong>Menu</strong> enter <code className="menu-editor__code">{reference}</code>
+                {draft.locations[0] ? ` (the ${menuLocationLabel(draft.locations[0])} location). A location follows whichever menu fills it.` : ' (this menu\'s id). Give the menu a location to let blocks follow the location instead of this menu.'}
               </p>
             </section>
 
@@ -555,8 +583,10 @@ function ItemFields({ id, item, pages, pagesById, label, onChange, onDone }: {
   );
 }
 
-function PageSearch({ pages, label, onPick, onCancel, autoFocus, emptyText = 'The site has no pages with an address yet.' }: {
-  pages: MenuEditorPage[]; label: string; onPick: (page: MenuEditorPage) => void; onCancel?: () => void; autoFocus?: boolean; emptyText?: string;
+function PageSearch({ pages, label, onPick, onCancel, autoFocus, inMenu, emptyText = 'The site has no pages with an address yet.' }: {
+  pages: MenuEditorPage[]; label: string; onPick: (page: MenuEditorPage) => void; onCancel?: () => void; autoFocus?: boolean;
+  /** Pages the menu links already: marked, and still addable (for example once more in a submenu). */
+  inMenu?: Set<string>; emptyText?: string;
 }) {
   const [query, setQuery] = useState('');
   const inputId = useId();
@@ -570,9 +600,11 @@ function PageSearch({ pages, label, onPick, onCancel, autoFocus, emptyText = 'Th
         <ul className="menu-editor__results" aria-label="Pages">
           {results.map((page) => (
             <li key={page.id}>
-              <button type="button" onClick={() => { onPick(page); setQuery(''); }}>
+              <button type="button" onClick={() => { onPick(page); setQuery(''); }}
+                aria-label={inMenu?.has(page.id) ? `${page.title} ${page.path}, already in the menu` : undefined}>
                 <strong>{page.title}</strong> <span className="muted text-sm">{page.path}</span>
                 {page.status && page.status !== 'published' && <span className="menu-editor__badge menu-editor__badge--warn">{page.status}</span>}
+                {inMenu?.has(page.id) && <span className="menu-editor__badge menu-editor__badge--added">In the menu</span>}
               </button>
             </li>
           ))}
@@ -584,8 +616,8 @@ function PageSearch({ pages, label, onPick, onCancel, autoFocus, emptyText = 'Th
   );
 }
 
-function AddPanel({ items, pages, labelOf, atLimit, onAdd }: {
-  items: MenuItem[]; pages: MenuEditorPage[]; labelOf: (item: MenuItem) => string; atLimit: boolean;
+function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd }: {
+  items: MenuItem[]; pages: MenuEditorPage[]; linkedPages: Set<string>; labelOf: (item: MenuItem) => string; atLimit: boolean;
   onAdd: (item: Omit<MenuItem, 'id'>, parentId: string | null) => void;
 }) {
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -625,7 +657,7 @@ function AddPanel({ items, pages, labelOf, atLimit, onAdd }: {
         ))}
       </div>
       {kind === 'page' && (
-        <PageSearch pages={pages} label="pages to add" onPick={(page) => onAdd({ type: 'page', page_id: page.id }, parentId)} />
+        <PageSearch pages={pages} label="pages to add" inMenu={linkedPages} onPick={(page) => onAdd({ type: 'page', page_id: page.id }, parentId)} />
       )}
       {kind === 'children' && (
         <>
@@ -726,7 +758,11 @@ const MENU_EDITOR_CSS = `
 .menu-editor__section-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
 .menu-editor__label { font-size: .875rem; font-weight: 500; }
 .menu-editor__check { display: flex; gap: .5rem; align-items: flex-start; font-size: .9rem; cursor: pointer; }
-.menu-editor__check input { margin-top: .25rem; }
+.menu-editor__check input { margin-top: .1rem; width: 20px; height: 20px; flex: none; accent-color: var(--color-primary); }
+/* Touch targets: every checkbox row, button and pill is at least 44px high. */
+.menu-editor__location-options .menu-editor__check { min-height: 44px; align-items: center; }
+.menu-editor__location-options .menu-editor__check input { margin-top: 0; }
+.menu-editor .btn, .menu-editor__custom-location input, .menu-editor__search input, .menu-editor__fields input, .menu-editor .field select { min-height: 44px; }
 .menu-editor__locations { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: .5rem; }
 .menu-editor__locations legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: .25rem; }
 .menu-editor__location-options { display: grid; gap: .35rem; }
@@ -749,14 +785,19 @@ const MENU_EDITOR_CSS = `
 .menu-editor__badge--children { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
 .menu-editor__badge--heading { background: #faf5ff; border-color: #e9d5ff; color: #7e22ce; }
 .menu-editor__badge--warn { background: #fffbeb; border-color: #fde68a; color: #b45309; }
-.menu-editor__actions { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.menu-editor__badge--added { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+.menu-editor__actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .menu-editor__actions button, .menu-editor__handle {
-  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm);
+  display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-sm);
   background: none; color: var(--color-text-muted); cursor: pointer;
 }
 .menu-editor__handle { cursor: grab; touch-action: none; }
 .menu-editor__actions button:hover:not(:disabled), .menu-editor__handle:hover { background: var(--color-bg); color: var(--color-text); }
 .menu-editor__actions button:disabled { opacity: .35; cursor: not-allowed; }
+/* Remove sits apart from the level controls, behind a divider, so a tap meant for indent never deletes. */
+.menu-editor__actions .menu-editor__remove { margin-left: 12px; position: relative; }
+.menu-editor__actions .menu-editor__remove::before { content: ""; position: absolute; left: -9px; top: 10px; bottom: 10px; border-left: 1px solid var(--color-border); }
+.menu-editor__actions .menu-editor__remove:hover { color: var(--color-danger); }
 .menu-editor__actions button[aria-expanded="true"] { background: var(--color-bg); color: var(--color-text); }
 .menu-editor button:focus-visible, .menu-editor input:focus-visible, .menu-editor select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .menu-editor__fields { display: grid; gap: .75rem; margin: 6px 0 0; padding: .75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); }
@@ -768,14 +809,14 @@ const MENU_EDITOR_CSS = `
 .menu-editor__problem { padding: .75rem 1rem; border-radius: var(--radius-md); border: 1px solid var(--color-danger); background: #fef2f2; display: grid; gap: .5rem; }
 .menu-editor__problem--stale, .menu-editor__problem--location { border-color: #f59e0b; background: #fffbeb; }
 .menu-editor__kinds { display: flex; flex-wrap: wrap; gap: 4px; }
-.menu-editor__kinds label { display: inline-flex; align-items: center; gap: 4px; padding: .3rem .6rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .85rem; cursor: pointer; }
+.menu-editor__kinds label { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: .3rem .85rem; border: 1px solid var(--color-border); border-radius: 999px; font-size: .85rem; cursor: pointer; }
 .menu-editor__kinds label.is-active { border-color: var(--color-primary); background: var(--color-bg); }
 .menu-editor__kinds label:focus-within { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .menu-editor__kinds input { position: absolute; opacity: 0; pointer-events: none; }
 .menu-editor__search { display: grid; gap: .5rem; }
 .menu-editor__results { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 .menu-editor__results li + li { border-top: 1px solid var(--color-border); }
-.menu-editor__results button { display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: baseline; width: 100%; padding: .45rem .6rem; border: 0; background: var(--color-surface); text-align: left; cursor: pointer; }
+.menu-editor__results button { display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: center; width: 100%; min-height: 44px; padding: .45rem .6rem; border: 0; background: var(--color-surface); text-align: left; cursor: pointer; }
 .menu-editor__results button:hover { background: var(--color-bg); }
 .menu-editor__results li.muted { padding: .45rem .6rem; }
 .menu-editor__preview { list-style: disc; margin: 0; padding-left: 1.25rem; display: grid; gap: 2px; }
@@ -785,7 +826,7 @@ const MENU_EDITOR_CSS = `
 .menu-editor__warnings { margin: 0; padding-left: 1.25rem; font-size: .82rem; color: #b45309; }
 .menu-editor__usage { margin: 0; padding-left: 1.25rem; display: grid; gap: 2px; }
 .menu-editor .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border); }
-.menu-editor .tabs button { padding: .5rem .75rem; background: none; border: 0; cursor: pointer; color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.menu-editor .tabs button { min-height: 44px; padding: .5rem .75rem; background: none; border: 0; cursor: pointer; color: var(--color-text-muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .menu-editor .tabs button.is-active { color: var(--color-text); border-bottom-color: var(--color-primary); }
 .menu-editor .icon-picker__swatch, .menu-editor .icon-picker__btn, .menu-editor .icon-picker__icon, .menu-editor .icon-picker__search, .menu-editor .icon-picker__panel {
   background: var(--color-surface); color: var(--color-text); border-color: var(--color-border);

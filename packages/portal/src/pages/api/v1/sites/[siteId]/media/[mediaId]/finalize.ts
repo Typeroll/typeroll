@@ -49,7 +49,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     return apiResponse(ctx, { ok: true, result }, 200);
   } catch (e) {
     // Corruption is the CALLER's signal to re-upload — 422, not a server error.
-    if (e instanceof MediaIntegrityError) return apiError(e.message, 422);
+    if (e instanceof MediaIntegrityError) return apiError(e.message, 422, ctx, { code: e.code });
     // An SVG that cannot be made inert is the caller's to fix — 400.
     if (e instanceof ConnectionError) return connectionFailure(e);
     return apiError(

@@ -16,15 +16,33 @@ image markup or configure loading priority. This guide covers the everyday work.
 Open **Media** for the site and drag files onto the page, or choose them with
 the upload button. You can also pick or upload a file directly from a field in
 the [editor](../the-editor/): an image field offers images, a video field
-(a hero or background video, the Video block) offers videos, and a file field
-offers every kind.
+(a hero or background video, the Video block) offers videos, an Audio block's
+file offers sound files, and a file field offers every kind. A field that takes
+one kind says so when it is given another, next to the file, before anything
+is sent.
 
 - **Types:** JPEG, PNG, WebP, AVIF, GIF, SVG, ICO, BMP, TIFF, HEIC, JPEG XL,
-  PDF, and MP4 or WebM video. See
+  PDF, MP4 or WebM video, and MP3, M4A or OGG audio. See
   [file names and types](../../tools/media/#file-names-and-types).
-- **Not accepted:** MOV video, the format iPhones record. Save or export it as
-  MP4 first.
+- **Not accepted:** MOV video, the format iPhones and iPads record. Export it
+  as MP4 (H.264) or WebM and upload that; on an iPhone or iPad, sharing the
+  video by mail or saving it from a video app usually makes an MP4. WAV and
+  other sound formats: export them as MP3, M4A or OGG. The upload says what
+  works instead of only refusing the file.
 - **Size:** up to 25 MB per file. Compress a long video first.
+- **HEIC photos** (the iPhone camera's default) are converted to JPEG before
+  upload in Safari on an iPhone, iPad or Mac: the upload says **Converted from
+  HEIC to JPEG**, and the file keeps its name with `.jpg`. Other browsers,
+  such as Chrome and Firefox, cannot read HEIC, so there the photo uploads as
+  it is, and most browsers cannot show it: visitors using Chrome, Firefox or
+  an Android phone see a broken image, and no smaller web versions are made.
+  The upload, the file's details, the image field and the publication warn
+  about such a file. Upload it from Safari, or export the photo as JPEG and
+  upload that; on an iPhone, **Settings → Camera → Formats → Most Compatible**
+  saves new photos as JPEG.
+- **Not a picture:** a file whose content is not image data, for example a
+  document renamed to `.jpg`, is refused with a message instead of showing a
+  broken image.
 
 Choose **Upload** or **Choose image** in an image field. The selected image is
 shown as a preview; using an external address is an optional advanced choice.
@@ -196,9 +214,14 @@ engines.
   image blocks) for every image that carries meaning. Describe what the image
   shows in its context, in one sentence, without "Image of".
 - Leave it empty for purely decorative images, so screen readers skip them.
+  From render version 31, leave the file's alt text in the media library empty
+  too, or the page uses that.
 - The media library's own **Alt text** field (open a file to edit it) stores a
   description with the file. AI agents and imports reuse it; check it when you
-  place the image.
+  place the image. From render version 31, an Image block or a Gallery picture
+  whose own **Alt text** is empty is published with the library's alt text;
+  alt text written in the block still wins. On older render versions the
+  library's alt text is not used on the page.
 
 An AI agent can propose alt text with the context of where an image is used
 (`suggest_alt_text_context`); review its suggestions before saving.

@@ -40,7 +40,7 @@ test('upload a font, use it for headings beside a catalog family, then delete it
     await page.getByRole('button', { name: 'Change body font' }).click();
     await page.getByRole('combobox', { name: 'Search fonts' }).fill('Lora');
     await page.getByRole('option', { name: /^Lora/ }).first().click();
-    await page.getByRole('button', { name: 'Save Design', exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.locator('#settings-save-status')).toContainText('Saved.');
     const saved = await e2eStore.read(settingsDoc);
     expect(saved.fonts).toMatchObject({ heading: family, body: 'Lora' });

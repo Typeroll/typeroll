@@ -17,6 +17,8 @@ import {
   consentEmbedBlockWarnings,
   consentEmbedTreeWarnings,
   defaultSiteSettings,
+  embedIframeBlockWarnings,
+  embedIframeTreeWarnings,
   ownColorNames,
   partStyleIssues,
   partsTypeOf,
@@ -96,6 +98,11 @@ export async function singleBlockWriteWarnings(
     if (data && Object.hasOwn(data, 'consent') && isConsentGatedEmbed(after.type, after.data)) {
       warnings.push(...consentEmbedBlockWarnings(after, await cookieBannerEnabled(ctx), blockId));
     }
+    // An embed's iframe on a host the published page does not allow loads nothing.
+    if (data && Object.hasOwn(data, 'html') && after.type === 'core/embed') {
+      const hosts = await iframeAllowedHosts(ctx);
+      if (hosts !== null) warnings.push(...embedIframeBlockWarnings(after, hosts, blockId));
+    }
   }
   return warnings;
 }
@@ -107,6 +114,16 @@ async function siteColorNames(ctx: Ctx): Promise<Set<string>> {
     return ownColorNames(settings?.colors as Record<string, unknown> | undefined, resolveRenderVersion(settings?.render_version));
   } catch {
     return new Set();
+  }
+}
+
+/** The site's own iframe hosts (iframe_allowed_hosts), added to the default ones. */
+async function iframeAllowedHosts(ctx: Ctx): Promise<unknown> {
+  try {
+    return (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId))?.iframe_allowed_hosts ?? [];
+  } catch {
+    // Unknown settings: no warning rather than a false one.
+    return null;
   }
 }
 
@@ -228,17 +245,18 @@ export async function treeWriteWarnings(
   // Global part styles also need the actual containing surface checked.
   warnings.push(...treePartStyleIssues(blocks, types, site.styles, { contrast: site }).map(partStyleWarning));
   warnings.push(...consentEmbedTreeWarnings(blocks, site.cookieBanner));
+  if (site.iframeHosts !== null) warnings.push(...embedIframeTreeWarnings(blocks, site.iframeHosts));
   return warnings;
 }
 
 // ─── Block part styles ───────────────────────────────────────────────────
 
 /** The site's styles, palette and render version, for part style checks, and whether its cookie banner is on. */
-async function partStyleSite(ctx: Ctx): Promise<{ styles: SiteStyle[]; colors: SiteColors; renderVersion: number; cookieBanner: boolean }> {
+async function partStyleSite(ctx: Ctx): Promise<{ styles: SiteStyle[]; colors: SiteColors; renderVersion: number; cookieBanner: boolean; iframeHosts: unknown }> {
   const settings = (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? defaultSiteSettings;
   const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const colors = { ...defaultSiteSettings.colors, ...((settings.colors && typeof settings.colors === 'object') ? settings.colors : {}) } as SiteColors;
-  return { styles, colors, renderVersion: resolveRenderVersion(settings.render_version), cookieBanner: settings.cookie_consent?.enabled === true };
+  return { styles, colors, renderVersion: resolveRenderVersion(settings.render_version), cookieBanner: settings.cookie_consent?.enabled === true, iframeHosts: settings.iframe_allowed_hosts ?? [] };
 }
 
 function partStyleWarning(issue: PartStyleIssue): BlockTreeWarning {

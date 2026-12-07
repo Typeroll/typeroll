@@ -1,5 +1,6 @@
 import PublishingDomainOnboarding from './PublishingDomainOnboarding';
 import { useEffect, useState } from 'react';
+import { withoutToolReferences as forPeople } from '../lib/publishing/customer-messages';
 
 type Guide = { previous_hosts?: Array<{ host: string; target_host: string; mode: 'redirect' | 'noindex'; status: string; message: string; issue?: { code: string; remedy: string } | null }>; title: string; revision: string; state: string; current_phase: string; traffic_live: boolean; next_action: string; can_prepare?: boolean; published_main?: boolean; elapsed_seconds?: number | null; candidate?: { id: string }; cutover?: { state: string; errors: string[] } | null; checks: Array<{ id: string; status: string; message: string }>;
   preparation?: { validation_blocker?: { resolution: string } }; switch_summary: { interruption: string; rollback: string; validation_timeout_minutes: number; previous_host?: { message: string } | null }; };
@@ -47,13 +48,13 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
     <p role="status"><strong>{guide?.traffic_live ? 'Live and verified' : 'Traffic has not been confirmed live'}</strong>{guide && <> · {guide.current_phase}</>}</p>
     {guide && ['preparing', 'distributing'].includes(guide.state) && <p className="muted">{guide.elapsed_seconds != null ? `${Math.floor(guide.elapsed_seconds / 60)} min elapsed. ` : ''}The completion time depends on the build and provider checks; this page updates automatically.</p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    <ol className="stack" style={{ paddingInlineStart: '1.25rem', overflowWrap: 'anywhere' }}>{guide?.checks.map(check => <li key={check.id}><strong>{check.status === 'ready' ? '✓ Ready' : check.status === 'waiting' ? '◷ Waiting' : 'Action needed'}</strong> — {check.message}</li>)}</ol>
+    <ol className="stack" style={{ paddingInlineStart: '1.25rem', overflowWrap: 'anywhere' }}>{guide?.checks.map(check => <li key={check.id}><strong>{check.status === 'ready' ? '✓ Ready' : check.status === 'waiting' ? '◷ Waiting' : 'Action needed'}</strong> — {forPeople(check.message)}</li>)}</ol>
     {!!guide?.previous_hosts?.length && <section aria-label="Previous website addresses" className="stack">
       <h4>Previous website addresses</h4>
       {guide.previous_hosts.map(host => <div key={host.host} style={{ overflowWrap: 'anywhere' }}>
         <strong>{host.host}</strong><p>{host.status === 'pending' ? 'Not verified' : host.mode === 'redirect' ? `301 → ${host.target_host}` : 'Noindex protection · redirect needs attention'}</p>
-        <p className="muted">{host.message}</p>
-        {host.mode !== 'redirect' && host.issue?.remedy && <p className="muted">{host.issue.remedy}</p>}
+        <p className="muted">{forPeople(host.message)}</p>
+        {host.mode !== 'redirect' && host.issue?.remedy && <p className="muted">{forPeople(host.issue.remedy)}</p>}
       </div>)}
     </section>}
     <PublishingDomainOnboarding siteId={siteId} />
@@ -76,7 +77,7 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
       {guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Restore the DNS records saved before this traffic switch? Later external edits will be reported instead of overwritten.')) void action('rollback'); }}>Restore previous traffic</button>}
     </div>
     {review && guide && <div className="stack" role="region" aria-label="Review traffic switch">
-      <h4>Switch DNS to the current publication</h4><p>{guide.switch_summary.interruption}</p>{guide.switch_summary.previous_host && <p role="note"><strong>Previous host:</strong> {guide.switch_summary.previous_host.message}</p>}<p>{guide.switch_summary.rollback}</p>
+      <h4>Switch DNS to the current publication</h4><p>{guide.switch_summary.interruption}</p>{guide.switch_summary.previous_host && <p role="note"><strong>Previous host:</strong> {forPeople(guide.switch_summary.previous_host.message)}</p>}<p>{guide.switch_summary.rollback}</p>
       <p>Automatic validation window: 15 minutes from the traffic change. DNS propagation may outlast a rollback.</p>
       {needsWindow && <label><input type="checkbox" checked={accept} onChange={event => setAccept(event.target.checked)} /> I accept that the website may be unavailable until Cloudflare validates it.</label>}
       <button type="button" className="btn btn-primary" disabled={busy || !!needsWindow && !accept} onClick={() => void action('approve')}>Approve and switch traffic</button>

@@ -349,6 +349,8 @@ const formSlider: BlockType = {
 };
 
 const formDate = inputBlock({ id: 'form/date', name: 'form_date', label: 'Date field', inputType: 'date', icon: 'calendar' });
+/** A time of day (HH:MM), as the Forms manager's "time" field type. New in Core 0.3.96, so it renders the same on every render version. */
+const formTime = inputBlock({ id: 'form/time', name: 'form_time', label: 'Time field', inputType: 'time', icon: 'clock' });
 
 const formHeading: BlockType = {
   id: 'form/heading',
@@ -554,6 +556,7 @@ export const FORM_BLOCK_TYPES: BlockType[] = [
   formToggle,
   formSlider,
   formDate,
+  formTime,
   formHeading,
   formHelp,
   formConsent,
@@ -591,4 +594,43 @@ export const FORM_CONTROLS_CSS_V29 = `
 .form-input { border: var(--form-field-border, 1px solid color-mix(in srgb, currentColor 85%, transparent)); }
 [data-block="form_toggle"] input:not(:checked) + .form-toggle-track { background: var(--form-toggle-off, transparent); box-shadow: inset 0 0 0 2px currentColor; }
 [data-block="form_toggle"] input:not(:checked) + .form-toggle-track::after { background: currentColor; transform: scale(0.7); }
+`.trim();
+
+/**
+ * Render version 31 (formShellCss): a select (form/select) is as tall as the
+ * text fields beside it. Safari, on iPhone too, draws a select with a border
+ * or background in its own compact style that ignores the field's padding
+ * (about 23px tall next to 48px text fields), and Chromium draws it a few
+ * pixels shorter. The select now drops the browser's own drawing, so the
+ * field's padding, border and radius apply as on a text field, and gets a
+ * chevron in the text colour. In forced colours (Windows contrast themes)
+ * the browser's own select is kept, as it always shows its arrow.
+ */
+export const FORM_SELECT_CSS_V31 = `
+select.form-input {
+  -webkit-appearance: none; appearance: none;
+  padding-inline-end: 2.5rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 1.3rem) 50%, calc(100% - 1rem) 50%;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) { select.form-input { -webkit-appearance: auto; appearance: auto; background-image: none; padding-inline-end: 0.85rem; } }
+`.trim();
+
+/**
+ * Render version 31 (formShellCss): a consent checkbox is 24px with a row at
+ * least 44px tall, and the whole row (box and text) toggles it, so it is easy
+ * to hit on a phone. Before, the box was about 17px. A field that validation
+ * focuses (the first one left empty or invalid) stops 3.5rem below the top of
+ * the window, or below a sticky header (which sets scroll-padding-top), so its
+ * label stays in view instead of being cut off at the top edge. A time field
+ * (form/time) fills its row on iPhone, as a date field does.
+ */
+export const FORM_FIELD_TOUCH_CSS_V31 = `
+.form-field :is(input, select, textarea) { scroll-margin-top: 3.5rem; }
+.form-input[type="time"] { -webkit-appearance: none; appearance: none; min-inline-size: 0; inline-size: 100%; }
+.form-input[type="time"]::-webkit-date-and-time-value { min-width: 0; text-align: start; }
+[data-block="form_consent"] .form-choice { box-sizing: border-box; min-height: 2.75rem; padding-block: 0.625rem; gap: 0.75rem; }
+[data-block="form_consent"] .form-choice > input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0; }
 `.trim();

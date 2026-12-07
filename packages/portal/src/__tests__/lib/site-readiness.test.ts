@@ -49,7 +49,33 @@ describe('live content readiness', () => {
   });
 });
 
+describe('empty required fields', () => {
+  it('names each block with a required field left empty and links to it in the editor', () => {
+    const pages = [page('home', '/'), page('about', '/about/', { blocks: [heading('About us', 'h1'), { id: 'cta', type: 'core/button', data: { label: 'Book now' } }] as Block[] })];
+    const templates = [{ id: 'campaign', name: 'campaign', label: 'Campaign', status: 'published', blocks: [{ id: 'img', type: 'core/image', data: {} }] }] as never;
+    const report = byId(buildSiteReadiness({ ...input({ pages }), templates }));
+    expect(report.empty_required_fields).toMatchObject({
+      status: 'warning',
+      details: ['about (/about/): the Button block "Book now" has no "Link to"', 'Page template Campaign: the Image block has no "Image"'],
+      links: [{ label: 'about', href: '/app/sites/site/pages/about?block=cta' }, { label: 'Campaign', href: '/app/sites/site/templates/campaign?block=img' }],
+    });
+    expect(report.empty_required_fields.message).toMatch(/^2 blocks have a required field left empty/);
+    expect(report.empty_required_fields.guide).toMatch(/#empty-required-fields$/);
+    expect(byId(buildSiteReadiness(input())).empty_required_fields.status).toBe('ok');
+  });
+});
+
 describe('site launch readiness', () => {
+  it('counts the Home of an older site as the home page, as its publication does', () => {
+    const legacy = page('home', undefined as never, { slug: 'home' });
+    delete (legacy as Partial<Page>).path;
+    const report = byId(buildSiteReadiness(input({ pages: [legacy, page('about', '/about/'), page('contact', '/contact/'), page('privacy', '/privacy/')] })));
+    expect(report.home_description.status).toBe('ok');
+    const missing = byId(buildSiteReadiness(input({ pages: [page('about', '/about/')] })));
+    expect(missing.home_description).toMatchObject({ status: 'warning', code: 'home_page_missing' });
+    expect(missing.home_description.message).toContain('a publication stops until it has one');
+  });
+
   it('returns every item id once, in contract order, with guide links', () => {
     const report = buildSiteReadiness(input());
     expect(report.items.map(item => item.id)).toEqual([...READINESS_ITEM_IDS]);

@@ -18,19 +18,30 @@ function plainText(value: unknown): string {
   return '';
 }
 
+/** The first image or file sub-field of an item, whose file can title and illustrate it. */
+export function arrayItemMediaField(field: FieldDefinition): string | null {
+  return (field.fields ?? []).find(sub => sub.type === 'image' || sub.type === 'file')?.name ?? null;
+}
+
 /**
  * The collapsed title of an item: the value of the field named by
- * `item_label`, else the first text sub-field with a value, else "Item n".
+ * `item_label`, else the first text sub-field with a value, else what
+ * `mediaLabel` says about the item's file (a gallery image's library alt
+ * text or file name), else "Item n".
  */
-export function arrayItemTitle(field: FieldDefinition, item: unknown, index: number): string {
+export function arrayItemTitle(field: FieldDefinition, item: unknown, index: number, mediaLabel?: (address: unknown) => string | null): string {
   const row = isRecord(item) ? item : {};
   const candidates = field.item_label
     ? [field.item_label]
     : (field.fields ?? []).filter(sub => ['text', 'textarea'].includes(sub.type)).map(sub => sub.name);
+  const short = (text: string) => text.length > 60 ? `${text.slice(0, 60)}…` : text;
   for (const name of candidates) {
     const text = plainText(row[name]);
-    if (text) return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    if (text) return short(text);
   }
+  const media = arrayItemMediaField(field);
+  const described = media && mediaLabel ? mediaLabel(row[media])?.replace(/\s+/g, ' ').trim() : '';
+  if (described) return short(described);
   return `Item ${index + 1}`;
 }
 
