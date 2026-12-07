@@ -132,7 +132,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
                       </dt>
                       <dd>
                         {formatSubmissionValue(value)}
-                        {consent && <span className="text-sm submission-data__consent" style={{ display: 'block', marginTop: '0.25rem' }}>Agreed to: “{consent.text}”</span>}
+                        {consent && <span className="text-sm submission-data__consent" style={{ display: 'block', marginTop: '0.25rem' }} title="The consent text on the saved form when this answer arrived. A form changed but not yet published shows visitors its previous text.">Consent text on the saved form: “{consent.text}”</span>}
                       </dd>
                     </div>
                   );

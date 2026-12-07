@@ -44,13 +44,19 @@ export default function OrganizationSwitcher({ organizations, currentOrgId }: {
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
     }
+    // Tabbing out closes the menu too, so it never covers what has focus.
+    function onFocus(event: FocusEvent) {
+      if (ref.current && event.target instanceof Node && !ref.current.contains(event.target)) setOpen(false);
+    }
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
+    document.addEventListener('focusin', onFocus);
     // Start keyboard users on the active organization.
     ref.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener('mousedown', onPointer);
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('focusin', onFocus);
     };
   }, [open]);
 
@@ -79,6 +85,8 @@ export default function OrganizationSwitcher({ organizations, currentOrgId }: {
       setError(cause instanceof Error ? cause.message : 'Could not switch organization.');
       setBusy(false);
       setOpen(false);
+      // The focused option is gone with the menu; return focus to the button once it is enabled again.
+      window.setTimeout(() => trigger.current?.focus(), 0);
     }
   }
 

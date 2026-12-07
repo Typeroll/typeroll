@@ -799,6 +799,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
       [data-scroll-fade][data-fade-top] { --fade-top: 28px; }
       [data-scroll-fade][data-fade-bottom] { --fade-bottom: 44px; }
+      /* Keyboard focus scrolls a link clear of the fades, so it and its ring stay visible. */
+      [data-scroll-fade] { scroll-padding-block: 32px 48px; }
 
       .app-sidebar__section {
         padding: 8px 14px 2px;

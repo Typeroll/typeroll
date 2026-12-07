@@ -47,7 +47,7 @@ test('submissions show labels and the consent wording; new forms start with the 
     await expect(name.locator('dd')).toHaveText('Eva');
     const consent = page.locator('.submission-data__row[data-field="samtycke"]');
     await expect(consent.locator('dt')).toHaveText('Consentsamtycke');
-    await expect(consent.locator('dd')).toHaveText('yesAgreed to: “Jag godkänner att ni sparar mina uppgifter.”');
+    await expect(consent.locator('dd')).toHaveText('yesConsent text on the saved form: “Jag godkänner att ni sparar mina uppgifter.”');
 
     // The Forms list: words spaced around links, name before ID, ID from the name.
     await gotoReady(page, '/app/sites/default/forms?new=1');
