@@ -3,9 +3,8 @@
 // Records are written below the store API, straight to each object's engine:
 // one read and one revision-guarded commit per object and batch, so a full
 // import fits the maintenance window, and nothing is re-derived. The export
-// already holds the `scheduled_work` index as Firestore had it; it is copied to
-// the global object like any other root collection, and no work is delivered
-// while importing.
+// contains durable scheduled work. Restore it to the object of its source.
+// A replacement installation holds scheduled delivery separately during import.
 //
 // Per document: absent → created; equal → unchanged; different → a conflict
 // that is reported and left alone, unless `force` replaces it. A site
@@ -16,7 +15,7 @@ import type { ShardedStore } from '../store/sharded-store';
 import { fixedObjectName, ownerPath, shardFor } from '../store/sharded-store';
 import type { StoreTransport } from '../store/sql-store';
 import type { Precondition, StoredDoc, Write } from '../store/sql-engine';
-import { canonicalJson, parseRecordLine } from './format';
+import { canonicalJson, exportRecordStoragePath, parseRecordLine } from './format';
 import { transformRecord } from './transform';
 
 /** The store, and the transports it was built on (the same resolver). */
@@ -128,7 +127,7 @@ export async function importLines(target: MigrationTarget, lines: Array<{ line: 
     if (result.compressed) report.compressed.push(result.path);
     if (result.idMismatch) report.idMismatches.push(result.path);
     // In a dry run a new site has no object yet; its documents would all be created.
-    const shard = await resolveShard(target, result.path, !dryRun) ?? UNASSIGNED;
+    const shard = await resolveShard(target, exportRecordStoragePath(result), !dryRun) ?? UNASSIGNED;
     let group = byShard.get(shard);
     if (!group) byShard.set(shard, group = []);
     group.push({ line, path: result.path, data: result.data });

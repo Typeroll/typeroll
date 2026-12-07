@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { encodeFirestoreDocument } from '../../lib/firestore-codec';
+import { workPath } from '../../lib/scheduling/index';
 import {
   bufferByteSource, compareFailed, compareStep, createPortalAuth, exportStore, firestoreSource, importFailed, importLines,
   importIdentityExport, importStep, localShardedTarget, newCompareCheckpoint, newImportCheckpoint, readLines, readStep,
@@ -155,6 +156,43 @@ describe('export', () => {
 });
 
 describe('import and read-compare', () => {
+  it('round-trips scheduled work into the replacement source objects', async () => {
+    const original = localShardedTarget(path.join(dir, 'original'));
+    await original.store.setDoc('organizations/acme', { name: 'Acme' });
+    await original.store.setDoc(SITE, { name: 'WWW' });
+    const originalSiteObject = await original.store.shardName(SITE);
+    const oldIndex = `scheduled_objects/${originalSiteObject}`;
+    await original.store.objectStore('global').setDoc(oldIndex, { object: originalSiteObject, due_at: 1_762_337_700_000 });
+    const jobs = [
+      { source: SITE, kind: 'site_publish' as const },
+      { source: 'organizations/acme', kind: 'organization_access_notice' as const },
+    ];
+    for (const job of jobs) {
+      const object = await original.store.shardName(job.source);
+      await original.store.objectStore(object).setDoc(workPath(job.source, job.kind), {
+        ...job, due_at: 1_762_337_700_000, lease_until: 0, generation: 'pending', payload: {},
+      });
+    }
+
+    const lines: string[] = [];
+    const manifest = await exportStore(sqlSource(original.objects()), line => { lines.push(line); });
+    expect(manifest.collections.scheduled_work?.count).toBe(2);
+    const backup = bufferByteSource(Buffer.from(lines.join('\n') + '\n'));
+    const target = localShardedTarget(path.join(dir, 'target'));
+    expect(importFailed((await runImport(target, backup, manifest)).report)).toBe(false);
+    expect(compareFailed(await runCompare(target, backup, manifest))).toBe(false);
+
+    expect(await target.store.shardName(SITE)).not.toBe(originalSiteObject);
+    expect(await target.store.objectStore('global').getDoc(oldIndex)).toBeNull();
+    for (const job of jobs) {
+      const key = workPath(job.source, job.kind);
+      const from = original.store.objectStore(await original.store.shardName(job.source));
+      const to = target.store.objectStore(await target.store.shardName(job.source));
+      expect(await to.getDoc(key)).toEqual(await from.getDoc(key));
+      expect(await target.store.objectStore('global').getDoc(key)).toBeNull();
+    }
+  });
+
   it('imports into sharded objects and compares with zero differences', async () => {
     const db = seed();
     const { bytes, manifest } = await exportOf(db);

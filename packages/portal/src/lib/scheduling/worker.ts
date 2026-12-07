@@ -23,6 +23,9 @@ export async function deliverScheduledWork(delivery: Pick<ScheduledDelivery, 'ob
  * `object` names the store object holding the work (sharded store); omitted in a single store.
  */
 export async function executeScheduledWork(id: string, generation?: string, now = new Date(), result = emptyWorkResult(), object?: string | null): Promise<WorkResult> {
+  // Keep the item due while a replacement installation is being restored.
+  // Throwing lets store alarms retry without taking a lease or running a provider effect.
+  if (process.env.TYPEROLL_SCHEDULED_WORK === 'hold') throw new Error('Scheduled work is on hold');
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid work identity');
   if (object !== undefined && object !== null && !/^(global|org:[A-Za-z0-9_-]{1,200}|site:[A-Za-z0-9-]{1,64})$/.test(object)) throw new Error('Invalid store object');
   const store = getStore(), work = objectWorkStore(object), path = `${WORK_COLLECTION}/${id}`;

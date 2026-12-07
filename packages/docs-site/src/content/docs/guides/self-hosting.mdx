@@ -242,10 +242,10 @@ so should you.
 
 ## Backups and disaster recovery
 
-A backup is a verified export of the whole document store: every Organization,
-Site, Page, setting and account, including password hashes and encrypted
-integration secrets. It does not contain media files; they stay in your R2
-bucket, which you can copy with any S3-compatible tool.
+A backup is a verified export of the application documents in the store,
+including Organizations, Sites, Pages, settings and accounts. It contains
+password hashes and encrypted integration secrets. Media files stay in your
+R2 bucket, which you can copy with any S3-compatible tool.
 
 Backups and restores go through the portal's store transfer endpoint, which is
 closed unless `TYPEROLL_STORE_TRANSFER_TOKEN` is set. Add a random value of at
@@ -260,12 +260,22 @@ npx wrangler secret delete TYPEROLL_STORE_TRANSFER_TOKEN --name typeroll-portal
 npm run self-host:cloudflare:backup
 ```
 
-The backup reads every store object page by page into `backups/backup-<time>/`
+The backup reads the global, organization and site objects page by page into
+`backups/backup-<time>/`
 (`store.ndjson`, `store.manifest.json` with record counts and SHA-256
 checksums, and `backup.json`), checks the files against the manifest, and
 copies them to the backups bucket in the EU jurisdiction. `--out DIR` chooses
 the directory; `--skip-upload` keeps the copy local. Keep backups as private as
 the installation itself.
+
+Before restoring into a replacement installation, set the Portal Worker
+variable `TYPEROLL_SCHEDULED_WORK` to `hold` (in `vars` when using the self-host
+installer). Keep the replacement isolated from live requests while you restore.
+The store keeps due work pending, including scheduled publishing and outbound
+delivery retries. Remove the variable when the replacement is ready to process
+work and the source has stopped processing it. Pending items follow their
+normal retry schedule. Use the current backup tool to take a fresh backup that
+includes scheduled work from organization and site objects.
 
 To restore, for example into a new installation:
 
