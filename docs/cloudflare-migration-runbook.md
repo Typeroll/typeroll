@@ -167,7 +167,8 @@ Call the operator-only migration entry point of the portal Worker for the run
 until it reports `done`. Each call runs one bounded `importStep` (about 4 MiB of
 records) against the objects and stores the returned checkpoint next to the
 export (`$RUN/import-checkpoint.json`), so an interrupted import continues
-where it stopped; rerunning a step is harmless. Then import the users from
+where it stopped. If the R2 upload changes, verify it again before continuing.
+Use a new run name for a different export. Then import the users from
 `$RUN/users.json` (`importIdentityExport`) and read the identity report
 (`created`, `existing`, `accountsCreated`, `skipped`).
 

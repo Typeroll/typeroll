@@ -124,11 +124,12 @@ describe('steps over a file', () => {
 
   it('reads an R2 object by byte range', async () => {
     const calls: Array<{ offset: number; length: number }> = [];
+    let version = 'original';
     const bucket = {
-      head: async (key: string) => key === 'store.ndjson' ? { size: file.length } : null,
+      head: async (key: string) => key === 'store.ndjson' ? { size: file.length, version } : null,
       get: async (_key: string, { range }: { range: { offset: number; length: number } }) => {
         calls.push(range);
-        return { arrayBuffer: async () => { const slice = file.subarray(range.offset, range.offset + range.length); return slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.length) as ArrayBuffer; } };
+        return { version, arrayBuffer: async () => { const slice = file.subarray(range.offset, range.offset + range.length); return slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.length) as ArrayBuffer; } };
       },
     };
     const source = await r2ByteSource(bucket, 'store.ndjson');
@@ -136,5 +137,8 @@ describe('steps over a file', () => {
     expect(step.lines).toHaveLength(3);
     expect(calls).toEqual([{ offset: 0, length: file.length }]);
     await expect(r2ByteSource(bucket, 'missing')).rejects.toThrow(/not found/);
+    version = 'replacement';
+    await expect(source.read(0, 1)).rejects.toThrow(/changed while reading/);
+    await expect(r2ByteSource(bucket, 'store.ndjson', 'original')).rejects.toThrow(/changed while opening/);
   });
 });

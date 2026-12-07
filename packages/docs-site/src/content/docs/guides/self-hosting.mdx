@@ -286,11 +286,11 @@ npm run self-host:cloudflare:restore -- --in backups/backup-<time> --confirm cms
 `--confirm` must repeat the portal hostname. The restore checks the backup
 locally, copies it to the backups bucket, and lets the portal verify, import
 and read-compare it in bounded steps. Progress is kept in the bucket, so an
-interrupted restore continues when you run the same command again. The import
-never overwrites a document whose current value differs from the backup; it
-reports it as a conflict and the command exits non-zero. To overwrite such
-documents deliberately, run the restore again with `--force` and a new
-`--run` name.
+interrupted restore continues from the verified copy when you run the same
+command again. If you choose a run name with `--run`, use a fresh name for each
+different backup. The import reports any document that differs from the backup
+as a conflict, leaves it intact and exits non-zero. To overwrite such documents
+deliberately, run the restore again with `--force` and a new `--run` name.
 
 Restore into a new installation at least quarterly and sign in to it: a backup
 that has only been created is not yet a proven recovery path.

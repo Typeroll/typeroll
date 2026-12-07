@@ -26,8 +26,8 @@
 //       document paths of one object in path order after `after` ('' = start)
 //   { action: 'get_many', object, paths }         -> { documents: Array<{ data } | null> }
 //       stored data, in request order
-//   { action: 'migration', run, step, force? }    -> MigrationStatus
-//       `runMigrationStep` with { run, action: step, force } for step
+//   { action: 'migration', run, step, force?, expected_sha256? } -> MigrationStatus
+//       `runMigrationStep` with { run, action: step, force, expected_sha256 } for step
 //       verify | import | compare | status, over the MIGRATION binding; the
 //       token is the window, so the steps are enabled for this route.
 import fs from 'node:fs';
@@ -51,7 +51,7 @@ export function backupFiles(dir) {
 export function storeTransferClient({ origin, token, fetch: fetchImpl }) {
   if (!token || token.length < 32) throw new SelfHostError(`${TRANSFER_TOKEN} must be set (at least 32 characters) on the portal and here`);
   const url = new URL(TRANSFER_PATH, origin).href;
-  const call = async (action, payload = {}) => {
+  const call = async (action, payload = {}, allowMissingRun = false) => {
     const response = await fetchImpl(url, {
       method: 'POST', redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -61,6 +61,7 @@ export function storeTransferClient({ origin, token, fetch: fetchImpl }) {
     const text = await response.text();
     let body = null;
     try { body = JSON.parse(text); } catch { /* reported below */ }
+    if (allowMissingRun && response.status === 409 && body?.error === 'The run has no store.manifest.json') return null;
     if (response.status === 404) throw new SelfHostError(`The store transfer endpoint is not available at ${new URL(origin).host} (${TRANSFER_TOKEN} unset or different on the portal, or a Core version without it)`);
     if (!response.ok || !body) throw new SelfHostError(`Store transfer ${action} returned ${response.status}${body?.error ? `: ${body.error}` : ''}`);
     return body;
@@ -69,7 +70,8 @@ export function storeTransferClient({ origin, token, fetch: fetchImpl }) {
     objects: async () => (await call('objects')).objects,
     paths: (object, after) => call('paths', { object, after, limit: PAGE }),
     getMany: async (object, paths) => (await call('get_many', { object, paths })).documents,
-    migration: (run, step, force) => call('migration', { run, step, ...(force ? { force: true } : {}) }),
+    migrationStatus: (run, expected_sha256) => call('migration', { run, step: 'status', expected_sha256 }, true),
+    migration: (run, step, force, expected_sha256) => call('migration', { run, step, expected_sha256, ...(force ? { force: true } : {}) }),
   };
 }
 
@@ -166,23 +168,32 @@ export async function restoreStore({ lib, client, dir, bucket, deps, run, force 
   const manifest = await verifyLocal(lib, files);
   const name = run ?? restoreRun(manifest);
   if (!RUN.test(name)) throw new SelfHostError(`Invalid restore run name ${name}`);
-  if (upload) {
+  const checked = status => {
+    const observed = status.export_sha256 ?? status.verify?.export_sha256;
+    if (observed && observed !== manifest.sha256) throw new SelfHostError('This migration run belongs to another export; use a new run name');
+    return status;
+  };
+  let status = await client.migrationStatus(name, manifest.sha256);
+  if (status) checked(status);
+  if (!status) {
+    if (!upload) throw new SelfHostError('The run has no store.manifest.json');
     log(`copying the backup to ${bucket}/${name}/ (eu)`);
     await uploadToBucket({ deps, bucket, key: `${name}/store.ndjson`, file: files.data });
     await uploadToBucket({ deps, bucket, key: `${name}/store.manifest.json`, file: files.manifest });
   }
 
-  let status = await client.migration(name, 'status');
-  if (!status.verify?.ok) {
-    status = await client.migration(name, 'verify');
-    if (!status.verify?.ok) throw new SelfHostError(`The portal refused the backup: ${(status.verify?.problems ?? []).slice(0, 5).join('; ')}`);
+  if (!status?.verify?.ok || status.verify.export_sha256 !== manifest.sha256) {
+    status = checked(await client.migration(name, 'verify', false, manifest.sha256));
+    if (!status.verify?.ok || status.verify.export_sha256 !== manifest.sha256) {
+      throw new SelfHostError(`The portal did not verify this backup: ${(status.verify?.problems ?? []).slice(0, 5).join('; ')}`);
+    }
   }
   while (!status.import?.done) {
-    status = await client.migration(name, 'import', force);
+    status = checked(await client.migration(name, 'import', force, manifest.sha256));
     log(`imported through line ${status.import.cursor.line - 1} of ${manifest.records}`);
   }
   while (!status.compare?.done) {
-    status = await client.migration(name, 'compare');
+    status = checked(await client.migration(name, 'compare', false, manifest.sha256));
     log(`compared through line ${status.compare.cursor.line - 1} of ${manifest.records}`);
   }
   const ok = !lib.importFailed(status.import.report) && !lib.compareFailed(status.compare.report);
