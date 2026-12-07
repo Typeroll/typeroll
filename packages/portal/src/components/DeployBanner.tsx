@@ -10,6 +10,7 @@ import { canRetryVerification } from './verificationStatus';
 import { useState } from 'react';
 import { DeployButton } from './EditorStatus';
 import type { DeployProgress } from './useDeployProgress';
+import { customerQueueNotice } from '../lib/publishing/customer-messages';
 
 interface Props {
   siteId: string;
@@ -52,7 +53,7 @@ export default function DeployBanner({
   const headline = job?.serving?.state === 'live_unverified' ? 'The new publication is live — final verification is incomplete.'
     : verificationFailed ? 'Publication needs attention — final verification is incomplete.'
     : failed ? 'The latest publication failed.'
-    : active ? 'Publication in progress — waiting for verification.'
+    : active ? (customerQueueNotice(job) ? 'Publication in progress — waiting to start.' : 'Publication in progress — waiting for verification.')
     : distributing ? 'Distributing… The link will appear automatically when ready.' : neverDeployed
     ? 'This site has never been deployed.'
     : pending
@@ -91,8 +92,11 @@ export default function DeployBanner({
         @media (max-width: 700px) {
           .deploy-banner { flex-wrap: wrap; }
           .deploy-banner .deploy-control__details { padding-inline-start: 0; }
-          .deploy-banner__actions button, .deploy-banner__actions select { min-height: 44px; }
           .deploy-banner__actions select { font-size: 16px; }
+        }
+        /* Large enough to tap on a phone and on a tablet such as an iPad. */
+        @media (max-width: 700px), (pointer: coarse) {
+          .deploy-banner__actions button, .deploy-banner__actions select { min-height: 44px; }
         }
       `}</style>
     </div>

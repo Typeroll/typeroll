@@ -7,7 +7,7 @@ import {
   DEFAULT_CONTENT_TYPE, checkJsonLd, findMenu, lintSiteCss, locationConflicts, paths, resolveContentPage,
   type Block, type BlockType, type ContentType, type CssLintFinding, type Media, type Menu, type MenuItem, type Page,
   type AppId, type PageTemplate, type Partial as PartialDoc, type Site, type SiteApps, type SiteFields, type SiteSettings, type Snippet,
-  liveSiteFieldNames,
+  liveSiteFieldNames, withConventionalRootHome,
 } from '@typeroll/shared';
 import type { ReadWriteStore } from './datastore';
 import { checkInternalLinks, type InternalLinkReport } from './internal-link-check';
@@ -162,7 +162,8 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
   if (!types.has('page')) types.set('page', DEFAULT_CONTENT_TYPE);
   const blockTypes = new Map(input.blockTypes.map(type => [type.id, type]));
   const templates = new Map(input.templates.map(template => [template.id, template]));
-  const resolved = input.pages.flatMap(page => {
+  // A site created before new sites got a page at "/" publishes its Home there (publication-version.ts): check what is published.
+  const resolved = withConventionalRootHome(input.pages, input.contentTypes).pages.flatMap(page => {
     const type = types.get(page.content_type ?? 'page');
     const value = type ? resolveContentPage(page, type) : null;
     return value ? [value] : [];
@@ -193,7 +194,7 @@ export function buildSiteReadiness(input: ReadinessInput): SiteReadinessReport {
 
   // home_description
   const homeDescription = home?.seo_description?.trim() || settings.default_meta_description?.trim() || settings.tagline?.trim();
-  if (!home) items.push(item('home_description', 'warning', 'The site has no published home page at /.', 'Publish a Page with the path /.'));
+  if (!home) items.push({ ...item('home_description', 'warning', 'The site has no published home page at /, so a publication stops until it has one.', 'Publish a Page with the path /.'), code: 'home_page_missing' });
   else if (!home.seo_description?.trim()) {
     items.push(item('home_description', homeDescription ? 'suggestion' : 'warning',
       homeDescription ? 'The home page uses the site-wide fallback description.' : 'The home page has no meta description.',

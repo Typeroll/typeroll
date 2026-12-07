@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDeployProgress, type DeployProgress } from './useDeployProgress';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { startPublication } from './startPublication';
-import { customerDeployError, customerPhase, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { customerDeployError, customerPhase, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -112,14 +112,14 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   // count covers pages and partials, not settings, media, menus or a new Core.
   const upToDate = job?.status === 'succeeded' && ranHere.current;
 
-  async function go() {
+  async function go(event: { currentTarget: HTMLElement }) {
     if (busy) return;
+    const control = event.currentTarget;
     const current = await refresh();
     if (!current?.ready) return;
     setErr(null);
-    setJob({ status: 'queued', phase: 'starting' });
     try {
-      const started = await startPublication(siteId, current, 'Deploy to your live production site? This rebuilds the static files and uploads them. Visitors will see the new version once it finishes.');
+      const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(null); return; }
       if ('setupRequired' in started) { await refresh(); setJob(null); return; }
       watch(started.jobId);
@@ -150,6 +150,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     return 'Rebuild…';
   })();
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const queued = busy ? customerQueueNotice(job) : null;
 
   return (
     <>
@@ -167,6 +168,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
       </div>
       <div className="deploy-control__details">
         {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
+        {queued && <span role="status" className="text-sm">{queued}</span>}
         {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
         {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
         <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />

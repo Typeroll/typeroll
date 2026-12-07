@@ -50,6 +50,16 @@ describe('live content readiness', () => {
 });
 
 describe('site launch readiness', () => {
+  it('counts the Home of an older site as the home page, as its publication does', () => {
+    const legacy = page('home', undefined as never, { slug: 'home' });
+    delete (legacy as Partial<Page>).path;
+    const report = byId(buildSiteReadiness(input({ pages: [legacy, page('about', '/about/'), page('contact', '/contact/'), page('privacy', '/privacy/')] })));
+    expect(report.home_description.status).toBe('ok');
+    const missing = byId(buildSiteReadiness(input({ pages: [page('about', '/about/')] })));
+    expect(missing.home_description).toMatchObject({ status: 'warning', code: 'home_page_missing' });
+    expect(missing.home_description.message).toContain('a publication stops until it has one');
+  });
+
   it('returns every item id once, in contract order, with guide links', () => {
     const report = buildSiteReadiness(input());
     expect(report.items.map(item => item.id)).toEqual([...READINESS_ITEM_IDS]);

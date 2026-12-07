@@ -1,4 +1,5 @@
-import { liveDomainConfirmMessage, postDeploy } from './liveDomainConfirmation';
+import { postDeploy } from './liveDomainConfirmation';
+import { confirmInPage, publicationConfirmation, unsavedConfirmation } from './publishConfirmation';
 import type { PublishingSetup } from './usePublishingReadiness';
 
 export type StartedPublication =
@@ -6,20 +7,37 @@ export type StartedPublication =
   | { cancelled: true }
   | { setupRequired: true };
 
+export interface StartPublicationOptions {
+  /** Called once the person has confirmed, right before the request: show the control as busy from here. */
+  onConfirmed?: () => void;
+  /** The control that asked; focus returns there when the question closes. */
+  returnFocus?: HTMLElement | null;
+}
+
+let asking = false;
+
 /**
- * Ask for what must be confirmed and start a publication of the saved site.
+ * Ask for what must be confirmed, in the page, and start a publication of the
+ * saved site. Every Publish control calls this, so they all ask the same
+ * question: where the site is published and what happens.
  * Throws with the server's message when it could not start.
  */
-export async function startPublication(siteId: string, setup: PublishingSetup, message: string): Promise<StartedPublication> {
+export async function startPublication(siteId: string, setup: PublishingSetup, options: StartPublicationOptions = {}): Promise<StartedPublication> {
+  // A second tap while the question is open (or a second control) does not ask twice.
+  if (asking) return { cancelled: true };
+  asking = true;
+  let confirmed: boolean;
+  try { confirmed = await confirmInPage(publicationConfirmation(setup.publication), options.returnFocus); } finally { asking = false; }
+  if (!confirmed) return { cancelled: true };
   const live = setup.publication?.production ? setup.publication : null;
-  if (!confirm(live ? liveDomainConfirmMessage(live) : message)) return { cancelled: true };
+  options.onConfirmed?.();
   const body = { environment: 'production' as const, ...(live ? { confirm_live_domains: true } : {}) };
-  let { res, data, cancelled } = await postDeploy(siteId, body);
+  const confirmLive = (targets: Parameters<typeof publicationConfirmation>[0]) => confirmInPage(publicationConfirmation(targets), options.returnFocus);
+  let { res, data, cancelled } = await postDeploy(siteId, body, confirmLive);
   if (cancelled) return { cancelled: true };
   if (!res.ok && data.code === 'unsaved_content') {
-    const targets = (data.unsaved ?? []).map((target: { kind: string; id: string }) => `${target.kind}: ${target.id}`).join('\n');
-    if (!confirm(`These edits are not saved:\n${targets}\n\nPublish saved content only? Unsaved edits will remain untouched.`)) return { cancelled: true };
-    ({ res, data, cancelled } = await postDeploy(siteId, { ...body, allow_unsaved: true }));
+    if (!await confirmInPage(unsavedConfirmation(Array.isArray(data.unsaved) ? data.unsaved : []), options.returnFocus)) return { cancelled: true };
+    ({ res, data, cancelled } = await postDeploy(siteId, { ...body, allow_unsaved: true }, confirmLive));
     if (cancelled) return { cancelled: true };
   }
   if (!res.ok && data.code === 'publishing_setup_required') return { setupRequired: true };

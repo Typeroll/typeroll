@@ -3,6 +3,8 @@
 .saved-notice__error { margin-block-start: .5rem !important; color: var(--color-danger); }
 .saved-notice__setup { margin-block-start: .5rem !important; color: var(--color-text-muted); }
 .saved-notice__setup a { color: inherit; text-decoration: underline; }
+.saved-notice__progress { margin-block-start: .5rem !important; color: var(--color-text-muted); }
+.saved-notice__progress a { color: inherit; text-decoration: underline; }
 .saved-notice__actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
 .saved-notice__actions button { min-block-size: 44px; justify-content: center; text-align: center; }
 @media (max-width: 480px) { .saved-notice__actions button { flex: 1 1 100%; } }

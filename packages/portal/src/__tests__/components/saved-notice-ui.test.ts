@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import SavedNotice from '../../components/SavedNotice';
 import { announceSaved, announceSavedOnNextPage, PUBLISHED_EVENT, type SavedDetail } from '../../components/saved-notice';
 
+let observer: MutationObserver, answer: boolean, asked: string[];
 let root: Root, container: HTMLDivElement, jobs: Array<Record<string, unknown>>, deploys: Array<Record<string, unknown>>, deployAnswer: () => Response, ready: boolean;
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -27,7 +28,19 @@ beforeEach(() => {
   root = createRoot(container);
   jobs = []; deploys = []; ready = true;
   deployAnswer = () => reply(200, { jobId: 'job' });
-  vi.stubGlobal('confirm', vi.fn(() => true));
+  // The in-page confirmation (publishConfirmation.ts) is answered as soon as it opens.
+  answer = true; asked = [];
+  vi.stubGlobal('confirm', vi.fn(() => { throw new Error('the native confirm() is not used'); }));
+  observer = new MutationObserver(() => {
+    for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog[data-publish-confirmation]')) {
+      if (dialog.dataset.answered) continue;
+      dialog.dataset.answered = '1';
+      asked.push(dialog.querySelector('h2')!.textContent!);
+      const [cancel, accept] = dialog.querySelectorAll('button');
+      (answer ? accept : cancel).click();
+    }
+  });
+  observer.observe(document.body, { childList: true });
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/publishing')) return reply(200, { ready, mode: 'hosted', required: ready ? [] : [{ code: 'x', message: 'Connect a host', settings_url: '/setup' }] });
     if (url.endsWith('/deploy')) { deploys.push(JSON.parse(String(init!.body))); return deployAnswer(); }
@@ -36,7 +49,7 @@ beforeEach(() => {
     throw new Error(`unexpected ${url}`);
   }));
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(async () => { observer.disconnect(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it('shows nothing and asks nothing until something is saved', async () => {
   await mount();
@@ -72,9 +85,11 @@ it('goes away on Make more changes and returns at the next save', async () => {
 });
 
 it('does nothing when the person does not confirm', async () => {
-  vi.mocked(confirm).mockReturnValue(false);
+  answer = false;
   await mount(); await save(); await click('Publish now');
+  expect(asked).toEqual(['Publish the site?']);
   expect(deploys).toEqual([]);
+  expect(document.querySelector('dialog')).toBeNull();
   expect(button('Publish now')).toBeDefined();
 });
 
@@ -133,7 +148,7 @@ it('asks before leaving out unsaved edits', async () => {
   deployAnswer = () => { if (first) { first = false; return reply(409, { code: 'unsaved_content', unsaved: [{ kind: 'page', id: 'home' }] }); } return reply(200, { jobId: 'job' }); };
   jobs = [{ status: 'running' }];
   await mount(); await save(); await click('Publish now');
-  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(asked).toEqual(['Publish the site?', 'Publish without your unsaved edits?']);
   expect(deploys[1]).toEqual({ environment: 'production', allow_unsaved: true });
 });
 
@@ -160,4 +175,14 @@ it('tells about a deletion on the page that opens next, once', async () => {
   await mount(); await flush();
   expect(container.textContent).toContain('Deleted.');
   expect(sessionStorage.length).toBe(0);
+});
+
+it('shows a queued publication in plain words, with the way to follow it', async () => {
+  jobs = [{ status: 'queued', phase: 'waiting for 1 other build in this organization (queued 1 min)',
+    build_progress: { queue: { state: 'waiting_for_other_builds', message: 'waiting for 1 other build in this organization (queued 1 min)', queued_for_seconds: 75, provider: 'cloudflare', ahead: 1 } } }];
+  await mount(); await save(); await click('Publish now');
+  expect(container.textContent).toContain('Publishing… You can keep working.');
+  expect(container.textContent).toContain('1 other build is ahead of this one');
+  expect(container.textContent).not.toContain('in this organization (queued');
+  expect(container.querySelector('a')!.getAttribute('href')).toBe('/app/sites/s');
 });

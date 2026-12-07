@@ -4,9 +4,10 @@ import { usePublishingReadiness } from './usePublishingReadiness';
 import { startPublication } from './startPublication';
 import { PUBLISHED_EVENT, SAVED_EVENT, savedMessage, showsNotice, takeSavedFromPreviousPage, type SavedDetail } from './saved-notice';
 import type { DeployProgress } from './useDeployProgress';
+import { customerPhase, customerQueueNotice } from '../lib/publishing/customer-messages';
 
 interface Props { siteId: string; canPublish: boolean; version?: string }
-type Phase = 'saved' | 'publishing' | 'published' | 'failed';
+type Phase = 'saved' | 'starting' | 'publishing' | 'published' | 'failed';
 
 /** After a save: when visitors see it, and the choice to publish now or go on editing. */
 export default function SavedNotice({ siteId, canPublish, version }: Props) {
@@ -83,16 +84,16 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
     setPhase('published');
   }
 
-  async function publish() {
+  async function publish(control?: HTMLElement) {
     if (running.current) return;
     setError(null);
     const current = await refresh();
     if (!current?.ready) return;
     const at = new Date().toISOString();
     try {
-      const started = await startPublication(siteId, current, 'Publish the saved site? Visitors see the new version when it finishes.');
-      if ('cancelled' in started) return;
-      if ('setupRequired' in started) { await refresh(); return; }
+      const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => { setProgress(null); setPhase('starting'); } });
+      if ('cancelled' in started) { setPhase(value => value === 'starting' ? 'saved' : value); return; }
+      if ('setupRequired' in started) { setPhase('saved'); await refresh(); return; }
       running.current = { id: started.jobId, at, earlier: started.alreadyRunning, detail: detail! };
       setProgress(null);
       setPhase('publishing');
@@ -108,20 +109,25 @@ export default function SavedNotice({ siteId, canPublish, version }: Props) {
   if (!detail || !message) return null;
   const earlier = running.current?.earlier;
   const asks = message.publish && (phase === 'saved' || phase === 'failed');
+  const step = phase === 'publishing' ? customerPhase(progress) : null;
+  const queued = phase === 'publishing' ? customerQueueNotice(progress) : null;
   return (
     <section className="saved-notice" aria-label="Saved changes">
       <div role="status">
         {phase === 'saved' && <p>{message.text}</p>}
-        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{progress?.phase ? ` (${progress.phase})` : ''}</p>}
+        {phase === 'starting' && <p>Starting the publication…</p>}
+        {phase === 'publishing' && <p>{earlier ? 'A publication was already running and may not include this change.' : 'Publishing…'} You can keep working.{step && !queued ? ` (${step})` : ''}</p>}
+        {queued && <p className="saved-notice__progress">{queued}</p>}
         {phase === 'published' && <p>{progress?.warnings?.length ? 'Published with warnings. See Overview.' : 'Published. Visitors see the saved changes.'}</p>}
         {phase === 'failed' && <p>The changes are saved but not published.</p>}
       </div>
       {error && <p className="saved-notice__error" role="alert">{error}</p>}
       {asks && setup && !setup.ready && <p className="saved-notice__setup">Publishing is not set up for this site. {setup.required[0] && <a href={setup.required[0].settings_url}>Set up publishing</a>}</p>}
       {asks && setupError && <p className="saved-notice__setup">{setupError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => { void refresh(); }}>Check again</button></p>}
+      {(phase === 'starting' || phase === 'publishing') && <p className="saved-notice__progress"><a href={`/app/sites/${encodeURIComponent(siteId)}`}>Follow it on Overview</a></p>}
       <div className="saved-notice__actions">
         {asks && !(setup && !setup.ready) && (
-          <button type="button" className="btn btn--sm" disabled={setup?.ready !== true} onClick={() => { void publish(); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
+          <button type="button" className="btn btn--sm" disabled={setup?.ready !== true} onClick={(event) => { void publish(event.currentTarget); }}>{phase === 'failed' ? 'Try again' : 'Publish now'}</button>
         )}
         <button type="button" className="btn btn--secondary btn--sm" onClick={close}>{phase === 'saved' && message.publish ? 'Make more changes' : 'Close'}</button>
       </div>

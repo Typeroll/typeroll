@@ -67,9 +67,14 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await page.route('**/api/sites/default/deploys/visibility-test', (route) => route.fulfill({ json: { status: 'failed', error: 'Test deployment stopped',
         render_report: { format: 1, mode: 'partial', rendered: 3, reused: 49, total: 52, removed: 0, reason: 'unchanged_routes_reused',
           cache: { read: 'hit', save: 'saved', storage: 'uploaded', encoding: 'gzip', retained_routes: 52, omitted_routes: 0 } } } }));
-      page.once('dialog', (dialog) => dialog.accept());
       const request = page.waitForRequest((request) => request.url().endsWith('/api/sites/default/deploy') && request.method() === 'POST');
       await deploy.click();
+      // The in-page confirmation names the live domain; the Publish menu stays open behind it.
+      const question = page.getByRole('dialog', { name: /^Publish to your live website / });
+      await expect(question).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`deploy-confirm-${width}.png`) });
+      await question.getByRole('button', { name: /^Publish to / }).click();
+      await expect(question).toHaveCount(0);
       // The fixture site has a verified domain, so the confirmed deploy names it.
       expect((await request).postDataJSON()).toEqual({ environment: 'production', confirm_live_domains: true });
       await expect(page.getByText('Test deployment stopped', { exact: true })).toBeVisible();

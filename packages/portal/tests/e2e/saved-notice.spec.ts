@@ -15,7 +15,8 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
   });
   let status = 'running';
   await page.route('**/api/sites/default/deploys/e2e', route => route.fulfill({ json: { id: 'e2e', status } }));
-  page.on('dialog', dialog => dialog.accept());
+  // Publishing asks in the page, never with a browser dialog.
+  page.on('dialog', dialog => { throw new Error(`unexpected browser dialog: ${dialog.message()}`); });
 
   await page.goto('/app/sites/default/pages/home');
   await expect(page.getByLabel('Page title', { exact: true })).toBeVisible();
@@ -38,7 +39,15 @@ test('a saved page offers Publish now and Make more changes', async ({ page }, i
 
   await save(`Notice again ${Date.now()}`);
   await notice.getByRole('button', { name: 'Publish now' }).click();
+  const question = page.getByRole('dialog', { name: 'Publish the site?' });
+  await expect(question).toBeVisible();
+  await expect(question).toContainText('You can keep working meanwhile');
+  await page.screenshot({ path: info.outputPath('confirm.png') });
+  expect(deploys).toEqual([]);
+  await question.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(question).toHaveCount(0);
   await expect(notice).toContainText('You can keep working.');
+  await expect(notice.getByRole('link', { name: 'Follow it on Overview' })).toHaveAttribute('href', '/app/sites/default');
   expect(deploys).toHaveLength(1);
   status = 'succeeded';
   await expect(notice).toContainText('Published.', { timeout: 10_000 });

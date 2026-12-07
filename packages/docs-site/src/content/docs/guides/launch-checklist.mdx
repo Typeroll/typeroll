@@ -5,8 +5,10 @@ description: Check a site before it goes live with the launch readiness report, 
 
 The launch readiness report lists what a site still needs to be found, shared
 and understood. Each item is either a **warning** or a **suggestion**, with a
-one-line fix and a link to its section on this page. Nothing in the report
-blocks a publication, and a clean report is not approval to publish.
+one-line fix and a link to its section on this page. The report itself never
+blocks a publication, and a clean report is not approval to publish; a missing
+home page at `/` is reported here because the publication's own checks stop
+without one.
 
 Run it before the first production publication, again after it, and after
 larger changes such as a redesign or a migration.
@@ -15,7 +17,9 @@ larger changes such as a redesign or a migration.
 
 - **Portal:** on the site's overview page, select **Check readiness** in the
   **Launch readiness** panel. The report runs when you ask for it, not after
-  every publication.
+  every publication. The portal says what to do in plain words, with a button
+  that opens the screen or setting that fixes each item; API and MCP keep the
+  settings keys shown below.
 - **AI agent:** ask it to run `read_site_readiness`. The
   [bundled recipes](../../skills/overview/) for new sites, migrations and
   redesigns end with this step.
@@ -90,8 +94,10 @@ colour.
 The home page's meta description is the text search engines most often show
 for the site's name.
 
-- **Warning** when there is no published home page at `/`, or no description
-  at all.
+- **Warning** when there is no published home page at `/` (code
+  `home_page_missing`: a publication stops until there is one), or no
+  description at all. A site created before new sites got a page at `/`
+  publishes its Home there, so the report counts it as the home page too.
 - **Suggestion** when the home page uses the site-wide fallback description.
 
 **Fix:** write a specific **Meta description** for the home page in the editor's
@@ -262,8 +268,8 @@ links and lower-case brackets such as `[note]` are not placeholders.
 zone, which only older sites lack. Which entry is today's, and whether the
 business is open now, depend on it.
 
-**Fix:** choose the site's time zone in **Site settings → SEO**, next to
-**Language**. It
+**Fix:** choose the site's time zone in **Site settings → General**, next to
+**Site language**. It
 decides which day and hour it is at the business.
 
 ## Duplicate titles

@@ -24,6 +24,16 @@ export interface CustomerJobView {
   seo_report?: { errors?: SeoIssue[] } | null;
   pages_domain?: { host?: string; status?: string | null } | null;
   git_publication?: { project?: string; website_host?: string } | null;
+  /** Why a queued build step has not started (lib/builds/queue-state.ts); `ahead` is in the job document, not every view types it. */
+  build_progress?: { queue?: CustomerQueueView | null } | null;
+}
+
+export interface CustomerQueueView {
+  state: 'waiting_for_provider' | 'waiting_for_other_builds' | 'waiting_for_build_agent' | string;
+  message?: string;
+  queued_for_seconds?: number;
+  provider?: 'cloudflare' | 'github' | string;
+  ahead?: number;
 }
 
 export interface CustomerNotice {
@@ -87,13 +97,69 @@ export function customerVerificationNotice(job: CustomerJobView | null | undefin
   return { text: withoutToolReferences(message) };
 }
 
+// queue-state.ts writes a queued step's phase as "waiting for … (queued 3 min; …)".
+const QUEUED_PHASE = /^waiting for .*\(queued [^)]*\)$/;
+const OTHER_BUILDS_PHASE = /^waiting for (\d+) other builds? in this organization/;
+
+function aheadOf(job: CustomerJobView): number | null {
+  const queue = job.build_progress?.queue;
+  if (typeof queue?.ahead === 'number' && queue.ahead > 0) return queue.ahead;
+  const counted = (queue?.message ?? job.phase ?? '').match(OTHER_BUILDS_PHASE)?.[1];
+  return counted ? Number(counted) : null;
+}
+
+function queueState(job: CustomerJobView): string | null {
+  const queue = job.build_progress?.queue;
+  if (queue?.state) return queue.state;
+  const phase = job.phase ?? '';
+  if (!QUEUED_PHASE.test(phase)) return null;
+  if (OTHER_BUILDS_PHASE.test(phase)) return 'waiting_for_other_builds';
+  if (/^waiting for a build agent/.test(phase)) return 'waiting_for_build_agent';
+  return 'waiting_for_provider';
+}
+
 /** A running job's phase as a short label (the deploy button shows it). */
 export function customerPhase(job: CustomerJobView | null | undefined): string | null {
   const phase = job?.phase;
   if (!phase) return null;
   const host = pagesDomainHost(job!, phase);
   if (host) return assigned(job!, host) ? 'Activating your address' : `Waiting for ${host} to become active`;
+  // A queue sentence is too long for a button: the label names the wait, customerQueueNotice explains it.
+  if (QUEUED_PHASE.test(phase)) {
+    const state = queueState(job!);
+    if (state === 'waiting_for_other_builds') { const ahead = aheadOf(job!); return ahead ? `Waiting for ${ahead} other build${ahead === 1 ? '' : 's'}` : 'Waiting for other builds'; }
+    if (state === 'waiting_for_build_agent') return 'Waiting for the build agent';
+    return 'Waiting to start';
+  }
   return phase;
+}
+
+function waitedFor(seconds: number | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 60) return '';
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? ` It has waited ${minutes} min.` : ` It has waited ${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}.`;
+}
+
+/**
+ * Why a queued publication has not started, in plain words, or null when it
+ * is not waiting. Builds of an organization's sites share one queue, so a
+ * site can wait for another site's build.
+ */
+export function customerQueueNotice(job: CustomerJobView | null | undefined): string | null {
+  if (!job || (job.status && job.status !== 'queued' && job.status !== 'running')) return null;
+  const state = queueState(job);
+  if (!state) return null;
+  const queue = job.build_progress?.queue;
+  const provider = queue?.provider === 'github' || /GitHub Actions/.test(queue?.message ?? job.phase ?? '') ? 'GitHub' : 'Cloudflare';
+  const waited = waitedFor(queue?.queued_for_seconds);
+  const after = ' It starts on its own; you can keep working or leave this page.';
+  if (state === 'waiting_for_other_builds') {
+    const ahead = aheadOf(job);
+    const count = ahead === 1 ? '1 other build is' : ahead ? `${ahead} other builds are` : 'other builds are';
+    return `The sites of your organization share one build queue, and ${count} ahead of this one, possibly for another site.${waited}${after}`;
+  }
+  if (state === 'waiting_for_build_agent') return `Waiting for the build agent on your computer to start the build. If it does not start soon, ${provider} builds the site instead.${waited}${after}`;
+  return `Waiting for ${provider} to start the build.${waited}${after}`;
 }
 
 /** One validation problem in plain language. */

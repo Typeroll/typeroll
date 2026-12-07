@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pagesDomainIssue } from '../../lib/publishing/pages-domain-status';
-import { customerDeployError, customerPhase, customerPlanNote, customerVerificationNotice, groupPublicationIssues, isAssignedSiteAddress, withoutToolReferences } from '../../lib/publishing/customer-messages';
+import { customerDeployError, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice, groupPublicationIssues, isAssignedSiteAddress, withoutToolReferences } from '../../lib/publishing/customer-messages';
 
 const project = 'typeroll-1d26113688340fae';
 const assigned = 'site-1d26113688340fae.sites.example.com';
@@ -104,5 +104,33 @@ describe('publication plan notes', () => {
       .toEqual({ text: 'Image preparation in the background stopped, so this deploy prepares the remaining images itself. That takes longer; there is nothing you need to do.', technical: 'media_build_process_exit_1' });
     expect(customerPlanNote({ code: 'media_preparation_stopped', message: 'Background image preparation stopped (unknown); …' }).technical).toBeUndefined();
     expect(customerPlanNote({ code: 'other', message: 'As is.' })).toEqual({ text: 'As is.' });
+  });
+});
+
+describe('queued publications', () => {
+  it('labels a wait for other builds briefly and explains the shared queue', () => {
+    const job = { status: 'queued', phase: 'waiting for 1 other build in this organization (queued 1 min)',
+      build_progress: { queue: { state: 'waiting_for_other_builds', message: 'waiting for 1 other build in this organization (queued 1 min)', queued_for_seconds: 75, provider: 'cloudflare', ahead: 1 } } };
+    expect(customerPhase(job)).toBe('Waiting for 1 other build');
+    expect(customerQueueNotice(job)).toBe('The sites of your organization share one build queue, and 1 other build is ahead of this one, possibly for another site. It has waited 1 min. It starts on its own; you can keep working or leave this page.');
+  });
+
+  it('reads the wait from the phase when the job has no queue details', () => {
+    const job = { status: 'running', phase: 'waiting for 3 other builds in this organization (queued less than a minute)' };
+    expect(customerPhase(job)).toBe('Waiting for 3 other builds');
+    expect(customerQueueNotice(job)).toContain('3 other builds are ahead of this one');
+  });
+
+  it('names the provider that has not started the build yet', () => {
+    const job = { status: 'running', phase: 'waiting for Cloudflare to start the verification build (queued 2 min; Cloudflare starts it when this account has build capacity)',
+      build_progress: { queue: { state: 'waiting_for_provider', queued_for_seconds: 130, provider: 'cloudflare' } } };
+    expect(customerPhase(job)).toBe('Waiting to start');
+    expect(customerQueueNotice(job)).toBe('Waiting for Cloudflare to start the build. It has waited 2 min. It starts on its own; you can keep working or leave this page.');
+  });
+
+  it('says nothing about a queue that is not there or a finished job', () => {
+    expect(customerQueueNotice({ status: 'running', phase: 'building' })).toBeNull();
+    expect(customerQueueNotice({ status: 'succeeded', phase: 'waiting for 1 other build in this organization (queued 1 min)' })).toBeNull();
+    expect(customerPhase({ status: 'running', phase: 'building' })).toBe('building');
   });
 });

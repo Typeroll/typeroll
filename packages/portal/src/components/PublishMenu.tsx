@@ -19,11 +19,11 @@ import { PublishingRequirements } from './PublishingRequirements';
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { isPendingDeploy } from './EditorStatus';
-import { useDeployProgress, queueSentence } from './useDeployProgress';
+import { useDeployProgress } from './useDeployProgress';
 import type { PublicationImpact } from '../lib/publishing/impact';
 import { cacheSummary, forecastSummary } from '../lib/publishing/cache-summary';
 import { startPublication } from './startPublication';
-import { customerDeployError, customerPhase, customerPlanNote, customerVerificationNotice } from '../lib/publishing/customer-messages';
+import { customerDeployError, customerPhase, customerPlanNote, customerQueueNotice, customerVerificationNotice } from '../lib/publishing/customer-messages';
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 
 export interface StatusOption {
@@ -207,11 +207,14 @@ export default function PublishMenu({
 
   useEffect(() => {
     if (!open) return;
+    // A confirmation dialog opened from the menu is not "outside": the menu stays open behind it.
+    const inDialog = (target: EventTarget | null) => target instanceof Element && target.closest('dialog') !== null;
     const onDown = (e: MouseEvent) => {
+      if (inDialog(e.target)) return;
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape' && !inDialog(e.target)) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -239,14 +242,13 @@ export default function PublishMenu({
     return () => controller.abort();
   }, [open, siteId, docUpdatedAt, hasUnsaved]);
 
-  async function deploy() {
+  async function deploy(control?: HTMLElement) {
     if (busy) return;
     const setup = await refreshSetup();
     if (!setup?.ready) return;
     setDeployErr(null);
-    setJob({ status: 'queued', phase: 'starting' });
     try {
-      const started = await startPublication(siteId, setup, 'Deploy the saved site to production? Visitors see the new version when it finishes.');
+      const started = await startPublication(siteId, setup, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(null); return; }
       if ('setupRequired' in started) { await refreshSetup(); setJob(null); return; }
       watch(started.jobId);
@@ -447,7 +449,7 @@ export default function PublishMenu({
             </details>}
             {job?.render_report && <p role="status" className="pmenu__hint">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</p>}
             {job?.render_report?.cache && cacheSummary(job.render_report.cache) && <p className="pmenu__hint" role="status">{cacheSummary(job.render_report.cache)}</p>}
-            {job?.build_progress?.queue && <p className="pmenu__hint" role="status">{queueSentence(job.build_progress.queue.message)} The build starts automatically; there is no need to publish again.</p>}
+            {busy && customerQueueNotice(job) && <p className="pmenu__hint" role="status">{customerQueueNotice(job)} There is no need to publish again.</p>}
             {job?.build_progress && !job.build_progress.queue && <p className="pmenu__hint" role="status">{job.build_progress.step.replaceAll('_', ' ')} — {(job.build_progress.media_continuations ?? 0) > 0 ? `part ${job.build_progress.media_continuations! + 1}${job.build_progress.retries ? `, ${job.build_progress.retries} retried` : ''}` : `attempt ${job.build_progress.attempt}`}{job.build_progress.total > 0 ? ` · ${job.build_progress.completed}/${job.build_progress.total} files` : ''}</p>}
             {job?.phase === 'distributing' && <p className="pmenu__hint" role="status">Distributing… Your site is being made publicly available. The link will appear automatically when ready.</p>}
             {changesLoading && <p className="pmenu__hint">Checking what changed…</p>}
@@ -521,7 +523,7 @@ export default function PublishMenu({
                 className="pmenu__btn pmenu__btn--primary"
                 disabled={busy || deployState.done || publishingSetup?.ready !== true}
                 title={deployState.done ? 'The live site has your saved content' : undefined}
-                onClick={() => void deploy()}
+                onClick={(event) => void deploy(event.currentTarget)}
               >
                 {!busy && publishingSetup?.ready !== true ? (publishingSetup ? 'Publishing setup required' : 'Checking setup…') : deployLabel}
               </button>

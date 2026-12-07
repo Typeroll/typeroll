@@ -13,6 +13,7 @@ import SiteReadiness from '../../../../components/SiteReadiness.tsx';
 import { siteDisplayHost, liveBaseFor } from '../../../../lib/site-urls';
 import { domainState, DOMAIN_STATE_LABEL } from '../../../../lib/site-public-urls';
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
+import { publicationTargets } from '../../../../lib/publishing/publication-targets';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -53,6 +54,10 @@ const counts = {
 
 
 const hostInfo = siteDisplayHost(site);
+// Without a domain, a publication goes to the site's test address: name it instead of "No domain".
+const testAddress = hostInfo ? null : await publicationTargets(orgId, siteId, versionId)
+  .then(targets => targets.production ? null : targets.targets[0] ?? null).catch(() => null);
+const testAddressLive = Boolean(testAddress && lastDeployedAt && !versionDoc?.distributing_deploy_id);
 
 // After a handover: people without design rights see a start view first;
 // administrators and builders a small card with the progress.
@@ -81,10 +86,16 @@ const startView = handover && !design ? {
               <span class="text-sm" style="margin-left: 0.5em;">— preview URL; set your real domain in Settings</span>
             )}
           </>
+        ) : testAddress ? (
+          <span data-test-address>
+            Test address:{' '}
+            {testAddressLive ? <a href={testAddress} target="_blank" rel="noopener">{testAddress.replace(/^https?:\/\//, '')}</a> : <span>{testAddress.replace(/^https?:\/\//, '')}</span>}
+            {' '}— {testAddressLive ? 'not your live website yet' : 'not published yet'}
+          </span>
         ) : (
-          <>No domain</>
+          <>No domain yet</>
         )}
-        {!versionDoc?.distributing_deploy_id && <span data-live-site-link>{' '}&middot;{' '}{DOMAIN_STATE_LABEL[domainState(site)]}</span>}
+        {!versionDoc?.distributing_deploy_id && domainState(site) !== 'none' && <span data-live-site-link>{' '}&middot;{' '}{DOMAIN_STATE_LABEL[domainState(site)]}</span>}
       </p>
     </div>
     <div class="row" style="flex-wrap: wrap;">
