@@ -2,6 +2,7 @@
 // document store (lib/runtime/store-transfer.ts). Answers 404 unless the
 // request carries TYPEROLL_STORE_TRANSFER_TOKEN.
 import type { APIRoute } from 'astro';
+import { requireCurrentDataSchema } from '../../../lib/data-schema';
 import { handleStoreTransfer, storeTransferAuthorized, StoreTransferError } from '../../../lib/runtime/store-transfer';
 import { MigrationRunError } from '../../../lib/migration/worker-run';
 
@@ -16,6 +17,11 @@ export const POST: APIRoute = async ({ request }) => {
   if (text.length > 256 * 1024) return json({ error: 'Request too large' }, 413);
   let body: Record<string, unknown>;
   try { body = JSON.parse(text) as Record<string, unknown>; } catch { return json({ error: 'Invalid JSON' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Expected a JSON object' }, 400);
+  if (body.action !== 'migration') {
+    try { await requireCurrentDataSchema(); }
+    catch { return json({ error: 'The database must be ready before exporting it' }, 503); }
+  }
   try {
     return json(await handleStoreTransfer(body));
   } catch (error) {

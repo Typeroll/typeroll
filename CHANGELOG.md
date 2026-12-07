@@ -4,6 +4,7 @@
 
 - Store backups preserve pending scheduled work. An installation can hold scheduled work while it restores a backup and checks the restored data.
 - A resumed restore uses the verified backup already in the bucket. A different backup requires a new run name, and a replacement upload must pass verification before the restore can continue.
+- An authorized restore can install the data schema in a new Cloud installation. Store exports still require the installed schema to be ready.
 
 ## 0.3.96
 

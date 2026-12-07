@@ -123,7 +123,10 @@ function applyNoSniff(response: Response): Response {
 
 const handleRequest = (async (context, next) => {
   if (isPreviewHost(context.url) && !previewHostAllows(context.request)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
-  if (!['/api/healthz', '/api/version'].includes(context.url.pathname)) {
+  // An authorized transfer can install the schema. Its handler checks the
+  // current schema before exporting any stored documents.
+  const isStoreTransfer = context.url.pathname === '/api/internal/store-transfer' && context.request.method === 'POST';
+  if (!isStoreTransfer && !['/api/healthz', '/api/version'].includes(context.url.pathname)) {
     try { await measureRequestStep('schema', () => requireCurrentDataSchema()); }
     catch {
       return new Response('Typeroll is being upgraded. Please try again shortly.', {
