@@ -157,6 +157,23 @@ it('retries a failed delivery with growing backoff, never in a tight loop', asyn
   expect((await work('a'))!.due_at).toBe(NEVER);
 });
 
+it('preserves due work during a migration hold and delivers the same item after it is released', async () => {
+  vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'hold');
+  try {
+    await put('restored', T0 + 1_000);
+    const pending = await work('restored');
+    await platform.runUntil(T0 + 1_000);
+    expect(await work('restored')).toEqual(pending);
+    expect(mocks.retry).not.toHaveBeenCalled();
+    expect(workDue(await platform.siteObject())).toBe(T0 + 6_000);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  await platform.runUntil(T0 + 60_000);
+  expect(mocks.retry).toHaveBeenCalledExactlyOnceWith(source('restored'), T0 + 6_000);
+  expect((await work('restored'))!.due_at).toBe(NEVER);
+});
+
 it('converges after a crash between the commit and its delivery', async () => {
   // The Worker dies while delivering: the object retries the same generation.
   await put('a', T0 + 1_000);

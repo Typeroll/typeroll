@@ -5,14 +5,14 @@
 // the values, so a report can be shared without customer data or secrets.
 
 import { fixedObjectName, ownerPath, shardFor, stripMirrorRevision } from '../store/sharded-store';
-import { canonicalJson, collectionGroup, isPlainObject, parseRecordLine, type ExportRecord } from './format';
+import { canonicalJson, collectionGroup, exportRecordStoragePath, isPlainObject, parseRecordLine, type ExportRecord } from './format';
 import type { MigrationTarget } from './import';
 import { logicalValue, transformRecord } from './transform';
 import type { ReadWriteStore } from '../datastore';
 
 export interface CompareReader {
   /** Values as `getDoc` returns them, without `id`; null when absent. */
-  getMany(paths: string[]): Promise<Array<Record<string, any> | null>>;
+  getMany(records: ExportRecord[]): Promise<Array<Record<string, any> | null>>;
   /** The organization's copy of a site document, when the store keeps one. */
   orgCopy?(path: string): Promise<Record<string, any> | null>;
 }
@@ -59,19 +59,19 @@ export function shardedReader(target: MigrationTarget): CompareReader {
     return found;
   };
   return {
-    async getMany(paths) {
+    async getMany(records) {
       const groups = new Map<string | null, number[]>();
-      for (let i = 0; i < paths.length; i++) {
-        const shard = shardFor(paths[i]!);
+      for (let i = 0; i < records.length; i++) {
+        const shard = shardFor(exportRecordStoragePath(records[i]!));
         const name = shard.kind === 'site' ? await siteShard(shard.org, shard.site) : fixedObjectName(shard);
         let group = groups.get(name);
         if (!group) groups.set(name, group = []);
         group.push(i);
       }
-      const result = new Array<Record<string, any> | null>(paths.length).fill(null);
+      const result = new Array<Record<string, any> | null>(records.length).fill(null);
       for (const [name, indexes] of groups) {
         if (!name) continue;
-        const docs = await target.transport(name).getMany(indexes.map(i => paths[i]!));
+        const docs = await target.transport(name).getMany(indexes.map(i => records[i]!.path));
         indexes.forEach((index, i) => { result[index] = docs[i]?.data ?? null; });
       }
       return result;
@@ -88,7 +88,7 @@ export function shardedReader(target: MigrationTarget): CompareReader {
 
 /** Reads through any store's `getDoc` (an unsharded SqlStore, Firestore, fixtures). */
 export function storeReader(store: Pick<ReadWriteStore, 'getDoc'>): CompareReader {
-  return { getMany: paths => Promise.all(paths.map(async path => stripId(await store.getDoc<Record<string, any>>(path)))) };
+  return { getMany: records => Promise.all(records.map(async ({ path }) => stripId(await store.getDoc<Record<string, any>>(path)))) };
 }
 
 const counts = (report: CompareReport, path: string) =>
@@ -106,7 +106,7 @@ export async function compareLines(reader: CompareReader, lines: Array<{ line: n
     if (result.kind === 'error') { report.errors.push({ line, path: result.path, error: result.error }); continue; }
     expected.push({ line, record: parsed.record, data: result.data });
   }
-  const actual = await reader.getMany(expected.map(item => item.record.path));
+  const actual = await reader.getMany(expected.map(({ record, data }) => ({ path: record.path, data })));
   for (let i = 0; i < expected.length; i++) {
     const { line, record: { path }, data } = expected[i]!, found = actual[i] ?? null, group = counts(report, path);
     group.compared++;

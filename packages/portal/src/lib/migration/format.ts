@@ -28,6 +28,13 @@ export const EXPORT_VERSION = 1;
 
 export interface ExportRecord { path: string; data: Record<string, unknown> }
 
+export const isScheduledWorkPath = (path: string): boolean => /^scheduled_work\/[0-9a-f]{64}$/.test(path);
+
+/** Scheduled work is stored in the object of its source, although its path is local to that object. */
+export function exportRecordStoragePath({ path, data }: ExportRecord): string {
+  return isScheduledWorkPath(path) && typeof data.source === 'string' ? data.source : path;
+}
+
 export interface ExportManifest {
   format: typeof EXPORT_FORMAT;
   version: typeof EXPORT_VERSION;

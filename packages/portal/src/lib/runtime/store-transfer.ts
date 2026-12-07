@@ -72,7 +72,10 @@ export async function handleStoreTransfer(body: Record<string, unknown>): Promis
       if (!rt.migration) throw new StoreTransferError('The MIGRATION bucket is not bound', 503);
       if (!MIGRATION_STEPS.has(body.step as MigrationAction)) throw new StoreTransferError('Unknown migration step');
       // The token is the window: holding it enables the steps for this route.
-      return runMigrationStep({ ...rt.migration, enabled: true }, { run: String(body.run ?? ''), action: body.step as MigrationAction, force: body.force === true });
+      return runMigrationStep({ ...rt.migration, enabled: true }, {
+        run: String(body.run ?? ''), action: body.step as MigrationAction, force: body.force === true,
+        expected_sha256: body.expected_sha256 === undefined ? undefined : String(body.expected_sha256),
+      });
     }
     default:
       throw new StoreTransferError('Unknown action');

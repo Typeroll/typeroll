@@ -8,14 +8,14 @@
 // Checkpoints and reports hold paths and counts, never document values.
 
 import { readLines, verifyExport, type ExportManifest, type VerifyResult } from './format';
-import { compareStep, importStep, newCompareCheckpoint, newImportCheckpoint, r2ByteSource, type CompareCheckpoint, type ImportCheckpoint, type R2BucketLike } from './steps';
+import { compareStep, importStep, newCompareCheckpoint, newImportCheckpoint, r2ByteSource, type ByteSource, type CompareCheckpoint, type ImportCheckpoint, type R2BucketLike } from './steps';
 import { shardedReader } from './compare';
 import { importIdentityExport, type IdentityImportReport } from './identity';
 import type { MigrationTarget } from './import';
 import type { PortalAuth } from '../identity/portal-auth';
 
 export interface MigrationBucket extends R2BucketLike {
-  get(key: string, options?: { range: { offset: number; length: number } }): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; text?(): Promise<string>; body?: ReadableStream<Uint8Array> } | null>;
+  get(key: string, options?: { range: { offset: number; length: number } }): ReturnType<R2BucketLike['get']>;
   put(key: string, value: string): Promise<unknown>;
 }
 
@@ -29,11 +29,17 @@ export interface MigrationRunDeps {
 
 export type MigrationAction = 'verify' | 'import' | 'identity' | 'compare' | 'status';
 
-export interface MigrationStepRequest { run: string; action: MigrationAction; force?: boolean; maxBytes?: number }
+export interface MigrationStepRequest { run: string; action: MigrationAction; force?: boolean; maxBytes?: number; expected_sha256?: string }
+
+interface VerificationReceipt extends VerifyResult {
+  export_sha256: string;
+  object_version?: string;
+}
 
 export interface MigrationStatus {
   run: string;
-  verify: VerifyResult | null;
+  export_sha256: string;
+  verify: VerificationReceipt | null;
   import: Pick<ImportCheckpoint, 'cursor' | 'done' | 'report'> | null;
   identity: IdentityImportReport | null;
   compare: Pick<CompareCheckpoint, 'cursor' | 'done' | 'report'> | null;
@@ -49,13 +55,11 @@ async function readJson<T>(bucket: MigrationBucket, key: string): Promise<T | nu
   return JSON.parse(new TextDecoder().decode(await object.arrayBuffer())) as T;
 }
 
-async function* bodyChunks(bucket: MigrationBucket, key: string, size: number): AsyncGenerator<Uint8Array> {
+async function* bodyChunks(source: ByteSource): AsyncGenerator<Uint8Array> {
   // Range reads keep memory bounded whatever the export size.
   const chunk = 8 * 1024 * 1024;
-  for (let offset = 0; offset < size; offset += chunk) {
-    const part = await bucket.get(key, { range: { offset, length: Math.min(chunk, size - offset) } });
-    if (!part) throw new MigrationRunError(`Export object disappeared: ${key}`);
-    yield new Uint8Array(await part.arrayBuffer());
+  for (let offset = 0; offset < source.size; offset += chunk) {
+    yield await source.read(offset, Math.min(chunk, source.size - offset));
   }
 }
 
@@ -66,48 +70,66 @@ export async function runMigrationStep(deps: MigrationRunDeps, request: Migratio
   const key = (name: string) => `${run}/${name}`;
   const manifest = await readJson<ExportManifest>(bucket, key('store.manifest.json'));
   if (!manifest) throw new MigrationRunError('The run has no store.manifest.json');
+  if (request.expected_sha256 !== undefined && request.expected_sha256 !== manifest.sha256) {
+    throw new MigrationRunError('This migration run belongs to another export; use a new run name');
+  }
+
+  let [verified, imported, identity, compared] = await Promise.all([
+    readJson<VerificationReceipt>(bucket, key('verify.json')),
+    readJson<ImportCheckpoint>(bucket, key('import-checkpoint.json')),
+    readJson<IdentityImportReport>(bucket, key('identity-report.json')),
+    readJson<CompareCheckpoint>(bucket, key('compare-checkpoint.json')),
+  ]);
+  if ([verified, imported, compared].some(receipt => receipt && receipt.export_sha256 !== manifest.sha256)) {
+    throw new MigrationRunError('This migration run belongs to another export; use a new run name');
+  }
+
+  const file = key('store.ndjson');
+  const head = await bucket.head(file);
+  if (verified?.ok && (!head || verified.object_version !== head.version)) verified = null;
+  const verifiedSource = () => {
+    if (!verified?.ok || !verified.object_version) throw new MigrationRunError('Verify the export before importing or comparing it');
+    return r2ByteSource(bucket, file, verified.object_version);
+  };
 
   if (request.action === 'verify') {
-    const head = await bucket.head(key('store.ndjson'));
     if (!head) throw new MigrationRunError('The run has no store.ndjson');
-    const result = await verifyExport(readLines(bodyChunks(bucket, key('store.ndjson'), head.size)), manifest);
-    await bucket.put(key('verify.json'), JSON.stringify({ ...result, manifest: null, export_sha256: manifest.sha256 }));
+    const source = await r2ByteSource(bucket, file, head.version);
+    const result = await verifyExport(readLines(bodyChunks(source)), manifest);
+    // The line verifier accepts a missing final newline or a UTF-8 BOM.
+    // A restore cursor needs the canonical byte positions from the export.
+    const problems = [...result.problems];
+    if (result.ok && result.manifest?.bytes !== source.size) problems.push('file size differs from the canonical export');
+    verified = { ok: problems.length === 0, problems, manifest: null, export_sha256: manifest.sha256, object_version: head.version };
+    await bucket.put(key('verify.json'), JSON.stringify(verified));
   } else if (request.action === 'import') {
-    const verified = await readJson<VerifyResult & { export_sha256: string }>(bucket, key('verify.json'));
-    if (!verified?.ok || verified.export_sha256 !== manifest.sha256) throw new MigrationRunError('Verify the export before importing it');
-    const source = await r2ByteSource(bucket, key('store.ndjson'));
+    const source = await verifiedSource();
     const options = { force: request.force === true };
-    const checkpoint = await readJson<ImportCheckpoint>(bucket, key('import-checkpoint.json')) ?? newImportCheckpoint(manifest, options);
-    const next = await importStep(deps.target, source, manifest, checkpoint, { ...options, maxBytes: request.maxBytes });
-    await bucket.put(key('import-checkpoint.json'), JSON.stringify(next));
+    imported = await importStep(deps.target, source, manifest, imported ?? newImportCheckpoint(manifest, options), { ...options, maxBytes: request.maxBytes });
+    await bucket.put(key('import-checkpoint.json'), JSON.stringify(imported));
   } else if (request.action === 'identity') {
     const auth = deps.auth();
     if (!auth) throw new MigrationRunError('Sign-in is not configured (AUTH_SECRET)');
     const users = await bucket.get(key('users.json'));
     if (!users) throw new MigrationRunError('The run has no users.json');
-    const report = await importIdentityExport(auth, new TextDecoder().decode(await users.arrayBuffer()));
-    await bucket.put(key('identity-report.json'), JSON.stringify(report));
+    identity = await importIdentityExport(auth, new TextDecoder().decode(await users.arrayBuffer()));
+    await bucket.put(key('identity-report.json'), JSON.stringify(identity));
   } else if (request.action === 'compare') {
-    const imported = await readJson<ImportCheckpoint>(bucket, key('import-checkpoint.json'));
     if (!imported?.done) throw new MigrationRunError('Finish the import before comparing');
-    const source = await r2ByteSource(bucket, key('store.ndjson'));
-    const checkpoint = await readJson<CompareCheckpoint>(bucket, key('compare-checkpoint.json')) ?? newCompareCheckpoint(manifest);
-    const next = await compareStep(shardedReader(deps.target), source, manifest, checkpoint, { maxBytes: request.maxBytes });
-    await bucket.put(key('compare-checkpoint.json'), JSON.stringify(next));
+    const source = await verifiedSource();
+    compared = await compareStep(shardedReader(deps.target), source, manifest, compared ?? newCompareCheckpoint(manifest), { maxBytes: request.maxBytes });
+    await bucket.put(key('compare-checkpoint.json'), JSON.stringify(compared));
   } else if (request.action !== 'status') {
     throw new MigrationRunError('Unknown migration action');
   }
-  return migrationStatus(bucket, run);
-}
-
-async function migrationStatus(bucket: MigrationBucket, run: string): Promise<MigrationStatus> {
-  const key = (name: string) => `${run}/${name}`;
-  const pick = <T extends { cursor: unknown; done: boolean; report: unknown }>(value: T | null) => value && { cursor: value.cursor, done: value.done, report: value.report } as Pick<T, 'cursor' | 'done' | 'report'>;
+  const pick = <T extends { cursor: unknown; done: boolean; report: unknown }>(value: T | null) =>
+    value && { cursor: value.cursor, done: value.done, report: value.report } as Pick<T, 'cursor' | 'done' | 'report'>;
   return {
     run,
-    verify: await readJson<VerifyResult>(bucket, key('verify.json')),
-    import: pick(await readJson<ImportCheckpoint>(bucket, key('import-checkpoint.json'))),
-    identity: await readJson<IdentityImportReport>(bucket, key('identity-report.json')),
-    compare: pick(await readJson<CompareCheckpoint>(bucket, key('compare-checkpoint.json'))),
+    export_sha256: manifest.sha256,
+    verify: verified,
+    import: pick(imported),
+    identity,
+    compare: pick(compared),
   };
 }

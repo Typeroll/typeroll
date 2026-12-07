@@ -95,19 +95,21 @@ export async function compareStep(reader: CompareReader, source: ByteSource, man
 
 /** The parts of an R2 bucket binding a step reads. */
 export interface R2BucketLike {
-  head(key: string): Promise<{ size: number } | null>;
-  get(key: string, options: { range: { offset: number; length: number } }): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  head(key: string): Promise<{ size: number; version: string } | null>;
+  get(key: string, options: { range: { offset: number; length: number } }): Promise<{ version: string; arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
 /** An export object in R2 (the EU-jurisdiction migration bucket), read by byte range. */
-export async function r2ByteSource(bucket: R2BucketLike, key: string): Promise<ByteSource> {
+export async function r2ByteSource(bucket: R2BucketLike, key: string, version?: string): Promise<ByteSource> {
   const head = await bucket.head(key);
   if (!head) throw new Error(`Export object not found: ${key}`);
+  if (version && head.version !== version) throw new Error('Export object changed while opening it');
   return {
     size: head.size,
     async read(offset, length) {
       const object = await bucket.get(key, { range: { offset, length } });
       if (!object) throw new Error(`Export object disappeared: ${key}`);
+      if (object.version !== head.version) throw new Error('Export object changed while reading it');
       return new Uint8Array(await object.arrayBuffer());
     },
   };

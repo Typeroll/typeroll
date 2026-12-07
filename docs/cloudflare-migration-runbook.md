@@ -24,8 +24,9 @@ from there.
   document into its object, mirrors each site document into its organization
   and drains outboxes. It is idempotent and resumable from a checkpoint. It
   never overwrites a document whose current value differs from the record; it
-  reports it as a conflict instead, unless `--force` is given. No scheduled work
-  is delivered while importing.
+  reports it as a conflict instead, unless `--force` is given. Set
+  `TYPEROLL_SCHEDULED_WORK=hold` on the target Portal Worker before importing so
+  its store alarms cannot deliver restored work during the window.
 - **Compare** re-reads every exported document from the target and compares
   the value a reader sees with the record after the transforms below. It
   reports counts per collection group and every missing or different document
@@ -45,7 +46,8 @@ Dropped collections: `revoked_sessions`, `session_lineage` (replaced by Better
 Auth database sessions), `auth_rate_limits` (short-lived windows),
 `typeroll_system/deploy_queue/**` (the Firestore deploy queue), and from a
 sharded export `_outbox` and `site_owners` (the target names its own objects).
-The `scheduled_work` index is copied to the global object as it is.
+Each scheduled work item is restored into the object that owns its source.
+The target rebuilds its alarm index; entries naming source objects are dropped.
 
 Exit status: `0` clean, `1` conflicts, differences or a damaged file, `2` usage.
 
@@ -165,7 +167,8 @@ Call the operator-only migration entry point of the portal Worker for the run
 until it reports `done`. Each call runs one bounded `importStep` (about 4 MiB of
 records) against the objects and stores the returned checkpoint next to the
 export (`$RUN/import-checkpoint.json`), so an interrupted import continues
-where it stopped; rerunning a step is harmless. Then import the users from
+where it stopped. If the R2 upload changes, verify it again before continuing.
+Use a new run name for a different export. Then import the users from
 `$RUN/users.json` (`importIdentityExport`) and read the identity report
 (`created`, `existing`, `accountsCreated`, `skipped`).
 

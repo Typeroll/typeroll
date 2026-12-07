@@ -31,6 +31,7 @@ export const DROPPED: ReadonlyArray<{ prefix: string; reason: string }> = [
   { prefix: 'auth_rate_limits/', reason: 'short-lived rate-limit windows' },
   { prefix: 'typeroll_system/deploy_queue', reason: 'Firestore deploy queue; scheduling uses scheduled_work and the Scheduler objects' },
   { prefix: '_outbox/', reason: 'store-internal outbox' },
+  { prefix: 'scheduled_objects/', reason: 'the scheduler rebuilds its index for the target object names' },
   // Present only in exports of a sharded store: the target names its own site objects.
   { prefix: 'site_owners/', reason: 'site object names are assigned by the target store' },
 ];

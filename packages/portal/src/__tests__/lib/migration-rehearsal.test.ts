@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { encodeFirestoreDocument } from '../../lib/firestore-codec';
+import { workPath } from '../../lib/scheduling/index';
 import {
   bufferByteSource, compareFailed, compareStep, createPortalAuth, exportStore, firestoreSource, importFailed, importLines,
   importIdentityExport, importStep, localShardedTarget, newCompareCheckpoint, newImportCheckpoint, readLines, readStep,
@@ -155,6 +156,43 @@ describe('export', () => {
 });
 
 describe('import and read-compare', () => {
+  it('round-trips scheduled work into the replacement source objects', async () => {
+    const original = localShardedTarget(path.join(dir, 'original'));
+    await original.store.setDoc('organizations/acme', { name: 'Acme' });
+    await original.store.setDoc(SITE, { name: 'WWW' });
+    const originalSiteObject = await original.store.shardName(SITE);
+    const oldIndex = `scheduled_objects/${originalSiteObject}`;
+    await original.store.objectStore('global').setDoc(oldIndex, { object: originalSiteObject, due_at: 1_762_337_700_000 });
+    const jobs = [
+      { source: SITE, kind: 'site_publish' as const },
+      { source: 'organizations/acme', kind: 'organization_access_notice' as const },
+    ];
+    for (const job of jobs) {
+      const object = await original.store.shardName(job.source);
+      await original.store.objectStore(object).setDoc(workPath(job.source, job.kind), {
+        ...job, due_at: 1_762_337_700_000, lease_until: 0, generation: 'pending', payload: {},
+      });
+    }
+
+    const lines: string[] = [];
+    const manifest = await exportStore(sqlSource(original.objects()), line => { lines.push(line); });
+    expect(manifest.collections.scheduled_work?.count).toBe(2);
+    const backup = bufferByteSource(Buffer.from(lines.join('\n') + '\n'));
+    const target = localShardedTarget(path.join(dir, 'target'));
+    expect(importFailed((await runImport(target, backup, manifest)).report)).toBe(false);
+    expect(compareFailed(await runCompare(target, backup, manifest))).toBe(false);
+
+    expect(await target.store.shardName(SITE)).not.toBe(originalSiteObject);
+    expect(await target.store.objectStore('global').getDoc(oldIndex)).toBeNull();
+    for (const job of jobs) {
+      const key = workPath(job.source, job.kind);
+      const from = original.store.objectStore(await original.store.shardName(job.source));
+      const to = target.store.objectStore(await target.store.shardName(job.source));
+      expect(await to.getDoc(key)).toEqual(await from.getDoc(key));
+      expect(await target.store.objectStore('global').getDoc(key)).toBeNull();
+    }
+  });
+
   it('imports into sharded objects and compares with zero differences', async () => {
     const db = seed();
     const { bytes, manifest } = await exportOf(db);
@@ -319,14 +357,21 @@ describe('cutover import inside the Worker', () => {
   // an in-memory stand-in for the EU migration bucket.
   class MemoryBucket {
     readonly objects = new Map<string, Uint8Array>();
-    putBytes(key: string, bytes: Uint8Array) { this.objects.set(key, bytes); }
-    async put(key: string, value: string) { this.objects.set(key, new TextEncoder().encode(value)); }
-    async head(key: string) { const o = this.objects.get(key); return o ? { size: o.length } : null; }
+    readonly versions = new Map<string, number>();
+    putBytes(key: string, bytes: Uint8Array) {
+      this.versions.set(key, (this.versions.get(key) ?? 0) + 1);
+      this.objects.set(key, bytes);
+    }
+    async put(key: string, value: string) { this.putBytes(key, new TextEncoder().encode(value)); }
+    async head(key: string) {
+      const object = this.objects.get(key);
+      return object ? { size: object.length, version: String(this.versions.get(key)) } : null;
+    }
     async get(key: string, options?: { range: { offset: number; length: number } }) {
       const o = this.objects.get(key);
       if (!o) return null;
       const bytes = options ? o.subarray(options.range.offset, options.range.offset + options.range.length) : o;
-      return { arrayBuffer: async () => bytes.slice().buffer };
+      return { version: String(this.versions.get(key)), arrayBuffer: async () => bytes.slice().buffer };
     }
   }
 
@@ -369,5 +414,44 @@ describe('cutover import inside the Worker', () => {
     expect((await runMigrationStep(deps, { run: 'run2', action: 'verify' })).verify?.ok).toBe(false);
     await expect(runMigrationStep(deps, { run: 'run2', action: 'import' })).rejects.toThrow(/Verify the export/);
     await expect(runMigrationStep(deps, { run: '../x', action: 'status' })).rejects.toThrow(/Invalid run/);
+  });
+
+  it('refuses replaced export bytes and checkpoints from a previous export', async () => {
+    const { runMigrationStep } = await import('../../lib/migration/worker-run');
+    const db = seed();
+    const original = await exportOf(db);
+    db.set('organizations/acme', { name: 'Updated' });
+    const replacement = await exportOf(db);
+    const bucket = new MemoryBucket();
+    const target = localShardedTarget(dir);
+    const deps = { bucket, target, auth: () => null, enabled: true };
+    const step = (action: Parameters<typeof runMigrationStep>[1]['action']) =>
+      runMigrationStep(deps, { run: 'restore', action });
+    bucket.putBytes('restore/store.ndjson', original.bytes);
+    await bucket.put('restore/store.manifest.json', JSON.stringify(original.manifest));
+    expect((await step('verify')).verify?.ok).toBe(true);
+    await expect(runMigrationStep(deps, {
+      run: 'restore', action: 'import', expected_sha256: replacement.manifest.sha256,
+    })).rejects.toThrow(/another export/);
+
+    bucket.putBytes('restore/store.ndjson', replacement.bytes);
+    expect(await step('status')).toMatchObject({ verify: null, import: null });
+    await expect(step('import')).rejects.toThrow(/Verify the export/);
+    expect(await target.store.getDoc('organizations/acme')).toBeNull();
+
+    bucket.putBytes('restore/store.ndjson', original.bytes.subarray(0, -1));
+    expect((await step('verify')).verify).toMatchObject({ ok: false, problems: ['file size differs from the canonical export'] });
+
+    bucket.putBytes('restore/store.ndjson', original.bytes);
+    expect((await step('verify')).verify?.ok).toBe(true);
+    expect((await step('import')).import?.done).toBe(true);
+    expect((await step('compare')).compare?.done).toBe(true);
+    expect(await target.store.getDoc('organizations/acme')).toMatchObject({ name: 'Acme' });
+
+    bucket.putBytes('restore/store.ndjson', replacement.bytes);
+    await expect(step('compare')).rejects.toThrow(/Verify the export/);
+    await bucket.put('restore/store.manifest.json', JSON.stringify(replacement.manifest));
+    await expect(step('status')).rejects.toThrow(/another export/);
+    await expect(step('verify')).rejects.toThrow(/another export/);
   });
 });

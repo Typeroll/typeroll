@@ -10,7 +10,7 @@
 //   every object's paths, merged into one canonical order, then read back.
 
 import { shardFor } from '../store/sharded-store';
-import { comparePaths, encodeStoredValue, ManifestBuilder, recordLine, type ExportManifest, type ExportRecord } from './format';
+import { comparePaths, encodeStoredValue, isScheduledWorkPath, ManifestBuilder, recordLine, type ExportManifest, type ExportRecord } from './format';
 
 export interface ExportSource {
   /** Shown in the manifest, e.g. `firestore:typeroll-prod`. */
@@ -105,6 +105,7 @@ const isSiteDoc = (path: string) => /^organizations\/[^/]+\/sites\/[^/]+$/.test(
 export function ownsPath(kind: SqlExportObject['kind'], path: string): boolean {
   if (path.startsWith('_outbox/')) return false;
   if (kind === 'single') return true;
+  if (isScheduledWorkPath(path)) return true;
   const shard = shardFor(path).kind;
   if (kind === 'org') return shard === 'org' && !isSiteDoc(path);
   return shard === kind;

@@ -1,6 +1,10 @@
 // The self-host backup/restore endpoint: token gate, object listing, paging
 // and batch reads over a sharded store.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('astro:middleware', () => ({ defineMiddleware: (handler: unknown) => handler }));
+vi.mock('../../lib/data-schema', () => ({ requireCurrentDataSchema: vi.fn() }));
+import { requireCurrentDataSchema } from '../../lib/data-schema';
+import { onRequest } from '../../middleware';
 import { ShardedStore } from '../../lib/store/sharded-store';
 import { SqlDocumentEngine } from '../../lib/store/sql-engine';
 import { localTransport } from '../../lib/store/sql-store';
@@ -21,8 +25,11 @@ beforeEach(async () => {
   await store.setDoc('organizations/acme/sites/www/pages/home', { title: 'Home' });
   await store.setDoc('organizations/acme/sites/www/pages/about', { title: 'About' });
   process.env.TYPEROLL_STORE_TRANSFER_TOKEN = TOKEN;
+  vi.stubEnv('TYPEROLL_SCHEDULER', 'durable_object');
+  vi.stubEnv('SERVICE_ROLE', 'portal');
+  vi.mocked(requireCurrentDataSchema).mockReset();
 });
-afterEach(() => { setStoreTransferRuntime(null); delete process.env.TYPEROLL_STORE_TRANSFER_TOKEN; });
+afterEach(() => { setStoreTransferRuntime(null); delete process.env.TYPEROLL_STORE_TRANSFER_TOKEN; vi.unstubAllEnvs(); });
 
 describe('store transfer', () => {
   it('answers 404 without the exact token, and when no token is configured', async () => {
@@ -46,6 +53,23 @@ describe('store transfer', () => {
     expect([...first.paths, ...second.paths]).toEqual(['organizations/acme/sites/www', 'organizations/acme/sites/www/pages/about', 'organizations/acme/sites/www/pages/home']);
     const { documents } = await handleStoreTransfer({ action: 'get_many', object: site.name, paths: ['organizations/acme/sites/www/pages/home', 'missing/doc'] }) as { documents: Array<{ data: unknown } | null> };
     expect(documents).toEqual([{ data: { title: 'Home' } }, null]);
+  });
+
+  it('lets authorized restores reach an empty portal and keeps the schema gate on exports', async () => {
+    vi.mocked(requireCurrentDataSchema).mockRejectedValue(new Error('Missing installation record'));
+    const call = (action: string, authorization = `Bearer ${TOKEN}`) => {
+      const url = new URL('https://portal.test/api/internal/store-transfer');
+      const request = new Request(url, { method: 'POST', headers: { authorization }, body: JSON.stringify({ action, run: 'r1', step: 'status' }) });
+      const context = { url, request, cookies: { get: () => undefined }, locals: {} };
+      return onRequest(context as never, (() => POST(context as never)) as never) as Promise<Response>;
+    };
+    expect((await call('migration', 'Bearer wrong')).status).toBe(404);
+    expect(await (await call('migration')).json()).toEqual({ error: 'The MIGRATION bucket is not bound' });
+    expect(requireCurrentDataSchema).not.toHaveBeenCalled();
+    expect((await call('objects')).status).toBe(503);
+    expect(requireCurrentDataSchema).toHaveBeenCalledOnce();
+    vi.stubEnv('SERVICE_ROLE', 'forms');
+    expect((await call('migration')).status).toBe(404);
   });
 
   it('refuses unknown objects, actions and a missing migration bucket', async () => {

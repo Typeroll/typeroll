@@ -48,7 +48,7 @@ function fakePortal(lib, dir, bucket) {
       const checkpoint = readJson(key('compare-checkpoint.json')) ?? lib.newCompareCheckpoint(manifest);
       putJson(key('compare-checkpoint.json'), await lib.compareStep(lib.shardedReader(target), source(), manifest, checkpoint, { maxBytes: 64 }));
     }
-    return { run, verify: readJson(key('verify.json')), import: readJson(key('import-checkpoint.json')), identity: null, compare: readJson(key('compare-checkpoint.json')) };
+    return { run, export_sha256: manifest.sha256, verify: readJson(key('verify.json')), import: readJson(key('import-checkpoint.json')), identity: null, compare: readJson(key('compare-checkpoint.json')) };
   }
   const handlers = {
     objects: () => ({ objects: target.objects().map(({ name, kind }) => ({ name, kind })) }),
@@ -128,9 +128,26 @@ test('backs up a store through the portal and restores it into an empty installa
   assert.equal(result.run, `restore-${descriptor.sha256.slice(0, 24)}`);
 
   // A rerun resumes from the checkpoints in the bucket and does nothing more.
-  restored.calls.length = 0;
-  assert.equal((await restoreStore({ lib, client, dir: backupDir, bucket: 'typeroll-backups', deps: { wrangler }, upload: false })).ok, true);
-  assert.deepEqual(restored.calls, ['status']);
+  const uploads = puts.length;
+  for (const upload of [true, false]) {
+    restored.calls.length = 0;
+    assert.equal((await restoreStore({ lib, client, dir: backupDir, bucket: 'typeroll-backups', deps: { wrangler }, upload })).ok, true);
+    assert.deepEqual(restored.calls, ['status']);
+  }
+  assert.equal(puts.length, uploads);
+
+  const replacementDir = path.join(dir, 'replacement');
+  await source.target.store.setDoc('organizations/acme', { name: 'Updated' });
+  await backupStore({
+    lib, client: storeTransferClient({ origin: ORIGIN, token: TOKEN, fetch: source.fetch }), origin: ORIGIN,
+    dir: replacementDir, bucket: 'typeroll-backups', run: 'other-backup', coreVersion: '0.3.0', deps: { wrangler }, upload: false,
+  });
+  for (const upload of [true, false]) {
+    await assert.rejects(restoreStore({
+      lib, client, dir: replacementDir, bucket: 'typeroll-backups', deps: { wrangler }, run: result.run, upload,
+    }), /another export/);
+  }
+  assert.equal(puts.length, uploads);
 });
 
 test('a restore reports documents that already differ instead of overwriting them', async t => {
