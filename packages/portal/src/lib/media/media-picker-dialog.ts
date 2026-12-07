@@ -7,6 +7,7 @@ import { openMediaDetail } from './media-detail-dialog';
 import { MediaFinalizeError, type UploadInfo } from './client-upload';
 import { describeLibraryFile, LIBRARY_ACCEPT, libraryFilename, sendToLibrary, uploadContentType, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { fileImageContentProblem, heicWarning } from './image-content';
+import { prepareImageUpload } from './heic-conversion';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -328,8 +329,22 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     heading.textContent = originalHeading;
   };
 
+  /**
+   * A chosen file. A HEIC picture becomes a JPEG first where the browser can
+   * decode it (Safari); elsewhere it is described as chosen, with the HEIC warning.
+   */
+  async function describeChosen(file: File) {
+    const prepared = await prepareImageUpload(file, undefined, () => {
+      showLibrary();
+      library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
+      const converting = el('p', 'tr-mp__note', 'Converting the HEIC picture to JPEG…'); converting.setAttribute('role', 'status');
+      panel.replaceChildren(converting);
+    });
+    if (!done) describe(prepared.file, prepared.note);
+  }
+
   /** The upload form for one file: what it is called, what it shows, and sending it. */
-  function describe(file: File) {
+  function describe(file: File, note?: string) {
     showLibrary();
     library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
     const type = uploadContentType(file);
@@ -395,7 +410,9 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     // HEIC uploads, but most visitors' browsers cannot show it: say so before it is sent.
     const heic = problem ? null : heicWarning({ type, name: file.name });
     const warningBox = el('p', 'tr-mp__warning', heic ?? ''); warningBox.setAttribute('role', 'note');
-    panel.replaceChildren(preview, ...(heic ? [warningBox] : []), ...(problem ? [] : fields), problemBox, progressBox, actions);
+    // A HEIC picture this browser turned into a JPEG (describeChosen) says so.
+    const noteBox = el('p', 'tr-mp__note', note ?? ''); noteBox.setAttribute('role', 'status');
+    panel.replaceChildren(preview, ...(note ? [noteBox] : []), ...(heic ? [warningBox] : []), ...(problem ? [] : fields), problemBox, progressBox, actions);
     // A picture whose bytes are not image data is refused before it is sent (the server checks again).
     if (!problem) void fileImageContentProblem(file, type).then((found) => {
       if (!found || done || !problemBox.isConnected || sending) return;
@@ -473,7 +490,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
-    if (file) describe(file);
+    if (file) void describeChosen(file);
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -517,7 +534,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   document.body.append(dialog);
   if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
   updateCount();
-  if (options.file) describe(options.file);
+  if (options.file) void describeChosen(options.file);
   else if (!coarse) search.focus();
   // Not the Close button, which would otherwise take the focus and its ring.
   if (coarse && !options.file) { heading.tabIndex = -1; heading.focus(); }

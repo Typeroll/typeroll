@@ -30,12 +30,16 @@ is sent.
   other sound formats: export them as MP3, M4A or OGG. The upload says what
   works instead of only refusing the file.
 - **Size:** up to 25 MB per file. Compress a long video first.
-- **HEIC photos** (the iPhone camera's default) upload, but most browsers
-  cannot show them: visitors using Chrome, Firefox or an Android phone see a
-  broken image, and no smaller web versions are made. The upload, the file's
-  details, the image field and the publication warn about it. Export the photo
-  as JPEG and upload that; on an iPhone, **Settings → Camera → Formats → Most
-  Compatible** saves new photos as JPEG.
+- **HEIC photos** (the iPhone camera's default) are converted to JPEG before
+  upload in Safari on an iPhone, iPad or Mac: the upload says **Converted from
+  HEIC to JPEG**, and the file keeps its name with `.jpg`. Other browsers,
+  such as Chrome and Firefox, cannot read HEIC, so there the photo uploads as
+  it is, and most browsers cannot show it: visitors using Chrome, Firefox or
+  an Android phone see a broken image, and no smaller web versions are made.
+  The upload, the file's details, the image field and the publication warn
+  about such a file. Upload it from Safari, or export the photo as JPEG and
+  upload that; on an iPhone, **Settings → Camera → Formats → Most Compatible**
+  saves new photos as JPEG.
 - **Not a picture:** a file whose content is not image data, for example a
   document renamed to `.jpg`, is refused with a message instead of showing a
   broken image.

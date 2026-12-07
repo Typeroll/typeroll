@@ -102,6 +102,7 @@ const CSS = `
 .tr-mp__up textarea,.tr-md__fields textarea{min-height:4.5rem;resize:vertical}
 .tr-mp__problem{margin:0;padding:.625rem .75rem;border-radius:8px;background:#fef2f2;color:#991b1b}
 .tr-mp__warning{margin:0;padding:.625rem .75rem;border-radius:8px;background:#fffbeb;color:#92400e;border:1px solid #fcd34d}
+.tr-mp__note{margin:0;padding:.625rem .75rem;border-radius:8px;background:#f4f4f5;color:#3f3f46}
 .tr-mp__progress{display:grid;gap:.25rem;font-size:.875rem;color:#52525b}
 .tr-mp__progress progress{width:100%;height:.5rem;accent-color:#18181b}
 .tr-mp__actions{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}

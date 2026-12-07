@@ -197,6 +197,43 @@ describe('uploading from the picker', () => {
     expect(visibleButtons()).toContain('Upload');
   });
 
+  describe('a HEIC photo', () => {
+    // The first 40 bytes of an iPhone HEIC photo; Safari decodes the rest, happy-dom cannot, so decoding is stubbed.
+    const heic = () => new File([Uint8Array.from(Buffer.from('00000024667479706865696300000000' + '6d6966314d6950726d6961664d694842' + '686569630000' + '0c236d657461', 'hex'))], 'IMG_2043.HEIC', { type: 'image/heic' });
+
+    it('is converted to a JPEG where the browser can decode it (Safari), and the person is told', async () => {
+      library({});
+      const drawn: unknown[] = [];
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4032, height: 3024, close() {} })));
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect() {}, drawImage(...args: unknown[]) { drawn.push(args.slice(1)); } } as never);
+      vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => callback(new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])], { type })));
+      void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+      await settle();
+      await pickFile(heic());
+      await vi.waitFor(() => expect(document.querySelector('.tr-mp__note')?.textContent).toBe('Converted from HEIC to JPEG.'));
+      expect(drawn).toEqual([[0, 0, 4032, 3024]]);
+      expect(document.querySelector('.tr-mp__warning')).toBeNull();
+      expect(document.querySelector<HTMLInputElement>('.tr-mp__name-row input')?.value).toBe('IMG_2043');
+      expect(document.querySelector('.tr-mp__ext')?.textContent).toBe('.jpg');
+      expect(document.querySelector('.tr-mp textarea')).toBeTruthy();
+    });
+
+    it('is uploaded as it is, with the HEIC warning, where the browser cannot decode it', async () => {
+      library({});
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new DOMException('The source image could not be decoded.', 'InvalidStateError'); }));
+      vi.stubGlobal('Image', class { onload: (() => void) | null = null; onerror: (() => void) | null = null; set src(_url: string) { queueMicrotask(() => this.onerror?.()); } });
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:heic');
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      void openMediaPicker({ siteId: 'site', kinds: ['image'] });
+      await settle();
+      await pickFile(heic());
+      await vi.waitFor(() => expect(document.querySelector('.tr-mp__warning')?.textContent).toContain('HEIC pictures don’t show in most browsers'));
+      expect(document.querySelector('.tr-mp__note')).toBeNull();
+      expect(document.querySelector('.tr-mp__ext')?.textContent).toBe('.heic');
+      expect(document.querySelector<HTMLButtonElement>('.tr-mp button[type="submit"]')!.disabled).toBe(false);
+    });
+  });
+
   it('adds an uploaded file to a multiple choice and returns to the library', async () => {
     class Upload { static last: Upload; upload = { onprogress: null }; onload: null | (() => void) = null; onerror = null; onabort = null; status = 200; statusText = 'OK';
       constructor() { Upload.last = this; } open() {} setRequestHeader() {} abort() {} send() { queueMicrotask(() => this.onload?.()); } }

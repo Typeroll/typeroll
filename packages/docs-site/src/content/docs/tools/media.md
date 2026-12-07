@@ -821,10 +821,18 @@ acceptance alone is not a guarantee of browser display or an installed decoder.
 
 HEIC (the iPhone camera's default) is the common case: only Safari shows it, so
 visitors using Chrome, Firefox or an Android phone see a broken image, and the
-build engine's image library cannot decode it to make web versions. The portal
-warns when a HEIC picture is uploaded, opened in the media library or chosen in
-an image field, and a publication that contains one lists it among its
-warnings. Export the picture as JPEG and upload that instead.
+build engine's image library cannot decode it to make web versions. In Safari
+(iPhone, iPad and Mac), the portal's media library and upload form convert a
+picture whose bytes are HEIC/HEIF to JPEG before it is sent: drawn the right
+way up at full size (scaled down only above Safari's canvas limit of about
+16.7 million pixels), at JPEG quality 0.9, under the same name with `.jpg`, and
+without the photo's metadata such as its location. The person is told
+"Converted from HEIC to JPEG". Where the browser cannot decode HEIC (Chrome,
+Firefox), the file is uploaded as it is. The portal warns when a HEIC picture
+is uploaded, opened in the media library or chosen in an image field, and a
+publication that contains one lists it among its warnings. Uploads through the
+API and MCP are never converted: export the picture as JPEG and upload that
+instead.
 
 ## Background preparation
 

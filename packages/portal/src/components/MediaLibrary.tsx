@@ -9,6 +9,7 @@ import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dial
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
 import { heicWarning } from '../lib/media/image-content';
+import { prepareImageUpload } from '../lib/media/heic-conversion';
 import { libraryFiles, mediaCountLabel, preparationSummary, type PreparationStatus } from '../lib/media/library-status';
 
 interface UploadState {
@@ -22,6 +23,8 @@ interface UploadState {
   error?: string;
   /** Uploaded, but with a problem to know about (a HEIC picture); the row stays until dismissed. */
   warning?: string;
+  /** What happened to the file on the way, such as a HEIC photo converted to JPEG. */
+  note?: string;
 }
 
 interface Props {
@@ -176,10 +179,13 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
   async function runUpload(task: { id: string; file: File; siteId: string }) {
     setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
     try {
-      const uploaded = await uploadOne(task.siteId, task.file, (pct) => {
+      // A HEIC photo becomes a JPEG where the browser can decode it (Safari); elsewhere it uploads as it is, with the HEIC warning.
+      const prepared = await prepareImageUpload(task.file);
+      if (prepared.note) setUploads((u) => u.map((x) => x.id === task.id ? { ...x, filename: prepared.file.name, note: prepared.note } : x));
+      const uploaded = await uploadOne(task.siteId, prepared.file, (pct) => {
         setUploads((u) => u.map((x) => (x.id === task.id ? { ...x, progress: pct } : x)));
       }, info => setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'verifying', progress: 100, finalize: info } : x)));
-      completeUpload(task.id, uploaded);
+      completeUpload(task.id, uploaded, prepared.note ? 6000 : undefined);
     } catch (error) {
       setUploads((u) => u.map((x) => x.id === task.id
         ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Failed' }
@@ -190,12 +196,13 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
     }
   }
 
-  function completeUpload(id: string, uploaded: Media) {
+  /** `keepFor`: how long a finished row stays (longer when it says something, such as a conversion). */
+  function completeUpload(id: string, uploaded: Media, keepFor = 1200) {
     setItems((cur) => [uploaded, ...cur.filter(item => item.id !== uploaded.id)]);
     // A HEIC picture is kept, but its row stays with the warning until it is dismissed.
     const warning = heicWarning(uploaded) ?? undefined;
     setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100, cdnUrl: uploaded.cdn_url, error: undefined, retryable: false, warning } : x));
-    if (!warning) window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
+    if (!warning) window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), keepFor);
     refreshPreparation.current();
   }
 
@@ -280,6 +287,7 @@ export default function MediaLibrary({ siteId, initialItems, selectable, onSelec
             <div key={u.id} className={`media__upload ${u.error ? 'media__upload--error' : u.warning ? 'media__upload--warning' : ''}`}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="text-sm" style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.filename}</div>
+                {u.note && <div className="media__upload-note" role="status">{u.note}</div>}
                 {u.warning && <div className="media__upload-warning" role="note"><strong>Uploaded with a warning.</strong> {u.warning}</div>}
                 {!u.error && !u.warning && (
                   <div className="media__bar">
@@ -437,6 +445,7 @@ const styles = `
   border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
 }
 .media__upload-warning { margin-top: 4px; font-size: 0.85rem; line-height: 1.35; }
+.media__upload-note { margin-top: 2px; font-size: 0.8rem; color: var(--color-text-muted); }
 .media__alert {
   display: flex;
   align-items: flex-start;
