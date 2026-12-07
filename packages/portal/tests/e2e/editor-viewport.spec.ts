@@ -279,3 +279,75 @@ test('the block editor stays one viewport tall on a phone when a control is scro
     await e2eStore.deleteTree(pageFile);
   }
 });
+
+// Inspector controls are 44 px touch targets on iOS-like devices. WebKit
+// draws a native select at a fixed height whatever its min-height, so this
+// runs in WebKit, also on an iPad in landscape where the inspector sits
+// beside the canvas. The rich text toolbar is one row of named icon buttons.
+for (const name of ['iPad Pro 11 landscape', 'iPhone 13'] as const) {
+  test.describe(`inspector on an ${name}`, () => {
+    const { defaultBrowserType: _browser, ...device } = devices[name];
+    test.use(device);
+    test.skip(({ browserName }) => browserName !== 'webkit', 'iOS device emulation runs in WebKit');
+
+    test(`inspector selects, checkboxes and buttons are touch-sized (${name})`, async ({ page }, info) => {
+      const id = `touch-inspector-${name.replace(/\W+/g, '-').toLowerCase()}`;
+      const pageFile = `${DEFAULT_MAIN}/pages/${id}`;
+      await e2eStore.set(pageFile, { id, title: 'Touch inspector', slug: id, path: `/${id}/`, status: 'draft', content_mode: 'blocks', blocks: [
+        { id: 'touch-hero', name: 'Touch hero', type: 'core/hero', data: { heading: 'Touch hero', subheading: '<p>Hero text</p>' } },
+        { id: 'touch-button', name: 'Touch button', type: 'core/button', data: { label: 'Read more', href: '/about/' } },
+      ] });
+      const box = async (locator: ReturnType<typeof page.locator>) => { await expect(locator).toBeVisible({ timeout: 10_000 }); return (await locator.boundingBox())!; };
+      const openBlock = async (blockName: string) => {
+        const panels = page.getByRole('navigation', { name: 'Editor panels' });
+        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Blocks', exact: true }).tap();
+        const structure = page.getByRole('button', { name: 'Structure', exact: true });
+        if (await structure.isVisible() && await structure.getAttribute('aria-pressed') !== 'true') await structure.tap();
+        await page.getByRole('button', { name: `Edit ${blockName}`, exact: true }).tap();
+        if (await panels.isVisible()) await panels.getByRole('button', { name: 'Edit block', exact: true }).tap();
+        await page.locator('.block-editor__fields details').evaluateAll(details => details.forEach(element => { (element as HTMLDetailsElement).open = true; }));
+      };
+      try {
+        await gotoReady(page, `/app/sites/default/pages/${id}`);
+        await openBlock('Touch hero');
+        const fields = page.locator('.block-editor__fields');
+        for (const label of ['Layout', 'Height']) {
+          const select = fields.getByRole('combobox', { name: label, exact: true });
+          expect((await box(select)).height, label).toBeGreaterThanOrEqual(44);
+        }
+        // Options name their values in words.
+        await expect(fields.getByRole('combobox', { name: 'Height', exact: true }).locator('option')).toHaveText(['Content', 'Half the screen', 'Full screen']);
+
+        const toolbar = fields.getByRole('toolbar', { name: 'Text formatting' }).first();
+        const tops = new Set<number>();
+        for (const action of ['Bold', 'Italic', 'Bulleted list', 'Numbered list', 'Link']) {
+          const button = toolbar.getByRole('button', { name: action, exact: true });
+          const size = await box(button);
+          expect(size.height, action).toBeGreaterThanOrEqual(44);
+          expect(size.width, action).toBeGreaterThanOrEqual(44);
+          tops.add(Math.round(size.y));
+        }
+        expect(tops.size, 'the format buttons share one row').toBe(1);
+        // Remove link sits in the link panel, with the address.
+        await toolbar.getByRole('button', { name: 'Link', exact: true }).tap();
+        await expect(fields.getByRole('button', { name: 'Remove link', exact: true })).toBeVisible();
+        await expect(fields.getByRole('textbox', { name: 'Link URL', exact: true })).toHaveCSS('font-size', '16px');
+        await fields.getByRole('button', { name: 'Cancel', exact: true }).tap();
+        // 16 px text, so iOS does not zoom in when the field gets focus.
+        await expect(fields.getByRole('textbox', { name: 'Subheading', exact: true })).toHaveCSS('font-size', '16px');
+        await page.screenshot({ path: info.outputPath('touch-inspector-hero.png') });
+
+        await openBlock('Touch button');
+        expect((await box(fields.getByRole('combobox', { name: 'Size', exact: true }))).height).toBeGreaterThanOrEqual(44);
+        const newTab = fields.getByRole('checkbox', { name: 'Open in new tab', exact: true });
+        expect((await box(newTab)).height).toBeGreaterThanOrEqual(20);
+        expect((await box(fields.locator('label', { has: page.getByRole('checkbox', { name: 'Open in new tab', exact: true }) }))).height).toBeGreaterThanOrEqual(44);
+        await expect(fields.getByRole('textbox', { name: 'Link to', exact: true })).toHaveValue('/about/');
+        await page.screenshot({ path: info.outputPath('touch-inspector-button.png') });
+      } finally {
+        await page.request.delete(`/api/sites/default/working-copy/page/${id}`, { headers: { Origin: PORTAL_ORIGIN } });
+        await e2eStore.deleteTree(pageFile);
+      }
+    });
+  });
+}

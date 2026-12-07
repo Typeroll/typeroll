@@ -11,7 +11,12 @@ for (const mode of ['blocks', 'html'] as const) {
         content_mode: mode, seo_title: 'Search title', seo_description: 'Search description',
         blocks: [{ id: 'intro', type: 'core/text', data: { html: '<p>Page content</p>' } }], html_content: '<p>Page content</p>' });
       async function openSettings() {
-        if (mode === 'blocks') await page.getByRole('button', { name: 'Page settings', exact: true }).click();
+        if (mode === 'blocks') {
+          // A phone's one-row top bar keeps Page settings under More actions.
+          const more = page.getByRole('button', { name: 'More actions', exact: true });
+          if (await more.isVisible()) await more.click();
+          await page.getByRole('button', { name: 'Page settings', exact: true }).click();
+        }
         else {
           if (width < 768) await page.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Edit', exact: true }).click();
           await page.getByRole('button', { name: 'SEO', exact: true }).click();

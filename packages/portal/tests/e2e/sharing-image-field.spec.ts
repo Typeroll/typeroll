@@ -27,7 +27,12 @@ for (const mode of ['blocks', 'html'] as const) {
       const fieldId = mode === 'blocks' ? '#block-og-image' : '#html-og-image';
       const field = page.getByTestId('sharing-image-field');
       async function openSettings(target: Page) {
-        if (mode === 'blocks') await target.getByRole('button', { name: 'Page settings', exact: true }).click();
+        if (mode === 'blocks') {
+          // A phone's one-row top bar keeps Page settings under More actions.
+          const more = target.getByRole('button', { name: 'More actions', exact: true });
+          if (await more.isVisible()) await more.click();
+          await target.getByRole('button', { name: 'Page settings', exact: true }).click();
+        }
         else {
           if (width < 768) await target.getByRole('navigation', { name: 'Editor panels' }).getByRole('button', { name: 'Edit', exact: true }).click();
           await target.getByRole('button', { name: 'SEO', exact: true }).click();

@@ -42,6 +42,9 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await page.getByRole('button', { name: 'Text', exact: true }).tap();
       await page.getByLabel('Content', { exact: true }).fill('Added with touch');
       await expect(page.locator('.block-editor__status')).toContainText('Unsaved changes');
+      // A phone's one-row top bar keeps Page settings under More actions.
+      const more = page.getByRole('button', { name: 'More actions', exact: true });
+      if (await more.isVisible()) await more.click();
       await page.getByRole('button', { name: 'Page settings', exact: true }).click();
       await page.getByLabel('Page title', { exact: true }).fill('Mobile draft title');
       await fits(page, '.block-editor__fields');
@@ -50,8 +53,14 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
       await fits(page, '.pmenu__panel');
       await page.getByRole('button', { name: 'Review changes', exact: true }).click();
       await fits(page, '[role="dialog"]');
+      // Phones show one version at a time, with a switch; wider screens show both side by side.
+      const versions = page.getByRole('group', { name: 'Version to show' });
+      if (width <= 700) await versions.getByRole('button', { name: 'Saved', exact: true }).tap();
+      else await expect(versions).toBeHidden();
       await expect(page.frameLocator('iframe[title="Saved version"]').getByRole('heading', { name: 'Original heading', exact: true })).toBeVisible();
-      await expect(page.frameLocator('iframe[title="Utkast"]').getByText('Added with touch', { exact: true })).toBeVisible();
+      if (width <= 700) await versions.getByRole('button', { name: 'Unsaved changes', exact: true }).tap();
+      await expect(page.frameLocator('iframe[title="Version with unsaved changes"]').getByText('Added with touch', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Review changes' })).not.toContainText(/Ny:|Utkast/);
       await page.screenshot({ path: testInfo.outputPath(`mobile-review-${width}.png`) });
       await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       await page.getByRole('button', { name: 'Publish', exact: true }).click();
