@@ -40,7 +40,8 @@ test('Delete removes the selected block of a global block without asking, and Un
   await expect(page.getByLabel('Heading text', { exact: true })).toHaveValue('Delete this heading');
 
   // Backspace in a text field edits the text, not the block tree.
-  await page.getByLabel('Heading text', { exact: true }).press('End');
+  // End does not move the caret in a macOS text field: place it at the end directly.
+  await page.getByLabel('Heading text', { exact: true }).evaluate((input: HTMLInputElement) => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
   await page.getByLabel('Heading text', { exact: true }).press('Backspace');
   await expect(page.getByLabel('Heading text', { exact: true })).toHaveValue('Delete this headin');
   await expect.poll(async () => (await storedBlocks(partialFile)).map(block => block.id)).toEqual(['keep', 'drop']);
