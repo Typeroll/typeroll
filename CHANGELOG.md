@@ -80,6 +80,22 @@
 - On phones the page editor has one compact top bar with Redo and Page settings under More actions and the preview width as a menu; in landscape the bars hide while you type. The chosen preview width is remembered for the browser session.
 - Block search matches common words such as "faq" and "map" and says when nothing matches. Screen readers hear block names while dragging, Undo and Redo have names, and the inspector header no longer shows the internal block type id.
 - Switching a page from blocks to HTML names how many blocks are removed and saves pending edits first.
+- Form submissions now store the wording of each consent checkbox the visitor ticked (`consents`: text, html with links, step, accepted_at), taken from the saved form on the server. Forms → Submissions shows it under the answer, and the REST and MCP read tools return it. Older submissions are unchanged.
+- Forms → Submissions names each answer by its field label, with the field name beside it. Submission list and read responses also return `fields` (name, label, type, step).
+- Forms manager: the intro reads correctly, a new form asks for its name first and suggests the ID from it, and the field builder names types in words (for example "Consent checkbox") with a taller type select.
+- The block library lists the blocks first and the organization's Collection last. A template that is also in the Collection says so on both cards, blocks with a near namesake (Testimonial/Testimonials, Show if/Show if…) say how they differ, and Collection thumbnails stay small on iPad.
+- The template editor shows where new blocks go, like the page editor. With nothing selected, a template whose blocks sit in one frame section gets new blocks inside that frame, so they line up with the title.
+- The template and global block preview keeps the current page on screen while a save reloads it.
+- Gallery, Content type List and Repeater have an Image shape option (Original, Square 1:1, Landscape 4:3, Wide 16:9, Portrait 3:4) that crops every picture evenly, so mixed portrait and landscape pictures line up and card titles align (render version 31). Original, the default, leaves existing output byte-identical at every render version.
+- At render version 31 a Block menu without a chosen "Collapse below" collapses by its number of links: up to 3 stay inline from 768 px (iPad portrait), 4–5 below 1024 px, 6 or more below 1280 px. A chosen width still wins; older versions keep 1024 px. The header skill no longer sets a fixed width in its example.
+- The page editors have a visible Save changes button beside Publish and a disabled "Saved" when nothing is unsaved; ⌘S / Ctrl+S works while typing in a field. On phones it leads the More actions menu.
+- Undoing back to the saved version no longer leaves "Unsaved changes": the editor discards the redundant draft. The status line says "not on the live site until the first deploy" instead of "published, never deployed".
+- The Publish sheet uses the full screen height on phones; in landscape it scrolls as one with Deploy pinned at the bottom. iPad landscape (from 1024 px) keeps canvas and inspector side by side.
+- The site sidebar groups its links into Content, Design and Website (Site settings, Publishing, Redirects), fades at an edge where the list goes on and opens with the current page's link in view. Every Account link has an icon.
+- The organization switcher is a menu: the organization changes only when you pick one, and the next page says "Switched to …". "Create or join organization" is in the menu.
+- Every Site settings section has one "Save changes" button. Publishing no longer shows a second, empty save button, Access & AI saves "Allow AI to write block scripts" with the rest of the section, and the Hosting Group button reads "Change Hosting Group".
+- Keyboard focus has one amber ring throughout the portal: the bright accent on the dark sidebar and editors, a darker amber with 3:1 contrast on light pages.
+- English font previews also show Å, Ä and Ö, the Fonts upload has a styled file button that names the chosen file, and portal selects in form fields are at least 2.5rem tall, also on iOS.
 - Publish MCP 0.45.180 with `list_menus` and `update_menu` saying that `auto_add_pages` adds ordinary Pages only from render version 31, media uploads naming MP3, M4A and OGG audio, and `finalize_media` describing the 422 codes and HEIC; existing tool contracts remain compatible.
 
 ## 0.3.95
