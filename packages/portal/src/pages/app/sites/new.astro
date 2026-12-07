@@ -14,6 +14,7 @@ import { siteLanguageChoices, suggestedSiteLanguage } from '../../../lib/site-la
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 if (!session.orgId) return Astro.redirect('/onboarding');
+const orgId = session.orgId;
 const importStorage = await importStorageStatus(session.orgId);
 // AI planning needs the organization's own key for sites created later.
 const aiForNewSites = settingsCoverNewSites(await readAiSettings(session.orgId));
@@ -30,7 +31,7 @@ const sourceSites = activeSites
 // A new site starts in the language the organization's sites already use
 // (or the browser's); the forms show it so it is a visible choice.
 const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
-  (await getStore().getDoc<SiteSettings>(paths.settings(session.orgId, site.id)).catch(() => null))?.language ?? site.language));
+  (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(() => null))?.language ?? site.language));
 const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
 const languageChoices = siteLanguageChoices(suggestedLanguage);
 const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
