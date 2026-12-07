@@ -64,6 +64,8 @@ test('HTML mode labels its fields, fits its tabs, matches the block editor and a
     await page.getByRole('button', { name: 'Switch to blocks…' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Switch to blocks' }).click();
     await expect.poll(async () => (await e2eStore.read(doc)).content_mode).toBe('blocks');
+    // The page reloads itself in block mode; wait for it so the reload cannot cut into what follows.
+    await expect(page.getByRole('button', { name: 'Switch to HTML mode…' })).toBeVisible({ timeout: 15_000 });
     // The HTML stays with the page, unused, so switching back brings it back.
     expect((await e2eStore.read(doc)).html_content).toBe(body);
     expect(nativeDialogs).toEqual([]);

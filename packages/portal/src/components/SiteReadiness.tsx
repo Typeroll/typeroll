@@ -64,7 +64,7 @@ export default function SiteReadiness({ siteId }: { siteId: string }) {
               : 'Checks what the site needs to be found, shared and understood. Nothing here blocks publishing.'}
           </p>
         </div>
-        <button type="button" className="btn btn--secondary" onClick={check} disabled={loading}>
+        <button type="button" className="btn btn--secondary site-readiness__button" onClick={check} disabled={loading}>
           {loading ? 'Checking…' : report ? 'Check again' : 'Check readiness'}
         </button>
       </div>
@@ -81,7 +81,7 @@ export default function SiteReadiness({ siteId }: { siteId: string }) {
               </div>
               {action && (
                 <div className="site-readiness__action text-sm">
-                  <span className="muted">{action.text}</span>
+                  <span className="muted site-readiness__action-text">{action.text}</span>
                   <span className="site-readiness__links">
                     {action.href && <a className="btn btn--secondary btn--sm" href={action.href}>{action.hrefLabel ?? 'Fix'}</a>}
                     <a href={item.guide} target="_blank" rel="noopener">Guide</a>
@@ -102,17 +102,18 @@ export default function SiteReadiness({ siteId }: { siteId: string }) {
         </ul>
       )}
       {report && passed.length > 0 && (
-        <button type="button" className="btn btn--secondary" style={{ marginTop: '0.75rem' }} onClick={() => setShowOk(value => !value)}>
+        <button type="button" className="btn btn--secondary site-readiness__button" style={{ marginTop: '0.75rem' }} onClick={() => setShowOk(value => !value)}>
           {showOk ? 'Hide passed checks' : `Show ${passed.length} passed checks`}
         </button>
       )}
+      {/* No ">", "&", quotes or "<" in this CSS: the server escapes them in a style's text and hydration would then mismatch. */}
       <style>{`
         .site-readiness__item { padding: 0.6rem 0; border-top: 1px solid var(--color-border); }
         .site-readiness__action { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; margin-top: 0.25rem; }
-        .site-readiness__action > .muted { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+        .site-readiness__action-text { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
         .site-readiness__links { display: inline-flex; align-items: center; gap: 0.75rem; }
         @media (max-width: 700px), (pointer: coarse) {
-          .site-readiness__links .btn, [data-site-readiness] > .row .btn, [data-site-readiness] > .btn { min-height: 44px; }
+          .site-readiness__links .btn, .site-readiness__button { min-height: 44px; }
           .site-readiness__links a:not(.btn) { padding-block: 0.6rem; }
         }
       `}</style>

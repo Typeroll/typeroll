@@ -204,7 +204,7 @@ export default function DeployHistory({ siteId }: Props) {
         .dh__note a { color: inherit; text-decoration: underline; }
         .dh__technical { margin-top: 4px; color: var(--color-text-muted); }
         .dh__technical summary { cursor: pointer; }
-        .dh__technical > div { margin-top: 2px; }
+        .dh__technical div { margin-top: 2px; }
       `}</style>
     </ul>
   );

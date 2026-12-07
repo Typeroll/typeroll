@@ -64,3 +64,12 @@ it('says a missing home page blocks publishing and offers a Fix link per item', 
   // Few places are listed open, so the pages are named without another tap.
   expect(container.querySelector<HTMLDetailsElement>('[data-readiness-item="long_descriptions"] details')!.open).toBe(true);
 });
+
+it('server-renders CSS that hydrates unchanged, so the Overview island is not thrown away', async () => {
+  // React escapes a style's text on the server; a browser reads it raw, so "&gt;" there mismatches ">" on the client.
+  const { renderToString } = await import('react-dom/server');
+  const html = renderToString(createElement(SiteReadiness, { siteId: 'site' }));
+  const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('');
+  expect(css.length).toBeGreaterThan(0);
+  expect(css).not.toMatch(/&(gt|lt|amp|quot|#x27);/);
+});
