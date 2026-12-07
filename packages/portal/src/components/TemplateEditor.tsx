@@ -14,7 +14,7 @@
 //     `template_content_slot` block, since that's the whole point of
 //     a template
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { announceSaved } from './saved-notice';
 import EditorPreviewFrame from './EditorPreviewFrame';
 import HistoryPanel from './HistoryPanel';
@@ -24,9 +24,10 @@ import './BlockPageEditor.css';
 import './TemplateEditor.css';
 import type { Block, BlockType, PageTemplate, SiteStyle } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES, TEMPLATE_CONTENT_SLOT_TYPE_ID } from '@typeroll/shared';
-import { Plus, GripVertical, ArrowLeft, History } from 'lucide-react';
+import { Plus, GripVertical, ArrowLeft, History, Trash2 } from 'lucide-react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { BlockLibrary, BlockTree, BlockFieldForm, DeviceToggle, DEFAULT_BP, ICONS } from './BlockPageEditor';
+import { BlockLibrary, BlockTree, BlockFieldForm, DeviceToggle, DEFAULT_BP, ICONS, blockLabel } from './BlockPageEditor';
+import { deletedBlockLine, installBlockKeyShortcuts, useEditorNotice } from './block-delete';
 import { GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import { useBlockDnd } from './block-dnd';
@@ -86,8 +87,24 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
       .then(j => setUsage({ ...empty, ...j }))
       .catch(() => setUsage(empty));
   }, [isGlobal, siteId, template.id]);
-  const [draft, setDraft] = useState<PageTemplate>(template);
+  const [draft, setDraftState] = useState<PageTemplate>(template);
+  // Handlers read the tree from a ref, so a field edit landing just before a
+  // deletion (or the reverse) builds on the latest tree, not a stale render.
+  const draftRef = useRef(draft);
+  function setDraft(next: PageTemplate): void {
+    draftRef.current = next;
+    setDraftState(next);
+  }
+  // Counts tree changes; Undo after a deletion acts only while it is the latest.
+  const changeSeq = useRef(0);
+  // Writes go to the server one at a time, in the order they were made.
+  const writes = useRef<Promise<boolean>>(Promise.resolve(true));
+  // The block form's pending field edits (BlockFieldForm debounces them).
+  const fieldFlush = useRef<(() => Promise<void>) | null>(null);
+  const [notice, showNotice, clearNotice] = useEditorNotice();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [activeBp, setActiveBp] = useState<Breakpoint>(DEFAULT_BP);
@@ -144,12 +161,27 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     window.location.reload();
   }
 
-  async function persist(nextBlocks: Block[]): Promise<void> {
+  /** Apply a new tree and save it. Resolves false when the save failed. */
+  function changeTree(tree: Block[]): Promise<boolean> {
+    changeSeq.current += 1;
+    setDraft({ ...draftRef.current, blocks: tree });
+    return persist(tree);
+  }
+
+  function persist(nextBlocks: Block[]): Promise<boolean> {
+    const seq = changeSeq.current;
+    const run = writes.current.then(() => write(nextBlocks, seq));
+    writes.current = run;
+    return run;
+  }
+
+  async function write(nextBlocks: Block[], seq: number): Promise<boolean> {
     if (isGlobal && draftPending) {
       setError('Save or discard the pending draft before editing.');
       setStatus('error');
+      changeSeq.current += 1;
       setDraft(template);
-      return;
+      return false;
     }
     setStatus('saving');
     setError(null);
@@ -169,14 +201,20 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
         const j = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(j.error ?? `Save failed (${res.status})`);
       }
-      if (!isGlobal) setDraft(await res.json() as PageTemplate);
+      if (!isGlobal) {
+        const saved = await res.json() as PageTemplate;
+        // A newer change is already on its way; do not show this older tree.
+        if (seq === changeSeq.current) setDraft(saved);
+      }
       announceSaved({ auto: true });
       previewRefresh.request();
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
+      return true;
     } catch (e) {
       setError((e as Error).message);
       setStatus('error');
+      return false;
     }
   }
 
@@ -187,49 +225,75 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     const block: Block = { id: '', type: typeId, data };
     const parentId = selected && (selected.block.children !== undefined || selected.block.slots !== undefined)
       ? selected.block.id : null;
-    const { tree, addedId } = addBlock(draft.blocks ?? [], block, parentId, 0);
-    setDraft({ ...draft, blocks: tree });
+    const { tree, addedId } = addBlock(draftRef.current.blocks ?? [], block, parentId, 0);
     setSelectedId(addedId);
-    void persist(tree);
+    void changeTree(tree);
   }
 
   function handleAddSlot(): void {
     handleAdd(TEMPLATE_CONTENT_SLOT_TYPE_ID);
   }
 
-  function handleRemove(id: string): void {
-    if (!confirm('Delete this block?')) return;
-    const tree = removeBlock(draft.blocks ?? [], id);
-    setDraft({ ...draft, blocks: tree });
-    if (selectedId === id) setSelectedId(null);
-    void persist(tree);
+  // Deleting asks nothing: the notice offers Undo, which restores the block
+  // while the deletion is still the latest change.
+  async function handleRemove(id: string): Promise<void> {
+    // Land a field edit still on its way first, so it is not lost or written
+    // back into the deleted block, and let earlier writes finish.
+    await fieldFlush.current?.().catch(() => {});
+    await writes.current;
+    const before = draftRef.current.blocks ?? [];
+    const removed = findIn(before, id)?.block;
+    if (!removed) return;
+    const tree = removeBlock(before, id);
+    setSelectedId((current) => current && findIn(tree, current) ? current : null);
+    const saved = changeTree(tree);
+    const deletion = changeSeq.current;
+    if (!await saved) return;
+    showNotice(deletedBlockLine(blockLabel(removed, registry.get(removed.type))), false, {
+      label: 'Undo',
+      run: () => void (async () => {
+        await fieldFlush.current?.().catch(() => {});
+        if (changeSeq.current !== deletion) {
+          showNotice(isGlobal
+            ? `The ${noun} changed after the deletion, so Undo no longer applies. Use History to restore an earlier version.`
+            : 'The template changed after the deletion, so Undo no longer applies. Add the block again from the Add tab.', true);
+          return;
+        }
+        clearNotice();
+        if (await changeTree(before)) setSelectedId(id);
+      })(),
+    });
   }
 
   function handleDuplicate(id: string): void {
-    const { tree, copyId } = duplicateBlockIn(draft.blocks ?? [], id);
+    const { tree, copyId } = duplicateBlockIn(draftRef.current.blocks ?? [], id);
     if (!copyId) return;
-    setDraft({ ...draft, blocks: tree });
     setSelectedId(copyId);
-    void persist(tree);
+    void changeTree(tree);
   }
 
-  function handleUpdateData(id: string, data: Record<string, unknown>): void {
-    const tree = updateBlockData(draft.blocks ?? [], id, data);
-    setDraft({ ...draft, blocks: tree });
-    void persist(tree);
+  async function handleUpdateData(id: string, data: Record<string, unknown>): Promise<void> {
+    await changeTree(updateBlockData(draftRef.current.blocks ?? [], id, data));
   }
 
   async function handleStyleOverrides(id: string, overrides: Block['style_overrides']): Promise<void> {
-    const tree = setStyleOverrides(draft.blocks ?? [], id, overrides);
-    setDraft({ ...draft, blocks: tree });
-    await persist(tree);
+    await changeTree(setStyleOverrides(draftRef.current.blocks ?? [], id, overrides));
   }
 
   function handleRename(id: string, name: string): void {
-    const tree = setBlockName(draft.blocks ?? [], id, name);
-    setDraft({ ...draft, blocks: tree });
-    void persist(tree);
+    void changeTree(setBlockName(draftRef.current.blocks ?? [], id, name));
   }
+
+  // Delete/Backspace and Cmd/Ctrl+D for the selected block, as in the page
+  // editor. Installed once; handlers go through a ref so the listener always
+  // sees the latest closures.
+  const shortcutsRef = useRef({ remove: handleRemove, duplicate: handleDuplicate });
+  shortcutsRef.current = { remove: handleRemove, duplicate: handleDuplicate };
+  useEffect(() => installBlockKeyShortcuts(window, {
+    selectedId: () => selectedIdRef.current,
+    remove: (id) => void shortcutsRef.current.remove(id),
+    duplicate: (id) => shortcutsRef.current.duplicate(id),
+  }), []);
 
   // Positional insert used by drag-from-library (click-to-add stays as
   // handleAdd, which drops into the selected container).
@@ -237,16 +301,13 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     const bt = registry.get(typeId);
     const data: Record<string, unknown> = {};
     if (bt) for (const f of bt.schema) if (f.default !== undefined) data[f.name] = f.default;
-    const { tree, addedId } = addBlock(draft.blocks ?? [], { id: '', type: typeId, data }, parentId, slotIdx, position);
-    setDraft({ ...draft, blocks: tree });
+    const { tree, addedId } = addBlock(draftRef.current.blocks ?? [], { id: '', type: typeId, data }, parentId, slotIdx, position);
     setSelectedId(addedId);
-    void persist(tree);
+    void changeTree(tree);
   }
 
   function handleMove(id: string, parentId: string | null, slotIdx: number | undefined, targetPosition: number | undefined): void {
-    const tree = moveBlockTo(draft.blocks ?? [], id, parentId, slotIdx, targetPosition ?? 0);
-    setDraft({ ...draft, blocks: tree });
-    void persist(tree);
+    void changeTree(moveBlockTo(draftRef.current.blocks ?? [], id, parentId, slotIdx, targetPosition ?? 0));
   }
 
   const dnd = useBlockDnd({
@@ -263,7 +324,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
       const res = await fetch(`/api/sites/${siteId}/partials/${encodeURIComponent(template.id)}`, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: s, content_mode: 'blocks' }),
       });
-      if (res.ok) { setDraft({ ...draft, status: s }); previewRefresh.request(); }
+      if (res.ok) { setDraft({ ...draftRef.current, status: s }); previewRefresh.request(); }
       return;
     }
     const res = await fetch(`/api/sites/${siteId}/templates?id=${encodeURIComponent(template.id)}`, {
@@ -273,7 +334,8 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     });
     if (res.ok) {
       const body = await res.json() as PageTemplate;
-      setDraft(body);
+      // Keep the tree as edited: a block write may still be on its way.
+      setDraft({ ...body, blocks: draftRef.current.blocks });
       previewRefresh.request();
     }
   }
@@ -316,6 +378,10 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
             {status === 'saved' && <span style={{ color: '#22c55e', fontSize: '.85rem' }}>Saved</span>}
             {status === 'error' && <span style={{ color: '#ef4444', fontSize: '.85rem' }}>{error}</span>}
           </div>
+          {notice && <p className="block-editor__clip-notice" role={notice.error ? 'alert' : 'status'} data-error={notice.error ? 'true' : undefined}>
+            {notice.text}
+            {notice.action && <> <button type="button" className="block-editor__notice-action" onClick={notice.action.run}>{notice.action.label}</button></>}
+          </p>}
           <p className="template-editor__save-model">
             <strong>Saves as you edit</strong> — there is no Publish step.{' '}
             {isGlobal
@@ -393,7 +459,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
                 blocks={draft.blocks ?? []}
                 selectedId={selectedId}
                 onSelect={selectBlock}
-                onRemove={handleRemove}
+                onRemove={(id) => void handleRemove(id)}
                 onDuplicate={handleDuplicate}
                 onRename={handleRename}
                 registry={registry}
@@ -441,7 +507,12 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
           {selected ? (
             selected.block.type === TEMPLATE_CONTENT_SLOT_TYPE_ID ? (
               <div>
-                <h3 style={{ marginTop: 0, fontSize: '.95rem' }}>Content slot</h3>
+                <div className="block-editor__inspector-head">
+                  <h3 style={{ margin: 0, fontSize: '.95rem' }}>Content slot</h3>
+                  <button type="button" className="block-editor__inspector-delete" onClick={() => void handleRemove(selected.block.id)} title="Delete this block (Delete key)">
+                    <Trash2 size={14} aria-hidden="true" /> Delete
+                  </button>
+                </div>
                 <p style={muted}>
                   Marks where the blocks of a page using this template render. It has no fields of its own.
                 </p>
@@ -454,8 +525,10 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
                 block={selected.block}
                 blockType={registry.get(selected.block.type) ?? null}
                 activeBp={activeBp}
+                flushRef={fieldFlush}
                 onChange={(data) => handleUpdateData(selected.block.id, data)}
                 onStyleOverrides={(overrides) => handleStyleOverrides(selected.block.id, overrides)}
+                onRemove={() => void handleRemove(selected.block.id)}
               />
             )
           ) : showHistory && isGlobal ? (
