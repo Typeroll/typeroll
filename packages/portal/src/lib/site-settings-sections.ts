@@ -33,10 +33,8 @@ export const DESIGN_SETTINGS_SECTIONS: readonly SiteSettingsSection[] = ['genera
 export function isDesignSettingsSection(section: SiteSettingsSection): boolean {
   return DESIGN_SETTINGS_SECTIONS.includes(section);
 }
-/** General keys only an administrator changes: they decide the live site's texts and dates, not its look. */
-export const ADMIN_ONLY_GENERAL_KEYS: readonly (keyof SiteSettings)[] = ['language', 'time_zone'];
 /** Settings keys a builder may change over the API: those of the design sections, the Site CSS and the render version. */
 export const DESIGN_SETTINGS_KEYS: ReadonlySet<string> = new Set([
-  ...DESIGN_SETTINGS_SECTIONS.flatMap(section => (SITE_SETTINGS_SECTION_FIELDS[section] as readonly string[]).filter(key => !(ADMIN_ONLY_GENERAL_KEYS as readonly string[]).includes(key))),
+  ...DESIGN_SETTINGS_SECTIONS.flatMap(section => SITE_SETTINGS_SECTION_FIELDS[section] as readonly string[]),
   'custom_css', 'render_version',
 ]);

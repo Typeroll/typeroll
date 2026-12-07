@@ -59,6 +59,9 @@ describe('builder role', () => {
     expect((await call(await settings(), 'POST', { form: { settings_section: 'design', 'colors.primary': '#0a6b45' } })).status).toBe(200);
     expect(((await (await import('../../lib/version-store')).vstore.settings(ORG, SITE, MAIN_VERSION_ID)) as { colors: { primary: string } }).colors.primary).toBe('#0a6b45');
     expect((await call(await settings(), 'POST', { form: { settings_section: 'general', site_name: 'Renamed' } })).status).toBe(200);
+    // The site language and time zone are part of General: a builder sets up the site's identity.
+    expect((await call(await settings(), 'POST', { form: { settings_section: 'general', site_name: 'Renamed', language: 'de', time_zone: 'Europe/Berlin' } })).status).toBe(200);
+    expect(await (await import('../../lib/version-store')).vstore.settings(ORG, SITE, MAIN_VERSION_ID)).toMatchObject({ language: 'de', time_zone: 'Europe/Berlin' });
     expect((await call(await customCss(), 'PUT', { body: { css: '.hero { color: red; }' } })).status).toBe(200);
     expect((await call(await renderVersion(), 'POST', { body: { render_version: 14 } })).status).toBe(200);
     expect((await call(await siteFields(), 'PUT', { body: { groups, expected_updated_at: '' } })).status).toBe(200);
@@ -71,13 +74,6 @@ describe('builder role', () => {
       expect((await call(await settings(), 'POST', { form: { settings_section: section } })).status, section).toBe(403);
     }
     expect((await call(await settings(), 'POST', { form: { site_name: 'Whole form' } })).status).toBe(403);
-    // General is the builder's, but its language and time zone stay with administrators.
-    expect((await call(await settings(), 'POST', { form: { settings_section: 'general', site_name: 'Mine', language: 'de', time_zone: 'Europe/Berlin' } })).status).toBe(200);
-    const kept = await (await import('../../lib/version-store')).vstore.settings(ORG, SITE, MAIN_VERSION_ID);
-    expect(kept?.language).not.toBe('de');
-    expect(kept?.time_zone).not.toBe('Europe/Berlin');
-    const { DESIGN_SETTINGS_KEYS } = await import('../../lib/site-settings-sections');
-    expect(DESIGN_SETTINGS_KEYS.has('language') || DESIGN_SETTINGS_KEYS.has('time_zone')).toBe(false);
     const routes: Array<[string, () => Promise<Route>, string, Record<string, unknown>?]> = [
       ['deploy', () => import('../../pages/api/sites/[siteId]/deploy') as Promise<Route>, 'POST', {}],
       ['domain', () => import('../../pages/api/sites/[siteId]/domain/index') as Promise<Route>, 'POST', { domain: 'example.com' }],

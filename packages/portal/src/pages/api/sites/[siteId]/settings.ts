@@ -26,8 +26,6 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
   const check = section !== null && isDesignSettingsSection(section) ? requireDesign(guard.value) : requirePermission(guard.value, 'admin');
   if (!check.ok) return check.response;
   const includesSection = (id: string) => section === null || section === id;
-  // A builder saves General without the language and time zone: those stay with administrators.
-  const mayChangeLanguage = guard.value.permission === 'admin';
   const store = getStore();
   const existing =
     (await vstore.settings(owner_org_id, site.id, versionId)) ?? defaultSiteSettings;
@@ -111,7 +109,7 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
   // (en-GB, de-CH). A save without either keeps the site's language.
   const languageInput = String(form.get('language_tag') ?? '').trim() || String(form.get('language') ?? '').trim();
   let language = existing.language;
-  if (languageInput && mayChangeLanguage) {
+  if (languageInput) {
     const parsed = parseSiteLanguage(languageInput);
     if (parsed.error === undefined) language = parsed.language;
     else if (includesSection('general')) return new Response(parsed.error, { status: 400 });
@@ -152,7 +150,7 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     date_format: ['long', 'numeric', 'iso'].includes(String(form.get('date_format'))) ? String(form.get('date_format')) : undefined,
     // Never empty: an empty or unknown value keeps the zone the site has (or the usual one for its language).
     // A save without the field (another section) keeps the zone as it is.
-    time_zone: (() => { if (!form.has('time_zone') || !mayChangeLanguage) return existing.time_zone; const value = String(form.get('time_zone') ?? '').trim(); return value && !timeZoneError(value) ? value : siteTimeZone({ time_zone: existing.time_zone, language }); })(),
+    time_zone: (() => { if (!form.has('time_zone')) return existing.time_zone; const value = String(form.get('time_zone') ?? '').trim(); return value && !timeZoneError(value) ? value : siteTimeZone({ time_zone: existing.time_zone, language }); })(),
     content_widths,
     footer_spacing,
     footer_min_spacing,
@@ -254,10 +252,10 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     // A second editor or agent may save another section while this request runs.
     // Replace atomically so cleared optional fields disappear without losing those edits.
     const patch = scopedSettings(next, section);
-    // Language and time zone are written only when this request changes them, so
-    // a builder's save (or a form without them) never restores values read earlier.
-    if (!mayChangeLanguage || !languageInput) delete patch.language;
-    if (!mayChangeLanguage || !form.has('time_zone')) delete patch.time_zone;
+    // Language and time zone are written only when this request sends them, so
+    // a form without them never restores values read earlier.
+    if (!languageInput) delete patch.language;
+    if (!form.has('time_zone')) delete patch.time_zone;
     let saved = false;
     for (let attempt = 0; attempt < 3 && !saved; attempt++) {
       const current = await store.getDoc<SiteSettings>(settingsPath);
