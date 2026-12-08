@@ -88,6 +88,25 @@ secret and access token must never reach frontend code or logs.
 
 ## Direct frontend requests
 
+### Choose a public origin you can keep
+
+Use a stable HTTPS domain that you control, such as `https://directory.example.com`,
+for the Extension API, public modules, form actions, and links the Extension
+creates. Use a separate hostname for staging. The public domain can stay the
+same when you replace the Worker, change hosting accounts, or move to another
+provider. Self-hosted Extension developers can use their own domain the same
+way.
+
+A published static site stores the app addresses from its build. If you have
+already published a provider-specific URL, keep it working during the
+transition. Update the manifest and any stored endpoint overrides. Republish
+the affected live site versions, then verify the rendered page, frontend API
+calls, and form actions. Check saved previews, external integrations, and
+previously sent links before closing the old endpoint. Apply access controls
+or disable provider URLs when retiring them.
+
+### Send a request
+
 Frontend code calls a declared relative path with `context.api.fetch()`. The
 browser sends the request directly to `api.base_url`; Typeroll does not receive
 or forward its payload. Configure CORS for each installed site origin and
