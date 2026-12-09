@@ -27,7 +27,7 @@ import type {
 import { vstore } from './version-store';
 import { siteSnippets } from './publishing/publication-snippets';
 import {
-  footerSpacingCss, contentWellCss, siteThemeCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, webfontFallbackCss, withGlobalBlockContent,
+  footerSpacingCss, contentWellCss, siteThemeCss, headingWrapCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, webfontFallbackCss, withGlobalBlockContent,
   pageRobots,
   breadcrumbJsonLd,
   applyTrailingSlash,
@@ -730,7 +730,7 @@ ${settings.apple_touch_icon ? `<link rel="apple-touch-icon" sizes="180x180" href
 ${settings.icon_192 ? `<link rel="icon" type="image/png" sizes="192x192" href="${escapeAttr(settings.icon_192)}" />` : ''}
 ${layered ? `<style data-site-base-css="1">${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', siteResetCss, renderVersion)}\n${platformLayer('base', siteGlobalCss, renderVersion)}</style>` : ''}
 <style>${platformLayer('tokens', siteThemeCss(settings), renderVersion)}</style>
-<style>${platformLayer('content', contentWellCss(renderVersion), renderVersion)}</style>
+${headingWrapCss(settings.fonts, renderVersion) ? `<style>${platformLayer('styles', headingWrapCss(settings.fonts, renderVersion), renderVersion)}</style>\n` : ''}<style>${platformLayer('content', contentWellCss(renderVersion), renderVersion)}</style>
 ${fonts.googleCdn ? '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' : ''}${
       // The async-CSS pattern flips rel from preload to stylesheet in an
       // inline onload handler. The editor canvas serves `script-src 'none'`,

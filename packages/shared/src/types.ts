@@ -481,6 +481,12 @@ export interface SiteSettings {
      */
     smoothing?: 'auto' | 'antialiased';
     /**
+     * How H1 to H4 break into lines. Unset or `balance`: lines of similar
+     * length (the default from render version 14). `wrap`: each line filled
+     * before the next, as on most websites. See `headingWrapCss`.
+     */
+    heading_wrap?: 'balance' | 'wrap';
+    /**
      * Webfont delivery on published pages. Unset or `self_hosted` copies the
      * files to the site's origin at build time; `google` loads them from the
      * Google Fonts CDN. See `fontDelivery`.

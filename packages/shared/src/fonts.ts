@@ -26,6 +26,28 @@ export function isFontSmoothing(value: unknown): value is FontSmoothing {
   return typeof value === 'string' && (FONT_SMOOTHING_VALUES as readonly string[]).includes(value);
 }
 
+/** Values for `SiteSettings.fonts.heading_wrap`. */
+export const HEADING_WRAP_VALUES = ['balance', 'wrap'] as const;
+export type HeadingWrap = (typeof HEADING_WRAP_VALUES)[number];
+export function isHeadingWrap(value: unknown): value is HeadingWrap {
+  return typeof value === 'string' && (HEADING_WRAP_VALUES as readonly string[]).includes(value);
+}
+
+/**
+ * How H1 to H4 break into lines. From render version 14 the block defaults
+ * balance them (`:where(h1,h2,h3,h4){text-wrap:balance}`), so a title does
+ * not end with one word alone. `wrap` fills each line instead, as most other
+ * websites do, so a migrated site breaks its headings at the same words as
+ * its source. The rule is element-specific, enough to beat the zero-specificity
+ * default and weaker than a style's class, so a heading style that sets
+ * text-wrap still wins. Callers put it in the `styles` layer
+ * (`platformLayer('styles', …)`). Unset or `balance` adds nothing; before
+ * render version 14 headings are not balanced, so there is nothing to undo.
+ */
+export function headingWrapCss(fonts: { heading_wrap?: unknown } | undefined, renderVersion: number): string {
+  return fonts?.heading_wrap === 'wrap' && renderVersion >= 14 ? 'h1,h2,h3,h4{text-wrap:wrap}' : '';
+}
+
 /**
  * Text rendering on `<body>`.
  *

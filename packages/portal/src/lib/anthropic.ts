@@ -783,6 +783,7 @@ const tools: Anthropic.Tool[] = [
             body: { type: 'string' },
             size_base: { type: 'number' },
             smoothing: { type: 'string', enum: ['auto', 'antialiased'] },
+            heading_wrap: { type: 'string', enum: ['balance', 'wrap'] },
           },
         },
         contact: {
