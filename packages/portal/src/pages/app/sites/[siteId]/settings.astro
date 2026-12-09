@@ -293,6 +293,15 @@ const siteImageFields = [
         <p class="muted text-sm">Antialiased can suit light text on a dark background. Dark text on a light background reads closer to other sites with the browser default.</p>
       </div>
       <div class="field">
+        <label for="fonts-heading-wrap">Heading line breaks</label>
+        <select id="fonts-heading-wrap" name="fonts.heading_wrap">
+          <option value="" selected={!settings.fonts.heading_wrap}>Default (balanced)</option>
+          <option value="balance" selected={settings.fonts.heading_wrap === 'balance'}>Balanced lines</option>
+          <option value="wrap" selected={settings.fonts.heading_wrap === 'wrap'}>Fill each line</option>
+        </select>
+        <p class="muted text-sm">Balanced gives the lines of a heading (H1 to H4) similar lengths, so no line ends with one word alone. Fill each line breaks as most websites do; choose it to keep a migrated site's headings breaking at the same words.{renderVersion < 14 ? ' Headings on this site are not balanced before render version 14, so this changes nothing yet.' : ''}</p>
+      </div>
+      <div class="field">
         <label for="fonts-delivery">Font delivery</label>
         <select id="fonts-delivery" name="fonts.delivery">
           <option value="self_hosted" selected={settings.fonts.delivery !== 'google'}>From this website (recommended)</option>

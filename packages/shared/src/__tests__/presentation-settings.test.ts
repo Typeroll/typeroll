@@ -20,6 +20,7 @@ import {
   buildCoreBlockRegistry,
   collectBlockAssets,
   fontSmoothingCss,
+  headingWrapCss,
   renderBlocks,
   renderClientCapabilityScripts,
   integrationConfigKey,
@@ -152,6 +153,16 @@ describe('font smoothing', () => {
     expect(theme(1, 'auto')).not.toContain('font-smoothing');
     expect(theme(6, 'antialiased')).toContain('-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale');
     expect(fontSmoothingCss('unknown', 6)).toBe('');
+  });
+
+  it('fills heading lines only when the site chooses wrap, from the render version that balances them', () => {
+    // The default balance rule is :where(h1,h2,h3,h4); an element selector beats it and a style class beats this.
+    expect(headingWrapCss({ heading_wrap: 'wrap' }, 14)).toBe('h1,h2,h3,h4{text-wrap:wrap}');
+    expect(headingWrapCss({ heading_wrap: 'balance' }, 31)).toBe('');
+    expect(headingWrapCss({}, 31)).toBe('');
+    expect(headingWrapCss(undefined, 31)).toBe('');
+    expect(headingWrapCss({ heading_wrap: 'wrap' }, 13)).toBe('');
+    expect(headingWrapCss({ heading_wrap: 'pretty' }, 31)).toBe('');
   });
 });
 

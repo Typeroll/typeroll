@@ -234,10 +234,10 @@ export function siteCopySettings(settings: SiteSettings, design: PackageDesignMo
   return { settings: out as Partial<SiteSettings>, notes };
 }
 
-/** The font keys a copy takes with the whole look besides the roles: smoothing and delivery. */
+/** The font keys a copy takes with the whole look besides the roles: smoothing, heading line breaks and delivery. */
 export function siteCopyFontDelivery(settings: SiteSettings): Partial<SiteSettings['fonts']> {
   const fonts = (settings.fonts ?? {}) as SiteSettings['fonts'];
-  return { ...(fonts.smoothing ? { smoothing: fonts.smoothing } : {}), ...(fonts.delivery ? { delivery: fonts.delivery } : {}) };
+  return { ...(fonts.smoothing ? { smoothing: fonts.smoothing } : {}), ...(fonts.heading_wrap ? { heading_wrap: fonts.heading_wrap } : {}), ...(fonts.delivery ? { delivery: fonts.delivery } : {}) };
 }
 
 // ── Loading the source ────────────────────────────────────────────────────

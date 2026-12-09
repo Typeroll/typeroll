@@ -43,7 +43,7 @@ import { setSubmissionRetention, siteSubmissionRetentionDays, submissionRetentio
 import { normalizeStagingUrl, normalizeTwitterHandle, parseOrganizationInput } from '../../../../../lib/site-settings-fields';
 import { fontSettingsWarnings, listSiteFonts } from '../../../../../lib/fonts/font-library';
 import { handoverWriteErrors, normalizedHandover } from '../../../../../lib/site-handover-write';
-import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, resolveRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, ownColorError, OWN_PALETTE_RENDER_VERSION, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
+import { dateFormatError, siteTimeZone, timeZoneError, contentWidthsError, typographyError, designScalesError, responsiveBreakpointsError, seoReviewError, externalRoutesError, normalizeIframeAllowedHosts, renderVersionStatus, isRenderVersion, resolveRenderVersion, isFontSmoothing, FONT_SMOOTHING_VALUES, isHeadingWrap, HEADING_WRAP_VALUES, LATEST_RENDER_VERSION, paths, isOnColorValue, THEME_COLOR_KEYS, themeColorError, ownColorError, OWN_PALETTE_RENDER_VERSION, fontSizeBaseError, onColorContrasts, onColorWarnings, ON_COLOR_TOKENS, normalizeCookieConsentLabels, cookieConsentManageButtonError, cookieReopenLinkWarning, normalizeLanguageSections, isAiCrawlerPolicy, isHeaderBehavior, HEADER_BEHAVIORS, AI_CRAWLER_POLICIES, siteFontsErrors, TYPOGRAPHY_DEFAULTS, TOKEN_SCALES, type SiteSettings } from '@typeroll/shared';
 
 const TOP_LEVEL = new Set([
   'typography', 'design_scales', 'agent_instructions', 'responsive_breakpoints', 'site_name', 'tagline', 'logo', 'favicon', 'apple_touch_icon', 'icon_192', 'trailing_slash', 'iframe_allowed_hosts', 'default_seo_suffix',
@@ -250,6 +250,9 @@ export const PATCH: APIRoute = async ({ request, params }) => {
     // null clears the choice back to the render version's default.
     if (fonts.smoothing !== undefined && fonts.smoothing !== null && !isFontSmoothing(fonts.smoothing)) {
       return apiError(`fonts.smoothing must be one of: ${FONT_SMOOTHING_VALUES.join(', ')} (or null to use the default)`, 400);
+    }
+    if (fonts.heading_wrap !== undefined && fonts.heading_wrap !== null && !isHeadingWrap(fonts.heading_wrap)) {
+      return apiError(`fonts.heading_wrap must be one of: ${HEADING_WRAP_VALUES.join(', ')} (or null to use the default, balance)`, 400);
     }
     if (fonts.delivery !== undefined && fonts.delivery !== null && fonts.delivery !== 'self_hosted' && fonts.delivery !== 'google') {
       return apiError('fonts.delivery must be "self_hosted" (font files copied to the site, the default) or "google" (Google Fonts CDN), or null for the default', 400);

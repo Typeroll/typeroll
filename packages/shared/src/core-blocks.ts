@@ -635,6 +635,16 @@ const BUTTON_V16_CSS = `[data-block="button"][data-align="start"] { text-align:s
 const BUTTON_V23_CSS = `[data-block="button"][data-icon-position="before"] .block-button-icon { order:-1; }`;
 
 /**
+ * Render version 32: the button's 1rem margins only separate it from text in
+ * ordinary flow. In a container, a column, a grid cell or a tab panel the gap
+ * already spaces the blocks, so the margins went on top of it, and a button
+ * first or last in a box added 16px inside its padding.
+ */
+const BUTTON_V32_CSS = `:is([data-block="container"], .block-columns-col, [data-block="grid"] > *, .block-tabs-panel) > [data-block="button"] { margin-block:0; }
+[data-block="button"]:nth-child(1 of :not(style,script)) { margin-block-start:0; }
+[data-block="button"]:nth-last-child(1 of :not(style,script)) { margin-block-end:0; }`;
+
+/**
  * `button` — single call-to-action button. Style variant + size, optional
  * `open in new tab`.
  */
@@ -679,6 +689,10 @@ const button: BlockType = {
     // its order (the icon is decoration, hidden from screen readers).
     from: 23,
     styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}\n${BUTTON_V23_CSS}`,
+  }, {
+    // Version 32: no margins where a gap spaces the blocks, nor at the start or end of a box.
+    from: 32,
+    styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}\n${BUTTON_V23_CSS}\n${BUTTON_V32_CSS}`,
   }],
   styles: BUTTON_STYLES,
   origin: 'core',

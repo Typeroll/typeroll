@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { announceSaved } from './saved-notice';
-import type { BlockType, BreakpointWidths, SiteColors, SiteStyle, StyleBreakpoint, StyleProps, StyleShadow, StyleTarget } from '@typeroll/shared';
+import type { BlockType, BreakpointWidths, SiteColors, SiteStyle, StyleBorder, StyleBreakpoint, StyleProps, StyleShadow, StyleTarget } from '@typeroll/shared';
 import {
   COLOR_TOKENS,
   STYLE_BREAKPOINTS,
@@ -403,6 +403,7 @@ function PropsEditor({ props, inherited, disabled, onChange, fontContext }: {
       {text('padding', 'Padding', 'e.g. 1rem 1.5rem')}
       {text('max_width', 'Max width', 'e.g. 40rem')}
       {text('radius', 'Corner radius', 'e.g. 0.5rem')}
+      <BorderFields value={props.border} inherited={inherited.border} disabled={disabled} onChange={value => onChange('border', value)} />
       {text('gap', 'Gap between items', 'e.g. 1rem or 1rem 2rem')}
       {select('shadow', 'Shadow', Object.keys(STYLE_SHADOWS) as StyleShadow[])}
       <div className="field">
@@ -418,6 +419,48 @@ function PropsEditor({ props, inherited, disabled, onChange, fontContext }: {
       </div>
     </div>
   );
+}
+
+/** One border property changed; no property left means no border. */
+export function setBorderPart<K extends keyof StyleBorder>(border: StyleBorder | undefined, key: K, next: StyleBorder[K] | undefined): StyleBorder | undefined {
+  const out: StyleBorder = { ...border, [key]: next };
+  if (next === undefined || next === '') delete out[key];
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * A style's border: width, line, colour and sides. Any one of them sets the
+ * border (the others default to 1px, solid, the text colour, all sides);
+ * clearing all four removes it. A transparent border keeps a button's size
+ * the same as one with a visible border.
+ */
+function BorderFields({ value, inherited, disabled, onChange }: {
+  value?: StyleBorder; inherited?: StyleBorder; disabled: boolean;
+  onChange: (value: StyleBorder | undefined) => void;
+}) {
+  const set = <K extends keyof StyleBorder>(key: K, next: StyleBorder[K] | undefined) => onChange(setBorderPart(value, key, next));
+  const inheritedText = (key: keyof StyleBorder) => inherited?.[key] ? `Inherit (${inherited[key]})` : 'Default';
+  return <>
+    <div className="field">
+      <label>Border width</label>
+      <input aria-label="Border width" value={value?.width ?? ''} placeholder={inherited?.width ?? 'e.g. 1px'} disabled={disabled} onChange={e => set('width', e.target.value || undefined)} />
+    </div>
+    <div className="field">
+      <label>Border line</label>
+      <select aria-label="Border line" value={value?.style ?? ''} disabled={disabled} onChange={e => set('style', (e.target.value || undefined) as StyleBorder['style'])}>
+        <option value="">{inheritedText('style')}</option>
+        {(['solid', 'dashed', 'dotted', 'none'] as const).map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+    <ColorField label="Border colour" value={value?.color} inherited={inherited?.color} disabled={disabled} onChange={v => set('color', v)} />
+    <div className="field">
+      <label>Border sides</label>
+      <select aria-label="Border sides" value={value?.sides ?? ''} disabled={disabled} onChange={e => set('sides', (e.target.value || undefined) as StyleBorder['sides'])}>
+        <option value="">{inheritedText('sides')}</option>
+        {(['all', 'top', 'right', 'bottom', 'left', 'block', 'inline'] as const).map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  </>;
 }
 
 function ColorField({ label, value, inherited, disabled, onChange }: { label: string; value?: string; inherited?: string; disabled: boolean; onChange: (v: string | undefined) => void }) {

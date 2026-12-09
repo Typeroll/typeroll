@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.98
+
+- The form conversion script (`window.typerollConversions`) runs again on every published page with conversions on. Since conversions came in 0.3.29 the inline script reached the browser with raw control characters and `/s+/` in place of its escapes, so it stopped with a SyntaxError and no form sent `generate_lead` to Google Analytics or `Lead` to the Meta pixel; submissions themselves were stored. The fix restores the intended script on every render version, so published pages change only when they are published again. A test now checks that every inline script Core ships parses and holds no control characters.
+- A form's `required_marker` setting reaches the published page. The publication projection dropped it, so the asterisk on required fields showed in the preview only.
+- Site settings take `fonts.heading_wrap`: `"balance"` (the default from render version 14, H1 to H4 lines of similar length) or `"wrap"` (each line filled, as most websites do). Use `"wrap"` to keep a migrated site's heading line breaks. Site settings › Design has a "Heading line breaks" choice; the REST API, MCP and site copies carry the setting, and null clears it.
+- Add render version 32: the Page title block of a Page template (`template/page_title`) takes a heading style (`style_id`), like a Heading block. Before, a style chosen for a page title was saved but not applied. Render versions up to 31 are unchanged.
+- Render version 32: a Button block (`core/button`) in a column no longer adds its 1rem margins to the gap that already spaces the column's blocks, so a button last in a column no longer leaves 16 px below it. The same holds in a container, grid cell or tab panel, and a button first or last among its siblings has no margin on that side.
+- The Styles editor sets a style's border (width, line, colour and sides), for example a 1 px transparent border that keeps a button the same size as one with a visible border. The API and MCP already took `border`.
+- Visitor filters of a list can hide their label from sight (`label_visibility: "hidden"`; screen readers still read it), keep the choices in list order (`order: "list"`: referenced pages by their sort order, other values as the items first show them) instead of alphabetical, and take a container style for the filter menus (`filter_select_style_id`). Lists without these settings render as before.
+- Migration workspace: `page_source.py` and `compare_text.py` report empty lines of the old page (line breaks at the end of a text, empty paragraphs) and mark the text they follow, so the spacing can be kept with an HTML copy or `space_after`. `page_source.py` no longer hides the text after a `<meta>` or `<embed>` inside a hidden part.
+- Migration workspace: `verify_migration.py` compares sample pages with the old site element by element at 390, 768, 1024 and 1440 px (position, size, font size, line height and the gap to the previous element) and saves side-by-side old | new pictures with the differences marked. Findings are notes unless `--strict-layout` is given; `--no-layout` skips the comparison.
+
 ## 0.3.97
 
 - Store backups preserve pending scheduled work. An installation can hold scheduled work while it restores a backup and checks the restored data.

@@ -53,10 +53,10 @@ typeroll-migrate says how to use them. Each step saves `qa/migration/<step>.json
 | `migration.py status` | what is done, what comes next, whether the files are old | no |
 | `inventory.py` | saves every page of the old site as visitors see it (`read_pages.cjs`): pictures, texts, links, media, forms, videos and redirects | no |
 | `pages.py` | the agent's worksheet: what each page is, and that each new page was looked at | no |
-| `page_source.py` | shows one saved page, or hands out one exact part of it (`page_part.cjs`) | no |
+| `page_source.py` | shows one saved page with its empty lines (`empty_lines`), or hands out one exact part of it (`page_part.cjs`) | no |
 | `migration.py approve` | records the owner's approval of the model or the prototype | no |
 | `write_pages.py` | writes the page files the agent made; only with `--apply` | drafts |
-| `verify_migration.py` | compares the published test site with the old one | no |
+| `verify_migration.py` | compares the published test site with the old one; sample pages also element by element at 390, 768, 1024 and 1440 px (position, size, font size, line height, gap), with old \| new pictures in `qa/reports/migration/layout/` | no |
 | `css_report.py` | site CSS and deviations from the design, each with a reason | no |
 | `migration.py handover` | reads the launch report and writes handover.md | no |
 
@@ -123,6 +123,8 @@ inspect access policy rather than treating it as a broken migration or a pass.
   adapter. Select exactly the preserved region, including its template-owned
   title once. Deliberate shared additions need separate acceptance. Comments,
   scripts and styles are excluded from source text. It never edits content.
+  `source_empty_lines` lists the source's empty lines (`<br><br>` at the end of a
+  text, empty paragraphs); words cannot show them, so check each on the screenshot.
 
 Browser reports exit nonzero for missing images, overflow, unexpected H1 count,
 failed requests or incomplete scrolling. They keep third-party failures visible.

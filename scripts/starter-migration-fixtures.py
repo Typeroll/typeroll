@@ -577,7 +577,7 @@ class Migration(unittest.TestCase):
             self.assertEqual(summary['pages_with_problems'], 6)
             self.assertIn('/: ', (migration.folder() / 'compare.md').read_text())
             migration.write_json(migration.folder() / 'accepted.json', {'*': ['text missing', 'videos missing']})
-            with patch.object(verify_migration, 'browse', return_value={'/about/': []}) as browse:
+            with patch.object(verify_migration, 'browse', return_value=({'/about/': []}, None)) as browse:
                 ok, summary = verify_migration.verify('https://new.example.com')
             self.assertTrue(ok, summary)
             self.assertIn('/about/', browse.call_args.args[1])

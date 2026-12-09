@@ -1,6 +1,6 @@
 ---
 import type { BreadcrumbItem, ContentType, ExtensionRuntimeSnapshot, Page, SiteApps, SiteSettings } from '@typeroll/shared';
-import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS } from '@typeroll/shared';
+import { footerSpacingCss, directionCss, languageDirection, resolveBreakpointWidths, resolveRenderVersion, siteStylesCss, styleElementText, siteThemeCss, headingWrapCss, webFontFamilies, googleFontsCssUrl, fontDelivery, SELF_HOSTED_FONTS_CSS_PATH, selfHostedFontHead, WEBFONT_FALLBACK_CSS, webfontFallbackCss, contentWellCss, platformLayer, usesCascadeLayers, PLATFORM_LAYER_ORDER_CSS, buildConsentEarlyPaintRuntime, buildExtensionRuntimeScript, EXTENSION_PLACEHOLDER_HIDDEN_CSS, renderClientCapabilityScripts, renderIntegrationTags, conversionPageConfig, CONVERSIONS_RUNTIME_JS, wrapConsentScripts, STICKY_HEADER_RUNTIME_JS, EARLY_IMAGE_LOADING_RUNTIME_JS, activeHeaderBehavior, HEADER_BEHAVIOR_CSS, HEADER_BEHAVIOR_RUNTIME_JS } from '@typeroll/shared';
 import SEOHead from '../components/SEOHead.astro';
 import CookieConsent from '../components/CookieConsent.astro';
 // Inlined rather than imported: from render version 14 they go into cascade
@@ -139,6 +139,7 @@ const conversions = apps?.apps?.integrations?.enabled
   : null;
 const layered = usesCascadeLayers(renderVersion);
 const themeStyle = platformLayer('tokens', siteThemeCss(settings), renderVersion);
+const headingWrapStyle = platformLayer('styles', headingWrapCss(settings.fonts, renderVersion), renderVersion);
 const headerBehavior = activeHeaderBehavior(settings.header_behavior);
 
 const googleFontFamilies = webFontFamilies(f.heading, f.body, f.mono);
@@ -201,6 +202,7 @@ const siteStyles = siteStylesCss(settings.styles, { breakpoints: resolveBreakpoi
 
     {layered && <style set:html={`${PLATFORM_LAYER_ORDER_CSS}\n${platformLayer('reset', resetCss, renderVersion)}\n${platformLayer('base', globalCss, renderVersion)}`} />}
     <style set:html={themeStyle} />
+    {headingWrapStyle && <style set:html={headingWrapStyle} />}
     {headerBehavior && <style set:html={platformLayer('content', HEADER_BEHAVIOR_CSS, renderVersion)} />}
     <style set:html={platformLayer('content', contentWellCss(renderVersion), renderVersion)} />
 

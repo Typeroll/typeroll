@@ -474,7 +474,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
       );
     }
     html = applyVisibility(html, effectiveBlock, options);
-    html = applySiteStyle(html, effectiveBlock, blockType);
+    html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
     html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
     return html;
   }
@@ -941,7 +941,7 @@ function renderBlockContent(block: Block, options: RenderBlocksOptions): string 
     html += `<style data-bid="${bid}">${layeredColumns ? platformLayer('instance', stack, options.renderVersion) : stack}</style>`;
   }
   html = applyVisibility(html, effectiveBlock, options);
-  html = applySiteStyle(html, effectiveBlock, blockType);
+  html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
 
   return html;
@@ -978,7 +978,7 @@ function renderComposedBlock(block: Block, effectiveBlock: Block, blockType: Blo
   const extra = Object.entries(attrs).map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join('');
   let html = `<div data-block="${escapeHtml(blockType.name)}" class="tr-composed"${extra}>${inner}</div>`;
   html = applyVisibility(html, effectiveBlock, options);
-  html = applySiteStyle(html, effectiveBlock, blockType);
+  html = applySiteStyle(html, effectiveBlock, blockType, options.renderVersion);
   html = applyStyleOverrides(html, effectiveBlock, blockType, options.renderVersion);
   return html;
 }
@@ -1280,7 +1280,7 @@ function renderRepeaterItems(
     return emptyAlign ? `<div class="tr-repeater-empty tr-repeater-empty--${emptyAlign}">${html}</div>` : html;
   };
   const renderedItems: string[] = [];
-  const liveChoices = key ? view!.filters.map((_filter, index) => filterOptions(choices, index, language).map((choice): [string, string] => [choice.value, choice.label])) : [];
+  const liveChoices = key ? view!.filters.map((filter, index) => filterOptions(choices, index, language, filter.order).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
     id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language,
     liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',
@@ -2213,8 +2213,10 @@ function effectContext(options: RenderBlocksOptions | undefined): EffectContext 
   };
 }
 
-function applySiteStyle(html: string, block: Block, blockType: BlockType): string {
-  if (!blockType.schema?.some(field => field.type === 'style' && field.name === 'style_id')) return html;
+function applySiteStyle(html: string, block: Block, blockType: BlockType, renderVersion: number | undefined): string {
+  // A style field added in a later render version (template/page_title, 32) styles nothing on older sites.
+  const field = blockType.schema?.find(entry => entry.type === 'style' && entry.name === 'style_id');
+  if (!field || !fieldRendersAt(field, renderVersion)) return html;
   const id = block.data?.style_id;
   if (typeof id !== 'string' || !STYLE_ID_PATTERN.test(id)) return html;
   const cls = styleClassName(id);

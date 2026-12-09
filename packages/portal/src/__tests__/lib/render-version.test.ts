@@ -92,6 +92,30 @@ describe('fonts.smoothing setting', () => {
   });
 });
 
+describe('fonts.heading_wrap setting', () => {
+  beforeEach(async () => { await resetDatastore(); });
+
+  it('accepts balance and wrap, clears with null and rejects anything else', async () => {
+    await setup();
+    const patch = (fonts: unknown) => call(settingsRoute, 'PATCH', `/api/v1/sites/${SITE}/settings`, { fonts });
+    const { vstore } = await import('../../lib/version-store');
+    const stored = async () => (await vstore.settings(ORG, SITE, MAIN_VERSION_ID))?.fonts;
+    for (const bad of ['pretty', 1, true]) expect((await patch({ heading_wrap: bad })).status).toBe(400);
+    expect((await patch({ heading_wrap: 'wrap' })).status).toBe(200);
+    expect((await stored())?.heading_wrap).toBe('wrap');
+    expect((await patch({ heading_wrap: null })).status).toBe(200);
+    expect(await stored()).not.toHaveProperty('heading_wrap');
+  });
+
+  it('renders the choice into the preview head, above the balanced default', async () => {
+    await setup({ render_version: LATEST_RENDER_VERSION, fonts: { ...defaultSiteSettings.fonts, heading_wrap: 'wrap' } });
+    const { renderPreview } = await import('../../lib/render-preview');
+    expect(await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID)).toContain('@layer typeroll.platform{\nh1,h2,h3,h4{text-wrap:wrap}\n}');
+    await setup({ render_version: LATEST_RENDER_VERSION });
+    expect(await renderPreview(ORG, SITE, 'home', MAIN_VERSION_ID)).not.toContain('text-wrap:wrap');
+  });
+});
+
 describe('upgrade preview', () => {
   beforeEach(async () => { await resetDatastore(); });
 

@@ -32,6 +32,14 @@ none of them is built exactly as before.
 - `control` is `select` (a menu, the default) or `buttons`.
 - `filter_button_style_id` is a button style for the buttons. The chosen button
   is `&[aria-pressed="true"]` in the style's advanced CSS.
+- `label_visibility: "hidden"` hides a filter's label from sight; screen
+  readers still read it. Name the choice in `all_label` (for example "All
+  areas") so sighted visitors see what the filter is.
+- `order: "list"` keeps the choices in list order instead of alphabetical:
+  pages a reference field points to by their sort order, other values in the
+  order the items first show them.
+- `filter_select_style_id` is a container style for the menus (`select`): its
+  border, padding, radius, background and text replace their default look.
 
 A choice is kept in the page address (`?areas=…`), so it can be linked to. The
 whole list is in the page without JavaScript, for search engines and print; the

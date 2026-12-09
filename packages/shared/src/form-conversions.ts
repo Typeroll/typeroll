@@ -298,6 +298,9 @@ export function formConversionWarnings(
  * where event_id is 4-100 characters of A-Z a-z 0-9 _ - and stable for the
  * thing that happened (a booking id), so a repeat never counts twice.
  */
+// A template literal, not String.raw: it interpolates the event lists. Every
+// backslash meant for the browser is therefore written twice (\\s, \\u0000);
+// a single one is consumed here and would reach the page as "s" or a raw byte.
 export const CONVERSIONS_RUNTIME_JS = `(function(){
 "use strict";
 if(window.typerollConversions)return;
@@ -312,7 +315,7 @@ function campaign(){var q,out={},any=false;try{q=new URLSearchParams(location.se
   UTM.forEach(function(k){var v=(q.get(k)||"").trim();if(v){out[k]=v.slice(0,100);any=true}});
   if(!any){var s=attr("tr_attr_last_v1")||attr("tr_attr_first_v1")||{};UTM.forEach(function(k){var v=typeof s[k]==="string"?s[k].trim():"";if(v)out[k]=v.slice(0,100)})}
   return out}
-function text(v){if(typeof v==="number")v=String(v);if(typeof v!=="string")return null;v=v.replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim();return v?v.slice(0,100):null}
+function text(v){if(typeof v==="number")v=String(v);if(typeof v!=="string")return null;v=v.replace(/[\\u0000-\\u001f\\u007f]/g," ").replace(/\\s+/g," ").trim();return v?v.slice(0,100):null}
 function clean(d){if(!d||typeof d!=="object"||typeof d.event_id!=="string"||!/^[A-Za-z0-9_-]{4,100}$/.test(d.event_id))return null;
   var m=META.indexOf(d.meta_event)>=0?d.meta_event:null,g=GA4.indexOf(d.ga4_event)>=0?d.ga4_event:null;if(!m&&!g)return null;
   var p={},src=d.params&&typeof d.params==="object"?d.params:{};
