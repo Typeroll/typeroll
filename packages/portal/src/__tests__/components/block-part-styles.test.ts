@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PART_STYLES_FIELD_DEFINITION, defaultBreakpointWidths, type BlockType, type SiteStyle } from '@typeroll/shared';
 import FieldInput, { EditedBlockTypeContext, RenderVersionContext, SiteStylesContext, setPartStyle, stylableParts } from '../../components/FieldInput';
-import StyleLibrary, { blockPartChoices, draftPartErrors, togglePart, type BlockPartChoice } from '../../components/StyleLibrary';
+import StyleLibrary, { blockPartChoices, draftPartErrors, setBorderPart, togglePart, type BlockPartChoice } from '../../components/StyleLibrary';
 
 const type: Pick<BlockType, 'id' | 'parts'> = {
   id: 'site/teaser',
@@ -105,9 +105,20 @@ describe('style library block parts', () => {
     expect(html).toContain('aria-label="Opacity"');
     expect(html).toContain('aria-label="Shadow"');
     expect(html).toContain('aria-label="Gap between items"');
+    for (const label of ['Border width', 'Border line', 'Border colour', 'Border sides']) expect(html).toContain(`aria-label="${label}"`);
     expect(html).toContain('Block parts</legend>');
     expect(html).toContain('Teaser</legend>');
     // The first style targets links: text parts are not offered.
     expect(html).not.toContain('Alpha</legend>');
+  });
+});
+
+describe('style border fields', () => {
+  it('sets one border property at a time and drops the border when none is left', () => {
+    const border = setBorderPart(undefined, 'width', '1px');
+    expect(border).toEqual({ width: '1px' });
+    expect(setBorderPart(border, 'color', 'transparent')).toEqual({ width: '1px', color: 'transparent' });
+    expect(setBorderPart({ width: '1px', color: 'transparent' }, 'width', undefined)).toEqual({ color: 'transparent' });
+    expect(setBorderPart({ width: '1px' }, 'width', undefined)).toBeUndefined();
   });
 });
