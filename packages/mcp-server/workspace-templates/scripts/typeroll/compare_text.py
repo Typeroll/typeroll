@@ -1,6 +1,10 @@
 """Compare saved source HTML (or one WP REST record) to a captured target.
 Template titles are included exactly once by explicit source title/target selector.
 This reports differences, never rewrites content or approves a migration.
+
+Words cannot show spacing, so empty lines of the source (line breaks at the end
+of a text, empty paragraphs) are listed under source_empty_lines: look for each
+on the new page. They do not count as differences.
 """
 import argparse
 import difflib
@@ -8,6 +12,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+from page_source import empty_lines
 
 
 class Text(HTMLParser):
@@ -51,7 +56,8 @@ def main():
     target = json.loads(Path(opts.target).read_text())
     before, after = tokens(source), re.findall(r'\w+|[^\w\s]', target['text'])
     changes = [line for line in difflib.ndiff(before, after) if line.startswith(('+ ', '- '))]
-    print(json.dumps({'source_tokens': len(before), 'target_tokens': len(after), 'changes': changes}, ensure_ascii=False, indent=2))
+    print(json.dumps({'source_tokens': len(before), 'target_tokens': len(after), 'changes': changes,
+                      'source_empty_lines': empty_lines(source)}, ensure_ascii=False, indent=2))
     return int(bool(changes))
 
 

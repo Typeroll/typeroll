@@ -7,3 +7,4 @@ const run = file => {
 };
 test('starter Python QA preserves binding, integrity and URL semantics', () => run('scripts/starter-qa-fixtures.py'));
 test('starter migration steps wait for approval, resume and protect CMS edits', () => run('scripts/starter-migration-fixtures.py'));
+test('starter migration scripts report the empty lines of the source', () => run('scripts/starter-migration-spacing-fixtures.py'));

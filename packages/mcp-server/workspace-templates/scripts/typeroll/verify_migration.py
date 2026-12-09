@@ -1,10 +1,13 @@
 """Step 5: compare the published test site with the old site. One report.
 
-  verify_migration.py https://test-address.example [--no-browser]
+  verify_migration.py https://test-address.example [--no-browser] [--no-layout] [--strict-layout]
 
 Checks addresses, redirects, texts, main headings, references to the old host
 and to private addresses, videos and files of every page, and in a browser the
-size of images plus sample pages of every type at two widths. Reads only.
+size of images plus sample pages of every type at two widths. The sample pages
+are also compared with the old site element by element at four widths: position,
+size, font size, line height and the gap to the element above, with side-by-side
+pictures in qa/reports/migration/layout/. Reads only.
 Saves qa/migration/compare.json and compare.md; pages are cached privately.
 """
 import argparse
@@ -23,6 +26,10 @@ from check_url_parity import fetch, origin, probe
 from compare_text import Text
 
 WIDTHS = ('390', '1280')
+# The element-level layout comparison with the old site; tolerances are in verify_migration.cjs.
+LAYOUT_WIDTHS = (390, 768, 1024, 1440)
+LAYOUT_REPORT = 'qa/reports/migration/layout.json'
+LAYOUT_NAMES = {'x': 'left', 'y': 'top', 'width': 'width', 'height': 'height', 'font_size': 'font size', 'line_height': 'line height', 'gap': 'gap above'}
 # Addresses that work only for a signed-in editor or for a short while.
 PRIVATE = re.compile(r'(?:/api/(?:v1/|media/|preview)|[?&](?:X-Amz-Signature|preview_token|token)=|localhost|127\.0\.0\.1)', re.I)
 SKIP_TAGS = {'script', 'style', 'noscript', 'svg', 'template', 'nav', 'form', 'iframe'}
@@ -177,18 +184,83 @@ def samples(rows):
     return sorted(row['path'] for row in picked)
 
 
-def browse(target, paths, sample):
+def browse(target, paths, sample, layout_pages=None):
+    """Problems per path, and the layout comparison of layout_pages ([{path, source}]) or None."""
     out = migration.root() / 'qa' / 'reports' / 'migration'
     out.mkdir(parents=True, exist_ok=True)
     plan = migration.private() / 'browse.json'
     answer = migration.private() / 'browse-result.json'
-    answer.unlink(missing_ok=True)
-    migration.write_json(plan, {'origin': target, 'paths': paths, 'sample': sample, 'widths': [int(width) for width in WIDTHS], 'out': str(out), 'result': str(answer)})
+    layout_file = migration.root() / LAYOUT_REPORT
+    for stale in (answer, layout_file):
+        stale.unlink(missing_ok=True)
+    layout = None if layout_pages is None else {'widths': list(LAYOUT_WIDTHS), 'pages': layout_pages, 'out': str(out / 'layout'), 'result': str(layout_file)}
+    migration.write_json(plan, {'origin': target, 'paths': paths, 'sample': sample, 'widths': [int(width) for width in WIDTHS], 'out': str(out), 'result': str(answer), 'layout': layout})
     run = subprocess.run(['node', str(Path(__file__).with_name('verify_migration.cjs')), str(plan)], check=False)
     found = migration.read_json(answer)
-    if run.returncode or found is None:
+    compared = None if layout is None else migration.read_json(layout_file)
+    if run.returncode or found is None or layout is not None and compared is None:
         raise migration.StepError('The browser check did not finish. Install Playwright (scripts/README.md) and run again')
-    return found
+    return found, compared
+
+
+def describe_element(element):
+    changes = element.get('changes') or {name: element['delta'][name] for name in element.get('flags', [])}
+    shown = ', '.join(f"{LAYOUT_NAMES.get(name, name)} {value:+g} px" for name, value in changes.items())
+    return f"{element['tag']} \"{element['label'][:40]}\" ({shown})"
+
+
+def layout_findings(layout, strict=False):
+    """Turn the element-level layout comparison into notes, or problems when strict, per path,
+    plus a summary for compare.json and lines for compare.md. A page that was not compared
+    is never counted as matching: it is a note, and a problem when strict."""
+    per_path, lines = {}, []
+    summary = {'widths': layout.get('widths') or [], 'tolerances': layout.get('tolerances') or {}, 'strict': bool(strict),
+               'compared': 0, 'not_compared': 0, 'with_differences': 0, 'matched': 0, 'differing': 0,
+               'unmatched_source': 0, 'unmatched_target': 0, 'by_property': {}, 'report': LAYOUT_REPORT}
+    for entry in layout.get('pages') or []:
+        found = per_path.setdefault(entry['path'], {'problems': [], 'notes': []})
+        target = found['problems'] if strict else found['notes']
+        where = f"{entry['path']} at {entry['width']} px"
+        result = entry.get('result')
+        if not result:
+            summary['not_compared'] += 1
+            reason = entry.get('error') or 'no result'
+            target.append(f"layout not compared ({entry['width']} px: {reason})")
+            lines.append(f'- {where}: not compared, {reason}')
+            continue
+        counts = result['counts']
+        summary['compared'] += 1
+        for name in ('matched', 'differing', 'unmatched_source', 'unmatched_target'):
+            summary[name] += counts[name]
+        for name, value in (result.get('by_property') or {}).items():
+            summary['by_property'][name] = summary['by_property'].get(name, 0) + value
+        line = f"- {where}: {counts['matched']} of {counts['source']} elements matched"
+        if not counts['differing'] and not counts['unmatched_source'] and not counts['unmatched_target']:
+            lines.append(line + ', no differences beyond the tolerances')
+            continue
+        summary['with_differences'] += 1
+        if counts['differing']:
+            flagged = ', '.join(f"{LAYOUT_NAMES.get(name, name)} {value}" for name, value in result['by_property'].items() if value)
+            line += f"; {counts['differing']} differ ({flagged})"
+            example = (result.get('largest') or [None])[0]
+            drift = result.get('first_drift')
+            text = f"layout differs from the old site ({entry['width']} px: {counts['differing']} elements"
+            text += f", such as {describe_element(example)})" if example else ')'
+            target.append(text)
+            if drift:
+                line += f"; first moves at {drift['tag']} \"{drift['label'][:40]}\" (top {drift['y']:+g} px)"
+            if example:
+                line += '; largest: ' + '; '.join(describe_element(item) for item in result['largest'][:3])
+        if counts['unmatched_source']:
+            first = result['unmatched']['source'][0]
+            target.append(f"old page elements not found ({entry['width']} px: {counts['unmatched_source']}, such as {first['tag']} \"{first['label'][:40]}\")")
+            line += f"; {counts['unmatched_source']} old elements not found"
+        if counts['unmatched_target']:
+            line += f"; {counts['unmatched_target']} new elements not on the old page"
+        if entry.get('screenshot'):
+            line += f"; picture: qa/reports/migration/{entry['screenshot']}"
+        lines.append(line)
+    return per_path, summary, lines
 
 
 def accepted(root):
@@ -196,7 +268,7 @@ def accepted(root):
     return migration.read_json(root / 'qa' / 'migration' / 'accepted.json', {})
 
 
-def verify(target, browser=True):
+def verify(target, browser=True, layout=True, strict_layout=False):
     migration.require('compare')
     import pages as worksheet
     left = worksheet.left(migration.result('model'))['not_checked']
@@ -226,12 +298,21 @@ def verify(target, browser=True):
         lost = sorted(url for url in found or () if url in broken)
         if lost:
             item['problems'].append(f'{len(lost)} files do not open, such as {lost[0]}')
+    layout_summary, layout_lines = {'compared': 0, 'skipped': 'no browser' if not browser else 'no layout'}, []
     if browser:
         paths = [item['path'] for item, found in results if found is not None and not item.get('redirects_to')]
         sample = samples([{**item, 'text_words': (item.get('text') or {}).get('words')} for item in pages])
-        seen = browse(target, paths, sample)
+        sources = {row['path']: row['url'] for row in rows}
+        layout_pages = [{'path': path, 'source': sources[path]} for path in sample if path in sources] if layout else None
+        seen, compared = browse(target, paths, sample, layout_pages)
         for item in pages:
             item['problems'] += seen.get(item['path'], [])
+        if compared is not None:
+            per_path, layout_summary, layout_lines = layout_findings(compared, strict_layout)
+            for item in pages:
+                found = per_path.get(item['path']) or {}
+                item['problems'] += found.get('problems', [])
+                item['notes'] += found.get('notes', [])
     allowed = accepted(migration.root())
     for item in pages:
         fine = allowed.get('*', []) + allowed.get(item['path'], [])
@@ -244,7 +325,8 @@ def verify(target, browser=True):
             kinds[kind] = kinds.get(kind, 0) + 1
     bad = [item for item in pages if item['problems']]
     summary = {'pages': len(pages), 'pages_with_problems': len(bad), 'problems': kinds, 'files': len(assets), 'browser': browser,
-               'words': sum((item.get('text') or {}).get('words', 0) for item in pages), 'words_kept': sum((item.get('text') or {}).get('kept', 0) for item in pages)}
+               'words': sum((item.get('text') or {}).get('words', 0) for item in pages), 'words_kept': sum((item.get('text') or {}).get('kept', 0) for item in pages),
+               'layout': layout_summary}
     ok = bool(pages) and not bad and browser
     migration.save('compare', ok, origin=target, summary=summary, pages=[item for item in pages if item['problems'] or item['notes'] or item['accepted']])
     lines = ['# Comparison with the old site', '', f"{len(pages)} addresses, {len(bad)} with problems. {summary['words_kept']} of {summary['words']} words are the same.", '']
@@ -252,6 +334,17 @@ def verify(target, browser=True):
         lines += [f"- {item['path']}: " + '; '.join(item['problems'])] + [f'  - missing: {text}' for text in item.get('missing_text', [])[:5]]
     if not browser:
         lines += ['', 'The browser check was skipped, so this result does not count as passed.']
+    lines += ['', '## Layout against the old site', '']
+    if layout_summary.get('skipped'):
+        lines += ['Not compared (--no-browser or --no-layout).']
+    else:
+        tolerances = layout_summary['tolerances']
+        lines += [f"Sample pages at {', '.join(str(width) for width in layout_summary['widths'])} px: {layout_summary['compared']} compared, "
+                  f"{layout_summary['not_compared']} not compared, {layout_summary['with_differences']} with differences. "
+                  f"Tolerances: position {tolerances.get('position')} px, size {tolerances.get('size')} px, font size {tolerances.get('font_size')} px, "
+                  f"line height {tolerances.get('line_height')} px, gap {tolerances.get('gap')} px. "
+                  + ('Differences count as problems (--strict-layout).' if strict_layout else 'Differences are reported, not counted as problems; --strict-layout counts them.'),
+                  f"Every element: {LAYOUT_REPORT}. Side by side (old | new): qa/reports/migration/layout/.", ''] + layout_lines
     (migration.folder() / 'compare.md').write_text('\n'.join(lines) + '\n', 'utf8')
     return ok, summary
 
@@ -260,10 +353,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('origin', type=origin)
     parser.add_argument('--no-browser', action='store_true', help='Faster, but the step does not pass')
+    parser.add_argument('--no-layout', action='store_true', help='Skip the element-level layout comparison with the old site')
+    parser.add_argument('--strict-layout', action='store_true', help='Count layout differences and pages not compared as problems')
     args = parser.parse_args()
-    ok, summary = verify(args.origin, not args.no_browser)
+    if args.strict_layout and (args.no_layout or args.no_browser):
+        parser.error('--strict-layout needs the browser and the layout comparison')
+    ok, summary = verify(args.origin, not args.no_browser, not args.no_layout, args.strict_layout)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    print('Every difference is in qa/migration/compare.md. Look at the screenshots in qa/reports/migration yourself.')
+    print('Every difference is in qa/migration/compare.md. Look at the screenshots in qa/reports/migration yourself,\n'
+          'including the side-by-side layout pictures in qa/reports/migration/layout/.')
     return 0 if ok else 1
 
 

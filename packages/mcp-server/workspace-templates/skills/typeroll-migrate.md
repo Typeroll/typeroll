@@ -8,7 +8,7 @@ description: Move an existing website to Typeroll in six steps with saved result
 You drive the migration. You look at every page, decide what it is and build it. The
 scripts only fetch material, write what you decided and check the result. Do not
 write scripts that sort pages, pull out fields or turn pages into blocks by rules:
-that has been tried, and it fails. A small script for a chore you have decided on
+it fails. A small script for a chore you have decided on
 is fine, and you read its result page by page.
 
 Every step saves a result in `qa/migration/`, and the scripts refuse a step until the
@@ -43,7 +43,7 @@ see `scripts/README.md`.
 ## 1. Inventory
 
 Saves every page as a visitor sees it, with pictures at two widths, in the ignored
-`sources/private/`. Slow on purpose; run it again to continue. See `notes`. `outside`
+`sources/private/`. Slow; run it again to continue. See `notes`. `outside`
 lists parts from other sites and clickable maps: for each, a Core block, the site's own
 block type, or ask the owner.
 
@@ -58,9 +58,9 @@ pages have to be made again.
    Add kinds with `pages.py type` (`--no-pages` for records only shown in lists).
 2. Answer with `pages.py note PATH TYPE "what you saw"`: a content type, `page` (one
    of a kind), `skip` with the reason and `--to /new/path/` (or `--to gone`), or
-   `ask` with your question for the owner. One page at a time. Go back and change
-   earlier answers when a later page shows a pattern. Cut a tall picture into
-   pieces before you look (`ffmpeg -i in.jpg -vf crop=iw:2000:0:0 top.jpg`).
+   `ask` with your question for the owner. One page at a time. Change earlier
+   answers when a later page shows a pattern. Cut a tall picture into
+   pieces before you look (ffmpeg filter `crop=iw:2000:0:0`).
 3. In `qa/migration/model.json`, set fields, `route_template` and `template` of each
    type. A field is what differs between the pages; the template holds the rest.
    Pages of one type in other folders keep their address with their own `path`.
@@ -74,11 +74,12 @@ owner approves, and a later edit voids it.
 
 Build the design first: site settings, header, footer, and a template per type
 (`create_page_template`). Then write one page file per page; the format is in
-`write_pages.py --help`. Choose the blocks yourself from the picture. Copy long text
-with `{"copy": "SELECTOR"}` from `page_source.py PATH`, so it is exact. Start with one
-page of every kind: `write_pages.py prototype PATH PATH --apply`. Look at each preview
-(`get_preview_link` with `drafts_in_lists: true`, so lists show the drafts)
-beside the old picture, show the owner, then `migration.py approve prototype "NAME"`.
+`write_pages.py --help`. Copy long text with `{"copy": "SELECTOR"}` from
+`page_source.py PATH`, so it is exact, empty lines it marks included (HTML copy, or
+`space_after`). Start with one page of every kind:
+`write_pages.py prototype PATH PATH --apply`. Look at each preview
+(`get_preview_link` with `drafts_in_lists: true`, so lists show drafts) beside the
+old picture, show the owner, then `migration.py approve prototype "NAME"`.
 
 ## 4. Import
 
@@ -97,9 +98,10 @@ Look at every new page beside the old picture, at both widths. Say what you comp
 
 Publish to the test address only with the owner's permission, and read
 `get_publication_impact` first. The comparison covers texts, addresses, headings,
-links to the old site, videos, files and images on every page. Look at the
-screenshots in `qa/reports/migration/` yourself: a script cannot see that a
-page looks wrong. Put a difference the owner accepts in `qa/migration/accepted.json`,
+links to the old site, videos, files and images on every page, and the layout of
+sample pages at four widths (`--strict-layout` to preserve the design).
+Look at the screenshots in `qa/reports/migration/` yourself: a script cannot see that
+a page looks wrong. Put a difference the owner accepts in `qa/migration/accepted.json`,
 for example `{"/about/": ["text missing"]}`. Run `css_report.py` and write a reason
 for every deviation from the design system.
 
