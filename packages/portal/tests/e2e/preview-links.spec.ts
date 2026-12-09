@@ -9,6 +9,14 @@ import { DEFAULT_MAIN, e2eStore } from './helpers/store';
 
 const DOCS = 'https://docs.typeroll.test/blocks/reusable/';
 
+test('a shared preview link refuses an unknown explicit version', async ({ page, baseURL }) => {
+  const response = await page.request.post('/api/sites/default/preview-link?version=missing-preview-branch', {
+    headers: { Origin: new URL(baseURL!).origin }, data: {},
+  });
+  expect(response.status()).toBe(404);
+  expect(await response.json()).toMatchObject({ error: 'Unknown version "missing-preview-branch"' });
+});
+
 test('an off-site link opens in a new tab and the preview stays on the page', async ({ page, baseURL }) => {
   const id = `e2epreviewlinks${Date.now()}`;
   const pageDoc = `${DEFAULT_MAIN}/pages/${id}`;

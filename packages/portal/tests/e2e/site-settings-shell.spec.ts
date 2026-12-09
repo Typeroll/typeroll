@@ -137,7 +137,6 @@ for (const width of [390, 1280]) test(`a review link fits its box and has a Copy
   await page.setViewportSize({ width, height: 900 });
   await gotoReady(page, '/app/sites/default');
   await page.getByRole('button', { name: 'Share a preview', exact: true }).click();
-  await page.getByRole('button', { name: 'Create review link', exact: true }).click();
   const link = page.getByRole('textbox', { name: 'Preview link' });
   await expect(link).toHaveValue(/^https?:\/\//);
   const address = await link.inputValue();

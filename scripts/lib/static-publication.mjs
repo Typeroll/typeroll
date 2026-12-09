@@ -234,12 +234,12 @@ function assertPublicUrl(value) {
 }
 
 /** Explicit public projection; unsupported runtime modules fail before a Git write. */
-/** @param {any} input @param {{siteUrl: string, coreCommit: string, publishedAt: string, noindex?: boolean, coreBlockTypes?: readonly any[], versionId?: string}} options */
-export function projectStaticPublication(input, { siteUrl, coreCommit, publishedAt, noindex = true, coreBlockTypes = [], versionId = input.versionId ?? 'main' }) {
+/** @param {any} input @param {{siteUrl: string, coreCommit: string, publishedAt: string, noindex?: boolean, coreBlockTypes?: readonly any[], versionId?: string, sharedPreview?: boolean}} options */
+export function projectStaticPublication(input, { siteUrl, coreCommit, publishedAt, noindex = true, coreBlockTypes = [], versionId = input.versionId ?? 'main', sharedPreview = false }) {
   assertPublicUrl(siteUrl);
   if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(versionId)) throw new Error('Invalid publication version ID');
   if (input.versionId !== undefined && input.versionId !== versionId) throw new Error('Publication version mismatch');
-  const gitBranch = versionGitBranch(versionId);
+  const gitBranch = sharedPreview && versionId !== 'main' ? SITE_PREVIEW_BRANCH : versionGitBranch(versionId);
   if (!/^[a-f0-9]{40}$/.test(coreCommit) || !Number.isFinite(Date.parse(publishedAt))) throw new Error('Publication identity is required');
   for (const field of ['forms', 'extensions', 'contentTypes']) {
     if (!Array.isArray(input[field])) throw new Error(`Invalid publication ${field}`);
@@ -558,6 +558,7 @@ export async function sealPublicationProject(destination) {
  * two versions can never share one test address, and short names are unchanged.
  */
 export const PAGES_BRANCH_LABEL_LIMIT = 28;
+export const SITE_PREVIEW_BRANCH = 'version-typeroll--preview';
 export function versionGitBranch(versionId) {
   if (versionId === 'main') return 'main';
   const branch = `version-${versionId}`;

@@ -105,7 +105,7 @@ const startView = handover && !design ? {
     </div>
     <div class="row" style="flex-wrap: wrap;">
       <a href={`/app/sites/${siteId}/pages`} class="btn btn--secondary">Manage pages</a>
-      <a href={`/api/sites/${siteId}/preview/browse/`} class="btn btn--secondary" target="_blank" rel="noopener">Preview site</a>
+      {permission === 'read' && <a href={`/api/sites/${siteId}/preview/browse/`} class="btn btn--secondary" target="_blank" rel="noopener">Preview site</a>}
       {aiChatEnabled && <a href={`/app/sites/${siteId}/ai`} class="btn">AI chat</a>}
     </div>
   </div>
@@ -123,6 +123,7 @@ const startView = handover && !design ? {
   <DeployBanner
     client:load
     siteId={siteId}
+    staticPreview={versionId !== 'main'}
     pendingPages={pendingPages}
     pendingPartials={pendingPartials}
     totalPending={totalPending}

@@ -19,6 +19,7 @@ interface Props {
   totalPending: number;
   lastDeployedAt: string | null;
   distributing?: boolean;
+  staticPreview?: boolean;
 }
 
 function relTime(iso: string | null): string {
@@ -41,6 +42,7 @@ export default function DeployBanner({
   totalPending,
   lastDeployedAt,
   distributing = false,
+  staticPreview = false,
 }: Props) {
   const [job, setJob] = useState<DeployProgress | null>(null);
   const failed = job?.status === 'failed';
@@ -55,17 +57,17 @@ export default function DeployBanner({
     : failed ? 'The latest publication failed.'
     : active ? (customerQueueNotice(job) ? 'Publication in progress — waiting to start.' : 'Publication in progress — waiting for verification.')
     : distributing ? 'Distributing… The link will appear automatically when ready.' : neverDeployed
-    ? 'This site has never been deployed.'
+    ? (staticPreview ? 'This version has no static preview. Use Preview site to review its saved content.' : 'This site has never been deployed.')
     : pending
-      ? buildPendingLabel(pendingPages, pendingPartials)
-      : `Live site is up to date · last deployed ${relTime(lastDeployedAt)}.`;
+      ? staticPreview ? 'Saved changes are ready to preview.' : buildPendingLabel(pendingPages, pendingPartials)
+      : `${staticPreview ? 'Static preview' : 'Live site'} is up to date · last deployed ${relTime(lastDeployedAt)}.`;
 
   return (
     <div className={`deploy-banner ${accent ? 'deploy-banner--accent' : 'deploy-banner--quiet'}`}>
       <div className="deploy-banner__pip" aria-hidden />
       <div className="deploy-banner__text">{headline}</div>
       <div className="deploy-banner__actions">
-        <DeployButton siteId={siteId} pendingDeploy={accent} onProgress={setJob} />
+        <DeployButton siteId={siteId} staticPreview={staticPreview} pendingDeploy={accent} onProgress={setJob} />
       </div>
       <style>{`
         .deploy-banner {

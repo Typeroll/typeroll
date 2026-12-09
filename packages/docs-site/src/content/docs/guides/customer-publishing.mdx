@@ -426,10 +426,16 @@ it does not publish a website or modify unrelated DNS records.
 
 ## Publish a site or version
 
-Choose the site and its **Version**, save changes and select **Deploy site**. The
-`main` version publishes the live site. Other versions use `version-<version-id>`
-Git branches and separate public test addresses under the organization's site address
-base. Those versions and default-domain demos use `noindex`.
+Choose the Site and its **Version**, then save your changes. To review them,
+choose **Share a preview** on the overview. This creates a signed link without
+starting a build.
+
+Select **Deploy site** from `main` to publish the live site. When you need the
+static output of another version, choose **Build static preview** from its
+overview. Every version of a Site uses the same public preview address under
+its Hosting Group's site address base. A newer static preview replaces the
+previous one at that address. Static previews and default-domain demos use
+`noindex`. Use a signed link when the review needs to stay private.
 
 Typeroll freezes the selected version, including inherited blocks, templates,
 content types, templates and runtime settings, and pushes generated source to GitHub.

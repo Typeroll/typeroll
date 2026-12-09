@@ -30,9 +30,13 @@ resetting and deleting branches are refused with `403`, as in the portal.
 
 Pass the branch ID as `version` on every MCP call, or as `?version=<id>` on
 REST routes. An ID that does not name a version of the Site is refused with
-`404`; it never falls back to `main`. Branches are excluded from indexing, and a
-deployed branch gets its own stable address, reported as `deploy_url` by
-`list_versions` and `read_version`.
+`404`; it never falls back to `main`. Branches are excluded from indexing. Use **Share a preview** on the Site
+overview or `get_preview_link` to review the selected version without a
+build. A Site using customer-owned Cloudflare Pages has one static preview
+address. Building another version updates that address. `list_versions`
+and `read_version` report it as `deploy_url` for the version currently
+deployed there. An existing older version-specific address can still serve its
+last build.
 
 ## Review a branch before merging
 
@@ -66,8 +70,9 @@ merge.
 ## Reset or delete
 
 `reset_version` discards every change on the branch so it reads straight
-through to `main` again. The branch, its deploy address and its revision history
-are kept, and the response lists what was cleared. `delete_branch` removes the
+through to `main` again. The branch and its revision history are kept, and
+the response lists what was cleared. Any current static preview reflects the
+last completed build until you build again. `delete_branch` removes the
 branch with its changes and history. Neither can be undone, so review the diff
 and confirm before calling either. `main` cannot be reset or deleted.
 

@@ -16,7 +16,7 @@ const PUBLICATION_STEPS = [
   'domain_prepare', 'bulk_activate', 'public_marker', 'public_static_checks',
   'finish_serving', 'finish_origin', 'finish_media_ledger', 'finish_media_check', 'finish_live_lists',
   'finish_status', 'cleanup_cost', 'cleanup_access', 'cleanup_lease', 'cleanup_wake',
-  'cleanup_retention',
+  'cleanup_retention', 'preview_cleanup',
 ] as const;
 
 export type PublicationStep = typeof PUBLICATION_STEPS[number];

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.99
+
+- Share a signed preview from the Site overview without a build. On customer-owned Cloudflare Pages, static previews share one address per Site. A new preview replaces the previous revision at that address and triggers cleanup of superseded builds.
+- Migration workspace: `verify_migration.py` pairs the old and the new page's elements by text and kind first, a heading with a heading of the same level and a button with a button, so a sub-menu item or a paragraph around a button with the same text no longer takes their place. A paragraph that became a heading still pairs. A paragraph or list item that only holds a button is measured once, as the button. A heading or text whose box is wider or narrower than on the old site is no difference while the text itself stays in place (its left edge, centre or right edge, by its alignment).
+
 ## 0.3.98
 
 - The form conversion script (`window.typerollConversions`) runs again on every published page with conversions on. Since conversions came in 0.3.29 the inline script reached the browser with raw control characters and `/s+/` in place of its escapes, so it stopped with a SyntaxError and no form sent `generate_lead` to Google Analytics or `Lead` to the Meta pixel; submissions themselves were stored. The fix restores the intended script on every render version, so published pages change only when they are published again. A test now checks that every inline script Core ships parses and holds no control characters.

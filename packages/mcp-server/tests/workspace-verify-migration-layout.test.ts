@@ -104,6 +104,37 @@ describe('verify_migration.cjs layout comparison', () => {
     expect(result.counts.unmatched_source + result.counts.unmatched_target).toBe(0);
   });
 
+  it('pairs the same text with the same kind and heading level before any other element', () => {
+    // The new page has a sub-menu item "Our services" above the heading and a paragraph that repeats a button text.
+    const source = [text('h2', 'Our services', 100), text('a', 'Read more ›', 150, { width: 240, height: 49 })];
+    const target = [
+      text('li', 'Our services', 40, { font_size: 14 }),
+      text('h2', 'Our services', 100),
+      text('p', 'Read more ›', 140, { height: 29, font_size: 14, line_height: 9.6 }),
+      text('a', 'Read more ›', 150, { width: 240, height: 49 }),
+    ];
+    const result = layout.compareLayouts(source, target);
+    expect(result.elements.map((element: Box) => `${element.tag}>${element.target_tag}`)).toEqual(['h2>h2', 'a>a']);
+    expect(result.counts).toMatchObject({ matched: 2, differing: 0, unmatched_target: 2 });
+    // A paragraph that became a heading still pairs, as the next best match.
+    const changed = layout.compareLayouts([text('p', 'Sleep', 100)], [text('h3', 'Sleep', 100)]);
+    expect(changed.elements.map((element: Box) => `${element.tag}>${element.target_tag}`)).toEqual(['p>h3']);
+  });
+
+  it('counts a wider or shifted text box only when the text itself moved', () => {
+    // A centred heading: shrink-wrapped on the old site, full width on the new one, text in the same place.
+    const old = text('h1', 'Welcome', 40, { x: 84, width: 222, ink: { left: 84, right: 306 }, align: 'center' });
+    const same = text('h1', 'Welcome', 40, { x: 22, width: 346, ink: { left: 84, right: 306 }, align: 'center' });
+    const quiet = layout.compareLayouts([old], [same]);
+    expect(quiet.elements[0].flags).toEqual([]);
+    expect(quiet.elements[0].delta).toMatchObject({ x: -62, width: 124 });
+    const moved = layout.compareLayouts([old], [{ ...same, ink: { left: 22, right: 244 }, align: 'left' }]);
+    expect(moved.elements[0].flags).toEqual(['x', 'width']);
+    // Without a text measure (a button, or input from an older script) the box itself counts.
+    const button = layout.compareLayouts([text('a', 'Go', 40, { width: 100 })], [text('a', 'Go', 40, { width: 140 })]);
+    expect(button.elements[0].flags).toEqual(['width']);
+  });
+
   it('ignores empty text and boxes without a position, and accepts missing input', () => {
     const source = [text('p', ' — ', 0), text('p', 'Kept', 30), { kind: 'text', tag: 'p', text: 'No box' }];
     expect(layout.compareLayouts(source, [text('p', 'Kept', 30)]).counts).toMatchObject({ source: 1, target: 1, matched: 1 });

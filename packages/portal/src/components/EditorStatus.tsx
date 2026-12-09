@@ -91,13 +91,14 @@ interface DeployButtonProps {
   siteId: string;
   /** Hide the button until the doc actually needs a deploy. */
   pendingDeploy?: boolean;
+  staticPreview?: boolean;
   /** Called after a successful deploy. Useful to refresh editor state. */
   onDeployed?: () => void;
   onProgress?: (job: DeployProgress | null) => void;
 }
 
 
-export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgress }: DeployButtonProps) {
+export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgress, staticPreview = false }: DeployButtonProps) {
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId);
   const [err, setErr] = useState<string | null>(null);
   const { job, setJob, watch } = useDeployProgress(siteId, setErr, onDeployed);
@@ -153,6 +154,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
   }
 
   const label = (() => {
+    if (staticPreview && (!job || job.status === 'succeeded' && !upToDate)) return 'Build static preview';
     if (!job) return pendingDeploy ? 'Deploy →' : 'Redeploy';
     if (job.status === 'queued') return 'Queued…';
     if (job.phase === 'distributing') return 'Distributing…';
@@ -168,10 +170,10 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
       <div className="deploy-control__buttons">
         <button
           type="button"
-          className={pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
+          className={!staticPreview && pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
           onClick={go}
           disabled={busy || upToDate || setup?.ready !== true}
-          title={upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
+          title={staticPreview ? 'Build the saved version at the site’s shared static preview address' : upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Rebuild and redeploy the live site'}
         >
           {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
         </button>

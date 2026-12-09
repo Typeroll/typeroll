@@ -1,5 +1,4 @@
-import { paths } from '@typeroll/shared';
-import { getStore } from '../datastore';
+import { versionPublication } from '../publishing/site-preview';
 
 interface FrozenExtensions { extensions?: { installations?: Array<{ installation_id?: unknown; version?: unknown }> } }
 
@@ -16,8 +15,8 @@ export function publicationExtensionVersions(frozen: FrozenExtensions): Record<s
  * in it, or the publication predates recorded versions.
  */
 export async function publishedExtensionVersion(orgId: string, siteId: string, installationId: string, versionId = 'main'): Promise<string | null> {
-  const target = await getStore().getDoc<{ last_publication?: { extension_versions?: Record<string, unknown> } | null }>(`${paths.site(orgId, siteId)}/publishing_targets/${versionId}`);
-  const versions = target?.last_publication?.extension_versions;
+  const publication = await versionPublication<{ extension_versions?: Record<string, unknown> }>(orgId, siteId, versionId);
+  const versions = publication?.extension_versions;
   const version = versions && Object.hasOwn(versions, installationId) ? versions[installationId] : null;
   return typeof version === 'string' ? version : null;
 }
