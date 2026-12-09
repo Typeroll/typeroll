@@ -11,7 +11,7 @@
 // title") which is much clearer.
 
 import type { BlockType } from './types.js';
-import { READABLE_TEXT_RENDER_VERSION } from './render-version.js';
+import { PAGE_TITLE_STYLE_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION } from './render-version.js';
 import { focalPointFields, pixels, typographyFields } from './presentation-fields.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
@@ -35,9 +35,12 @@ const pageTitle: BlockType = {
   icon: 'heading',
   category: 'layout',
   container: false,
+  // Render version 32: a heading style's class goes on the title element, as on core/heading.
+  style_element_class: 'block-heading-text',
   schema: [
     { name: 'level', type: 'select', label: 'Level (semantic)',
       options: ['h1', 'h2', 'h3', 'h4'], default: 'h1' },
+    { name: 'style_id', type: 'style', label: 'Heading style', style_target: 'heading', editor_group: 'content', min_render_version: PAGE_TITLE_STYLE_RENDER_VERSION },
     { name: 'size', type: 'select', label: 'Visual size',
       options: ['auto', 'theme', 'article', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'], default: 'auto', responsive: true },
     { name: 'align', type: 'select', label: 'Alignment',

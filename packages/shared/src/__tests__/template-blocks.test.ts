@@ -249,3 +249,20 @@ describe('Item context inside repeater iteration', () => {
     expect(html).toContain('After');
   });
 });
+
+describe('template/page_title heading style', () => {
+  const registry = buildCoreBlockRegistry();
+  const title: Block = { id: 'title', type: 'template/page_title', data: { level: 'h1', style_id: 'article-title' } };
+  const context = { page: { title: 'Om oss' } } as never;
+
+  it('puts the style class on the title element from render version 32', () => {
+    const html = renderBlock(title, { registry, context, renderVersion: 32 } as never);
+    expect(html).toMatch(/<h1 class="block-heading-text s-article-title">Om oss<\/h1>/);
+  });
+
+  it('leaves a stored style off older sites, as before', () => {
+    const html = renderBlock(title, { registry, context, renderVersion: 31 } as never);
+    expect(html).not.toContain('s-article-title');
+    expect(html).toBe(renderBlock({ ...title, data: { level: 'h1' } }, { registry, context, renderVersion: 31 } as never));
+  });
+});

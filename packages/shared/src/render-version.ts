@@ -342,7 +342,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Block menu (navigation_menu) whose "Collapse below" is not set chooses the width where its links fold into the menu button from how many there are: up to 3 links (and buttons) stay in a row from 768px, as on an iPad in portrait, 4 or 5 fold below 1024px as before, and 6 or more below 1280px. A width chosen in the block still applies. Before, every such menu folded below 1024px, so a header with three links showed the menu button on a tablet.',
     ],
   },
+  {
+    version: 32, core_version: '0.3.98', title: 'Styles on page titles',
+    changes: [
+      'The Page title block of a Page template (template/page_title) takes a heading style (style_id), like a Heading block: the style\'s class goes on the title\'s heading element, so its size, spacing and colour apply. Before, a style chosen for a page title was saved but not applied.',
+    ],
+  },
 ];
+
+/** Render version from which template/page_title applies its heading style (style_id). */
+export const PAGE_TITLE_STYLE_RENDER_VERSION = 32;
 
 /** Render version from which a split or centered hero's aspect ratio shapes its image, not the whole hero (tier1-blocks.ts). */
 export const HERO_IMAGE_ASPECT_RENDER_VERSION = 31;
