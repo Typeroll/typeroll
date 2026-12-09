@@ -277,6 +277,24 @@ describe('the page conversion API', () => {
     expect(calls.gtag).toEqual([]);
   });
 
+  it('cleans text values by replacing control characters and collapsing whitespace, keeping the letter s', () => {
+    const { window, calls } = page({});
+    api(window).report({ event_id: 'booking-sss', meta_event: 'Schedule', content_name: '  Stress\u0001 test\n\tsession  ' });
+    expect(calls.fbq[0]?.[2]).toEqual(expect.objectContaining({ content_name: 'Stress test session' }));
+  });
+
+  it('reaches the page as script text a browser can parse', () => {
+    // BaseLayout writes the script into HTML, where a raw NUL becomes U+FFFD and breaks the whole script.
+    expect(CONVERSIONS_RUNTIME_JS).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/);
+    const window = new Window({ url: 'https://site.example.test/' });
+    const errors: string[] = [];
+    window.addEventListener('error', (event) => errors.push(String((event as unknown as { message: string }).message)));
+    window.document.write(`<!doctype html><html data-tr-conversions='{"ga4":true}'><head><script>${CONVERSIONS_RUNTIME_JS}</script></head><body></body></html>`);
+    const script = window.document.querySelector('script')!.textContent!;
+    expect(() => new Function(script)).not.toThrow();
+    expect(errors).toEqual([]);
+  });
+
   it('reports nothing where conversions are off', () => {
     const { window } = page({ conversions: null });
     expect((window as unknown as { typerollConversions?: Api }).typerollConversions).toBeUndefined();
