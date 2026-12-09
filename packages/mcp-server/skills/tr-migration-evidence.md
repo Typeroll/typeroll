@@ -172,7 +172,9 @@ block. Record and report it. Check these five causes first:
    and base styles on `body`, links and headings (`-webkit-font-smoothing`,
    `line-height`, `text-decoration`) with the source. If the difference comes
    from Typeroll's base CSS, check Site settings and the render versions first
-   (`read_site_settings` → `render.upgrades`).
+   (`read_site_settings` → `render.upgrades`). Headings that break at other
+   words than the source's: Typeroll balances H1 to H4 by default; set
+   `fonts.heading_wrap: "wrap"` when the source fills each line.
 2. **A replaced control ignores the block's settings.** A capability can swap a
    field for a provider element (address suggestions). Compare that control
    with a plain field in the same block: border, radius, height, background,
