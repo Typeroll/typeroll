@@ -20,9 +20,12 @@ export const LIST_FILTER_FIELDS: FieldDefinition[] = [
       { name: 'label', type: 'text', label: 'Label' },
       { name: 'control', type: 'select', label: 'Control', options: ['select', 'buttons'], option_labels: ['Menu', 'Buttons'], default: 'select' },
       { name: 'all_label', type: 'text', label: 'Text for no choice' },
+      { name: 'label_visibility', type: 'select', label: 'Label', options: ['visible', 'hidden'], option_labels: ['Shown', 'Hidden (screen readers only)'], default: 'visible', help: 'A hidden label is still read out by screen readers. Name the choice in "Text for no choice" so sighted visitors see what the filter is.' },
+      { name: 'order', type: 'select', label: 'Choice order', options: ['alphabetical', 'list'], option_labels: ['Alphabetical', 'List order'], default: 'alphabetical', help: 'List order: pages a reference field points to keep their order in the site (sort order), other values the order the items first show them.' },
     ] },
   { name: 'filter_empty_text', type: 'text', label: 'Text when no item matches the visitor\'s choice' },
   { name: 'filter_button_style_id', type: 'style', label: 'Filter button style', style_target: 'button', help: 'The chosen button is `&[aria-pressed="true"]` in the style\'s advanced CSS.' },
+  { name: 'filter_select_style_id', type: 'style', label: 'Filter menu style', style_target: 'container', help: 'Border, padding, radius, background and text of the filter menus (`select`). Replaces their default look.' },
 ];
 
 export const LIST_DATE_FIELDS: FieldDefinition[] = [
@@ -32,7 +35,13 @@ export const LIST_DATE_FIELDS: FieldDefinition[] = [
   { name: 'hide_section_when_empty', type: 'boolean', label: 'Hide the whole section when the list is empty', default: false, help: 'Hides the section the list is in, with its heading and buttons. Outside a section only the list is hidden.' },
 ];
 
-export interface VisitorFilter { field: string; label: string; control: 'select' | 'buttons'; allLabel: string }
+export interface VisitorFilter {
+  field: string; label: string; control: 'select' | 'buttons'; allLabel: string;
+  /** Read out by screen readers only. */
+  labelHidden?: boolean;
+  /** 'list': referenced pages by their sort order, other values by first appearance. */
+  order?: 'alphabetical' | 'list';
+}
 export interface ListView {
   filters: VisitorFilter[];
   condition: '' | 'upcoming' | 'past';
@@ -43,6 +52,8 @@ export interface ListView {
   live: boolean;
   emptyText: string;
   buttonClass: string;
+  /** ` class` of the filter menus' style, or ''. */
+  selectClass: string;
   timeZone: string;
   now: number;
 }
@@ -50,6 +61,7 @@ export interface ListView {
 type Values = Record<string, unknown>;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const isOn = (value: unknown) => value === true || value === 'true';
+const styleClass = (value: unknown) => STYLE_ID_PATTERN.test(text(value)) ? ` ${styleClassName(text(value))}` : '';
 
 /** The list's view settings, or null when it has none. */
 export function listView(data: Values, options: { language?: unknown; site?: { time_zone?: unknown; language?: unknown }; now?: Date; paginated?: boolean }): ListView | null {
@@ -57,13 +69,17 @@ export function listView(data: Values, options: { language?: unknown; site?: { t
   const filters = options.paginated || !Array.isArray(data.visitor_filters) ? [] : data.visitor_filters
     .filter((row): row is Values => Boolean(row) && typeof row === 'object' && text((row as Values).field) !== '')
     .slice(0, MAX_VISITOR_FILTERS)
-    .map((row): VisitorFilter => ({ field: text(row.field), label: text(row.label) || text(row.field), control: row.control === 'buttons' ? 'buttons' : 'select', allLabel: text(row.all_label) || interactionText(language, 'all') }));
+    .map((row): VisitorFilter => ({
+      field: text(row.field), label: text(row.label) || text(row.field), control: row.control === 'buttons' ? 'buttons' : 'select', allLabel: text(row.all_label) || interactionText(language, 'all'),
+      ...(row.label_visibility === 'hidden' ? { labelHidden: true } : {}),
+      ...(row.order === 'list' ? { order: 'list' as const } : {}),
+    }));
   const startField = text(data.date_start_field);
   const condition = startField && (data.date_condition === 'upcoming' || data.date_condition === 'past') ? data.date_condition : '';
   const hideSection = isOn(data.hide_section_when_empty);
   const live = isLiveList(data);
   if (!filters.length && !condition && !hideSection && !live) return null;
-  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, live, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), buttonClass: STYLE_ID_PATTERN.test(text(data.filter_button_style_id)) ? ` ${styleClassName(text(data.filter_button_style_id))}` : '', timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
+  return { filters, condition, startField, endField: text(data.date_end_field), hideSection, live, emptyText: text(data.filter_empty_text) || interactionText(language, 'no_matches'), buttonClass: styleClass(data.filter_button_style_id), selectClass: styleClass(data.filter_select_style_id), timeZone: siteTimeZone(options.site), now: (options.now ?? new Date()).getTime() };
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -150,7 +166,11 @@ export function initiallyShown(items: Values[], view: ListView, limit: number | 
   return shown;
 }
 
-export interface FilterChoice { value: string; label: string }
+export interface FilterChoice {
+  value: string; label: string;
+  /** The referenced page's sort order, for a filter in list order. */
+  rank?: number;
+}
 export type PageLookup = (config: { ids: string[] }) => Values[];
 
 /**
@@ -170,7 +190,11 @@ export function listChoices(items: Values[], filters: VisitorFilter[], pages?: P
     const references = found.size > 0 || items.some(item => expanded(item) !== null);
     return rows.map(row => [...new Map(row.flatMap((value): Array<[string, FilterChoice]> => {
       const page = found.get(value);
-      if (page) { const token = text(page.slug) || value; return [[token, { value: token, label: text(page.title) || value }]]; }
+      if (page) {
+        const token = text(page.slug) || value;
+        const rank = typeof page.sort_order === 'number' && Number.isFinite(page.sort_order) ? { rank: page.sort_order } : {};
+        return [[token, { value: token, label: text(page.title) || value, ...rank }]];
+      }
       return references ? [] : [[value, { value, label: value }]];
     })).values()]);
   });
@@ -189,24 +213,36 @@ export function listItemAttributes(item: Values, index: number, view: ListView, 
   return attrs;
 }
 
-/** One filter's choices over all records, in reading order. */
-export function filterOptions(choices: FilterChoice[][][], index: number, language: unknown): FilterChoice[] {
+/**
+ * One filter's choices over all records: alphabetical, or in list order
+ * (pages with a sort order first, by it; the rest as the records first show
+ * them). Array sort is stable, so equal ranks keep reading order.
+ */
+export function filterOptions(choices: FilterChoice[][][], index: number, language: unknown, order: VisitorFilter['order'] = 'alphabetical'): FilterChoice[] {
+  const unique = [...new Map(choices.flatMap(item => item[index] ?? []).map(choice => [choice.value, choice])).values()];
+  const rank = (choice: FilterChoice) => choice.rank ?? Number.MAX_VALUE;
+  if (order === 'list') return unique.sort((a, b) => rank(a) - rank(b));
   const collator = new Intl.Collator(typeof language === 'string' && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*$/.test(language) ? language : undefined, { numeric: true });
-  return [...new Map(choices.flatMap(item => item[index] ?? []).map(choice => [choice.value, choice])).values()].sort((a, b) => collator.compare(a.label, b.label));
+  return unique.sort((a, b) => collator.compare(a.label, b.label));
 }
+
+/** Visually hidden, still read out: no stylesheet rule, so pages without a hidden label keep their CSS. */
+const HIDDEN_LABEL = ' style="position:absolute;inline-size:1px;block-size:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0"';
 
 /** The controls of every filter. A filter with fewer than two offers nothing to choose. */
 function filterControls(view: ListView, choices: FilterChoice[][][], id: string, language: unknown, live = false): string {
   const controls = view.filters.map((filter, index) => {
-    const options = filterOptions(choices, index, language);
+    const options = filterOptions(choices, index, language, filter.order);
+    const hidden = filter.labelHidden ? HIDDEN_LABEL : '';
     // A live list may get its choices later.
     if (options.length < 2 && !live) return '';
     const all: FilterChoice = { value: '', label: filter.allLabel };
     if (filter.control === 'buttons') {
-      return `<div class="tr-list-filter" role="group" aria-labelledby="${id}-f${index}"><span class="tr-list-filter-label" id="${id}-f${index}">${escape(filter.label)}</span><span class="tr-list-filter-buttons">${[all, ...options]
+      return `<div class="tr-list-filter" role="group" aria-labelledby="${id}-f${index}"><span class="tr-list-filter-label" id="${id}-f${index}"${hidden}>${escape(filter.label)}</span><span class="tr-list-filter-buttons">${[all, ...options]
         .map(option => `<button type="button" class="tr-list-filter-button${view.buttonClass}" data-tr-filter="${index}" data-value="${escape(option.value)}" aria-pressed="${option.value === ''}">${escape(option.label)}</button>`).join('')}</span></div>`;
     }
-    return `<label class="tr-list-filter"><span class="tr-list-filter-label">${escape(filter.label)}</span><select data-tr-filter="${index}" autocomplete="off">${[all, ...options]
+    const select = view.selectClass ? ` class="${view.selectClass.trim()}"` : '';
+    return `<label class="tr-list-filter"><span class="tr-list-filter-label"${hidden}>${escape(filter.label)}</span><select${select} data-tr-filter="${index}" autocomplete="off">${[all, ...options]
       .map(option => `<option value="${escape(option.value)}">${escape(option.label)}</option>`).join('')}</select></label>`;
   }).join('');
   // Controls need JavaScript; the list is complete without it.

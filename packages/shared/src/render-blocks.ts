@@ -1280,7 +1280,7 @@ function renderRepeaterItems(
     return emptyAlign ? `<div class="tr-repeater-empty tr-repeater-empty--${emptyAlign}">${html}</div>` : html;
   };
   const renderedItems: string[] = [];
-  const liveChoices = key ? view!.filters.map((_filter, index) => filterOptions(choices, index, language).map((choice): [string, string] => [choice.value, choice.label])) : [];
+  const liveChoices = key ? view!.filters.map((filter, index) => filterOptions(choices, index, language, filter.order).map((choice): [string, string] => [choice.value, choice.label])) : [];
   const inView = (html: string) => view ? wrapListView(html, view, {
     id: sanitizeCssId(block.id), limit, choices, shown: shown!.size, language,
     liveUrl: key ? liveListAddress(options.context?.site?.live_base_url, key) : null, liveHash: key ? liveListHash(renderedItems, liveChoices) : '',

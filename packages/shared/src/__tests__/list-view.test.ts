@@ -107,6 +107,24 @@ describe('visitor filters', () => {
     expect(renderBlocks([coworkers({ filter_button_style_id: 'button-secondary' })], options())).toContain('class="tr-list-filter-button s-button-secondary"');
     expect(renderBlocks([coworkers({ filter_button_style_id: '"><x' })], options())).not.toContain('<x');
   });
+  it('hide a label from sight only, style the menus and keep pages in their order, when asked', () => {
+    const ordered = pages.map(entry => entry.id === 'skane' ? { ...entry, sort_order: 2 } : entry.id === 'ostergotland' ? { ...entry, sort_order: 1 } : entry) as Page[];
+    const html = renderBlocks([coworkers({
+      visitor_filters: [{ field: 'areas', label: 'Län', label_visibility: 'hidden', order: 'list' }, { field: 'team', label: 'Team', control: 'buttons', label_visibility: 'hidden', order: 'list' }],
+      filter_select_style_id: 'field',
+    })], options({ pageSource: createPageSource(types, ordered) }));
+    // Hidden from sight, still the label screen readers read out.
+    expect(html).toMatch(/<label class="tr-list-filter"><span class="tr-list-filter-label" style="position:absolute;[^"]*clip-path:inset\(50%\)[^"]*">Län<\/span><select class="s-field" data-tr-filter="0"/);
+    expect(html).toMatch(/<span class="tr-list-filter-label" id="list-f1" style="position:absolute;[^"]*">Team<\/span>/);
+    // Pages by their sort order; plain values as the records first show them (Anna: Sälj, Bo: Ekonomi).
+    expect(html).toContain('<option value="">Alla</option><option value="ostergotland">Östergötland</option><option value="skane">Skåne</option></select>');
+    expect(html.indexOf('data-value="Sälj"')).toBeLessThan(html.indexOf('data-value="Ekonomi"'));
+    // Without the settings the controls are as before: alphabetical, no style, no hidden label.
+    const plain = renderBlocks([coworkers()], options({ pageSource: createPageSource(types, ordered) }));
+    expect(plain).toContain('<option value="skane">Skåne</option><option value="ostergotland">Östergötland</option>');
+    expect(plain).not.toContain('style="position:absolute');
+    expect(plain.indexOf('data-value="Ekonomi"')).toBeLessThan(plain.indexOf('data-value="Sälj"'));
+  });
   it('escape values and labels', () => {
     const evil = { id: 'r', type: 'core/repeater', data: { source_type: 'static', item_block: 'core/testimonial', visitor_filters: [{ field: 'g', label: '<b>"x' }], items: [{ quote: 'a', g: '"><img src=x onerror=1>' }, { quote: 'b', g: 'B' }] } } as Block;
     const html = renderBlocks([evil], options());
