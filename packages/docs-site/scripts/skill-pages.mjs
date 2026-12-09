@@ -39,6 +39,7 @@ const LABELS = [
   ['tr-migrate-multisite', 'Migrate a multisite'],
   ['tr-migrate-astro', 'Migrate from Astro'],
   ['tr-import-url', 'Import from URL'],
+  ['tr-demo-site', 'Demo site'],
 ];
 
 function parseSkill(file, source) {
