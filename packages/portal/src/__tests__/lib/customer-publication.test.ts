@@ -1,3 +1,4 @@
+import { SITE_PREVIEW_BRANCH } from '../../../../../scripts/lib/static-publication.mjs';
 import { resolvePublicationReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -265,7 +266,7 @@ it('resolves the selected version without writing main and handles provider retr
   const branchArgs = { ...args, versionId: 'design' };
   expect(await executeCustomerPublication(branchArgs)).toBe('waiting');
   const request = mocks.push.mock.calls[0][1];
-  expect(request.branch).toBe('version-design');
+  expect(request.branch).toBe(SITE_PREVIEW_BRANCH);
   expect((await getStore().getDoc<any>(jobPath)).git_publication.website_host).toMatch(/\.sites\.example\.com$/);
   expect((await getStore().getDoc<any>(jobPath)).git_publication.website_host).not.toContain('media.example.net');
   const frozen = JSON.parse(request.files['publication.json']);
@@ -275,7 +276,7 @@ it('resolves the selected version without writing main and handles provider retr
   expect(mocks.push).toHaveBeenCalledTimes(1);
   expect((await getStore().getDoc<any>(paths.version('org', 'site', 'main'))).last_deployed_at).toBeUndefined();
   await getStore().updateDoc(jobPath, { version_id: 'design' });
-  complete('version-design'); mocks.probe.mockResolvedValue(true);
+  complete(SITE_PREVIEW_BRANCH); mocks.probe.mockResolvedValue(true);
   await executeCustomerPublication(branchArgs);
   expect(await previewPublicationImpact('org', 'site', 'design')).toMatchObject({ comparison: 'verified_snapshot', total: 0 });
   await getStore().updateDoc(`${paths.pages('org', 'site')}/home`, { html_content: '<p>Main change hidden by branch override</p>' });
@@ -294,17 +295,31 @@ async function longVersion(id: string) {
   return { ...args, versionId: id };
 }
 
-it('gives two long versions distinct branches within Cloudflare\'s 28-character alias, instead of refusing one', async () => {
-  const { versionGitBranch } = await import('../../../../../scripts/lib/static-publication.mjs');
-  const [first, second] = ['seo-sharing-render-refresh-2026-11-04', 'seo-sharing-render-refresh-2026-12-01'].map(versionGitBranch);
-  expect(first).toMatch(/^version-seo-sharing-r-[a-f0-9]{6}$/);
-  expect(first).not.toBe(second);
-  expect(Math.max(first.length, second.length)).toBeLessThanOrEqual(28);
-  expect(versionGitBranch('design')).toBe('version-design');
-  await getStore().setDoc(paths.version('org', 'site', 'seo-sharing-render-refresh-2026-12-01'), { kind: 'branch', base_version_id: 'main' });
-  const versionArgs = await longVersion('seo-sharing-render-refresh-2026-11-04');
-  expect(await executeCustomerPublication(versionArgs)).toBe('waiting');
-  expect(mocks.push.mock.calls[0][1].branch).toBe(first);
+it('serves different CMS versions at the same static preview address and clears the previous version’s link', async () => {
+  const store = getStore();
+  const firstVersion = 'seo-sharing-render-refresh-2026-11-04';
+  const secondVersion = 'seo-sharing-render-refresh-2026-12-01';
+  const first = await longVersion(firstVersion);
+  const initial = await store.getDoc<any>(jobPath);
+  await store.setDoc(paths.version('org', 'site', secondVersion), { kind: 'branch', base_version_id: 'main' });
+  const second = { ...first, jobId: 'second-preview', versionId: secondVersion };
+  const secondPath = paths.deploy('org', 'site', second.jobId);
+  await store.setDoc(secondPath, { ...initial, id: second.jobId, version_id: secondVersion });
+  expect(await executeCustomerPublication(first)).toBe('waiting');
+  expect(await executeCustomerPublication(second)).toBe('deferred');
+  expect(mocks.push.mock.calls[0][1].branch).toBe(SITE_PREVIEW_BRANCH);
+  complete(SITE_PREVIEW_BRANCH); mocks.probe.mockResolvedValue(true);
+  expect(await executeCustomerPublication(first)).toBe('ran');
+  const firstAddress = (await store.getDoc<any>(paths.version('org', 'site', firstVersion))).deploy_url;
+  expect(firstAddress).toMatch(/^https:\/\/preview-site-/);
+  mocks.deployment = null;
+  expect(await executeCustomerPublication(second)).toBe('waiting');
+  expect(mocks.push.mock.calls[1][1].branch).toBe(SITE_PREVIEW_BRANCH);
+  complete(SITE_PREVIEW_BRANCH);
+  expect(await executeCustomerPublication(second)).toBe('ran');
+  expect(await store.getDoc<any>(paths.version('org', 'site', firstVersion))).toMatchObject({ deploy_url: null });
+  expect(await store.getDoc<any>(paths.version('org', 'site', secondVersion))).toMatchObject({ deploy_url: firstAddress });
+  expect(await store.getDoc<any>(paths.version('org', 'site', 'main'))).not.toHaveProperty('last_deployed_at');
 });
 
 it.each([false, true])('keeps live redirect hosts out of a Version publication, including a resumed checkpoint (%s)', async staleCheckpoint => {
@@ -341,8 +356,7 @@ it.each([false, true])('keeps live redirect hosts out of a Version publication, 
 it('stops with a clear error when an activated test address does not serve a build its branch alias serves', async () => {
   const versionArgs = await longVersion('seo-sharing-render-refresh-2026-11-04');
   expect(await executeCustomerPublication(versionArgs)).toBe('waiting');
-  const { versionGitBranch } = await import('../../../../../scripts/lib/static-publication.mjs');
-  const branch = versionGitBranch('seo-sharing-render-refresh-2026-11-04');
+  const branch = SITE_PREVIEW_BRANCH;
   complete(branch);
   mocks.deployment.aliases = [`https://${branch}.${project}.pages.dev`];
   // The build answers on Cloudflare's addresses; the test address does not.

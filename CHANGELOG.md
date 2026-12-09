@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.99
+
+- Share a signed preview from the Site overview without a build. On customer-owned Cloudflare Pages, static previews share one address per Site. A new preview replaces the previous revision at that address and triggers cleanup of superseded builds.
+
 ## 0.3.98
 
 - The form conversion script (`window.typerollConversions`) runs again on every published page with conversions on. Since conversions came in 0.3.29 the inline script reached the browser with raw control characters and `/s+/` in place of its escapes, so it stopped with a SyntaxError and no form sent `generate_lead` to Google Analytics or `Lead` to the Meta pixel; submissions themselves were stored. The fix restores the intended script on every render version, so published pages change only when they are published again. A test now checks that every inline script Core ships parses and holds no control characters.

@@ -35,8 +35,12 @@ Draft content and private configuration are excluded. Supported public content
 is rendered by the vendored Core renderer, rather than a second synthetic
 renderer. Unsupported content fails validation.
 
-`main` is the site's production branch. A Typeroll version publishes to its own
-`version-<id>` branch and preview address. Content merges happen in Typeroll.
+`main` is the site's production branch. New static previews share a reserved
+Git branch and a `preview-site-…` address per Site, with one publication
+lease for that address. The selected CMS version stays in the frozen source.
+After verification, Typeroll removes superseded unaliased deployments on that
+branch. Previously frozen per-version jobs can still finish at their original
+addresses. Content merges happen in Typeroll.
 Subsequent edits do not alter an in-flight publication snapshot. Complete Git
 trees remove obsolete generated files; ref updates preserve history and never
 force-push over a concurrent change.

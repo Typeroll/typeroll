@@ -3,6 +3,7 @@ import { paths, usesCustomerPublishing, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { buildTasksPath, type BuildTask } from '../builds/queue';
 import { ConnectionError } from './connections';
+import { previewTargetId, SITE_PREVIEW_TARGET } from './site-preview';
 import type { GitJob } from './customer-runner';
 
 const unavailable = () => new ConnectionError('This deployment cannot resume verification. A finished, already-served publication with unchanged hosting is required.', 409, 'verification_retry_unavailable');
@@ -32,9 +33,11 @@ export async function assertVerificationRetry(org: string, site: string, job: Gi
   const currentSite = await store.getDoc<Site>(paths.site(org, site));
   if (!currentSite || !usesCustomerPublishing(currentSite)) throw unavailable();
   const jobs = await store.listDocs<GitJob>(paths.deploys(org, site));
-  if (jobs.some(other => other.id !== job.id && other.version_id === job.version_id &&
+  const targetId = previewTargetId(job.version_id, publication);
+  if (jobs.some(other => other.id !== job.id && !other.dry_run &&
+      (targetId === SITE_PREVIEW_TARGET ? previewTargetId(other.version_id, other.git_publication) === targetId : other.version_id === job.version_id) &&
       (other.started_at >= job.started_at || ['queued', 'running'].includes(other.status)))) throw unavailable();
-  const target = await store.getDoc<any>(`${paths.site(org, site)}/publishing_targets/${job.version_id}`);
+  const target = await store.getDoc<any>(`${paths.site(org, site)}/publishing_targets/${targetId}`);
   if (target?.last_publication && target.last_publication.content_cutoff > publication.content_cutoff) throw unavailable();
   if (target?.job_id && target.job_id !== job.id && target.lease_until > Date.now()) throw unavailable();
   for (const key of [publication.build_task_key, ...(candidate ? [] : [publication.verification_task_key!])]) {

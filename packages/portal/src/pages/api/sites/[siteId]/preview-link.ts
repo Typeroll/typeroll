@@ -8,7 +8,7 @@ import { isolatedPreviewOrigin } from '../../../../lib/preview-origin';
 // permission on the site; read-only members preview inside the portal.
 
 import type { APIRoute } from 'astro';
-import { requireSiteAccess, requirePermission, json } from '../../../../lib/access';
+import { requireSiteAccess, requirePermission, resolveRequestedVersion, unknownVersionResponse, json } from '../../../../lib/access';
 import { signPreviewTicket, isPreviewSigningConfigured } from '../../../../lib/preview-signing';
 import { isRenderVersion, LATEST_RENDER_VERSION } from '@typeroll/shared';
 
@@ -18,7 +18,10 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const write = requirePermission(guard.value, 'write');
   if (!write.ok) return write.response;
   if (!isPreviewSigningConfigured()) return json({ error: 'Preview links are not configured on this server' }, 503);
-  const { site, versionId, owner_org_id } = guard.value;
+  const { site, owner_org_id } = guard.value;
+  const selected = await resolveRequestedVersion(owner_org_id, site.id, new URL(request.url).searchParams.get('version') ?? guard.value.versionId);
+  if (!selected.ok) return unknownVersionResponse(selected.requested);
+  const { versionId } = selected;
   const body = (await request.json().catch(() => ({}))) as { path?: unknown; render_version?: unknown };
   if (body.render_version !== undefined && !isRenderVersion(body.render_version)) {
     return json({ error: `render_version must be an integer from 1 to ${LATEST_RENDER_VERSION}` }, 400);

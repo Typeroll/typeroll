@@ -55,7 +55,7 @@ export const pageEditorHref = (siteId: string, pageId: string, blockId?: string)
  */
 export function isAssignedSiteAddress(host: string | null | undefined, project?: string | null): boolean {
   if (!host) return false;
-  const label = host.toLowerCase().split('.')[0].replace(/^v-[0-9a-f]{8}-/, '');
+  const label = host.toLowerCase().split('.')[0].replace(/^(?:v-[0-9a-f]{8}-|preview-)/, '');
   const id = project?.toLowerCase().match(/^typeroll-([0-9a-f]+)$/)?.[1];
   if (id) return label === `site-${id}`;
   return /^site-[0-9a-f]{16}$/.test(label);

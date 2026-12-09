@@ -25,7 +25,7 @@ import { hostingDns } from './hosting-dns';
 import { purgePublicationHost } from './publication-cache';
 import { recoverPublicationCache, type CacheRecovery } from './cache-recovery';
 import { randomUUID } from 'node:crypto';
-import { paths, CORE_BLOCK_TYPES, type DeployJob, type Site } from '@typeroll/shared';
+import { paths, CORE_BLOCK_TYPES, type DeployJob, type Site, type SiteVersion } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
@@ -77,6 +77,7 @@ import { finalizeDirectUpload } from '../builds/upload';
 import { claimCloudflareResource, generatedCloudflareNames } from './cloudflare-account-claims';
 import { prepareStaticProject, saveStaticPublicationVerification, verifyStaticBatch, verifyCustomerCandidate, type CustomerVerification } from '../builds/publication';
 import { measurePublicationStep, withPublicationCoordinatorTiming } from './coordinator-timing';
+import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneReplacedSitePreviews } from './site-preview';
 import { freezeShareMediaFallback } from './share-media-plan';
 import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
 
@@ -128,7 +129,7 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
   return failing?.host ?? null;
 }
 
-interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication }
+interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication; preview_version_id?: string }
 export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport };
 // These spans measure scheduling RPCs, never time sleeping for a remote build.
 const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
@@ -151,7 +152,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const domains = await getSiteDomains(args.orgId, args.siteId);
     if (domains.cutover_approved_revision !== domains.revision || domains.candidate?.id !== job.git_publication?.publication_id || job.git_publication?.domain_revision !== domainPublicationRevision(domains)) return 'ran';
   }
-  const targetPath = `${paths.site(args.orgId, args.siteId)}/publishing_targets/${args.versionId}`;
+  const targetId = args.dryRun ? args.versionId : previewTargetId(args.versionId, job.git_publication);
+  const sharedPreview = targetId === SITE_PREVIEW_TARGET;
+  const targetPath = `${paths.site(args.orgId, args.siteId)}/publishing_targets/${targetId}`;
   const lease = randomUUID();
   await store.createDocIfMissing(targetPath, { job_id: null, lease_id: null, lease_until: 0 });
   const previousOwner = await store.getDoc<Target>(targetPath);
@@ -311,7 +314,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const finished = new Date().toISOString();
     const stillOwned = await measurePublicationStep('finish_status', () => store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease && target.lease_until > Date.now(), { lease_until: Date.now() + 60_000 }));
     if (!stillOwned) return 'deferred';
-    await measurePublicationStep('finish_status', () => store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}` }));
+    const versionPath = paths.version(args.orgId, args.siteId, args.versionId);
+    const deployed = { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}` };
+    if (!sharedPreview) await measurePublicationStep('finish_status', () => store.updateDoc(versionPath, deployed));
     if (args.versionId === 'main') {
       const currentDomains = await getSiteDomains(args.orgId, args.siteId);
       const active = { ...domains.desired, website_host: publication.website_host };
@@ -332,13 +337,44 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
     }
     await measurePublicationStep('finish_media_ledger', () => recordPublishedMedia(args.orgId, args.siteId, frozen.media_manifest?.entries ?? [], { main: args.versionId === 'main' }));
-    await measurePublicationStep('finish_status', () => store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { last_publication: publication }));
+    if (sharedPreview) {
+      // The shared lease and both version links live in the same site shard.
+      // Updating them together makes a resumed job safe after a crash.
+      await assertLease();
+      const [target, version] = await Promise.all([store.getDoc<Target>(targetPath), store.getDoc<SiteVersion>(versionPath)]);
+      if (!target || target.lease_id !== lease) return 'deferred';
+      if (!version) throw new ConnectionError('The version was removed before the static preview finished.', 409, 'preview_version_removed');
+      const effects = [{ path: versionPath, expected: version, data: deployed as Record<string, unknown> }];
+      if (target.preview_version_id && target.preview_version_id !== args.versionId) {
+        const previousPath = paths.version(args.orgId, args.siteId, target.preview_version_id);
+        const previous = await store.getDoc<SiteVersion>(previousPath);
+        if (previous && previous.deploy_url === `https://${target.last_publication?.website_host}`) {
+          effects.push({ path: previousPath, expected: previous, data: { deploy_url: null, last_deployed_at: null, last_deployed_content_at: null } });
+        }
+      }
+      const updated = await measurePublicationStep('finish_status', () => store.compareAndReplaceDoc(targetPath, target,
+        { ...target, last_publication: publication, preview_version_id: args.versionId }, effects));
+      if (!updated) return checkpoint('saving the verified static preview');
+    } else {
+      await measurePublicationStep('finish_status', () => store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { last_publication: publication }));
+    }
     await assertLease();
     await measurePublicationStep('finish_status', () => completeDomainCutover(args.orgId, args.siteId, publication.publication_id));
     const media = await measurePublicationStep('finish_media_check', () => afterPublicationMediaCheck(publication.website_host));
     await measurePublicationStep('finish_status', () => store.updateDoc(jobPath, { status: 'succeeded', phase: 'live', deploy_url: `https://${publication.website_host}`, verification_message: null, static_probe: null, finished_at: finished,
       ...media.fields, ...(media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message } : {}) }));
     terminal = true;
+    if (sharedPreview && !job.verification_retry && publication.deployment_id) {
+      try {
+        const provider = await cloudflareClient(args.orgId, fetch, undefined, publication.hosting_group_id ?? 'default');
+        const projectRoot = `/accounts/${publication.account_id}/pages/projects/${publication.project}`;
+        await measurePublicationStep('preview_cleanup', () =>
+          pruneReplacedSitePreviews(provider, projectRoot, publication.project, publication.deployment_id!, assertLease));
+      } catch (error) {
+        console.warn(JSON.stringify({ event: 'superseded_preview_cleanup_failed', site_id: args.siteId, job_id: args.jobId,
+          ...(error instanceof ProviderError ? { status: error.status, codes: error.codes } : {}) }));
+      }
+    }
     await measurePublicationStep('finish_live_lists', () => refreshLiveListsAfterPublication(args.orgId, args.siteId, args.versionId));
     return 'ran';
   };
@@ -346,7 +382,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await store.updateDoc(jobPath, { coordinator_observed_at: new Date().toISOString() });
     if (job.bulk_rollback_required && job.git_publication) {
       const pub = job.git_publication;
-      const ready = await rollbackBulkRedirects({ org: args.orgId, account: pub.account_id, site: args.siteId, version: args.versionId,
+      const ready = await rollbackBulkRedirects({ org: args.orgId, account: pub.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
         host: pub.website_host, publication: pub.publication_id, job: jobPath }, await cloudflareClient(args.orgId, fetch, undefined, pub.hosting_group_id ?? 'default'));
       if (!ready) return await waitForPublicationCondition(jobPath, 'restoring static redirect overflow');
       await store.updateDoc(jobPath, { status: 'failed', phase: 'previous traffic restored', error: job.bulk_rollback_error ?? 'The traffic switch was rolled back.', bulk_rollback_required: false, finished_at: new Date().toISOString() });
@@ -422,7 +458,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const domains = preparingDomain || applyingApprovedDomains ? savedDomains : activePublicationDomains(savedDomains, site?.publishing_migration?.website_host);
     liveHostBefore = savedDomains.active?.website_host ?? null;
     preparingDomain ||= args.versionId === 'main' && hasPendingPublishedDomains(savedDomains);
-    const fallback = `${args.versionId === 'main' ? '' : `v-${digest(args.versionId).slice(0, 8)}-`}${generatedCloudflareNames(args.orgId, args.siteId).site_label}.${group.sites_domain}`;
+    const siteLabel = generatedCloudflareNames(args.orgId, args.siteId).site_label!;
+    const fallback = `${publicationAddressLabel(siteLabel, args.versionId)}.${group.sites_domain}`;
     if (!preparingDomain && (!domains.desired.website_host || domains.desired.website_host === fallback)) domains.dns_mode = group.dns_mode;
     // A prepared candidate cannot replace content published after its source snapshot.
     if (job.publication_intent === 'domain_prepare' && !job.git_publication && (!job.source_publication?.publication_id || acquired.last_publication?.publication_id !== job.source_publication.publication_id)) {
@@ -442,13 +479,12 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (!publication) {
       await store.updateDoc(jobPath, { status: 'running', phase: 'freezing source', execution_backend: 'customer_git' });
       if (job.publication_intent === 'domain_prepare' && job.domain_revision !== domainPublicationRevision(domains)) throw new ConnectionError('Domain settings changed. Prepare a new candidate.', 409);
-      const priorPublication = job.source_publication ?? acquired.last_publication;
+      const priorPublication = job.source_publication ?? (sharedPreview && acquired.preview_version_id !== args.versionId ? null : acquired.last_publication);
       const prior = priorPublication?.snapshot_job_id ? await measurePublicationStep('snapshot_read', () => readSnapshot({ ...args, jobId: priorPublication.snapshot_job_id! }, priorPublication)) : null;
       const contentCutoff = job.publication_intent === 'domain_prepare' ? priorPublication!.content_cutoff : new Date().toISOString();
       const generated = generatedCloudflareNames(args.orgId, args.siteId);
-      const fallbackHost = `${args.versionId === 'main' ? '' : `v-${digest(args.versionId).slice(0, 8)}-`}${generated.site_label}.${group.sites_domain}`;
-      const host = args.versionId === 'main' && domains.desired.website_host ||
-        `${args.versionId === 'main' ? '' : `v-${digest(args.versionId).slice(0, 8)}-`}${generated.site_label}.${group.sites_domain}`;
+      const fallbackHost = fallback;
+      const host = (args.versionId === 'main' && domains.desired.website_host) || fallbackHost;
       // Redirect hosts belong to the live website host only, never to version addresses.
       const redirectHosts = args.versionId === 'main' && domains.desired.website_host === host ? domains.desired.redirect_hosts ?? [] : [];
       let frozen: Record<string, any>;
@@ -479,6 +515,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         frozen = await measurePublicationStep('source_project', async () => projectStaticPublication({ ...resolved, site: { ...site, domain: host }, media: [], forms: publicRuntime.forms, extensions: publicRuntime.extensions.installations, publicRuntime }, {
           siteUrl: `https://${host}`, coreCommit: process.env.TYPEROLL_SOURCE_SHA ?? '', publishedAt: contentCutoff,
           noindex: args.versionId !== 'main' || host === fallbackHost, coreBlockTypes: CORE_BLOCK_TYPES,
+          sharedPreview: args.versionId !== 'main',
         }));
         // Project first: private fields, provenance and drafts must not reach a provider.
         const content = { version_id: resolved.versionId, pages: frozen.pages, content_types: frozen.contentTypes };
@@ -725,7 +762,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         return await waitForPublicationCondition(jobPath, 'retrying public verification');
       }
       const bulk = await readBulkPlan(jobPath, publication.bulk_redirects);
-      if (bulk.length && !await verifyBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: args.versionId,
+      if (bulk.length && !await verifyBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
         host: publication.website_host, publication: publication.publication_id, job: jobPath }, bulk)) {
         return await waitForPublicationCondition(jobPath, 'retrying public redirect verification');
       }
@@ -930,7 +967,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           await store.updateDoc(jobPath, { git_publication: publication });
         }
         const bulk = await measurePublicationStep('redirect_plan', () => readBulkPlan(jobPath, publication!.bulk_redirects));
-        if (!await measurePublicationStep('redirect_prepare', () => prepareBulkRedirects({ org: args.orgId, account: publication!.account_id, site: args.siteId, version: args.versionId,
+        if (!await measurePublicationStep('redirect_prepare', () => prepareBulkRedirects({ org: args.orgId, account: publication!.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
           host: publication!.website_host, publication: publication!.publication_id, job: jobPath }, bulk, cloudflare))) {
           await store.updateDoc(jobPath, { phase: 'preparing static redirect overflow' });
           return await waitForPublicationCondition(jobPath, 'preparing static redirect overflow');
@@ -1072,7 +1109,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const ready = (!preparation.validation_blocker || windowCandidate) &&
         (preparation.certificate_ready || preparation.has_existing_traffic === false || windowCandidate) && !redirectBlockers.length &&
         (!mediaPreparation || mediaPreparation.certificate_ready || mediaPreparation.has_existing_traffic === false);
-      if (!await releaseStagedBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: args.versionId,
+      if (!await releaseStagedBulkRedirects({ org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
         host: publication.website_host, publication: publication.publication_id, job: jobPath })) {
         return await waitForPublicationCondition(jobPath, 'releasing staged static redirect overflow');
       }
@@ -1105,7 +1142,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       throw new ConnectionError('The publication is missing its verified static redirect overflow plan. Retry the full publication.', 409, 'bulk_redirect_plan_missing');
     }
     if (preparingDomain && !publication.traffic_applied && publication.bulk_redirects && !await prepareBulkRedirects({ org: args.orgId, account: publication.account_id,
-      site: args.siteId, version: args.versionId, host: publication.website_host, publication: publication.publication_id, job: jobPath },
+      site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId, host: publication.website_host, publication: publication.publication_id, job: jobPath },
       await readBulkPlan(jobPath, publication.bulk_redirects), cloudflare)) {
       return await waitForPublicationCondition(jobPath, 'preparing static redirect overflow before traffic switch');
     }
@@ -1133,7 +1170,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       await recordDomainCutover(args.orgId, args.siteId, publication.publication_id, approved.hostname);
     }
     const bulkRules = await measurePublicationStep('redirect_plan', () => readBulkPlan(jobPath, publication!.bulk_redirects));
-    const bulkContext = { org: args.orgId, account: publication.account_id, site: args.siteId, version: args.versionId,
+    const bulkContext = { org: args.orgId, account: publication.account_id, site: args.siteId, version: sharedPreview ? SITE_PREVIEW_TARGET : args.versionId,
       host: publication.website_host, publication: publication.publication_id, job: jobPath };
     if (!await measurePublicationStep('bulk_activate', () => prepareBulkRedirects(bulkContext, bulkRules, cloudflare, true))) {
       await store.updateDoc(jobPath, { phase: 'activating static redirect overflow' });

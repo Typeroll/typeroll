@@ -562,8 +562,16 @@ portal's runtime; they are not the customer's Cloudflare or GitHub invoice.
 
 New customer-publishing sites use the assigned Hosting Group's site address base
 or their configured custom domain. They do not receive a permanent Typeroll
-subdomain. The `main` version uses the live branch; other versions use
-`version-<version-id>` branches and separate addresses.
+subdomain. The `main` version uses the live branch. For review, use
+`get_preview_link` or **Share a preview** on the Site overview. These render
+the selected version without a build.
+
+When you deploy another CMS version to customer-owned Cloudflare Pages, it
+shares one static preview address with the other versions of the Site. When a
+replacement is verified, Typeroll removes older unaliased builds from the
+shared preview branch. If Cloudflare defers cleanup, Typeroll tries again on
+a later successful build. Older version-specific addresses can still serve
+builds published before this behavior was introduced.
 
 A saved **Published** status is not a live-link guarantee. Wait for the job's
 public availability verification. Use [Publishing](../../guides/customer-publishing/)

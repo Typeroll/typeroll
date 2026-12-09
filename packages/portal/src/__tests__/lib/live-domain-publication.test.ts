@@ -41,8 +41,10 @@ beforeEach(async () => {
 it('reports the live domain first, then the temporary address, once a site is cut over', async () => {
   await site('moveria.es');
   expect(await publicationTargets('org', 'site')).toEqual({ production: true, live_domains: ['https://moveria.es'], targets: ['https://moveria.es', `https://${TEMPORARY}`] });
-  // Branch publications use their own noindexed version address, never the live domain.
-  expect(await publicationTargets('org', 'site', 'redesign')).toMatchObject({ production: false, live_domains: [], targets: [expect.stringMatching(/^https:\/\/v-[0-9a-f]{8}-site-[0-9a-f]+\.sites\.moveria\.com$/)] });
+  // Branch publications share one preview address, separate from the live domain.
+  const preview = { production: false, live_domains: [], targets: ['https://preview-' + TEMPORARY] };
+  expect(await publicationTargets('org', 'site', 'redesign')).toEqual(preview);
+  expect(await publicationTargets('org', 'site', 'another-redesign')).toEqual(preview);
 });
 
 it('reports only the temporary address before cutover', async () => {

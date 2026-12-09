@@ -1,3 +1,4 @@
+import { publicationAddressLabel, SITE_PREVIEW_TARGET } from './site-preview';
 // Exact redirect overflow stays static. Two account-wide lists stage immutable
 // contents, then one owned rule switches them. Build engines never receive
 // credentials for either operation.
@@ -149,9 +150,10 @@ async function retainedOwnership(org: string, publishing?: string): Promise<((it
       }
       if (site.publishing_migration?.website_host) held.add(site.publishing_migration.website_host);
       const label = generatedCloudflareNames(org, site.id).site_label!;
-      for (const version of new Set(['main', ...versions.map(item => item.id)])) {
-        owners.set(ownerKey(org, site.id, version), { site: site.id, version, held,
-          generated: `${version === 'main' ? '' : `v-${digest(version).slice(0, 8)}-`}${label}.` });
+      for (const version of new Set(['main', SITE_PREVIEW_TARGET, ...versions.map(item => item.id)])) {
+        const hostLabel = version === SITE_PREVIEW_TARGET ? publicationAddressLabel(label, version) :
+          `${version === 'main' ? '' : `v-${digest(version).slice(0, 8)}-`}${label}`;
+        owners.set(ownerKey(org, site.id, version), { site: site.id, version, held, generated: hostLabel + '.' });
       }
     }
     if (publishing && !owners.has(publishing)) throw new Error('The publishing Site or Version is missing from the ownership read');

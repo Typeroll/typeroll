@@ -43,6 +43,16 @@ export function publicationConfirmation(publication: PublicationTargetsView | nu
     };
   }
   const address = publication?.targets[0] ? hostOf(publication.targets[0]) : null;
+  if (address && /^preview-site-[a-f0-9]{16}\./.test(address)) {
+    return {
+      title: 'Build the static preview?',
+      body: [
+        `${address} will show this saved version. This build replaces the previous static preview at the same address.`,
+        keepWorking,
+      ],
+      confirmLabel: 'Build static preview',
+    };
+  }
   return {
     title: 'Publish the site?',
     body: [

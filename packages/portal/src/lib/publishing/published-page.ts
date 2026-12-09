@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { paths, publicContentPage, contentPagePath, pageMarkdown, type Page, type ContentType } from '@typeroll/shared';
+import { publicContentPage, contentPagePath, pageMarkdown, type Page, type ContentType } from '@typeroll/shared';
 import { pageUrlFromDoc } from '../page-paths';
-import { getStore } from '../datastore';
+import { versionPublication } from './site-preview';
 import { verifiedBaseline } from './impact-preview';
 import { publishedMarkdownToHtml } from './published-markdown-html';
 
@@ -88,8 +88,7 @@ export function publishedPageProjection(publication: Record<string, any>, pageId
 
 /** Reads only the last verified frozen source. Never overlays a working copy. */
 export async function readPublishedPage(orgId: string, siteId: string, versionId: string, pageId: string, bodyOptions: PublishedBodyOptions = {}) {
-  const target = await getStore().getDoc<{ last_publication?: unknown }>(`${paths.site(orgId, siteId)}/publishing_targets/${versionId}`);
-  const baseline = await verifiedBaseline(orgId, siteId, versionId, target?.last_publication);
+  const baseline = await verifiedBaseline(orgId, siteId, versionId, await versionPublication(orgId, siteId, versionId));
   if (!baseline.snapshot) return null;
   const page = publishedPageProjection(baseline.publication, pageId, bodyOptions);
   return page ? { ...page, publication_id: baseline.publication_id } : null;

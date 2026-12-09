@@ -12,7 +12,7 @@ import { getStore } from '../datastore';
 import { generatedCloudflareNames } from './cloudflare-account-claims';
 import { getSiteDomains } from './domain-config';
 import { siteHostingGroup } from './hosting-groups';
-import { digest } from './providers.mjs';
+import { publicationAddressLabel } from './site-preview';
 import { hostedDomains, hostedServingHost, isHostedSite } from './site-hosting';
 
 export const LIVE_DOMAIN_CONFIRMATION_CODE = 'live_domain_confirmation_required';
@@ -60,7 +60,7 @@ export async function publicationTargets(orgId: string, siteId: string, versionI
 
   const label = generatedCloudflareNames(orgId, siteId).site_label!;
   const group = await siteHostingGroup(orgId, siteId).catch(() => null);
-  const temporaryHost = group?.sites_domain ? `${main ? '' : `v-${digest(versionId).slice(0, 8)}-`}${label}.${group.sites_domain}` : null;
+  const temporaryHost = group?.sites_domain ? `${publicationAddressLabel(label, versionId)}.${group.sites_domain}` : null;
   const temporary = temporaryHost ? url(temporaryHost) : null;
   if (!main) return result([], [temporary], false);
 

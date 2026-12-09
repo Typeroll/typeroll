@@ -11,6 +11,7 @@ import { digest } from './providers.mjs';
 import { attributeConfigurationChanges } from './impact-attribution';
 import { completePublicationBuildForecast, forecastPublicationBuild, preparePublicationBuildForecast } from './build-forecast';
 import { publicationRendererDigest } from './source-tree';
+import { publicationAddressLabel, versionPublication } from './site-preview';
 import { estimateExtensionMarkup } from '../extensions/contract-markup';
 
 /** The addresses a publication's fingerprint records. */
@@ -62,8 +63,7 @@ export async function verifiedBaseline(orgId: string, siteId: string, versionId:
 /** A read-only estimate against this version's last verified source, never a failed candidate. */
 export async function previewPublicationImpact(orgId: string, siteId: string, versionId: string) {
   const store = getStore();
-  const target = await store.getDoc<any>(`${paths.site(orgId, siteId)}/publishing_targets/${versionId}`);
-  const reference = target?.last_publication;
+  const reference = await versionPublication(orgId, siteId, versionId);
   const baseline = await verifiedBaseline(orgId, siteId, versionId, reference);
   if (!baseline.snapshot) {
     const impact = compareImpact(null, { protocol: 2, org_id: orgId, site_id: siteId, version_id: versionId, core_commit: '', entries: [] }, true, baseline.reason);
@@ -78,10 +78,10 @@ export async function previewPublicationImpact(orgId: string, siteId: string, ve
   const domains = activePublicationDomains(savedDomains, site?.publishing_migration?.website_host);
   const prefix = digest(`${orgId}\0${siteId}`).slice(0, 16);
   const host = versionId === 'main' && domains.desired.website_host ||
-    `${versionId === 'main' ? '' : `v-${digest(versionId).slice(0, 8)}-`}site-${prefix}.${group.sites_domain}`;
+    `${publicationAddressLabel(`site-${prefix}`, versionId)}.${group.sites_domain}`;
   const current = projectStaticPublication({ ...resolved, site: { ...site, domain: host }, media: [], forms: runtime.forms, extensions: runtime.extensions.installations, publicRuntime: runtime }, {
     siteUrl: `https://${host}`, coreCommit: process.env.TYPEROLL_SOURCE_SHA ?? '', publishedAt: new Date().toISOString(),
-    noindex: versionId !== 'main' || host === `site-${prefix}.${group.sites_domain}`, coreBlockTypes: CORE_BLOCK_TYPES,
+    noindex: versionId !== 'main' || host === `site-${prefix}.${group.sites_domain}`, coreBlockTypes: CORE_BLOCK_TYPES, sharedPreview: versionId !== 'main',
   });
   // A build freezes the apps' markup before it fingerprints, so media used only there count as used here too.
   const markup = await estimateExtensionMarkup({ orgId, siteId, frozen: current, snapshot: runtime.extensions, prior: baseline.publication });
