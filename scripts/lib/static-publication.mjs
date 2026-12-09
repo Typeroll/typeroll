@@ -339,6 +339,7 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   // A rendered setting left out of this projection is stored, previewed and never published.
   if (['auto', 'antialiased'].includes(input.settings?.fonts?.smoothing)) settings.fonts.smoothing = input.settings.fonts.smoothing;
   if (input.settings?.fonts?.delivery === 'google') settings.fonts.delivery = 'google';
+  if (['balance', 'wrap'].includes(input.settings?.fonts?.heading_wrap)) settings.fonts.heading_wrap = input.settings.fonts.heading_wrap;
   if (input.settings?.fonts?.load != null) settings.fonts.load = projectFontLoad(input.settings.fonts.load);
   if (input.settings?.fonts?.services != null) settings.fonts.services = projectFontServices(input.settings.fonts.services);
   // Site-specific responsive widths drive block responsive fields and styles.
