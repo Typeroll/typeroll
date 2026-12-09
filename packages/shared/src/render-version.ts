@@ -346,7 +346,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     version: 32, core_version: '0.3.98', title: 'Page title styles and button spacing',
     changes: [
       'The Page title block of a Page template (template/page_title) takes a heading style (style_id), like a Heading block: the style\'s class goes on the title\'s heading element, so its size, spacing and colour apply. Before, a style chosen for a page title was saved but not applied.',
-      'A Button block (core/button) no longer adds its 1rem margins where a gap already spaces the blocks: directly in a container, a column, a grid cell or a tab panel. A button first or last among its siblings has no margin on that side, so a button at the end of a box no longer adds 16px inside its padding.',
+      'A Button block (core/button) in a column no longer adds its 1rem margins to the gap that already spaces the column\'s blocks, so a button last in a column no longer leaves 16px below it. The same holds in a container, grid cell or tab panel, and a button first or last among its siblings has no margin on that side.',
     ],
   },
 ];
