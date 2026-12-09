@@ -1,26 +1,46 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
+import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites } from '../../lib/shares';
-import { paths, isArchivedSite } from '@typeroll/shared';
+import { paths, isArchivedSite, isDemoSite } from '@typeroll/shared';
 import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
 import { siteDisplayHost } from '../../lib/site-urls';
 import { publicationTargets } from '../../lib/publishing/publication-targets';
+import { dashboardDemoEntries, dashboardView, demoSitesPage, demoSitesUrl, splitSitesByKind } from '../../lib/site-list';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
 const allSites = await getStore().listDocs<Site>(paths.sites(orgId));
+// Demo sites (Site.kind) have their own list behind ?view=demos, so a few
+// hundred of them never crowd out the sites people work on. Promoting a demo
+// moves it to the main list.
+const view = dashboardView(Astro.url.searchParams.get('view'));
+const { sites: ordinarySites } = splitSitesByKind(allSites);
+// Sites shared in from other organizations; archived ones stay off the dashboard.
+const sharedIn = (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site));
+// Demo sites shared in from another organization belong in the demo list too,
+// marked as shared like the main list marks shared sites. `owner` keys each
+// entry: site ids are unique per organization only.
+const allDemos = dashboardDemoEntries(orgId, allSites, sharedIn);
 // Archived sites leave the dashboard but stay reachable, behind ?archived=1
 // and their own URLs. Hiding them completely would turn "retired" into
 // "vanished" and leave no way back without operator help.
 const showArchived = Astro.url.searchParams.get('archived') === '1';
-const sites = showArchived ? allSites : allSites.filter((site) => !isArchivedSite(site));
-const archivedCount = allSites.length - allSites.filter((site) => !isArchivedSite(site)).length;
-const sharedSites = (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site));
+const demoPage = demoSitesPage(allDemos, {
+  query: Astro.url.searchParams.get('q'),
+  page: Astro.url.searchParams.get('page'),
+  showArchived,
+});
+const activeDemoCount = allDemos.filter((site) => !isArchivedSite(site)).length;
+const showTabs = allDemos.length > 0 || view === 'demos';
+const sites: Array<Site & { id: string }> = view === 'demos' ? demoPage.items : showArchived ? ordinarySites : ordinarySites.filter((site) => !isArchivedSite(site));
+const archivedCount = ordinarySites.length - ordinarySites.filter((site) => !isArchivedSite(site)).length;
+const sharedSites = view === 'demos' ? [] : sharedIn.filter(({ site }) => !isDemoSite(site));
 // Like the Overview: without a domain, name the test address a publication goes to.
 async function addressLine(ownerOrgId: string, site: Site & { id: string }): Promise<string> {
   const host = siteDisplayHost(site);
@@ -30,9 +50,12 @@ async function addressLine(ownerOrgId: string, site: Site & { id: string }): Pro
   return test ? `Test address: ${test.replace(/^https?:\/\//, '')}` : 'No domain yet';
 }
 const addresses = new Map(await Promise.all([
-  ...sites.map(async site => [`${orgId}/${site.id}`, await addressLine(orgId, site)] as const),
+  ...(view === 'demos'
+    ? demoPage.items.map(async site => [`${site.owner}/${site.id}`, await addressLine(site.owner, site)] as const)
+    : sites.map(async site => [`${orgId}/${site.id}`, await addressLine(orgId, site)] as const)),
   ...sharedSites.map(async ({ site, share }) => [`${share.owner_org_id}/${site.id}`, await addressLine(share.owner_org_id, site)] as const),
 ]));
+const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
 <AppLayout title="Dashboard">
   <div class="app-header">
@@ -42,8 +65,77 @@ const addresses = new Map(await Promise.all([
     </div>
     <a href="/app/sites/new" class="btn">+ New site</a>
   </div>
+  <SiteDeletedNotice />
 
-  {sites.length === 0 && sharedSites.length === 0 ? (
+  {showTabs && (
+    <nav class="dashboard-tabs" aria-label="Site lists">
+      <a href="/app" aria-current={view === 'sites' ? 'page' : undefined}>Sites</a>
+      <a href="/app?view=demos" aria-current={view === 'demos' ? 'page' : undefined} data-demo-sites-tab>Demo sites <span class="dashboard-tabs__count">{activeDemoCount}</span></a>
+    </nav>
+  )}
+
+  {view === 'demos' ? (
+    <section data-demo-sites>
+      <p class="muted text-sm" style="margin: 0 0 1rem;">
+        Sites built to show a prospective customer. Make one a website from its overview when the customer says yes; it then moves to Sites.
+      </p>
+      <form method="get" action="/app" class="dashboard-search" role="search" aria-label="Demo sites">
+        <input type="hidden" name="view" value="demos" />
+        {showArchived && <input type="hidden" name="archived" value="1" />}
+        <label for="demo-search" class="dashboard-sr">Search demo sites by name</label>
+        <input id="demo-search" type="search" name="q" value={demoPage.query} placeholder="Search by name" />
+        <button type="submit" class="btn btn--secondary">Search</button>
+        {demoPage.query && <a href={demoSitesUrl({ showArchived })} class="text-sm">Clear</a>}
+      </form>
+      <p class="muted text-sm" role="status" data-demo-sites-summary>
+        {demoPage.query
+          ? `${demoPage.matching} of ${demoPage.total} demo ${demoPage.total === 1 ? 'site matches' : 'sites match'} “${demoPage.query}”.`
+          : demoPage.total === 0 ? '' : `${demoPage.total} demo ${demoPage.total === 1 ? 'site' : 'sites'}, newest first.`}
+      </p>
+      {demoPage.total === 0 ? (
+        <div class="card" style="text-align: center; padding: 3rem 2rem;">
+          <h2 style="font-size: 1.25rem;">No demo sites</h2>
+          <p class="muted" style="margin: 0.75rem 0 1.25rem;">A demo site starts with a home page you can publish and show at once.</p>
+          <a href="/app/sites/new#demo" class="btn">Create a demo site</a>
+        </div>
+      ) : demoPage.items.length === 0 ? (
+        <p class="muted">No demo sites match. <a href={demoSitesUrl({ showArchived })}>Show all demo sites</a></p>
+      ) : (
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
+          {demoPage.items.map(site => (
+            <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;" data-demo-site-card data-shared={site.share ? 'true' : undefined}>
+              <h3>{site.name}</h3>
+              <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${site.owner}/${site.id}`)}</p>
+              <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+                <span class="status status--demo">Demo</span>
+                {site.share && <span class="muted text-sm">Shared with you</span>}
+                {site.share && <span class={`perm perm--${site.share.permission}`}>{site.share.permission}</span>}
+                {isArchivedSite(site) && <span class="status status--archived">Archived</span>}
+                {createdOn(site) && <span class="muted text-sm">Created {createdOn(site)}</span>}
+              </div>
+              {site.share?.label && <p class="muted text-sm" style="margin-top: 0.5rem; font-style: italic;">{site.share.label}</p>}
+            </a>
+          ))}
+        </div>
+      )}
+      {demoPage.archived > 0 && (
+        <p class="muted text-sm" style="margin-top: 1rem;">
+          {showArchived
+            ? <a href={demoSitesUrl({ query: demoPage.query })}>Hide {demoPage.archived} archived demo {demoPage.archived === 1 ? 'site' : 'sites'}</a>
+            : <a href={demoSitesUrl({ query: demoPage.query, showArchived: true })}>Show {demoPage.archived} archived demo {demoPage.archived === 1 ? 'site' : 'sites'}</a>}
+        </p>
+      )}
+      {demoPage.pages > 1 && (
+        <nav class="dashboard-pages" aria-label="Demo site pages">
+          {demoPage.page > 1 ? <a class="btn btn--secondary" rel="prev" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page - 1 })}>Previous</a> : <span />}
+          <span class="muted text-sm">Page {demoPage.page} of {demoPage.pages}</span>
+          {demoPage.page < demoPage.pages ? <a class="btn btn--secondary" rel="next" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page + 1 })}>Next</a> : <span />}
+        </nav>
+      )}
+    </section>
+  ) : sites.length === 0 && sharedSites.length === 0 && allDemos.length > 0 ? (
+    <p class="muted">No websites yet. A demo site becomes a website when you make it one from its overview.</p>
+  ) : sites.length === 0 && sharedSites.length === 0 ? (
     <div class="card" style="text-align: center; padding: 4rem 2rem;">
       <h2 style="font-size: 1.5rem;">No sites yet</h2>
       <p class="muted" style="margin: 1rem 0 1.5rem;">Migrate a WordPress site, or start from scratch.</p>
@@ -113,6 +205,18 @@ const addresses = new Map(await Promise.all([
     .status--failed { background: rgba(220,38,38,0.1); color: var(--color-danger); }
     .status--none { background: rgba(120,113,108,0.1); color: var(--color-text-muted); }
     .status--archived { background: rgba(120,113,108,0.18); color: var(--color-text-muted); }
+    .status--demo { background: color-mix(in srgb, var(--color-primary) 10%, transparent); color: var(--color-primary); }
+
+    .dashboard-tabs { display: flex; flex-wrap: wrap; gap: .25rem; border-bottom: 1px solid var(--color-border); margin-bottom: 1rem; }
+    .dashboard-tabs a { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .5rem 1rem; color: inherit; text-decoration: none; border-bottom: 3px solid transparent; }
+    .dashboard-tabs a[aria-current="page"] { border-color: var(--color-accent); font-weight: 600; }
+    .dashboard-tabs a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+    .dashboard-tabs__count { font-size: .75rem; font-weight: 500; padding: 0 .45rem; border-radius: 999px; background: rgba(120,113,108,0.12); color: var(--color-text-muted); }
+    .dashboard-search { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
+    .dashboard-search input[type="search"] { flex: 1 1 16rem; max-width: 28rem; min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; }
+    .dashboard-search .btn { min-height: 44px; }
+    .dashboard-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .dashboard-pages { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.25rem; }
 
     .perm {
       display: inline-block;

@@ -47,6 +47,12 @@ export interface CreateSiteInput {
   /** Optional BCP 47 site language, already validated. Default `en`. */
   language?: string;
   /**
+   * `demo` creates a demo site (`Site.kind`): listed apart from the ordinary
+   * sites until it is promoted. Its content starts exactly like any other
+   * new site's. Default: an ordinary site.
+   */
+  kind?: 'demo';
+  /**
    * Internal callers only (never read from a request body): create the site
    * in the `hosted` mode. Refused unless a hosting service is bound.
    */
@@ -82,10 +88,12 @@ export interface CreateSiteResult {
  * A requested `id` is reserved exactly or not at all (SiteIdTakenError); an id
  * derived from the name gets a random suffix when it is taken.
  */
-export async function reserveSite(orgId: string, name: string, options: { id?: string; language?: string; publishingMode?: 'hosted' } = {}): Promise<{ siteId: string; site: Omit<Site, 'id'> }> {
+export async function reserveSite(orgId: string, name: string, options: { id?: string; language?: string; publishingMode?: 'hosted'; kind?: 'demo' } = {}): Promise<{ siteId: string; site: Omit<Site, 'id'> }> {
   const baseId = options.id || slugify(name) || generateDocId();
   const site: Omit<Site, 'id'> = {
     name,
+    // Reserved with the document, so a demo is never listed among the ordinary sites, not even while it is seeded.
+    ...(options.kind === 'demo' ? { kind: 'demo' as const } : {}),
     publishing_mode: newSitePublishingMode(options.publishingMode),
     hosting_group_id: 'default',
     media_id: randomMediaId(),
@@ -116,7 +124,7 @@ export async function createSite(input: CreateSiteInput): Promise<CreateSiteResu
   const domain = input.domain?.trim() || undefined;
 
   const store = getStore();
-  const { siteId, site: reservedSite } = await reserveSite(input.orgId, name, { id: input.id, language: input.language, publishingMode: input.publishingMode });
+  const { siteId, site: reservedSite } = await reserveSite(input.orgId, name, { id: input.id, language: input.language, publishingMode: input.publishingMode, kind: input.kind });
   const hosted = reservedSite.publishing_mode === 'hosted';
 
   // Provision only after this request has atomically reserved a new site.
@@ -293,7 +301,7 @@ async function createSiteFromSource(input: CreateSiteInput, from: NonNullable<Cr
   const renderVersion = packageRenderVersion(pkg);
   const actor = input.actor ?? 'system';
 
-  const { siteId, site: reservedSite } = await reserveSite(orgId, name, { id: input.id, language, publishingMode: input.publishingMode });
+  const { siteId, site: reservedSite } = await reserveSite(orgId, name, { id: input.id, language, publishingMode: input.publishingMode, kind: input.kind });
   const hosted = reservedSite.publishing_mode === 'hosted';
   const site: Omit<Site, 'id'> = { ...reservedSite, hosting_adapter: 'cloudflare', created_at: new Date().toISOString() };
   const ctx = { orgId, siteId, versionId: MAIN_VERSION_ID };

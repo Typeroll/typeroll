@@ -13,7 +13,7 @@ test('Create site shows progress and refuses a second submission while the site 
   await page.route('**/api/sites/create', async (route) => { posts++; await route.abort(); });
 
   await gotoReady(page, '/app/sites/new');
-  const form = page.locator('form[action="/api/sites/create"]');
+  const form = page.locator('form[action="/api/sites/create"]:not(#demo)');
   await form.getByLabel('Site name').fill('Progress check');
   // Registered after the page's handler, so it sees the busy state, then keeps the page here.
   await form.evaluate((element: HTMLFormElement) => {

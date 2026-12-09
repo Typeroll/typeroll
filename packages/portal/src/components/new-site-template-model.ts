@@ -8,7 +8,7 @@ import { packageApiError, packageFileProblem, scriptLines, signatureNotice, type
 
 export type StartKind = 'site' | 'collection_entry' | 'package';
 
-export interface SourceSite { id: string; name: string }
+export interface SourceSite { id: string; name: string; /** A demo site (Site.kind): listed in its own group. */ demo?: boolean }
 export interface SourcePackage { id: string; name: string; publisher?: string; verified?: boolean; languages?: string[]; pages?: number; description?: string }
 
 /** What the form has chosen. */
@@ -85,16 +85,19 @@ export function previewRequest(choice: StartChoice, options: Record<string, unkn
 }
 
 /** The create request for a choice. */
-export function createRequest(choice: StartChoice, name: string, options: Record<string, unknown>): { url: string; init: RequestInit } {
+export function createRequest(choice: StartChoice, name: string, options: Record<string, unknown>, site: { demo?: boolean } = {}): { url: string; init: RequestInit } {
   const url = '/api/sites/create';
+  // Only a demo names its kind: an ordinary site sends what it always sent.
+  const kind = site.demo ? { kind: 'demo' } : {};
   if (choice.kind === 'package') {
     const body = new FormData();
     body.append('name', name.trim());
+    if (site.demo) body.append('kind', 'demo');
     body.append('package', choice.file!, choice.file!.name || 'site.typeroll');
     body.append('options', JSON.stringify(options));
     return { url, init: { method: 'POST', headers: { Accept: 'application/json' }, body } };
   }
-  return { url, init: { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ name: name.trim(), from: jsonFrom(choice), options }) } };
+  return { url, init: { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ name: name.trim(), ...kind, from: jsonFrom(choice), options }) } };
 }
 
 /** The signature line for a package; a site copy needs none. */

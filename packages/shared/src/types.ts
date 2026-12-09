@@ -367,6 +367,21 @@ export interface Site {
   /** Distinguishes main edits arriving while a publication is dispatched. */
   pending_deploy_revision?: string;
   /**
+   * What kind of site this is. Absent (or `null`) is an ordinary site, so no
+   * existing site needs a migration. `demo` marks a site built quickly to show
+   * a prospective customer: it is listed apart from the ordinary sites in the
+   * portal (Dashboard › Demo sites) and filtered with `kind=demo` in
+   * `GET /api/v1/sites`, and otherwise behaves like any other site: it can have
+   * any number of pages and be published, archived and deleted the same way.
+   *
+   * Set only at creation (`kind: "demo"` in `POST /api/v1/sites`). Promoting
+   * the demo (lib/site-promotion.ts) clears it to `null`, which makes it an
+   * ordinary site; there is no way back. Read it with `siteKind` or
+   * `isDemoSite` (site-kind.ts), never by comparing to a literal. It never
+   * reaches the published output.
+   */
+  kind?: 'demo' | null;
+  /**
    * Retirement state. A site that is finished with — a migration rehearsal,
    * an abandoned clone, a customer who left — stops being a live thing an
    * operator can edit or publish, WITHOUT its data being destroyed.

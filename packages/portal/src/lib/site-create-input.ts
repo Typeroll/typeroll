@@ -52,6 +52,18 @@ export function parseNewSiteOptions(body: Record<string, unknown>): { id?: strin
   return out;
 }
 
+export const SITE_KIND_ERROR = 'kind must be "site" (an ordinary site, the default) or "demo"';
+
+/**
+ * The kind of a new site: `{ kind: "demo" }` for a demo site, `{}` for an
+ * ordinary one (absent, null, "" or "site"), `error` for anything else.
+ */
+export function parseNewSiteKind(value: unknown): { kind?: 'demo'; error?: undefined } | { error: string } {
+  if (value === undefined || value === null || value === '' || value === 'site') return {};
+  if (value === 'demo') return { kind: 'demo' };
+  return { error: SITE_KIND_ERROR };
+}
+
 /** The requested site id exists in the organization already. */
 export class SiteIdTakenError extends Error {
   readonly code = 'site_id_taken';

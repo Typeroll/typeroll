@@ -9,7 +9,7 @@ import { getStore } from '../lib/datastore';
 import { listSiteVersions } from '../lib/version-store';
 import { hydrateSharedSites } from '../lib/shares';
 import type { SharePermission } from '@typeroll/shared';
-import { paths, MAIN_VERSION_ID } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, isDemoSite } from '@typeroll/shared';
 import type { ExtensionInstallation, ExtensionAdminPage, Site, SiteVersion } from '@typeroll/shared';
 import { resolveExtensionVersion } from '../lib/extensions/resolution';
 import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
@@ -47,7 +47,9 @@ const ownedSites = await store.listDocs<Site>(paths.sites(fullSession.orgId));
 const sharedSites = await hydrateSharedSites(fullSession.orgId);
 // SiteSwitcher gets the union — owned first, then shared-in. The switcher
 // itself doesn't need to distinguish; the dashboard handles labelling.
-const sites = [...ownedSites, ...sharedSites.map((s) => s.site)];
+// Demo sites (an organization may have hundreds) stay on the dashboard's
+// Demo sites list; the switcher keeps only the one that is open.
+const sites = [...ownedSites, ...sharedSites.map((s) => s.site)].filter((site) => !isDemoSite(site) || site.id === siteId);
 const pathname = Astro.url.pathname;
 
 // Figure out which org owns the active site so the version picker and

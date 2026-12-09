@@ -8,7 +8,7 @@ import NewSiteFromTemplate from '../../../components/NewSiteFromTemplate.tsx';
 import { getStore } from '../../../lib/datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from '../../../lib/member-role';
 import { listCollection } from '../../../lib/collections/collections';
-import { isArchivedSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
+import { isArchivedSite, isDemoSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
 import { siteLanguageChoices, suggestedSiteLanguage } from '../../../lib/site-language-choices';
 
 const session = await getSession(Astro.cookies);
@@ -26,7 +26,7 @@ const canManageAi = membership?.role === 'owner' || membership?.role === 'admin'
 const activeSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
   .filter(site => site.id && !isArchivedSite(site));
 const sourceSites = activeSites
-  .map(site => ({ id: site.id, name: site.name || site.id }))
+  .map(site => ({ id: site.id, name: site.name || site.id, ...(isDemoSite(site) ? { demo: true } : {}) }))
   .sort((a, b) => a.name.localeCompare(b.name));
 // A new site starts in the language the organization's sites already use
 // (or the browser's); the forms show it so it is a visible choice.
@@ -72,6 +72,26 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
         <p id="language-help" class="muted text-sm">{languageHelp}</p>
       </div>
       <button type="submit" class="btn">Create site</button>
+      <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
+    </form>
+
+    <form id="demo" method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your demo site…"
+      data-busy-message="Creating the demo site. This takes a few seconds; it opens when it is ready.">
+      <h2 style="font-size: 1.125rem;">Demo site</h2>
+      <p class="muted text-sm">A site to show a prospective customer. It starts with a home page you can publish at once and is listed under Demo sites until you make it a website.</p>
+      <input type="hidden" name="kind" value="demo" />
+      <div class="field">
+        <label for="demo_name">Site name</label>
+        <input id="demo_name" name="name" required placeholder="Acme Bakery demo" />
+      </div>
+      <div class="field">
+        <label for="demo_language">Site language</label>
+        <select id="demo_language" name="language" aria-describedby="demo-language-help">
+          {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
+        </select>
+        <p id="demo-language-help" class="muted text-sm">{languageHelp}</p>
+      </div>
+      <button type="submit" class="btn">Create demo site</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 

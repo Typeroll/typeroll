@@ -190,6 +190,9 @@ the full reference + concrete operation recipes.
   `list_versions`, `read_site_settings`, `update_site_settings` (admin; every
   field the portal Settings form accepts, including `default_og_image`,
   `twitter_handle`, `organization` JSON-LD and `staging_url`).
+- **Demo sites** — `create_site` with `kind: "demo"`, `list_sites` with a
+  `kind` filter, and `promote_demo_site` to make a demo an ordinary site
+  (owner-organization admin, as for archiving).
 - **Site lifecycle** — `archive_site`, `restore_site` and `purge_site_media`
   (media of an archived site; irreversible). Owner-organization admin, as in
   the portal.

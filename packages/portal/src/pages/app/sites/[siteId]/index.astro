@@ -3,7 +3,7 @@ import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
 import { getStore } from '../../../../lib/datastore';
-import { paths, structureLocked } from '@typeroll/shared';
+import { isArchivedSite, isDemoSite, paths, structureLocked } from '@typeroll/shared';
 import { HandoverCard, HandoverStartView } from '../../../../components/HandoverStartView.tsx';
 import type { Site, Page, SiteSettings, SiteVersion } from '@typeroll/shared';
 import SharePreviewLink from '../../../../components/SharePreviewLink';
@@ -18,9 +18,14 @@ import { pageAddress } from '../../../../lib/page-fields';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
-const { session, site, versionId, owner_org_id: orgId, permission, design } = ctx;
+const { session, site, versionId, owner_org_id: orgId, permission, design, is_owner } = ctx;
 const siteId = site.id;
 const aiChatEnabled = await canUseAiChat({ orgId, siteId }, permission);
+// A demo site (Site.kind) is made a website here; the same rule as archiving
+// decides who may (owner organization, admin). See lib/site-promotion.ts.
+const demo = isDemoSite(site);
+const canPromote = demo && is_owner && permission === 'admin' && !isArchivedSite(site);
+const promoted = Astro.url.searchParams.get('promoted');
 
 const store = getStore();
 
@@ -110,10 +115,63 @@ const startView = handover && !design ? {
     </div>
   </div>
 
+  {promoted === '1' && !demo && <p class="card promote-notice" role="status" data-promote-notice>{site.name} is now a website. It is listed under Sites on the dashboard.</p>}
+  {promoted === 'failed' && demo && <p class="card promote-notice promote-notice--error" role="alert" data-promote-notice>The demo site could not be made a website. Reload the page and try again.</p>}
+
+  {demo && (
+    <section class="card promote-card" data-demo-site aria-labelledby="demo-site-title">
+      <div class="stack-sm" style="min-width: 0;">
+        <h2 id="demo-site-title" style="font-size: 1.125rem; margin: 0;">Demo site</h2>
+        <p class="muted text-sm" style="margin: 0;">
+          Built to show a prospective customer, and listed under Demo sites on the dashboard. Add pages and publish it like any site.
+          {canPromote ? ' When the customer says yes, make it a website: it moves to Sites and keeps everything it has.'
+            : isArchivedSite(site) ? ' Restore it under Settings › Advanced before making it a website.'
+              : ' An administrator of the organization that owns it can make it a website.'}
+        </p>
+      </div>
+      {canPromote && (
+        <form method="POST" action={`/api/sites/${siteId}/promote`} class="stack-sm" data-promote-site data-site-id={siteId} data-confirm-dialog="promote-confirm">
+          <div><button type="submit" class="btn">Make it a website</button></div>
+          <p class="text-sm promote-status" role="status" data-promote-status hidden></p>
+        </form>
+      )}
+      {canPromote && (
+        <dialog id="promote-confirm" class="promote-dialog" aria-labelledby="promote-confirm-title" aria-describedby="promote-confirm-text">
+          <form method="dialog" class="stack">
+            <h2 id="promote-confirm-title" style="font-size: 1.125rem; margin: 0;">Make {site.name} a website?</h2>
+            <p id="promote-confirm-text" class="text-sm" style="margin: 0;">
+              It stops being a demo and moves from Demo sites to Sites. Its pages, publications and address stay as they are. This cannot be undone.
+            </p>
+            <div class="promote-dialog__actions">
+              <button type="submit" value="cancel" class="btn btn--secondary" autofocus>Cancel</button>
+              <button type="submit" value="confirm" class="btn">Make it a website</button>
+            </div>
+          </form>
+        </dialog>
+      )}
+    </section>
+  )}
+
   {permission !== 'read' && <SharePreviewLink client:load siteId={siteId} versionId={versionId} />}
 
   {startView && handover && <HandoverStartView siteId={siteId} siteName={site.name} handover={handover} startPage={startView.startPage} pages={startView.pages} locked={startView.locked} />}
   {handover && design && <HandoverCard siteId={siteId} handover={handover} />}
+
+  <script>
+    import { initializePromoteSiteForm } from '../../../../lib/site-promotion-form';
+    initializePromoteSiteForm();
+  </script>
+
+  <style>
+    .promote-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; border-left: 3px solid var(--color-primary); }
+    .promote-card .btn, .promote-dialog .btn { min-height: 44px; }
+    .promote-status { margin: 0; }
+    .promote-status[data-error], .promote-notice--error { color: var(--color-danger); }
+    .promote-notice { margin-bottom: 1.5rem; }
+    .promote-dialog { max-width: min(28rem, calc(100vw - 2rem)); border: 1px solid var(--color-border); border-radius: 8px; padding: 1.25rem; }
+    .promote-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+    .promote-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+  </style>
 
   <style is:global>
     html[data-typeroll-deployment="distributing"] [data-live-site-link] { display: none; }

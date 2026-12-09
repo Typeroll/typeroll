@@ -9,7 +9,7 @@ import { publicUrlsFor } from '../../../../../lib/site-public-urls';
 import { getStore } from '../../../../../lib/datastore';
 import { siteLifecycleState } from '../../../../../lib/site-lifecycle';
 import { parseSiteLanguage, SITE_ID_RE } from '../../../../../lib/site-create-input';
-import { paths } from '@typeroll/shared';
+import { paths, siteKind } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 
 const SLUG_RE = SITE_ID_RE;
@@ -25,6 +25,8 @@ function project(site: Site & { id: string }, versionId: string): Record<string,
     // assistant; API keys and MCP write block JS under their own authority.
     ai_scripts_enabled: site.ai_scripts_enabled === true,
     lifecycle: siteLifecycleState(site),
+    // "site" or "demo" (Site.kind); promote a demo with POST /api/v1/sites/{siteId}/promote.
+    kind: siteKind(site),
     version_id: versionId,
     urls: publicUrlsFor(site),
   };
@@ -43,7 +45,8 @@ export const GET: APIRoute = async ({ request, params }) => {
  * to write block scripts", admin only — the same check as the portal's
  * Settings → Custom code toggle). slug is admin only too and
  * uniqueness-checked across the org. `domain` is owned by the domain
- * lifecycle service (/api/v1/sites/{siteId}/domain) and refused here.
+ * lifecycle service (/api/v1/sites/{siteId}/domain) and refused here, like
+ * `kind` (a demo becomes an ordinary site through /promote only).
  */
 export const PATCH: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -58,6 +61,15 @@ export const PATCH: APIRoute = async ({ request, params }) => {
       400,
       ctx,
       { code: 'domain_not_writable' },
+    );
+  }
+  if (body.kind !== undefined) {
+    // A site is a demo only from its creation, and stops being one only by promotion.
+    return apiError(
+      `kind cannot be changed here; promote a demo site with POST /api/v1/sites/${ctx.site.id}/promote`,
+      400,
+      ctx,
+      { code: 'kind_not_writable' },
     );
   }
   if (body.slug !== undefined && ctx.permission !== 'admin') {

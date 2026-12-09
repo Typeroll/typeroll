@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import NewSiteFromTemplate from '../../components/NewSiteFromTemplate';
-import { createBlockers, startOptions, type StartPreview } from '../../components/new-site-template-model';
+import { createBlockers, createRequest, startOptions, type StartPreview } from '../../components/new-site-template-model';
 
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -196,5 +196,32 @@ describe('NewSiteFromTemplate', () => {
     expect(startOptions({ design: 'styles', needsFontLicence: true, fontLicenceConfirmed: false })).toEqual({ design: 'styles' });
     expect(createBlockers({ name: '', choice: { kind: 'site' }, preview: null })).toEqual(['Give the new site a name.', 'Choose the site to start from.']);
     expect(createBlockers({ name: 'X', choice: { kind: 'site', siteId: 'a' }, preview: sitePreview() })).toEqual([]);
+  });
+
+  it('creates a demo site from another site, and lists demo sites in their own group', async () => {
+    request.mockImplementation(async (url: string) => String(url).endsWith('/preview')
+      ? reply(200, sitePreview({ warnings: [] }))
+      : reply(201, { id: 'pitch-b', url: '/app/sites/pitch-b', started_from: { warnings: [], defaults: [] } }));
+    const navigate = vi.fn();
+    await mount({ sites: [{ id: 'client-a', name: 'Client A' }, { id: 'pitch-a', name: 'Pitch A', demo: true }], navigate });
+    const group = container.querySelector('optgroup')!;
+    expect(group.label).toBe('Demo sites');
+    expect([...group.querySelectorAll('option')].map(option => option.value)).toEqual(['pitch-a']);
+
+    await type(container.querySelector<HTMLInputElement>('input[id$="-name"]')!, 'Pitch B');
+    await select(container.querySelector<HTMLSelectElement>('select')!, 'pitch-a');
+    await click(radio('Create it as a demo site'));
+    await click(button('Create site from this'));
+    await settle();
+    expect(jsonBody(calls('/api/sites/create')[0])).toEqual({ name: 'Pitch B', kind: 'demo', from: { site_id: 'pitch-a' }, options: { design: 'full' } });
+    expect(navigate).toHaveBeenCalledWith('/app/sites/pitch-b');
+  });
+
+  it('model: a demo started from a .typeroll file names its kind in the form', () => {
+    const file = new File([new Uint8Array(4)], 'site.typeroll');
+    const demo = createRequest({ kind: 'package', file }, 'Pitch', { design: 'full' }, { demo: true }).init.body as FormData;
+    expect(demo.get('kind')).toBe('demo');
+    const ordinary = createRequest({ kind: 'package', file }, 'Real', { design: 'full' }).init.body as FormData;
+    expect(ordinary.has('kind')).toBe(false);
   });
 });

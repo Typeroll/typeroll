@@ -1,0 +1,65 @@
+---
+title: Demo sites
+description: Build a quick site to show a prospective customer, keep it apart from your other sites, and make it a website when the customer says yes.
+---
+
+A demo site is a site you build quickly to publish and show a prospective
+customer, often just a home page. You may have many of them, so they are
+listed apart from your other sites. When the customer says yes, you make the
+demo a website; when they say no, you archive or delete it like any site.
+
+## What a demo site is
+
+- It is a site like any other. It starts with what a blank site starts with: a
+  published home page, a header, a footer and the main and footer menus. You
+  can add as many pages as you like, use templates and publish it.
+- It is listed under **Demo sites** on the dashboard, not under **Sites**.
+- Publishing works as for any site. Without a domain, a publication goes to
+  the site's test address, which search engines are told not to index.
+
+## Create a demo site
+
+1. Select **+ New site** on the dashboard.
+2. In the **Demo site** card, enter a name and choose the site language.
+3. Select **Create demo site**. The new site opens when it is ready.
+
+To start a demo from a template or another site instead, use **Start from a
+template or another site** on the same page and tick **Create it as a demo
+site**.
+
+## Find your demo sites
+
+Open the dashboard and select the **Demo sites** tab. The tab shows how many
+demo sites you have. The list shows the newest first, 24 to a page, and
+**Search by name** finds a demo by its name or id. Archived demo sites are
+hidden; **Show N archived demo sites** lists them too. Demo sites another
+organization shares with you are listed here as well, marked **Shared with
+you**, not under **Sites**.
+
+## Make a demo a website
+
+1. Open the demo site. Its overview says **Demo site**.
+2. Select **Make it a website**, then confirm with **Make it a website**.
+   **Cancel** leaves the site as it is.
+
+The site moves to **Sites** on the dashboard. Only that changes: its pages,
+publications, address, domains, access and API keys stay as they are. A
+website cannot become a demo again.
+
+You need admin permission in the organization that owns the site, as for
+archiving. An archived demo must be restored before it can be made a website.
+
+## A demo the customer did not want
+
+[Archive it](../archive-a-site/), and [delete it](../delete-a-site/) when
+you no longer need it. Both work for demo sites as for any other site.
+
+## Through the API or an AI agent
+
+- MCP: `create_site` with `kind: "demo"`; `list_sites` with `kind: "demo"` or
+  `kind: "site"`; `promote_demo_site` to make the demo a website. `get_site`
+  and `list_sites` report each site's `kind`.
+- REST: `POST /api/v1/sites` with `"kind": "demo"`;
+  `GET /api/v1/sites?kind=demo`; `POST /api/v1/sites/{siteId}/promote`.
+
+See [Settings tools](../../tools/settings/#promote_demo_site) for the details.

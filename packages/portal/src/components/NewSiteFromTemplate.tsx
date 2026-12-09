@@ -33,6 +33,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
   const [design, setDesign] = useState<PackageDesignMode>('full');
   const [fontLicence, setFontLicence] = useState(false);
   const [allowScripts, setAllowScripts] = useState(false);
+  const [demo, setDemo] = useState(false);
   const [preview, setPreview] = useState<StartPreview | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<PackageApiError | null>(null);
@@ -75,7 +76,7 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
     setPhase('creating');
     setError(null);
     try {
-      const { url, init } = createRequest(choice, name, options);
+      const { url, init } = createRequest(choice, name, options, { demo });
       const response = await fetch(url, init);
       const body = await response.json().catch(() => null) as CreatedSite | null;
       if (!response.ok || !body?.id) { setError(packageApiError(body, response.status, 'Creating the site')); setPhase('ready'); return; }
@@ -137,7 +138,12 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
           <label htmlFor={`${domId}-site`}>Site to copy</label>
           <select id={`${domId}-site`} value={choice.siteId ?? ''} disabled={phase === 'creating'} onChange={event => setChoice({ kind: 'site', siteId: event.target.value || undefined })}>
             <option value="">Choose a site…</option>
-            {sites.map(site => <option key={site.id} value={site.id}>{site.name} ({site.id})</option>)}
+            {sites.filter(site => !site.demo).map(site => <option key={site.id} value={site.id}>{site.name} ({site.id})</option>)}
+            {sites.some(site => site.demo) && (
+              <optgroup label="Demo sites">
+                {sites.filter(site => site.demo).map(site => <option key={site.id} value={site.id}>{site.name} ({site.id})</option>)}
+              </optgroup>
+            )}
           </select>
         </div>
       ) : <p className="muted text-sm" style={{ margin: 0 }}>Your organization has no other sites yet.</p>)}
@@ -219,6 +225,11 @@ export default function NewSiteFromTemplate({ sites, packages, navigate }: Props
           </label>
         </div>
       )}
+
+      <label className="ns-check">
+        <input type="checkbox" checked={demo} disabled={phase === 'creating'} onChange={event => setDemo(event.target.checked)} />
+        <span>Create it as a demo site <span className="muted text-sm">Listed under Demo sites until you make it a website.</span></span>
+      </label>
 
       {error && (
         <div className="ns-error" role="alert">
