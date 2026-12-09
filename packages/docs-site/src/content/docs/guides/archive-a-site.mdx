@@ -62,7 +62,8 @@ with HTTP 409. Restoring is the exception, which is what makes it possible.
 Once a site is archived, its media can be deleted from your organization's
 storage — the step before retiring the site for good. This is irreversible and
 requires the same owner-organization admin permission, and permanent deletion
-waits for it. Use the MCP tool
+through the API waits for it. Deleting a site in the portal does this step
+itself. Use the MCP tool
 `purge_site_media` or `POST /api/v1/sites/{siteId}/media/purge`. Objects that
 cannot be removed are reported and kept on record; run it again to retry them.
 Your Git repository and hosting project are not touched. See
@@ -83,11 +84,14 @@ published version.
 ## Deleting a site permanently
 
 Archiving deletes nothing. When the site should be gone for good, an owner of
-the organization can delete it permanently once it is archived, through the API
-or an AI agent: review an inventory of exactly what is removed and what stays
-in your own accounts, then confirm it. Your Git repository, hosting project and
-DNS are not touched, and the last publication keeps serving from your hosting
-project until you remove it there. See [Delete a site](../delete-a-site/).
+the organization can delete it permanently: in the portal under **Site settings
+› Advanced › Delete this site**, which archives the site and removes its media
+in the same action, or through the API or an AI agent once it is archived. Both
+show exactly what is removed and what stays in your own accounts before you
+confirm. Your Git repository is not touched. The Cloudflare Pages project
+Typeroll created for the site is deleted, so its test address stops answering;
+a hosting project Typeroll did not create keeps serving the last publication
+until you remove it. See [Delete a site](../delete-a-site/).
 
 While a deletion is under way the site cannot be restored.
 

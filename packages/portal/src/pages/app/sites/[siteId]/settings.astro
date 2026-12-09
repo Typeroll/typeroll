@@ -28,6 +28,8 @@ const sectionInfo = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
 
 const membership = session.orgId === orgId ? await organizationMembership(session.userId, orgId) : null;
 const canManagePublishing = membership?.role === 'owner' || membership?.role === 'admin';
+// Same gate as /api/sites/{siteId}/deletion: an owner of the organization that owns the site.
+const canDeleteSite = ctx.is_owner && membership?.role === 'owner';
 
 const scaleInput = (value: unknown): string => value && typeof value === 'object' ? JSON.stringify(value) : typeof value === 'string' ? value : '';
 const typographyLabels: Record<string,string> = {ratio_mobile:'Phone scale ratio',ratio_desktop:'Desktop scale ratio',rhythm:'Spacing rhythm',line_length:'Maximum prose line length (ch)'};
@@ -689,8 +691,7 @@ const siteImageFields = [
           <p class="muted text-sm" style="margin: 0;">
             Retire a site you are finished with. It leaves the dashboard and stops accepting changes
             and publications, but nothing is deleted and you can restore it here at any time.
-            Destroying a site permanently is a separate operator procedure, because it also touches
-            shared media storage, your Git repository and your hosting project.
+            To remove a site for good, an owner of the organization can delete it below.
           </p>
           {domainBlocksArchiving ? (
             <p class="muted text-sm" style="margin: 0;">
@@ -724,6 +725,49 @@ const siteImageFields = [
       )}
     </div>
   </div>
+
+  {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
+    <div class="card stack" data-site-deletion data-deletion-url={`/api/sites/${siteId}/deletion`}>
+      <h2 style="font-size: 1.125rem; margin: 0;">Delete this site</h2>
+      <p class="muted text-sm" style="margin: 0;">
+        Permanently delete {site.name} and all its content: pages, versions, media, forms and
+        submissions. {archived ? '' : 'The site is archived first. '}Typeroll also takes down the
+        site's test address when it created the hosting project for this site. Your Git repository
+        and anything else in your own accounts are kept. This cannot be undone; export the content
+        below first if you might need it.
+      </p>
+      <div><button type="button" class="btn btn--danger" data-deletion-open>Delete this site…</button></div>
+      <dialog class="lifecycle-dialog deletion-dialog" aria-labelledby="delete-confirm-title">
+        <form method="dialog" class="stack">
+          <h2 id="delete-confirm-title" style="font-size: 1.125rem; margin: 0;">Delete {site.name}?</h2>
+          <p class="text-sm muted" style="margin: 0;" data-deletion-loading>Reading what will be deleted…</p>
+          <div class="stack" data-deletion-details hidden>
+            <div class="stack" data-deletion-section hidden>
+              <h3 class="deletion-dialog__heading">Resolve first</h3>
+              <ul class="text-sm deletion-dialog__list" data-deletion-blockers></ul>
+            </div>
+            <p class="text-sm" style="margin: 0;" data-deletion-content></p>
+            <div class="stack" data-deletion-section hidden>
+              <h3 class="deletion-dialog__heading">Also removed</h3>
+              <ul class="text-sm deletion-dialog__list" data-deletion-removed></ul>
+            </div>
+            <div class="stack" data-deletion-section hidden>
+              <h3 class="deletion-dialog__heading">Kept in your own accounts</h3>
+              <ul class="text-sm deletion-dialog__list" data-deletion-untouched></ul>
+            </div>
+            <p class="text-sm" style="margin: 0;" data-deletion-steps></p>
+            <label class="text-sm" for="delete-confirm-name">Type <strong data-deletion-expected>{site.name}</strong> to confirm</label>
+            <input id="delete-confirm-name" type="text" autocomplete="off" spellcheck="false" data-deletion-name />
+          </div>
+          <p class="text-sm lifecycle-status" role="status" data-deletion-status hidden></p>
+          <div class="lifecycle-dialog__actions">
+            <button type="button" class="btn btn--secondary" data-deletion-cancel autofocus>Cancel</button>
+            <button type="submit" class="btn btn--danger" data-deletion-confirm disabled>Delete site</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  </div>}
 
   <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
@@ -772,6 +816,10 @@ const siteImageFields = [
   .lifecycle-dialog::backdrop { background: rgb(0 0 0 / 40%); }
   .lifecycle-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
   .lifecycle-dialog__actions .btn { min-height: 44px; }
+  .deletion-dialog { max-width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow-y: auto; }
+  .deletion-dialog__heading { font-size: .9375rem; margin: 0; }
+  .deletion-dialog__list { margin: 0; padding-left: 1.25rem; display: grid; gap: .375rem; overflow-wrap: anywhere; }
+  .deletion-dialog input { min-height: 44px; }
   @media (max-width: 767px) {
     .settings-navigation[data-enhanced] nav { display: none; }
     .settings-navigation[data-enhanced] .settings-mobile-nav { display: grid; gap: .5rem; font-weight: 600; }
@@ -785,6 +833,8 @@ const siteImageFields = [
 <script>
   import { initializeSiteSettings } from '../../../../lib/site-settings-navigation';
   import { initializeSiteLifecycleForms } from '../../../../lib/site-lifecycle-form';
+  import { initializeSiteDeletion } from '../../../../lib/site-deletion-form';
   initializeSiteSettings();
   initializeSiteLifecycleForms();
+  initializeSiteDeletion();
 </script>

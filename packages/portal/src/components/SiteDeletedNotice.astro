@@ -1,0 +1,15 @@
+---
+// The dashboard's one-time notice after Site settings › Advanced › Delete
+// this site (lib/site-deletion-form.ts), which opens /app?deleted=1. The text is fixed, never taken from the address.
+// The parameter is dropped from the address, so a reload does not repeat it.
+import { siteDeletedNotice } from '../lib/site-deletion-form';
+const notice = siteDeletedNotice(Astro.url.searchParams.get('deleted'));
+---
+{notice && <p class="site-deleted-notice" role="status">{notice}</p>}
+<script>
+  import { clearSiteDeletedParameter } from '../lib/site-deletion-form';
+  clearSiteDeletedParameter();
+</script>
+<style>
+  .site-deleted-notice { margin: 0 0 1rem; padding: .75rem 1rem; border-radius: 6px; background: var(--color-bg); border: 1px solid var(--color-border); overflow-wrap: anywhere; }
+</style>

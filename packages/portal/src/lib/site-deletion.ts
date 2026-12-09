@@ -18,11 +18,17 @@
 // first, and index entries other organizations hold for revoked shares are
 // removed, so nothing keeps pointing at the site.
 //
-// What is not: anything in the customer's own accounts — the generated Git
-// repository, the Cloudflare Pages project that keeps serving the last
-// publication, DNS records, the organization's build engine and media storage
-// shared with other sites. Core cannot reach those safely and they are the
-// customer's; the inventory lists them with what to do. Media objects are
+// What is not: anything in the customer's own accounts that Core cannot prove
+// it created for this site alone — the generated Git repository, DNS records
+// of the site's own domains, the organization's build engine and media storage
+// shared with other sites. They are the customer's; the inventory lists them
+// with what to do. The one exception is the Cloudflare Pages project Core
+// created for exactly this site (publishing/site-unpublish.ts): when Core's
+// ownership record names this site and the project serves only the site's
+// generated addresses, deletion removes it with those addresses and the DNS
+// records Core made for them, so the test address stops serving the last
+// publication. Any other project (a migrated site's, one without a record, one
+// serving another hostname) is left and listed. Media objects are
 // purged beforehand (`media_present` blocks until `purge_site_media` ran),
 // because that purge reports partial failures that need their own retry.
 // A site in the `hosted` publishing mode is retired on the bound hosting
@@ -43,7 +49,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { isArchivedSite, paths } from '@typeroll/shared';
-import type { ExtensionInstallation, Site, SiteApiKey, SiteShare } from '@typeroll/shared';
+import type { DeployJob, ExtensionInstallation, Site, SiteApiKey, SiteShare } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { revokeApiKey } from './api-keys';
 import { siteLifecycleState, servedCustomDomain, isGeneratedSiteAddress } from './site-lifecycle';
@@ -51,6 +57,9 @@ import { generatedCloudflareNames } from './publishing/cloudflare-account-claims
 import { isHostedSite, retireHostedSite, siteHostingAvailable } from './publishing/site-hosting';
 import { ConnectionError } from './publishing/connections';
 import { pruneBulkRedirectsAfter } from './publishing/bulk-redirects';
+import { ProviderError, ProviderTransportError } from './publishing/providers.mjs';
+import { findActiveDeploy } from './deploy/in-flight';
+import { finalizedRemoval, removeSitePagesProject, retryableProviderFailure, sitePagesProject, type PagesProjectRemoval, type SitePagesProject, type SitePagesProjectDecision } from './publishing/site-unpublish';
 
 /** Store operations one call may spend before answering 202 with what remains. */
 export const SITE_DELETION_OPERATION_BUDGET = 400;
@@ -128,6 +137,16 @@ interface AuditRecord {
   /** Documents in the confirmed inventory, the site document included. */
   documents_total?: number;
   deleted_documents?: number;
+  /**
+   * The Pages project the confirmed inventory listed under `also_removed`,
+   * recorded when the confirmed run started; null when it listed none. The
+   * deletion removes this project and no other, whatever the state later.
+   * Absent in records of deletions started before Core removed projects:
+   * read as null.
+   */
+  pages_project_plan?: SitePagesProject | null;
+  /** Removal of that project. */
+  pages_project?: PagesProjectRemoval;
   runs?: number;
   started_at: string;
   updated_at: string;
@@ -188,7 +207,17 @@ function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-function externalResources(orgId: string, site: Site & { id: string }, tree: string[], counts: SiteDeletionCounts): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+const PAGES_PROJECT_KEPT: Record<string, string> = {
+  migrated: 'The Cloudflare Pages project existed before Typeroll published this site, so it is not deleted. It keeps serving the last publication at its pages.dev address and the site\'s generated address. Delete the project in Cloudflare to take the website down.',
+  not_generated: 'Typeroll did not create this Cloudflare Pages project, so it is not deleted. It keeps serving the last publication. Delete the project in Cloudflare to take the website down.',
+  not_this_site: 'Typeroll\'s records do not show this Cloudflare Pages project as created for this site, so it is not deleted. It keeps serving the last publication. Delete the project in Cloudflare to take the website down.',
+  disconnected: 'The site\'s Hosting Group is not connected to the Cloudflare account that holds its Pages project, so Typeroll cannot remove it. It keeps serving the last publication at its pages.dev address and the site\'s generated address. Reconnect the account before deleting, or delete the project in Cloudflare.',
+  unreadable: 'Typeroll could not read its records of this Cloudflare Pages project just now, so this inventory does not delete it. Read the inventory again to have it removed with the site; otherwise it keeps serving the last publication until you delete it in Cloudflare.',
+  confirmed_kept: 'The confirmed inventory kept this Cloudflare Pages project, so it was not deleted. It keeps serving the last publication. Delete the project in Cloudflare to take the website down.',
+  unrecorded: 'The Cloudflare Pages project in your hosting account keeps serving the last publication at its pages.dev address and the site\'s generated address. Typeroll has no record that it created this project for this site, so it does not delete it. Delete the project in Cloudflare to take the website down.',
+};
+
+function externalResources(orgId: string, site: Site & { id: string }, tree: string[], counts: SiteDeletionCounts, pages: SitePagesProjectDecision | null): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
   const untouched: ExternalResource[] = [];
   const also_removed: ExternalResource[] = [];
   const depth = sitePrefixLength(orgId, site.id);
@@ -200,18 +229,27 @@ function externalResources(orgId: string, site: Site & { id: string }, tree: str
     });
   } else {
     const generated = generatedCloudflareNames(orgId, site.id);
-    const published = Boolean(site.git_repository || site.publishing_migration || (counts.collections.deploys ?? 0) > 0);
+    const published = Boolean(pages || site.git_repository || site.publishing_migration || (counts.collections.deploys ?? 0) > 0);
     if (published) {
       untouched.push({
         kind: 'git_repository',
         name: site.git_repository ?? generated.pages_project!,
         message: 'The repository with the generated site source in your organization\'s GitHub account is not deleted. Delete or archive it in GitHub when you no longer need it.',
       });
-      untouched.push({
-        kind: 'pages_project',
-        name: site.publishing_migration?.project ?? (typeof site.hosting_config?.pages_project === 'string' ? site.hosting_config.pages_project : generated.pages_project!),
-        message: 'The Cloudflare Pages project in your hosting account keeps serving the last publication at its pages.dev address and the site\'s generated address. Delete the project in Cloudflare to take the website down.',
-      });
+      if (pages?.removable) {
+        const hosts = pages.target.hosts.length ? ` (${pages.target.hosts.join(', ')})` : '';
+        also_removed.push({
+          kind: 'pages_project',
+          name: pages.target.project,
+          message: `Typeroll created this Cloudflare Pages project for this site in your hosting account and deletes it with its deployments, the site's generated addresses${hosts} and the DNS records Typeroll made for them, so the test address stops answering. If Cloudflare shows any other domain on the project when the deletion runs, the project is left as it is and reported.`,
+        });
+      } else {
+        untouched.push({
+          kind: 'pages_project',
+          name: pages?.project ?? site.publishing_migration?.project ?? (typeof site.hosting_config?.pages_project === 'string' ? site.hosting_config.pages_project : generated.pages_project!),
+          message: PAGES_PROJECT_KEPT[pages && !pages.removable ? pages.reason : 'unrecorded'] ?? PAGES_PROJECT_KEPT.unrecorded!,
+        });
+      }
       also_removed.push({
         kind: 'bulk_redirect_overflow',
         message: 'If the site published static redirect overflow (redirects beyond the Pages limit), Typeroll removes its own entries from the Organization\'s managed Bulk Redirect list, so the generated address stops answering them. Your other rules are not changed.',
@@ -248,13 +286,20 @@ async function installations(orgId: string, siteId: string): Promise<Array<Exten
  * is the route the caller sends the confirmation to.
  */
 export async function siteDeletionInventory(orgId: string, site: Site & { id: string }, confirmPath: string): Promise<SiteDeletionInventory> {
+  return (await readInventory(orgId, site, confirmPath)).inventory;
+}
+
+/** The inventory, and the Pages project decision it lists, which a confirmed run records. */
+async function readInventory(orgId: string, site: Site & { id: string }, confirmPath: string): Promise<{ inventory: SiteDeletionInventory; pages: SitePagesProjectDecision | null }> {
   const store = getStore();
   const tree = await siteTree(orgId, site.id);
   const counts = countTree(orgId, site.id, tree ?? []);
-  const [keys, shares, apps] = await Promise.all([
+  const [keys, shares, apps, pages] = await Promise.all([
     store.listDocs<SiteApiKey>(paths.apiKeys(orgId, site.id)),
     store.listDocs<SiteShare>(paths.shares(orgId, site.id)),
     installations(orgId, site.id),
+    // A failed read degrades to "kept": the inventory never promises a removal it could not decide.
+    sitePagesProject(orgId, site).catch((): SitePagesProjectDecision => ({ removable: false, project: generatedCloudflareNames(orgId, site.id).pages_project!, reason: 'unreadable' })),
   ]);
   const liveShares = shares.filter(share => !share.revoked_at);
   const media = counts.collections.media ?? 0;
@@ -284,7 +329,7 @@ export async function siteDeletionInventory(orgId: string, site: Site & { id: st
     blockers.push({ code: 'hosting_service_unavailable', message: 'The site is served by a hosting service this installation cannot reach, so it cannot be taken off that service. Nothing was deleted.' });
   }
 
-  const external = externalResources(orgId, site, tree ?? [], counts);
+  const external = externalResources(orgId, site, tree ?? [], counts, pages);
   for (const app of apps) {
     external.untouched.push({
       kind: 'extension_data',
@@ -310,7 +355,7 @@ export async function siteDeletionInventory(orgId: string, site: Site & { id: st
   const digest = deletion?.digest ?? `sha256:${createHash('sha256').update(canonical(fingerprint)).digest('hex')}`;
   const status: SiteDeletionInventory['status'] = blockers.length ? 'blocked' : deletion ? 'in_progress' : 'ready';
 
-  return {
+  const inventory: SiteDeletionInventory = {
     site: site.id,
     organization_id: orgId,
     status,
@@ -330,6 +375,7 @@ export async function siteDeletionInventory(orgId: string, site: Site & { id: st
         ? 'A confirmed deletion of this site was interrupted. Send the confirmation again to finish it; the site cannot be restored.'
         : 'Nothing has been deleted. Deleting is permanent and cannot be undone: show this inventory to an owner of the organization and send the confirmation only after they agree.',
   };
+  return { inventory, pages };
 }
 
 async function writeAudit(orgId: string, id: string, record: AuditRecord): Promise<void> {
@@ -370,7 +416,7 @@ export async function deleteSite(input: {
   }
   const { confirm_site_id: confirmSiteId, confirm_digest: confirmDigest, reason: rawReason } = body as Record<string, unknown>;
   const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 500) : '';
-  const inventory = await siteDeletionInventory(orgId, site, confirmPath);
+  const { inventory, pages: confirmedPages } = await readInventory(orgId, site, confirmPath);
 
   if (confirmSiteId !== site.id) {
     const audit = await recordRefusal(orgId, site.id, actor, 'unconfirmed', 'confirm_site_id_mismatch', { reason });
@@ -425,6 +471,8 @@ export async function deleteSite(input: {
       marker = started;
       audit = {
         site_id: site.id, org_id: orgId, status: 'started', actor, digest: inventory.digest,
+        // The decision of exactly the inventory whose digest was just confirmed.
+        pages_project_plan: confirmedPages?.removable && inventory.also_removed.some(item => item.kind === 'pages_project') ? confirmedPages.target : null,
         ...(reason ? { reason } : {}), revoked_api_keys: [], documents_total: inventory.documents.total, deleted_documents: 0, runs: 0, started_at: now, updated_at: now,
       };
       await writeAudit(orgId, marker.audit_id, audit);
@@ -457,6 +505,78 @@ export async function deleteSite(input: {
           error: `${error.message} The deletion has started and nothing of the site's content was removed yet; send the same request again to continue.`,
           code: error.code ?? 'site_hosting_unreachable',
           details: { site: site.id, organization_id: orgId, audit_id: auditId, retryable: true },
+        },
+      };
+    }
+  }
+
+  // 1b. Take the site's own Pages project offline (its test address): the
+  //     project the confirmed inventory listed, and only that. Always before
+  //     any document goes; idempotent and bounded per call.
+  const pagesPlan = audit.pages_project_plan ?? null;
+  if (pagesPlan && (!audit.pages_project || audit.pages_project.status === 'in_progress')) {
+    if ((audit.deleted_documents ?? 0) > 0) {
+      // Never after documents went: report it instead.
+      audit.pages_project = finalizedRemoval(audit.pages_project ?? { status: 'in_progress', account_id: pagesPlan.account_id, project: pagesPlan.project, removed: [], left: [], updated_at: '' });
+    } else {
+      const retryLater = (cause: string): SiteDeletionOutcome => ({
+        status: 503,
+        body: {
+          error: `${cause} The deletion has started and nothing of the site's content was removed yet. Send the same request again later; it continues where it stopped. If this keeps happening, disconnect the Hosting Group's Cloudflare connection in Publishing and delete again: the site is then deleted and the Pages project ${pagesPlan.project} is left in your Cloudflare account and listed under "untouched".`,
+          code: 'pages_project_unreachable',
+          details: { site: site.id, organization_id: orgId, audit_id: auditId, retryable: true },
+        },
+      });
+      try {
+        // A publication still running could deploy to the project again after it
+        // is gone. Archiving stops new ones; wait for this one to end.
+        const running = findActiveDeploy(await store.listDocs<DeployJob>(paths.deploys(orgId, site.id)));
+        if (running) {
+          audit.updated_at = new Date().toISOString();
+          await writeAudit(orgId, auditId, audit);
+          return {
+            status: 409,
+            body: {
+              error: 'A publication of this site is still running. Wait until it has finished, then send the same request again. Nothing of the site\'s content was removed yet.',
+              code: 'publication_in_progress',
+              details: { site: site.id, organization_id: orgId, audit_id: auditId, job_id: running.id, retryable: true },
+            },
+          };
+        }
+        audit.pages_project = await removeSitePagesProject(orgId, pagesPlan, audit.pages_project ?? null);
+      } catch (error) {
+        const provider = error instanceof ConnectionError || error instanceof ProviderError || error instanceof ProviderTransportError;
+        if (!provider || retryableProviderFailure(error)) {
+          audit.updated_at = new Date().toISOString();
+          await writeAudit(orgId, auditId, audit);
+          return retryLater(provider
+            ? `Cloudflare did not answer while Typeroll removed the site's Pages project ${pagesPlan.project}.`
+            : `Typeroll could not read what it needs to remove the site's Pages project ${pagesPlan.project}.`);
+        }
+        // Refused for good (permissions, a disconnected or expired connection):
+        // the owner removes the project; the deletion itself goes on.
+        audit.pages_project = {
+          ...(audit.pages_project ?? { account_id: pagesPlan.account_id, project: pagesPlan.project, removed: [] }),
+          status: 'left',
+          left: [...(audit.pages_project?.left ?? []), `Typeroll could not remove the Cloudflare Pages project ${pagesPlan.project}: ${(error as Error).message} Delete the project in Cloudflare to take the test address down.`],
+          updated_at: new Date().toISOString(),
+        };
+      }
+    }
+    audit.updated_at = new Date().toISOString();
+    await writeAudit(orgId, auditId, audit);
+    if (audit.pages_project?.status === 'in_progress') {
+      return {
+        status: 202,
+        body: {
+          status: 'in_progress',
+          site: site.id,
+          organization_id: orgId,
+          audit_id: auditId,
+          deleted_documents: 0,
+          remaining_documents: inventory.documents.total,
+          pages_project: audit.pages_project,
+          message: `Removing the site's Cloudflare Pages project ${pagesPlan.project} (deleting old deployments Cloudflare requires to go first). Send the same request again to continue; the site cannot be restored.`,
         },
       };
     }
@@ -530,9 +650,12 @@ export async function deleteSite(input: {
   //    any site in that hosting account finishes what this cannot.
   await pruneBulkRedirectsAfter(orgId, 'site_deleted');
   audit.deleted_documents = total;
+  audit.pages_project = finalizedRemoval(audit.pages_project);
+  if (!audit.pages_project) delete audit.pages_project;
   audit.status = 'succeeded';
   audit.finished_at = audit.updated_at = new Date().toISOString();
   await writeAudit(orgId, auditId, audit);
+  const outcome = withPagesProjectOutcome(inventory, audit.pages_project);
   return {
     status: 200,
     body: {
@@ -542,9 +665,30 @@ export async function deleteSite(input: {
       audit_id: auditId,
       deleted_documents: audit.deleted_documents,
       revoked_api_keys: audit.revoked_api_keys,
-      untouched: inventory.untouched,
-      also_removed: inventory.also_removed,
+      untouched: outcome.untouched,
+      also_removed: outcome.also_removed,
+      ...(audit.pages_project ? { pages_project: audit.pages_project } : {}),
       message: `Site ${site.id} and its content have been permanently deleted. The resources listed in "untouched" are in your own accounts and were left as they are.`,
     },
   };
+}
+
+/**
+ * The inventory's lists as they turned out. A Pages project counts as removed
+ * only when the removal says so: one that was left, or that the confirmed
+ * inventory kept, is listed under `untouched` with the reason, and DNS
+ * records Typeroll could not remove are listed there too.
+ */
+function withPagesProjectOutcome(inventory: SiteDeletionInventory, removal: PagesProjectRemoval | undefined): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+  const untouched = [...inventory.untouched];
+  let also_removed = inventory.also_removed;
+  if (removal?.status !== 'removed') {
+    const listed = also_removed.find(item => item.kind === 'pages_project');
+    also_removed = also_removed.filter(item => item.kind !== 'pages_project');
+    if (removal) untouched.push({ kind: 'pages_project', name: removal.project, message: removal.left.join(' ') });
+    else if (listed && !untouched.some(item => item.kind === 'pages_project')) untouched.push({ kind: 'pages_project', ...(listed.name ? { name: listed.name } : {}), message: PAGES_PROJECT_KEPT.confirmed_kept! });
+  } else if (removal.left.length) {
+    untouched.push({ kind: 'dns_records', name: removal.project, message: removal.left.join(' ') });
+  }
+  return { untouched, also_removed };
 }

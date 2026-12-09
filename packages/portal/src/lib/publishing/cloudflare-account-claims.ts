@@ -299,6 +299,12 @@ export async function cloudflareResourceOwner(accountId: string, kind: Cloudflar
   return (await getStore().getDoc<ResourceRecord>(resourcePath(accountId, kind, name)))?.org_id ?? null;
 }
 
+/** The ownership record Core wrote before it first created or changed a resource, or null. Read-only. */
+export async function cloudflareResourceRecord(accountId: string, kind: CloudflareResourceKind, name: string): Promise<{ org_id: string; site_id: string | null } | null> {
+  const record = await getStore().getDoc<ResourceRecord>(resourcePath(accountId, kind, name));
+  return record ? { org_id: record.org_id, site_id: record.site_id ?? null } : null;
+}
+
 function resourceConflict(kind: CloudflareResourceKind, name: string) {
   const label = kind === 'r2_bucket' ? 'R2 bucket' : kind === 'pages_project' ? 'Cloudflare Pages project' : kind === 'web_analytics_site' ? 'Web Analytics site' : 'Worker';
   return new ConnectionError(`The ${label} ${name} belongs to another Typeroll Organization that uses this Cloudflare account. Typeroll has not changed it. Choose another name or use the Organization that owns it.`, 409, 'cloudflare_resource_owned_by_other_organization');

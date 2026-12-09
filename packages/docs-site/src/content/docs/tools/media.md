@@ -950,7 +950,8 @@ Over REST: `POST /api/v1/sites/{siteId}/media/purge`, with an optional JSON body
 `{ "after": "<next>" }`.
 
 Permanent deletion of the site (`delete_site`) is blocked with
-`media_present` until this purge has removed every media record. See
+`media_present` until this purge has removed every media record. Deleting a
+site in the portal runs this purge itself. See
 [Delete a site](../../guides/delete-a-site/).
 
 ## Replace a file everywhere
