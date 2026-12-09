@@ -73,6 +73,17 @@ function boxes(limit = 2000) {
     const src = el.currentSrc || el.src || el.querySelector?.('source')?.src || el.poster || '';
     try { return decodeURIComponent(new URL(src, location.href).pathname.split('/').pop()); } catch { return src; }
   };
+  const textOf = el => (el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+  // A paragraph or list item that only wraps a button is that button: measure it once.
+  const wrapsOne = (el, text) => [...el.querySelectorAll(`a, ${BUTTON}`)].some(child => looksLikeButton(child) && textOf(child) === text);
+  // Where the text itself is, apart from the box around it: a block heading and a shrink-wrapped one
+  // show the same text in the same place.
+  const inkOf = el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const r = range.getBoundingClientRect();
+    return r.width >= 1 ? { left: round(r.left + scrollX), right: round(r.right + scrollX) } : null;
+  };
   const found = [];
   for (const el of document.querySelectorAll(`h1, h2, h3, h4, h5, h6, p, li, a, img, video, iframe, ${BUTTON}`)) {
     if (found.length >= limit) break;
@@ -85,12 +96,15 @@ function boxes(limit = 2000) {
       found.push({ ...box, name: mediaName(el), font_size: null, line_height: null });
       continue;
     }
-    const text = (el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-    if (!text) continue;
+    const full = textOf(el);
+    if (!full || ((kind === 'text' || kind === 'list') && wrapsOne(el, full))) continue;
+    const text = full.slice(0, 300);
     const size = parseFloat(s.fontSize);
     // "normal" is about 1.2 times the font size for common fonts.
     const line = s.lineHeight === 'normal' ? size * 1.2 : parseFloat(s.lineHeight);
-    found.push({ ...box, text, font_size: round(size, 0.1), line_height: round(line, 0.1) });
+    const ink = kind === 'button' ? null : inkOf(el);
+    const align = /center/.test(s.textAlign) ? 'center' : /right|end/.test(s.textAlign) ? 'right' : 'left';
+    found.push({ ...box, text, font_size: round(size, 0.1), line_height: round(line, 0.1), ...(ink && { ink, align }) });
   }
   return found;
 }
@@ -104,6 +118,8 @@ function mediaKey(name) {
   return base.replace(/\.[a-z0-9]{2,5}$/, '').replace(/(?:-\d+x\d+|-scaled|-e\d{10,}|@\dx|-\d{2,4}w)+$/g, '');
 }
 const keyOf = box => MEDIA.has(box.kind) ? `media:${mediaKey(box.name)}` : `text:${normalizeText(box.text).slice(0, 200)}`;
+// The same text as the same kind of element: a heading of the same level, a button, a paragraph.
+const strictKeyOf = box => `${box.kind === 'heading' ? box.tag : box.kind}|${keyOf(box)}`;
 const labelOf = box => MEDIA.has(box.kind) ? String(box.name ?? '') : String(box.text ?? '').slice(0, 60);
 const tidy = value => Math.round(value * 10) / 10;
 // Longest common subsequence of keys, so repeated texts ("Read more") pair in order and inserted or removed
@@ -123,6 +139,18 @@ function align(a, b) {
     else j++;
   }
   return pairs;
+}
+// Between pairs already made, align what is left by looser keys: a paragraph that became a heading still pairs,
+// but never before an element of the same kind and text.
+function alignBetween(sourceKeys, targetKeys, pairs) {
+  const extra = [];
+  const bounds = [[-1, -1], ...pairs, [sourceKeys.length, targetKeys.length]];
+  for (let k = 1; k < bounds.length; k++) {
+    const [a0, b0] = bounds[k - 1], [a1, b1] = bounds[k];
+    const left = sourceKeys.slice(a0 + 1, a1), right = targetKeys.slice(b0 + 1, b1);
+    for (const [i, j] of align(left, right)) extra.push([a0 + 1 + i, b0 + 1 + j]);
+  }
+  return extra;
 }
 // Media whose file was renamed pair by order between two elements that did match, image with image, video with video.
 function pairMediaByOrder(source, target, pairs) {
@@ -146,6 +174,13 @@ function measure(box, previous) {
     gap: previous ? box.y - (previous.y + previous.height) : null,
   };
 }
+// Whether the text itself moved sideways, at the edge or centre its alignment keeps in place; null when
+// either side has no text measure. A wider box around text in the same place is no difference.
+function inkMoved(left, right, limit) {
+  if (!left.ink || !right.ink) return null;
+  const anchor = box => box.align === 'center' ? (box.ink.left + box.ink.right) / 2 : box.align === 'right' ? box.ink.right : box.ink.left;
+  return Math.abs(anchor(right) - anchor(left)) > limit || Math.abs((right.ink.right - right.ink.left) - (left.ink.right - left.ink.left)) > limit;
+}
 const usable = box => box && Number.isFinite(box.y) && (MEDIA.has(box.kind) ? true : normalizeText(box.text) !== '');
 const brief = box => ({ kind: box.kind, tag: box.tag, label: labelOf(box), x: box.x, y: box.y, width: box.width, height: box.height });
 // Pure: match the boxes of the old and the new page and report, per matched element, position, size, type
@@ -153,8 +188,8 @@ const brief = box => ({ kind: box.kind, tag: box.tag, label: labelOf(box), x: bo
 function compareLayouts(sourceBoxes, targetBoxes, tolerances = TOLERANCES) {
   const limits = { ...TOLERANCES, ...tolerances };
   const source = (sourceBoxes || []).filter(usable), target = (targetBoxes || []).filter(usable);
-  const sourceKeys = source.map(keyOf), targetKeys = target.map(keyOf);
-  const exact = align(sourceKeys, targetKeys);
+  const strict = align(source.map(strictKeyOf), target.map(strictKeyOf));
+  const exact = [...strict, ...alignBetween(source.map(keyOf), target.map(keyOf), strict)].sort((p, q) => p[0] - q[0]);
   const byOrder = pairMediaByOrder(source, target, exact);
   const ordered = new Set(byOrder.map(([i]) => i));
   const pairs = [...exact, ...byOrder].sort((p, q) => p[0] - q[0]);
@@ -165,9 +200,11 @@ function compareLayouts(sourceBoxes, targetBoxes, tolerances = TOLERANCES) {
     const left = source[i], right = target[j];
     const before = measure(left, previous && source[previous[0]]), after = measure(right, previous && target[previous[1]]);
     const delta = {}, flags = [];
+    const textMoved = inkMoved(left, right, limits.position);
     for (const name of PROPERTIES) {
       if (before[name] == null || after[name] == null) { delta[name] = null; continue; }
       delta[name] = tidy(after[name] - before[name]);
+      if ((name === 'x' || name === 'width') && textMoved === false) continue;
       if (Math.abs(delta[name]) > limits[TOLERANCE_OF[name]]) { flags.push(name); byProperty[name] += 1; }
     }
     const element = {
