@@ -269,7 +269,7 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
   const typeIndex = new Map(sourceTypes.map(type => [type.id, type]));
   const forms = (input.publicRuntime?.forms ?? []).map(form => {
     const projected = assertIdentity(projectStrings(form, ['id', 'name', 'kind', 'submit_text', 'success_message', 'success_redirect_url', 'styles', 'submit_url', 'submit_token', 'session_param', 'hydrate_url', 'turnstile_site_key']));
-    Object.assign(projected, projectNumbers(form, ['pow_bits']), projectBooleans(form, ['allow_back']));
+    Object.assign(projected, projectNumbers(form, ['pow_bits']), projectBooleans(form, ['allow_back', 'required_marker']));
     if (form.show_progress !== undefined && form.show_progress !== null) {
       if (![true, false, 'text', 'bar'].includes(form.show_progress)) throw new Error('Invalid public field type: show_progress');
       projected.show_progress = form.show_progress;
