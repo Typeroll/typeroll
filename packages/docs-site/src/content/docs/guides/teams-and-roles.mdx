@@ -103,11 +103,12 @@ and any number of **capabilities** on top:
 | Capability | Allows                                                                              |
 | ---------- | ----------------------------------------------------------------------------------- |
 | `publish`  | Publish the site, also to its live domain                                           |
-| `dns`      | Manage the site's DNS records                                                       |
+| `dns`      | Manage the site's [DNS records](../../publishing/dns-records/)                      |
 | `forms`    | See and export form submissions. Deleting one also needs the Editor or Builder role |
 
 A capability never comes with a role: a Builder without `publish` does not
-publish, and a Viewer or Editor with `publish` does. For Organization members and shares nothing changes: admin permission
+publish, and a Viewer or Editor with `publish` does. `dns` covers both viewing and
+changing DNS records; a view-only DNS capability may be added later. For Organization members and shares nothing changes: admin permission
 holds every capability, and lower permissions hold `forms`, so everyone who
 could read a site's form submissions still can.
 

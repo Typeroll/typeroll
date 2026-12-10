@@ -1,0 +1,29 @@
+---
+// Account → Site DNS: every site's DNS as last seen and the organization's
+// default protection rules. Owners and administrators only, like
+// /api/orgs/{orgId}/dns, which the island calls.
+import AppLayout from '../../../layouts/AppLayout.astro';
+import OrganizationDnsSettings from '../../../components/OrganizationDnsSettings.tsx';
+import { publishingAdmin } from '../../../lib/publishing/http';
+import { organizationMembership } from '../../../lib/organization-session';
+import '../../../styles/site-dns.css';
+
+const guard = await publishingAdmin(Astro);
+if (!guard.ok) return guard.response;
+Astro.response.headers.set('Cache-Control', 'no-store');
+const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
+const organizationName = organization?.name ?? 'your organization';
+---
+<AppLayout title="Site DNS">
+  <div class="app-header">
+    <div>
+      <h1>Site DNS</h1>
+      <p class="muted" style="max-width: 720px;">
+        DNS records of <strong>{organizationName}</strong>’s site domains, managed in Typeroll without a Cloudflare login. Set which records people with DNS access may not change.
+      </p>
+    </div>
+  </div>
+  <div class="site-dns-page">
+    <OrganizationDnsSettings client:load orgId={guard.value.orgId} organizationName={organizationName} />
+  </div>
+</AppLayout>

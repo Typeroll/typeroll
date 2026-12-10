@@ -1,5 +1,6 @@
 export * from './types.js';
 export * from './site-members.js';
+export * from './site-dns.js';
 export * from './block-ids.js';
 export * from './block-tree-warnings.js';
 export * from './block-field-types.js';

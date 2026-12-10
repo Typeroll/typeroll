@@ -2,7 +2,11 @@ import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-
 import type {
   OrganizationSiteInvite, OrganizationSitePerson, SiteInviteSummary, SiteMemberAuditView, SiteMemberSummary,
 } from '../site-members';
-import type { SiteCapability, SiteRole } from '@typeroll/shared';
+import type {
+  SiteCapability, SiteDnsAuditView, SiteDnsOverviewEntry, SiteDnsProtectionRule, SiteDnsQuota, SiteDnsRecord, SiteDnsRecordInput,
+  SiteDnsScope, SiteDnsStatus, SiteRole,
+} from '@typeroll/shared';
+import type { SiteDnsAccessEntry } from '../publishing/site-dns/service';
 // The narrow internal API that the private Typeroll Cloud operator uses on
 // Cloudflare instead of writing Core data directly.
 //
@@ -26,7 +30,7 @@ export const OPERATOR_API_VERSION = 1;
  * feature before calling its methods, so a newer operator works against an
  * older Core without a version bump.
  */
-export const OPERATOR_API_FEATURES = ['site_members'] as const;
+export const OPERATOR_API_FEATURES = ['site_members', 'site_dns'] as const;
 export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
@@ -152,6 +156,32 @@ export interface OperatorPersonSiteAccess {
 }
 export interface OperatorSiteMemberAudit { entries: SiteMemberAuditView[] }
 
+/** A site's DNS records (feature `site_dns`). The acting administrator is named on every call. */
+export interface OperatorSiteDnsRef { orgId: string; siteId: string; operator: OperatorActor }
+
+/**
+ * A platform administrator's record change. `reason` is required and lands in
+ * the site's DNS log. The same protection, scope, quota and version rules
+ * apply as in the portal; enabling DNS and protection rules are not here.
+ */
+export interface OperatorSiteDnsChange extends OperatorSiteDnsRef {
+  action: 'create' | 'update' | 'delete';
+  reason: string;
+  recordId?: string;
+  /** The record version from listSiteDnsRecords (update, delete). */
+  version?: string;
+  record?: SiteDnsRecordInput;
+}
+
+/** A refusal by the shared DNS rules is a result, not an error. */
+export type OperatorSiteDnsResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; code: string; error: string; details?: Record<string, unknown> };
+
+export interface OperatorSiteDnsRecords { records: SiteDnsRecord[]; quota: SiteDnsQuota; zone: string; scope: SiteDnsScope; scope_host: string | null }
+export interface OperatorSiteDnsChangeResult { record: SiteDnsRecord | null; previous: Record<string, unknown> | null }
+export interface OperatorOrganizationSiteDns { sites: SiteDnsOverviewEntry[]; protection: { revision: string; rules: SiteDnsProtectionRule[]; updated_at: string | null; updated_by: string | null } }
+
 export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
@@ -177,6 +207,13 @@ export interface OperatorApiMethods {
   updateSiteMember(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<SiteMemberSummary>>;
   removeSiteMember(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<{ removed: true; user_id: string }>>;
   revokeSiteMemberInvite(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<SiteInviteSummary>>;
+  /** Site DNS records (feature `site_dns`). */
+  readSiteDns(ref: OperatorSiteDnsRef): Promise<OperatorSiteDnsResult<SiteDnsStatus>>;
+  listSiteDnsRecords(ref: OperatorSiteDnsRef): Promise<OperatorSiteDnsResult<OperatorSiteDnsRecords>>;
+  readSiteDnsAudit(ref: OperatorSiteDnsRef & { limit?: number }): Promise<OperatorSiteDnsResult<{ entries: SiteDnsAuditView[] }>>;
+  listSiteDnsAccess(ref: OperatorSiteDnsRef): Promise<OperatorSiteDnsResult<{ people: SiteDnsAccessEntry[] }>>;
+  listOrganizationSiteDns(orgId: string): Promise<OperatorSiteDnsResult<OperatorOrganizationSiteDns>>;
+  changeSiteDnsRecord(change: OperatorSiteDnsChange): Promise<OperatorSiteDnsResult<OperatorSiteDnsChangeResult>>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -185,6 +222,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'seedE2EPersonas', 'inspectE2EPersonas', 'runMigrationStep',
   'listSiteMembers', 'listOrganizationSiteMembers', 'listPersonSiteMemberships', 'readSiteMemberAudit',
   'updateSiteMember', 'removeSiteMember', 'revokeSiteMemberInvite',
+  'readSiteDns', 'listSiteDnsRecords', 'readSiteDnsAudit', 'listSiteDnsAccess', 'listOrganizationSiteDns', 'changeSiteDnsRecord',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

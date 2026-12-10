@@ -22,6 +22,7 @@ import { OperatorDocuments } from './documents';
 import { OperatorPeople } from './people';
 import { OperatorPersonas } from './personas';
 import { OperatorSiteMembers } from './site-members';
+import { OperatorSiteDns } from './site-dns';
 
 import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-run';
 
@@ -44,6 +45,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
   const documents = new OperatorDocuments(store);
   const people = new OperatorPeople(store, now);
   const siteMembers = new OperatorSiteMembers(deps.store, now);
+  const siteDns = new OperatorSiteDns(deps.store);
   const personas = new OperatorPersonas({ store, now, env, auth: deps.auth ?? (() => getPortalAuth(env)) });
   return {
     describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION, features: [...OPERATOR_API_FEATURES] }),
@@ -64,6 +66,12 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
     updateSiteMember: change => siteMembers.updateSiteMember(change),
     removeSiteMember: change => siteMembers.removeSiteMember(change),
     revokeSiteMemberInvite: change => siteMembers.revokeSiteMemberInvite(change),
+    readSiteDns: ref => siteDns.readSiteDns(ref),
+    listSiteDnsRecords: ref => siteDns.listSiteDnsRecords(ref),
+    readSiteDnsAudit: ref => siteDns.readSiteDnsAudit(ref),
+    listSiteDnsAccess: ref => siteDns.listSiteDnsAccess(ref),
+    listOrganizationSiteDns: orgId => siteDns.listOrganizationSiteDns(orgId),
+    changeSiteDnsRecord: change => siteDns.changeSiteDnsRecord(change),
     runMigrationStep: async request => {
       if (!deps.migration) throw new OperatorApiError('not_enabled', 'The migration bucket is not bound on this deployment');
       return deps.migration(request);

@@ -101,6 +101,7 @@ export default defineConfig({
             { label: 'Cloudflare hosting and builds', slug: 'publishing/cloudflare' },
             { label: 'Build on your own computer', slug: 'guides/build-on-your-own-computer' },
             { label: 'Website and media domains', slug: 'publishing/domains' },
+            { label: 'DNS records', slug: 'publishing/dns-records' },
             { label: 'Different generators on one website', slug: 'publishing/multiple-generators' },
             { label: 'Deploy and preview tools', slug: 'tools/deploy' },
             { label: 'Publication checks', slug: 'guides/publication-validation' },

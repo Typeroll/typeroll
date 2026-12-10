@@ -1,0 +1,36 @@
+---
+// DNS records of the site's domain: organization owners and administrators
+// (manage) and site members with the `dns` capability (edit). Same rules as
+// /api/sites/{siteId}/dns (lib/publishing/site-dns); the island loads the
+// status, records and log itself.
+import AppLayout from '../../../../../layouts/AppLayout.astro';
+import { loadSiteContext } from '../../../../../lib/access';
+import { sessionDnsActor } from '../../../../../lib/publishing/site-dns/access';
+import SiteDnsRecords from '../../../../../components/SiteDnsRecords.tsx';
+import '../../../../../styles/site-dns.css';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site } = ctx;
+const siteId = site.id;
+const actor = await sessionDnsActor(ctx);
+if (!actor.ok) return Astro.redirect(`/app/sites/${siteId}/settings?section=publishing`);
+const { level, canConfigure } = actor.value;
+---
+<AppLayout title={`DNS records — ${site.name}`} siteId={siteId}>
+  <div class="app-header">
+    <h1>DNS records</h1>
+    <p class="muted text-sm" style="max-width: 720px;">
+      The records of <strong>{site.name}</strong>’s domain: e-mail, verification for other services, and subdomains. Records Typeroll needs to publish the site stay locked.
+    </p>
+  </div>
+
+  <div class="site-dns-page">
+    <SiteDnsRecords client:load siteId={siteId} siteName={site.name} level={level} canConfigure={canConfigure} />
+  </div>
+
+  <p class="text-sm muted" style="margin-top: 1.5rem;">
+    <a href={`/app/sites/${siteId}/settings?section=publishing`}>← Back to site settings</a>
+  </p>
+</AppLayout>

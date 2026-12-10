@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.106
+
+- Site DNS records: customers manage their own domain's DNS records in Typeroll without a Cloudflare login (Site settings › Publishing › DNS records; Account › Site DNS for the Organization). An owner or administrator turns DNS management on per site; the zone holding the website host is bound through the Hosting Group's connection first, then the Organization's. Owners and administrators manage records (including CAA), enabling and protection rules; site members with the `dns` capability edit records; API keys read only. Typeroll's own publishing records (website host, its www counterpart, redirects, media and certificate validation names) can never be changed, and organization and site protection rules include a one-click e-mail preset (MX, SPF, DKIM, DMARC). The scope is the whole zone, or a subtree when other sites of the Organization use the same zone. Changes carry `record_version`, quota follows Cloudflare's usage with a reserve of 5 records for administrators, and every applied, refused or failed change is logged for two years.
+- REST API routes under `/api/v1/sites/{siteId}/dns` and `/api/v1/organization/dns`, 9 MCP tools and the operator API feature `site_dns`. The installation flag `TYPEROLL_SITE_DNS_RECORDS` turns the feature off when set to `off`.
+- Self-hosted installations: the self-hosting guide describes what customer DNS records need there (zone read and DNS edit access, the flag), the limits and how long the DNS log is kept, and lists the optional variables `FORMS_TURNSTILE_SITE_KEY` and `TYPEROLL_SITE_DNS_RECORDS`.
+
 ## 0.3.105
 
 - Site members: invite a person by email to one site without making them a member of the Organization (Site settings › Access & AI › People). They are free and unlimited; the owning Organization's plan and Cloud access apply. A site member has a role (Viewer, Editor or Builder) and optional capabilities that never come with a role: `publish` (publish the site), `dns` (the site's DNS records) and `forms` (see and export form submissions; deleting one also needs the Editor or Builder role). Organization members and shares keep their access: admin permission holds every capability and lower permissions hold `forms`.

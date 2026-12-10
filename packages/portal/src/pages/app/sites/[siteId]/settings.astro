@@ -33,6 +33,8 @@ const sectionInfo = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
 // The caller's role in the owning organization; none for a share or a site member.
 const membership = ctx.access === 'organization' ? await organizationMembership(session.userId, orgId) : null;
 const canManagePublishing = membership?.role === 'owner' || membership?.role === 'admin';
+// Same people as lib/publishing/site-dns/access.ts: owners and admins, and site members with `dns`.
+const canOpenDns = canManagePublishing || (ctx.site_member?.capabilities ?? []).includes('dns');
 // Same gate as /api/sites/{siteId}/deletion: an owner of the organization that owns the site.
 const canDeleteSite = ctx.is_owner && membership?.role === 'owner';
 
@@ -105,6 +107,12 @@ const siteImageFields = [
       siteId={siteId}
       fallbackUrl={site.hosting_config?.fallback_subdomain ? `https://${site.hosting_config.fallback_subdomain}` : undefined}
     />
+  </div>}
+
+  {canOpenDns && <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;" data-site-dns-card>
+    <h2 style="font-size: 1.125rem; margin: 0;">DNS records</h2>
+    <p class="muted text-sm" style="margin: 0;">Add and change the records of this site's domain, such as e-mail (MX), verification (TXT) and subdomains.</p>
+    <div><a href={`/app/sites/${siteId}/settings/dns`} class="btn">Open DNS records →</a></div>
   </div>}
 
   </div>

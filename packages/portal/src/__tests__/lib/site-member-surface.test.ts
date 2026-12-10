@@ -31,6 +31,20 @@ describe('site member route manifest', () => {
     });
   }
 
+  for (const root of ['api/sites/[siteId]/dns', 'api/v1/sites/[siteId]/dns']) {
+    it(`every route under ${root} resolves its caller through the site DNS routes`, () => {
+      const files = walk(path.join(PAGES, root));
+      expect(files.map(file => path.relative(path.join(PAGES, root), file)).sort()).toEqual([
+        'access.ts', 'audit.ts', 'index.ts', 'records/[recordId].ts', 'records/index.ts', 'settings.ts',
+      ]);
+      for (const file of files) {
+        const source = fs.readFileSync(file, 'utf8');
+        expect(source, file).toMatch(/from '(?:\.\.\/)+lib\/publishing\/site-dns\/routes'/);
+        expect(source, file).toMatch(root.includes('/v1/') ? /apiDnsRun\(/ : /sessionDnsRun\(/);
+      }
+    });
+  }
+
   it('the invite accept route and the organization overviews use the shared library', () => {
     expect(fs.readFileSync(path.join(PAGES, 'api/site-invites/accept.ts'), 'utf8')).toMatch(/acceptSiteInvite\(/);
     expect(fs.readFileSync(path.join(PAGES, 'api/orgs/[orgId]/site-members.ts'), 'utf8')).toMatch(/requireMemberManager\(/);
@@ -63,6 +77,21 @@ describe('site member surface', () => {
     }
     // The form definition itself is content, not personal data.
     expect(siteMemberSurface(`${prefix}/forms/contact`, [])).toEqual({ allowed: true });
+  });
+
+  it.each(['/api/sites/x', '/api/v1/sites/x'])('opens DNS records under %s only with dns', (prefix) => {
+    for (const rest of ['dns', 'dns/', 'dns/records', 'dns/records/0123456789abcdef0123456789abcdef', 'dns/audit', 'dns/settings', 'dns/access', 'DNS/Records', '%64ns/records', 'dns%2frecords']) {
+      expect(siteMemberSurface(`${prefix}/${rest}`, []), rest).toEqual({ allowed: false, capability: 'dns' });
+      expect(siteMemberSurface(`${prefix}/${rest}`, ['publish', 'forms']), rest).toEqual({ allowed: false, capability: 'dns' });
+      expect(siteMemberSurface(`${prefix}/${rest}`, ['dns']), rest).toEqual({ allowed: true });
+    }
+    // A page or form called "dns" is content, not the DNS surface.
+    expect(siteMemberSurface(`${prefix}/pages/dns`, [])).toEqual({ allowed: true });
+  });
+
+  it('opens the DNS settings page only with dns', () => {
+    expect(siteMemberSurface('/app/sites/x/settings/dns', [])).toEqual({ allowed: false, capability: 'dns' });
+    expect(siteMemberSurface('/app/sites/x/settings/dns', ['dns'])).toEqual({ allowed: true });
   });
 
   it('leaves ordinary content routes open, and does not match customer words outside the anchor', () => {

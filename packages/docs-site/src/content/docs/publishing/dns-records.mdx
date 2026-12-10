@@ -1,0 +1,145 @@
+---
+title: DNS records
+description: Let the people who own a site's domain add and change its DNS records (e-mail, verification, subdomains) in Typeroll, without a Cloudflare login, while the records that publish the website stay protected.
+---
+
+When a site's domain is in a Cloudflare account connected to your
+Organization, Typeroll can manage the domain's DNS records for you and for the
+people you give access to. A client then adds the records for their e-mail
+(MX, SPF, DKIM, DMARC), the TXT records other services use to verify the
+domain, or a subdomain for another service, without a Cloudflare login and
+without waiting for you.
+
+Typeroll keeps the records that publish the website to itself: nobody changes
+them here, and the website keeps working whatever else changes in the zone.
+
+**Availability.** Typeroll Cloud is still rolling this out. Until it reaches
+your account, the page says “DNS records are not available on this
+installation”. On a self-hosted portal it is on by default; set
+`TYPEROLL_SITE_DNS_RECORDS=off` to turn it off. The
+[self-hosting guide](../../guides/self-hosting/#customer-dns-records) lists what
+it needs, its limits and how long the DNS log is kept.
+
+## What it needs
+
+- The site has a website address under **Publishing**, with automatic DNS.
+- The domain is an **active, full** zone in the Cloudflare account of the
+  site's Hosting Group or of the Organization. A zone that is still waiting for
+  its nameservers, or a partial (CNAME) setup, is shown with what to do instead.
+- The Cloudflare connection may read and edit DNS records.
+- The domain does not also hold the Organization's own addresses (its site
+  address base or its media host). Such a zone stays with the Organization.
+
+## Turn it on for a site
+
+Owners and administrators of the Organization open **Site settings →
+Publishing → DNS records**. Before anything is turned on, the page shows which domain would be
+managed and its record quota. **Turn on DNS management** binds that zone to the
+site. Nothing in the zone changes.
+
+When other sites of the Organization use the same domain, for example
+`shop.example.com` and `example.com` belong to two sites, the site gets the
+**subtree** scope: it reaches its own names and the names below them, never the
+other sites' names. Otherwise it gets the whole zone.
+
+If the site's website address moves to another domain later, DNS management
+stops for the site until an owner or administrator turns it on again for the new
+domain.
+
+## Who can change records
+
+| Who                                                                   | Can                                                              |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Owners and administrators of the Organization                         | Everything: records including CAA, turning DNS on and off, rules |
+| [Site members](../../guides/teams-and-roles/#site-members) with `dns` | Add, change and delete records, except protected records and CAA |
+| Organization and site API keys                                        | Read records, the quota and the log                              |
+| Everyone else                                                         | Nothing                                                          |
+
+To give a client access, invite them to their site with the `dns` capability
+(see [Client sites](../../guides/agencies/#give-the-client-access)). Builders,
+Editors and Viewers of the Organization, and Organizations a site is shared
+with, never reach DNS records, even with admin permission on the share.
+
+Every change is made by a person: an API key can read records but not change
+them. Use a personal connection for an agent that changes DNS.
+
+The `dns` capability grants both viewing and changing the site's records. There
+is no view-only DNS access for site members yet; a separate view-only
+capability may be added later. Until then, give `dns` only to people who may
+change records, and use an API key when someone only needs to read them.
+
+## Protected records
+
+Each record shows why it is protected:
+
+- **Typeroll** publishes the site through it: the website address, its `www`
+  counterpart, redirect hosts, the site's media host and certificate
+  validation records. Nobody changes these here, and new records on those
+  names are refused when they would break the website.
+- **Your organization** protects it with a rule. Owners and administrators can
+  still change it; site members cannot.
+- **Not supported here**: record types other than A, AAAA, CNAME, TXT, MX, SRV
+  and CAA are shown for reference.
+- **CAA** records decide who may issue certificates for the domain, so only
+  owners and administrators change them.
+
+Owners and administrators protect records on the site's DNS page: **Pin**
+protects one record, and **Protect e-mail records (MX, SPF, DKIM, DMARC)** adds
+rules for the domain's mail setup in one step, so a client cannot break it by
+accident. Rules for every site of the Organization are set under **Account →
+Site DNS**, which also lists every site's DNS state, quota and the number of
+people with DNS access, or through MCP (`set_organization_dns_protection`) and
+the API (`PUT /organization/dns`). A rule
+names `@`, a name such as `mail`, or `*.name` for every name below it, and can
+narrow it to record types, a value prefix such as `v=spf1`, or one record.
+
+## Quota
+
+Cloudflare limits the number of records in a zone: 200 on Free zones created
+from September 2024, 1,000 on older Free zones and 3,500 on Pro and Business.
+The page shows the zone's records against its limit and warns at 80% and 95%.
+The last five records are kept for owners and administrators, so the records
+the website needs can always be added. A full zone refuses new records.
+
+## Conflicts and undo
+
+Each record has a version. A change or deletion sends the version you saw; if
+someone changed the record in the meantime, the change is refused and the
+current value is shown. Every change returns the previous value, so it can be
+undone by adding it back.
+
+## The DNS log
+
+The site's DNS log lists who changed which record, with the value before and
+after, from the portal, the API or Typeroll's support. Owners and
+administrators see every attempt, including refused ones; others see applied
+changes and their own attempts. Entries are kept for two years.
+
+## MCP and REST API
+
+The same rules apply through MCP and the [REST API](../../guides/rest-api/).
+Routes are below `/api/v1`.
+
+| Action                          | MCP tool                          | API route                                               |
+| ------------------------------- | --------------------------------- | ------------------------------------------------------- |
+| State, zone, quota and access   | `read_site_dns`                   | `GET /sites/{site}/dns`                                 |
+| List records                    | `list_site_dns_records`           | `GET /sites/{site}/dns/records`                         |
+| Add a record                    | `create_site_dns_record`          | `POST /sites/{site}/dns/records`                        |
+| Change a record                 | `update_site_dns_record`          | `PATCH /sites/{site}/dns/records/{id}`                  |
+| Delete a record                 | `delete_site_dns_record`          | `DELETE /sites/{site}/dns/records/{id}?record_version=` |
+| Read the DNS log                | `read_site_dns_audit`             | `GET /sites/{site}/dns/audit`                           |
+| Turn on or off, scope and rules | `configure_site_dns`              | `PUT /sites/{site}/dns/settings`                        |
+| Who has DNS access              | —                                 | `GET /sites/{site}/dns/access`                          |
+| Every site's DNS, default rules | `list_organization_site_dns`      | `GET /organization/dns`                                 |
+| Change the default rules        | `set_organization_dns_protection` | `PUT /organization/dns`                                 |
+
+A record is `{ "type": "TXT", "name": "_dmarc", "content": "v=DMARC1; p=none" }`;
+`name` is relative to the domain (`@` for the domain itself). MX records add
+`priority`; SRV and CAA records use `data`. To change or delete a record, send
+the `version` the list returned as `record_version`. A request never names a
+zone or Cloudflare account: the site decides which zone it reaches.
+
+Refusals have a stable `code`, for example `dns_record_protected`,
+`dns_name_out_of_scope`, `dns_caa_admin_only`, `dns_record_version_conflict`,
+`dns_quota_reserved`, `dns_quota_exceeded`, `dns_requires_person` and
+`dns_rate_limited`. A site member without `dns` gets `capability_required`.

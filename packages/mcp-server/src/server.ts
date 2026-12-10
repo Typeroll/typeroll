@@ -42,6 +42,7 @@ import { fontTools } from './tools/fonts.js';
 import { packageTools } from './tools/packages.js';
 import { siteTools } from './tools/sites.js';
 import { domainTools } from './tools/domain.js';
+import { dnsTools } from './tools/dns.js';
 import { appTools } from './tools/apps.js';
 import { extensionTools, developerExtensionTools } from './tools/extensions.js';
 import { skillTools } from './tools/skills.js';
@@ -96,6 +97,7 @@ export const ALL_TOOLS: ToolDef[] = [
   ...deployTools,
   ...previewTools,
   ...domainTools,
+  ...dnsTools,
   ...workflowTools,
   ...accessTools,
 ];
@@ -202,6 +204,11 @@ export function effectFor(name: string): ToolEffect {
     || name === 'update_site_member'
     || name === 'read_site_member_audit'
     || name === 'list_organization_site_members'
+    // DNS management of a site and the organization's DNS protection rules
+    // (records themselves are read/write with the dns capability).
+    || name === 'configure_site_dns'
+    || name === 'list_organization_site_dns'
+    || name === 'set_organization_dns_protection'
   ) return 'admin';
   // Compute an answer and write nothing, like the preview_* tools.
   // copy_blocks builds a clipboard from a page and writes nothing.
@@ -232,7 +239,7 @@ export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings'
  * Tools that need a site capability (portal lib/site-authority.ts) instead of
  * a permission level. When the connection reports the caller's capabilities
  * (personal connections), the capability decides; the REST routes check the
- * same rule again. DNS record tools add `dns` here.
+ * same rule again.
  */
 export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms'>> = {
   trigger_deploy: 'publish',
@@ -241,19 +248,27 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   read_form_submission: 'forms',
   delete_form_submission: 'forms',
   set_form_submission_spam: 'forms',
+  read_site_dns: 'dns',
+  list_site_dns_records: 'dns',
+  create_site_dns_record: 'dns',
+  update_site_dns_record: 'dns',
+  delete_site_dns_record: 'dns',
+  read_site_dns_audit: 'dns',
 };
 
 /**
  * Whether a site permission (and design capability) may run a tool of this
  * effect. A capability the connection reports is required on top of the
- * permission; `publish` replaces the admin permission publishing needs
- * otherwise (a site member may hold it as an editor).
+ * permission; `publish` and `dns` replace the permission level those tools
+ * need otherwise (a site member may hold them as a viewer or editor).
  */
 export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEffect, design = false, capabilities?: readonly string[]): boolean {
   const capability = TOOL_CAPABILITY[name];
   if (capability && capabilities) {
     if (!capabilities.includes(capability)) return false;
-    if (capability === 'publish') return true;
+    // Publishing and DNS records replace the permission level: a site member
+    // may hold them with a role that only reads.
+    if (capability === 'publish' || capability === 'dns') return true;
   }
   return PERM_RANK[permission] >= PERM_RANK[effect] || (design && permission !== 'read' && DESIGN_TOOLS.has(name));
 }

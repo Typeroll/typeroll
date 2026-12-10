@@ -132,6 +132,12 @@ export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements Operator
   updateSiteMember(...args: Parameters<OperatorApiMethods['updateSiteMember']>) { return this.#api.updateSiteMember(...args); }
   removeSiteMember(...args: Parameters<OperatorApiMethods['removeSiteMember']>) { return this.#api.removeSiteMember(...args); }
   revokeSiteMemberInvite(...args: Parameters<OperatorApiMethods['revokeSiteMemberInvite']>) { return this.#api.revokeSiteMemberInvite(...args); }
+  readSiteDns(...args: Parameters<OperatorApiMethods['readSiteDns']>) { return this.#api.readSiteDns(...args); }
+  listSiteDnsRecords(...args: Parameters<OperatorApiMethods['listSiteDnsRecords']>) { return this.#api.listSiteDnsRecords(...args); }
+  readSiteDnsAudit(...args: Parameters<OperatorApiMethods['readSiteDnsAudit']>) { return this.#api.readSiteDnsAudit(...args); }
+  listSiteDnsAccess(...args: Parameters<OperatorApiMethods['listSiteDnsAccess']>) { return this.#api.listSiteDnsAccess(...args); }
+  listOrganizationSiteDns(...args: Parameters<OperatorApiMethods['listOrganizationSiteDns']>) { return this.#api.listOrganizationSiteDns(...args); }
+  changeSiteDnsRecord(...args: Parameters<OperatorApiMethods['changeSiteDnsRecord']>) { return this.#api.changeSiteDnsRecord(...args); }
 }
 
 export default {
