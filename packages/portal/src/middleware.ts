@@ -7,6 +7,7 @@ import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
 import { hasSiteMemberships } from './lib/site-member-access';
+import { isSiteMemberAppPath } from './lib/site-member-surface';
 import { serviceRole } from './lib/release';
 import { schedulingMode } from './lib/scheduling/transport';
 import { StorageDocumentError } from './lib/firestore-codec';
@@ -36,11 +37,6 @@ const FORMS_ROLE_ALLOWED = [
   '/api/readyz',
   '/api/version',
 ];
-
-// What a person without an organization may open when they are a site member
-// of at least one site: the dashboard (their sites), those sites, and their
-// own AI connections. Each site page still resolves the membership itself.
-const SITE_MEMBER_PATHS = [/^\/app\/?$/, /^\/app\/sites\/(?!new(?:\/|$))[^/]+(?:\/.*)?$/, /^\/app\/settings\/ai-connections\/?$/];
 
 const ONBOARDING_EXEMPT_PREFIXES = [
   '/onboarding',
@@ -168,7 +164,7 @@ const handleRequest = (async (context, next) => {
       return context.redirect(pathname === '/app' || pathname === '/' ? '/verify-email' : `/verify-email?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
     }
     const session = identity;
-    if (session && !session.orgId && !(SITE_MEMBER_PATHS.some((path) => path.test(pathname)) && await hasSiteMemberships(session.userId))) {
+    if (session && !session.orgId && !(isSiteMemberAppPath(pathname) && await hasSiteMemberships(session.userId))) {
       return context.redirect(pathname === '/app' ? '/onboarding' : `/onboarding?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
     }
 

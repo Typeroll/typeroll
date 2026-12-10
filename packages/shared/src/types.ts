@@ -2609,12 +2609,22 @@ export const paths = {
   orgSiteMemberIndex: (orgId: string) =>
     `organizations/${orgId}/site_member_index`,
   orgSiteMemberIndexEntry: (orgId: string, siteId: string, userId: string) =>
-    `organizations/${orgId}/site_member_index/${siteId}~${encodeURIComponent(userId)}`,
+    `organizations/${orgId}/site_member_index/${siteMemberIndexKey(siteId, userId)}`,
   /** "Which sites was I invited to": one entry per membership, for the person. */
   userSiteMembershipsRoot: (userId: string) =>
     `user_site_memberships/${encodeURIComponent(userId)}`,
   userSiteMemberships: (userId: string) =>
     `user_site_memberships/${encodeURIComponent(userId)}/sites`,
   userSiteMembership: (userId: string, orgId: string, siteId: string) =>
-    `user_site_memberships/${encodeURIComponent(userId)}/sites/${orgId}~${siteId}`,
+    `user_site_memberships/${encodeURIComponent(userId)}/sites/${siteMemberIndexKey(orgId, siteId)}`,
 };
+
+/**
+ * One document id from several ids, for the site-member indexes: each part
+ * percent-encoded (dots and the other characters encodeURIComponent leaves
+ * alone included) and joined with dots, so the key is unambiguous and uses
+ * only characters every store, export and seeding path accepts.
+ */
+export function siteMemberIndexKey(...parts: string[]): string {
+  return parts.map(part => encodeURIComponent(part).replace(/[.~!*'()]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('.');
+}

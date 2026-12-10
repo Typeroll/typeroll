@@ -9,6 +9,10 @@ export const E2E_SESSION_PERSONAS = {
   viewer: { userId: 'typeroll-e2e-viewer', email: 'viewer@e2e.typeroll.local', orgId: 'e2e-viewer', displayName: 'E2E viewer' },
   outsider: { userId: 'typeroll-e2e-outsider', email: 'outsider@e2e.typeroll.local', orgId: 'e2e-outsider', displayName: 'E2E outsider' },
   pending: { userId: 'typeroll-e2e-pending', email: 'pending@e2e.typeroll.local', orgId: undefined, displayName: 'E2E pending' },
+  // Site members of e2e-core-site (config/e2e-personas.json): one without an
+  // organization, one with an organization of their own.
+  site_editor: { userId: 'typeroll-e2e-site-editor', email: 'site_editor@e2e.typeroll.local', orgId: undefined, displayName: 'E2E site_editor' },
+  site_guest: { userId: 'typeroll-e2e-site-guest', email: 'site_guest@e2e.typeroll.local', orgId: 'e2e-guest', displayName: 'E2E site_guest' },
 } as const;
 
 export type E2EPersonaId = keyof typeof E2E_SESSION_PERSONAS;

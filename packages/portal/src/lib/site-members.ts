@@ -24,7 +24,7 @@
 import crypto from 'node:crypto';
 import {
   SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, isArchivedSite, isSiteRole, normalizeSiteCapabilities, paths,
-  roleCanManageOrganization,
+  roleCanManageOrganization, siteMemberIndexKey,
   type Member, type MemberRole, type Organization, type Site, type SiteCapability, type SiteMember,
   type SiteMemberAuditAction, type SiteMemberAuditActor, type SiteMemberAuditEntry, type SiteMemberInvite, type SiteRole,
 } from '@typeroll/shared';
@@ -272,7 +272,7 @@ export async function listSiteMemberAudit(ref: SiteRef, options: { limit?: numbe
 // ── Indexes ───────────────────────────────────────────────────────────────
 
 const replace = (path: string, data: Record<string, unknown>): ConditionalEffect => ({ path, data, replace: true });
-const inviteIndexPath = (ref: SiteRef, inviteId: string) => `${paths.orgSiteMemberIndex(ref.orgId)}/invite~${ref.siteId}~${inviteId}`;
+const inviteIndexPath = (ref: SiteRef, inviteId: string) => `${paths.orgSiteMemberIndex(ref.orgId)}/${siteMemberIndexKey('invite', ref.siteId, inviteId)}`;
 
 /** The cross-object index writes of a new or changed membership, in the same commit. */
 function membershipIndexEffects(ref: SiteRef, userId: string, member: Pick<SiteMember, 'email' | 'role'>): ConditionalEffect[] {

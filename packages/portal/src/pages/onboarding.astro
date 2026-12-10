@@ -10,6 +10,7 @@ import { listOrganizations } from '../lib/organization-session';
 import { safeReturnPath } from '../lib/return-path';
 import { getSession } from '../lib/auth';
 import { hasSiteMemberships } from '../lib/site-member-access';
+import { isSiteMemberAppPath } from '../lib/site-member-surface';
 
 const session = await getSession(Astro.cookies);
 
@@ -20,7 +21,8 @@ const next = safeReturnPath(Astro.url.searchParams.get('next'));
 if (session.orgId && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite')) return Astro.redirect(next ?? '/app');
 // A site member without an organization works on their sites; creating an organization is optional (?add).
 const siteMember = !session.orgId && await hasSiteMemberships(session.userId);
-if (siteMember && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite')) return Astro.redirect(next ?? '/app');
+// Only to pages a site member may open; any other page needs an organization, so this page stays.
+if (siteMember && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite') && (!next || isSiteMemberAppPath(new URL(next, Astro.url).pathname))) return Astro.redirect(next ?? '/app');
 const organizations = await listOrganizations(session);
 const accessPolicy = organizationAccessPolicy();
 

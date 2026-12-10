@@ -33,6 +33,20 @@ export function validatePersonaManifest(manifest) {
     if (persona.managed_by === 'core' && !persona.uid) {
       throw new Error(`Core E2E persona ${persona.id} is missing a stable uid`);
     }
+    if (persona.environments !== undefined && (!Array.isArray(persona.environments) || !persona.environments.length
+      || !persona.environments.every((environment) => ENVIRONMENTS.includes(environment)))) {
+      throw new Error(`E2E persona ${persona.id} has invalid environments`);
+    }
+    if (persona.site_member !== undefined) {
+      const grant = persona.site_member;
+      if (persona.managed_by !== 'core' || !SITE_ROLES.includes(grant?.role) || !Array.isArray(grant.capabilities)
+        || !grant.capabilities.every((capability) => SITE_CAPABILITIES.includes(capability))) {
+        throw new Error(`E2E persona ${persona.id} has an invalid site membership`);
+      }
+      if (persona.org_id && persona.org_id === manifest.core_fixture.owner_org_id) {
+        throw new Error(`E2E persona ${persona.id} cannot be a site member of its own organization`);
+      }
+    }
   }
   for (const required of ['owner', 'editor', 'viewer', 'outsider', 'pending', 'operator', 'app_entitled', 'app_unentitled']) {
     if (!ids.has(required)) throw new Error(`E2E persona manifest is missing ${required}`);
@@ -40,18 +54,29 @@ export function validatePersonaManifest(manifest) {
   return manifest;
 }
 
-export function corePersonas(manifest) {
-  return manifest.personas.filter((persona) => persona.managed_by === 'core');
+// Mirrors @typeroll/shared site-members.ts; scripts do not import the workspace.
+const SITE_ROLES = ['viewer', 'editor', 'builder'];
+const SITE_CAPABILITIES = ['publish', 'dns', 'forms'];
+const ENVIRONMENTS = ['local', 'remote'];
+
+/**
+ * Core personas, optionally those of one environment. A persona without
+ * `environments` exists everywhere; site-member personas are local until
+ * their remote accounts have credentials in the target's secret store.
+ */
+export function corePersonas(manifest, environment) {
+  return manifest.personas.filter((persona) => persona.managed_by === 'core'
+    && (!environment || !persona.environments || persona.environments.includes(environment)));
 }
 
 export function localPersonaCredentials(manifest) {
-  return Object.fromEntries(corePersonas(manifest).map((persona) => [persona.id, {
+  return Object.fromEntries(corePersonas(manifest, 'local').map((persona) => [persona.id, {
     email: `${persona.id}@e2e.typeroll.local`,
   }]));
 }
 
 export function remotePersonaCredentials(manifest, env) {
-  const credentials = Object.fromEntries(corePersonas(manifest).map((persona) => {
+  const credentials = Object.fromEntries(corePersonas(manifest, 'remote').map((persona) => {
     const email = env[persona.email_env]?.trim();
     const password = env[persona.password_env];
     if (!email || !email.includes('@')) throw new Error(`${persona.email_env} must contain an email address`);
@@ -98,7 +123,17 @@ export function buildCoreIdentityDocuments(manifest, credentials, now = () => ne
       name: 'Typeroll E2E Outsider', slug: fixture.outsider_org_id, plan: 'free', roles_enforced: true, created_at: timestamp,
     }],
   ]);
-  for (const persona of corePersonas(manifest)) {
+  // Only the personas this environment has credentials for.
+  const personas = corePersonas(manifest).filter((persona) => credentials[persona.id]);
+  if (fixture.guest_org_id && personas.some((persona) => persona.org_id === fixture.guest_org_id)) {
+    documents.set(`organizations/${fixture.guest_org_id}`, {
+      name: 'Typeroll E2E Guest', slug: fixture.guest_org_id, plan: 'free', roles_enforced: true, created_at: timestamp,
+    });
+  }
+  for (const persona of personas) {
+    if (persona.site_member) {
+      for (const [documentPath, data] of siteMemberDocuments(manifest, persona, credentials[persona.id].email, timestamp)) documents.set(documentPath, data);
+    }
     if (!persona.org_id || !persona.member_role) continue;
     // Accounts carry no organization claim; the portal discovers memberships here.
     documents.set(`user_organizations/${persona.uid}`, { schema_version: 1 });
@@ -125,6 +160,32 @@ export function buildCoreIdentityDocuments(manifest, credentials, now = () => ne
   documents.set(`organizations/${fixture.owner_org_id}/sites/${fixture.site_id}/shares/e2e-viewer`, share);
   documents.set(`org_share_index/${fixture.viewer_org_id}/shares/e2e-viewer`, share);
   return documents;
+}
+
+/**
+ * A site membership on the Core fixture site: the canonical record under the
+ * site and the person's and organization's discovery indexes, as
+ * acceptSiteInvite writes them (packages/portal/src/lib/site-members.ts).
+ */
+// Mirrors siteMemberIndexKey in @typeroll/shared types.ts.
+const indexKey = (...parts) => parts.map((part) => encodeURIComponent(part).replace(/[.~!*'()]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('.');
+
+function siteMemberDocuments(manifest, persona, email, timestamp) {
+  const { owner_org_id: orgId, site_id: siteId } = manifest.core_fixture;
+  const user = encodeURIComponent(persona.uid);
+  return new Map([
+    [`organizations/${orgId}/sites/${siteId}/site_members/${persona.uid}`, {
+      user_id: persona.uid, site_id: siteId, owner_org_id: orgId, email: email.toLowerCase(), display_name: `E2E ${persona.id}`,
+      role: persona.site_member.role, capabilities: SITE_CAPABILITIES.filter((capability) => persona.site_member.capabilities.includes(capability)),
+      added_at: timestamp, added_by: 'typeroll-e2e-seed', invite_id: null, updated_at: null, schema_version: 1,
+      is_test_account: true, e2e_persona: persona.id,
+    }],
+    [`user_site_memberships/${user}`, { schema_version: 1 }],
+    [`user_site_memberships/${user}/sites/${indexKey(orgId, siteId)}`, { owner_org_id: orgId, site_id: siteId }],
+    [`organizations/${orgId}/site_member_index/${indexKey(siteId, persona.uid)}`, {
+      kind: 'member', site_id: siteId, user_id: persona.uid, email: email.toLowerCase(), role: persona.site_member.role,
+    }],
+  ]);
 }
 
 export function buildRemoteApiKeyDocuments(manifest, env, now = () => new Date()) {
@@ -162,14 +223,14 @@ function readJsonDocuments(root, relative, output) {
   }
 }
 
-export function fixtureSiteDocuments(manifest, fixtureRoot = DEFAULT_FIXTURE_ROOT) {
+export function fixtureSiteDocuments(manifest, fixtureRoot = DEFAULT_FIXTURE_ROOT, { siteId = manifest.core_fixture.site_id, name = 'Typeroll E2E Core Site' } = {}) {
   const sourcePrefix = 'organizations/default/sites/default';
   const source = new Map();
   const sourceSiteDoc = path.join(fixtureRoot, `${sourcePrefix}.json`);
   if (!fs.existsSync(sourceSiteDoc)) throw new Error(`Core fixture site is missing at ${sourceSiteDoc}`);
   source.set(sourcePrefix, JSON.parse(fs.readFileSync(sourceSiteDoc, 'utf8')));
   readJsonDocuments(fixtureRoot, sourcePrefix, source);
-  const targetPrefix = `organizations/${manifest.core_fixture.owner_org_id}/sites/${manifest.core_fixture.site_id}`;
+  const targetPrefix = `organizations/${manifest.core_fixture.owner_org_id}/sites/${siteId}`;
   return new Map([...source].map(([documentPath, data]) => {
     const targetPath = `${targetPrefix}${documentPath.slice(sourcePrefix.length)}`;
     if (documentPath !== sourcePrefix) return [targetPath, data];
@@ -179,8 +240,8 @@ export function fixtureSiteDocuments(manifest, fixtureRoot = DEFAULT_FIXTURE_ROO
     // identity: it is served only on its dedicated fallback hostname.
     const site = {
       ...data,
-      name: 'Typeroll E2E Core Site',
-      slug: manifest.core_fixture.site_id,
+      name,
+      slug: siteId,
       staging_url: null,
     };
     delete site.domain;
@@ -204,6 +265,10 @@ function fixtureDocumentPath(fixtureRoot, documentPath) {
 export function localPersonaDocuments({ manifest = readPersonaManifest(), now = () => new Date() } = {}) {
   return new Map([
     ...fixtureSiteDocuments(manifest),
+    // A second site of the owner organization that no site member may reach.
+    ...(manifest.core_fixture.other_site_id
+      ? fixtureSiteDocuments(manifest, DEFAULT_FIXTURE_ROOT, { siteId: manifest.core_fixture.other_site_id, name: 'Typeroll E2E Other Site' })
+      : []),
     ...buildCoreIdentityDocuments(manifest, localPersonaCredentials(manifest), now),
   ]);
 }
@@ -216,7 +281,7 @@ export function seedLocalPersonas({ fixtureRoot, manifest = readPersonaManifest(
     fs.mkdirSync(path.dirname(output), { recursive: true });
     fs.writeFileSync(output, `${JSON.stringify(data, null, 2)}\n`);
   }
-  return { personaCount: corePersonas(manifest).length, documentCount: documents.size };
+  return { personaCount: corePersonas(manifest, 'local').length, documentCount: documents.size };
 }
 
 export function verifyLocalPersonas({ fixtureRoot, manifest = readPersonaManifest() }) {
@@ -230,18 +295,21 @@ export function verifyLocalPersonas({ fixtureRoot, manifest = readPersonaManifes
       continue;
     }
     const actual = JSON.parse(fs.readFileSync(input, 'utf8'));
-    for (const key of ['role', 'firebase_uid', 'permission', 'owner_org_id', 'shared_with_org_id', 'site_id', 'roles_enforced']) {
+    for (const key of ['role', 'firebase_uid', 'permission', 'owner_org_id', 'shared_with_org_id', 'site_id', 'roles_enforced', 'user_id']) {
       if (key in document && actual[key] !== document[key]) errors.push(`${documentPath}: ${key} differs`);
     }
+    if (Array.isArray(document.capabilities) && JSON.stringify(actual.capabilities) !== JSON.stringify(document.capabilities)) errors.push(`${documentPath}: capabilities differ`);
   }
-  const sitePath = `organizations/${manifest.core_fixture.owner_org_id}/sites/${manifest.core_fixture.site_id}`;
-  if (!fs.existsSync(fixtureDocumentPath(fixtureRoot, sitePath))) errors.push(`${sitePath}: missing`);
+  for (const siteId of [manifest.core_fixture.site_id, manifest.core_fixture.other_site_id].filter(Boolean)) {
+    const sitePath = `organizations/${manifest.core_fixture.owner_org_id}/sites/${siteId}`;
+    if (!fs.existsSync(fixtureDocumentPath(fixtureRoot, sitePath))) errors.push(`${sitePath}: missing`);
+  }
   if (errors.length) throw new Error(`Local E2E persona verification failed:\n${errors.join('\n')}`);
-  return { personaCount: corePersonas(manifest).length };
+  return { personaCount: corePersonas(manifest, 'local').length };
 }
 
 function remotePersonaAccounts(manifest, credentials) {
-  return corePersonas(manifest).map((persona) => ({
+  return corePersonas(manifest, 'remote').map((persona) => ({
     persona: persona.id,
     uid: persona.uid,
     email: credentials[persona.id].email,
@@ -279,7 +347,7 @@ export async function verifyRemotePersonas({ services, env, manifest = readPerso
     paths: [...identityDocuments.keys(), ...apiKeyDocuments.keys(), sitePath, pagePath],
   });
   const errors = [];
-  for (const persona of corePersonas(manifest)) {
+  for (const persona of corePersonas(manifest, 'remote')) {
     const user = inspection.personas.find((candidate) => candidate.uid === persona.uid);
     if (!user?.exists) {
       errors.push(`${persona.id}: account missing`);
@@ -313,7 +381,7 @@ export async function verifyRemotePersonas({ services, env, manifest = readPerso
   }
   if (!inspection.documents[pagePath]) errors.push(`${pagePath}: missing`);
   if (errors.length) throw new Error(`Remote E2E persona verification failed:\n${errors.join('\n')}`);
-  return { target: services.target, personaCount: corePersonas(manifest).length };
+  return { target: services.target, personaCount: corePersonas(manifest, 'remote').length };
 }
 
 /**

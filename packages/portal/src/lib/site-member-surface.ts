@@ -60,3 +60,13 @@ export function siteMemberSurfaceRefusal(decision: Extract<SurfaceDecision, { al
     ? { error: `This needs the ${decision.capability} capability on the site`, code: 'capability_required', capability: decision.capability }
     : { error: 'This part of the site is not available to site members.', code: 'site_member_not_allowed' };
 }
+
+// What a person without an organization may open when they are a site member
+// of at least one site: the dashboard (their sites), those sites, and their
+// own AI connections. Each site page still resolves the membership itself.
+const SITE_MEMBER_APP_PATHS = [/^\/app\/?$/, /^\/app\/sites\/(?!new(?:\/|$))[^/]+(?:\/.*)?$/, /^\/app\/settings\/ai-connections\/?$/];
+
+/** Whether an organization-less site member may open this portal page path. */
+export function isSiteMemberAppPath(pathname: string): boolean {
+  return SITE_MEMBER_APP_PATHS.some(path => path.test(pathname));
+}
