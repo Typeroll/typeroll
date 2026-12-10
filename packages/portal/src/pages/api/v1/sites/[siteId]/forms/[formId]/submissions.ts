@@ -1,14 +1,16 @@
 // GET /api/v1/sites/{siteId}/forms/{formId}/submissions
 //
 // Lists submissions received for one form. Newest first; cursor-paginated;
-// capped at 200 per page. Useful for an agent helping a customer triage
+// capped at 200 per page. `?spam=exclude` (default) is the inbox; admins may
+// ask for `only` (submissions kept as spam) or `include`, and see
+// `spam_count`. Useful for an agent helping a customer triage
 // inbound leads ("show me the last 20 contact-form submissions"). Admins also
 // see each submission's webhook delivery status, as in the portal
 // (lib/form-submissions).
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../../lib/api-auth';
-import { formExists, listFormSubmissions } from '../../../../../../../lib/form-submissions';
+import { formExists, listFormSubmissions, spamFilter } from '../../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -26,6 +28,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   return apiResponse(ctx, await listFormSubmissions(ctx.orgId, ctx.siteId, formId, {
     limit: url.searchParams.get('limit'),
     cursor: url.searchParams.get('cursor'),
+    spam: spamFilter(url.searchParams.get('spam')),
     // Delivery status is admin information in the portal; an installation
     // credential with submissions:read gets the submissions only.
     isAdmin: ctx.permission === 'admin' && !ctx.extensionIdentity,

@@ -156,6 +156,14 @@ export interface SiteVersion {
   last_deployed_at?: string;
   /** Content cutoff captured before the last live build started. */
   last_deployed_content_at?: string;
+  /**
+   * The render version and the form Turnstile site key (null: none) of the
+   * last successful live deployment. The submit endpoint uses them to know
+   * what published forms carry: from render version 35 a per-page-view
+   * ticket, and an owner's Turnstile widget once it was published.
+   */
+  last_deployed_render_version?: number | null;
+  last_deployed_turnstile_site_key?: string | null;
   /** A completed upload whose public distribution has not yet been verified. */
   distributing_deploy_id?: string | null;
 }
@@ -308,6 +316,13 @@ export interface Site {
    * See packages/portal/src/lib/forms/turnstile.ts.
    */
   form_turnstile?: { site_key: string; secret_encrypted: string; updated_at: string } | null;
+  /**
+   * The content filter of the form spam score (links, spam terms, a message
+   * in another script…). 'standard' (default, also when unset) or 'off'.
+   * Protocol checks (honeypot, Turnstile, the per-page-view ticket) always
+   * apply. See packages/shared/src/form-spam.ts.
+   */
+  form_spam_filter?: 'standard' | 'off' | null;
   source_wp_url?: string | null;
   source_builder?: 'elementor' | 'breakdance' | 'gutenberg' | 'classic' | 'none';
   hosting_adapter: HostingAdapterName;
@@ -1845,6 +1860,28 @@ export interface FormSubmission {
    * Submissions received before Core 0.3.96 have none.
    */
   consents?: Record<string, FormSubmissionConsent>;
+  /**
+   * Spam handling. `flagged`: the spam check kept it as spam; `marked`: an
+   * administrator marked it; both are hidden from the inbox, ran no actions
+   * and are deleted after 30 days. `cleared`: an administrator released it.
+   * Absent: an ordinary submission.
+   */
+  spam?: FormSubmissionSpam | null;
+}
+
+/** Why and how a submission was kept as spam (FormSubmission.spam). */
+export interface FormSubmissionSpam {
+  status: 'flagged' | 'marked' | 'cleared';
+  /** The spam score when it was checked; 0 for a manual mark. */
+  score: number;
+  /** Signal names (see SpamReason in form-spam.ts). */
+  reasons: string[];
+  /** When it was flagged or marked. */
+  at: string;
+  /** Actions were held back and run when it is released. */
+  held_actions?: boolean;
+  reviewed_at?: string;
+  reviewed_by?: string;
 }
 
 /** The consent wording recorded with a submission (FormSubmission.consents). */

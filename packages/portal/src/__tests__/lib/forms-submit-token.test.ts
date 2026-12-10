@@ -200,7 +200,7 @@ describe('/api/forms/submit — plain form POST (no-JS path)', () => {
     expect(Object.keys(data).some((k) => k.startsWith('_'))).toBe(false);
   });
 
-  it('silently drops honeypot fills (200, nothing stored)', async () => {
+  it('keeps honeypot fills as spam behind a normal confirmation (200, stored as spam)', async () => {
     await setup();
     await seedForm();
     const res = await callSubmit(new Request('http://localhost/api/forms/submit', {
@@ -209,7 +209,9 @@ describe('/api/forms/submit — plain form POST (no-JS path)', () => {
     }));
     expect(res.status).toBe(200);
     const { getStore } = await import('../../lib/datastore');
-    expect(await getStore().listDocs(paths.submissions(ORG, SITE))).toHaveLength(0);
+    const stored = await getStore().listDocs<{ spam?: { status: string; reasons: string[] } }>(paths.submissions(ORG, SITE));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.spam).toMatchObject({ status: 'flagged', reasons: expect.arrayContaining(['honeypot']) });
   });
 
   it('400 HTML naming the missing required field', async () => {

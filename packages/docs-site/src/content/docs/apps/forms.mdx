@@ -41,9 +41,11 @@ Its `submit_label`, left empty, uses the form's own submit text.
 ## Runtime and protection
 
 Published forms submit to Typeroll's forms service. Each submission is checked
-with a signed token, a honeypot, server-side validation, and rate limiting. A
-site administrator can also turn on Cloudflare Turnstile for all of a site's
-forms; see [Stop form spam with Turnstile](../../guides/form-spam-protection/).
+with a signed token, a honeypot, server-side validation, and rate limiting;
+forms on render version 35 also send a single-use ticket per page view and pass
+a Cloudflare Turnstile check. Suspected spam is kept out of the inbox and runs
+no actions until an administrator releases it; see
+[Form spam protection](../../guides/form-spam-protection/).
 Multi-step forms can save partial answers between steps. Submission data is not
 embedded in the static site build.
 

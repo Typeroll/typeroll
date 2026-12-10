@@ -37,6 +37,7 @@ import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redir
 import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
 import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
+import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
 import { projectStaticPublication, withSiteKind } from '../../../../../scripts/lib/static-publication.mjs';
 import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
@@ -82,7 +83,7 @@ import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneRep
 import { freezeShareMediaFallback } from './share-media-plan';
 import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
 
-interface GitPublication extends CustomerVerification {
+interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
   bulk_activated?: boolean;
   candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any;
@@ -316,7 +317,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const stillOwned = await measurePublicationStep('finish_status', () => store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease && target.lease_until > Date.now(), { lease_until: Date.now() + 60_000 }));
     if (!stillOwned) return 'deferred';
     const versionPath = paths.version(args.orgId, args.siteId, args.versionId);
-    const deployed = { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}` };
+    const deployed = { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}`, ...liveFormProtection(publication) };
     if (!sharedPreview) await measurePublicationStep('finish_status', () => store.updateDoc(versionPath, deployed));
     if (args.versionId === 'main') {
       const currentDomains = await getSiteDomains(args.orgId, args.siteId);
@@ -679,7 +680,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
         // A domain-only candidate is cloned from the live snapshot, so it keeps the app versions live pages already call.
-        extension_versions: publicationExtensionVersions(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
+        extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
       // An engine update in progress (by another publication or an admin) is awaited before the build, not refused.
       if (site?.publishing_migration && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
@@ -1128,7 +1129,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       });
       if (!recorded) throw new ConnectionError('Domain settings changed while publishing. Refresh the domain status before switching traffic.', 409, 'domain_revision_conflict');
       await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { last_publication: publication });
-      await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${currentHost}` });
+      await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${currentHost}`, ...liveFormProtection(publication) });
       if (savedDomains.candidate?.job_id && savedDomains.candidate.job_id !== args.jobId) await store.compareAndUpdateDoc<any>(paths.deploy(args.orgId, args.siteId, savedDomains.candidate.job_id),
         previous => previous.status === 'running' && previous.phase === 'awaiting domain cutover approval',
         { status: 'succeeded', phase: 'replaced by newer publication', finished_at: finished });

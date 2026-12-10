@@ -1877,13 +1877,14 @@ Explicitly retry one private questionnaire notification after a confirmed failur
 
 Permission: `read`
 
-List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission's webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site's form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form's current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none.
+List submissions received for a form, newest first, cursor-paginated (cap 200 per page). Admins also see each submission's webhook delivery status. Visitor IP addresses are not stored or returned; completed submissions past the site's form_submission_retention_days (read_site_settings) are deleted and never listed. Use this to help a customer triage inbound contact / lead submissions; read_form_submission reads one. `data` is keyed by field name; `fields` lists the form's current fields (name, label, type, step) to name the answers. A ticked consent checkbox also has its wording in `consents` (text, html, step, accepted_at), recorded from the saved form when the answer arrived; older submissions have none. Submissions kept as spam are left out unless spam is "only" or "include" (admins only); admins get spam_count, and a spam submission carries `spam` (status flagged or marked, score, reasons) and ran no actions. Release one with set_form_submission_spam.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `form_id` | path | string | yes |  |
 | `limit` | query | integer | no |  |
 | `cursor` | query | string | no |  |
+| `spam` | query | "exclude" \| "only" \| "include" | no | Which submissions to list: exclude spam (default), only spam, or include both. Admins only. |
 
 ### `read_form_submission`
 
@@ -1891,12 +1892,27 @@ List submissions received for a form, newest first, cursor-paginated (cap 200 pe
 
 Permission: `read`
 
-Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion, `consents` with the wording of each ticked consent checkbox (when recorded) and `fields` with the form's field labels. Admins also see its webhook delivery status, as in the portal.
+Read one submission of a form by id (from list_form_submissions): the submitted values, status (partial or complete), step and timestamps, with expires_at when the submission is due for deletion, `consents` with the wording of each ticked consent checkbox (when recorded) and `fields` with the form's field labels. Admins also see its webhook delivery status, as in the portal, and `spam` when it was kept as spam (status, score, reasons, held_actions) or released (status cleared); only admins can read a spam submission.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `form_id` | path | string | yes |  |
 | `submission_id` | path | string | yes |  |
+
+### `set_form_submission_spam`
+
+`PATCH /api/v1/sites/{siteId}/forms/{form_id}/submissions/{submission_id}`
+
+Permission: `admin`
+
+Mark a submission as spam, or release one kept as spam to the inbox (spam: false). Releasing runs the actions it held back (e-mail notifications, webhooks, app actions) unless run_actions is false; a submission is released once, so its actions never run twice. Marked spam is deleted after 30 days. Get ids from list_form_submissions with spam "only". Admin permission required.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `form_id` | path | string | yes |  |
+| `submission_id` | path | string | yes |  |
+| `spam` | body | boolean | yes | true to mark as spam, false to release to the inbox. |
+| `run_actions` | body | boolean | no | When releasing: run the held actions. Default true. |
 
 ### `delete_form_submission`
 
@@ -1943,7 +1959,7 @@ Read Analytics insights over the last 7, 30, or 90 days: traffic, AI-assistant r
 
 Permission: `read`
 
-Read the site's Cloudflare Turnstile setup for forms: provider, public site_key, secret_key masked as { set: true }, and enforced_forms (forms whose published pages have sent a verified Turnstile answer and now require one). provider is null when Turnstile is off. Admin permission required.
+Read the site's form spam protection. Every form is protected without setup: a honeypot, raw-value checks, a per-page-view ticket (render version 35), the installation's Cloudflare Turnstile when it has one (platform_turnstile_available) and a content filter; suspicious submissions are kept as spam (list_form_submissions with spam) instead of reaching the inbox and running actions. Returns mode (own_widget, platform or server_only), content_filter (standard or off), live_render_version and live_pages_have_ticket for the live deployment, the site's own Turnstile widget if any (provider, public site_key, secret_key masked as { set: true }), own_widget_required_on_older_pages and enforced_forms. Admin permission required.
 
 ### `set_form_spam_protection`
 
@@ -1951,11 +1967,12 @@ Read the site's Cloudflare Turnstile setup for forms: provider, public site_key,
 
 Permission: `admin`
 
-Turn on Cloudflare Turnstile for every form on the site, against bots that fill in forms in a real browser. First create a Turnstile widget in the site owner's Cloudflare dashboard (Turnstile → Add widget, mode Managed, with the site's website hostnames), then pass its site key and secret key. The secret is checked with Cloudflare, encrypted and never returned; omit secret_key to keep the stored one for the same site_key. Publish the site afterwards: forms render the widget only after publishing. Each form keeps accepting submissions without Turnstile until its republished pages send the first verified answer, then requires it. Forms that post to an app or Extension are not covered. Admin permission required.
+Change the site's form spam protection. content_filter: "off" stops the content filter (links, spam terms, message templates) from keeping submissions as spam; the honeypot, ticket and Turnstile checks always stay on. Or set the site's own Cloudflare Turnstile widget, which replaces the installation's for this site: create it in the site owner's Cloudflare dashboard (Turnstile → Add widget, mode Managed, with every hostname the site is served on) and pass its site key and secret key. The secret is checked with Cloudflare, encrypted and never returned; omit secret_key to keep the stored one for the same site_key. Pages on render version 35 use the widget from their next page view; earlier render versions render it after the next publication and require its answer from then on. Forms that post to an app or Extension are not covered. Admin permission required.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `site_key` | body | string | yes | The Turnstile widget's site key (public). |
+| `content_filter` | body | "standard" \| "off" | no | Whether the content filter may keep submissions as spam. Default standard. |
+| `site_key` | body | string | no | The site's own Turnstile widget's site key (public). |
 | `secret_key` | body | string | no | The Turnstile widget's secret key. Required for a new site_key. |
 
 ### `delete_form_spam_protection`
@@ -1964,7 +1981,7 @@ Turn on Cloudflare Turnstile for every form on the site, against bots that fill 
 
 Permission: `admin`
 
-Turn off Turnstile for the site's forms and delete the stored secret. Submissions are accepted without Turnstile at once; republish to remove the widget from pages. Admin permission required.
+Remove the site's own Turnstile widget and delete the stored secret. The site's forms keep the default protection (and the installation's Turnstile, where it has one); republish to remove the widget from pages on render versions before 35. Admin permission required.
 
 ### `get_email_settings`
 

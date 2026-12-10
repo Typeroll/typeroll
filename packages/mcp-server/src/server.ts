@@ -189,6 +189,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'send_organization_test_email'
     || name === 'set_form_spam_protection'
     || name === 'delete_form_spam_protection'
+    || name === 'set_form_submission_spam'
     || name === 'delete_email_settings'
     || name === 'send_test_email'
     || name === 'retry_form_intake_notification'

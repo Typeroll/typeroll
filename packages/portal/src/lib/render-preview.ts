@@ -408,9 +408,9 @@ async function renderPreviewDocument(
 
   bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
   if (bodyHtml.includes('data-tr-form')) {
-    const { FORMS_RUNTIME_JS, formShellCss } = await import('@typeroll/shared');
+    const { formsRuntimeJs, formShellCss } = await import('@typeroll/shared');
     const formsVersion = resolveRenderVersion(settings.render_version);
-    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style><script>${FORMS_RUNTIME_JS}</script>`;
+    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style><script>${formsRuntimeJs(formsVersion)}</script>`;
   }
   const headerHtml = rewriteIf(renderPartial(header));
   // The cookie banner's "Cookie settings" link ends the footer as on the published site (Footer.astro).

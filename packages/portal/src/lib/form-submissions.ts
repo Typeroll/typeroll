@@ -32,10 +32,14 @@
 //     expiry starts over, and `delete_at` (set with `expires_at`, cleared on
 //     completion) lets the store's TTL remove them. Partials saved before
 //     `delete_at` existed get it when a read meets them.
+//   - Spam (`spam.status` flagged or marked) is hidden from the inbox unless
+//     asked for, and expires SPAM_RETENTION_DAYS after it was kept as spam,
+//     or sooner under the site's retention. Releasing it restores the
+//     site's retention and runs the actions that were held back.
 
 import { Parser } from 'htmlparser2';
-import { collectStepFields, paths } from '@typeroll/shared';
-import type { Block, Form, FormStep, FormSubmission, FormSubmissionConsent, FormWebhookDelivery, Site } from '@typeroll/shared';
+import { collectStepFields, paths, SPAM_RETENTION_DAYS } from '@typeroll/shared';
+import type { Block, Form, FormStep, FormSubmission, FormSubmissionConsent, FormSubmissionSpam, FormWebhookDelivery, Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { sanitizeBody } from './sanitize';
 
@@ -173,11 +177,26 @@ export function completedRetentionFields(days: number | null, completedAt: Date)
   return { expires_at: deadline.toISOString(), delete_at: deadline };
 }
 
+/** Expiry fields for a submission kept as spam at `at`. */
+export function spamRetentionFields(at: Date): { expires_at: string; delete_at: Date } {
+  const deadline = new Date(at.getTime() + SPAM_RETENTION_DAYS * DAY_MS);
+  return { expires_at: deadline.toISOString(), delete_at: deadline };
+}
+
+/** True for a submission kept as spam (flagged by the check or marked by an administrator). */
+export function isSpam(submission: Pick<FormSubmission, 'spam'>): boolean {
+  return submission.spam?.status === 'flagged' || submission.spam?.status === 'marked';
+}
+
 /** When a stored submission expires under `days`, in ms; null when it is kept. */
 export function submissionRetentionDeadline(submission: StoredSubmission, days: number | null): number | null {
-  if (days === null || submission.status === 'partial' || 'intake' in submission) return null;
+  if (submission.status === 'partial' || 'intake' in submission) return null;
+  const spamAt = isSpam(submission) ? Date.parse(submission.spam!.at) : NaN;
+  const spamDeadline = Number.isFinite(spamAt) ? spamAt + SPAM_RETENTION_DAYS * DAY_MS : null;
+  if (days === null) return spamDeadline;
   const completedAt = Date.parse(submission.updated_at ?? submission.created_at ?? '');
-  return Number.isFinite(completedAt) ? completedAt + days * DAY_MS : null;
+  const deadline = Number.isFinite(completedAt) ? completedAt + days * DAY_MS : null;
+  return deadline !== null && spamDeadline !== null ? Math.min(deadline, spamDeadline) : deadline ?? spamDeadline;
 }
 
 export const PARTIAL_TTL_DEFAULT_DAYS = 30;
@@ -260,7 +279,7 @@ async function stampPartialTtl(orgId: string, siteId: string, submissions: Store
  * TTL timestamp are never returned; the legacy user agent only to admins.
  */
 export function submissionView(submission: StoredSubmission, isAdmin: boolean): FormSubmission {
-  const { required_completion: _completion, submitted_from_ip: _ip, user_agent: userAgent, delete_at: _deleteAt, ...view } = submission as StoredSubmission & {required_completion?:unknown};
+  const { required_completion: _completion, submitted_from_ip: _ip, user_agent: userAgent, delete_at: _deleteAt, spam_signals: _signals, ...view } = submission as StoredSubmission & {required_completion?:unknown; spam_signals?: unknown};
   if(_completion && typeof _completion==='object' && 'state' in _completion && ['pending','running','failed','notifying','done'].includes(String(_completion.state)))view.action_status=String(_completion.state) as FormSubmission['action_status'];
   if (isAdmin && typeof userAgent === 'string' && userAgent) {
     return { ...view, user_agent: userAgent.slice(0, USER_AGENT_MAX) };
@@ -322,13 +341,22 @@ export async function formExists(orgId: string, siteId: string, formId: string):
   return Boolean(await getStore().getDoc(`${paths.forms(orgId, siteId)}/${formId}`));
 }
 
-/** One page of a form's submissions. The caller checks the form exists. */
+/** Which submissions a list shows: the inbox (no spam, the default), only spam, or both. */
+export type SpamFilter = 'exclude' | 'only' | 'include';
+
+/** The spam filter from a request value; unknown values read as the default. */
+export function spamFilter(raw: unknown): SpamFilter {
+  return raw === 'only' || raw === 'include' ? raw : 'exclude';
+}
+
+/** One page of a form's submissions. The caller checks the form exists. Only admins may list spam. */
 export async function listFormSubmissions(
   orgId: string,
   siteId: string,
   formId: string,
-  options: { limit?: unknown; cursor?: string | null; isAdmin: boolean },
-): Promise<{ submissions: SubmissionView[]; next_cursor: string | null; form_id: string; fields: SubmissionField[] }> {
+  options: { limit?: unknown; cursor?: string | null; isAdmin: boolean; spam?: SpamFilter },
+): Promise<{ submissions: SubmissionView[]; next_cursor: string | null; form_id: string; fields: SubmissionField[]; spam: SpamFilter; spam_count?: number }> {
+  const filter: SpamFilter = options.isAdmin ? options.spam ?? 'exclude' : 'exclude';
   const limit = submissionsLimit(options.limit);
   const after = decodeCursor(options.cursor);
   const [all, days, fields] = await Promise.all([
@@ -341,9 +369,10 @@ export async function listFormSubmissions(
   await purgeExpired(orgId, siteId, expired);
   const expiredIds = new Set(expired.map((submission) => submission.id));
   await stampPartialTtl(orgId, siteId, all.filter((submission) => !expiredIds.has(submission.id)));
-  let submissions = all
-    .filter((submission) => submission.form_id === formId && !expiredIds.has(submission.id)
-      && (options.isAdmin || !('intake' in submission)))
+  const ofForm = all.filter((submission) => submission.form_id === formId && !expiredIds.has(submission.id)
+    && (options.isAdmin || !('intake' in submission)));
+  let submissions = ofForm
+    .filter((submission) => filter === 'include' || (filter === 'only') === isSpam(submission))
     .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '') || a.id.localeCompare(b.id));
   if (after) {
     const index = submissions.findIndex((submission) => submission.id === after);
@@ -356,6 +385,9 @@ export async function listFormSubmissions(
     next_cursor,
     form_id: formId,
     fields,
+    spam: filter,
+    // Kept as spam and not shown in the inbox: admins only.
+    ...(options.isAdmin ? { spam_count: ofForm.filter(isSpam).length } : {}),
   };
 }
 
@@ -371,7 +403,7 @@ export async function readFormSubmission(
     getStore().getDoc<StoredSubmission>(`${paths.submissions(orgId, siteId)}/${submissionId}`),
     loadRetentionDays(orgId, siteId),
   ]);
-  if (!stored || stored.form_id !== formId || !isAdmin && 'intake' in stored) return null;
+  if (!stored || stored.form_id !== formId || !isAdmin && ('intake' in stored || isSpam(stored))) return null;
   if (isExpired(stored, days, Date.now())) {
     await purgeExpired(orgId, siteId, [stored]);
     return null;
@@ -461,4 +493,62 @@ export async function deleteAllFormSubmissions(orgId: string, siteId: string, fo
   }
   await deleteDeliveries(orgId, siteId, deleted);
   return deleted.size;
+}
+
+export class SubmissionSpamError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+/**
+ * Mark a submission as spam (`spam: true`) or release it (`spam: false`).
+ * Releasing restores the site's retention and, unless `runActions` is
+ * false, runs the actions held back when it was kept as spam: the form's
+ * e-mail, webhook and app actions, as if it had just been completed. A
+ * released submission is never flagged again by the spam check. Admins
+ * only; the caller checks permission.
+ */
+export async function setSubmissionSpam(
+  orgId: string,
+  siteId: string,
+  formId: string,
+  submissionId: string,
+  input: { spam: boolean; runActions?: boolean; by?: string | null },
+): Promise<{ submission: SubmissionView; actions_run: boolean }> {
+  const store = getStore();
+  const path = `${paths.submissions(orgId, siteId)}/${submissionId}`;
+  const stored = await store.getDoc<StoredSubmission>(path);
+  if (!stored || stored.form_id !== formId) throw new SubmissionSpamError('Submission not found.', 404);
+  const now = new Date();
+  const was = stored.spam ?? null;
+  let actionsRun = false;
+  if (input.spam) {
+    if (!isSpam(stored)) {
+      const spam: FormSubmissionSpam = { status: 'marked', score: 0, reasons: ['manual'], at: now.toISOString(), reviewed_at: now.toISOString(), ...(input.by ? { reviewed_by: input.by } : {}) };
+      await store.updateDoc(path, { spam, ...(stored.status === 'partial' ? {} : spamRetentionFields(now)) });
+    }
+  } else if (isSpam(stored)) {
+    const days = await loadRetentionDays(orgId, siteId);
+    const completedAt = new Date(Date.parse(stored.updated_at ?? stored.created_at ?? '') || now.getTime());
+    const retention = stored.status === 'partial' ? {} : (() => {
+      const fields = completedRetentionFields(days, completedAt);
+      return { expires_at: fields.expires_at, delete_at: fields.delete_at ?? null };
+    })();
+    const held = was?.held_actions === true && stored.status !== 'partial';
+    const spam: FormSubmissionSpam = { ...was!, status: 'cleared', held_actions: false, reviewed_at: now.toISOString(), ...(input.by ? { reviewed_by: input.by } : {}) };
+    // One release runs the held actions: the first to clear the flag claims them.
+    const claimed = await store.compareAndUpdateDoc<StoredSubmission>(path, (current) => isSpam(current), { spam, ...retention });
+    if (claimed && held && input.runActions !== false) {
+      const { hasRequiredActions, completeRequiredActions } = await import('./forms/required-completion');
+      const form = await store.getDoc<Form>(`${paths.forms(orgId, siteId)}/${formId}`);
+      if ((stored as { required_completion?: unknown }).required_completion || (form && hasRequiredActions(form))) {
+        await completeRequiredActions(orgId, siteId, formId, submissionId);
+      } else if (form) {
+        const { runFormActions } = await import('./forms/actions');
+        await runFormActions(form, { orgId, siteId, formId, data: stored.data ?? {}, subject: { kind: 'submission', id: submissionId } });
+      }
+      actionsRun = true;
+    }
+  }
+  const saved = await store.getDoc<StoredSubmission>(path);
+  return { submission: submissionView(saved!, true), actions_run: actionsRun };
 }

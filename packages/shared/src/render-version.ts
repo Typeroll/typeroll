@@ -368,7 +368,24 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A plain Post card (core/post_card with appearance plain, the default, also each card of a Page list or a list of post cards) whose title links no longer gets a tinted background and a primary-coloured frame when it is hovered, tapped or has keyboard focus. Its title link is underlined instead, and a focused link keeps its own focus ring. Before, the frame hugged the card\'s text and the edge of its image, because a plain card has no padding, and looked broken. A card with appearance card, and a plain card that sets its own hover_background or hover_border_color, keeps the box. Nothing moves: the card keeps its size and its links their place.',
     ],
   },
+  {
+    version: 35, core_version: '0.3.104', title: 'Bot protection for forms',
+    changes: [
+      'A form asks the forms service for a short-lived, single-use ticket when a visitor starts filling it in, and sends it with the first step. A submission without one (a bot posting the form directly, or a browser without JavaScript) is still kept, but as spam: it is hidden from the inbox and sends no e-mail, webhook or conversion until an administrator releases it. A form sent within 3 seconds of the ticket waits until then before it is sent.',
+      'A form runs a Cloudflare Turnstile check when the visitor starts filling it in: the site\'s own Turnstile widget when it has one, else the one the installation provides (Typeroll Cloud always does). The check is invisible unless Cloudflare asks the visitor to confirm, in a box above the submit button.',
+      'The hidden anti-spam field is a text field moved out of view, hidden from screen readers and skipped by Tab, instead of an input with the hidden attribute that bots recognize. Nothing on the page moves.',
+      'A form no longer computes a proof-of-work in the background.',
+    ],
+  },
 ];
+
+/**
+ * Render version from which a form fetches a per-page-view ticket, runs
+ * Turnstile (the site's widget or the installation's) and renders a
+ * CSS-hidden honeypot text field instead of a hidden input (render-form.ts,
+ * forms-runtime.ts).
+ */
+export const FORM_BOT_PROTECTION_RENDER_VERSION = 35;
 
 /**
  * Render version from which a plain post card shows its hover, tap and focus

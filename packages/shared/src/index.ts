@@ -27,6 +27,7 @@ export * from './icons.js';
 export * from './core-blocks.js';
 export * from './form-blocks.js';
 export * from './form-fields.js';
+export * from './form-spam.js';
 export * from './forms-runtime.js';
 export * from './form-conversions.js';
 export * from './sticky-header-runtime.js';
