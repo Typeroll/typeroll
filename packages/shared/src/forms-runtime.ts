@@ -386,3 +386,12 @@ function init(form){
 function boot(){$all("form[data-tr-form-el]").forEach(init)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();`;
+
+/**
+ * The forms runtime a page renders with at a render version. Every version
+ * before 35 gets FORMS_RUNTIME_JS byte for byte.
+ */
+export function formsRuntimeJs(renderVersion: number | undefined): string {
+  void renderVersion;
+  return FORMS_RUNTIME_JS;
+}
