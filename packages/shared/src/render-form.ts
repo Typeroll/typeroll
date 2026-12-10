@@ -11,8 +11,9 @@ import { renderBlocks, escapeHtml, type RenderBlocksOptions } from './render-blo
 import type { Block, Form, FormField, FormStep } from './types.js';
 import { BOOLEAN_LABELS, FORM_BLOCKS_CSS, FORM_CONTROLS_CSS_V29, FORM_FIELD_TOUCH_CSS_V31, FORM_SELECT_CSS_V31 } from './form-blocks.js';
 import { collectStepFields, defaultErrorMessage, formMessage, formStepPath, isCheckboxGroupField, nextStep, showsStepTitle, type FieldError, type FormMessageKey } from './form-fields.js';
-import { FORM_FIELD_TOUCH_RENDER_VERSION, FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { FORM_BOT_PROTECTION_RENDER_VERSION, FORM_FIELD_TOUCH_RENDER_VERSION, FORM_SELECT_HEIGHT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_DEFAULT_PLACEHOLDER_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { platformLayer } from './cascade-layers.js';
+import { honeypotFieldName } from './form-spam.js';
 
 export interface FormEmbed {
   submit_url: string;
@@ -271,9 +272,21 @@ ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UP
 `
     : '';
 
+  // Render version 35: the forms service decides the Turnstile check when the
+  // runtime asks for the page view's ticket (the site's widget or the
+  // installation's), so the page carries an empty container for it and no
+  // site key; a honeypot text field moved out of view replaces the hidden
+  // input; no proof-of-work.
+  const protection = !preview && renderVersion >= FORM_BOT_PROTECTION_RENDER_VERSION;
   // Turnstile renders into this container on the first step only; previews never post.
-  const turnstileKey = !preview && embed.turnstile_site_key && /^[0-9A-Za-z_-]{10,128}$/.test(embed.turnstile_site_key) ? embed.turnstile_site_key : '';
-  const turnstileHtml = turnstileKey ? `<div class="form-turnstile" data-tr-turnstile="${escapeHtml(turnstileKey)}"></div>\n` : '';
+  const turnstileKey = !protection && !preview && embed.turnstile_site_key && /^[0-9A-Za-z_-]{10,128}$/.test(embed.turnstile_site_key) ? embed.turnstile_site_key : '';
+  const turnstileHtml = protection
+    ? `<div class="form-turnstile" data-tr-turnstile-slot hidden></div>\n`
+    : turnstileKey ? `<div class="form-turnstile" data-tr-turnstile="${escapeHtml(turnstileKey)}"></div>\n` : '';
+  const honeypotHtml = protection
+    ? `<div class="form-hp" aria-hidden="true"><label>Website <input type="text" name="${escapeHtml(honeypotFieldName(steps.flatMap((step) => collectStepFields(step.blocks).map((field) => field.name))))}" value="" tabindex="-1" autocomplete="off" /></label></div>\n<input type="hidden" name="_ticket" value="" />`
+    : `<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />`;
+  const powBits = preview || protection ? 0 : (opts.pow_bits ?? 0);
   // Render version 16: the form's own width and alignment, and the buttons
   // in a row of their own that the submit settings align.
   const v16 = renderVersion >= 16;
@@ -281,11 +294,11 @@ ${embed.preview_requires_upgrade ? `<input type="hidden" name="${FORM_PREVIEW_UP
   const submitHtml = `<button type="submit" class="form-submit">${escapeHtml(labelFor(steps[0]!))}</button>`;
   const actionsHtml = v16 ? `<div class="form-actions">${backHtml}${submitHtml}</div>` : `${backHtml}${submitHtml}`;
   return `<div data-tr-form="${escapeHtml(form.id)}"${hydrate}${sessionParam} data-tr-context-params="${escapeHtml(JSON.stringify(form.target?.context_params ?? []))}"${presentation}${requiredMarker ? ' data-required-marker="true"' : ''}>
-${styles}${markerStyles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${preview ? 0 : (opts.pow_bits ?? 0)}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
+${styles}${markerStyles}<form data-tr-form-el${!preview && form.option_sources?.length ? ' data-live-options="true"' : ''} method="POST" action="${escapeHtml(embed.submit_url)}" data-pow-bits="${powBits}" data-msg-fail="${escapeHtml(failMsg)}" data-msg-done="${escapeHtml(doneMsg)}"${remoteMsgAttrs}${redirect ? ` data-redirect="${escapeHtml(redirect)}"` : ''}${labelAttrs}${versionAttr}${previewAttrs}>
 ${previewHtml}<input type="hidden" name="_token" value="${escapeHtml(preview ? '' : (embed.submit_token ?? ''))}" />
 <input type="hidden" name="_state" value="" />
 <input type="hidden" name="_form_id" value="${escapeHtml(form.id)}" />
-<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />
+${honeypotHtml}
 <p class="form-toplevel-error form-field-error" role="alert" hidden tabindex="-1"></p>
 ${progressHtml}${stepHtml}
 <div data-form-dynamic-step hidden></div>
@@ -402,6 +415,19 @@ const FORM_SHELL_V16_CSS = `
 `.trim();
 
 /**
+ * Render version 35: the honeypot is a wrapper with a label and a text field,
+ * clipped out of view instead of moved off-screen (which scrolls on
+ * right-to-left pages), and the Turnstile container shows Cloudflare's frame
+ * only when it asks the visitor to confirm.
+ */
+const FORM_SHELL_V35_CSS = `
+[data-tr-form] .form-hp { position: absolute; left: auto; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
+[data-tr-form] .form-turnstile[hidden] { display: none; }
+[data-tr-form] .form-turnstile iframe { display: block; border: 0; inline-size: 300px; max-inline-size: 100%; block-size: 65px; margin: 0.5rem 0; }
+[data-tr-form] .form-turnstile iframe[data-collapsed] { block-size: 0; margin: 0; }
+`.trim();
+
+/**
  * The shell styles for a render version: FORM_SHELL_CSS before 16, with the
  * version 16 additions from it, the version 29 control outlines from 29 and
  * full-height selects from 31.
@@ -412,7 +438,8 @@ export function formShellCss(renderVersion: number | undefined): string {
   const version = resolveRenderVersion(renderVersion);
   if (version >= FORM_SELECT_HEIGHT_RENDER_VERSION) {
     const css = `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}\n${FORM_SELECT_CSS_V31}`;
-    return version >= FORM_FIELD_TOUCH_RENDER_VERSION ? `${css}\n${FORM_FIELD_TOUCH_CSS_V31}` : css;
+    const touch = version >= FORM_FIELD_TOUCH_RENDER_VERSION ? `${css}\n${FORM_FIELD_TOUCH_CSS_V31}` : css;
+    return version >= FORM_BOT_PROTECTION_RENDER_VERSION ? `${touch}\n${FORM_SHELL_V35_CSS}` : touch;
   }
   if (version >= READABLE_TEXT_RENDER_VERSION) return `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}\n${FORM_CONTROLS_CSS_V29}`;
   return version >= 16 ? `${FORM_SHELL_CSS}\n${FORM_SHELL_V16_CSS}` : FORM_SHELL_CSS;
