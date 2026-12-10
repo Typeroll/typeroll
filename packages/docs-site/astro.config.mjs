@@ -38,7 +38,7 @@ export default defineConfig({
             { label: 'Cloud trial and access', slug: 'guides/cloud-trial' },
             { label: 'Incoming email', slug: 'guides/incoming-email' },
             { label: 'Lists, filters and events', slug: 'guides/lists' },
-            { label: 'Stop form spam', slug: 'guides/form-spam-protection' },
+            { label: 'Form spam protection', slug: 'guides/form-spam-protection' },
             { label: 'Connect your AI agent', slug: 'getting-started/mcp-server' },
             { label: 'Use the REST API', slug: 'guides/rest-api' },
             { label: 'Setup by client', slug: 'getting-started/connect-your-agent' },

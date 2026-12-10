@@ -1,3 +1,4 @@
+import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
 import { freezeMediaPreparation } from '../../../../../scripts/fixtures/static-publication/media-preparation.mjs';
 import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaForwardRedirects } from '../media/forwarding';
@@ -44,6 +45,7 @@ import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
 import { getOrganizationDomains, getSiteDomains } from './domain-config';
 import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { redactFailureText } from './http';
 import { compareImpact, legacyBaseline } from './impact';
 import { capturePublicationImpact } from './impact-preview';
@@ -71,7 +73,7 @@ import { artifactFiles, ensureHostedPlatformHost, hostedDomains, hostedServingHo
  * `git_publication`, the field build progress, failure reporting and build
  * completion wakeups already read; `provider` tells it apart.
  */
-export interface HostedPublication extends SnapshotReference {
+export interface HostedPublication extends SnapshotReference, PublicationFormProtection {
   provider: typeof HOSTED_MODE;
   publication_id: string;
   content_cutoff: string;
@@ -218,7 +220,9 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       }
       // Blocks published with a required field empty (an image without a file, a button without a link): a warning, never a stop.
       const emptyFields = publicationEmptyFields(frozen);
-      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
+      const plannedWarnings = await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
       if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
       const impactSnapshot = await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
       // Absolute links to earlier addresses of the site are frozen as links to its canonical host.
@@ -276,7 +280,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       // Any Worker release may run the next step; store the renderer it will need first.
       await freezePublicationRenderer(frozen.core_commit);
       publication = { provider: HOSTED_MODE, publication_id: frozen.publication_id, content_cutoff: contentCutoff, website_host: host,
-        commit: hostedSourceCommit(frozen.publication_id), branch: 'main', snapshot_job_id: args.jobId, extension_versions: publicationExtensionVersions(frozen), ...await saveSnapshot(args, frozen),
+        commit: hostedSourceCommit(frozen.publication_id), branch: 'main', snapshot_job_id: args.jobId, extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await saveSnapshot(args, frozen),
         build_provider: engine.provider ?? 'cloudflare', build_engine_revision: engine.revision };
       await assertLease();
       await store.updateDoc(jobPath, { git_publication: publication, execution_backend: publication.build_provider === 'github' ? 'organization_github' : 'organization_cloudflare' });
@@ -360,7 +364,7 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
     const finished = new Date().toISOString();
     const frozen = await readSnapshot(args, publication);
     await assertLease();
-    await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${host}` });
+    await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${host}`, ...liveFormProtection(publication) });
     for (const origin of new Set([host!, publication.website_host, state?.platform_host].filter((value): value is string => !!value))) {
       await recordPublishingOrigin(args.orgId, args.siteId, `https://${origin}`);
     }
@@ -454,7 +458,7 @@ export async function restoreHostedPublication(orgId: string, siteId: string, in
     const verification: HostedVerification = { host, attempts: 1, ready, checked_at: new Date().toISOString() };
     const finished = new Date().toISOString();
     if (source?.git_publication) {
-      await store.updateDoc(paths.version(orgId, siteId, MAIN_VERSION_ID), { last_deployed_at: finished, last_deployed_content_at: source.git_publication.content_cutoff, ...(host ? { deploy_url: `https://${host}` } : {}) });
+      await store.updateDoc(paths.version(orgId, siteId, MAIN_VERSION_ID), { last_deployed_at: finished, last_deployed_content_at: source.git_publication.content_cutoff, ...(host ? { deploy_url: `https://${host}` } : {}), ...liveFormProtection(source.git_publication) });
       await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { last_publication: source.git_publication });
     }
     await store.updateDoc(paths.deploy(orgId, siteId, jobId), { status: 'succeeded', phase: 'live', finished_at: finished, hosted_verification: verification,

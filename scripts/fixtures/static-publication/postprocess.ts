@@ -8,6 +8,9 @@ import { publicationPagesHeaders } from './source/pages-headers';
 import { vendorExtensionAssets } from './source/extensions/assets';
 import { vendorThemeFonts, writeFrozenThemeFonts, type FrozenThemeFonts } from './source/extensions/theme-fonts';
 import type { ExtensionRuntimeSnapshot, FrozenExtensionMarkup } from '@typeroll/shared';
+import { withPlannedLinks } from '@typeroll/shared';
+// @ts-ignore -- the validator is plain JavaScript; planned links resolve exactly as it does.
+import { artifactIndex, artifactTargets, externalRouteOwners, plannedTarget } from '../packages/site-template/src/lib/publication-validation.mjs';
 
 export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
@@ -89,4 +92,44 @@ async function writeExtensionMarkup(dist: string, frozen: FrozenExtensionMarkup)
     }
   }
   await walk(dist);
+}
+
+/**
+ * Demo sites only (publication.site.kind "demo"): marks links to addresses
+ * this artifact does not serve as planned links and adds the small dialog
+ * runtime to the pages that have them. Runs on the complete output, after
+ * media is in place and right before validation, with the validator's own
+ * target resolution, so a link is marked exactly when the validator reports
+ * its target as planned. Pages without planned links stay byte-identical.
+ */
+export async function markPlannedLinks(dist: string, publication: { site_url: string; site?: { kind?: string | null }; settings?: Record<string, unknown> }, servedElsewhere: string[] = [], routes: Array<{ pathname: string }> = []): Promise<{ pages: number; links: number }> {
+  if (publication.site?.kind !== 'demo') return { pages: 0, links: 0 };
+  const names: string[] = [], pages: string[] = [];
+  async function walk(directory: string, prefix = '') {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const name = prefix + entry.name;
+      if (entry.isDirectory()) await walk(path.join(directory, entry.name), name + '/');
+      else if (entry.isFile()) { names.push(name); if (name.endsWith('.html')) pages.push(name); }
+    }
+  }
+  await walk(dist);
+  const base = new URL(publication.site_url);
+  const redirectsSource = await fs.readFile(path.join(dist, '_redirects'), 'utf8').catch(() => '');
+  const { target } = artifactTargets({ base, index: artifactIndex([...names, ...servedElsewhere]), redirectsSource });
+  const owners = externalRouteOwners(publication.settings);
+  // Relative hrefs resolve against the page's public address, as the validator reads it.
+  const key = (pathname: string) => decodeURI(pathname).replace(/\/index\.html$/, '/').replace(/\/$/, '') || '/';
+  const routePaths = new Map(routes.map(entry => [key(entry.pathname), entry.pathname]));
+  let marked = 0, links = 0;
+  for (const name of pages) {
+    const pathname = name === 'index.html' ? '/' : '/' + name.replace(/(^|\/)index\.html$/, '$1');
+    const pageUrl = new URL(routePaths.get(key(pathname)) ?? pathname, base).href;
+    const file = path.join(dist, name);
+    const html = await fs.readFile(file, 'utf8');
+    const result = withPlannedLinks(html, href => plannedTarget(target(href, pageUrl), owners));
+    if (!result.count) continue;
+    await fs.writeFile(file, result.html);
+    marked++; links += result.count;
+  }
+  return { pages: marked, links };
 }

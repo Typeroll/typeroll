@@ -9,6 +9,7 @@ import {
   sortRedirectsForEmit,
 } from '@typeroll/shared';
 import type {
+  ContentType,
   Media,
   Menu,
   MenuItem,
@@ -81,35 +82,8 @@ export async function checkInternalLinks(args: {
     checkFragments ? vstore.siteFields(orgId, siteId, versionId) : null,
   ]);
   const trailingSlash = settings?.trailing_slash ?? 'always';
-  const types = new Map(contentTypes.map(type => [type.id, type]));
-  if (!types.has('page')) types.set('page', DEFAULT_CONTENT_TYPE);
-  const routes = new Set<string>(['/404.html', '/robots.txt', '/sitemap.xml']);
-  const allPages = pages.flatMap(page => {
-    const type = types.get(page.content_type ?? 'page');
-    const resolved = type ? resolveContentPage(page, type) : null;
-    return resolved ? [resolved] : [];
-  });
-  const livePages = allPages.filter(page => page.status === 'published' || page.status === 'unlisted');
+  const { routes, origins: internalOrigins, allPages, livePages } = siteRoutes({ pages, contentTypes, media, site: args.site });
   const drafts = new Map(allPages.filter(page => page.status !== 'published' && page.status !== 'unlisted').map(page => [normalizeRoute(page.path!), page.id]));
-  for (const page of livePages) routes.add(normalizeRoute(page.path!));
-  for (const type of types.values()) {
-    const published = pages.filter(page => page.status === 'published' && (page.content_type ?? 'page') === type.id)
-      .map(page => ({ ...pageContentValues(page), id: page.id }));
-    for (const route of facetRoutes(type, published)) routes.add(normalizeRoute(route.path));
-  }
-
-  const internalOrigins = new Set(
-    Object.values(publicUrlsFor(args.site))
-      .filter((value): value is string => Boolean(value))
-      .flatMap((value) => { try { return [new URL(value).origin]; } catch { return []; } }),
-  );
-  if (args.site.domain) internalOrigins.add(`https://${args.site.domain}`);
-  for (const entry of media) {
-    try {
-      const url = new URL(entry.cdn_url);
-      if (internalOrigins.has(url.origin)) routes.add(normalizeRoute(url.pathname));
-    } catch { /* malformed media URLs are reported by media validation */ }
-  }
 
   const sources: LinkSource[] = [];
   for (const page of allPages) {
@@ -227,6 +201,63 @@ export async function checkInternalLinks(args: {
     resources_scanned: sources.length,
     ...(args.includeLinks ? { links } : {}),
   };
+}
+
+/**
+ * The addresses a publication of this content serves: live Pages, facet
+ * routes, the fixed files and media on the site's own origins, with the
+ * origins that count as the site.
+ */
+function siteRoutes(input: { pages: Page[]; contentTypes: ContentType[]; media: Media[]; site: Site }) {
+  const types = new Map(input.contentTypes.map(type => [type.id, type]));
+  if (!types.has('page')) types.set('page', DEFAULT_CONTENT_TYPE);
+  const routes = new Set<string>(['/404.html', '/robots.txt', '/sitemap.xml']);
+  const allPages = input.pages.flatMap(page => {
+    const type = types.get(page.content_type ?? 'page');
+    const resolved = type ? resolveContentPage(page, type) : null;
+    return resolved ? [resolved] : [];
+  });
+  const livePages = allPages.filter(page => page.status === 'published' || page.status === 'unlisted');
+  for (const page of livePages) routes.add(normalizeRoute(page.path!));
+  for (const type of types.values()) {
+    const published = input.pages.filter(page => page.status === 'published' && (page.content_type ?? 'page') === type.id)
+      .map(page => ({ ...pageContentValues(page), id: page.id }));
+    for (const route of facetRoutes(type, published)) routes.add(normalizeRoute(route.path));
+  }
+  const origins = new Set(
+    Object.values(publicUrlsFor(input.site))
+      .filter((value): value is string => Boolean(value))
+      .flatMap((value) => { try { return [new URL(value).origin]; } catch { return []; } }),
+  );
+  if (input.site.domain) origins.add(`https://${input.site.domain}`);
+  for (const entry of input.media) {
+    try {
+      const url = new URL(entry.cdn_url);
+      if (origins.has(url.origin)) routes.add(normalizeRoute(url.pathname));
+    } catch { /* malformed media URLs are reported by media validation */ }
+  }
+  return { routes, origins, allPages, livePages };
+}
+
+/** Resolves hrefs against the routes a publication of this content serves (see plannedLinkTarget). */
+export interface SiteRouteIndex { routes: Set<string>; origins: Set<string>; redirects: Redirect[] }
+
+export function siteRouteIndex(input: { pages: Page[]; contentTypes: ContentType[]; redirects: Redirect[]; media: Media[]; site: Site }): SiteRouteIndex {
+  const { routes, origins } = siteRoutes(input);
+  return { routes, origins, redirects: sortRedirectsForEmit(input.redirects) };
+}
+
+/**
+ * The path an in-site href points to when the publication would have no
+ * route for it (a planned page on a demo site), otherwise null: external
+ * links, placeholders, served routes, redirects that arrive and invalid or
+ * looping addresses (which stay errors) are not planned.
+ */
+export function plannedLinkTarget(index: SiteRouteIndex, href: string, basePath = '/'): string | null {
+  const parsed = internalPath(href, index.origins, basePath);
+  if (parsed === null || parsed === '__invalid__') return null;
+  const resolved = resolveRoute(parsed, index.routes, index.redirects);
+  return !resolved.ok && resolved.reason !== 'redirect_loop' ? resolved.path : null;
 }
 
 function flatItems(items: MenuItem[] | undefined): MenuItem[] {

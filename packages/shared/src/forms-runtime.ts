@@ -386,3 +386,86 @@ function init(form){
 function boot(){$all("form[data-tr-form-el]").forEach(init)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();`;
+
+// ─── Render version 35: bot protection ─────────────────────────────────────
+//
+// Pages from render version 35 run the same runtime with these additions,
+// applied as exact replacements so every earlier version keeps
+// FORMS_RUNTIME_JS byte for byte (each replacement must match once):
+//   - A ticket per page view. On first focus the runtime asks the forms
+//     service next to the submit URL (…/api/forms/ticket) for a signed,
+//     single-use ticket and sends it with the first step as `_ticket`. The
+//     server keeps a first step without one as spam. The runtime waits until
+//     the ticket is `min_submit_ms` old before posting, and fetches a new one
+//     and posts again once when the server says it expired or was used.
+//   - Turnstile chosen by the server. The ticket names the check: the site's
+//     own widget (`site_key`, rendered in the page as before) or the
+//     installation's (`frame_url`: Cloudflare's widget in a frame served by
+//     the forms service, whose answer arrives by postMessage from that
+//     origin only). The ticket's nonce goes with the check as its cData.
+//   - No proof-of-work: the page carries data-pow-bits="0".
+
+function patch(source: string, replacements: ReadonlyArray<readonly [string, string]>): string {
+  let out = source;
+  for (const [from, to] of replacements) {
+    const at = out.indexOf(from);
+    if (at < 0 || out.indexOf(from, at + 1) >= 0) throw new Error(`forms runtime v35: anchor not unique: ${from.slice(0, 60)}`);
+    out = out.slice(0, at) + to + out.slice(at + from.length);
+  }
+  return out;
+}
+
+const TICKET_JS = String.raw`
+// Render version 35: a single-use ticket per page view (see forms-runtime.ts).
+function ticketFor(form,onTicket){var input=form.elements._ticket;if(!input)return null;var tk={p:null,v:null};
+  tk.start=function(){if(tk.p)return tk.p;var url;try{url=new URL("ticket",form.action).href}catch(e){return Promise.resolve(null)}var body=new FormData();body.set("_token",(form.elements._token||{}).value||"");
+    tk.p=fetch(url,{method:"POST",body:body,headers:{Accept:"application/json"}}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d||typeof d.ticket!=="string"){tk.p=null;return null}var now=Date.now();tk.v={ticket:d.ticket,nonce:String(d.nonce||""),min_at:now+(Number(d.min_submit_ms)||0),expires_at:now+Math.max(0,(Number(d.expires_in_ms)||0)-60000)};try{onTicket(d,tk.v)}catch(e){}return tk.v}).catch(function(){tk.p=null;return null});return tk.p};
+  tk.get=function(){if(tk.v&&Date.now()>tk.v.expires_at){tk.v=null;tk.p=null}return tk.start()};
+  tk.reset=function(){tk.v=null;tk.p=null};
+  return tk}
+// The installation's Turnstile: Cloudflare's widget in a frame from the forms
+// service. Messages count only from that frame and its origin.
+function frameTurnstile(form,src){var box=$("[data-tr-turnstile-slot]",form);if(!box)return null;var origin;try{origin=new URL(src).origin}catch(e){return null}
+  var ts={token:"",waiters:[],started:false,frame:null};
+  var settle=function(t){ts.token=t;var w=ts.waiters;ts.waiters=[];w.forEach(function(f){f(t)})};
+  window.addEventListener("message",function(ev){if(!ts.frame||ev.source!==ts.frame.contentWindow||ev.origin!==origin)return;var d=ev.data;if(!d||d.type!=="typeroll:turnstile")return;
+    if(d.event==="token")settle(String(d.token||""));else if(d.event==="expired")ts.token="";else if(d.event==="error")settle("");
+    else if(d.event==="interactive"){ts.frame.removeAttribute("data-collapsed");ts.frame.removeAttribute("tabindex")}else if(d.event==="settled"){ts.frame.setAttribute("data-collapsed","");ts.frame.setAttribute("tabindex","-1")}});
+  ts.start=function(){if(ts.started)return;ts.started=true;var f=document.createElement("iframe");var u=new URL(src);u.searchParams.set("origin",location.origin);f.src=u.href;f.title=box.getAttribute("data-title")||"Spam check";f.setAttribute("data-collapsed","");f.setAttribute("tabindex","-1");f.setAttribute("referrerpolicy","no-referrer");box.appendChild(f);ts.frame=f;box.hidden=false};
+  ts.get=function(){ts.start();if(ts.token)return Promise.resolve(ts.token);return new Promise(function(resolve){ts.waiters.push(resolve);setTimeout(function(){resolve(ts.token)},30000)})};
+  ts.reset=function(){ts.token="";if(ts.frame&&ts.frame.contentWindow)try{ts.frame.contentWindow.postMessage({type:"typeroll:turnstile",command:"reset"},origin)}catch(e){}};
+  ts.done=function(){box.hidden=true};
+  return ts}
+// The site's own Turnstile widget, rendered in the page as before.
+function siteTurnstile(form,key,nonce){var box=$("[data-tr-turnstile-slot]",form);if(!box||!/^[0-9A-Za-z_-]{10,128}$/.test(key))return null;box.setAttribute("data-tr-turnstile",key);if(nonce)box.setAttribute("data-tr-turnstile-cdata",nonce);box.hidden=false;return turnstileFor(form)}
+`;
+
+/** The runtime for pages from render version 35. */
+export const FORMS_RUNTIME_JS_V35 = patch(FORMS_RUNTIME_JS, [
+  // The site's widget carries the ticket's nonce as its cData.
+  ['"response-field":false,', '"response-field":false,cData:box.getAttribute("data-tr-turnstile-cdata")||undefined,'],
+  // Ticket and frame helpers, next to the Turnstile helper.
+  ['// Native constraint validation must only see the visible step.', `${TICKET_JS.trim()}\n// Native constraint validation must only see the visible step.`],
+  // The ticket starts on first focus; it decides the Turnstile check.
+  ['var ts=turnstileFor(form);if(ts)form.addEventListener("focusin",ts.start,{once:true});',
+    'var ts=turnstileFor(form);if(ts)form.addEventListener("focusin",ts.start,{once:true});\n  var tk=ticketFor(form,function(d,v){if(ts||!d.turnstile)return;ts=d.turnstile.frame_url?frameTurnstile(form,String(d.turnstile.frame_url)):siteTurnstile(form,String(d.turnstile.site_key||""),v.nonce);if(ts)ts.start()});if(tk)form.addEventListener("focusin",function(){tk.start()},{once:true});'],
+  // A retry after an expired or used ticket is the runtime's own, once.
+  ['form.addEventListener("submit",async function(ev){\n    ev.preventDefault();',
+    'form.addEventListener("submit",async function(ev){\n    ev.preventDefault();var autoRetry=form.__trAutoRetry;form.__trAutoRetry=false;'],
+  // The first step sends the ticket, no sooner than the ticket allows.
+  ['if(ts&&firstStep){var answer=await ts.get();',
+    'if(tk&&firstStep){var tv=await tk.get();if(tv){fd.set("_ticket",tv.ticket);var wait=tv.min_at-Date.now();if(wait>0)await new Promise(function(r){setTimeout(r,Math.min(wait,10000))})}}\n      if(ts&&firstStep){var answer=await ts.get();'],
+  ['      if(!res.ok||out.ok===false){',
+    '      if(!res.ok||out.ok===false){\n        var code=(out.errors&&out.errors[0]&&out.errors[0].code)||out.code;\n        if(firstStep&&tk&&!autoRetry&&(code==="ticket_expired"||code==="ticket_used"||code==="too_fast")){tk.reset();form.__trAutoRetry=true;setTimeout(function(){form.dispatchEvent(new Event("submit",{cancelable:true}))},code==="too_fast"?1500:0);return}'],
+  // A ticket is used once the first step is accepted.
+  ['if(out.state&&form.elements._state){form.elements._state.value=out.state;if(ts)ts.done()}',
+    'if(firstStep&&tk)tk.reset();\n      if(out.state&&form.elements._state){form.elements._state.value=out.state;if(ts)ts.done()}'],
+]);
+
+/**
+ * The forms runtime a page renders with at a render version. Every version
+ * before 35 gets FORMS_RUNTIME_JS byte for byte.
+ */
+export function formsRuntimeJs(renderVersion: number | undefined): string {
+  return typeof renderVersion === 'number' && renderVersion >= 35 ? FORMS_RUNTIME_JS_V35 : FORMS_RUNTIME_JS;
+}

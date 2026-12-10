@@ -247,6 +247,15 @@ const EXTRA_SAMPLES: Array<{ name: string; block: Block; from?: number; options?
     block: { id: 'ref', type: 'core/navigation_menu', data: {}, slots: [[{ id: 'ref-links', type: 'core/navigation_links', data: { direction: 'row',
       links: ['Home', 'Work', 'Team', 'News', 'Jobs', 'Contact'].map(label => ({ label, href: `/${label.toLowerCase()}/` })) } }], []] },
   },
+  // Render version 34: a plain post card whose title links has no hover box unless it sets its own hover colours.
+  {
+    name: 'core__post_card--linked-plain', from: 34,
+    block: { id: 'ref', type: 'core/post_card', data: { title: 'Sample news', excerpt: 'Short summary.', image: '/media/landscape.jpg', href: '/news/sample/' } },
+  },
+  {
+    name: 'core__post_card--linked-hover-colours', from: 34,
+    block: { id: 'ref', type: 'core/post_card', data: { title: 'Sample news', href: '/news/sample/', hover_background: '#f5f5f5', hover_border_color: '#111111' } },
+  },
 ];
 
 function render(type: BlockType, renderVersion: number, sample?: Block, options: Partial<RenderBlocksOptions> = {}): string {

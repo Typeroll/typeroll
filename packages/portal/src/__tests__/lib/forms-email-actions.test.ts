@@ -188,7 +188,8 @@ it('counts differently written forms of one submitted address against one autore
   await setup(); await seedFormWithEmailAction(); await seedConnector();
   sendMock.mockReset(); sendMock.mockResolvedValue({ ok: true });
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  for (const email of ['A@x.com', ' a@X.com', 'a@x.com ', 'A@X.COM', '\ta@x.Com']) {
+  // A tab or line break is refused before any action (no browser e-mail field sends one).
+  for (const email of ['A@x.com', ' a@X.com', 'a@x.com ', 'A@X.COM', '  a@x.Com']) {
     expect((await callSubmit(submitReq(await signedToken(), { email, message: 'hello' }))).status).toBe(200);
   }
   vi.mocked(console.warn).mockRestore();

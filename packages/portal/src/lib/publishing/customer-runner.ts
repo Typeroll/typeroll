@@ -37,12 +37,14 @@ import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redir
 import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
 import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
-import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
+import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
+import { projectStaticPublication, withSiteKind } from '../../../../../scripts/lib/static-publication.mjs';
 import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
@@ -81,7 +83,7 @@ import { SITE_PREVIEW_TARGET, previewTargetId, publicationAddressLabel, pruneRep
 import { freezeShareMediaFallback } from './share-media-plan';
 import { prepareTransportCompression, recheckTransportCompression, type TransportCompressionReport } from './transport-compression';
 
-interface GitPublication extends CustomerVerification {
+interface GitPublication extends CustomerVerification, PublicationFormProtection {
   bulk_redirects?: BulkPlanReference;
   bulk_activated?: boolean;
   candidate_prepared_at?: string; candidate_verified_id?: string | null; deployment_receipt?: any;
@@ -315,7 +317,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const stillOwned = await measurePublicationStep('finish_status', () => store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease && target.lease_until > Date.now(), { lease_until: Date.now() + 60_000 }));
     if (!stillOwned) return 'deferred';
     const versionPath = paths.version(args.orgId, args.siteId, args.versionId);
-    const deployed = { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}` };
+    const deployed = { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${publication.website_host}`, ...liveFormProtection(publication) };
     if (!sharedPreview) await measurePublicationStep('finish_status', () => store.updateDoc(versionPath, deployed));
     if (args.versionId === 'main') {
       const currentDomains = await getSiteDomains(args.orgId, args.siteId);
@@ -492,6 +494,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (job.publication_intent === 'domain_prepare') {
         if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
         frozen = structuredClone(prior);
+        // The site's kind as it is now: a demo promoted since that snapshot is checked like any site.
+        frozen.site = withSiteKind(frozen.site, site);
         // Start a new immutable attempt with the installed renderer, while keeping
         // the published content frozen. Resuming this job never changes its renderer.
         frozen.core_commit = process.env.TYPEROLL_SOURCE_SHA ?? prior.core_commit;
@@ -556,7 +560,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
       // Blocks published with a required field empty (an image without a file, a button without a link): a warning, never a stop.
       const emptyFields = publicationEmptyFields(frozen);
-      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
+      const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
       if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with
@@ -674,7 +680,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
         // A domain-only candidate is cloned from the live snapshot, so it keeps the app versions live pages already call.
-        extension_versions: publicationExtensionVersions(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
+        extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
       // An engine update in progress (by another publication or an admin) is awaited before the build, not refused.
       if (site?.publishing_migration && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
@@ -1123,7 +1129,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       });
       if (!recorded) throw new ConnectionError('Domain settings changed while publishing. Refresh the domain status before switching traffic.', 409, 'domain_revision_conflict');
       await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { last_publication: publication });
-      await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${currentHost}` });
+      await store.updateDoc(paths.version(args.orgId, args.siteId, args.versionId), { last_deployed_at: finished, last_deployed_content_at: publication.content_cutoff, deploy_url: `https://${currentHost}`, ...liveFormProtection(publication) });
       if (savedDomains.candidate?.job_id && savedDomains.candidate.job_id !== args.jobId) await store.compareAndUpdateDoc<any>(paths.deploy(args.orgId, args.siteId, savedDomains.candidate.job_id),
         previous => previous.status === 'running' && previous.phase === 'awaiting domain cutover approval',
         { status: 'succeeded', phase: 'replaced by newer publication', finished_at: finished });
