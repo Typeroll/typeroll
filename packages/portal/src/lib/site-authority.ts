@@ -1,0 +1,112 @@
+// What a caller may do on one site beyond the read/write/admin ladder: the
+// site capabilities (publish, dns, forms) and the surfaces a site member
+// never reaches in v1 (the built-in AI assistant, app panels).
+//
+// One answer for every caller, so the portal, the public API, MCP (which
+// calls the API) and the platform operator agree:
+//
+//   - admin permission (organization owners and administrators, every member
+//     of an organization that does not enforce roles, organization and site
+//     API keys, admin shares) holds every capability;
+//   - organization members and shares below admin hold `forms`, which keeps
+//     today's behaviour: everyone who could read a site could read its form
+//     submissions;
+//   - a site member holds exactly the capabilities they were given;
+//   - an Extension installation credential follows its permission, as above:
+//     its scopes already decide what it reaches.
+//
+// Other agents build on this: DNS record editing gates on canManageSiteDns,
+// publishing on `publish`. Add a capability to SITE_CAPABILITIES (shared) and
+// here; never derive one from a site role.
+
+import { SITE_CAPABILITIES, type SharePermission, type SiteCapability, type SiteRole } from '@typeroll/shared';
+import { json, requirePermission, type GuardResult, type SiteContext } from './access';
+import { apiError, type ApiContext } from './api-auth';
+
+/** How a caller reached a site. */
+export type SiteAccessKind = 'organization' | 'share' | 'site_member' | 'key' | 'extension';
+
+export interface SiteMemberGrant { role: SiteRole; capabilities: SiteCapability[] }
+
+export interface SiteAuthority {
+  access: SiteAccessKind;
+  permission: SharePermission;
+  site_member?: SiteMemberGrant | null;
+}
+
+const ALL: ReadonlySet<SiteCapability> = new Set(SITE_CAPABILITIES);
+const FORMS_ONLY: ReadonlySet<SiteCapability> = new Set(['forms']);
+
+/** The capabilities a caller holds on the site. */
+export function siteCapabilities(authority: SiteAuthority): ReadonlySet<SiteCapability> {
+  if (authority.access === 'site_member') return new Set(authority.site_member?.capabilities ?? []);
+  if (authority.permission === 'admin') return ALL;
+  return FORMS_ONLY;
+}
+
+export function hasSiteCapability(authority: SiteAuthority, capability: SiteCapability): boolean {
+  return siteCapabilities(authority).has(capability);
+}
+
+/** DNS records of the site. The DNS editing routes gate on this. */
+export function canManageSiteDns(authority: SiteAuthority): boolean {
+  return hasSiteCapability(authority, 'dns');
+}
+
+/** Publishing the site (deploys, rebuilds). */
+export function canPublishSite(authority: SiteAuthority): boolean {
+  return hasSiteCapability(authority, 'publish');
+}
+
+/**
+ * The built-in AI assistant and the workflows that call the organization's
+ * own AI key. Closed to site members in v1: the key is the organization's and
+ * so is its bill. A later `ai` capability opens it here.
+ */
+export function canUseSiteAi(authority: SiteAuthority): boolean {
+  return authority.access !== 'site_member';
+}
+
+/** App and Extension panels and settings. Closed to site members in v1. */
+export function canUseSiteApps(authority: SiteAuthority): boolean {
+  return authority.access !== 'site_member';
+}
+
+const capabilityRefusal = (capability: SiteCapability) => ({
+  error: `This needs the ${capability} capability on the site`,
+  code: 'capability_required',
+  capability,
+});
+
+/**
+ * Session routes: refuse unless the caller holds `capability`. With
+ * `write`, an archived site refuses as every other write does.
+ */
+export function requireSiteCapability(
+  ctx: SiteContext,
+  capability: SiteCapability,
+  options: { write?: boolean } = {},
+): GuardResult<SiteContext> {
+  if (!hasSiteCapability(ctx, capability)) return { ok: false, response: json(capabilityRefusal(capability), 403) };
+  if (options.write) {
+    // The capability replaces the permission level; the archive rule still applies.
+    const archived = requirePermission({ ...ctx, permission: 'admin' }, 'write');
+    if (!archived.ok) return archived;
+  }
+  return { ok: true, value: ctx };
+}
+
+/** API routes (and MCP, which calls them): the same rule as requireSiteCapability. */
+export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapability): GuardResult<ApiContext> {
+  if (!hasSiteCapability(apiSiteAuthority(ctx), capability)) {
+    const body = capabilityRefusal(capability);
+    return { ok: false, response: apiError(body.error, 403, ctx, { code: body.code, details: { capability } }) };
+  }
+  return { ok: true, value: ctx };
+}
+
+/** The SiteAuthority of an API caller. */
+export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity'>): SiteAuthority {
+  const access: SiteAccessKind = ctx.extensionIdentity ? 'extension' : ctx.access ?? 'key';
+  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null };
+}

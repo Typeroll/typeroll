@@ -193,6 +193,14 @@ export function effectFor(name: string): ToolEffect {
     || name === 'send_test_email'
     || name === 'retry_form_intake_notification'
     || name === 'set_incoming_email_forwarding'
+    // People with access to one site: owner-organization administrators.
+    || name === 'list_site_members'
+    || name === 'invite_site_member'
+    || name === 'resend_site_member_invite'
+    || name === 'revoke_site_member_invite'
+    || name === 'update_site_member'
+    || name === 'read_site_member_audit'
+    || name === 'list_organization_site_members'
   ) return 'admin';
   // Compute an answer and write nothing, like the preview_* tools.
   // copy_blocks builds a clipboard from a page and writes nothing.
@@ -219,8 +227,24 @@ export function effectFor(name: string): ToolEffect {
  */
 export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings', 'set_site_fonts', 'upload_font', 'define_site_fields']);
 
+/**
+ * Tools that need a site capability (portal lib/site-authority.ts) instead of
+ * a permission level. When the connection reports the caller's capabilities
+ * (personal connections), the capability decides; the REST routes check the
+ * same rule again. DNS record tools add `dns` here.
+ */
+export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms'>> = {
+  trigger_deploy: 'publish',
+  retry_deploy_verification: 'publish',
+  list_form_submissions: 'forms',
+  read_form_submission: 'forms',
+  delete_form_submission: 'forms',
+};
+
 /** Whether a site permission (and design capability) may run a tool of this effect. */
-export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEffect, design = false): boolean {
+export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEffect, design = false, capabilities?: readonly string[]): boolean {
+  const capability = TOOL_CAPABILITY[name];
+  if (capability && capabilities) return capabilities.includes(capability);
   return PERM_RANK[permission] >= PERM_RANK[effect] || (design && permission !== 'read' && DESIGN_TOOLS.has(name));
 }
 
@@ -244,7 +268,7 @@ export interface BuildServerOptions {
   /** Stateless personal connections require an explicit organization/site/version selection. */
   selection?: {
     select(organizationId: string, siteId: string, version: string): Promise<Record<string, unknown>>;
-    resolve(context: string): Promise<{ client: TyperollClient; siteId: string; permission: ToolEffect; design?: boolean }>;
+    resolve(context: string): Promise<{ client: TyperollClient; siteId: string; permission: ToolEffect; design?: boolean; capabilities?: readonly string[] }>;
   };
 }
 
@@ -408,7 +432,12 @@ export function buildServer(options: BuildServerOptions): McpServer {
           try {
             if (needsSite) {
               const selected = await options.selection.resolve(String(rawArgs.site_context || ''));
-              if (!toolAllowed(tool.name, effect, selected.permission, selected.design)) return fail(new Error(`This tool requires ${effect} permission; your access is ${selected.permission}.`));
+              if (!toolAllowed(tool.name, effect, selected.permission, selected.design, selected.capabilities)) {
+                const capability = TOOL_CAPABILITY[tool.name];
+                return fail(new Error(capability && selected.capabilities
+                  ? `This tool requires the ${capability} capability on the site.`
+                  : `This tool requires ${effect} permission; your access is ${selected.permission}.`));
+              }
               delete rawArgs.site_context;
               return await tool.handler(rawArgs, { client: selected.client, siteId: selected.siteId });
             }

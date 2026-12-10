@@ -17,10 +17,11 @@
 import { DATA_SCHEMA_VERSION } from '@typeroll/shared';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { getPortalAuth, type PortalAuth } from '../identity/portal-auth';
-import { OPERATOR_API_VERSION, OperatorApiError, type OperatorApiMethods } from './contract';
+import { OPERATOR_API_FEATURES, OPERATOR_API_VERSION, OperatorApiError, type OperatorApiMethods } from './contract';
 import { OperatorDocuments } from './documents';
 import { OperatorPeople } from './people';
 import { OperatorPersonas } from './personas';
+import { OperatorSiteMembers } from './site-members';
 
 import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-run';
 
@@ -42,9 +43,10 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
   const env = deps.env ?? process.env;
   const documents = new OperatorDocuments(store);
   const people = new OperatorPeople(store, now);
+  const siteMembers = new OperatorSiteMembers();
   const personas = new OperatorPersonas({ store, now, env, auth: deps.auth ?? (() => getPortalAuth(env)) });
   return {
-    describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION }),
+    describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION, features: [...OPERATOR_API_FEATURES] }),
     getDocument: path => documents.getDocument(path),
     getDocuments: paths => documents.getDocuments(paths),
     listDocuments: (collection, options) => documents.listDocuments(collection, options),
@@ -55,6 +57,13 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
     revokePersonCredentials: id => people.revokePersonCredentials(id),
     seedE2EPersonas: request => personas.seedE2EPersonas(request),
     inspectE2EPersonas: request => personas.inspectE2EPersonas(request),
+    listSiteMembers: ref => siteMembers.listSiteMembers(ref),
+    listOrganizationSiteMembers: orgId => siteMembers.listOrganizationSiteMembers(orgId),
+    listPersonSiteMemberships: userId => siteMembers.listPersonSiteMemberships(userId),
+    readSiteMemberAudit: ref => siteMembers.readSiteMemberAudit(ref),
+    updateSiteMember: change => siteMembers.updateSiteMember(change),
+    removeSiteMember: change => siteMembers.removeSiteMember(change),
+    revokeSiteMemberInvite: change => siteMembers.revokeSiteMemberInvite(change),
     runMigrationStep: async request => {
       if (!deps.migration) throw new OperatorApiError('not_enabled', 'The migration bucket is not bound on this deployment');
       return deps.migration(request);

@@ -125,6 +125,13 @@ export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements Operator
   seedE2EPersonas(...args: Parameters<OperatorApiMethods['seedE2EPersonas']>) { return this.#api.seedE2EPersonas(...args); }
   inspectE2EPersonas(...args: Parameters<OperatorApiMethods['inspectE2EPersonas']>) { return this.#api.inspectE2EPersonas(...args); }
   runMigrationStep(...args: Parameters<OperatorApiMethods['runMigrationStep']>) { return this.#api.runMigrationStep(...args); }
+  listSiteMembers(...args: Parameters<OperatorApiMethods['listSiteMembers']>) { return this.#api.listSiteMembers(...args); }
+  listOrganizationSiteMembers(...args: Parameters<OperatorApiMethods['listOrganizationSiteMembers']>) { return this.#api.listOrganizationSiteMembers(...args); }
+  listPersonSiteMemberships(...args: Parameters<OperatorApiMethods['listPersonSiteMemberships']>) { return this.#api.listPersonSiteMemberships(...args); }
+  readSiteMemberAudit(...args: Parameters<OperatorApiMethods['readSiteMemberAudit']>) { return this.#api.readSiteMemberAudit(...args); }
+  updateSiteMember(...args: Parameters<OperatorApiMethods['updateSiteMember']>) { return this.#api.updateSiteMember(...args); }
+  removeSiteMember(...args: Parameters<OperatorApiMethods['removeSiteMember']>) { return this.#api.removeSiteMember(...args); }
+  revokeSiteMemberInvite(...args: Parameters<OperatorApiMethods['revokeSiteMemberInvite']>) { return this.#api.revokeSiteMemberInvite(...args); }
 }
 
 export default {

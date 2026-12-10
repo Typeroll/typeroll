@@ -83,3 +83,14 @@ export function existingAccountSignUpMail(to: string, url: string): AccountMail 
     'Sign in or reset your password', url,
     'If this was you, sign in, or choose "Forgot password?" on the sign-in page. If it was not you, you can ignore this email.');
 }
+
+const SITE_ROLE_WORDS: Record<string, string> = { viewer: 'view', editor: 'edit the content of', builder: 'edit and design' };
+
+/** An invitation to one site. Sent from the platform address; the organization and site are named in the text. */
+export function siteInviteMail(to: string, invite: { siteName: string; organizationName: string; role: string; url: string; inviter?: string | null }): AccountMail {
+  const who = invite.inviter ? `${invite.inviter} at ${invite.organizationName}` : invite.organizationName;
+  return linkMail(to, `You are invited to ${invite.siteName} in Typeroll`,
+    `${who} invited you to ${SITE_ROLE_WORDS[invite.role] ?? 'work on'} the website ${invite.siteName} in Typeroll. You get access to this one site only.`,
+    'Accept the invitation', invite.url,
+    'Sign in, or create a Typeroll account with this email address. The invitation can be used once and expires in a few days. If you were not expecting it, you can ignore this email.');
+}

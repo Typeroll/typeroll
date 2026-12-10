@@ -2590,4 +2590,31 @@ export const paths = {
     `org_share_index/${orgId}/shares`,
   sharesWithOrgEntry: (orgId: string, shareId: string) =>
     `org_share_index/${orgId}/shares/${shareId}`,
+
+  // Site members (site-members.ts): people with access to one site, not to
+  // its organization. The canonical record, the invites and the audit trail
+  // live under the site. Two discovery indexes never grant access by
+  // themselves; readers always re-read the canonical record.
+  siteMembers: (orgId: string, siteId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_members`,
+  siteMember: (orgId: string, siteId: string, userId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_members/${userId}`,
+  siteMemberInvites: (orgId: string, siteId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_member_invites`,
+  siteMemberInvite: (orgId: string, siteId: string, inviteId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_member_invites/${inviteId}`,
+  siteMemberAudit: (orgId: string, siteId: string) =>
+    `organizations/${orgId}/sites/${siteId}/site_member_audit`,
+  /** "Who has access to one of our sites": one entry per site member, in the organization. */
+  orgSiteMemberIndex: (orgId: string) =>
+    `organizations/${orgId}/site_member_index`,
+  orgSiteMemberIndexEntry: (orgId: string, siteId: string, userId: string) =>
+    `organizations/${orgId}/site_member_index/${siteId}~${encodeURIComponent(userId)}`,
+  /** "Which sites was I invited to": one entry per membership, for the person. */
+  userSiteMembershipsRoot: (userId: string) =>
+    `user_site_memberships/${encodeURIComponent(userId)}`,
+  userSiteMemberships: (userId: string) =>
+    `user_site_memberships/${encodeURIComponent(userId)}/sites`,
+  userSiteMembership: (userId: string, orgId: string, siteId: string) =>
+    `user_site_memberships/${encodeURIComponent(userId)}/sites/${orgId}~${siteId}`,
 };
