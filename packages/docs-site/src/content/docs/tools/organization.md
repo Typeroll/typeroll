@@ -1,6 +1,6 @@
 ---
 title: Organization, Access and Workflow Tools
-description: Manage API keys, site sharing, invites, workflows and new sites through MCP or the authenticated API, with the same permissions as the portal.
+description: Manage API keys, site sharing, invites, site members, workflows and new sites through MCP or the authenticated API, with the same permissions as the portal.
 ---
 
 Organization administration in the portal is also available to agents and
@@ -129,6 +129,129 @@ last_owner`). In the portal the same routes are
 **Self-hosting:** invites are signed with a key derived from
 `FORMS_HMAC_SECRET` and use `PORTAL_PUBLIC_URL` for the link. Without the
 secret the route returns `503`.
+
+## Invite people to one Site
+
+[Site members](../../guides/teams-and-roles/#site-members) work on one Site
+without joining its Organization. Each has a role (`viewer`, `editor` or
+`builder`) and any of the capabilities `publish`, `dns` and `forms`.
+
+| Action                      | MCP tool                         | API route below `/api/v1`                        |
+| --------------------------- | -------------------------------- | ------------------------------------------------ |
+| List members and invites    | `list_site_members`              | `GET /sites/{site}/members`                      |
+| Invite a person             | `invite_site_member`             | `POST /sites/{site}/members/invites`             |
+| Email an invite again       | `resend_site_member_invite`      | `POST /sites/{site}/members/invites/{id}/resend` |
+| Withdraw an invite          | `revoke_site_member_invite`      | `DELETE /sites/{site}/members/invites/{id}`      |
+| Change role or capabilities | `update_site_member`             | `PATCH /sites/{site}/members/{user_id}`          |
+| Remove a member, or leave   | `remove_site_member`             | `DELETE /sites/{site}/members/{user_id}`         |
+| Read the access history     | `read_site_member_audit`         | `GET /sites/{site}/members/audit`                |
+| Site members of every Site  | `list_organization_site_members` | `GET /organization/site-members`                 |
+
+All of them need an organization API key of the Organization that owns the
+Site, or a personal connection of one of its owners or administrators. Site API
+keys, shares (even with admin permission), Builders, Editors, site members and
+Extension credentials get `403 site_member_permission`. The one exception: a
+site member's own personal connection may remove its own `user_id`, which is
+how they leave the Site.
+`list_organization_site_members` works on the Organization named by
+`Typeroll-Organization` (or the key's Organization).
+
+**Invite.** `invite_site_member` sends
+`{ "email": "anna@example.com", "role": "editor", "capabilities": ["publish"], "ttl_days": 14, "send_email": true }`.
+Only `email` is required; `role` defaults to `editor`, `capabilities` to none,
+`ttl_days` to 7 (1–30) and `send_email` to `true`. The answer is `201`
+`{ invite, invite_url, mail }`. `invite_url` is the `/join/site?invite=…`
+link; `mail` says what happened to the email:
+
+| `mail`           | Meaning                                                                      |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `sent`           | Typeroll sent the invitation from its platform address                       |
+| `not_sent`       | `send_email` was `false`; send `invite_url` yourself                         |
+| `not_configured` | The installation has no account email configured; send `invite_url` yourself |
+| `withheld`       | The installation's recipient policy holds mail to this address back          |
+| `failed`         | Sending failed; send `invite_url` yourself or resend later                   |
+
+An invite is bound to its email address and used once. A Site holds at most 50
+active invites, and an Organization sends at most 60 invites and resends per
+hour. `resend_site_member_invite` mails the same link of an active invite again
+and answers like an invite. `revoke_site_member_invite` answers `{ invite }`
+with `state: "revoked"`; the link stops working at once.
+
+**Lists.** `list_site_members` answers
+`{ members: [{ user_id, email, display_name, role, capabilities, added_at, added_by, updated_at }], invites: [{ id, email, role, capabilities, state, created_by, created_at, expires_at, revoked_at, used_at }] }`,
+where `state` is `active`, `used`, `expired` or `revoked`.
+`list_organization_site_members` answers
+`{ people: [{ user_id, email, display_name, sites: [{ site_id, site_name, role, capabilities, added_at }] }], invites: [...] }`
+with the active invites of every Site, each with its `site_id` and `site_name`.
+
+**Change and remove.** `update_site_member` sends `{ role?, capabilities? }`,
+at least one of them; `capabilities` replaces the whole list. It answers
+`{ member }`. `remove_site_member` answers `{ removed: true, user_id }`. Both
+take effect on the person's next request, in the portal, the API and MCP.
+
+**Access history.** `read_site_member_audit` answers `{ entries: [...] }`,
+newest first, 100 by default (`?limit=` 1–500). Each entry has `id`, `action`
+(`invite_created`, `invite_resent`, `invite_revoked`, `invite_accepted`,
+`member_updated`, `member_removed` or `member_left`), `actor`
+`{ kind, id, email }` (`kind`: `org_member`, `org_key`, `platform_admin` or
+`site_member`), `via` (`portal`, `api` or `operator`), `target_user_id`,
+`target_email`, `invite_id`, `before` and `after` (`{ role, capabilities }`),
+`reason` (set for a Typeroll Cloud platform administrator) and `at`. Entries
+are kept for two years (730 days) and then deleted.
+
+**Refusals.** Errors carry `error` and `code`:
+
+| Status | `code`                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_email`, `invalid_role`, `invalid_capabilities`, `invalid_ttl`, `empty_change`                                                                                                                                          |
+| `403`  | `site_member_permission`                                                                                                                                                                                                        |
+| `404`  | `not_found`, `invite_not_found`, `member_not_found`                                                                                                                                                                             |
+| `409`  | `already_org_member` (they reach the Site through their role already), `already_site_member`, `invite_exists` (resend or revoke it), `invite_limit`, `invite_not_active`, `site_archived`, `invite_conflict`, `member_conflict` |
+| `429`  | `invite_rate_limited`                                                                                                                                                                                                           |
+| `503`  | `invites_not_configured`                                                                                                                                                                                                        |
+
+On an archived Site, inviting and changing are refused with `409`; removing a
+member and leaving still work.
+
+**Accepting** happens in the portal: the person signs in with the invited,
+confirmed address and opens the link. The portal route is
+`POST /api/site-invites/accept` with `{ token }` (the token or the whole link).
+It refuses another address with `403 invite_email_mismatch`, a used invite with
+`400 invite_used`, a withdrawn or expired one with `400 invite_invalid`, a
+member of the owning Organization with `409 already_org_member`, and a second
+Site with the same id as a Site the person was invited to by another
+Organization with `409 site_id_conflict`.
+
+In the portal the same rules apply to `GET /api/sites/{site}/members`,
+`POST /api/sites/{site}/members/invites`,
+`POST /api/sites/{site}/members/invites/{id}/resend`,
+`DELETE /api/sites/{site}/members/invites/{id}`,
+`PATCH` and `DELETE /api/sites/{site}/members/{user_id}`,
+`GET /api/sites/{site}/members/audit` and
+`GET /api/orgs/{org_id}/site-members`.
+
+**Self-hosting:** site invites are signed with a key derived from
+`FORMS_HMAC_SECRET` and link to `PORTAL_PUBLIC_URL`. Without the secret,
+inviting returns `503 invites_not_configured`. Invitation email goes through
+the portal's account email; without it, `mail` is `not_configured`.
+
+### What a site member's connection can do
+
+A site member's personal connection (OAuth MCP or a personal API token) reaches
+only the Sites they were invited to. `list_sites` and `GET /api/v1/sites` report
+`access: "site_member"`, `site_role` and `capabilities` for each, and
+`select_site` returns the same fields. Tools that need a capability check it
+instead of the permission level: `trigger_deploy` and
+`retry_deploy_verification` need `publish`; `list_form_submissions`,
+`read_form_submission` and `delete_form_submission` need `forms`. `publish`
+replaces the admin permission publishing otherwise needs, so a Viewer or Editor
+with `publish` publishes; `forms` comes on top of the permission, so deleting a
+submission also needs the Editor or Builder role. Without the capability the
+tool answers `This tool requires the publish capability on the site.` (or the
+capability it needs), and the API answers `403 capability_required`, naming the
+capability. Parts of a Site a site member never reaches, such as
+API keys, sharing, apps and Extensions, the built-in AI assistant and
+workflows, answer `403 site_member_not_allowed`.
 
 ## Workflows
 
@@ -428,5 +551,6 @@ Details are in [Analytics](../../apps/analytics/#choose-sites-across-the-organiz
   own another one.
 - **Joining an Organization and switching between Organizations.** Both act on
   a person's sign-in session. Agents create the invite; the person redeems it.
+  The same holds for a site invite.
 - **OAuth sign-in** to GitHub and Cloudflare, which is bound to the person and
   browser that start it.

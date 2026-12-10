@@ -66,6 +66,16 @@ site; switching sites or versions requires a new selection. Personal connections
 start in compact mode to keep the initial context small. Manual key connections
 keep their previous tool mode and scope.
 
+[Site members](../../guides/teams-and-roles/#site-members), people invited to
+one site without joining its Organization, connect the same way, also when they
+belong to no Organization. Their connection reaches only the sites they were
+invited to. `select_site` then returns `access: "site_member"`, their
+`site_role` (`viewer`, `editor` or `builder`) and `capabilities` (`publish`,
+`dns`, `forms`). A tool that needs a capability they lack, such as
+`trigger_deploy` without `publish`, is refused with a message naming the
+capability. Organization tools, keys, sharing, apps and the built-in AI
+assistant stay closed to them.
+
 Revoke personal connections in **Account → AI connections**. A connection lasts
 until it is revoked. Older OAuth grants remain in API keys until revoked;
 reconnect to use personal access. See [Personal AI connections](../../guides/ai-connections/)

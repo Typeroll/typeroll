@@ -64,7 +64,12 @@ With a personal API token:
 
 2. List the sites you can reach. Each site includes its `organization_id` and
    its `kind` (`site`, or `demo` for a [demo site](../demo-sites/); add
-   `?kind=site` or `?kind=demo` to list only one of them):
+   `?kind=site` or `?kind=demo` to list only one of them). With a personal
+   token, each site also says how you reach it in `access`: `organization`,
+   `share` or `site_member`. A site you were invited to as a
+   [site member](../teams-and-roles/#site-members) adds your `site_role`
+   (`viewer`, `editor` or `builder`) and `capabilities` (`publish`, `dns`,
+   `forms`):
 
    ```bash
    curl -H "Authorization: Bearer $TYPEROLL_TOKEN" \
@@ -81,7 +86,8 @@ With a personal API token:
    ```
 
 A site id is unique within an organization, not across organizations, so the
-header decides which site you reach. Organization routes, such as
+header decides which site you reach. For a site you were invited to as a site
+member, name the organization that owns it: its `organization_id`. Organization routes, such as
 `/api/v1/publishing/builds`, need the owner or administrator role in the
 organization you name.
 
@@ -92,9 +98,18 @@ organization, the request is refused with `409` and changes nothing.
 ## Permissions
 
 Each call in the reference states the least permission it needs: `read`,
-`write` or `admin`. A personal token uses your role in the organization, or the
-permission a site was shared with you, and only `read` when the token is read
-only. A site API key has `admin` on its own site. An organization API key has
+`write` or `admin`. A personal token uses your role in the organization, the
+permission a site was shared with you, or your site role (a Viewer reads, an
+Editor and a Builder write), and only `read` when the token is read only.
+
+Publishing and form submissions also need a site capability: `publish` for
+`POST /api/v1/sites/{siteId}/deploy`, and `forms` for a form's submissions.
+Admin permission holds every capability; organization members and shares
+below admin hold `forms`; a site member holds only what they were given. A
+missing capability answers `403` with `code: "capability_required"` and names
+the capability. A part of a site that site members never reach, such
+as API keys, sharing or apps, answers `403` with
+`code: "site_member_not_allowed"`. A site API key has `admin` on its own site. An organization API key has
 `admin` on the organization's sites and the shared permission on sites shared
 with the organization.
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Site members: invite a person by email to one site without making them a member of the Organization (Site settings › Access & AI › People). They are free and unlimited; the owning Organization's plan and Cloud access apply. A site member has a role (Viewer, Editor or Builder) and optional capabilities that never come with a role: `publish` (publish the site), `dns` (the site's DNS records) and `forms` (see and export form submissions; deleting one also needs the Editor or Builder role). Organization members and shares keep their access: admin permission holds every capability and lower permissions hold `forms`.
+- Only owners and administrators of the owning Organization, or its organization API key, invite, change and remove site members; a site member can leave. Site API keys and shares, also admin shares, cannot manage site members.
+- Site members never see the Organization's other sites, members, billing and access, publishing connections, API keys or settings, nor the site's sharing, integrations, email delivery, Extensions and apps, packages, migration, export, deletion or lifecycle. The built-in AI assistant and workflows stay closed to them (they use the Organization's AI key).
+- Invitations are bound to one email address, used once and expire after 7 days by default (`ttl_days` 1–30). A site holds at most 50 pending invitations and an Organization sends at most 60 per hour. The email comes from the platform address and names the Organization and the site; the person signs in or creates an account with that confirmed address at `/join/site?invite=…`. A member of the owning Organization cannot be invited (`already_org_member`), and a second invited site with the same site id from another Organization is refused (`site_id_conflict`).
+- People without an Organization can use the portal as site members: the dashboard lists **Sites you were invited to**, and they open those sites and **Account → AI connections**. They can create an Organization later.
+- Every invitation, resend, withdrawal, acceptance, change, removal and departure is recorded on the site with the actor, the surface (`portal`, `api` or `operator`) and, for platform administrators, a required reason. Records are kept for two years and then deleted. Owners and administrators see them under People › Access history.
+- Account › Site access lists every site member and pending site invitation across the Organization's sites.
+- REST API: `GET /api/v1/sites/{siteId}/members`, `POST …/members/invites`, `POST …/members/invites/{inviteId}/resend`, `DELETE …/members/invites/{inviteId}`, `PATCH …/members/{userId}`, `DELETE …/members/{userId}` (remove, or leave), `GET …/members/audit` and `GET /api/v1/organization/site-members`. With a personal token, `GET /api/v1/sites` reports `access` for each site, and `site_role` and `capabilities` for sites reached as a site member.
+- MCP: `list_site_members`, `invite_site_member`, `resend_site_member_invite`, `revoke_site_member_invite`, `update_site_member`, `remove_site_member`, `read_site_member_audit` and `list_organization_site_members`. Personal connections work for site members, and `select_site` returns `access`, `site_role` and `capabilities`. `trigger_deploy` and `retry_deploy_verification` need `publish`, and `list_form_submissions`, `read_form_submission` and `delete_form_submission` need `forms`; a tool without its capability is refused with a message naming it.
+- Operator API (feature `site_members`): platform administrators list site members and invitations per site, Organization or person, change roles and capabilities, remove members and withdraw invitations with a required reason, and read the access history. They cannot invite.
+
+### Fixed
+
+- An Organization with an admin share of a site now sees only its own share when it lists the site's shares, not the owner's other shares, in the portal and through `GET /api/v1/sites/{siteId}/shares` and `list_site_shares`.
+
 ## 0.3.101
 
 - Render version 33 (opt in with `render_version: 33` in site settings; sites on older versions render exactly as before):

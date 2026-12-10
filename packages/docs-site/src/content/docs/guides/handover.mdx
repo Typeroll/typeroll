@@ -19,9 +19,35 @@ self-hosted portal alike.
 ## Who can set it
 
 Administrators and builders of the site's Organization set the handover: they
-have **design rights**. Editors, and clients who reach the site through a
-[share](../agencies/#give-the-client-access) with write permission, do not.
-See [Teams and roles](../teams-and-roles/).
+have **design rights**. Editors, clients who reach the site through a
+[share](../agencies/#share-the-site-with-the-clients-organization) with write
+permission, and [site members](../teams-and-roles/#site-members) do not. See
+[Teams and roles](../teams-and-roles/).
+
+## Invite the client to the site
+
+The people who take over the site usually need access to it and nothing else.
+Invite them as **site members**: they work on this one site without joining
+your Organization and see none of its other sites, members, billing or
+settings.
+
+1. Open the site and go to **Site settings → Access & AI → People**.
+2. Enter the client's email address and choose a role. **Editor** fits most
+   handovers: the client changes text and images, and the structure lock below
+   applies to them. Choose **Builder** only if they should change the design
+   too; builders are never locked.
+3. Add capabilities only for what the client does themselves: **Publish** to
+   publish their changes, **Form submissions** to read what visitors send, and
+   **DNS** to manage the site's DNS records.
+4. Select **Invite**. The client gets the invitation by email, signs in or
+   creates an account with that address, and opens the site. As an Editor or
+   Viewer, they see the start view first.
+
+Change the role and capabilities later on the same page, or remove the client
+when the work ends. An agent does the same with `invite_site_member`,
+`update_site_member` and `remove_site_member`. See
+[Client sites](../agencies/#give-the-client-access) for sharing the site with
+the client's own Organization instead.
 
 ## Set it up in the portal
 

@@ -38,12 +38,26 @@ the identities needed to verify CMS authorization:
 | `viewer` | read through a cross-organization share |
 | `outsider` | none |
 | `pending` | authenticated without organization access |
+| `site_editor` | write on `e2e-core-site` as a site member (Editor + `dns`), no organization |
+| `site_guest` | read on `e2e-core-site` as a site member (Viewer + `forms`); owner of its own organization `e2e-guest` |
+
+The two site-member personas are local only for now (`"environments":
+["local"]`): remote accounts need their credentials first. They are being added
+together with site members (see
+[Site members](../packages/docs-site/src/content/docs/guides/teams-and-roles.mdx)).
+`site_editor` belongs to no organization, so it covers the organization-less
+portal (dashboard, invited sites, AI connections). `site_guest` has an
+organization of its own, so it covers a site member whose session selects
+another organization than the site's owner. The seed adds a second fixture
+site, `e2e-core-other-site`, in `e2e-core`; neither site member may reach it
+in the portal, the session API, `/api/v1` or MCP. Their memberships are seeded
+records under `e2e-core-site`, not accepted invites.
 
 The manifest also reserves `operator`, `app_entitled`, and `app_unentitled` for
 Typeroll Cloud. Core never seeds or interprets those private control-plane and
 Apps entitlements.
 
-Local Playwright runs need no credentials. Global setup seeds the five Core
+Local Playwright runs need no credentials. Global setup seeds the Core
 personas with the fixture content, and the local Worker exposes a signed,
 local-only session exchange. That exchange requires a per-run HMAC secret and
 local E2E mode (`src/lib/local-e2e.ts`): the explicit switch

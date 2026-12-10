@@ -1,26 +1,26 @@
 ---
-title: Agencies and client sites
+title: Client sites
 description: Run many client websites from one Typeroll Organization, publish each to the right Cloudflare account, give clients access to only their site and hand work over cleanly.
 ---
 
-An agency usually builds and maintains many websites for different clients.
-In Typeroll, an **Organization** owns sites and the publishing connections
-they share. This guide shows how to set up client work so that each client
-sees only their own site, each site publishes to the right Cloudflare account,
-and your AI agents can work across all of them.
+When you build and maintain websites for clients, your **Organization** owns
+the sites and the publishing connections they share. This guide shows how to
+set up client work so that each client sees only their own site, each site
+publishes to the right Cloudflare account, and your AI agents can work across
+all of them.
 
 ## Decide who owns each site
 
 Settle this before building, because Typeroll has no transfer of a site from
 one Organization to another.
 
-| Model            | Who owns the site                                                                                | When it fits                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| **Agency-owned** | Your Organization. You [share the site](#give-the-client-access) with the client's Organization. | You host and maintain the site as a service.                                           |
-| **Client-owned** | The client's Organization. The client shares the site with your Organization.                    | The client wants to own the site, its connections and its subscription from the start. |
+| Model                         | Who owns the site                                                                           | When it fits                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Your Organization owns it** | Your Organization. You [give the client access](#give-the-client-access) to that site only. | You host and maintain the site as a service.                                           |
+| **The client owns it**        | The client's Organization. The client shares the site with your Organization.               | The client wants to own the site, its connections and its subscription from the start. |
 
-A shared site follows its **owner's** Cloud access and subscription, not the
-collaborating Organization's. If a client may take the site elsewhere later,
+A site follows its **owner's** Cloud access and subscription, also for the
+site members and Organizations it is shared with. If a client may take the site elsewhere later,
 the [content export](../export-and-backup/) works for any owner.
 
 ## Publish each client to the right account
@@ -43,7 +43,35 @@ shared media stay at the Organization level.
 
 ## Give the client access
 
-Give clients access to their site only, not to your whole Organization:
+Give clients access to their site only, not to your whole Organization. There
+are two ways:
+
+- **Invite the client's people as site members.** Best when a few named people
+  edit the site. They need no Organization of their own.
+- **Share the site with the client's Organization.** Best when the client has
+  its own Typeroll Organization and decides who on its side has access.
+
+### Invite the client to their site
+
+1. Open the site and go to **Site settings → Access & AI → People**.
+2. Enter the client's email address, choose a role (**Viewer**, **Editor** or
+   **Builder**) and any capabilities: **Publish**, **DNS** or
+   **Form submissions**. Select **Invite**.
+3. The client receives the invitation by email, signs in or creates an account
+   with that address and opens the site. They see this site only: none of your
+   other sites, members, billing or settings.
+
+Site members are free and unlimited; the site keeps following your
+Organization's plan. Agents with an organization API key, or your own personal
+connection as an owner or administrator, use `invite_site_member`. Change a
+role or capabilities with `update_site_member` and end access with
+`remove_site_member`. See [Site members](../teams-and-roles/#site-members) for
+the roles, capabilities and limits.
+
+**Account → Site access** lists every site member across your Organization's
+sites, so you can see at a glance which client reaches which site.
+
+### Share the site with the client's Organization
 
 1. The client creates their own Typeroll Organization (signing up includes this
    step).
@@ -56,10 +84,10 @@ Give clients access to their site only, not to your whole Organization:
 
 Change or revoke the share at any time with `update_site_share` or
 `revoke_site_share`; revoking ends access immediately. A recipient cannot pass
-the access on.
+the access on, and cannot invite site members.
 
 Inviting a client into **your** Organization instead gives them access to all
-of its sites. Use invitations for your own team; see
+of its sites. Use Organization invitations for your own team; see
 [Teams and roles](../teams-and-roles/).
 
 When the site is ready, [hand it over](../handover/): a checklist for the
@@ -103,11 +131,15 @@ images without changing the structure.
   everything readable and the last publication online, and refuses changes.
 - **The collaboration ends on a client-owned site:** the client revokes your
   Organization's share, which also ends access for your Organization's keys.
+- **A client's contact leaves:** remove them under the site's **People**; their
+  access ends at once. A site member can also leave a site themselves.
 
 ## Check it
 
 - `list_site_shares` on each client site shows only the intended
   Organizations and permissions.
+- `list_site_members` on each client site, or `list_organization_site_members`
+  across all of them, shows only the intended people, roles and capabilities.
 - `read_site_hosting_group` shows the client's Hosting Group before the first
   publication.
 - `read_site_readiness` has no open warnings you have not accepted.
