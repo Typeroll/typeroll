@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.102
+
+- Render version 34 (opt in with `render_version: 34` in site settings; sites on older versions render exactly as before): a plain Post card (`appearance: "plain"`, the default, also the cards of a Page list or Repeater) whose title links no longer gets a tinted box and a primary-coloured frame on hover, press or keyboard focus. Its title link is underlined instead, and a focused link keeps its own focus ring. A card with `appearance: "card"`, or a plain card that sets its own `hover_background` or `hover_border_color`, keeps the box. Nothing moves: only colour, underline and one focus-ring offset change.
+
 ## 0.3.101
 
 - Render version 33 (opt in with `render_version: 33` in site settings; sites on older versions render exactly as before):

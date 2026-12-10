@@ -362,7 +362,20 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'Headings whose font has no bold face show the weight the font has instead of a bold the browser fakes by smearing the letters. This applies only when the heading font was loaded without any weight of 600 or more.',
     ],
   },
+  {
+    version: 34, core_version: '0.3.102', title: 'Plain post cards without a hover box',
+    changes: [
+      'A plain Post card (core/post_card with appearance plain, the default, also each card of a Page list or a list of post cards) whose title links no longer gets a tinted background and a primary-coloured frame when it is hovered, tapped or has keyboard focus. Its title link is underlined instead, and a focused link keeps its own focus ring. Before, the frame hugged the card\'s text and the edge of its image, because a plain card has no padding, and looked broken. A card with appearance card, and a plain card that sets its own hover_background or hover_border_color, keeps the box. Nothing moves: the card keeps its size and its links their place.',
+    ],
+  },
 ];
+
+/**
+ * Render version from which a plain post card shows its hover, tap and focus
+ * feedback on the title link instead of a box around the card. Appearance
+ * card and authored hover colours keep the box (data-hover-box, tier1-blocks.ts).
+ */
+export const PLAIN_CARD_HOVER_RENDER_VERSION = 34;
 
 /** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
 export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
