@@ -84,6 +84,10 @@ comparison first.
    `.block-menu-content` into a flex row or kept a header button from
    wrapping, and check the header at 375px and 1440px. Spacing after a
    full-bleed band, hero heading sizes and post card images can move too.
+   Version 34 drops the hover background and frame of plain post cards and
+   underlines their title link instead: remove CSS that only hid that box
+   (`[data-block="post_card"]:hover` with `background` or `outline`), and
+   hover a linked card in each list to compare.
    Any rule that targets platform markup
    (`.block-section-inner`, `[data-block=...]` internals) can change with a
    render version: prefer block settings and named styles, and re-check such

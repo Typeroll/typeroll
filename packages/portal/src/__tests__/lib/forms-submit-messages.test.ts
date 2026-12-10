@@ -91,10 +91,11 @@ describe('submit endpoint messages', () => {
     expect(okPage).toContain('Tack!');
   });
 
-  it('answers the honeypot in the site language', async () => {
+  it('answers a honeypot fill like any accepted step', async () => {
     const { token } = await setup('sv');
     const res = await runtimePost({ _token: token, _hp: 'bot', name: 'Bot' });
-    expect(await res.json()).toEqual({ ok: true, done: true, message: 'Tack!' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true });
   });
 
   it("uses the request's Accept-Language before the token is verified", async () => {

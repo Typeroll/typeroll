@@ -534,7 +534,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
 
       {tab === 'submissions' && (
         <div role="tabpanel" id="form-panel-submissions" aria-labelledby="form-tab-submissions">
-          <FormSubmissions siteId={siteId} formId={formId} canWrite={canWrite} showWebhookStatus={canManageActions} />
+          <FormSubmissions siteId={siteId} formId={formId} canWrite={canWrite} showWebhookStatus={canManageActions} canReviewSpam={canManageActions} />
         </div>
       )}
     </div>

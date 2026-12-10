@@ -160,7 +160,10 @@ notified. These tools need admin permission, like Settings → Email & notificat
 
 `list_form_submissions` reads what visitors sent, `read_form_submission` reads
 one entry (admins also see webhook delivery status) and `delete_form_submission`
-removes one.
+removes one. Suspected spam is kept out of the list and runs no actions; admins
+see it with `list_form_submissions spam="only"` (each with its `reasons`) and
+release a real enquiry with `set_form_submission_spam spam=false`, which runs
+its held notifications and webhooks once.
 
 ## Verify
 
@@ -226,11 +229,18 @@ across pages. Other hidden fields always send their `default`.
 ## Pitfalls
 
 - Do not hand-write a form, token, honeypot, or submit script.
-- Spam from bots that use a real browser gets past the token, honeypot and rate
-  limits. Turn on Cloudflare Turnstile with `set_form_spam_protection` (a widget
-  from the site owner's Cloudflare dashboard), then publish the site. A site
-  admin can do the same in the portal under Forms → Spam protection; never ask
-  them to paste a secret key into the chat if they prefer that route.
+- Every form is protected against spam without setup (honeypot, raw-value
+  checks, a per-page-view ticket and Turnstile on render version 35, a content
+  filter). Do not add a captcha, honeypot or custom Turnstile script to a page.
+  If a site still gets spam, check `get_form_spam_protection`: a
+  `live_render_version` below 35 means the site needs a render version upgrade
+  and a publication. A site may use its own Cloudflare Turnstile widget with
+  `set_form_spam_protection`; a site admin can do the same in the portal under
+  Forms → Spam protection, and never needs to paste a secret key into the chat.
+- If a real enquiry is missing from the inbox, look in spam
+  (`list_form_submissions spam="only"`) before anything else. If the content
+  filter keeps catching real enquiries, `set_form_spam_protection
+  content_filter="off"` turns it off.
 - Do not put a raw `<script>` in page HTML; the sanitizer removes it.
 - Do not drop existing actions by accident: `actions` replaces the list.
 - Do not send every submitted field to a webhook by default; choose the

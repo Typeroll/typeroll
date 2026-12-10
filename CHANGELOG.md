@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Added
+## 0.3.105
 
 - Site members: invite a person by email to one site without making them a member of the Organization (Site settings › Access & AI › People). They are free and unlimited; the owning Organization's plan and Cloud access apply. A site member has a role (Viewer, Editor or Builder) and optional capabilities that never come with a role: `publish` (publish the site), `dns` (the site's DNS records) and `forms` (see and export form submissions; deleting one also needs the Editor or Builder role). Organization members and shares keep their access: admin permission holds every capability and lower permissions hold `forms`.
 - Only owners and administrators of the owning Organization, or its organization API key, invite, change and remove site members; a site member can leave. Site API keys and shares, also admin shares, cannot manage site members.
@@ -12,12 +10,28 @@
 - Every invitation, resend, withdrawal, acceptance, change, removal and departure is recorded on the site with the actor, the surface (`portal`, `api` or `operator`) and, for platform administrators, a required reason. Records are kept for two years and then deleted. Owners and administrators see them under People › Access history.
 - Account › Site access lists every site member and pending site invitation across the Organization's sites.
 - REST API: `GET /api/v1/sites/{siteId}/members`, `POST …/members/invites`, `POST …/members/invites/{inviteId}/resend`, `DELETE …/members/invites/{inviteId}`, `PATCH …/members/{userId}`, `DELETE …/members/{userId}` (remove, or leave), `GET …/members/audit` and `GET /api/v1/organization/site-members`. With a personal token, `GET /api/v1/sites` reports `access` for each site, and `site_role` and `capabilities` for sites reached as a site member.
-- MCP: `list_site_members`, `invite_site_member`, `resend_site_member_invite`, `revoke_site_member_invite`, `update_site_member`, `remove_site_member`, `read_site_member_audit` and `list_organization_site_members`. Personal connections work for site members, and `select_site` returns `access`, `site_role` and `capabilities`. `trigger_deploy` and `retry_deploy_verification` need `publish`, and `list_form_submissions`, `read_form_submission` and `delete_form_submission` need `forms`; a tool without its capability is refused with a message naming it.
+- MCP: `list_site_members`, `invite_site_member`, `resend_site_member_invite`, `revoke_site_member_invite`, `update_site_member`, `remove_site_member`, `read_site_member_audit` and `list_organization_site_members`. Personal connections work for site members, and `select_site` returns `access`, `site_role` and `capabilities`. `trigger_deploy` and `retry_deploy_verification` need `publish`, and `list_form_submissions`, `read_form_submission`, `set_form_submission_spam` and `delete_form_submission` need `forms`; a tool without its capability is refused with a message naming it.
 - Operator API (feature `site_members`): platform administrators list site members and invitations per site, Organization or person, change roles and capabilities, remove members and withdraw invitations with a required reason, and read the access history. They cannot invite.
-
-### Fixed
-
 - An Organization with an admin share of a site now sees only its own share when it lists the site's shares, not the owner's other shares, in the portal and through `GET /api/v1/sites/{siteId}/shares` and `list_site_shares`.
+- Self-hosted installations: the self-hosting guide describes what site members need there (account mail, `FORMS_HMAC_SECRET`) and how long the access history is kept.
+
+## 0.3.104
+
+- Every form on every site is protected against spam by default, with no setup:
+  - On all render versions, the forms service refuses a line break or control character in a one-line field (text, email, tel, url, number, date, time), cleans hidden fields and stores e-mail trimmed. A spam score combines protocol signals (honeypot, missing page-view ticket or Turnstile answer, unscripted post) with a content filter (links, link markup, spam phrases, the same value in every field, text in another script). A submission that scores 5 or more is kept as spam instead of being dropped: it is hidden from the inbox, list and API by default, sends no e-mail, webhook, app action or conversion, and is deleted after 30 days. The visitor sees the normal confirmation.
+  - Owners and administrators list spam (`spam=only|include`, `spam_count`), release a submission (`PATCH … {"spam": false}`, which runs its held actions once unless `run_actions: false`) or mark one as spam, in the portal's Forms pages, the REST API and MCP (`set_form_submission_spam`; `list_form_submissions` takes the spam filter). Owners can turn the content filter off (`content_filter: "off"`), not the platform checks.
+- Render version 35 (opt in with `render_version: 35` in site settings; sites on older versions render exactly as before): each page view gets a single-use, signed ticket from `POST /api/forms/ticket` (at least 3 seconds old, valid for 2 hours) that names the Turnstile check, the site's own widget or the installation's widget in a frame served by the forms host (`/api/forms/turnstile-frame`). A post without a ticket is kept as spam once the live pages carry tickets. The honeypot is a hidden text field with a plausible name, and proof-of-work is gone. Custom JSON front ends on a version 35 site must fetch a ticket first (see Forms in the docs).
+- Already published pages stay byte for byte the same; a site's own Turnstile widget is enforced from its deployment record.
+- Self-hosted installations: the Cloudflare self-host profile accepts `FORMS_TURNSTILE_SECRET_KEY` (portal and Forms); the self-hosting guide describes form spam protection and the installation widget.
+
+## 0.3.103
+
+- Demo sites publish links to pages that are not built yet as planned links: the link keeps its look, and a click (or Enter or Space) opens a short "not built yet" notice in the site's language instead of a missing page. Publication reports them as `internal_target_planned` warnings, also listed in the job warnings and `trigger_deploy` dry runs, instead of failing; every other check still blocks. Previews of a demo show the same. Ordinary sites, including a promoted demo, still fail on broken internal targets, and their output does not change.
+- `SEO_VALIDATOR_VERSION` is now 4, so the next build of each site renders all its pages once more; the output is the same.
+
+## 0.3.102
+
+- Render version 34 (opt in with `render_version: 34` in site settings; sites on older versions render exactly as before): a plain Post card (`appearance: "plain"`, the default, also the cards of a Page list or Repeater) whose title links no longer gets a tinted box and a primary-coloured frame on hover, press or keyboard focus. Its title link is underlined instead, and a focused link keeps its own focus ring. A card with `appearance: "card"`, or a plain card that sets its own `hover_background` or `hover_border_color`, keeps the box. Nothing moves: only colour, underline and one focus-ring offset change.
 
 ## 0.3.101
 

@@ -172,7 +172,7 @@ const report = { format: 1, mode: reused ? 'partial' : 'full', rendered, reused,
   removed: Object.keys(previousCache?.routes ?? {}).filter(name => !currentRoutes.has(name)).length,
   reason: process.env.TYPEROLL_FULL_BUILD === '1' ? 'forced_full' : !previousCache ? 'no_valid_cache' : reused ? 'unchanged_routes_reused' : 'dependencies_changed', cache: cacheReport };
 await build({ entryPoints: [path.join(root, 'scripts/postprocess.ts')], outfile: path.join(work, 'postprocess.mjs'), bundle: true, platform: 'node', format: 'esm', packages: 'external', alias: { '@typeroll/shared': path.join(root, 'packages/shared/src/index.ts') } });
-const { postprocess } = await import(path.join(work, 'postprocess.mjs'));
+const { postprocess, markPlannedLinks } = await import(path.join(work, 'postprocess.mjs'));
 await postprocess(dist, publication);
 if (Object.keys(publication.derived ?? {}).length) {
   const destination = path.join(dist, derivedUrl);
@@ -206,10 +206,18 @@ await writeShareImages(dist, publication, url => readFrozenShareImage(publicatio
   return file ? fs.readFile(file.source) : null;
 });
 markPhase('share_images');
+const renderedRoutes = JSON.parse(await fs.readFile(path.join(work, 'routes.json'), 'utf8'));
+const reusedFiles = Object.fromEntries(sameHostMedia.filter(file => file.reused).map(file => [file.path.slice(1), { sha256: file.sha256, size: file.size }]));
+// A demo site's links to pages it does not have yet become planned links (no-op for ordinary sites).
+if (publication.site?.kind === 'demo') {
+  const planned = await markPlannedLinks(dist, publication, Object.keys(reusedFiles), renderedRoutes);
+  console.log('TYPEROLL_PLANNED_LINKS ' + JSON.stringify(planned));
+  markPhase('planned_links');
+}
 const validation = await validatePublicationDirectory(dist, {
-  publication, configurationHash, routes: JSON.parse(await fs.readFile(path.join(work, 'routes.json'), 'utf8')),
+  publication, configurationHash, routes: renderedRoutes,
   sourceHash: createHash('sha256').update(JSON.stringify(manifest.files)).digest('hex'),
-  reusedFiles: Object.fromEntries(sameHostMedia.filter(file => file.reused).map(file => [file.path.slice(1), { sha256: file.sha256, size: file.size }])),
+  reusedFiles,
 });
 await fs.writeFile(path.join(work, 'seo-report.json'), JSON.stringify(validation));
 console.log('TYPEROLL_SEO_RESULT ' + JSON.stringify({ passed: validation.passed, errors: validation.error_count, warnings: validation.warning_count }));

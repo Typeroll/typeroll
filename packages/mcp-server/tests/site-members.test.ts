@@ -77,5 +77,10 @@ describe('capabilities', () => {
     expect(toolAllowed('list_form_submissions', effectFor('list_form_submissions'), 'admin', false, ['publish'])).toBe(false);
     expect(toolAllowed('delete_form_submission', effectFor('delete_form_submission'), 'read', false, ['forms'])).toBe(false);
     expect(toolAllowed('delete_form_submission', effectFor('delete_form_submission'), 'write', false, ['forms'])).toBe(true);
+    // Marking or releasing spam is admin work on submissions: `forms` on top of admin.
+    expect(TOOL_CAPABILITY.set_form_submission_spam).toBe('forms');
+    expect(toolAllowed('set_form_submission_spam', effectFor('set_form_submission_spam'), 'admin', false, ['publish'])).toBe(false);
+    expect(toolAllowed('set_form_submission_spam', effectFor('set_form_submission_spam'), 'write', false, ['forms'])).toBe(false);
+    expect(toolAllowed('set_form_submission_spam', effectFor('set_form_submission_spam'), 'admin', false, ['forms'])).toBe(true);
   });
 });

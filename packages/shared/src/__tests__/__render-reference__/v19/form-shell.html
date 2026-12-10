@@ -1,0 +1,84 @@
+<!-- contact form -->
+<div data-tr-form="contact" data-tr-context-params="[]">
+<form data-tr-form-el method="POST" action="https://forms.example.test/api/forms/submit" data-pow-bits="15" data-msg-fail="Something went wrong — please try again." data-msg-done="Thanks!">
+<input type="hidden" name="_token" value="org.site.contact.signature" />
+<input type="hidden" name="_state" value="" />
+<input type="hidden" name="_form_id" value="contact" />
+<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />
+<p class="form-toplevel-error form-field-error" role="alert" hidden tabindex="-1"></p>
+<div data-form-step="one"><div data-block="form_text" class="form-field" data-field="name" data-width="full">
+  <label for="ff-name">Name</label>
+  <input class="form-input" id="ff-name" name="name" type="text" placeholder="" data-required="true" aria-required="true" />
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="name" hidden></p>
+</div><div data-block="form_email" class="form-field" data-field="email" data-width="full">
+  <label for="ff-email">Email</label>
+  <input class="form-input" id="ff-email" name="email" type="email" placeholder="" data-required="true" aria-required="true" autocomplete="email" inputmode="email" />
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="email" hidden></p>
+</div><div data-block="form_textarea" class="form-field" data-field="message" data-width="full">
+  <label for="ff-message">Message</label>
+  <textarea class="form-input" id="ff-message" name="message" rows="4" placeholder="" data-required="false"></textarea>
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="message" hidden></p>
+</div></div>
+<div data-form-dynamic-step hidden></div>
+<div class="form-actions"><button type="submit" class="form-submit">Send</button></div>
+</form>
+</div>
+
+<!-- contact form with Turnstile -->
+<div data-tr-form="contact" data-tr-context-params="[]">
+<form data-tr-form-el method="POST" action="https://forms.example.test/api/forms/submit" data-pow-bits="15" data-msg-fail="Något gick fel — försök igen." data-msg-done="Tack!">
+<input type="hidden" name="_token" value="org.site.contact.signature" />
+<input type="hidden" name="_state" value="" />
+<input type="hidden" name="_form_id" value="contact" />
+<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />
+<p class="form-toplevel-error form-field-error" role="alert" hidden tabindex="-1"></p>
+<div data-form-step="one"><div data-block="form_text" class="form-field" data-field="name" data-width="full">
+  <label for="ff-name">Name</label>
+  <input class="form-input" id="ff-name" name="name" type="text" placeholder="" data-required="true" aria-required="true" />
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="name" hidden></p>
+</div><div data-block="form_email" class="form-field" data-field="email" data-width="full">
+  <label for="ff-email">Email</label>
+  <input class="form-input" id="ff-email" name="email" type="email" placeholder="" data-required="true" aria-required="true" autocomplete="email" inputmode="email" />
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="email" hidden></p>
+</div><div data-block="form_textarea" class="form-field" data-field="message" data-width="full">
+  <label for="ff-message">Message</label>
+  <textarea class="form-input" id="ff-message" name="message" rows="4" placeholder="" data-required="false"></textarea>
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="message" hidden></p>
+</div></div>
+<div data-form-dynamic-step hidden></div>
+<div class="form-turnstile" data-tr-turnstile="0x4AAAAAAAsitekey"></div>
+<div class="form-actions"><button type="submit" class="form-submit">Send</button></div>
+</form>
+</div>
+
+<!-- multi-step form with a field named website -->
+<div data-tr-form="quote" data-tr-context-params="[]">
+<form data-tr-form-el method="POST" action="https://forms.example.test/api/forms/submit" data-pow-bits="15" data-msg-fail="Something went wrong — please try again." data-msg-done="Thanks!" data-label-continue="Continue" data-label-final="Send">
+<input type="hidden" name="_token" value="org.site.contact.signature" />
+<input type="hidden" name="_state" value="" />
+<input type="hidden" name="_form_id" value="quote" />
+<input type="text" name="_hp" class="form-hp" hidden tabindex="-1" autocomplete="off" aria-hidden="true" />
+<p class="form-toplevel-error form-field-error" role="alert" hidden tabindex="-1"></p>
+<div data-form-step="one" data-submit-label="Continue"><h3 class="form-step-title">About you</h3><div data-block="form_text" class="form-field" data-field="website" data-width="full">
+  <label for="ff-website">Website</label>
+  <input class="form-input" id="ff-website" name="website" type="text" placeholder="" data-required="false" />
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="website" hidden></p>
+</div></div>
+<div data-form-step="two" data-submit-label="Send" hidden><h3 class="form-step-title">Details</h3><div data-block="form_textarea" class="form-field" data-field="message" data-width="full">
+  <label for="ff-message">Message</label>
+  <textarea class="form-input" id="ff-message" name="message" rows="4" placeholder="" data-required="false"></textarea>
+  <p class="form-field-help"></p>
+  <p class="form-field-error" data-error-for="message" hidden></p>
+</div></div>
+<div data-form-dynamic-step hidden></div>
+<div class="form-actions"><button type="button" class="form-back" data-form-back hidden>Back</button>
+<button type="submit" class="form-submit">Continue</button></div>
+</form>
+</div>

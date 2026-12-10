@@ -191,6 +191,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'send_organization_test_email'
     || name === 'set_form_spam_protection'
     || name === 'delete_form_spam_protection'
+    || name === 'set_form_submission_spam'
     || name === 'delete_email_settings'
     || name === 'send_test_email'
     || name === 'retry_form_intake_notification'
@@ -246,6 +247,7 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
   delete_form_submission: 'forms',
+  set_form_submission_spam: 'forms',
   read_site_dns: 'dns',
   list_site_dns_records: 'dns',
   create_site_dns_record: 'dns',

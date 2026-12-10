@@ -117,11 +117,12 @@ Deletes a form. Any embed referencing it stops accepting submissions.
 
 ## Submissions
 
-| Tool                     | REST                                                                      |
-| ------------------------ | ------------------------------------------------------------------------- |
-| `list_form_submissions`  | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions`                   |
-| `read_form_submission`   | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}`    |
-| `delete_form_submission` | `DELETE /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}` |
+| Tool                       | REST                                                                      |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `list_form_submissions`    | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions`                   |
+| `read_form_submission`     | `GET /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}`    |
+| `set_form_submission_spam` | `PATCH /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}`  |
+| `delete_form_submission`   | `DELETE /api/v1/sites/{siteId}/forms/{formId}/submissions/{submissionId}` |
 
 `list_form_submissions` reads what visitors sent, newest first, up to 200 per
 page (pass `next_cursor` back as `cursor` for the next page).
@@ -134,6 +135,14 @@ with its webhook delivery records. `list_forms` includes each form's
 `submission_count`. Reading submissions works with read permission; deleting
 needs write permission. A [site member](../../guides/teams-and-roles/#site-members)
 also needs the `forms` capability for all three.
+
+Submissions kept as spam (see [Protection](#protection)) are left out of the
+list. Admins pass `spam: "only"` or `"include"` to see them, and get
+`spam_count`; each carries `spam` with its `status` (`flagged` by the checks or
+`marked` by hand), `score` and `reasons`. `set_form_submission_spam` with
+`spam: false` releases one to the inbox and runs the actions it held back, once
+(`run_actions: false` skips them); `spam: true` marks one as spam. Both need
+admin permission.
 
 A submission's `data` is keyed by field name. Both read tools also return
 `fields`: the form's current fields in step order, each with `name`, `label`,
@@ -366,30 +375,64 @@ there is nothing to strip or stub. Test real submissions on a deployed page.
 
 ## Protection
 
-Every submission passes three checks before it's accepted:
+Every form is protected without setup; see
+[Form spam protection](../../guides/form-spam-protection/). Each submission
+passes these checks:
 
-- **HMAC token** — signed for each form and embedded in the published page, so only your own forms can post
-- **Honeypot field** — invisible to humans, filled in by naive bots
-- **Rate limit** — per IP, to blunt floods
+- **HMAC token**: signed for each form and embedded in the published page, so
+  only the site's own forms can post.
+- **Raw values**: a line break or control character in a one-line field is
+  refused (`invalid_email` or `pattern`); hidden fields are cleaned.
+- **Honeypot**: a field people never see.
+- **Rate limit** per visitor address.
+- **Ticket** (render version 35): a single-use ticket per page view, fetched
+  by the forms runtime.
+- **Cloudflare Turnstile** (render version 35): the installation's widget in a
+  frame from the forms service, or the site's own widget.
+- **Content filter**: links, link markup, spam terms, message templates.
 
-Bots that fill in forms in a real browser pass these checks. Against them, turn on
-**Cloudflare Turnstile** for the site's forms:
+A submission that fails the honeypot, ticket or Turnstile check, or scores too
+high on the content filter, is kept as spam: hidden from the inbox, with no
+e-mail, webhook, app action or conversion, and deleted after 30 days. The visitor
+sees the normal confirmation. An invalid Turnstile answer is refused.
 
-1. In the site owner's Cloudflare dashboard, open **Turnstile → Add widget**. Choose
-   the **Managed** mode and add the site's website hostnames.
+`get_form_spam_protection` reads the protection: `mode` (`own_widget`,
+`platform` or `server_only`), `content_filter`, `live_render_version` and
+`live_pages_have_ticket` for the live deployment, and the site's own widget.
+`set_form_spam_protection` with `content_filter: "off"` stops the content filter
+from keeping submissions as spam; the other checks stay on.
+
+To use the site's own Turnstile widget instead of the installation's:
+
+1. In the site owner's Cloudflare dashboard, open **Turnstile → Add widget**.
+   Choose the **Managed** mode and add every hostname the site is served on.
 2. Call `set_form_spam_protection` with the widget's site key and secret key, or
    let a site admin paste them in the portal under **Forms → Spam protection**.
-   The secret is checked with Cloudflare, encrypted and never returned. See
-   [Stop form spam with Turnstile](../../guides/form-spam-protection/).
-3. Publish the site. Forms then show the Turnstile check above the send button; in
-   most cases it passes without the visitor doing anything.
+   The secret is checked with Cloudflare, encrypted and never returned.
+3. Forms on render version 35 use it from their next page view. Pages from
+   earlier render versions show it after the site is published.
 
-A form keeps accepting submissions without Turnstile until its republished pages send
-the first verified answer, so pages published earlier keep working. From then on the
-form requires a valid answer. `get_form_spam_protection` lists these forms under
-`enforced_forms`. If Cloudflare cannot be reached, the submission is accepted and
-logged. A new site key starts over the same way; `delete_form_spam_protection` turns
-it off. Forms that post to an app or Extension are not covered.
+On pages from earlier render versions, a form requires the widget's answer once
+the live deployment carried the widget, or once a verified answer has arrived
+from its pages; `get_form_spam_protection` lists these under `enforced_forms`.
+If Cloudflare cannot be reached, the submission is accepted and logged.
+`delete_form_spam_protection` removes the site's widget. Forms that post to an
+app or Extension are not covered.
+
+### Tickets for custom front ends
+
+A page that posts to `submit_url` with its own script should first `POST` the
+form's `submit_token` as `_token` (form data) or `{ "token": … }` (JSON) to
+`/api/forms/ticket` on the same host. The answer is
+`{ ticket, nonce, min_submit_ms, expires_in_ms, turnstile }`. Post the form no
+sooner than `min_submit_ms` later, with the ticket as `_ticket`. A ticket is
+used once and is valid for two hours; on `too_fast`, `ticket_used` or
+`ticket_expired`, fetch a new one. When `turnstile` is `{ site_key }`, render
+that Turnstile widget with the ticket's `nonce` as its cData; when it is
+`{ frame_url }`, show that address in an iframe (add `origin=` with the page's
+origin) and take the answer from its `typeroll:turnstile` messages. Send the
+answer as `cf-turnstile-response`. Without a ticket, a submission to a site
+whose live pages use render version 35 is kept as spam.
 
 ## Submit token
 

@@ -23,7 +23,10 @@ import type {
   Site,
   SiteVersion,
   Snippet,
+  Media,
 } from '@typeroll/shared';
+import { isDemoSite, markPlannedLinks, withPlannedLinksScript } from '@typeroll/shared';
+import { plannedLinkTarget, siteRouteIndex } from './internal-link-check';
 import { vstore } from './version-store';
 import { siteSnippets } from './publishing/publication-snippets';
 import {
@@ -240,8 +243,26 @@ async function renderPreviewDocument(
     robotsBlocked = v?.robots_blocked !== false;
   }
 
+  // A demo site's links to pages its publication would not have yet are
+  // planned links, as published (planned-links.ts): marked before the preview
+  // rewrites hrefs, in previews that run scripts. The editor canvas keeps its own clicks.
+  const plannedRoutes = opts.allowScripts === true && !opts.editorCanvasId && siteForSeo && isDemoSite(siteForSeo)
+    ? await measureRequestStep('preview_planned_links', async () => {
+      const [redirects, media] = await Promise.all([vstore.redirects(orgId, siteId, versionId), store.listDocs<Media>(paths.media(orgId, siteId))]);
+      return siteRouteIndex({ pages: previewPages, contentTypes, redirects, media, site: siteForSeo });
+    })
+    : null;
+  let plannedLinks = 0;
+  const markPlanned = (html: string) => {
+    if (!plannedRoutes) return html;
+    const basePath = applyTrailingSlash('/' + pagePathSegment(page!), settings.trailing_slash ?? 'always');
+    const marked = markPlannedLinks(html, href => plannedLinkTarget(plannedRoutes, href, basePath) !== null);
+    plannedLinks += marked.count;
+    return marked.html;
+  };
   const rewriteIf = (html: string) =>
-    opts.browseRoot ? rewriteInternalHrefs(html, opts.browseRoot, opts.embedSuffix ?? '') : html;
+    opts.browseRoot ? rewriteInternalHrefs(markPlanned(html), opts.browseRoot, opts.embedSuffix ?? '') : markPlanned(html);
+  const withPlannedRuntime = (html: string) => plannedLinks ? withPlannedLinksScript(html, page!.language || settings.language) : html;
 
   // Block-mode pages render via the shared block renderer. Merge in any
   // custom block_types so user/* and third_party/* blocks resolve. The
@@ -387,9 +408,9 @@ async function renderPreviewDocument(
 
   bodyHtml = prepareHeadingOutline(normalizePageH1s(bodyHtml)).html;
   if (bodyHtml.includes('data-tr-form')) {
-    const { FORMS_RUNTIME_JS, formShellCss } = await import('@typeroll/shared');
+    const { formsRuntimeJs, formShellCss } = await import('@typeroll/shared');
     const formsVersion = resolveRenderVersion(settings.render_version);
-    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style><script>${FORMS_RUNTIME_JS}</script>`;
+    bodyHtml += `<style>${platformLayer('blocks', formShellCss(formsVersion), formsVersion)}</style><script>${formsRuntimeJs(formsVersion)}</script>`;
   }
   const headerHtml = rewriteIf(renderPartial(header));
   // The cookie banner's "Cookie settings" link ends the footer as on the published site (Footer.astro).
@@ -506,9 +527,9 @@ async function renderPreviewDocument(
     const { previewExtensionMarkup } = await import('./extensions/preview-markup');
     const appMarkup = await measureRequestStep('preview_extension_markup', () => previewExtensionMarkup({ orgId, siteId, versionId, html: documentHtml, rewriteMarkup: rewriteIf }));
     if (appMarkup.warnings.length) opts.onExtensionMarkupWarnings?.(appMarkup.warnings);
-    return resolvePreviewMedia(appMarkup.html, orgId, siteId, opts);
+    return resolvePreviewMedia(withPlannedRuntime(appMarkup.html), orgId, siteId, opts);
   }
-  return resolvePreviewMedia(documentHtml, orgId, siteId, opts);
+  return resolvePreviewMedia(withPlannedRuntime(documentHtml), orgId, siteId, opts);
 }
 
 export interface BlockTypePreviewInput {

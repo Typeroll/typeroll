@@ -410,6 +410,72 @@ developer's accounts. In both cases the browser calls the provider directly;
 the self-hosted portal issues identity tokens but never proxies provider API
 traffic.
 
+## Form spam protection
+
+Every self-hosted installation protects forms without keys or setup. The forms
+service refuses line breaks and control characters in one-line fields, rate
+limits each visitor address and scores each submission (honeypot, missing
+ticket, links, spam terms and more). A submission that scores as spam is kept
+under **Forms → Submissions → Spam** instead of the inbox, runs no
+notification or other action, and is deleted after 30 days. See
+[Form spam protection](../form-spam-protection/) for what site administrators
+see and do.
+
+Pages published with [render version 35](../../tools/settings/#render-versions)
+also fetch a single-use ticket per page view from the Forms Worker
+(`POST /api/forms/ticket`). A ticket must be at least three seconds old when
+the form is sent and is valid for two hours. On a site whose live pages use
+version 35, a submission without a ticket is kept as spam. Version 35 also
+replaces the old honeypot with a hidden text field and drops proof-of-work.
+Pages published with an earlier render version keep their markup byte for byte
+and get every check except the ticket and the installation's Turnstile check.
+A custom front end that posts JSON to the forms service instead of the form
+block must fetch a ticket first; see
+[Custom form front ends](../form-spam-protection/#custom-form-front-ends).
+
+### Turnstile for every site (optional)
+
+You can add Cloudflare Turnstile to every form on the installation with one
+widget, without any setup per site or domain. Render version 35 pages show the
+widget in a frame that the Forms Worker serves (`/api/forms/turnstile-frame`),
+so the widget only needs the Forms hostname.
+
+1. In your own Cloudflare account, open **Turnstile → Add widget**.
+2. Add exactly one hostname: your Forms host (`forms_host`, for example
+   `forms.example.org`). Do not add customer domains or the portal host.
+3. Choose **Managed** mode and create the widget.
+4. Put the **site key** in `vars` of `self-host.cloudflare.json`; the profile
+   gives `vars` to both Workers:
+
+   ```json
+   "vars": { "FORMS_TURNSTILE_SITE_KEY": "0x4AAAA..." }
+   ```
+
+5. Put the **secret key** in `.env.self-host` as `FORMS_TURNSTILE_SECRET_KEY`;
+   the profile sets it on the portal and the Forms Worker. Then plan and apply.
+
+The Forms Worker issues the tickets, serves the frame and checks each answer
+with Cloudflare: the answer must come from the Forms hostname and carry the
+page view's ticket. The portal reads the same two values to show the
+protection to site administrators. The installation's check is used only when
+both values are set; remove either to turn it off, and forms keep the other
+checks.
+
+Cloudflare does not document whether it checks the frame's hostname or the
+hostname of the page around it, so verify it on your installation before you
+rely on it:
+
+1. `GET /api/v1/sites/SITE_ID/integrations/form-spam-protection` for a site
+   without its own widget reports `"platform_turnstile_available": true` and
+   `"mode": "platform"`.
+2. Publish a test site on render version 35 to a domain other than the Forms
+   host and send one of its forms. It must arrive in the inbox, not under
+   **Spam**. A Turnstile error `110200` in the browser console means Cloudflare
+   refused the widget inside that page: remove the two values again.
+
+A site can still use [its own widget](../form-spam-protection/#use-the-sites-own-turnstile-widget);
+it then takes precedence over the installation's widget for that site.
+
 ## Site members
 
 [Site members](../teams-and-roles/#site-members) work on a self-hosted
@@ -503,14 +569,16 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `CLOUDFLARE_API_TOKEN`                                                                                                      | portal        | no       |
 | `GITHUB_SIGNIN_CLIENT_ID`, `GITHUB_SIGNIN_CLIENT_SECRET`                                                                    | portal        | no       |
 | `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY` | portal        | no       |
+| `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
 | `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                    | Purpose                                                                      |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `TYPEROLL_SITE_DNS_RECORDS` | `off` turns [customer DNS records](#customer-dns-records) off; on when unset |
+| Variable                    | Purpose                                                                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`  | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS` | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
 
 ## Isolated preview domain
 
