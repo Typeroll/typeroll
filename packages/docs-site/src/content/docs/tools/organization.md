@@ -243,7 +243,8 @@ only the Sites they were invited to. `list_sites` and `GET /api/v1/sites` report
 `select_site` returns the same fields. Tools that need a capability check it
 instead of the permission level: `trigger_deploy` and
 `retry_deploy_verification` need `publish`; `list_form_submissions`,
-`read_form_submission` and `delete_form_submission` need `forms`. `publish`
+`read_form_submission`, `set_form_submission_spam` and `delete_form_submission`
+need `forms`. `publish`
 replaces the admin permission publishing otherwise needs, so a Viewer or Editor
 with `publish` publishes; `forms` comes on top of the permission, so deleting a
 submission also needs the Editor or Builder role. Without the capability the

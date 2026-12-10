@@ -56,8 +56,8 @@ All tool calls go through the MCP server, which forwards your `TYPEROLL_API_KEY`
 
 A few tools need a site **capability** rather than a permission level:
 `trigger_deploy` and `retry_deploy_verification` need `publish`, and
-`list_form_submissions`, `read_form_submission` and `delete_form_submission`
-need `forms`. Admin permission holds every capability, and Organization members
+`list_form_submissions`, `read_form_submission`, `set_form_submission_spam` and
+`delete_form_submission` need `forms`. Admin permission holds every capability, and Organization members
 and shares below admin hold `forms`. A [site member](../../guides/teams-and-roles/#site-members)
 holds only the capabilities they were given; `publish` replaces the admin
 permission publishing otherwise needs, and `forms` comes on top of the usual

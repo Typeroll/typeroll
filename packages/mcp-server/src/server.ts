@@ -240,6 +240,7 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   list_form_submissions: 'forms',
   read_form_submission: 'forms',
   delete_form_submission: 'forms',
+  set_form_submission_spam: 'forms',
 };
 
 /**
