@@ -2,7 +2,10 @@
 // each answer under its field's label (the field name stays visible beside
 // it, as API, MCP and email templates use it), the wording of a ticked consent
 // checkbox when the submission recorded it, and, for admins, webhook delivery
-// status. Shares the list endpoint with the v1 API and MCP (lib/form-submissions).
+// status and a Spam view: submissions the spam checks held back (with the
+// reasons), which an admin releases to the inbox (running their held actions)
+// or marks by hand. Shares the endpoints with the v1 API and MCP
+// (lib/form-submissions).
 
 import { useEffect, useState } from 'react';
 import { Trash2, ChevronDown } from 'lucide-react';
@@ -14,6 +17,7 @@ interface SubmissionRow {
   status?: string;
   action_status?: 'pending' | 'running' | 'failed' | 'notifying' | 'done';
   consents?: Record<string, { text: string; html?: string; step?: string; accepted_at?: string }>;
+  spam?: { status: 'flagged' | 'marked' | 'cleared'; score: number; reasons: string[]; held_actions?: boolean } | null;
   webhook_deliveries?: Array<{
     webhook_id?: string;
     status?: 'pending' | 'delivered' | 'failed';
@@ -25,9 +29,29 @@ interface SubmissionRow {
 
 interface SubmissionField { name: string; label: string; type: string }
 
-interface Props { siteId: string; formId: string; canWrite: boolean; showWebhookStatus: boolean }
+interface Props { siteId: string; formId: string; canWrite: boolean; showWebhookStatus: boolean; canReviewSpam?: boolean }
 
-export default function FormSubmissions({ siteId, formId, canWrite, showWebhookStatus }: Props) {
+/** Why the spam checks held a submission back, in words. */
+export const SPAM_REASON_LABELS: Record<string, string> = {
+  honeypot: 'filled in the hidden field',
+  turnstile_missing: 'no Turnstile answer',
+  no_ticket: 'sent without the page',
+  unscripted_post: 'sent without the form script',
+  links: 'several links',
+  link_markup: 'link markup',
+  link_in_field: 'link in a one-line field',
+  spam_terms: 'spam terms',
+  price_template: 'price question template',
+  same_value: 'same text in every field',
+  script_mismatch: 'text in another script',
+  manual: 'marked by hand',
+};
+
+type View = 'inbox' | 'spam';
+
+export default function FormSubmissions({ siteId, formId, canWrite, showWebhookStatus, canReviewSpam = false }: Props) {
+  const [view, setView] = useState<View>('inbox');
+  const [spamCount, setSpamCount] = useState<number | null>(null);
   const [rows, setRows] = useState<SubmissionRow[]>([]);
   const [fields, setFields] = useState<SubmissionField[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -35,17 +59,19 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
-  async function load(after?: string) {
+  async function load(after?: string, which: View = view) {
     setLoading(true);
     setError(null);
     try {
       const url = new URL(`/api/sites/${siteId}/forms/${encodeURIComponent(formId)}/submissions`, window.location.origin);
       if (after) url.searchParams.set('cursor', after);
+      if (which === 'spam') url.searchParams.set('spam', 'only');
       const res = await fetch(url.toString());
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `Load failed (${res.status})`);
       setRows((r) => (after ? [...r, ...data.submissions] : data.submissions));
       if (Array.isArray(data.fields)) setFields(data.fields);
+      if (typeof data.spam_count === 'number') setSpamCount(data.spam_count);
       setCursor(data.next_cursor);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Load failed');
@@ -54,6 +80,29 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
     }
   }
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+
+  function show(next: View) {
+    if (next === view) return;
+    setView(next);
+    setRows([]);
+    setOpen(null);
+    void load(undefined, next);
+  }
+
+  async function setSpam(id: string, spam: boolean) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/sites/${siteId}/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(id)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spam }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `Update failed (${res.status})`);
+      setRows((r) => r.filter((x) => x.id !== id));
+      setSpamCount((n) => (n === null ? n : Math.max(0, n + (spam ? 1 : -1))));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Update failed');
+    }
+  }
 
   async function remove(id: string) {
     if (!confirm('Delete this submission?')) return;
@@ -66,14 +115,28 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
     }
   }
 
-  if (loading && rows.length === 0) return <p className="muted">Loading…</p>;
-  if (error) return <p style={{ color: 'var(--color-danger)' }}>{error}</p>;
-  if (rows.length === 0) return <p className="muted">No submissions yet.</p>;
+  const tabs = canReviewSpam ? (
+    <div className="row" role="group" aria-label="Submissions view">
+      <button type="button" className={view === 'inbox' ? 'btn' : 'btn btn--secondary'} aria-pressed={view === 'inbox'} onClick={() => show('inbox')}>Inbox</button>
+      <button type="button" className={view === 'spam' ? 'btn' : 'btn btn--secondary'} aria-pressed={view === 'spam'} onClick={() => show('spam')}>
+        Spam{spamCount ? ` (${spamCount})` : ''}
+      </button>
+    </div>
+  ) : null;
+  const spamNote = view === 'spam'
+    ? <p className="text-sm muted">Held back by the spam checks: not in the inbox, and no notifications, webhooks or app actions have run. Not spam moves a submission to the inbox and runs them. Spam is deleted after 30 days.</p>
+    : null;
+
+  if (loading && rows.length === 0) return <div className="stack-sm">{tabs}<p className="muted">Loading…</p></div>;
+  if (error) return <div className="stack-sm">{tabs}<p style={{ color: 'var(--color-danger)' }}>{error}</p></div>;
+  if (rows.length === 0) return <div className="stack-sm">{tabs}{spamNote}<p className="muted">{view === 'spam' ? 'No spam.' : 'No submissions yet.'}</p></div>;
 
   const fieldByName = new Map(fields.map((field) => [field.name, field]));
 
   return (
     <div className="stack-sm">
+      {tabs}
+      {spamNote}
       {rows.map((s) => {
         const entries = Object.entries(s.data ?? {});
         const preview = entries.slice(0, 2).map(([, value]) => formatSubmissionValue(value)).filter(Boolean).join(' · ');
@@ -94,6 +157,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
                   <span className="submission-card__label">Submission {s.status === 'partial' && <em className="muted">(partial)</em>}</span>
                   <time className="submission-card__time" dateTime={s.created_at}>{new Date(s.created_at).toLocaleString()}</time>
                   {preview && <span className="submission-card__preview">{preview}</span>}
+                  {view === 'spam' && s.spam && <span className="text-sm muted submission-card__spam">{s.spam.reasons.map((reason) => SPAM_REASON_LABELS[reason] ?? reason).join(', ')}</span>}
                 </span>
               </button>
               <div className="submission-card__actions">
@@ -109,6 +173,9 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
                     webhook: {delivery.status}
                   </span>
                 ))}
+                {canReviewSpam && (view === 'spam'
+                  ? <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, false)}>Not spam</button>
+                  : <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, true)}>Mark as spam</button>)}
                 {canWrite && (
                   <button type="button" className="btn-icon" aria-label="Delete submission" onClick={() => remove(s.id)}>
                     <Trash2 size={16} aria-hidden />
@@ -142,7 +209,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
           </div>
         );
       })}
-      {cursor && <button className="btn" onClick={() => load(cursor)} disabled={loading}>{loading ? 'Loading…' : 'Load more'}</button>}
+      {cursor && <button className="btn" onClick={() => load(cursor, view)} disabled={loading}>{loading ? 'Loading…' : 'Load more'}</button>}
     </div>
   );
 }
