@@ -244,8 +244,9 @@ only the Sites they were invited to. `list_sites` and `GET /api/v1/sites` report
 instead of the permission level: `trigger_deploy` and
 `retry_deploy_verification` need `publish`; `list_form_submissions`,
 `read_form_submission`, `set_form_submission_spam` and `delete_form_submission`
-need `forms`. `publish`
-replaces the admin permission publishing otherwise needs, so a Viewer or Editor
+need `forms`; the [DNS record](../../publishing/dns-records/#mcp-and-rest-api)
+tools need `dns`. `publish` and `dns`
+replace the admin permission those tools otherwise need, so a Viewer or Editor
 with `publish` publishes; `forms` comes on top of the permission, so deleting a
 submission also needs the Editor or Builder role. Without the capability the
 tool answers `This tool requires the publish capability on the site.` (or the
