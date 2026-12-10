@@ -138,8 +138,13 @@ A page that posts to the forms service with its own script, instead of the
 
 ```js
 const body = new FormData();
-body.set('_token', submitToken);
-const ticket = await (await fetch('https://forms.example.com/api/forms/ticket', { method: 'POST', body })).json();
+body.set("_token", submitToken);
+const ticket = await (
+  await fetch("https://forms.example.com/api/forms/ticket", {
+    method: "POST",
+    body,
+  })
+).json();
 // Wait ticket.min_submit_ms, then post the form with `_ticket: ticket.ticket`.
 ```
 
