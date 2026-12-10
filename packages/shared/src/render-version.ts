@@ -355,6 +355,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A section without a background that follows a section framing a full-bleed band (a hero, a call to action, a feature row with a background or a full-width container, last in a section with vertical padding none) keeps its top padding. Before, two sections without a background in a row always shared one padding, so the text after a full-bleed hero touched the hero.',
       'Paragraphs, lists and quotes in the text of a Feature row, Hero, CTA, Media card, Icon box, Team member bio, Step card or Testimonial quote are spaced apart by the page\'s paragraph spacing (1em unless the page body sets one), as in a Text block. Before, they had no space between them and read as one paragraph.',
       'A Hero\'s heading takes the size, weight and line height of the site\'s heading style for its level (H1, or H2 with heading_level h2). Before, it was always the H1 size at weight 700 and line height 1.2, and never larger than 9% of the hero\'s width, so on a 390px phone a full-width hero heading was 31.5px whatever the H1 style said. A hero inside a column, grid cell, tab or container still scales its heading down with its width.',
+      'A Post card (core/post_card, also each card of a Page list or a list of post cards) whose image_aspect and image_fit are not set shows its picture at 16:9 (landscape), cropped to fill (cover), with the focal point. Before, the defaults were the picture\'s own shape, shown whole (auto, contain), so one portrait picture made a row of cards uneven. A card that sets either value keeps it.',
     ],
   },
 ];
@@ -367,6 +368,9 @@ export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
 
 /** Render version from which a hero heading follows the heading role of its level, uncapped in a full-width hero (tier1-blocks.ts). */
 export const HERO_HEADING_ROLE_RENDER_VERSION = 33;
+
+/** Render version from which a post card's image_aspect defaults to landscape and image_fit to cover (versioned_default, tier1-blocks.ts). */
+export const POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION = 33;
 
 /** Render version from which template/page_title applies its heading style (style_id). */
 export const PAGE_TITLE_STYLE_RENDER_VERSION = 32;

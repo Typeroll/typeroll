@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, renderBlocks } from '../index';
+import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, fieldDefaultAt, renderBlocks } from '../index';
 import type { Block } from '../index';
 
 // Render version 33 (demo build findings): published layout fixes that leave
@@ -55,5 +55,37 @@ describe('hero heading follows its heading role (render version 33)', () => {
     const styles = css(32);
     expect(styles).not.toContain('h1.block-hero-heading');
     expect(styles).toContain('[data-block="hero"] .block-hero-heading { font-size:min(var(--type-h1, 1.75rem), max(1.5rem, 9cqi)); }');
+  });
+});
+
+describe('post card image defaults (render version 33)', () => {
+  const registry = buildCoreBlockRegistry();
+  const card = (data: Record<string, unknown> = {}): Block => ({ id: 'p', type: 'core/post_card', data: { title: 'Nyhet', image: '/portrait.jpg', ...data } });
+  const attrs = (html: string) => ({ fit: html.match(/data-fit="([a-z]*)"/)?.[1], aspect: html.match(/data-aspect="([a-z]*)"/)?.[1] });
+
+  it('defaults to a landscape picture that fills its frame', () => {
+    expect(attrs(renderBlocks([card()], { registry, renderVersion: 33 }))).toEqual({ fit: 'cover', aspect: 'landscape' });
+  });
+
+  it('keeps the picture whole in its own shape before version 33', () => {
+    for (const version of [1, 16, 32]) expect(attrs(renderBlocks([card()], { registry, renderVersion: version }))).toEqual({ fit: 'contain', aspect: 'auto' });
+  });
+
+  it('keeps a value the card sets', () => {
+    expect(attrs(renderBlocks([card({ image_fit: 'contain', image_aspect: 'portrait' })], { registry, renderVersion: 33 }))).toEqual({ fit: 'contain', aspect: 'portrait' });
+  });
+
+  it('reads the version default through fieldDefaultAt', () => {
+    const schema = registry.get('core/post_card')!.schema;
+    const field = (name: string) => schema.find(entry => entry.name === name)!;
+    expect(field('image_fit').default).toBeUndefined();
+    expect([fieldDefaultAt(field('image_fit'), 32), fieldDefaultAt(field('image_fit'), 33)]).toEqual(['contain', 'cover']);
+    expect([fieldDefaultAt(field('image_aspect'), 32), fieldDefaultAt(field('image_aspect'), 33)]).toEqual(['auto', 'landscape']);
+  });
+
+  it('also applies to the cards of a list', () => {
+    const list: Block = { id: 'l', type: 'core/repeater', data: { item_block: 'core/post_card', layout: 'grid', items: [{ title: 'A', image: '/a.jpg' }] } };
+    expect(attrs(renderBlocks([list], { registry, renderVersion: 33 }))).toEqual({ fit: 'cover', aspect: 'landscape' });
+    expect(attrs(renderBlocks([list], { registry, renderVersion: 32 }))).toEqual({ fit: 'contain', aspect: 'auto' });
   });
 });

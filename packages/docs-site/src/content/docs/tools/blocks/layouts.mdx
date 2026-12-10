@@ -140,8 +140,11 @@ row along its line; `link_align` places the lines of a column.
 }
 ```
 
-`core/post_card` retains natural image proportions by default. Set `image_fit:
-"cover"` explicitly when cropping is intended. Optional responsive
+From render version 33 `core/post_card` shows its image at 16:9, cropped to
+fill (`image_aspect: "landscape"`, `image_fit: "cover"`), unless the card sets
+either value, so cards in a row line up. Up to version 32 it retains natural
+image proportions by default; set `image_fit: "cover"` explicitly there when
+cropping is intended. Optional responsive
 `image_height_px`, `title_size_px`, `title_line_height`, `title_weight`,
 `body_padding_px` and `radius_px` control article-card proportions. Set
 `appearance: "card"` for a joined image and panel, and `shadow` to `default`,

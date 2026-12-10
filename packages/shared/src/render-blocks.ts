@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, fieldDefaultAt, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -2521,9 +2521,14 @@ function compileResponsiveData(
 ): ResponsiveCompileResult {
   // API imports and repeater items can omit editor defaults. Resolve them
   // here as well, preserving authored false, zero, null and empty strings.
+  // A default that changed at a render version (versioned_default) is the
+  // one of the site's version (render version 33, core/post_card).
+  const version = resolveRenderVersion(renderVersion);
   const data: Record<string, unknown> = Object.fromEntries(
-    (blockType.schema ?? []).filter(field => field.default !== undefined)
-      .map(field => [field.name, structuredClone(field.default)]),
+    (blockType.schema ?? []).flatMap(field => {
+      const value = field.versioned_default ? fieldDefaultAt(field, version) : field.default;
+      return value === undefined ? [] : [[field.name, structuredClone(value)]];
+    }),
   );
   for (const [name, value] of Object.entries(block.data ?? {})) if (value !== undefined) data[name] = value;
   // Numeric text in a number field renders as that number (block-field-types.ts).

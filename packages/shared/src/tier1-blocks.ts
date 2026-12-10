@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -1017,9 +1017,11 @@ const postCard: BlockType = {
     { name: 'show_excerpt', type: 'boolean', label: 'Show excerpt', default: true },
     { name: 'show_date', type: 'boolean', label: 'Show date', default: true },
     { name: 'show_author', type: 'boolean', label: 'Show author', default: false },
-    { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], default: 'contain', responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
+    // No stored default: contain before render version 33, cover from it, so a row of cards with portrait and landscape pictures lines up.
+    { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'contain', from: 'cover' }, responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
     ...focalPointFields,
-    { name: 'image_aspect', type: 'select', label: 'Image aspect', options: ['auto', 'landscape', 'square', 'portrait'], default: 'auto', responsive: true, responsive_css: Object.fromEntries(Object.entries({auto:'auto',landscape:'16/9',square:'1',portrait:'3/4'}).map(([key,value])=>[key,`--card-image-aspect:${value} !important;--card-placeholder-aspect:${key==='auto'?'16/9':value} !important;`])) },
+    // No stored default: auto before render version 33, landscape (16:9) from it.
+    { name: 'image_aspect', type: 'select', label: 'Image aspect', options: ['auto', 'landscape', 'square', 'portrait'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'auto', from: 'landscape' }, responsive: true, responsive_css: Object.fromEntries(Object.entries({auto:'auto',landscape:'16/9',square:'1',portrait:'3/4'}).map(([key,value])=>[key,`--card-image-aspect:${value} !important;--card-placeholder-aspect:${key==='auto'?'16/9':value} !important;`])) },
     { name: 'whole_card_link', type: 'boolean', label: 'Link the entire card (without secondary actions)', default: false },
     { name: 'layout', type: 'select', label: 'Card direction', options: ['column', 'row'], default: 'column', responsive: true, responsive_css: { column: '--card-direction:column !important;--card-media-width:100% !important;', row: '--card-direction:row !important;--card-media-width:calc(var(--image_width_percent,40) * 1%) !important;' } },
     { name: 'image_width_percent', type: 'number', label: 'Horizontal image width (%)', min: 10, max: 70, css_unit: 'number', responsive: true, default: 40 },
