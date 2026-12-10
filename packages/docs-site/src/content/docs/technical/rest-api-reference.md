@@ -208,6 +208,28 @@ Turn Analytics on or off for the chosen Sites of the Organization (at most 50 pe
 | --- | --- | --- | --- | --- |
 | `sites` | body | object[] | yes | Sites to change, by site_id from list_organization_analytics. |
 
+### `list_organization_site_dns`
+
+`GET /api/v1/organization/dns`
+
+Permission: `admin`
+
+Organization owners and administrators: every site's DNS (enabled, zone, scope, last seen state and quota, last change, people with DNS access) and the organization's default protection rules.
+
+### `set_organization_dns_protection`
+
+`PUT /api/v1/organization/dns`
+
+Permission: `admin`
+
+Organization owners and administrators: the default protection rules for every site's DNS records. apply_preset: "email" adds MX, SPF, DKIM and DMARC rules. Send the protection revision from list_organization_site_dns.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `revision` | body | string | no |  |
+| `rules` | body | object[] | no |  |
+| `apply_preset` | body | "email" | no |  |
+
 ### `list_organization_site_members`
 
 `GET /api/v1/organization/site-members`
@@ -1483,6 +1505,105 @@ Edit Site-level fields: name (display), slug (a URL-stable identifier — kebab-
 | `slug` | body | string | no | Kebab-case identifier, 3-48 chars [a-z0-9-]. Empty string clears. |
 | `language` | body | string | no | Default content language as a BCP-47 tag (e.g. "en", "sv", "en-GB"). Drives &lt;html lang&gt; and the default for alt-text generation. Empty string clears. |
 | `ai_scripts_enabled` | body | boolean | no | "Allow AI to write block scripts": lets the in-portal chat assistant author block JavaScript for this site. API keys and MCP are not gated by it — they can always write block `script` and core/embed `js`. Requires admin permission. |
+
+## Site: Dns
+
+### `read_site_dns`
+
+`GET /api/v1/sites/{siteId}/dns`
+
+Permission: `read`
+
+DNS of the selected site: state (available, dns_not_enabled, dns_external, dns_zone_pending, dns_partial_zone, dns_access_not_granted, dns_binding_stale, …) with a plain message and the action to take, the zone name and plan, the record quota (used, limit, level ok/warning/critical/full, reserve kept for Typeroll), the caller's access (view, edit, manage) and the protection rules. Organization owners and administrators, and site members with the dns capability. Read this before changing records.
+
+### `list_site_dns_records`
+
+`GET /api/v1/sites/{siteId}/dns/records`
+
+Permission: `read`
+
+Records of the site's zone the site reaches, with each record's protection (typeroll: Typeroll publishes the site through it; organization: protected by an organization rule; unsupported: a type not edited here; admin_only: CAA) and whether you may change it (editable). Pass each record's version back as record_version to update or delete it. Also returns the zone quota.
+
+### `create_site_dns_record`
+
+`POST /api/v1/sites/{siteId}/dns/records`
+
+Permission: `write`
+
+Add a DNS record to the site's domain: A, AAAA, CNAME, TXT, MX, SRV or CAA (CAA: organization owners and administrators only). Typical uses: MX/SPF/DKIM/DMARC for e-mail, verification TXT records, subdomains for other services. Records on the website, its www counterpart, redirect and media hosts, and certificate validation names are Typeroll's and refused (dns_record_protected), as are names outside the site's scope. Changes need a person's connection; API keys read only. Returns the record.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `type` | body | "A" \| "AAAA" \| "CNAME" \| "TXT" \| "MX" \| "SRV" \| "CAA" | yes |  |
+| `name` | body | string | yes | Relative to the domain (`@` for the domain itself, `mail`, `_dmarc`, `_sip._tcp`) or a full name inside it. |
+| `content` | body | string | no | A/AAAA: the address; CNAME/MX: the target host; TXT: the text. Not used by SRV and CAA. |
+| `priority` | body | integer | no | MX only. |
+| `data` | body | object | no | SRV: priority, weight, port, target. CAA: flags, tag, value. |
+| `ttl` | body | integer | no | 1 for automatic (default), or 60–86400 seconds. Proxied records are always automatic. |
+| `proxied` | body | boolean | no | A, AAAA and CNAME only: route traffic through Cloudflare. |
+| `comment` | body | string \| null | no |  |
+
+### `update_site_dns_record`
+
+`PATCH /api/v1/sites/{siteId}/dns/records/{record_id}`
+
+Permission: `write`
+
+Change a DNS record. Send the record_version list_site_dns_records returned (each record's version); if someone changed the record since, the change is refused with dns_record_version_conflict and the current record. The type stays the same. Returns the record and the previous value (offer it to the user as an undo).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `record_id` | path | string | yes |  |
+| `record_version` | body | string | yes | The record's version from list_site_dns_records (not a site version). |
+| `type` | body | "A" \| "AAAA" \| "CNAME" \| "TXT" \| "MX" \| "SRV" \| "CAA" | yes |  |
+| `name` | body | string | yes | Relative to the domain (`@` for the domain itself, `mail`, `_dmarc`, `_sip._tcp`) or a full name inside it. |
+| `content` | body | string | no | A/AAAA: the address; CNAME/MX: the target host; TXT: the text. Not used by SRV and CAA. |
+| `priority` | body | integer | no | MX only. |
+| `data` | body | object | no | SRV: priority, weight, port, target. CAA: flags, tag, value. |
+| `ttl` | body | integer | no | 1 for automatic (default), or 60–86400 seconds. Proxied records are always automatic. |
+| `proxied` | body | boolean | no | A, AAAA and CNAME only: route traffic through Cloudflare. |
+| `comment` | body | string \| null | no |  |
+
+### `delete_site_dns_record`
+
+`DELETE /api/v1/sites/{siteId}/dns/records/{record_id}`
+
+Permission: `write`
+
+Delete a DNS record. Send the record_version list_site_dns_records returned (each record's version). Confirm with the user first and show the value; the response returns the previous value so it can be added again.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `record_id` | path | string | yes |  |
+| `record_version` | query | string | yes | The record's version from list_site_dns_records (not a site version). |
+
+### `read_site_dns_audit`
+
+`GET /api/v1/sites/{siteId}/dns/audit`
+
+Permission: `read`
+
+The site's DNS log, newest first: who changed which record, before and after, and refused or failed attempts. Organization owners and administrators see everything; others see applied changes and their own attempts.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `limit` | query | integer | no |  |
+
+### `configure_site_dns`
+
+`PUT /api/v1/sites/{siteId}/dns/settings`
+
+Permission: `admin`
+
+Organization owners and administrators: turn DNS management on (enabled: true binds the zone holding the website host; scope zone, or subtree when other sites of the organization use the same domain) or off, and set the site's protection rules. apply_preset: "email" adds rules protecting MX, SPF, DKIM and DMARC. Send the settings_revision from read_site_dns as revision.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `revision` | body | string | no |  |
+| `enabled` | body | boolean | no |  |
+| `scope` | body | "zone" \| "subtree" | no |  |
+| `rules` | body | object[] | no |  |
+| `apply_preset` | body | "email" | no |  |
 
 ## Site: Domain
 

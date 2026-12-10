@@ -11,7 +11,8 @@
 //     organization's AI key), apps and Extensions, integrations, email
 //     delivery, keys, sharing, the organization collection, packages,
 //     migration, export, deletion, lifecycle and promotion;
-//   - `forms`: form submissions and intake responses (personal data).
+//   - `forms`: form submissions and intake responses (personal data);
+//   - `dns`: the DNS records of the site's zone.
 //
 // Paths are matched after `/sites/{siteId}`; site ids, form ids and branch
 // names are customer-chosen words, so rules are anchored there.
@@ -33,11 +34,16 @@ const API_RULES: Rule[] = [
   CLOSED(/^\/(?:export|deletion|lifecycle|promote|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
   CLOSED(/^\/members\/audit$/i),
   { path: /^\/forms\/[^/]+\/(?:submissions|intake-responses)(?:\/|$)/i, capability: 'forms' },
+  // DNS records of the site's zone (lib/publishing/site-dns). Enabling DNS
+  // and protection rules stay with the organization: the routes refuse a
+  // site member there themselves.
+  { path: /^\/dns(?:\/|$)/i, capability: 'dns' },
 ];
 
 const PAGE_RULES: Rule[] = [
   CLOSED(/^\/(?:ai|workflows|extensions|collection|packages|migration)(?:\/|$|\.)/i),
   CLOSED(/^\/settings\/(?:apps|extensions|integrations|api-keys|sharing|email|owner-review|handover)$/i),
+  { path: /^\/settings\/dns$/i, capability: 'dns' },
 ];
 
 const SITE_PATH = /^\/(?:api\/(?:v1\/)?)?(?:app\/)?sites\/[^/]+(\/.*)?$/i;
