@@ -566,9 +566,15 @@ on your own markup.
 ## `get_site` / `list_sites`
 
 `get_site` returns site metadata (ID, name, slug, domain, language,
-`ai_scripts_enabled`, `lifecycle`) plus a `urls` object. `lifecycle.status` is
-`active` or `archived`; see [Archive and restore](#archive_site--restore_site).
-`list_sites` returns all sites in your account.
+`ai_scripts_enabled`, `lifecycle`, `kind`) plus a `urls` object.
+`lifecycle.status` is `active` or `archived`; see
+[Archive and restore](#archive_site--restore_site). `kind` is `site` for an
+ordinary site or `demo` for a [demo site](../../guides/demo-sites/).
+`list_sites` returns all sites in your account, each with its `kind`. Pass
+`kind: "demo"` or `kind: "site"` to list only one of them. Over REST:
+`GET /api/v1/sites`, optionally with `?kind=demo` or `?kind=site`; another
+value answers `400` with code `invalid_kind`. Without `kind`, every site is
+listed, as before.
 
 The AI agent uses these to confirm which site it's working on before making changes.
 
@@ -594,6 +600,7 @@ answers `400` naming any other field:
 | `id`       | no       | Site id: 3–48 lowercase letters, digits and `-`, such as `lakeside-cafe`. Used exactly; `409` with code `site_id_taken` when the Organization already has it. Without it, the id is the kebab-case name, with a random suffix when that is taken.                                                                       |
 | `domain`   | no       | Real hostname, such as `lakesidecafe.se`. Saved as the future website host in Publishing domains; it is not live until a verified publication switches traffic.                                                                                                                                                         |
 | `language` | no       | Content language as a BCP 47 tag, such as `sv` or `nl-BE`, checked like `update_site`'s. Sets `<html lang>` from the first build. Default: the template's language, else `en`.                                                                                                                                          |
+| `kind`     | no       | `demo` creates a [demo site](../../guides/demo-sites/), listed apart from the ordinary sites until [promoted](#promote_demo_site). Default `site`. Another value answers `400` with code `invalid_kind`.                                                                                                                |
 | `from`     | no       | Start from a template instead of the blank starter: `{ "site_id": "…", "version": "…" }`, `{ "collection_entry": "…" }` or `{ "package": { "data_base64": "…" } }` / `{ "package": { "source_url": "https://…" } }`. See [Start a site from a template or another site](#start-a-site-from-a-template-or-another-site). |
 | `options`  | no       | With `from`: `{ "design": "full" \| "styles" \| "content", "fonts": false, "font_licence_confirmed": true, "allow_scripts": true }`. `design` defaults to `full`.                                                                                                                                                       |
 
@@ -601,8 +608,8 @@ answers `400` naming any other field:
 Create a new site called "Lakeside Cafe" in Swedish for lakesidecafe.se.
 ```
 
-The answer is `201` with the new site's `id`, `name`, `domain`, `language` and
-`urls`.
+The answer is `201` with the new site's `id`, `name`, `domain`, `language`,
+`kind` and `urls`.
 
 Requires an **org-scoped** API key. A site-scoped key can only reach the one site
 it was issued for, which is the point of the distinction — see
@@ -701,7 +708,9 @@ writes only the fields it names; other fields of the site are left as they are.
 `domain` is read-only here. A `domain` in the PATCH body is refused with `400`
 and code `domain_not_writable`; attach or remove a domain with `add_domain` and
 `remove_domain` (`/api/v1/sites/{siteId}/domain`), which run the domain
-lifecycle checks. `get_site` still returns the current `domain`.
+lifecycle checks. `get_site` still returns the current `domain`. `kind` is
+read-only too (`400`, code `kind_not_writable`): a demo site becomes an
+ordinary site only with [`promote_demo_site`](#promote_demo_site).
 
 The slug is a URL-stable identifier, uniqueness-checked within the
 Organization. Changing it changes no hosting or DNS: website and media hosts
@@ -724,6 +733,22 @@ editor, and every write is recorded in the API audit log. Extension installation
 credentials are the exception: they cannot add or change block JavaScript (see
 [permissions](../../extensions/manifest/#available-scopes)). See
 [Blocks](../blocks/).
+
+## `promote_demo_site`
+
+Makes a [demo site](../../guides/demo-sites/) an ordinary site, the same
+action as **Make it a website** on the site's overview in the portal. Only the
+kind changes: pages, publications, domains, access and API keys stay as they
+are, and the site moves from **Demo sites** to **Sites** on the dashboard. It
+cannot be undone.
+
+- It needs the same permission as `archive_site`: an admin of the organization
+  that owns the site. A key that reaches the site through a share is refused.
+- An archived demo site is refused with HTTP 409 until it is restored.
+- It is idempotent: an ordinary site answers `promoted: false`.
+
+Over REST: `POST /api/v1/sites/{siteId}/promote`, with no body. The answer is
+`{ "site": "…", "kind": "site", "promoted": true }`.
 
 ## `archive_site` / `restore_site`
 
@@ -754,21 +779,27 @@ your own accounts and every answer.
 - `get_site_deletion_inventory` writes nothing. It returns document counts per
   collection and per version, `blockers` (`not_archived`, `domain_serving`,
   `shared_with_other_orgs`, `media_present`, `hosting_service_unavailable`), the
-  API keys that are revoked, `untouched` resources in your accounts, a `digest`
-  and `confirm`, the exact confirmation to send.
+  API keys that are revoked, `untouched` resources in your accounts,
+  `also_removed` resources outside Typeroll that deletion also removes (such as
+  the Cloudflare Pages project Typeroll created for the site), a `digest` and
+  `confirm`, the exact confirmation to send.
 - `delete_site` takes `confirm_site_id` (this site's id), `confirm_digest` (the
   inventory's digest) and an optional `reason`. It refuses a different site
   (400 `confirm_site_id_mismatch`), a changed site (409
   `site_deletion_digest_stale`) and a blocked one (409 `site_deletion_blocked`).
-  It answers 200 `deleted` with an `audit_id`, or 202 `in_progress` for a large
-  site: call again with the same arguments to continue.
+  It answers 200 `deleted` with an `audit_id` and, in `pages_project`, whether
+  the site's own Pages project was removed or left and why, or 202
+  `in_progress` for a large site: call again with the same arguments to
+  continue. A 503 with `retryable: true` means a hosting service or Cloudflare
+  did not answer and no content was removed: call again.
 - Both require an owner of the organization that owns the site, through the
   owner's own MCP connection or personal API token. Administrators, editors,
   organization and site API keys and shares are refused with 403
   `owner_authority_required`.
 
 An agent must show the inventory to the owner and get explicit confirmation for
-this site before calling `delete_site`.
+this site before calling `delete_site`. In the portal, an owner deletes a site
+in one step instead, under **Site settings › Advanced › Delete this site**.
 
 Over REST: `GET /api/v1/sites/{siteId}/deletion` and
 `POST /api/v1/sites/{siteId}/deletion` with

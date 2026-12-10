@@ -30,7 +30,7 @@ test('a new site asks for its language, starting from the browser language', asy
   try {
     const page = await context.newPage();
     await gotoReady(page, '/app/sites/new');
-    const scratch = page.locator('form[action="/api/sites/create"]');
+    const scratch = page.locator('form[action="/api/sites/create"]:not(#demo)');
     const language = scratch.getByLabel('Site language', { exact: true });
     await expect(language).toBeVisible();
     // The default organization's sites decide first; Swedish wins only without them.

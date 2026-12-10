@@ -1,12 +1,14 @@
 // POST /api/sites/create — create a site in the session's organization.
 //
-//   form post { name, domain? }                        → a blank site, redirect to it (the dashboard form)
+//   form post { name, domain?, language?, kind? }      → a blank site, redirect to it (the New site forms)
 //   multipart { name, domain?, language?, package, options? }
 //                                                      → a site started from a .typeroll site package
 //   JSON { name, domain?, language?, id?, from, options? }
 //     from: { site_id, version? } | { collection_entry } → a site started from another site of this
 //                                                        organization, or a package of the collection
 //
+// kind: "demo" creates a demo site, listed apart until it is promoted; any
+// of the three bodies accepts it. Default: an ordinary site.
 // options: { design?: "full" (default) | "styles" | "content", fonts?, font_licence_confirmed? }.
 // A JSON body, a start from a template or `Accept: application/json` answers
 // 201 { id, url, site, started_from? }; a plain form post is redirected to
@@ -14,9 +16,10 @@
 // Who may use which source: lib/packages/new-site-requests.ts.
 
 import type { APIRoute } from 'astro';
+import { siteKind } from '@typeroll/shared';
 import { json, requireFullSession } from '../../../lib/access';
 import { createSite } from '../../../lib/site-create';
-import { parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
+import { parseNewSiteKind, parseNewSiteOptions, SiteIdTakenError } from '../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions, type NewSiteFrom } from '../../../lib/packages/new-site-source';
 import { sessionNewSiteFrom } from '../../../lib/packages/new-site-requests';
 import { discardPackages, packageFailureBody, packageMultipart, readBoundedRequest, type ReceivedPackage } from '../../../lib/packages/package-requests';
@@ -26,7 +29,7 @@ import { PackageError } from '../../../lib/packages/package-zip';
 /** A plain form post (no package file) holds at most this much. */
 const MAX_FORM_BYTES = 1024 * 1024;
 /** The text fields a multipart start reads; other text fields are dropped while the body is read. */
-const NEW_SITE_FORM_FIELDS = ['name', 'domain', 'id', 'language', 'from', 'options'] as const;
+const NEW_SITE_FORM_FIELDS = ['name', 'domain', 'id', 'language', 'kind', 'from', 'options'] as const;
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const guard = await requireFullSession(cookies);
@@ -75,6 +78,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       ...(typeof fields.language === 'string' && fields.language ? { language: fields.language } : {}),
     });
     if (parsed.error !== undefined) return json({ error: parsed.error, code: 'site_options_invalid' }, 400);
+    const kind = parseNewSiteKind(fields.kind);
+    if (kind.error !== undefined) return json({ error: kind.error, code: 'site_options_invalid' }, 400);
 
     let start: Parameters<typeof createSite>[0]['from'];
     if (from) {
@@ -84,10 +89,10 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     }
     const { siteId, site, started_from } = await createSite({
       orgId: session.orgId, name, domain, ...(parsed.id ? { id: parsed.id } : {}), ...(parsed.language ? { language: parsed.language } : {}),
-      ...(start ? { from: start } : {}), actor: session.email || session.userId,
+      ...(kind.kind ? { kind: kind.kind } : {}), ...(start ? { from: start } : {}), actor: session.email || session.userId,
     });
     if (!wantsJson) return redirect(`/app/sites/${siteId}`);
-    return json({ id: siteId, url: `/app/sites/${encodeURIComponent(siteId)}`, site: { id: siteId, name: site.name, language: site.language ?? 'en' }, ...(started_from ? { started_from } : {}) }, 201);
+    return json({ id: siteId, url: `/app/sites/${encodeURIComponent(siteId)}`, site: { id: siteId, name: site.name, language: site.language ?? 'en', kind: siteKind(site) }, ...(started_from ? { started_from } : {}) }, 201);
   } catch (error) {
     if (error instanceof SiteIdTakenError) return json({ error: error.message, code: error.code }, 409);
     const refused = packageFailureBody(error);

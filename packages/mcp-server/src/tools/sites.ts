@@ -1,6 +1,7 @@
-// Sites tools — discovery, Site-level identity edits and the site lifecycle
-// (archive / restore, and permanent deletion by an owner). Each maps to a v1
-// route with the same permission check as the corresponding portal action.
+// Sites tools — discovery, Site-level identity edits, demo sites (create with
+// kind "demo", promote_demo_site) and the site lifecycle (archive / restore,
+// and permanent deletion by an owner). Each maps to a v1 route with the same
+// permission check as the corresponding portal action.
 
 import { z } from 'zod';
 import { fail, ok, withErrorBoundary, type ToolDef } from './helpers.js';
@@ -29,10 +30,14 @@ export const siteTools: ToolDef[] = [
   },
   {
     name: 'list_sites', noSite: true,
-    description: 'List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Results are paginated locally.',
-    inputSchema: { offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(50).default(20) },
+    description: 'List accessible Sites without changing them. Use the returned IDs for site_id or your workspace binding. Each entry has `kind`: "site" (an ordinary site) or "demo" (a demo site built to show a prospective customer, listed apart in the portal until promoted with promote_demo_site). Pass `kind` to list only one of them; without it every site is listed. Results are paginated locally.',
+    inputSchema: {
+      offset: z.number().int().min(0).default(0),
+      limit: z.number().int().min(1).max(50).default(20),
+      kind: z.enum(['site', 'demo']).optional().describe('Only ordinary sites ("site") or only demo sites ("demo"). Default: every site. REST: `GET /api/v1/sites?kind=`.'),
+    },
     handler: withErrorBoundary(async (args, { client }) => {
-      const response = await client.rootGet<{ sites: unknown[] }>('sites');
+      const response = await client.rootGet<{ sites: unknown[] }>(args.kind ? `sites?kind=${encodeURIComponent(args.kind)}` : 'sites');
       const sites = response.sites ?? [];
       return ok({ sites: sites.slice(args.offset, args.offset + args.limit), total: sites.length, next_offset: args.offset + args.limit < sites.length ? args.offset + args.limit : null });
     }),
@@ -41,15 +46,17 @@ export const siteTools: ToolDef[] = [
     name: 'create_site',
     description:
       "Create + bootstrap a NEW site in your org. Blank (default): seeds default settings, a published Home page, and a published header/footer that link only to it, so it renders and can be published immediately. Requires an ORG-scoped key (a site-scoped key is bound to one existing site and can't mint new ones; you'll get a 403). Without `id` the site id is the kebab-case `name` (with a random suffix when taken); with `id` that exact id is used, or 409 site_id_taken. `language` is the site's BCP 47 content language (e.g. \"nl-BE\"; default: the template's language, else \"en\"), saved at creation so <html lang> is right from the first build. Pass `domain` to kick off the \"point your DNS\" flow (never written as a live domain). " +
+      'DEMO SITES: `kind: "demo"` creates a demo site, a site built quickly to publish and show a prospective customer. It starts like any new site (blank, or from a template below), is not limited to the home page, and is listed apart from the ordinary sites (list_sites with kind "demo", Dashboard › Demo sites) until promote_demo_site makes it an ordinary site. Default kind: "site". ' +
       'START FROM A TEMPLATE with at most one of: `from_site_id` (another site of YOUR organization, optionally `from_site_version`; sites shared in from other organizations are refused with 404), `from_collection_entry` (a `package` entry of the organization collection, see list_collection_entries), `from_package_base64` or `from_package_url` (a whole-site .typeroll package; a package belongs to no organization, so a bought one works). ' +
       'Copied: pages (block and HTML pages and records of every content type), header, footer and global blocks, menus, styles (created with their ids, never mapped to "nearest" ones), block types, block and page templates, site fields with values, content types, forms (without their actions) and snippets, and media into the new site\'s own library (demo images stay marked for replacement; readiness lists them). Never copied: domains, publishing and hosting settings, API keys, shares, app installations (listed in warnings: install them on the new site), form actions and credentials, integrations, custom/tracking scripts, robots.txt, noindex switches, redirects, deploy history and revisions. A home page, header, footer and the primary/footer menus are created only where the template has none (started_from.defaults). ' +
       '`design`: "full" (default for a new site: element styles, colours, typography, scales, content widths and font roles), "styles" or "content" (the default look). Font files in the template are added only with `font_licence_confirmed: true` (ask the user whether the font licence allows use on the new site; never assume it), or left out with `fonts: false`; otherwise 400 font_licence_required. A package with an invalid signature is refused (package_signature_invalid); one that is not a whole site answers package_not_a_site. If the import fails the half-created site is removed again (site_create_failed, details.site_removed). ' +
       'A template that carries JavaScript running in visitors\' browsers is refused with 400 package_scripts_confirmation_required (details.scripts) and no site is created, unless `allow_scripts` is true: show the user the scripts and ask; never set it on your own. ' +
-      'Returns the new site\'s id, language + urls, and with a template `started_from` { kind, source, report, defaults, warnings } — show the warnings to the user. Use the id as `site_id`/`TYPEROLL_SITE_ID` for follow-up calls. After creating a blank site, run list_skills → read_skill tr-new-site to bootstrap the design.',
+      'Returns the new site\'s id, language, kind + urls, and with a template `started_from` { kind, source, report, defaults, warnings } — show the warnings to the user. Use the id as `site_id`/`TYPEROLL_SITE_ID` for follow-up calls. After creating a blank site, run list_skills → read_skill tr-new-site to bootstrap the design.',
     noSite: true,
     inputSchema: {
       name: z.string().min(1).describe('Display name. Slugified into the site id unless `id` is given.'),
       ...newSiteFields,
+      kind: z.enum(['site', 'demo']).optional().describe('"demo" creates a demo site, listed apart until promoted with promote_demo_site. Default "site" (an ordinary site).'),
       domain: z
         .string()
         .optional()
@@ -83,7 +90,7 @@ export const siteTools: ToolDef[] = [
   {
     name: 'get_site',
     description:
-      'Read this site\'s metadata (id, name, slug, domain, language, ai_scripts_enabled, lifecycle {status: active|archived}, active version) + a urls object covering the production / fallback / preview_base / staging URLs. Useful as a first call to confirm the key is wired up and to learn what URLs the site is reachable at.',
+      'Read this site\'s metadata (id, name, slug, domain, language, ai_scripts_enabled, lifecycle {status: active|archived}, kind (site|demo), active version) + a urls object covering the production / fallback / preview_base / staging URLs. Useful as a first call to confirm the key is wired up and to learn what URLs the site is reachable at.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.get(siteId, '');
       return ok(res);
@@ -156,15 +163,21 @@ export const siteTools: ToolDef[] = [
     }),
   },
   {
+    name: 'promote_demo_site',
+    description:
+      'Make this demo site an ordinary site, the same action as "Make it a website" on the site\'s overview in the portal. Only the kind changes: pages, publications, domains, access and API keys stay exactly as they are, and the site moves from the demo sites to the main site list (list_sites shows kind "site"). It cannot be undone. Same permission as archive_site (owner-organization admin); an archived demo is refused until restored. Idempotent: an ordinary site answers `promoted: false`. Confirm with the user before calling.',
+    handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.post(siteId, 'promote'))),
+  },
+  {
     name: 'get_site_deletion_inventory',
     description:
-      'Step 1 of permanently deleting an ARCHIVED site. Writes nothing. Returns what deletion would remove (document counts per collection and per version), `blockers` (not_archived, domain_serving, shared_with_other_orgs, media_present — run purge_site_media first, hosting_service_unavailable), `untouched` resources in the owner\'s own accounts that deletion leaves alone (Git repository, Cloudflare Pages project that keeps serving the last publication, DNS, app data) with what to do about each, the API keys it revokes, a `digest` of all of it, and `confirm` — exactly what delete_site needs. Requires an owner of the organization that owns the site, through their own MCP connection or personal API token; organization/site API keys, administrators, editors and shares are refused (403 owner_authority_required). Before calling delete_site, show the inventory to the owner and get their explicit confirmation naming this site.',
+      'Step 1 of permanently deleting an ARCHIVED site. Writes nothing. Returns what deletion would remove (document counts per collection and per version), `blockers` (not_archived, domain_serving, shared_with_other_orgs, media_present — run purge_site_media first, hosting_service_unavailable), `untouched` resources in the owner\'s own accounts that deletion leaves alone (Git repository, a Cloudflare Pages project Typeroll did not create for this site and that keeps serving the last publication, DNS, app data) with what to do about each, `also_removed` resources outside Typeroll that deletion also removes (the Pages project Typeroll created for this site, with its generated test addresses), the API keys it revokes, a `digest` of all of it, and `confirm` — exactly what delete_site needs. Requires an owner of the organization that owns the site, through their own MCP connection or personal API token; organization/site API keys, administrators, editors and shares are refused (403 owner_authority_required). Before calling delete_site, show the inventory to the owner and get their explicit confirmation naming this site.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'deletion'))),
   },
   {
     name: 'delete_site',
     description:
-      'Step 2: PERMANENTLY delete this archived site and all its content. Irreversible. Call only after get_site_deletion_inventory and after the organization owner has explicitly confirmed that inventory for this exact site in the conversation; never infer consent and never delete a site the owner did not name. Send the inventory\'s `confirm.body` unchanged: `confirm_site_id` must equal this site\'s id and `confirm_digest` the inventory digest; a changed site answers 409 site_deletion_digest_stale (read the inventory again and re-confirm), a blocked one 409 site_deletion_blocked. Revokes the site\'s API keys first, deletes its documents leaf first and the site last, and writes an audit record (`audit_id`). HTTP 202 `in_progress` means a large site is not finished: call again with the same arguments (no new confirmation needed; an interrupted deletion cannot be restored, only finished). The answer lists `untouched` resources in the owner\'s accounts — tell the owner about them. Same authority as get_site_deletion_inventory.',
+      'Step 2: PERMANENTLY delete this archived site and all its content. Irreversible. Call only after get_site_deletion_inventory and after the organization owner has explicitly confirmed that inventory for this exact site in the conversation; never infer consent and never delete a site the owner did not name. Send the inventory\'s `confirm.body` unchanged: `confirm_site_id` must equal this site\'s id and `confirm_digest` the inventory digest; a changed site answers 409 site_deletion_digest_stale (read the inventory again and re-confirm), a blocked one 409 site_deletion_blocked. Revokes the site\'s API keys first, deletes its documents leaf first and the site last, and writes an audit record (`audit_id`). HTTP 202 `in_progress` means a large site is not finished: call again with the same arguments (no new confirmation needed; an interrupted deletion cannot be restored, only finished). The answer lists `untouched` resources in the owner\'s accounts and, in `pages_project`, whether the site\'s own Pages project was removed or left and why — tell the owner about them. HTTP 503 with `retryable: true` (a hosting service or Cloudflare did not answer) changed none of the content: call again with the same arguments. In the portal an owner can instead delete a site in one step under Site settings › Advanced. Same authority as get_site_deletion_inventory.',
     inputSchema: {
       confirm_site_id: z.string().min(1).describe('This site\'s id, exactly. From the inventory\'s confirm.body.'),
       confirm_digest: z.string().min(1).describe('The inventory digest the owner confirmed. From the inventory\'s confirm.body.'),

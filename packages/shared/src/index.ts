@@ -41,6 +41,7 @@ export * from './integrations.js';
 export * from './connectors.js';
 export { CONNECTOR_CATALOG } from './connector-catalog.generated.js';
 export * from './site-lifecycle.js';
+export * from './site-kind.js';
 export * from './publishing-mode.js';
 export * from './page-refs.js';
 export * from './taxonomy.js';

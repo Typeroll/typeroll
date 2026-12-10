@@ -5,13 +5,18 @@
 // sites owned by the issuing org plus sites shared into it via the cross-org
 // share index. Agents use this as the uniform "discover what I can see"
 // entry point (the MCP stdio server resolves its site binding from it).
+//
+// `?kind=site` lists only ordinary sites and `?kind=demo` only demo sites
+// (Site.kind); without it every site is listed, as before. Each entry
+// carries its `kind`.
 
 import type { APIRoute } from 'astro';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
+import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
 import { personalSites } from '../../../../lib/personal-site-access';
 import { createSite } from '../../../../lib/site-create';
-import { parseNewSiteOptions, SiteIdTakenError, unknownFieldsError } from '../../../../lib/site-create-input';
+import { parseNewSiteKind, parseNewSiteOptions, SiteIdTakenError, unknownFieldsError } from '../../../../lib/site-create-input';
 import { loadNewSiteSource, parseNewSiteFrom, parseNewSiteImportOptions } from '../../../../lib/packages/new-site-source';
 import { apiNewSiteFrom } from '../../../../lib/packages/new-site-requests';
 import { packageApiFailure } from '../../../../lib/packages/package-api';
@@ -21,15 +26,19 @@ import { PackageError } from '../../../../lib/packages/package-zip';
 import { apiUpdatedBy } from '../../../../lib/snippet-write';
 
 /** Every field POST /api/v1/sites accepts; any other is refused with 400. */
-const CREATE_SITE_FIELDS = ['name', 'id', 'domain', 'language', 'from', 'options'] as const;
+const CREATE_SITE_FIELDS = ['name', 'id', 'domain', 'language', 'kind', 'from', 'options'] as const;
 
 export const GET: APIRoute = async ({ request }) => {
   const guard = await requireAnyApiKey(request);
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
-  const allowed = ctx.personalUserId
+  const kindParam = new URL(request.url).searchParams.get('kind');
+  const kind = kindParam === null || kindParam === '' ? null : parseSiteKind(kindParam);
+  if (kindParam && !kind) return apiError(`kind must be one of: ${SITE_KINDS.join(', ')}. Omit it to list every site.`, 400, undefined, { code: 'invalid_kind' });
+  const reachable = ctx.personalUserId
     ? (await personalSites(ctx.personalUserId, ctx.personalAllowedOrgIds)).filter(entry => !ctx.personalAllowedOrgIds || ctx.personalAllowedOrgIds.includes(entry.ownerOrgId))
     : await listAllowedSites(ctx.tokenOrgId, ctx.tokenSiteId);
+  const allowed = kind ? reachable.filter(({ site }) => siteKind(site) === kind) : reachable;
   return apiResponse(ctx, {
     // A site id is unique within an organization and not across them, and
     // listAllowedSites already knows which organization owns each entry. The
@@ -43,15 +52,18 @@ export const GET: APIRoute = async ({ request }) => {
       organization_id: ownerOrgId,
       name: site.name,
       domain: (site as { domain?: string }).domain,
+      kind: siteKind(site),
       urls: publicUrlsFor(site),
     })),
   });
 };
 
 // POST /api/v1/sites — create + bootstrap a new site in the token's org.
-// Body: { name, id?, domain?, language?, from?, options? }. `id` defaults to
-// the slugified name; `language` (BCP 47, as in PATCH) defaults to the
-// source's language, else "en".
+// Body: { name, id?, domain?, language?, kind?, from?, options? }. `id` defaults
+// to the slugified name; `language` (BCP 47, as in PATCH) defaults to the
+// source's language, else "en". `kind: "demo"` creates a demo site (listed
+// apart until promoted with POST /api/v1/sites/{siteId}/promote); the default
+// "site" is an ordinary site. Either kind starts blank or from `from`.
 //
 // `from` starts the site from a whole-site package or another site instead
 // of the blank starter: { site_id, version? } (a site of the token's own
@@ -80,9 +92,9 @@ export const POST: APIRoute = async ({ request }) => {
     body = await readBoundedRequest(request, MAX_INLINE_PACKAGE_BODY_BYTES, inlinePackageTooLarge, response => response.json()) as Record<string, unknown>;
   } catch (error) {
     if (error instanceof PackageError) return apiError(error.message, error.status, undefined, { code: error.code });
-    return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
+    return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, kind?, from?, options? }.', 400);
   }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, from?, options? }.', 400);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return apiError('Invalid JSON body. Expected { name, id?, domain?, language?, kind?, from?, options? }.', 400);
   const unknown = unknownFieldsError(body, CREATE_SITE_FIELDS);
   if (unknown) return apiError(unknown, 400, undefined, { code: 'unknown_field' });
   const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -90,6 +102,8 @@ export const POST: APIRoute = async ({ request }) => {
   if (!name) return apiError('name is required.', 400);
   const options = parseNewSiteOptions(body);
   if (options.error !== undefined) return apiError(options.error, 400);
+  const kind = parseNewSiteKind(body.kind);
+  if (kind.error !== undefined) return apiError(kind.error, 400, undefined, { code: 'invalid_kind' });
 
   let site: Awaited<ReturnType<typeof createSite>>['site'];
   let startedFrom: Awaited<ReturnType<typeof createSite>>['started_from'];
@@ -111,7 +125,7 @@ export const POST: APIRoute = async ({ request }) => {
       return apiError('options apply only with from.', 400, undefined, { code: 'site_source_invalid' });
     }
     ({ site, started_from: startedFrom } = await createSite({
-      orgId: ctx.tokenOrgId, name, domain, id: options.id, language: options.language, ...(start ? { from: start } : {}), actor: apiUpdatedBy(ctx.keyPrefix),
+      orgId: ctx.tokenOrgId, name, domain, id: options.id, language: options.language, ...(kind.kind ? { kind: kind.kind } : {}), ...(start ? { from: start } : {}), actor: apiUpdatedBy(ctx.keyPrefix),
     }));
   } catch (error) {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });
@@ -130,11 +144,12 @@ export const POST: APIRoute = async ({ request }) => {
         name: site.name,
         domain: (site as { domain?: string }).domain,
         language: site.language ?? 'en',
+        kind: siteKind(site),
         urls: publicUrlsFor(site),
       },
       ...(startedFrom ? { started_from: startedFrom } : {}),
     },
     201,
-    { name, domain, ...(options.id ? { id: options.id } : {}), ...(options.language ? { language: options.language } : {}), ...(fromAudit ? { from: fromAudit } : {}) },
+    { name, domain, ...(options.id ? { id: options.id } : {}), ...(options.language ? { language: options.language } : {}), ...(kind.kind ? { kind: kind.kind } : {}), ...(fromAudit ? { from: fromAudit } : {}) },
   );
 };

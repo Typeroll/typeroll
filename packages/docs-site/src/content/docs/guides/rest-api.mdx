@@ -62,7 +62,9 @@ With a personal API token:
      https://app.typeroll.com/api/v1/organizations
    ```
 
-2. List the sites you can reach. Each site includes its `organization_id`:
+2. List the sites you can reach. Each site includes its `organization_id` and
+   its `kind` (`site`, or `demo` for a [demo site](../demo-sites/); add
+   `?kind=site` or `?kind=demo` to list only one of them):
 
    ```bash
    curl -H "Authorization: Bearer $TYPEROLL_TOKEN" \

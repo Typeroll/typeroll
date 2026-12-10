@@ -138,6 +138,7 @@ export function effectFor(name: string): ToolEffect {
     || name === 'define_site_fields'
     || name === 'archive_site'
     || name === 'restore_site'
+    || name === 'promote_demo_site'
     || name === 'purge_site_media'
     || name === 'replace_media'
     // Publishing a PDF makes it public like a deploy; the routes require Site admin.
