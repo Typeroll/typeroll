@@ -515,6 +515,72 @@ export function matchFontWeight(wanted: number, available: readonly number[]): n
   return above[0] ?? below[0];
 }
 
+// ── Weights a style asks for ──────────────────────────────────────────────
+
+const STYLE_ROLE_FONT: Readonly<Record<string, SiteFontRole>> = { h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', body: 'body', lead: 'body', small: 'body', quote: 'body' };
+
+/** A weight a style sets that its font family does not have. */
+export interface StyleWeightGap {
+  /** `base` or a breakpoint. */
+  where: string;
+  role: SiteFontRole;
+  family: string;
+  weight: number;
+  /** The family's weights (a variable family: the ends of its range). */
+  available: number[];
+  /** The weight the browser shows instead (a heavier one is faked from it). */
+  nearest: number;
+}
+
+/**
+ * Weights a style sets that the family of its font role lacks. Only catalog
+ * families are known: an uploaded or font-service family, or one outside the
+ * catalog, is never reported. The font is the style's own `font`, else the
+ * role's natural one (headings: heading; body, lead, small, quote: body).
+ */
+export function styleFontWeightGaps(style: Pick<SiteStyle, 'role' | 'base' | 'at'>, fonts: FontSettings | undefined): StyleWeightGap[] {
+  const families = fontRoleFamilies(fonts);
+  const services = new Set((Array.isArray(fonts?.services) ? fonts!.services : []).flatMap(service => service.families ?? []).map(name => name.toLowerCase()));
+  const gaps: StyleWeightGap[] = [];
+  let font: StyleProps['font'] | undefined;
+  const layers: Array<[string, StyleProps | undefined]> = [['base', style.base], ...(['tablet', 'laptop', 'desktop', 'wide'] as const).map(bp => [bp, style.at?.[bp]] as [string, StyleProps | undefined])];
+  for (const [where, props] of layers) {
+    if (!props) continue;
+    font = props.font ?? font;
+    if (props.weight === undefined) continue;
+    const role = font && font !== 'inherit' ? font : font === 'inherit' ? undefined : STYLE_ROLE_FONT[style.role ?? ''];
+    const family = role ? families[role] : undefined;
+    const catalog = family && !services.has(family.toLowerCase()) ? catalogFont(family) : undefined;
+    if (!role || !catalog) continue;
+    const available = catalog.variable ? [...catalog.variable] : [...catalog.weights];
+    const ok = catalog.variable ? props.weight >= catalog.variable[0] && props.weight <= catalog.variable[1] : catalog.weights.includes(props.weight);
+    if (!ok) gaps.push({ where, role, family: catalog.family, weight: props.weight, available, nearest: matchFontWeight(props.weight, catalog.variable ? [] : catalog.weights) ?? Math.min(Math.max(props.weight, catalog.variable?.[0] ?? 100), catalog.variable?.[1] ?? 900) });
+  }
+  return gaps;
+}
+
+/** Readable notes for `styleFontWeightGaps`, e.g. in a style write's `warnings`. */
+export function styleFontWeightWarnings(style: Pick<SiteStyle, 'name' | 'role' | 'base' | 'at'>, fonts: FontSettings | undefined): string[] {
+  return styleFontWeightGaps(style, fonts).map(gap => `${style.name} (${gap.where}): weight ${gap.weight} is not available in ${gap.family}, the ${gap.role} font (${gap.available.join(gap.available.length === 2 && catalogFont(gap.family)?.variable ? '–' : ', ')}). Browsers show ${gap.nearest}${gap.weight >= 600 && gap.nearest < 600 ? ' or fake a bold from it' : ''}. Set weight ${gap.nearest}, or choose a ${gap.role} font with weight ${gap.weight}.`);
+}
+
+/**
+ * The style with each weight its font lacks set to the weight browsers would
+ * show instead, so a heading in a single-weight display font is not faked
+ * bold. For styles being created from the standard set only; existing styles
+ * are reported (`styleFontWeightWarnings`), never changed.
+ */
+export function withAvailableWeights<T extends Pick<SiteStyle, 'role' | 'base' | 'at'>>(style: T, fonts: FontSettings | undefined): { style: T; gaps: StyleWeightGap[] } {
+  const gaps = styleFontWeightGaps(style, fonts);
+  if (!gaps.length) return { style, gaps };
+  const fix = (where: string, props: StyleProps | undefined) => {
+    const gap = gaps.find(candidate => candidate.where === where);
+    return gap && props ? { ...props, weight: gap.nearest } : props;
+  };
+  const at = style.at ? Object.fromEntries(Object.entries(style.at).map(([bp, props]) => [bp, fix(bp, props)])) : undefined;
+  return { style: { ...style, base: fix('base', style.base)!, ...(at ? { at } : {}) }, gaps };
+}
+
 // ── The plan ──────────────────────────────────────────────────────────────
 
 export type FontSource = 'google' | 'upload' | 'service' | 'system';

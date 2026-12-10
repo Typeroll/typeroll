@@ -82,6 +82,19 @@ CSS variable), add it per role with `fonts.load`:
 }
 ```
 
+### Weights a family does not have
+
+A weight the family does not have cannot load. The browser shows the nearest
+weight, and for a bold it fakes one by smearing the letters. Saving a style,
+listing the styles and changing the fonts return a warning for each style
+weight the family of its font lacks, such as weight 700 in a heading font that
+only has 400. Adding the standard styles sets such a weight to the one the
+family shows and lists the style in `adjusted`. Only families from the font
+catalog are checked; uploaded and font-service families are not.
+
+From render version 33 headings whose font has no weight of 600 or more show
+the heaviest weight it has instead of a faked bold.
+
 ## The Fonts library
 
 The Fonts library holds the site's own font files, separate from the media

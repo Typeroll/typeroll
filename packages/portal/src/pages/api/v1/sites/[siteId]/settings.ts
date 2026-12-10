@@ -30,7 +30,7 @@
 // administrator or builder). An app installation writes it only with the
 // `site:handover` scope, which reads the settings and writes that key alone.
 
-import { footerSpacingError } from '@typeroll/shared';
+import { footerSpacingError, styleFontWeightWarnings } from '@typeroll/shared';
 import type { APIRoute } from 'astro';
 import { apiCanDesign, apiError, apiResponse, requireApiKey } from '../../../../../lib/api-auth';
 import { DESIGN_SETTINGS_KEYS } from '../../../../../lib/site-settings-sections';
@@ -393,6 +393,11 @@ export const PATCH: APIRoute = async ({ request, params }) => {
       && !(THEME_COLOR_KEYS as readonly string[]).includes(key) && !(ON_COLOR_TOKENS as readonly string[]).includes(key)).map(([key]) => key);
     const version = resolveRenderVersion(update.render_version ?? existing.render_version);
     if (own.length && version < OWN_PALETTE_RENDER_VERSION) warnings.push(`Blocks and styles cannot use these colours at render version ${version}: ${own.join(', ')}. They use ${THEME_COLOR_KEYS.join(', ')}. From render version ${OWN_PALETTE_RENDER_VERSION} every colour of your own is written as --color-<name> and colour fields accept its name. Send null to remove a colour of your own.`);
+  }
+  // New fonts: say which style weights the families lack (browsers show another weight or fake a bold).
+  if (update.fonts) {
+    const { styles, fonts } = await readStyles(ctx);
+    warnings.push(...styles.flatMap(style => styleFontWeightWarnings(style, fonts)).map(note => `Style weight with the new fonts: ${note}`));
   }
   if (update.colors || update.render_version !== undefined) {
     const { styles, colors, renderVersion, registry } = await readStyles(ctx);

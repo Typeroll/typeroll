@@ -45,6 +45,18 @@ const eyebrow = { id: 'eyebrow', name: 'Överrubrik', targets: ['text', 'heading
 describe('style library API', () => {
   beforeEach(async () => { await resetDatastore(); });
 
+  it('adds standard headings at a weight the heading font has and reports weights it lacks', async () => {
+    await setup({ fonts: { heading: 'Abril Fatface', body: 'Inter', size_base: 16 } as SiteSettings['fonts'] });
+    const added = await (await call('standard', 'POST', '/standard', {}, {})).json() as { styles: SiteStyle[]; adjusted: string[]; warnings: string[] };
+    expect(added.styles.find(style => style.role === 'h1')?.base.weight).toBe(400);
+    expect(added.adjusted).toContain('h1');
+    expect(added.warnings.join('\n')).toContain('Abril Fatface, the heading font, has no weight 700');
+    const bold = await (await call('index', 'POST', '', {}, { id: 'bold-title', name: 'Bold title', role: undefined, targets: ['heading'], base: { font: 'heading', weight: 800 } })).json() as { warnings: string[] };
+    expect(bold.warnings.join('\n')).toContain('weight 800 is not available in Abril Fatface');
+    const list = await (await call('index', 'GET', '')).json() as { warnings: string[] };
+    expect(list.warnings.join('\n')).toContain('Bold title (base): weight 800');
+  });
+
   it('checks a light text style on its surface and removes the surface with null', async () => {
     await setup();
     const onDark = { id: 'on-dark', name: 'On dark', targets: ['text'], base: { color: '#ffffff' } };

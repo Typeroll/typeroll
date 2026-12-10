@@ -17,10 +17,13 @@ import {
   styleContrastReport,
   stylePartErrors,
   styleDefaultRoleSurfaces,
+  styleFontWeightWarnings,
   stylePartSurfaces,
+  withAvailableWeights,
   validateSiteStyle,
   type BlockType,
   type SiteColors,
+  type SiteSettings,
   type SiteStyle,
   type StyleProps,
 } from '@typeroll/shared';
@@ -44,13 +47,15 @@ export interface StyleSite {
   colors: SiteColors;
   renderVersion: number;
   registry?: Registry;
+  /** The site's font families, to report weights a style's font lacks. */
+  fonts?: SiteSettings['fonts'];
 }
 
 export async function readStyles(ctx: StyleCtx): Promise<StyleSite & { styles: SiteStyle[]; registry: Registry }> {
   const settings = (await vstore.settings(ctx.orgId, ctx.siteId, ctx.versionId)) ?? defaultSiteSettings;
   const styles = (Array.isArray(settings.styles) ? settings.styles : []).flatMap(value => validateSiteStyle(value, { colorNames: 'any' }).style ?? []);
   const registry = await siteBlockRegistry(ctx);
-  return { styles, colors: siteColors(settings.colors), renderVersion: resolveRenderVersion(settings.render_version), registry };
+  return { styles, colors: siteColors(settings.colors), renderVersion: resolveRenderVersion(settings.render_version), registry, fonts: settings.fonts };
 }
 
 /**
@@ -81,12 +86,21 @@ export function libraryProblems(styles: SiteStyle[], colors: SiteColors, renderV
   ];
 }
 
-/** Readability notes that do not block saving: text below its APCA level that meets WCAG 2 AA. */
-export function libraryWarnings(styles: SiteStyle[], colors: SiteColors, renderVersion = 1, registry?: Registry): string[] {
-  return styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).warnings);
+/**
+ * Notes that do not block saving: text below its APCA level that meets WCAG
+ * 2 AA, and with the site's fonts a weight the style's font does not have.
+ */
+export function libraryWarnings(styles: SiteStyle[], colors: SiteColors, renderVersion = 1, registry?: Registry, fonts?: SiteSettings['fonts']): string[] {
+  return [
+    ...styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).warnings),
+    ...(fonts ? styles.flatMap(style => styleFontWeightWarnings(style, fonts)) : []),
+  ];
 }
 
-const warningsFor = (style: SiteStyle, site: StyleSite, library: readonly SiteStyle[] = []) => contrastOf(style, site.colors, site.renderVersion, site.registry, library).warnings;
+const warningsFor = (style: SiteStyle, site: StyleSite, library: readonly SiteStyle[] = []) => [
+  ...contrastOf(style, site.colors, site.renderVersion, site.registry, library).warnings,
+  ...styleFontWeightWarnings(style, site.fonts),
+];
 
 /**
  * Save a library. The block parts of the written style must exist; a stale
@@ -191,7 +205,10 @@ export async function applyStandardStyles(ctx: StyleCtx, opts: { overwrite?: boo
   for (const original of standardStylesFor(site.renderVersion)) {
     const index = next.findIndex(style => style.role === original.role);
     if (index >= 0 && !opts.overwrite) continue;
-    const { style: standard, notes } = readableOnPalette(original, site);
+    const readable = readableOnPalette(original, site);
+    // A weight the site's font lacks is set to the one browsers would show, instead of a faked bold.
+    const { style: standard, gaps } = withAvailableWeights(readable.style, site.fonts);
+    const notes = [...readable.notes, ...gaps.map(gap => `${original.name} (${gap.where}): ${gap.family}, the ${gap.role} font, has no weight ${gap.weight}; added with weight ${gap.nearest}, the weight browsers show.`)];
     if (notes.length) adjusted.push(original.id);
     warnings.push(...notes, ...warningsFor(standard, site, index >= 0 ? next.map((style, i) => i === index ? standard : style) : [...next, standard]));
     if (index >= 0) {
