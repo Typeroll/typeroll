@@ -13,6 +13,7 @@ import { pageAddress } from '../../../../../lib/page-fields';
 import { paths, resolveRenderVersion, structureLocked } from '@typeroll/shared';
 import type { Page, SiteVersion } from '@typeroll/shared';
 import { canUseAiChat } from '../../../../../lib/ai/organization-ai';
+import { canUseSiteAi } from '../../../../../lib/site-authority';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -60,7 +61,7 @@ const globalBlocks = (await vstore.partials(orgId, siteId, versionId)).filter(pa
   .sort((a, b) => a.name.localeCompare(b.name));
 const blockTemplates = await listBlockTemplates({ orgId, siteId });
 // The editor's AI panel follows the same rule as the AI chat page.
-const aiChatEnabled = await canUseAiChat({ orgId, siteId }, permission);
+const aiChatEnabled = canUseSiteAi(ctx) && await canUseAiChat({ orgId, siteId }, permission);
 
 // Set by the New page form when the title-derived slug was already in use.
 const requestedSlug = Astro.url.searchParams.get('slug_adjusted');

@@ -22,11 +22,16 @@ const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { session, site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
+// A site member never sees the organization's integrations, email delivery,
+// keys, sharing or the site's lifecycle (lib/site-member-surface.ts).
+const siteMember = ctx.access === 'site_member';
+const sections = siteMember ? SITE_SETTINGS_SECTIONS.filter(item => item.id !== 'integrations' && item.id !== 'advanced') : SITE_SETTINGS_SECTIONS;
 const requestedSection = Astro.url.searchParams.get('section');
-const section = isSiteSettingsSection(requestedSection) ? requestedSection : 'general';
+const section = isSiteSettingsSection(requestedSection) && sections.some(item => item.id === requestedSection) ? requestedSection : 'general';
 const sectionInfo = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
 
-const membership = session.orgId === orgId ? await organizationMembership(session.userId, orgId) : null;
+// The caller's role in the owning organization; none for a share or a site member.
+const membership = ctx.access === 'organization' ? await organizationMembership(session.userId, orgId) : null;
 const canManagePublishing = membership?.role === 'owner' || membership?.role === 'admin';
 // Same gate as /api/sites/{siteId}/deletion: an owner of the organization that owns the site.
 const canDeleteSite = ctx.is_owner && membership?.role === 'owner';
@@ -65,10 +70,10 @@ const siteImageFields = [
 
   <div class="settings-navigation">
     <nav aria-label="Site settings sections">
-      {SITE_SETTINGS_SECTIONS.map(item => <a href={`?section=${item.id}`} data-settings-link={item.id} aria-current={section === item.id ? 'page' : undefined}>{item.label}<span data-settings-dirty={item.id} hidden aria-label="Unsaved changes"> •</span></a>)}
+      {sections.map(item => <a href={`?section=${item.id}`} data-settings-link={item.id} aria-current={section === item.id ? 'page' : undefined}>{item.label}<span data-settings-dirty={item.id} hidden aria-label="Unsaved changes"> •</span></a>)}
     </nav>
     <div class="settings-mobile-nav field"><label for="settings-section">Settings section</label>
-      <select id="settings-section">{SITE_SETTINGS_SECTIONS.map(item => <option value={item.id} selected={item.id === section}>{item.label}</option>)}</select>
+      <select id="settings-section">{sections.map(item => <option value={item.id} selected={item.id === section}>{item.label}</option>)}</select>
     </div>
   </div>
   <p class="muted" id="settings-description">{sectionInfo.description}</p>
@@ -594,6 +599,18 @@ const siteImageFields = [
   </div>
 
   <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
+    <div class="card stack" data-site-people-card>
+      <h2 style="font-size: 1.125rem; margin: 0;">People</h2>
+      <p class="muted text-sm" style="margin: 0;">
+        {siteMember ? 'Your access to this site, and leaving it.' : 'Invite people to this site only. They do not join the organization and see none of its other sites or settings.'}
+      </p>
+      <div>
+        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : 'Manage people →'}</a>
+      </div>
+    </div>
+  </div>
+
+  {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">External access</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -603,7 +620,7 @@ const siteImageFields = [
         <a href={`/app/sites/${siteId}/settings/api-keys`} class="btn">Manage API keys →</a>
       </div>
     </div>
-  </div>
+  </div>}
 
   <div data-settings-section="integrations" hidden={section !== 'integrations'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
@@ -643,7 +660,7 @@ const siteImageFields = [
     </div>
   </div>
 
-  <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
+  {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">Sharing</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -653,7 +670,7 @@ const siteImageFields = [
         <a href={`/app/sites/${siteId}/settings/sharing`} class="btn">Manage sharing →</a>
       </div>
     </div>
-  </div>
+  </div>}
   {ctx.design && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
       <h2 style="font-size: 1.125rem; margin: 0;">Handover</h2>

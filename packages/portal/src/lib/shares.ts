@@ -171,6 +171,20 @@ export async function updateShare(
   };
 }
 
+/**
+ * The shares a caller may list: every share for the owning organization,
+ * only its own for an organization the site is shared with (an admin share
+ * must not learn who else the owner shares the site with).
+ */
+export function sharesVisibleTo<T extends Pick<SiteShare, 'shared_with_org_id'>>(
+  caller: { is_owner: boolean; session: { orgId?: string } },
+  shares: T[],
+): T[] {
+  if (caller.is_owner) return shares;
+  const own = caller.session.orgId;
+  return own ? shares.filter(share => share.shared_with_org_id === own) : [];
+}
+
 /** List shares granted on a single site (canonical records, including revoked). */
 export async function listSharesForSite(
   ownerOrgId: string,

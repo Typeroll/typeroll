@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
-export type CorePersona = 'owner' | 'editor' | 'viewer' | 'outsider' | 'pending';
+export type CorePersona = 'owner' | 'editor' | 'viewer' | 'outsider' | 'pending' | 'site_editor' | 'site_guest';
 
 const CREDENTIAL_KEYS: Record<CorePersona, { email: string; password: string }> = {
   owner: { email: 'TYPEROLL_E2E_OWNER_EMAIL', password: 'TYPEROLL_E2E_OWNER_PASSWORD' },
@@ -9,6 +9,9 @@ const CREDENTIAL_KEYS: Record<CorePersona, { email: string; password: string }> 
   viewer: { email: 'TYPEROLL_E2E_VIEWER_EMAIL', password: 'TYPEROLL_E2E_VIEWER_PASSWORD' },
   outsider: { email: 'TYPEROLL_E2E_OUTSIDER_EMAIL', password: 'TYPEROLL_E2E_OUTSIDER_PASSWORD' },
   pending: { email: 'TYPEROLL_E2E_PENDING_EMAIL', password: 'TYPEROLL_E2E_PENDING_PASSWORD' },
+  // Local only until their remote accounts have credentials (config/e2e-personas.json).
+  site_editor: { email: 'TYPEROLL_E2E_SITE_EDITOR_EMAIL', password: 'TYPEROLL_E2E_SITE_EDITOR_PASSWORD' },
+  site_guest: { email: 'TYPEROLL_E2E_SITE_GUEST_EMAIL', password: 'TYPEROLL_E2E_SITE_GUEST_PASSWORD' },
 };
 
 function required(key: string): string {

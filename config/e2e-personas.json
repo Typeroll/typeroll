@@ -5,7 +5,9 @@
     "owner_org_id": "e2e-core",
     "site_id": "e2e-core-site",
     "viewer_org_id": "e2e-viewer",
-    "outsider_org_id": "e2e-outsider"
+    "outsider_org_id": "e2e-outsider",
+    "other_site_id": "e2e-core-other-site",
+    "guest_org_id": "e2e-guest"
   },
   "personas": [
     {
@@ -57,6 +59,44 @@
       "site_permission": "pending",
       "email_env": "TYPEROLL_E2E_PENDING_EMAIL",
       "password_env": "TYPEROLL_E2E_PENDING_PASSWORD"
+    },
+    {
+      "id": "site_editor",
+      "managed_by": "core",
+      "uid": "typeroll-e2e-site-editor",
+      "org_id": null,
+      "member_role": null,
+      "site_permission": "write",
+      "site_member": {
+        "role": "editor",
+        "capabilities": [
+          "dns"
+        ]
+      },
+      "environments": [
+        "local"
+      ],
+      "email_env": "TYPEROLL_E2E_SITE_EDITOR_EMAIL",
+      "password_env": "TYPEROLL_E2E_SITE_EDITOR_PASSWORD"
+    },
+    {
+      "id": "site_guest",
+      "managed_by": "core",
+      "uid": "typeroll-e2e-site-guest",
+      "org_id": "e2e-guest",
+      "member_role": "owner",
+      "site_permission": "read",
+      "site_member": {
+        "role": "viewer",
+        "capabilities": [
+          "forms"
+        ]
+      },
+      "environments": [
+        "local"
+      ],
+      "email_env": "TYPEROLL_E2E_SITE_GUEST_EMAIL",
+      "password_env": "TYPEROLL_E2E_SITE_GUEST_PASSWORD"
     },
     {
       "id": "operator",

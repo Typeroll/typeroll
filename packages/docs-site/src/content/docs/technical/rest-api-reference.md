@@ -208,6 +208,14 @@ Turn Analytics on or off for the chosen Sites of the Organization (at most 50 pe
 | --- | --- | --- | --- | --- |
 | `sites` | body | object[] | yes | Sites to change, by site_id from list_organization_analytics. |
 
+### `list_organization_site_members`
+
+`GET /api/v1/organization/site-members`
+
+Permission: `admin`
+
+Everyone who has access to one of the Organization's sites as a site member, grouped by person with their sites, roles and capabilities, and the active site invites. Owners and administrators (or an organization API key). Organization members are listed by list_organization_members.
+
 ### `list_organization_api_keys`
 
 `GET /api/v1/organization/api-keys`
@@ -2401,6 +2409,94 @@ Remove published copies of media that is ALREADY DELETED from the library (delet
 | `scan_publications` | body | boolean | no | Default true: read this site's publication manifests to find copies by media id. false: use tombstones and urls only. |
 | `publications_after` | body | string | no | `publications.next` from the previous call: read the next batch of older publications. |
 | `purge_prefixes` | body | boolean | no | true: after the file purge, also purge each copy's base by URL prefix on every media host (covers query-string variants and URLs nobody recorded). When the zone refuses a prefix purge, the file purge stands and `cache.prefixes` says so. |
+
+## Site: Members
+
+### `list_site_members`
+
+`GET /api/v1/sites/{siteId}/members`
+
+Permission: `admin`
+
+List the people who have access to this Site only (site members, not members of its organization) and the Site's invites: members [{ user_id, email, display_name, role, capabilities, added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
+
+### `invite_site_member`
+
+`POST /api/v1/sites/{siteId}/members/invites`
+
+Permission: `admin`
+
+Invite a person by email to this one Site, without making them a member of the organization. They get an email from Typeroll with a link (used once, bound to the address, valid ttl_days 1–30, default 7), sign in or create an account and see only this Site. Returns invite_url too. Owners and administrators of the owning organization only. Confirm the email address, role and capabilities with the user first; never invite anyone the user did not name. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `email` | body | string | yes |  |
+| `role` | body | "viewer" \| "editor" \| "builder" | no | Default editor. |
+| `capabilities` | body | "publish" \| "dns" \| "forms"[] | no | Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions). |
+| `ttl_days` | body | integer | no |  |
+| `send_email` | body | boolean | no | Default true. False only returns the link. |
+
+### `resend_site_member_invite`
+
+`POST /api/v1/sites/{siteId}/members/invites/{invite_id}/resend`
+
+Permission: `admin`
+
+Email an active invite to this Site again (same link). Owners and administrators of the owning organization.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `invite_id` | path | string | yes | Invite id from list_site_members. |
+
+### `revoke_site_member_invite`
+
+`DELETE /api/v1/sites/{siteId}/members/invites/{invite_id}`
+
+Permission: `admin`
+
+Revoke an active invite to this Site; its link stops working at once. Owners and administrators of the owning organization.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `invite_id` | path | string | yes | Invite id from list_site_members. |
+
+### `update_site_member`
+
+`PATCH /api/v1/sites/{siteId}/members/{user_id}`
+
+Permission: `admin`
+
+Change a site member's role and/or capabilities on this Site. capabilities replaces the whole list. Takes effect on their next request. Owners and administrators of the owning organization. Site roles: viewer (reads), editor (edits content), builder (content and the Site's design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `user_id` | path | string | yes | user_id from list_site_members. |
+| `role` | body | "viewer" \| "editor" \| "builder" | no |  |
+| `capabilities` | body | "publish" \| "dns" \| "forms"[] | no | Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions). |
+
+### `remove_site_member`
+
+`DELETE /api/v1/sites/{siteId}/members/{user_id}`
+
+Permission: `write`
+
+Remove a site member from this Site; their access ends at once, in the portal, the API and MCP. Owners and administrators of the owning organization; a site member may remove themselves (leave).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `user_id` | path | string | yes | user_id from list_site_members. |
+
+### `read_site_member_audit`
+
+`GET /api/v1/sites/{siteId}/members/audit`
+
+Permission: `admin`
+
+Who invited, changed and removed whom on this Site, newest first (kept two years). Owners and administrators of the owning organization.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `limit` | query | integer | no |  |
 
 ## Site: Menus
 

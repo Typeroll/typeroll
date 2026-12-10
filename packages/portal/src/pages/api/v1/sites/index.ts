@@ -11,6 +11,7 @@
 // carries its `kind`.
 
 import type { APIRoute } from 'astro';
+import type { SiteMemberGrant } from '../../../../lib/site-authority';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
 import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
@@ -24,6 +25,9 @@ import { inlinePackageTooLarge, MAX_INLINE_PACKAGE_BODY_BYTES, readBoundedReques
 import type { NewSiteFrom } from '../../../../lib/packages/new-site-source';
 import { PackageError } from '../../../../lib/packages/package-zip';
 import { apiUpdatedBy } from '../../../../lib/snippet-write';
+
+const siteMemberOf = (entry: object): SiteMemberGrant | null =>
+  'siteMember' in entry && entry.siteMember ? entry.siteMember as SiteMemberGrant : null;
 
 /** Every field POST /api/v1/sites accepts; any other is refused with 400. */
 const CREATE_SITE_FIELDS = ['name', 'id', 'domain', 'language', 'kind', 'from', 'options'] as const;
@@ -46,14 +50,18 @@ export const GET: APIRoute = async ({ request }) => {
     // call for a caller to learn where it is pointed was the one that could
     // not answer. It matters most for a shared-in site, whose owner is not
     // the token's organization.
-    sites: allowed.map(({ site, ownerOrgId, permission }) => ({
-      permission,
-      id: site.id,
-      organization_id: ownerOrgId,
-      name: site.name,
-      domain: (site as { domain?: string }).domain,
-      kind: siteKind(site),
-      urls: publicUrlsFor(site),
+    sites: allowed.map((entry) => ({
+      permission: entry.permission,
+      id: entry.site.id,
+      organization_id: entry.ownerOrgId,
+      // How a personal connection reaches the site; a site member sees its
+      // role and capabilities so an agent knows what it may do there.
+      ...('access' in entry ? { access: entry.access } : {}),
+      ...(siteMemberOf(entry) ? { site_role: siteMemberOf(entry)!.role, capabilities: siteMemberOf(entry)!.capabilities } : {}),
+      name: entry.site.name,
+      domain: (entry.site as { domain?: string }).domain,
+      kind: siteKind(entry.site),
+      urls: publicUrlsFor(entry.site),
     })),
   });
 };

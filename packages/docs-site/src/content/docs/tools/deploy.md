@@ -13,6 +13,10 @@ Deploy the site.
 
 Ask the agent to deploy explicitly after you have reviewed and saved the intended changes.
 
+Publishing needs admin permission on the site, or, for a
+[site member](../../guides/teams-and-roles/#site-members), the `publish`
+capability. `retry_deploy_verification` needs the same.
+
 ### Before you publish
 
 A deploy publishes everything that is saved on the site, not only your own

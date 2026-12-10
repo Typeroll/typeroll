@@ -19,7 +19,7 @@ import { authorizeRequestTiming, measureRequestStep, measureRequestSync, without
 // the same way they do for requireSiteAccess.
 
 import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY, isArchivedSite } from '@typeroll/shared';
-import type { ExtensionScope, MemberRole, Site, SharePermission } from '@typeroll/shared';
+import type { ExtensionScope, MemberRole, Site, SharePermission, SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { json, resolveRequestedVersion, unknownVersionResponse } from './access';
 import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken } from './api-keys';
@@ -28,6 +28,8 @@ import { recordAudit, previewBody, shouldAudit } from './api-audit';
 import { hydrateCanonicalSharedSites } from './shares';
 import { authClientAddress } from './auth-request';
 import { resolvePersonalSite } from './personal-site-access';
+import type { SiteAccessKind, SiteMemberGrant } from './site-authority';
+import { capabilityRefusal, siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surface';
 import { organizationMembership } from './organization-session';
 import { siteDesignAccess } from './member-role';
 
@@ -74,6 +76,14 @@ export interface ApiContext {
    * always designs; check with apiCanDesign.
    */
   design?: boolean;
+  /**
+   * How the caller reached the site: an API key ('key'), a personal
+   * connection through organization membership or a share, or a site member
+   * (a person given this one site). Undefined is treated as 'key'.
+   */
+  access?: SiteAccessKind;
+  /** A site member's role and capabilities (site-authority.ts). */
+  siteMember?: SiteMemberGrant | null;
 }
 
 /**
@@ -507,6 +517,18 @@ export interface RequireApiKeyOptions {
    * rate-limit bucket.
    */
   sideEffectFree?: boolean;
+  /**
+   * The site capability that authorizes this write on its own (publishing
+   * needs `publish`). A site member holding it may write here even when their
+   * role only reads; a read-only token still cannot.
+   */
+  capability?: SiteCapability;
+  /**
+   * The route authorizes the write by who the caller is: a site member
+   * leaving the site. Lets a viewer through the read-only check; the route
+   * must refuse anything but the caller's own record.
+   */
+  siteMemberSelfService?: boolean;
 }
 
 async function resolveApiKey(
@@ -558,6 +580,9 @@ async function resolveApiKey(
     }, 404) };
   }
   const { ownerOrgId, site } = resolved;
+  const personalGrant = 'access' in resolved
+    ? resolved as { access: SiteAccessKind; siteMember?: SiteMemberGrant }
+    : null;
   // A read-only personal token reads, whatever the person's role.
   const permission: SharePermission = verified.readOnly ? 'read' : resolved.permission;
   const declaredMismatch = organizationMismatch(request, ownerOrgId);
@@ -582,7 +607,23 @@ async function resolveApiKey(
   // a write rejected at the share level shouldn't even consume the write
   // bucket. For site-scoped keys permission is always 'admin'.
   const isWrite = request.method !== 'GET' && request.method !== 'HEAD' && !options.sideEffectFree;
-  if (isWrite && permission === 'read') {
+  if (personalGrant?.access === 'site_member') {
+    const surface = siteMemberSurface(url.pathname, personalGrant.siteMember?.capabilities ?? []);
+    if (!surface.allowed) {
+      const body = siteMemberSurfaceRefusal(surface);
+      return { ok: false, response: json(body, 403) };
+    }
+  }
+  const siteMemberMayWrite = personalGrant?.access === 'site_member' && !verified.readOnly && (
+    options.siteMemberSelfService
+    || (options.capability !== undefined && (personalGrant.siteMember?.capabilities ?? []).includes(options.capability)));
+  // A site member without the capability the route names is told which one
+  // is missing, whatever their role, as the portal does.
+  if (personalGrant?.access === 'site_member' && options.capability !== undefined && !verified.readOnly
+    && !(personalGrant.siteMember?.capabilities ?? []).includes(options.capability)) {
+    return { ok: false, response: json(capabilityRefusal(options.capability), 403) };
+  }
+  if (isWrite && permission === 'read' && !siteMemberMayWrite) {
     return { ok: false, response: json({ error: 'This token has read-only access to this site' }, 403) };
   }
   // Same rule as the session API: archived means frozen, not hidden. Without
@@ -628,7 +669,11 @@ async function resolveApiKey(
     ok: true,
     value: {
       orgId: ownerOrgId,
+      // A site member has no organization: '' never equals the owner, so the
+      // owner-side checks (isApiSiteOwner, requireApiCollection) refuse.
       tokenOrgId: 'accessOrgId' in resolved && typeof resolved.accessOrgId === 'string' ? resolved.accessOrgId : verified.orgId,
+      access: personalGrant?.access ?? 'key',
+      siteMember: personalGrant?.siteMember ?? null,
       personalUserId: verified.personalUserId,
       tokenSiteId: verified.siteId,
       siteId: urlSiteId,
@@ -636,7 +681,9 @@ async function resolveApiKey(
       versionId,
       keyPrefix: verified.prefix,
       permission,
-      design: siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
+      design: personalGrant?.siteMember
+        ? permission !== 'read' && personalGrant.siteMember.role === 'builder'
+        : siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
       request,
       path: new URL(request.url).pathname,
     },
@@ -662,7 +709,7 @@ export function apiCanDesign(ctx: Pick<ApiContext, 'permission' | 'design'>): bo
  */
 export function requireApiCollection(ctx: ApiContext): GuardResult<ApiContext> {
   const refused = { ok: false as const, response: apiError('Not found', 404, ctx, { code: 'not_found' }) };
-  if (ctx.orgId !== ctx.tokenOrgId) return refused;
+  if (ctx.access === 'site_member' || ctx.orgId !== ctx.tokenOrgId) return refused;
   if (ctx.extensionIdentity) return ctx.extensionIdentity.extensionId ? { ok: true, value: ctx } : refused;
   if (!ctx.personalUserId && ctx.tokenSiteId !== null) return refused;
   if (!apiCanDesign(ctx)) return refused;
@@ -684,7 +731,7 @@ export function requireApiCollection(ctx: ApiContext): GuardResult<ApiContext> {
  * share recipient could mint one, and it would pass the organization check.
  */
 export async function isApiSiteOwner(ctx: ApiContext): Promise<boolean> {
-  if (ctx.extensionIdentity || ctx.orgId !== ctx.tokenOrgId) return false;
+  if (ctx.extensionIdentity || ctx.access === 'site_member' || ctx.orgId !== ctx.tokenOrgId) return false;
   if (!ctx.personalUserId && ctx.tokenSiteId !== null
     && await apiKeyCreatedOutsideOwner(ctx.orgId, ctx.tokenSiteId, ctx.keyPrefix)) return false;
   return true;

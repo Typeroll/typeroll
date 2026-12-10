@@ -24,7 +24,7 @@ function remoteEnvironment(manifest) {
   const env = {
     TYPEROLL_E2E_API_KEY: `typeroll_live_${'a'.repeat(12)}_${'b'.repeat(48)}`,
   };
-  for (const persona of corePersonas(manifest)) {
+  for (const persona of corePersonas(manifest, 'remote')) {
     env[persona.email_env] = `${persona.id}@self-host.e2e.example.test`;
     env[persona.password_env] = `${persona.id}-` + 'p'.repeat(40);
   }
@@ -74,7 +74,17 @@ function memoryServices() {
 
 test('persona manifest separates Core identities from private Cloud identities', () => {
   const manifest = readPersonaManifest();
-  assert.deepEqual(corePersonas(manifest).map((persona) => persona.id), ['owner', 'editor', 'viewer', 'outsider', 'pending']);
+  assert.deepEqual(corePersonas(manifest).map((persona) => persona.id), ['owner', 'editor', 'viewer', 'outsider', 'pending', 'site_editor', 'site_guest']);
+  // Site-member personas are local until their remote accounts have credentials.
+  assert.deepEqual(corePersonas(manifest, 'remote').map((persona) => persona.id), ['owner', 'editor', 'viewer', 'outsider', 'pending']);
+  assert.throws(
+    () => validatePersonaManifest({ ...manifest, personas: manifest.personas.map((persona) => persona.id === 'site_editor' ? { ...persona, site_member: { role: 'admin', capabilities: [] } } : persona) }),
+    /invalid site membership/,
+  );
+  assert.throws(
+    () => validatePersonaManifest({ ...manifest, personas: manifest.personas.map((persona) => persona.id === 'site_guest' ? { ...persona, org_id: 'e2e-core' } : persona) }),
+    /own organization/,
+  );
   assert.equal(manifest.personas.find((persona) => persona.id === 'operator').managed_by, 'cloud_control_plane');
   assert.equal(manifest.personas.find((persona) => persona.id === 'app_entitled').managed_by, 'cloud_apps');
   assert.throws(
@@ -154,7 +164,7 @@ test('local seeding is idempotent and produces the role and sharing baseline', (
     const first = seedLocalPersonas({ fixtureRoot, now: () => new Date('2026-09-01T00:00:00.000Z') });
     const second = seedLocalPersonas({ fixtureRoot, now: () => new Date('2026-09-01T00:00:00.000Z') });
     assert.deepEqual(second, first);
-    assert.equal(verifyLocalPersonas({ fixtureRoot }).personaCount, 5);
+    assert.equal(verifyLocalPersonas({ fixtureRoot }).personaCount, 7);
     const editor = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-core/members/typeroll-e2e-editor.json'), 'utf8'));
     const share = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'org_share_index/e2e-viewer/shares/e2e-viewer.json'), 'utf8'));
     assert.equal(editor.role, 'editor');
@@ -163,6 +173,21 @@ test('local seeding is idempotent and produces the role and sharing baseline', (
     const site = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-core/sites/e2e-core-site.json'), 'utf8'));
     assert.equal(site.slug, 'e2e-core-site');
     assert.equal(site.domain, undefined);
+    // Site members: the canonical record and both discovery indexes, and no organization membership.
+    const siteEditor = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-core/sites/e2e-core-site/site_members/typeroll-e2e-site-editor.json'), 'utf8'));
+    assert.deepEqual([siteEditor.role, siteEditor.capabilities, siteEditor.owner_org_id], ['editor', ['dns'], 'e2e-core']);
+    assert.equal(fs.existsSync(path.join(fixtureRoot, 'user_site_memberships/typeroll-e2e-site-editor/sites/e2e-core.e2e-core-site.json')), true);
+    assert.equal(fs.existsSync(path.join(fixtureRoot, 'organizations/e2e-core/site_member_index/e2e-core-site.typeroll-e2e-site-editor.json')), true);
+    assert.equal(fs.existsSync(path.join(fixtureRoot, 'organizations/e2e-core/members/typeroll-e2e-site-editor.json')), false);
+    assert.equal(fs.existsSync(path.join(fixtureRoot, 'user_organizations/typeroll-e2e-site-editor.json')), false);
+    const guest = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-core/sites/e2e-core-site/site_members/typeroll-e2e-site-guest.json'), 'utf8'));
+    assert.deepEqual([guest.role, guest.capabilities], ['viewer', ['forms']]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-guest/members/typeroll-e2e-site-guest.json'), 'utf8')).role, 'owner');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-guest.json'), 'utf8')).name, 'Typeroll E2E Guest');
+    const other = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'organizations/e2e-core/sites/e2e-core-other-site.json'), 'utf8'));
+    assert.deepEqual([other.slug, other.name], ['e2e-core-other-site', 'Typeroll E2E Other Site']);
+    fs.rmSync(path.join(fixtureRoot, 'organizations/e2e-core/sites/e2e-core-site/site_members/typeroll-e2e-site-editor.json'));
+    assert.throws(() => verifyLocalPersonas({ fixtureRoot }), /site_members\/typeroll-e2e-site-editor: missing/);
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }
@@ -181,6 +206,9 @@ test('remote seeding upserts stable accounts, membership indexes and documents, 
   assert.equal(memory.state.documents.get('organizations/e2e-core/sites/e2e-core-site/shares/e2e-viewer').permission, 'read');
   assert.deepEqual(memory.state.documents.get('user_organizations/typeroll-e2e-editor/organizations/e2e-core'), { org_id: 'e2e-core' });
   assert.equal(memory.state.documents.has('user_organizations/typeroll-e2e-pending'), false);
+  // Local-only personas and the second fixture site are not seeded remotely.
+  assert.equal([...memory.state.users.keys()].some((uid) => uid.startsWith('typeroll-e2e-site-')), false);
+  assert.equal([...memory.state.documents.keys()].some((documentPath) => documentPath.includes('site_member') || documentPath.includes('e2e-core-other-site') || documentPath.includes('e2e-guest')), false);
   assert.equal(memory.state.documents.get(`api_key_lookup/${'a'.repeat(12)}`).is_test_credential, true);
   assert.equal(memory.state.documents.get('organizations/e2e-core/sites/e2e-core-site').hosting_config, undefined);
 

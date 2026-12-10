@@ -53,9 +53,10 @@ site; it never authorizes switching to another site.
 | Write / editor           | Also create and edit pages, custom block types, shared Page templates and reusable sections. |
 | Site admin               | Also perform site administration permitted by the existing site controls.                    |
 | Organization owner/admin | Also manage organization settings using an explicit organization selection.                  |
+| Site member              | The work their site role allows on the sites they were invited to, plus their capabilities.  |
 
-Access is checked again for each request. Losing membership or a site share
-removes its access; changing a role changes the available actions. Existing
+Access is checked again for each request. Losing membership, a site share or
+a site membership removes its access; changing a role changes the available actions. Existing
 organizations that have not enabled role enforcement retain their portal's
 legacy site permission policy. New organizations enforce roles. Operators of older installations should review
 their existing role configuration before granting editor access.
@@ -65,6 +66,28 @@ assistant to inspect uses and explain the impact first. Creating a custom block
 type is often easier with an AI agent: describe the appearance, editable fields
 and responsive behavior, then review its preview. The visual builder remains
 available for inspection and refinement.
+
+## Site members
+
+People invited to one site as [site members](../teams-and-roles/#site-members)
+connect their own assistant the same way, from **Account → AI connections**,
+also when they belong to no Organization. The connection lists the sites they
+were invited to next to the sites of any Organization they belong to.
+Selecting an invited site returns `access: "site_member"`, the `site_role`
+(`viewer`, `editor` or `builder`) and the `capabilities` (`publish`, `dns`,
+`forms`), so the assistant knows what it may do there.
+
+- A Viewer reads; an Editor edits content; a Builder also changes the design.
+- Publishing needs `publish`, and form submissions need `forms`. A tool that
+  needs a capability the person lacks is refused with a message naming it.
+- Organization settings, the Organization's other sites, API keys, sharing,
+  apps and Extensions, and the built-in AI assistant are not available.
+
+To call the REST API with a personal API token, send the owning
+Organization's id (the site's `organization_id` in `GET /api/v1/sites`) in the
+`Typeroll-Organization` header. A token limited to some Organizations reaches
+only sites owned by those, so it does not reach sites you were invited to by
+another Organization; leave the limit off for them.
 
 ## Instructions without a large context
 

@@ -1,4 +1,5 @@
-import { organizationRequestRefusal } from './organization-access';
+import { currentAccessRequest, organizationRequestRefusal } from './organization-access';
+import { siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surface';
 // Centralized auth, authorization, and JSON-response helpers used by every
 // API route. Routes call requireSession() / requireSiteAccess() and short-
 // circuit if a Response comes back instead of the resource.
@@ -17,6 +18,8 @@ import type { MemberRole, Site, SiteShare, SharePermission, SiteVersion } from '
 import { getSession, isPendingSession, type Session } from './auth';
 import { getStore } from './datastore';
 import { resolveOwnerOrgAccess, siteDesignAccess } from './member-role';
+import { resolveSiteMembership } from './site-member-access';
+import type { SiteMemberGrant } from './site-authority';
 
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; response: Response };
 
@@ -118,8 +121,25 @@ export async function resolveVersionId(
  */
 export type FullSession = Session & { orgId: string };
 
+/**
+ * The session inside a site context. `orgId` is the organization the caller
+ * works in, and is undefined for a person who reached the site only as a
+ * site member and belongs to no organization. It is never the site's owner
+ * when the caller is not a member there: use owner_org_id for data paths and
+ * `access`/`is_owner` for authority.
+ */
+export type SiteSession = Session;
+
 export type SiteContext = {
-  session: FullSession;
+  session: SiteSession;
+  /**
+   * How the caller reached the site: as a member of the owning organization,
+   * through a cross-organization share to the organization they work in, or
+   * as a site member (a person given this one site, not the organization).
+   */
+  access: 'organization' | 'share' | 'site_member';
+  /** The site member's role and capabilities; null unless access is 'site_member'. */
+  site_member: SiteMemberGrant | null;
   site: Site & { id: string };
   versionId: string;
   /**
@@ -354,10 +374,12 @@ export async function loadSiteContext(
   if (!sessionResult.ok) return { redirect: '/login' };
   const session = sessionResult.value;
   // Pending session (no org) → middleware should have redirected; guard here too.
-  if (isPendingSession(session)) return { redirect: '/onboarding' };
-  if (!siteId) return { redirect: '/app' };
-  const ctx = await resolveSiteContext(session as FullSession, siteId, astro.locals.versionId);
+  if (!siteId) return { redirect: isPendingSession(session) ? '/onboarding' : '/app' };
+  const ctx = await resolveSiteContext(session, siteId, astro.locals.versionId);
+  // An organization-less person reaches a site only as its site member.
+  if (!ctx && isPendingSession(session)) return { redirect: '/onboarding' };
   if (ctx && await organizationRequestRefusal(ctx.owner_org_id)) return { redirect: `/app/settings/access?site=${encodeURIComponent(siteId)}` };
+  if (ctx && siteMemberSurfaceDenied(ctx)) return { redirect: `/app/sites/${encodeURIComponent(siteId)}` };
   return ctx ?? { redirect: '/app' };
 }
 
@@ -372,44 +394,62 @@ export async function loadSiteContext(
  * pages would have rendered admin affordances to an editor whose API calls
  * then 403'd.
  */
-async function resolveSiteContext(
-  session: FullSession,
+export async function resolveSiteContext(
+  session: Session,
   siteId: string,
   requestedVersionId: string | undefined,
 ): Promise<SiteContext | null> {
+  // Precedence: the organization the caller works in owns the site, then a
+  // share to that organization, then a site membership of the person.
+  // Returning null doubles as the cross-tenant access denial — callers can't
+  // distinguish "doesn't exist" from "not yours".
+  const viaOrganization = session.orgId ? await resolveOrganizationSiteContext(session as FullSession, siteId) : null;
+  if (viaOrganization) {
+    const versionId = await resolveVersionId(viaOrganization.owner_org_id, siteId, requestedVersionId);
+    return { session, versionId, site_member: null, ...viaOrganization };
+  }
+  // A site member is never a member of the owning organization: is_owner is
+  // false, no organization role is consulted and session.orgId stays the
+  // person's own organization (or undefined).
+  const membership = await resolveSiteMembership(session.userId, siteId);
+  if (!membership) return null;
+  const versionId = await resolveVersionId(membership.ownerOrgId, siteId, requestedVersionId);
+  return {
+    session, site: membership.site, versionId,
+    access: 'site_member', site_member: membership.grant,
+    permission: membership.permission, role: undefined,
+    design: membership.design, owner_org_id: membership.ownerOrgId, is_owner: false,
+  };
+}
+
+async function resolveOrganizationSiteContext(
+  session: FullSession,
+  siteId: string,
+): Promise<Omit<SiteContext, 'session' | 'versionId' | 'site_member'> | null> {
   // Reading the site at the user's org path is the primary authorization
   // check: if the site exists there, the user's org owns it. Firestore
   // security rules can (and should) layer additional checks for direct DB
   // access, but every path-mediated read/write goes through this code path.
-  let site = await getStore().getDoc<Site & { id: string }>(paths.site(session.orgId, siteId));
-  let permission: SharePermission = 'admin';
-  let role: MemberRole | undefined;
-  let owner_org_id = session.orgId;
-
-  if (site) {
+  const owned = await getStore().getDoc<Site & { id: string }>(paths.site(session.orgId, siteId));
+  if (owned) {
     // Owned site — authority comes from the caller's org role. Resolves to
     // 'admin' (today's behaviour) unless the org opted into enforcement.
-    const access = await resolveOwnerOrgAccess(session.orgId, session.userId);
-    permission = access.permission;
-    role = access.role;
-  } else {
-    // Fall back to the cross-org share index. A site not owned by this org
-    // may still be reachable via a SiteShare granting the session's org some
-    // level of access. Returning null here doubles as the cross-tenant access
-    // denial — callers can't distinguish "doesn't exist" from "not yours".
-    const share = await resolveShare(session.orgId, siteId);
-    if (!share) return null;
-    site = await getStore().getDoc<Site & { id: string }>(paths.site(share.owner_org_id, siteId));
-    if (!site) return null;
-    permission = share.permission;
-    owner_org_id = share.owner_org_id;
+    const { permission, role } = await resolveOwnerOrgAccess(session.orgId, session.userId);
+    return {
+      site: owned, access: 'organization', permission, role, owner_org_id: session.orgId,
+      design: siteDesignAccess(permission, role), is_owner: true,
+    };
   }
-
-  const versionId = await resolveVersionId(owner_org_id, siteId, requestedVersionId);
+  // Fall back to the cross-org share index. A site not owned by this org
+  // may still be reachable via a SiteShare granting the session's org some
+  // level of access.
+  const share = await resolveShare(session.orgId, siteId);
+  if (!share) return null;
+  const site = await getStore().getDoc<Site & { id: string }>(paths.site(share.owner_org_id, siteId));
+  if (!site) return null;
   return {
-    session, site, versionId, permission, role, owner_org_id,
-    design: siteDesignAccess(permission, role),
-    is_owner: owner_org_id === session.orgId,
+    site, access: 'share', permission: share.permission, role: undefined, owner_org_id: share.owner_org_id,
+    design: siteDesignAccess(share.permission, undefined), is_owner: false,
   };
 }
 
@@ -424,16 +464,28 @@ export async function requireSiteAccess(
   const sessionResult = await requireSession(cookies);
   if (!sessionResult.ok) return sessionResult;
 
-  // A pending session (no org) cannot access any site.
-  if (isPendingSession(sessionResult.value)) {
+  const ctx = await resolveSiteContext(sessionResult.value, siteId, locals?.versionId);
+  // A pending session (no org) reaches a site only as its site member.
+  if (!ctx && isPendingSession(sessionResult.value)) {
     return { ok: false, response: json({ error: 'Organization not set up' }, 403) };
   }
-
-  const ctx = await resolveSiteContext(
-    sessionResult.value as FullSession, siteId, locals?.versionId,
-  );
   if (!ctx) return { ok: false, response: json({ error: 'Site not found' }, 404) };
   const refusal = await organizationRequestRefusal(ctx.owner_org_id);
   if (refusal) return { ok: false, response: refusal };
+  const surface = siteMemberSurfaceDenied(ctx);
+  if (surface) return { ok: false, response: json(surface, 403) };
   return { ok: true, value: ctx };
+}
+
+/**
+ * The parts of a site a site member never reaches (or reaches only with a
+ * capability), from the request being served. Fails closed: a site member
+ * outside a request scope is refused everything.
+ */
+function siteMemberSurfaceDenied(ctx: SiteContext): ReturnType<typeof siteMemberSurfaceRefusal> | null {
+  if (ctx.access !== 'site_member') return null;
+  const request = currentAccessRequest();
+  if (!request) return { error: 'This part of the site is not available to site members.', code: 'site_member_not_allowed' };
+  const decision = siteMemberSurface(new URL(request.url).pathname, ctx.site_member?.capabilities ?? []);
+  return decision.allowed ? null : siteMemberSurfaceRefusal(decision);
 }

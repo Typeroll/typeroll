@@ -6,6 +6,8 @@ import type { MiddlewareHandler } from 'astro';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
+import { hasSiteMemberships } from './lib/site-member-access';
+import { isSiteMemberAppPath } from './lib/site-member-surface';
 import { serviceRole } from './lib/release';
 import { schedulingMode } from './lib/scheduling/transport';
 import { StorageDocumentError } from './lib/firestore-codec';
@@ -162,7 +164,7 @@ const handleRequest = (async (context, next) => {
       return context.redirect(pathname === '/app' || pathname === '/' ? '/verify-email' : `/verify-email?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
     }
     const session = identity;
-    if (session && !session.orgId) {
+    if (session && !session.orgId && !(isSiteMemberAppPath(pathname) && await hasSiteMemberships(session.userId))) {
       return context.redirect(pathname === '/app' ? '/onboarding' : `/onboarding?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);
     }
 

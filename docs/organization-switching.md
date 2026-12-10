@@ -54,10 +54,35 @@ mutations):
 - `POST /api/orgs/create` and `POST /api/orgs/invite/join`: preserve previous
   memberships and select the new one without changing the signed-in identity.
 
+## Site members
+
+A site member (one site of another organization, without membership there;
+see `packages/portal/src/lib/site-members.ts`) has no selected organization for
+that site. Site access resolves in this order: a site owned by the selected
+organization, a share to it, then the person's own site membership
+(`user_site_memberships/{uid}/sites/*` discovers candidates, the record under
+the site grants access). `session.orgId` is never set to the owner
+organization: it stays the person's own selected organization, or undefined
+for a person without one. The switcher lists only real memberships, and
+switching never adds or removes site-member access; the site's `is_owner` is
+false and no organization role is consulted.
+
+A person without an organization who holds a live site membership may open
+the dashboard, their invited sites and **Account → AI connections**
+(`isSiteMemberAppPath`); every other page still leads to onboarding, where
+they can create an organization (`/onboarding?add=1`). Portal addresses carry
+the site id only, so accepting a second site invite with the same site id from
+another organization is refused (`site_id_conflict`). When the person's own
+organization owns, or is shared, a site with the id of a site they were
+invited to, the portal opens the organization's site; the invited site stays
+reachable through `/api/v1` and MCP with `Typeroll-Organization` naming the
+owner.
+
 ## Verification
 
-The existing local owner, outsider and pending personas are documented in
-`config/e2e-personas.json`. Seed and verify an isolated local fixture tree with
+The existing local owner, outsider and pending personas, and the
+`site_editor` and `site_guest` site-member personas, are documented in
+`config/e2e-personas.json` and `docs/testing.md`. Seed and verify an isolated local fixture tree with
 `npm run e2e:personas -- seed --environment local --fixtures-dir temp/org-personas`
 and `npm run e2e:personas -- verify --environment local --fixtures-dir temp/org-personas`. `organization-switching.spec.ts` creates disposable
 organization data in the E2E fixture tree and exercises desktop/mobile switching,

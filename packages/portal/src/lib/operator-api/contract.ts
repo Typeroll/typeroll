@@ -1,4 +1,8 @@
 import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-run';
+import type {
+  OrganizationSiteInvite, OrganizationSitePerson, SiteInviteSummary, SiteMemberAuditView, SiteMemberSummary,
+} from '../site-members';
+import type { SiteCapability, SiteRole } from '@typeroll/shared';
 // The narrow internal API that the private Typeroll Cloud operator uses on
 // Cloudflare instead of writing Core data directly.
 //
@@ -16,6 +20,14 @@ import type { MigrationStatus, MigrationStepRequest } from '../migration/worker-
 
 /** Bumped on any incompatible change; the operator declares the range it supports. */
 export const OPERATOR_API_VERSION = 1;
+
+/**
+ * Additive method families, reported by describe(). An operator checks a
+ * feature before calling its methods, so a newer operator works against an
+ * older Core without a version bump.
+ */
+export const OPERATOR_API_FEATURES = ['site_members'] as const;
+export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
 export type ApiDocument = DocumentData & { id: string };
@@ -108,7 +120,39 @@ export interface PersonaState {
 
 export interface PersonaInspection { personas: PersonaState[]; documents: Record<string, ApiDocument | null> }
 
-export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number }
+/** The platform administrator acting, as the operator authenticated them. */
+export interface OperatorActor { id: string; email?: string | null }
+
+export interface OperatorSiteMemberRef { orgId: string; siteId: string }
+
+/**
+ * A platform administrator's change to a site's people. `reason` is required
+ * and lands in the site's own audit record; there is no way to invite.
+ */
+export interface OperatorSiteMemberChange extends OperatorSiteMemberRef {
+  operator: OperatorActor;
+  reason: string;
+  /** updateSiteMember and removeSiteMember. */
+  userId?: string;
+  /** revokeSiteMemberInvite. */
+  inviteId?: string;
+  role?: SiteRole;
+  capabilities?: SiteCapability[];
+}
+
+/** A refusal by the shared site-member rules is a result, not an error. */
+export type OperatorSiteMemberResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; code: string; error: string };
+
+export interface OperatorSiteAccess { members: SiteMemberSummary[]; invites: SiteInviteSummary[] }
+export interface OperatorOrganizationSiteAccess { people: OrganizationSitePerson[]; invites: OrganizationSiteInvite[] }
+export interface OperatorPersonSiteAccess {
+  sites: Array<{ org_id: string; site_id: string; site_name: string; role: SiteRole; capabilities: SiteCapability[]; added_at: string }>;
+}
+export interface OperatorSiteMemberAudit { entries: SiteMemberAuditView[] }
+
+export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
 export interface OperatorApiMethods {
@@ -125,12 +169,22 @@ export interface OperatorApiMethods {
   inspectE2EPersonas(request: PersonaInspectRequest): Promise<PersonaInspection>;
   /** One bounded step of the cutover data import (runbook steps 5–6). */
   runMigrationStep(request: MigrationStepRequest): Promise<MigrationStatus>;
+  /** Site members (feature `site_members`). */
+  listSiteMembers(ref: OperatorSiteMemberRef): Promise<OperatorSiteAccess>;
+  listOrganizationSiteMembers(orgId: string): Promise<OperatorOrganizationSiteAccess>;
+  listPersonSiteMemberships(userId: string): Promise<OperatorPersonSiteAccess>;
+  readSiteMemberAudit(ref: OperatorSiteMemberRef & { limit?: number }): Promise<OperatorSiteMemberAudit>;
+  updateSiteMember(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<SiteMemberSummary>>;
+  removeSiteMember(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<{ removed: true; user_id: string }>>;
+  revokeSiteMemberInvite(change: OperatorSiteMemberChange): Promise<OperatorSiteMemberResult<SiteInviteSummary>>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
   'describe', 'getDocument', 'getDocuments', 'listDocuments', 'commit',
   'listPeople', 'getPerson', 'updatePerson', 'revokePersonCredentials',
   'seedE2EPersonas', 'inspectE2EPersonas', 'runMigrationStep',
+  'listSiteMembers', 'listOrganizationSiteMembers', 'listPersonSiteMemberships', 'readSiteMemberAudit',
+  'updateSiteMember', 'removeSiteMember', 'revokeSiteMemberInvite',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

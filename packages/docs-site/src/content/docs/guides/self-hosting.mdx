@@ -476,6 +476,35 @@ rely on it:
 A site can still use [its own widget](../form-spam-protection/#use-the-sites-own-turnstile-widget);
 it then takes precedence over the installation's widget for that site.
 
+## Site members
+
+[Site members](../teams-and-roles/#site-members) work on a self-hosted
+installation without new variables. They depend on three settings you already
+have:
+
+- **Account mail.** Invitations are sent through the account mail provider in
+  `ACCOUNT_EMAIL`, from its sender address. The invited person also needs it to
+  confirm their address before they can accept. When mail is not configured,
+  fails or is withheld by `MAIL_ALLOWED_RECIPIENT_DOMAINS`, the invitation is
+  still created: the portal shows its link under **Invitation link** to copy and
+  send yourself, and the API returns it as `invite_url` with the outcome in
+  `mail` (`sent`, `not_configured`, `withheld` or `failed`).
+- **`FORMS_HMAC_SECRET`.** Invitation links are signed with a key derived from
+  it (at least 32 characters). Without it, inviting answers 503
+  `invites_not_configured`. Rotating it without setting
+  `FORMS_HMAC_SECRET_PREVIOUS` to the old value invalidates the links that are
+  still pending.
+- **`PORTAL_PUBLIC_URL`.** Invitation links point to
+  `<PORTAL_PUBLIC_URL>/join/site?invite=…`.
+
+The site's access history is kept for two years. Each record carries a
+`delete_at` time, and the store deletes expired documents itself: every Durable
+Object removes them on its own alarm, and the five-minute Cron trigger wakes
+any object whose alarm is overdue. There is no separate TTL policy to configure
+on the Cloudflare profile; readers also skip and delete expired records. If you
+run Core on another document store, it must delete documents whose top-level
+`delete_at` has passed.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:

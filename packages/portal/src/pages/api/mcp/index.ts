@@ -12,6 +12,7 @@ import { rateLimit } from '../../../lib/rate-limit';
 import { verifyToken } from '../../../lib/mcp-tokens';
 import { resolvePersonalSite } from '../../../lib/personal-site-access';
 import { siteDesignAccess } from '../../../lib/member-role';
+import { siteCapabilities } from '../../../lib/site-authority';
 import { issueSiteContext, verifySiteContext } from '../../../lib/mcp-site-context';
 import { resolveRequestedVersion } from '../../../lib/access';
 import { listAllowedSites } from '../../../lib/api-auth';
@@ -99,6 +100,7 @@ async function handle(request: Request): Promise<Response> {
       return { site_context: issueSiteContext({ organizationId, siteId, version: selected.version }, apiKey),
         organization_id: organizationId, site_id: siteId, name: selected.site.name,
         version: selected.version, permission: selected.permission,
+        ...(selected.siteMember ? { access: 'site_member', site_role: selected.siteMember.role, capabilities: selected.siteMember.capabilities } : {}),
         next: 'Read relevant skills, site settings and enabled app documentation before editing. Keep this context for this conversation only.' };
     },
     resolve: async context => {
@@ -107,7 +109,9 @@ async function handle(request: Request): Promise<Response> {
       const selected = await resolveSelection(decoded.organizationId, decoded.siteId, decoded.version);
       return { client: client.forOrganization(decoded.organizationId, decoded.siteId, decoded.version), siteId: decoded.siteId, permission: selected.permission,
         // A builder runs the design tools (DESIGN_TOOLS); the REST routes check again.
-        design: siteDesignAccess(selected.permission, selected.role) };
+        design: selected.siteMember ? selected.permission !== 'read' && selected.siteMember.role === 'builder' : siteDesignAccess(selected.permission, selected.role),
+        // What the caller may do beyond the permission ladder (site-authority.ts).
+        capabilities: [...siteCapabilities({ access: selected.access, permission: selected.permission, site_member: selected.siteMember ?? null })] };
     },
   } }) : verified.siteId !== null
     ? buildServer({ client, fixedSiteId: verified.siteId, toolMode, info: serverInfo(process.env.PORTAL_PUBLIC_URL || request.url) })

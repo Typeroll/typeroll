@@ -45,6 +45,16 @@ function inReadContext<T>(reader: SnapshotReader, work: () => Promise<T>): Promi
   return readContext.run(readOnly, work);
 }
 
+/**
+ * Run `work` with every store access routed to `store`, for callers that are
+ * handed their store (the operator API) and call shared modules that read
+ * it through getStore(). Not for use inside a read-only capture.
+ */
+export function withStore<T>(store: ReadWriteStore, work: () => Promise<T>): Promise<T> {
+  if (readContext.getStore()) throw new Error('withStore cannot replace a store that is already scoped');
+  return readContext.run(store, work);
+}
+
 /** Run `work` with reads routed to `reader` and every write refused. */
 export function runReadOnly<T>(reader: SnapshotReader, work: () => Promise<T>): Promise<T> {
   return inReadContext(reader, work);

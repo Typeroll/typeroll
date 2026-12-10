@@ -133,7 +133,8 @@ response status, last error), as the portal shows it. `delete_form_submission`
 removes a single entry (useful for clearing spam or a test submission) together
 with its webhook delivery records. `list_forms` includes each form's
 `submission_count`. Reading submissions works with read permission; deleting
-needs write permission.
+needs write permission. A [site member](../../guides/teams-and-roles/#site-members)
+also needs the `forms` capability for all three.
 
 Submissions kept as spam (see [Protection](#protection)) are left out of the
 list. Admins pass `spam: "only"` or `"include"` to see them, and get

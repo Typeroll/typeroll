@@ -1,12 +1,13 @@
 ---
 title: Teams and roles
-description: Invite people to an Organization, understand what owners, admins, builders and editors can do, manage members, and give agents and other Organizations scoped access.
+description: Invite people to an Organization or to one site, understand what owners, admins, builders and editors can do, manage members, and give agents and other Organizations scoped access.
 ---
 
 People work in a Typeroll **Organization**. Its members share the
 Organization's sites and publishing connections, and each member has a role.
-Access for other companies and for automated agents uses separate, narrower
-mechanisms described below.
+A person who should work on one site only becomes a
+[site member](#site-members) instead. Access for other companies and for
+automated agents uses separate, narrower mechanisms described below.
 
 ## Roles
 
@@ -79,12 +80,154 @@ if the invitation is later revoked.
 The API routes are described in
 [Organization, access and workflow tools](../../tools/organization/#invite-people-to-the-organization).
 
+## Site members
+
+A **site member** works on one site of your Organization without joining it.
+Invite a client, a freelancer or a colleague from another company by email;
+they see that site and nothing else of the Organization. Site members are free
+and unlimited. The site keeps following the owning Organization's plan and
+Cloud access.
+
+### Roles and capabilities
+
+A site member has one **role**:
+
+| Role        | On the site                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------- |
+| **Viewer**  | Sees the site's pages and content and changes nothing                                                |
+| **Editor**  | Edits and saves pages, blocks, partials, menus and media (the default)                               |
+| **Builder** | Everything an editor does, plus the site's design: colours, fonts, styles, block types and templates |
+
+and any number of **capabilities** on top:
+
+| Capability | Allows                                                                              |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `publish`  | Publish the site, also to its live domain                                           |
+| `dns`      | Manage the site's DNS records                                                       |
+| `forms`    | See and export form submissions. Deleting one also needs the Editor or Builder role |
+
+A capability never comes with a role: a Builder without `publish` does not
+publish, and a Viewer or Editor with `publish` does. For Organization members and shares nothing changes: admin permission
+holds every capability, and lower permissions hold `forms`, so everyone who
+could read a site's form submissions still can.
+
+A site member never sees the Organization's other sites, its members, billing
+and Cloud access, publishing connections, API keys or settings, and not the
+site's sharing, integrations, email delivery, Extensions and apps, packages,
+migration, export, deletion or archiving. The built-in AI assistant and its
+workflows stay closed to site members, because they use the Organization's own
+AI key. A site member can still connect
+[their own AI assistant](../ai-connections/#site-members).
+
+### Who manages site members
+
+Owners and administrators of the Organization that owns the site invite site
+members, change their role and capabilities and remove them. Agents do the same
+with an organization API key or an owner's or administrator's personal
+connection. A site API key, a share (even with admin permission), Builders,
+Editors and site members themselves cannot. A site member can only leave.
+
+### Invite someone to one site
+
+1. Open the site and go to **Site settings → Access & AI → People**
+   (`/app/sites/{siteId}/settings/people`).
+2. Enter the email address, choose the role and any capabilities, and select
+   **Invite**.
+3. With **Email the invitation** on (the default), Typeroll emails it from its
+   own address, naming your Organization and the site. The link is also shown
+   to you, so you can send it yourself.
+
+An invitation is bound to that email address, works once and expires after 7
+days (choose 1–30 days through the API). A site holds at most 50 pending
+invitations, and an Organization sends at most 60 invitations (including
+resends) per hour. Under **Invitations**, **Send again** mails the same link
+again and **Withdraw** stops it at once.
+
+The person opens the link (`/join/site?invite=…`), signs in or creates an
+account with the invited address, confirms that address and selects
+**Open** with the site's name. The invitation works only for that address. A member of the owning Organization
+cannot be invited: they already have access through their role.
+
+Under **People with access** you change a person's role and capabilities or
+select **Remove**. A change applies on their next request, and removing them
+ends their access at once in the portal, the API and MCP.
+
+On an archived site you can no longer invite or change site members; removing
+them and leaving still work.
+
+### What site members see
+
+A site member signs in as usual. The dashboard lists their sites under
+**Sites you were invited to**, with the role and capabilities on each. People
+who belong to no Organization use the portal for those sites and
+**Account → AI connections** only. They can create an Organization of their own
+later with **Create an organization**.
+
+On the site, **Site settings → Access & AI → People** shows a site member
+**Your access** and **Leave this site**. A site member who is an Editor is held
+by a [handover's structure lock](../handover/#what-the-structure-lock-allows)
+like an Organization editor; a Builder is not.
+
+### Access history
+
+Every invitation, resend, withdrawal, acceptance, change, removal and departure
+is recorded on the site: who did it, through what (`portal`, `api` or
+`operator`), the person concerned and, for a change, the role and capabilities
+before and after. Owners and administrators see it under
+**People → Access history**; agents read it with `read_site_member_audit`.
+Records are kept for two years and then deleted.
+
+On a self-hosted installation, invitations need account mail and
+`FORMS_HMAC_SECRET`; see [Site members](../self-hosting/#site-members) in the
+self-hosting guide.
+
+### Organization overview
+
+**Account → Site access** (`/app/settings/people`) lists everyone with access to
+one of the Organization's sites as a site member, with their sites, roles and
+capabilities, and the invitations still waiting for an answer. Owners and
+administrators see it. People are changed per site, under each site's People.
+
+### Typeroll Cloud administrators
+
+On Typeroll Cloud, platform administrators can see a site's members and
+invitations, change roles and capabilities, remove site members, withdraw
+invitations and read the access history. Every change needs a reason, which is
+recorded in the site's access history. They never invite anyone: who gets
+access is the Organization's decision.
+
+### Two sites with the same id
+
+A site id is unique within an Organization, not across Organizations, and
+portal addresses such as `/app/sites/{siteId}` name no Organization. So a person
+cannot accept an invitation to a site whose id is already the id of a site they
+were invited to by another Organization (`409 site_id_conflict`); ask that
+Organization to contact support. If your own Organization later owns, or is
+shared, a site with the same id as a site you were invited to, the portal opens
+your Organization's site. Reach the invited site through the API or MCP, naming
+its Organization with `Typeroll-Organization`.
+
+## Organization members, site members and sharing
+
+|                   | Organization member                  | Site member                                       | Share                                             |
+| ----------------- | ------------------------------------ | ------------------------------------------------- | ------------------------------------------------- |
+| Who gets access   | One person                           | One person                                        | Another Organization and all its members and keys |
+| Reaches           | Every site of the Organization       | One site                                          | One site                                          |
+| Access            | Owner, Admin, Builder or Editor role | Viewer, Editor or Builder role, plus capabilities | `read`, `write` or `admin` permission             |
+| Publish, DNS      | Admins and owners                    | With `publish` or `dns`                           | With `admin`                                      |
+| Form submissions  | Every member                         | With `forms`                                      | Every permission                                  |
+| Organization area | Yes, by role                         | No                                                | No, only their own Organization                   |
+| Set up under      | **Account → Members**                | **Site settings → Access & AI → People**          | **Site settings → Access & AI → Manage sharing**  |
+
 ## Give another company access to one site
 
 Don't invite a client or a partner into your Organization: membership covers
-all of its sites. Share the one site with their Organization instead, from
-**Site settings → Access & AI → Manage sharing**, with **read**, **write** or
-**admin** permission. See [Agencies and client sites](../agencies/#give-the-client-access).
+all of its sites. Invite the people who work on the site as
+[site members](#site-members), or share the one site with their Organization
+from **Site settings → Access & AI → Manage sharing**, with **read**, **write**
+or **admin** permission, when that company has its own Organization and should
+decide who on its side has access. See
+[Client sites](../agencies/#give-the-client-access).
 
 ## Give agents and scripts access
 
@@ -105,3 +248,5 @@ needed. See [Connect your AI agent](../../getting-started/mcp-server/#choose-cre
 - `list_organization_api_keys` and each site's `list_api_keys` show only keys
   that are still in use.
 - `list_site_shares` on each site shows only the intended Organizations.
+- `list_organization_site_members` shows only the site members and pending site
+  invitations you intend.

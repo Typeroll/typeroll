@@ -10,6 +10,12 @@ import { ok, withErrorBoundary, type ToolDef } from './helpers.js';
 const keyId = z.string().regex(/^[a-f0-9]{12}$/).describe('Key id (the 12-hex prefix) from list_api_keys / list_organization_api_keys.');
 const inviteId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).describe('Invite id from create_organization_invite or list_organization_invites.');
 const memberId = z.string().regex(/^[A-Za-z0-9._:@-]{1,128}$/).describe('Member id from list_organization_members.');
+const siteRole = z.enum(['viewer', 'editor', 'builder']);
+const siteCapabilities = z.array(z.enum(['publish', 'dns', 'forms'])).max(3).describe('Extra authority on the Site: publish, dns (DNS records), forms (see and manage form submissions).');
+const siteInviteId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).describe('Invite id from list_site_members.');
+const siteMemberId = z.string().regex(/^[A-Za-z0-9._:@-]{1,128}$/).describe('user_id from list_site_members.');
+const SITE_ROLES =
+  'Site roles: viewer (reads), editor (edits content), builder (content and the Site\'s design). Capabilities add publish, dns and forms. A site member never sees the organization, its other sites, members, billing, keys or settings.';
 const ROLES =
   'Roles: owner (everything, including the organization itself), admin (members, publishing, domains, keys and design on every site), builder (structure, design, templates and the organization collection on every site; no members, billing or publishing connections) and editor (pages and content).';
 
@@ -58,6 +64,61 @@ export const accessTools: ToolDef[] = [
     description: 'Revoke a share of this Site (admin permission on the Site). The recipient Organization and its keys lose access immediately; the record stays listed as revoked.',
     inputSchema: { share_id: z.string().describe('Share id from list_site_shares.') },
     handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.del(siteId, `shares/${encodeURIComponent(args.share_id)}`))),
+  },
+  {
+    name: 'list_site_members',
+    description: 'List the people who have access to this Site only (site members, not members of its organization) and the Site\'s invites: members [{ user_id, email, display_name, role, capabilities, added_at, added_by, updated_at }] and invites [{ id, email, role, capabilities, state (active | used | expired | revoked), created_by, created_at, expires_at }]. Owners and administrators of the organization that owns the Site, or its organization API key, as in Site settings → People. ' + SITE_ROLES,
+    inputSchema: {},
+    handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.get(siteId, 'members'))),
+  },
+  {
+    name: 'invite_site_member',
+    description: 'Invite a person by email to this one Site, without making them a member of the organization. They get an email from Typeroll with a link (used once, bound to the address, valid ttl_days 1–30, default 7), sign in or create an account and see only this Site. Returns invite_url too. Owners and administrators of the owning organization only. Confirm the email address, role and capabilities with the user first; never invite anyone the user did not name. ' + SITE_ROLES,
+    inputSchema: {
+      email: z.string().email().max(320),
+      role: siteRole.optional().describe('Default editor.'),
+      capabilities: siteCapabilities.optional(),
+      ttl_days: z.number().int().min(1).max(30).optional(),
+      send_email: z.boolean().optional().describe('Default true. False only returns the link.'),
+    },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, 'members/invites', args))),
+  },
+  {
+    name: 'resend_site_member_invite',
+    description: 'Email an active invite to this Site again (same link). Owners and administrators of the owning organization.',
+    inputSchema: { invite_id: siteInviteId },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.post(siteId, `members/invites/${encodeURIComponent(args.invite_id)}/resend`, {}))),
+  },
+  {
+    name: 'revoke_site_member_invite',
+    description: 'Revoke an active invite to this Site; its link stops working at once. Owners and administrators of the owning organization.',
+    inputSchema: { invite_id: siteInviteId },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.del(siteId, `members/invites/${encodeURIComponent(args.invite_id)}`))),
+  },
+  {
+    name: 'update_site_member',
+    description: 'Change a site member\'s role and/or capabilities on this Site. capabilities replaces the whole list. Takes effect on their next request. Owners and administrators of the owning organization. ' + SITE_ROLES,
+    inputSchema: { user_id: siteMemberId, role: siteRole.optional(), capabilities: siteCapabilities.optional() },
+    handler: withErrorBoundary(async ({ user_id, ...patch }, { client, siteId }) => ok(await client.patch(siteId, `members/${encodeURIComponent(user_id)}`, patch))),
+  },
+  {
+    name: 'remove_site_member',
+    description: 'Remove a site member from this Site; their access ends at once, in the portal, the API and MCP. Owners and administrators of the owning organization; a site member may remove themselves (leave).',
+    inputSchema: { user_id: siteMemberId },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.del(siteId, `members/${encodeURIComponent(args.user_id)}`))),
+  },
+  {
+    name: 'read_site_member_audit',
+    description: 'Who invited, changed and removed whom on this Site, newest first (kept two years). Owners and administrators of the owning organization.',
+    inputSchema: { limit: z.number().int().min(1).max(500).optional() },
+    handler: withErrorBoundary(async (args, { client, siteId }) => ok(await client.get(siteId, `members/audit${args.limit ? `?limit=${args.limit}` : ''}`))),
+  },
+  {
+    name: 'list_organization_site_members',
+    noSite: true,
+    description: 'Everyone who has access to one of the Organization\'s sites as a site member, grouped by person with their sites, roles and capabilities, and the active site invites. Owners and administrators (or an organization API key). Organization members are listed by list_organization_members.',
+    inputSchema: {},
+    handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/site-members'))),
   },
   {
     name: 'list_organization_api_keys',

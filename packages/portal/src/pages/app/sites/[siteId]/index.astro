@@ -13,6 +13,7 @@ import SiteReadiness from '../../../../components/SiteReadiness.tsx';
 import { siteDisplayHost, liveBaseFor } from '../../../../lib/site-urls';
 import { domainState, DOMAIN_STATE_LABEL } from '../../../../lib/site-public-urls';
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
+import { canUseSiteAi } from '../../../../lib/site-authority';
 import { publicationTargets } from '../../../../lib/publishing/publication-targets';
 import { pageAddress } from '../../../../lib/page-fields';
 
@@ -20,7 +21,7 @@ const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { session, site, versionId, owner_org_id: orgId, permission, design, is_owner } = ctx;
 const siteId = site.id;
-const aiChatEnabled = await canUseAiChat({ orgId, siteId }, permission);
+const aiChatEnabled = canUseSiteAi(ctx) && await canUseAiChat({ orgId, siteId }, permission);
 // A demo site (Site.kind) is made a website here; the same rule as archiving
 // decides who may (owner organization, admin). See lib/site-promotion.ts.
 const demo = isDemoSite(site);

@@ -10,7 +10,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, requireOwnerPermission, json } from '../../../../../lib/access';
-import { createSiteShare, listSharesForSite } from '../../../../../lib/shares';
+import { createSiteShare, listSharesForSite, sharesVisibleTo } from '../../../../../lib/shares';
 
 const OWNER_REQUIRED = 'Only the owning organization can share this site';
 
@@ -20,8 +20,7 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const adminCheck = requirePermission(guard.value, 'admin');
   if (!adminCheck.ok) return adminCheck.response;
   const { site, owner_org_id } = guard.value;
-  const shares = await listSharesForSite(owner_org_id, site.id);
-  return json({ shares });
+  return json({ shares: sharesVisibleTo(guard.value, await listSharesForSite(owner_org_id, site.id)) });
 };
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {

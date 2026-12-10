@@ -20,7 +20,9 @@ export const GET: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (ctx.permission !== 'admin') return apiError(ADMIN_REQUIRED, 403, ctx);
-  return apiResponse(ctx, { shares: await listSharesForSite(ctx.orgId, ctx.siteId) });
+  // An admin share sees its own share, never the owner's other shares.
+  const shares = await listSharesForSite(ctx.orgId, ctx.siteId);
+  return apiResponse(ctx, { shares: await isApiSiteOwner(ctx) ? shares : shares.filter(share => share.shared_with_org_id === ctx.tokenOrgId) });
 };
 
 export const POST: APIRoute = async ({ request, params }) => {

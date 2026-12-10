@@ -47,6 +47,7 @@
 // Every attempt by an owner writes an audit record on the organization
 // (`organizations/{org}/site_deletions/{id}`), which outlives the site.
 
+import { forgetSiteMembers } from './site-members';
 import { createHash, randomUUID } from 'node:crypto';
 import { isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployJob, ExtensionInstallation, Site, SiteApiKey, SiteShare } from '@typeroll/shared';
@@ -597,6 +598,11 @@ export async function deleteSite(input: {
     const entry = await store.getDoc<SiteShare>(entryPath);
     if (entry && entry.site_id === site.id && entry.owner_org_id === orgId) await store.deleteDoc(entryPath);
   }
+
+  // 3b. Remove the index entries of the site's members and invites held by
+  //     the people and the organization; the records themselves go with the
+  //     site's documents. Readers verify every entry, so a stray one is inert.
+  await forgetSiteMembers({ orgId, siteId: site.id });
 
   // 4. Documents, leaf first.
   const tree = (await siteTree(orgId, site.id)) ?? [];
