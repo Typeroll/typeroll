@@ -4379,13 +4379,13 @@ List the site's named style library: element roles (body, h1–h6, link) that st
 
 Permission: `write`
 
-Create a named style. Do this whenever a look could recur — an eyebrow, a lead paragraph, a card title, a quote, a button variant, a section rhythm — then apply it with the block's `style_id` field. Only a clearly unique one-off may use block settings instead. Set values for phones in `base` and grow them in `at.tablet`/`at.desktop`. Text contrast against its background is measured with APCA by use, size and weight (body text Lc 75; secondary/small text Lc 60; headings, eyebrows and buttons Lc 60 from 16px at weight 600+, Lc 45 from 24px bold or 36px; smaller or lighter non-body text Lc 75) and with the WCAG 2 ratio. Text that fails both is refused; text below its APCA level that meets WCAG 2 AA (4.5:1, 3:1 for ≥24px or bold ≥18.7px) is saved and returned in `warnings`. Never light grey on white. To restyle a sub-element of a block (rich-heading links, a hero's buttons or image), list it in `parts` (site-wide) or choose the style in that block's `data.part_styles`.
+Create a named style. Do this whenever a look could recur — an eyebrow, a lead paragraph, a card title, a quote, a button variant, a section rhythm — then apply it with the block's `style_id` field. Only a clearly unique one-off may use block settings instead. Set values for phones in `base` and grow them in `at.tablet`/`at.desktop`. Text contrast against its background is measured with APCA by use, size and weight (body text Lc 75; secondary/small text Lc 60; headings, eyebrows and buttons Lc 60 from 16px at weight 600+, Lc 45 from 24px bold or 36px; smaller or lighter non-body text Lc 75) and with the WCAG 2 ratio. Text that fails both is refused (a style for dark bands: set `surface` to that background, checks only); text below its APCA level that meets WCAG 2 AA (4.5:1, 3:1 for ≥24px or bold ≥18.7px) is saved and returned in `warnings`. Never light grey on white. To restyle a sub-element of a block (rich-heading links, a hero's buttons or image), list it in `parts` (site-wide) or choose the style in that block's `data.part_styles`.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `id` | body | string | yes | Stable slug; the CSS class becomes s-&lt;id&gt;. Cannot change later. |
 | `name` | body | string | yes | Author-facing name, in the site's language, e.g. "Överrubrik" or "Hero title". |
-| `role` | body | "body" \| "h1" \| "h2" \| "h3" \| "h4" \| "h5" \| "h6" \| "link" \| "lead" \| "eyebrow" \| "small" \| "quote" \| "button" \| "button_secondary" \| "section" | no | Standard role. body/h1–h6/link style every matching element on the site; the others mark the standard style for that purpose. One style per role. |
+| `role` | body | "body" \| "h1" \| "h2" \| "h3" \| "h4" \| "h5" \| "h6" \| "link" \| "lead" \| "eyebrow" \| "small" \| "quote" \| "button" \| "button_secondary" \| "section" | no | Standard role. body/h1–h6/link style every matching element on the site; the others mark the standard style for that purpose. One style per role. From render version 33 the first button and button_secondary styles also style block buttons by default (hero, feature_row and media_card buttons; core/button with variant primary or secondary) where the block has no part style or style_id; core/cta buttons keep their inverted look. |
 | `targets` | body | "text" \| "heading" \| "list" \| "button" \| "container" \| "link" \| "image"[] | no | Kinds of element that can select this style: through a block's style_id (text = core/prose, heading = core/heading and core/rich_heading, list, button, container = core/section and core/container) and through a block part with that target (link and image exist for parts, e.g. core/rich_heading.link, core/hero.media). |
 | `description` | body | string | no | When to use it; shown to editors and agents. |
 | `base` | body | object | no | Style properties. Mobile-first: `base` applies everywhere, `at.<breakpoint>` from that width up. |
@@ -4393,6 +4393,7 @@ Create a named style. Do this whenever a look could recur — an eyebrow, a lead
 | `hover` | body | object | no |  |
 | `visited` | body | object | no | Link role only: the colour of visited links (:visited). Hover still wins on a visited link. |
 | `css` | body | string | no | Advanced CSS scoped to the style: bare declarations, or rules where `&` is the style selector (e.g. "&amp;::before { content: '—' }"). Prefer structured properties. |
+| `surface` | body | string | no | Contrast checks only, never rendered: the background the style's text sits on when the style sets no background, as a colour token or hex, e.g. "primary" for a light text style used on dark bands. Without it the text is checked on the site background. update_style: null removes it. |
 | `parts` | body | string[] | no | Block parts this style applies to SITE-WIDE, on every instance, as "&lt;block type&gt;.&lt;part&gt;" (e.g. "core/rich_heading.link", "core/hero.primary_button"); read_block_type lists a block's `parts` with their targets. The style's targets must include each part's target; a part takes one site-wide style; not for element roles (body, h1–h6, link). Unknown parts are refused with the closest names. Precedence, lowest first: the block's own CSS and fields; this site-wide part style, replaced on one block by its `data.part_styles` choice; a style class on the element itself (a heading's eyebrow_style_id, a button's style_id). |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
@@ -4402,13 +4403,13 @@ Create a named style. Do this whenever a look could recur — an eyebrow, a lead
 
 Permission: `write`
 
-Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css and parts replace (parts: [] removes the style from every part). Every page using the style changes at once — tell the user which pages that affects when it matters.
+Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge property by property (pass null to remove one); name, targets, description, css, parts and surface replace (parts: [] removes the style from every part; surface: null removes it). Every page using the style changes at once — tell the user which pages that affects when it matters.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `style_id` | path | string | yes |  |
 | `name` | body | string | no | Author-facing name, in the site's language, e.g. "Överrubrik" or "Hero title". |
-| `role` | body | "body" \| "h1" \| "h2" \| "h3" \| "h4" \| "h5" \| "h6" \| "link" \| "lead" \| "eyebrow" \| "small" \| "quote" \| "button" \| "button_secondary" \| "section" | no | Standard role. body/h1–h6/link style every matching element on the site; the others mark the standard style for that purpose. One style per role. |
+| `role` | body | "body" \| "h1" \| "h2" \| "h3" \| "h4" \| "h5" \| "h6" \| "link" \| "lead" \| "eyebrow" \| "small" \| "quote" \| "button" \| "button_secondary" \| "section" | no | Standard role. body/h1–h6/link style every matching element on the site; the others mark the standard style for that purpose. One style per role. From render version 33 the first button and button_secondary styles also style block buttons by default (hero, feature_row and media_card buttons; core/button with variant primary or secondary) where the block has no part style or style_id; core/cta buttons keep their inverted look. |
 | `targets` | body | "text" \| "heading" \| "list" \| "button" \| "container" \| "link" \| "image"[] | no | Kinds of element that can select this style: through a block's style_id (text = core/prose, heading = core/heading and core/rich_heading, list, button, container = core/section and core/container) and through a block part with that target (link and image exist for parts, e.g. core/rich_heading.link, core/hero.media). |
 | `description` | body | string | no | When to use it; shown to editors and agents. |
 | `base` | body | object | no | Property patch for base; null removes a property. |
@@ -4417,6 +4418,7 @@ Update a style. `base`, `hover`, `visited` and each breakpoint in `at` merge pro
 | `visited` | body | object | no |  |
 | `css` | body | string | no |  |
 | `parts` | body | string[] | no | Block parts this style applies to SITE-WIDE, on every instance, as "&lt;block type&gt;.&lt;part&gt;" (e.g. "core/rich_heading.link", "core/hero.primary_button"); read_block_type lists a block's `parts` with their targets. The style's targets must include each part's target; a part takes one site-wide style; not for element roles (body, h1–h6, link). Unknown parts are refused with the closest names. Precedence, lowest first: the block's own CSS and fields; this site-wide part style, replaced on one block by its `data.part_styles` choice; a style class on the element itself (a heading's eyebrow_style_id, a button's style_id). |
+| `surface` | body | string \| null | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ### `delete_style`

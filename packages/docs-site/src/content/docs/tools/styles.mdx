@@ -152,6 +152,21 @@ colour instead, because adding them unchanged would be refused. The result
 lists them in `adjusted` and says in `warnings` which colour was replaced and
 why, with both measures. Existing styles are never changed.
 
+### Styles for dark bands
+
+A style without a background of its own is measured on the site background.
+Light text meant for a dark band or a hero image is then refused. Give the
+style a `surface`: the colour token or hex colour it is used on, such as
+`primary` or `#0b1f3a`. The text is then measured on that colour. `surface` is
+used for the check only: it is never rendered and never published, so the
+style still takes its background from where it is used.
+
+```
+create_style id="on-dark" name="Text on dark" targets=["text"] base={ color: "#ffffff" } surface="primary"
+```
+
+`update_style … surface=null` removes it.
+
 ## Apply a style to a block
 
 Heading, formatted heading, text, list, button, section and container blocks
@@ -160,6 +175,15 @@ for that kind of block. Choose **Default look** to use the block's own
 appearance. A heading's eyebrow and subtitle have their own style fields; left
 on **Site default**, they use the site's Eyebrow and Lead styles (render
 version 2).
+
+From render version 33 block buttons follow the site's button styles the same
+way. The buttons of a Hero, a Feature row and a Media card, and a Button block
+with the **Primary** or **Secondary** variant, use the site's first
+**Primary button** and **Secondary button** style. That applies when the block
+has no style of its own for the button: no part style and no **Style** choice.
+An **Outline** Button block and the inverted buttons of a Call to action keep
+their own look. The check that a style is readable then also measures these
+buttons.
 
 The style is applied to the meaningful element: the `<h2>` in a heading block,
 the link in a button. A chosen style wins over the block's own default
@@ -229,7 +253,9 @@ replaces `parts`; `[]` or `null` removes the style from every part.
 From lowest to highest:
 
 1. The block's own look, including its field values.
-2. The default role style, such as the site's Eyebrow style on an eyebrow.
+2. The default role style, such as the site's Eyebrow style on an eyebrow, or
+   from render version 33 the Primary button style on a hero's primary button.
+   A site-wide part style for the part replaces it entirely.
 3. The part style: the block's own **Part styles** choice, else the site-wide
    style for the part. A block's choice replaces the site-wide style entirely;
    nothing of the site-wide style remains on that block.

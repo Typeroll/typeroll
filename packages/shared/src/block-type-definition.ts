@@ -215,7 +215,7 @@ export function validateBlockTypeDefinition(input: unknown, options: ValidateBlo
 
 /** Only known part properties are stored. */
 function normalizePart(part: BlockPart): BlockPart {
-  const keys = ['name', 'label', 'selector', 'target', 'style_field', 'color', 'background', 'background_field', 'decorative', 'min_render_version'] as const;
+  const keys = ['name', 'label', 'selector', 'target', 'style_field', 'color', 'background', 'background_field', 'decorative', 'min_render_version', 'default_role'] as const;
   return Object.fromEntries(keys.filter(key => part[key] !== undefined).map(key => [key, key === 'label' || key === 'selector' ? String(part[key]).trim() : part[key]])) as unknown as BlockPart;
 }
 

@@ -75,6 +75,10 @@ const definitionShape = {
     background_field: z.string().optional().describe('A `color` field of this type holding the background behind the part.'),
     decorative: z.boolean().optional().describe('The part holds no text (an overlay, a layout row): no text contrast check.'),
     min_render_version: z.number().int().optional(),
+    default_role: z.union([
+      z.enum(['button', 'button_secondary']),
+      z.array(z.object({ role: z.enum(['button', 'button_secondary']), when: z.string().optional(), background: z.string().optional() })),
+    ]).optional().describe('Render version 33: the site\'s first style with this role styles the part when no part style or style class applies, e.g. "button". A list of { role, when: \'[data-variant="primary"]\', background } chooses the role by attributes of the block root.'),
   }).passthrough()).optional().describe('Named sub-elements (at most 16) that site styles can reach: site-wide through a style\'s `parts` ("<type id>.<part>"), on one block through its `part_styles` data, a field added automatically when a part has no style_field. Mainly for template types; a warning names a selector class the template never writes. Composed types\' inner blocks keep their own parts. Replaces the whole list on update.'),
 };
 

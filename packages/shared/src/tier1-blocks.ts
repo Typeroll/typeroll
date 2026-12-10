@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -512,8 +512,8 @@ const hero: BlockType = {
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-hero-eyebrow', target: 'text', background_field: 'background' },
     { name: 'heading', label: 'Heading', selector: '.block-hero-heading', target: 'heading', background_field: 'background' },
     { name: 'subheading', label: 'Subheading', selector: '.block-hero-sub', target: 'text', background_field: 'background' },
-    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary' },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background' },
+    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background', default_role: 'button_secondary' },
     { name: 'media', label: 'Image', selector: '.block-hero-media img', target: 'image' },
     { name: 'layout', label: 'Text and image columns', selector: '.block-hero-inner', target: 'container', decorative: true },
     { name: 'actions', label: 'Button row', selector: '.block-hero-actions', target: 'container', decorative: true },
@@ -1017,9 +1017,11 @@ const postCard: BlockType = {
     { name: 'show_excerpt', type: 'boolean', label: 'Show excerpt', default: true },
     { name: 'show_date', type: 'boolean', label: 'Show date', default: true },
     { name: 'show_author', type: 'boolean', label: 'Show author', default: false },
-    { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], default: 'contain', responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
+    // No stored default: contain before render version 33, cover from it, so a row of cards with portrait and landscape pictures lines up.
+    { name: 'image_fit', type: 'select', label: 'Image fit', options: ['contain', 'cover'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'contain', from: 'cover' }, responsive: true, responsive_css: { contain:'--card-image-fit:contain !important;', cover:'--card-image-fit:cover !important;' } },
     ...focalPointFields,
-    { name: 'image_aspect', type: 'select', label: 'Image aspect', options: ['auto', 'landscape', 'square', 'portrait'], default: 'auto', responsive: true, responsive_css: Object.fromEntries(Object.entries({auto:'auto',landscape:'16/9',square:'1',portrait:'3/4'}).map(([key,value])=>[key,`--card-image-aspect:${value} !important;--card-placeholder-aspect:${key==='auto'?'16/9':value} !important;`])) },
+    // No stored default: auto before render version 33, landscape (16:9) from it.
+    { name: 'image_aspect', type: 'select', label: 'Image aspect', options: ['auto', 'landscape', 'square', 'portrait'], versioned_default: { render_version: POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, before: 'auto', from: 'landscape' }, responsive: true, responsive_css: Object.fromEntries(Object.entries({auto:'auto',landscape:'16/9',square:'1',portrait:'3/4'}).map(([key,value])=>[key,`--card-image-aspect:${value} !important;--card-placeholder-aspect:${key==='auto'?'16/9':value} !important;`])) },
     { name: 'whole_card_link', type: 'boolean', label: 'Link the entire card (without secondary actions)', default: false },
     { name: 'layout', type: 'select', label: 'Card direction', options: ['column', 'row'], default: 'column', responsive: true, responsive_css: { column: '--card-direction:column !important;--card-media-width:100% !important;', row: '--card-direction:row !important;--card-media-width:calc(var(--image_width_percent,40) * 1%) !important;' } },
     { name: 'image_width_percent', type: 'number', label: 'Horizontal image width (%)', min: 10, max: 70, css_unit: 'number', responsive: true, default: 40 },
@@ -1491,11 +1493,11 @@ const mediaCard: BlockType = {
     { name: 'body', label: 'Text column', selector: '.block-mediacard-body', target: 'container', decorative: true },
     { name: 'heading', label: 'Heading', selector: '.block-mediacard-heading', target: 'heading', background_field: 'background' },
     { name: 'text', label: 'Text', selector: '.block-mediacard-text', target: 'text', background_field: 'background' },
-    { name: 'button', label: 'Button', selector: '.block-mediacard-button', target: 'button', color: 'on_primary', background: 'primary' },
+    { name: 'button', label: 'Button', selector: '.block-mediacard-button', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
     { name: 'media', label: 'Image', selector: '.block-mediacard-media img', target: 'image' },
     { name: 'media_column', label: 'Image column', selector: '.block-mediacard-media', target: 'container', decorative: true },
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-mediacard-eyebrow', target: 'text', background_field: 'background', min_render_version: 16 },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-mediacard-secondary', target: 'button', color: 'primary', background_field: 'background', min_render_version: 16 },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-mediacard-secondary', target: 'button', color: 'primary', background_field: 'background', min_render_version: 16, default_role: 'button_secondary' },
     { name: 'actions', label: 'Button row', selector: '.block-mediacard-actions', target: 'container', decorative: true, min_render_version: 16 },
   ],
   schema: [
@@ -1579,8 +1581,8 @@ const featureRow: BlockType = {
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-frow-eyebrow', target: 'text', background_field: 'background' },
     { name: 'heading', label: 'Heading', selector: '.block-frow-heading', target: 'heading', background_field: 'background' },
     { name: 'text', label: 'Text', selector: '.block-frow-text', target: 'text', background_field: 'background' },
-    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary' },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background' },
+    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background', default_role: 'button_secondary' },
     { name: 'media', label: 'Image', selector: '.block-frow-media img', target: 'image' },
     { name: 'layout', label: 'Image and text columns', selector: '.block-frow-inner', target: 'container', decorative: true },
     { name: 'actions', label: 'Button row', selector: '.block-frow-actions', target: 'container', decorative: true },
@@ -2474,6 +2476,28 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
 ${split}[data-aspect] { aspect-ratio:auto; }
 ${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:${ratio}; }`).join('\n')}
 ${split}:is(${ratios.map(([token]) => `[data-aspect="${token}"]`).join(', ')}) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`,
+  }];
+}
+
+// Render version 33: the hero heading follows the heading role of its level
+// (h1 or h2): size, weight and line height, with the hero's previous weight
+// and line height as fallbacks. Before, it was always the h1 size, weight 700
+// and line height 1.2, and the block defaults capped it at 9cqi, so a
+// full-width hero heading on a 390px phone was 31.5px whatever the site's H1
+// style said. A hero inside a column, grid cell, tab or container keeps the
+// cap, so a narrow hero keeps whole words on a line.
+{
+  const NESTED = ':is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"]';
+  const fallback = { h1: '1.75rem', h2: '1.375rem' } as const;
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_HEADING_ROLE_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_HEADING_ROLE_RENDER_VERSION - 1).styles}
+/* The heading takes the size, weight and line height of the heading role of its level. */
+${(['h1', 'h2'] as const).map(level => `[data-block="hero"] ${level}.block-hero-heading { font-size:var(--type-${level}, ${fallback[level]}); font-weight:var(--${level}-weight, 700); line-height:var(--${level}-leading, 1.2); }`).join('\n')}
+/* Inside a column, grid cell, tab or container the heading still scales down with the hero. */
+${(['h1', 'h2'] as const).map(level => `${NESTED} ${level}.block-hero-heading { font-size:min(var(--type-${level}, ${fallback[level]}), max(1.5rem, 9cqi)); }`).join('\n')}
+/* On a full image the secondary button stays light when it takes the site's secondary button style (default_role, block-parts.ts). */
+${HERO_WHITE_TEXT} .block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\\#) { color: inherit; border-color: currentColor; }`,
   }];
 }
 

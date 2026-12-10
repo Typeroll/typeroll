@@ -349,7 +349,44 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Button block (core/button) in a column no longer adds its 1rem margins to the gap that already spaces the column\'s blocks, so a button last in a column no longer leaves 16px below it. The same holds in a container, grid cell or tab panel, and a button first or last among its siblings has no margin on that side.',
     ],
   },
+  {
+    version: 33, core_version: '0.3.101', title: 'Spacing after full-bleed bands, button styles in blocks, hero headings and header buttons',
+    changes: [
+      'A section without a background that follows a section framing a full-bleed band (a hero, a call to action, a feature row with a background or a full-width container, last in a section with vertical padding none) keeps its top padding. Before, two sections without a background in a row always shared one padding, so the text after a full-bleed hero touched the hero.',
+      'Paragraphs, lists and quotes in the text of a Feature row, Hero, CTA, Media card, Icon box, Team member bio, Step card or Testimonial quote are spaced apart by the page\'s paragraph spacing (1em unless the page body sets one), as in a Text block. Before, they had no space between them and read as one paragraph.',
+      'A Hero\'s heading takes the size, weight and line height of the site\'s heading style for its level (H1, or H2 with heading_level h2). Before, it was always the H1 size at weight 700 and line height 1.2, and never larger than 9% of the hero\'s width, so on a 390px phone a full-width hero heading was 31.5px whatever the H1 style said. A hero inside a column, grid cell, tab or container still scales its heading down with its width.',
+      'A Post card (core/post_card, also each card of a Page list or a list of post cards) whose image_aspect and image_fit are not set shows its picture at 16:9 (landscape), cropped to fill (cover), with the focal point. Before, the defaults were the picture\'s own shape, shown whole (auto, contain), so one portrait picture made a row of cards uneven. A card that sets either value keeps it.',
+      'A Block menu (navigation_menu) lays out the links and buttons of its desktop content side by side in a row, vertically centred, the links taking the free space and a button keeping the width of its label. Before, a button after the links sat below them. In the menu panel on small screens they stack as before.',
+      'A Button block in a container or a Block menu keeps the width of its label instead of shrinking with the row, so a header button such as "Kontakta oss" no longer breaks onto two lines, mid-word, while the links beside it keep theirs. A label longer than the whole row still wraps between words; a full-width button fills its row as before.',
+      'Buttons in Hero, Feature row and Media card blocks, and primary and secondary Button blocks, take the site\'s first button style and secondary button style when the block chooses no style of its own, so they match the rest of the site. A part style or a style chosen on the block still wins; the inverted buttons of a Call to action block keep their look.',
+      'Headings whose font has no bold face show the weight the font has instead of a bold the browser fakes by smearing the letters. This applies only when the heading font was loaded without any weight of 600 or more.',
+    ],
+  },
 ];
+
+/** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
+export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
+
+/** Render version from which paragraphs, lists and quotes in a component's rich text are spaced apart (BLOCKS_RUNTIME_CSS_V33 in render-blocks.ts). */
+export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
+
+/** Render version from which a hero heading follows the heading role of its level, uncapped in a full-width hero (tier1-blocks.ts). */
+export const HERO_HEADING_ROLE_RENDER_VERSION = 33;
+
+/** Render version from which a post card's image_aspect defaults to landscape and image_fit to cover (versioned_default, tier1-blocks.ts). */
+export const POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION = 33;
+
+/** Render version from which a Block menu's desktop content is a row of links and buttons (navigation-menu.ts). */
+export const MENU_ROW_RENDER_VERSION = 33;
+
+/** Render version from which a button in a container or menu row keeps the width of its label (core-blocks.ts). */
+export const BUTTON_IN_ROW_RENDER_VERSION = 33;
+
+/** Render version from which block buttons take the site's first button and secondary button styles by default (`default_role` on block parts, block-parts.ts). */
+export const BUTTON_ROLE_DEFAULT_RENDER_VERSION = 33;
+
+/** Render version from which headings never get a synthesized bold when the heading font has no bold face (headingWeightSynthesisCss in fonts.ts). */
+export const HEADING_SYNTHESIS_RENDER_VERSION = 33;
 
 /** Render version from which template/page_title applies its heading style (style_id). */
 export const PAGE_TITLE_STYLE_RENDER_VERSION = 32;

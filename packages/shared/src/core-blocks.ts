@@ -26,7 +26,7 @@ import { SITE_FIELD_BLOCK_TYPES } from './site-field-blocks.js';
 import { SNIPPET_BLOCK_TYPES } from './snippet-blocks.js';
 import { SHARE_BLOCK_TYPES } from './share-blocks.js';
 import type { BlockType } from './types.js';
-import { blockOutputForVersion, EMPTY_COLUMN_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, BUTTON_IN_ROW_RENDER_VERSION, EMPTY_COLUMN_HIDDEN_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SECTION_TEXT_COLOR_RENDER_VERSION } from './render-version.js';
 
 const ISO_EPOCH = '1970-01-01T00:00:00Z';
 
@@ -645,6 +645,19 @@ const BUTTON_V32_CSS = `:is([data-block="container"], .block-columns-col, [data-
 [data-block="button"]:nth-last-child(1 of :not(style,script)) { margin-block-end:0; }`;
 
 /**
+ * Render version 33: in a container or a Block menu's row a button keeps the
+ * width of its label instead of shrinking with the row. Every block may
+ * shrink below its content (min-width:0 in the block defaults) and the label
+ * breaks anywhere, so a header button such as "Kontakta oss" broke onto two
+ * lines, even mid-word, while the links beside it kept their width. A label
+ * longer than the whole row still wraps, between words, so nothing overflows.
+ * A full-width button fills its row as before.
+ */
+const BUTTON_ROW = ':is([data-block="container"], [data-block="navigation_menu"] > .block-menu-content) > [data-block="button"]:not([data-full-width="true"])';
+const BUTTON_V33_CSS = `${BUTTON_ROW} { flex-shrink:0; }
+${BUTTON_ROW} .block-button-link { overflow-wrap:break-word; }`;
+
+/**
  * `button` — single call-to-action button. Style variant + size, optional
  * `open in new tab`.
  */
@@ -658,7 +671,9 @@ const button: BlockType = {
   style_element_class: 'block-button-link',
   // Measured on the primary variant's colours, the default.
   parts: [
-    { name: 'link', label: 'Button', selector: '.block-button-link', target: 'button', style_field: 'style_id', color: 'on_primary', background: 'primary' },
+    { name: 'link', label: 'Button', selector: '.block-button-link', target: 'button', style_field: 'style_id', color: 'on_primary', background: 'primary',
+      // Render version 33: primary and secondary buttons take the site's button styles; an outline button keeps its own look.
+      default_role: [{ role: 'button', when: '[data-variant="primary"]' }, { role: 'button_secondary', when: '[data-variant="secondary"]', background: 'background' }] },
   ],
   schema: [
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'button', editor_group: 'content' },
@@ -693,6 +708,10 @@ const button: BlockType = {
     // Version 32: no margins where a gap spaces the blocks, nor at the start or end of a box.
     from: 32,
     styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}\n${BUTTON_V23_CSS}\n${BUTTON_V32_CSS}`,
+  }, {
+    // Version 33: in a row the button keeps the width of its label.
+    from: BUTTON_IN_ROW_RENDER_VERSION,
+    styles: `${BUTTON_STYLES}\n${BUTTON_V16_CSS}\n${BUTTON_V23_CSS}\n${BUTTON_V32_CSS}\n${BUTTON_V33_CSS}`,
   }],
   styles: BUTTON_STYLES,
   origin: 'core',
