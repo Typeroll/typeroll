@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, fieldDefaultAt, renderBlocks } from '../index';
+import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, defaultSiteSettings, fieldDefaultAt, headingFamilyMaxWeight, planSiteFonts, renderBlocks, siteThemeCss } from '../index';
+import type { FontPlan, FontUsage } from '../index';
 import type { Block } from '../index';
 
 // Render version 33 (demo build findings): published layout fixes that leave
@@ -111,5 +112,33 @@ describe('header buttons in a row (render version 33)', () => {
     const styles = css(32);
     expect(styles).not.toContain('.block-menu-content { display:flex');
     expect(styles).not.toContain('[data-block="navigation_menu"] > .block-menu-content) > [data-block="button"]');
+  });
+});
+
+describe('no synthesized bold in headings (render version 33)', () => {
+  const rule = ':where(h1,h2,h3,h4,h5,h6){font-synthesis-weight:none}';
+  const usage = (heading: number[]): FontUsage => ({ heading: { weights: heading, italic: [] }, body: { weights: [400], italic: [] }, mono: { weights: [], italic: [] }, display: { weights: [], italic: [] }, accent: { weights: [], italic: [] } });
+  const plan = (heading: string, weights = [700]): FontPlan => planSiteFonts({ ...defaultSiteSettings.fonts, heading, body: 'Inter' }, usage(weights), { renderVersion: 33 });
+  const theme = (font_plan: FontPlan, render_version: number) => siteThemeCss({ ...defaultSiteSettings, fonts: { ...defaultSiteSettings.fonts, heading: font_plan.families[0]?.family }, font_plan, render_version });
+
+  it('turns it off when the heading family has no face of 600 or more', () => {
+    const single = plan('Abril Fatface');
+    expect(headingFamilyMaxWeight(single)).toBe(400);
+    expect(theme(single, 33)).toContain(rule);
+  });
+
+  it('keeps it when the family has a bold, also one the usage did not ask for', () => {
+    expect(theme(plan('Inter'), 33)).not.toContain(rule);
+    expect(theme(plan('Playfair Display', [400]), 33)).not.toContain(rule);
+  });
+
+  it('keeps it when the weights are unknown', () => {
+    expect(headingFamilyMaxWeight(plan('Not In Catalog'))).toBeUndefined();
+    expect(headingFamilyMaxWeight(planSiteFonts({ ...defaultSiteSettings.fonts, heading: 'Brand', services: [{ provider: 'adobe', kit: 'abcde12', families: ['Brand'] }] }, usage([700]), { renderVersion: 33 }))).toBeUndefined();
+    expect(siteThemeCss({ ...defaultSiteSettings, render_version: 33 })).not.toContain(rule);
+  });
+
+  it('leaves version 32 unchanged', () => {
+    expect(theme(plan('Abril Fatface'), 32)).not.toContain('font-synthesis');
   });
 });
