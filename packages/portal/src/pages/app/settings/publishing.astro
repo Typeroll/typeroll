@@ -14,6 +14,7 @@ const initialTab = Astro.url.searchParams.has('cloudflare') ? 'cloudflare' : 'gi
 <AppLayout title="Publishing">
   <div class="app-header"><h1>Publishing</h1></div>
   <p>GitHub and Cloudflare connections for <strong>{organization?.name ?? 'your organization'}</strong>.</p>
-  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">Connect once for all sites in your organization. You can edit, save and share temporary previews before completing publishing setup.</p>
+  <p class="muted" style="max-width: 760px;">Connect once for all sites in your organization. You can edit, save and share temporary previews before completing publishing setup.</p>
+  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">Clients manage their domain’s DNS records in Typeroll under <a href="/app/settings/dns">Site DNS</a>.</p>
   <PublishingTabs initialTab={initialTab} refreshAfterCloudflareReturn={Astro.url.searchParams.get('cloudflare') === 'connected'} client:load />
 </AppLayout>

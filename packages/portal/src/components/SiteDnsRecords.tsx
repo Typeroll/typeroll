@@ -115,7 +115,7 @@ function relativeName(name: string, zone: string): string {
   return lower.endsWith(`.${zone.toLowerCase()}`) ? name.slice(0, name.length - zone.length - 1) : name;
 }
 
-function ruleText(rule: SiteDnsProtectionRule): string {
+export function ruleText(rule: SiteDnsProtectionRule): string {
   const parts = [rule.name === '@' ? '@ (the domain itself)' : rule.name];
   parts.push(rule.types?.length ? rule.types.join(', ') : 'all types');
   if (rule.content_prefix) parts.push(`value starting with “${rule.content_prefix}”`);
@@ -476,7 +476,7 @@ function QuotaMeter({ quota, zone }: { quota: SiteDnsQuota; zone: string }) {
 
 // ── Organization settings ──────────────────────────────────────────────────
 
-function RuleForm({ busy, onAdd }: { busy: boolean; onAdd: (rule: { name: string; types?: SiteDnsRecordType[]; content_prefix?: string; reason: string }) => void }) {
+export function RuleForm({ busy, onAdd }: { busy: boolean; onAdd: (rule: { name: string; types?: SiteDnsRecordType[]; content_prefix?: string; reason: string }) => void }) {
   const [name, setName] = useState('');
   const [types, setTypes] = useState<SiteDnsRecordType[]>([]);
   const [prefix, setPrefix] = useState('');
@@ -577,7 +577,7 @@ function OrganizationPanel({ status, busy, people, peopleError, onSettings, onTu
             ))}
           </ul>
         )}
-        <p className="muted text-sm">These apply to all of the organization’s sites and are changed in the organization’s DNS settings, not here.</p>
+        <p className="muted text-sm">These apply to all of the organization’s sites. Change them under <a href="/app/settings/dns">Account → Site DNS</a>.</p>
       </div>
 
       <div className="stack-sm">

@@ -297,6 +297,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cloud" /></span>
               <span>Publishing</span>
             </a>}
+            {canManagePublishing && <a href="/app/settings/dns" class:list={["app-sidebar__link", isActive('/app/settings/dns', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Globe" /></span>
+              <span>Site DNS</span>
+            </a>}
             {canManagePublishing && <a href={AI_SETTINGS_PATH} class:list={["app-sidebar__link", isActive(AI_SETTINGS_PATH, true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Sparkles" /></span>
               <span>AI assistant</span>

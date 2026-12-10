@@ -340,6 +340,91 @@ test('on a 375 px phone the records are stacked cards without horizontal scrolli
   expect(await noOverflow()).toBe(true);
 });
 
+test('on a 390 px phone a site member reads, adds and edits records without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const records = RECORDS().map(item => item.type === 'CAA' ? { ...item, editable: false } : item);
+  records.push(record({ id: hex(8), type: 'TXT', name: '_dmarc', version: 'v-dmarc',
+    content: `v=DMARC1; p=quarantine; rua=mailto:${'dmarc-reports'.repeat(4)}@example.com; ruf=mailto:forensics@example.com; fo=1` }));
+  await mockDns(page, availableStatus({ access: 'edit' }), records);
+  await authenticatePersona(page, 'site_editor');
+  await gotoReady(page, dnsPage);
+  await expect(row(page, hex(8))).toBeVisible();
+  const fits = () => page.evaluate(() => {
+    const root = document.scrollingElement ?? document.documentElement;
+    return root.scrollWidth <= root.clientWidth;
+  });
+  expect(await fits()).toBe(true);
+  for (const id of [hex(1), hex(8)]) {
+    const box = await row(page, id).boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
+  await expect(page.locator('.dns-quota')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit A www' }).click();
+  const edit = page.getByRole('dialog');
+  await expect(edit).toBeVisible();
+  const editBox = await edit.boundingBox();
+  expect(editBox!.x).toBeGreaterThanOrEqual(0);
+  expect(editBox!.x + editBox!.width).toBeLessThanOrEqual(390);
+  expect(await fits()).toBe(true);
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+  await expect(edit).toBeHidden();
+  await page.getByRole('button', { name: 'Add record' }).click();
+  const add = page.getByRole('dialog', { name: 'Add a record' });
+  await add.getByLabel('Type').selectOption('MX');
+  const addBox = await add.boundingBox();
+  expect(addBox!.x + addBox!.width).toBeLessThanOrEqual(390);
+  expect(await fits()).toBe(true);
+});
+
+test('organization owners edit the default protection rules on Account → Site DNS', async ({ page }) => {
+  let protection = { revision: 'org-rev-1', rules: [] as Array<Record<string, unknown>>, updated_at: null as string | null, updated_by: null as string | null };
+  const puts: Array<Record<string, unknown>> = [];
+  await page.route(/\/api\/orgs\/[^/]+\/dns$/, async route => {
+    const request = route.request();
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      puts.push(body);
+      const preset = [
+        { id: 'p1', name: '@', types: ['MX'], reason: 'E-mail is managed by your organization.' },
+        { id: 'p2', name: '@', types: ['TXT'], content_prefix: 'v=spf1', reason: 'E-mail is managed by your organization.' },
+        { id: 'p3', name: '*._domainkey', reason: 'E-mail is managed by your organization.' },
+        { id: 'p4', name: '_dmarc', types: ['TXT'], reason: 'E-mail is managed by your organization.' },
+      ];
+      const rules = body.apply_preset === 'email' ? [...protection.rules, ...preset]
+        : (body.rules as Array<Record<string, unknown>>).map((rule, index) => ({ id: rule.id ?? `r${index}`, ...rule }));
+      protection = { revision: `org-rev-${puts.length + 1}`, rules, updated_at: '2026-12-10T10:00:00Z', updated_by: 'owner' };
+      return route.fulfill({ json: protection });
+    }
+    return route.fulfill({ json: {
+      sites: [{ site_id: site, site_name: 'Core site', enabled: true, zone_name: zone, scope: 'zone', last_state: 'available',
+        last_quota: QUOTA, last_checked_at: null, last_change_at: '2026-12-01T10:00:00Z', people_with_dns: 2 }],
+      protection,
+    } });
+  });
+  await authenticatePersona(page, 'owner');
+  await gotoReady(page, '/app/settings/dns');
+  await expect(page.locator(`[data-org-dns-site="${site}"]`)).toContainText('12 of 200 records');
+  await page.locator('[data-org-dns-email-preset]').click();
+  await expect(page.getByRole('status').filter({ hasText: 'E-mail records are protected on every site.' })).toBeVisible();
+  expect(puts[0]).toEqual({ revision: 'org-rev-1', apply_preset: 'email' });
+  await expect(page.locator('[data-org-dns-rules] li')).toHaveCount(4);
+  await page.getByRole('textbox', { name: 'Name' }).fill('mail');
+  await page.getByLabel('Reason people see').fill('Mail server');
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  await expect(page.locator('[data-org-dns-rules] li')).toHaveCount(5);
+  expect(puts[1]).toMatchObject({ revision: 'org-rev-2', rules: expect.arrayContaining([expect.objectContaining({ name: 'mail', reason: 'Mail server' })]) });
+  await page.getByRole('button', { name: 'Remove rule mail' }).click();
+  await expect(page.locator('[data-org-dns-rules] li')).toHaveCount(4);
+  expect(puts[2]).toMatchObject({ revision: 'org-rev-3' });
+});
+
+test('Account → Site DNS is not for organization editors', async ({ page }) => {
+  await authenticatePersona(page, 'editor');
+  const response = await page.goto('/app/settings/dns');
+  expect(response!.status()).toBe(403);
+});
+
 test('a site member with DNS access edits records but not CAA or the organization settings', async ({ page }) => {
   const records = RECORDS().map(item => item.type === 'CAA' ? { ...item, editable: false } : item);
   const mock = await mockDns(page, availableStatus({ access: 'edit' }), records);

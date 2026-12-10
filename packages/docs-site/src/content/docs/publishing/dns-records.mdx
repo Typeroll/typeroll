@@ -61,6 +61,11 @@ with, never reach DNS records, even with admin permission on the share.
 Every change is made by a person: an API key can read records but not change
 them. Use a personal connection for an agent that changes DNS.
 
+The `dns` capability grants both viewing and changing the site's records. There
+is no view-only DNS access for site members yet; a separate view-only
+capability may be added later. Until then, give `dns` only to people who may
+change records, and use an API key when someone only needs to read them.
+
 ## Protected records
 
 Each record shows why it is protected:
@@ -79,8 +84,10 @@ Each record shows why it is protected:
 Owners and administrators protect records on the site's DNS page: **Pin**
 protects one record, and **Protect e-mail records (MX, SPF, DKIM, DMARC)** adds
 rules for the domain's mail setup in one step, so a client cannot break it by
-accident. Rules for every site of the Organization are set through MCP
-(`set_organization_dns_protection`) or the API (`PUT /organization/dns`). A rule
+accident. Rules for every site of the Organization are set under **Account →
+Site DNS**, which also lists every site's DNS state, quota and the number of
+people with DNS access, or through MCP (`set_organization_dns_protection`) and
+the API (`PUT /organization/dns`). A rule
 names `@`, a name such as `mail`, or `*.name` for every name below it, and can
 narrow it to record types, a value prefix such as `v=spf1`, or one record.
 
