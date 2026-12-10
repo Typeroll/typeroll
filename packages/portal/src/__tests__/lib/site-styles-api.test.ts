@@ -45,6 +45,20 @@ const eyebrow = { id: 'eyebrow', name: 'Överrubrik', targets: ['text', 'heading
 describe('style library API', () => {
   beforeEach(async () => { await resetDatastore(); });
 
+  it('checks a light text style on its surface and removes the surface with null', async () => {
+    await setup();
+    const onDark = { id: 'on-dark', name: 'On dark', targets: ['text'], base: { color: '#ffffff' } };
+    const refused = await call('index', 'POST', '', {}, onDark);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain('set its surface to that colour');
+    expect((await call('index', 'POST', '', {}, { ...onDark, surface: 'secondary' })).status).toBe(201);
+    const read = await (await call('[styleId]', 'GET', '/on-dark', { styleId: 'on-dark' })).json() as { style?: { surface?: string }; surface?: string };
+    expect(read.style?.surface ?? read.surface).toBe('secondary');
+    // Back on the page background the white text is unreadable again.
+    expect((await call('[styleId]', 'PATCH', '/on-dark', { styleId: 'on-dark' }, { surface: null })).status).toBe(400);
+    expect((await call('[styleId]', 'PATCH', '/on-dark', { styleId: 'on-dark' }, { surface: '#0b1f3a' })).status).toBe(200);
+  });
+
   it('creates, lists, reads and renders a style', async () => {
     await setup();
     expect((await call('index', 'POST', '', {}, eyebrow)).status).toBe(201);

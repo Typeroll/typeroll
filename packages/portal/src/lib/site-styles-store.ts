@@ -155,7 +155,7 @@ export async function updateStyle(ctx: StyleCtx, id: string, patch: unknown): Pr
     ...(p.hover === undefined ? {} : { hover: p.hover === null ? undefined : mergeProps(current.hover, p.hover) }),
     ...(p.visited === undefined ? {} : { visited: p.visited === null ? undefined : mergeProps(current.visited, p.visited) }),
   };
-  for (const key of ['description', 'css', 'role', 'parts'] as const) if ((merged as Record<string, unknown>)[key] === null) delete (merged as Record<string, unknown>)[key];
+  for (const key of ['description', 'css', 'role', 'parts', 'surface'] as const) if ((merged as Record<string, unknown>)[key] === null) delete (merged as Record<string, unknown>)[key];
   const style = parse(JSON.parse(JSON.stringify(merged)), site);
   const next = [...styles];
   next[index] = style;

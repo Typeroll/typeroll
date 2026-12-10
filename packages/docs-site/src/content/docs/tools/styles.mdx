@@ -152,6 +152,21 @@ colour instead, because adding them unchanged would be refused. The result
 lists them in `adjusted` and says in `warnings` which colour was replaced and
 why, with both measures. Existing styles are never changed.
 
+### Styles for dark bands
+
+A style without a background of its own is measured on the site background.
+Light text meant for a dark band or a hero image is then refused. Give the
+style a `surface`: the colour token or hex colour it is used on, such as
+`primary` or `#0b1f3a`. The text is then measured on that colour. `surface` is
+used for the check only: it is never rendered and never published, so the
+style still takes its background from where it is used.
+
+```
+create_style id="on-dark" name="Text on dark" targets=["text"] base={ color: "#ffffff" } surface="primary"
+```
+
+`update_style … surface=null` removes it.
+
 ## Apply a style to a block
 
 Heading, formatted heading, text, list, button, section and container blocks

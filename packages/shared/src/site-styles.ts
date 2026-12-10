@@ -102,6 +102,12 @@ export interface SiteStyle {
    * wins. See block-parts.ts.
    */
   parts?: string[];
+  /**
+   * Where the style's text sits when the style sets no background of its
+   * own: a colour token or a hex colour, e.g. `primary` for text on a dark
+   * band. Contrast checks only; it is never rendered or published.
+   */
+  surface?: string;
   updated_at?: string;
 }
 
@@ -194,7 +200,13 @@ function cssFieldError(css: unknown): string | null {
 
 /** Validate an untrusted style. Returns the normalized style or errors. */
 /** Every stored SiteStyle field. A publication projects all of them except updated_at (scripts/lib/static-publication.mjs). */
-export const SITE_STYLE_FIELDS = ['id', 'name', 'role', 'targets', 'description', 'base', 'at', 'hover', 'visited', 'css', 'parts', 'updated_at'] as const;
+export const SITE_STYLE_FIELDS = ['id', 'name', 'role', 'targets', 'description', 'base', 'at', 'hover', 'visited', 'css', 'parts', 'surface', 'updated_at'] as const;
+/**
+ * Stored style fields that never reach a publication: build engines older
+ * than this Core refuse a style with a field they do not know.
+ */
+export const UNPUBLISHED_STYLE_FIELDS = ['surface', 'updated_at'] as const;
+const SURFACE_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export function validateSiteStyle(input: unknown, options: StyleValidationOptions = {}): { style?: SiteStyle; errors: string[] } {
   const { colorNames } = options;
@@ -236,6 +248,9 @@ export function validateSiteStyle(input: unknown, options: StyleValidationOption
       if (s.role && (STYLE_ELEMENT_ROLES as readonly string[]).includes(s.role as string) && s.parts.length) errors.push(`parts: a ${s.role} element role already styles every matching element; give the part a class style instead`);
     }
   }
+  if (s.surface !== undefined && !((COLOR_TOKENS as readonly unknown[]).includes(s.surface) || (typeof s.surface === 'string' && SURFACE_HEX.test(s.surface)))) {
+    errors.push(`surface must be a colour token (${COLOR_TOKENS.join(', ')}) or a hex colour such as "#0b1f3a": the background the style's text is checked against`);
+  }
   if (errors.length) return { errors };
   return {
     errors: [],
@@ -251,6 +266,7 @@ export function validateSiteStyle(input: unknown, options: StyleValidationOption
       ...(s.visited ? { visited: s.visited as SiteStyle['visited'] } : {}),
       ...(s.css ? { css: s.css as string } : {}),
       ...(Array.isArray(s.parts) && s.parts.length ? { parts: [...new Set(s.parts as string[])] } : {}),
+      ...(typeof s.surface === 'string' ? { surface: s.surface } : {}),
       ...(typeof s.updated_at === 'string' ? { updated_at: s.updated_at } : {}),
     },
   };
@@ -431,7 +447,12 @@ export function styleContrastReport(style: SiteStyle, colors: SiteColors, opts: 
     if (reported.has(pair)) return;
     reported.add(pair);
     if (!measured.wcag_pass) {
-      report.errors.push(`${pair}. ${required.label} needs APCA Lc ${required.lc} or WCAG 2 ${required.wcag}:1. Choose a text colour with more contrast or a different background.`);
+      // Measured on the site background because the style names no background: it may be meant for a dark band.
+      const onPage = backgroundToken === 'background' && !props.background && !style.surface && !where.includes(' on ');
+      const fix = onPage
+        ? ` Choose a text colour with more contrast, give the style a background, or, if it is only used on another background such as a dark band, set its surface to that colour (e.g. surface: "primary"; checks only, never rendered).`
+        : ' Choose a text colour with more contrast or a different background.';
+      report.errors.push(`${pair}. ${required.label} needs APCA Lc ${required.lc} or WCAG 2 ${required.wcag}:1.${fix}`);
       return;
     }
     let hint = '';
@@ -442,7 +463,8 @@ export function styleContrastReport(style: SiteStyle, colors: SiteColors, opts: 
     report.warnings.push(`${pair}: below APCA Lc ${required.lc} for ${required.label}, accepted because it meets WCAG 2 AA (${required.wcag}:1).${hint}`);
   };
   const surfaces: Array<{ label?: string; color: string; background: string; use: TextUse }> = [
-    ...(opts.surfacesOnly && opts.surfaces?.length ? [] : [{ color: 'text', background: 'background', use: ownUse }]),
+    // `surface`: where the style's text sits when it sets no background (checks only).
+    ...(opts.surfacesOnly && opts.surfaces?.length ? [] : [{ color: 'text', background: style.surface ?? 'background', use: ownUse }]),
     ...(opts.surfaces ?? []).map(surface => ({ label: surface.label, color: surface.color ?? 'text', background: surface.background ?? 'background', use: surface.use ?? ownUse })),
   ];
   const layers: [string, StyleProps][] = [['base', style.base], ...STYLE_BREAKPOINTS.filter(bp => style.at?.[bp]).map(bp => [bp, style.at![bp]!] as [string, StyleProps])];
