@@ -57,6 +57,14 @@ describe('unknown block data keys', () => {
   it('suggests the closest field names, or the style override with that name', () => {
     expect(unknownBlockDataFields({ type: 'core/heading', data: { levle: 'h2' } }, core)[0]!.suggestions).toContain('level');
     expect(unknownBlockDataFields({ type: 'core/heading', data: { custom_class: 'x' } }, core)[0]!.suggestions).toEqual(['style_overrides.custom_class']);
+    // An anchor written in data: the block's anchor is style_overrides.html_id.
+    for (const key of ['anchor_id', 'anchor', 'id', 'html_id']) {
+      const [issue] = unknownBlockDataFields({ type: 'core/section', data: { [key]: 'kontakt' } }, core);
+      expect(issue!.suggestions).toEqual(['style_overrides.html_id']);
+      expect(issue!.message).toContain('style_overrides.html_id');
+    }
+    // A heading's own anchor_id field is not unknown.
+    expect(unknownBlockDataFields({ type: 'core/heading', data: { anchor_id: 'kontakt' } }, core)).toEqual([]);
     expect(unknownBlockDataFields({ type: 'core/heading', data: { zzz_unrelated_setting: 1 } }, core)[0]!.message).toContain('read_block_type lists its fields');
     expect(closestFieldNames('background', ['placeholder_background', 'level'])).toEqual(['placeholder_background']);
   });

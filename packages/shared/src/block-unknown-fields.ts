@@ -32,6 +32,9 @@ import { routeOverrideEntries } from './route-overrides.js';
 
 export { closestFieldNames };
 
+/** Keys agents write for a block's anchor; the renderer reads `style_overrides.html_id`. */
+const ANCHOR_KEYS = new Set(['anchor_id', 'anchor', 'id', 'html_id', 'htmlid', 'anchorid']);
+
 /**
  * Keys the renderer reads from the data of any block, declared or not.
  * Core types declare `responsive_breakpoints` in their schema; a site block
@@ -158,6 +161,10 @@ export function unknownBlockDataFields(
     if (itemType && itemKnown?.has(key) && !Object.hasOwn(UNDECLARED_BLOCK_DATA_KEYS, key)) {
       suggestions = [`item_overrides.${key}`];
       message = `${path}.${key} is not a field of ${type.id}; it is a field of the item block ${itemType.id}. Did you mean item_overrides.${key}?`;
+    } else if (ANCHOR_KEYS.has(key.toLowerCase())) {
+      // A block's anchor (the id a #link jumps to) is style_overrides.html_id on every block.
+      suggestions = ['style_overrides.html_id'];
+      message = `${path}.${key} is not a field of ${type.id}. A block's anchor is style_overrides.html_id (letters, digits, "-" and "_"), e.g. { "style_overrides": { "html_id": "kontakt" } }; link to it with #kontakt.`;
     } else if ((STYLE_OVERRIDE_KEYS as readonly string[]).includes(key)) {
       suggestions = [`style_overrides.${key}`];
       message = `${path}.${key} is not a field of ${type.id}. Did you mean style_overrides.${key}?`;

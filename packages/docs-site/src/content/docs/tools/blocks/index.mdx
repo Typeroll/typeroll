@@ -183,6 +183,17 @@ custom CSS. From render version 2 it lands on the meaningful element (the
 heading or the button link) instead of the block wrapper. For a look that
 recurs, create a [named style](../styles/) instead.
 
+The anchor is the `id` on the block's root, so a link to `#kontakt` scrolls to
+it. To make a section a menu target, set it on the section block:
+
+```json
+{
+  "type": "core/section",
+  "data": {},
+  "style_overrides": { "html_id": "kontakt" }
+}
+```
+
 ### Text blocks: paragraph styles
 
 The text editor applies **paragraph styles** like a word processor: Paragraph,
@@ -386,6 +397,9 @@ The suggestions say where the value probably belongs:
   (`item_block`, or the alias default) belongs in `item_overrides.<key>`.
 - A style override name (`custom_class`, `html_id`, ...) belongs in
   `style_overrides`.
+- An anchor written as `anchor_id`, `anchor`, `id` or `html_id` in `data`
+  belongs in `style_overrides.html_id`, the anchor of every block (a heading's
+  own `anchor_id` field excepted).
 - Otherwise the closest field names of the type, e.g. `level` for `levle`.
 
 What counts as a field: the type's schema, and for an alias the schema of the
