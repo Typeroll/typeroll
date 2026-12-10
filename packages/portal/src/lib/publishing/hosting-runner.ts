@@ -44,6 +44,7 @@ import { derivationApps, derivationReceipt } from './preview-derivation';
 import { derivationProvidersFor, publicationConfigDigest, publicationContentDigest } from './derivation-providers';
 import { getOrganizationDomains, getSiteDomains } from './domain-config';
 import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { redactFailureText } from './http';
 import { compareImpact, legacyBaseline } from './impact';
 import { capturePublicationImpact } from './impact-preview';
@@ -218,7 +219,9 @@ export async function executeHostedPublication(args: EnqueueArgs): Promise<Deplo
       }
       // Blocks published with a required field empty (an image without a file, a button without a link): a warning, never a stop.
       const emptyFields = publicationEmptyFields(frozen);
-      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
+      const plannedWarnings = await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
       if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
       const impactSnapshot = await capturePublicationImpact(frozen, args.orgId, args.siteId, domains, organization, mapped.sourceMedia);
       // Absolute links to earlier addresses of the site are frozen as links to its canonical host.

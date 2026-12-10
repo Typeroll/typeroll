@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.103
+
+- Demo sites publish links to pages that are not built yet as planned links: the link keeps its look, and a click (or Enter or Space) opens a short "not built yet" notice in the site's language instead of a missing page. Publication reports them as `internal_target_planned` warnings, also listed in the job warnings and `trigger_deploy` dry runs, instead of failing; every other check still blocks. Previews of a demo show the same. Ordinary sites, including a promoted demo, still fail on broken internal targets, and their output does not change.
+- `SEO_VALIDATOR_VERSION` is now 4, so the next build of each site renders all its pages once more; the output is the same.
+
 ## 0.3.102
 
 - Render version 34 (opt in with `render_version: 34` in site settings; sites on older versions render exactly as before): a plain Post card (`appearance: "plain"`, the default, also the cards of a Page list or Repeater) whose title links no longer gets a tinted box and a primary-coloured frame on hover, press or keyboard focus. Its title link is underlined instead, and a focused link keeps its own focus ring. A card with `appearance: "card"`, or a plain card that sets its own `hover_background` or `hover_border_color`, keeps the box. Nothing moves: only colour, underline and one focus-ring offset change.

@@ -165,7 +165,7 @@ export const siteTools: ToolDef[] = [
   {
     name: 'promote_demo_site',
     description:
-      'Make this demo site an ordinary site, the same action as "Make it a website" on the site\'s overview in the portal. Only the kind changes: pages, publications, domains, access and API keys stay exactly as they are, and the site moves from the demo sites to the main site list (list_sites shows kind "site"). It cannot be undone. Same permission as archive_site (owner-organization admin); an archived demo is refused until restored. Idempotent: an ordinary site answers `promoted: false`. Confirm with the user before calling.',
+      'Make this demo site an ordinary site, the same action as "Make it a website" on the site\'s overview in the portal. Only the kind changes: pages, publications, domains, access and API keys stay exactly as they are, and the site moves from the demo sites to the main site list (list_sites shows kind "site"). It cannot be undone. A demo publishes links to pages it does not have yet as planned links (a "not built yet" notice, warning internal_target_planned); an ordinary site fails publication on them (internal_target_missing), so build or remove those pages before the next deploy. Same permission as archive_site (owner-organization admin); an archived demo is refused until restored. Idempotent: an ordinary site answers `promoted: false`. Confirm with the user before calling.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => ok(await client.post(siteId, 'promote'))),
   },
   {

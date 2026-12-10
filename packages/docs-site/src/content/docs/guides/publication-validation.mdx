@@ -37,13 +37,43 @@ validator's original message stays available under **Technical details**. The
 Publish menu keeps this list until the next deploy, so you can fix the pages
 before deploying again.
 
-Technical failures include broken internal page targets, redirect loops, malformed
+Technical failures include broken internal page targets (on a demo site,
+planned links; see below), redirect loops, malformed
 JSON-LD, unsupported schema mappings, incorrect generated breadcrumb routes,
 conflicting canonicals, invalid sitemap routes and unnamed linked images.
 Explicit canonical overrides are checked against your configuration, including
 cross-domain originals. An intentionally noindex page may stay public and linked;
 it simply stays out of the indexable sitemap. Fragment filters and client-created
 anchors are not treated as new pages.
+
+## Demo sites: planned links
+
+A [demo site](../demo-sites/) often links to pages that will be built later:
+menu items, category links such as `/nyheter/`, buttons and cards. On a demo
+site, a link to an address the publication does not serve is not a failure.
+It publishes as a planned link, and the check reports it as an
+`internal_target_planned` warning: one warning per planned address, with the
+number of pages that link to it and the first place it was found. Every other
+check stays blocking on a demo, including invalid addresses and redirect loops.
+
+A planned link keeps its address, look and hover style. A click, Enter or
+Space opens a small dialog in the page language instead of a missing page,
+for example "Den här sidan är inte byggd än" in Swedish or "This page hasn't
+been built yet" in English, with a close button. The dialog is modal: Escape
+closes it and focus returns to the link. Only pages with planned links get the
+small script behind it. Preview links of a demo show the same behaviour, so you
+see what will publish.
+
+The publication job also lists the planned addresses in its `warnings`, before
+the build runs, so a dry run (`trigger_deploy` with `dry_run: true`) shows them
+too. They are read from the site's saved content: links on published and
+unlisted pages, partials, templates and menus that lead to no published page.
+
+Ordinary sites are not affected: a broken internal page target still stops
+their publication, and their output does not change. When you make a demo a
+website, the next publication checks it as an ordinary site, so build or
+remove the planned pages first. A domain change after that republishes the
+last snapshot with the same strict check.
 
 ## Review warnings without rewriting facts
 

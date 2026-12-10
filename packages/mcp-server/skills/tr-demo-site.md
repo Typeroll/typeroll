@@ -156,6 +156,13 @@ catalog family and say so in the summary.
 6. **No contact form.** Visitors to a demo could send real requests nobody
    reads. The call to action links to the business's own phone, email or
    booking page.
+7. **Links to pages that come later are fine.** A demo may show the full menu
+   and category links (`/nyheter/`, `/matcher/`) before those pages exist.
+   On a demo site they publish as planned links: the link looks normal, and a
+   click opens a "not built yet" notice in the site's language instead of a
+   missing page. Previews behave the same. Do not create empty pages just to
+   make a link resolve, and do not remove a menu item only because its page
+   is not built yet.
 
 ### 6. Check and deliver
 
@@ -164,7 +171,10 @@ catalog family and say so in the summary.
 2. Tell the user you are publishing the demo to its test address: that is
    allowed for demos, and nothing goes to a domain. Then save, read
    `get_publication_impact`, run `trigger_deploy` and poll `get_deploy_status`
-   for the `deploy_url`.
+   for the `deploy_url`. The job's `warnings` and the `seo_report` warnings
+   with code `internal_target_planned` list the planned pages; a dry run
+   (`dry_run: true`) lists them too. They are not errors on a demo. Any other
+   publication check still fails the deploy; fix it as for any site.
 3. Review the published test address with `tr-design-review` at 390, 768,
    1024 and 1440 px: layout, contrast, images, text and the call to action.
    Fix, publish again, check again.
@@ -196,6 +206,9 @@ demo's promote action: **Make it a website** on its overview in the portal, or
 address and history. Then follow `tr-new-site` and the normal workflow: replace
 unconfirmed facts and generated images with what the customer provides, add the
 remaining pages, ask for the launch basics and run its launch step before connecting a domain.
+An ordinary site has no planned links: its next publication fails on any link
+to a page that does not exist (`internal_target_missing`). Build those pages,
+or remove or repoint the links, before publishing the promoted site.
 
 ## Delete a demo
 
@@ -218,6 +231,7 @@ site. Deletion needs an owner's own connection; a key is refused.
   that business; list them so the customer confirms the rights before launch.
   Never use competitors' or other businesses' images.
 - **Scope creep.** One homepage. No inner pages, SEO work or launch basics:
-  those belong to the real site.
+  those belong to the real site. Menu links to those future pages can stay as
+  planned links.
 - **Stale demos.** A demo shown months after its date may contradict the
   business's current offer; check the facts again first.
