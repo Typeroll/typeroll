@@ -6,7 +6,7 @@ import test from 'node:test';
 import { assetNames, buildBundle } from './release-worker-bundle.mjs';
 import {
   SelfHostError, applySelfHost, buildPlan, deriveSelfHostConfigs, doctorSelfHost, inspectAccount, obtainBundle,
-  prepareBundle, readSecrets, uploadMode, validateSelfHostConfig,
+  prepareBundle, readSecrets, secretNames, uploadMode, validateSelfHostConfig,
 } from './lib/self-host-cloudflare.mjs';
 import { main } from './self-host-cloudflare.mjs';
 
@@ -143,6 +143,16 @@ test('reads secrets by name from an owner-only file or the environment', t => {
   fs.chmodSync(file, 0o600);
   assert.deepEqual(readSecrets({ file, platform: 'linux' }), { AUTH_SECRET: 'from-file', CLOUDFLARE_API_TOKEN: 'runtime-token' });
   assert.deepEqual(readSecrets({ env: { FORMS_HMAC_SECRET: ' x ', PATH: '/bin' } }), { FORMS_HMAC_SECRET: 'x' });
+});
+
+test('accepts the forms Turnstile secret as optional on the portal and Forms', () => {
+  assert.deepEqual(readSecrets({ env: { FORMS_TURNSTILE_SECRET_KEY: 'turnstile-secret' } }), { FORMS_TURNSTILE_SECRET_KEY: 'turnstile-secret' });
+  const names = secretNames({});
+  for (const role of ['portal', 'forms']) {
+    assert.ok(names[role].optional.includes('FORMS_TURNSTILE_SECRET_KEY'), role);
+    assert.ok(!names[role].required.includes('FORMS_TURNSTILE_SECRET_KEY'), role);
+  }
+  assert.throws(() => validateSelfHostConfig({ account_id: 'a'.repeat(32), vars: { FORMS_TURNSTILE_SECRET_KEY: 'x' } }), /is a secret/);
 });
 
 test('derives EU-only portal and Forms configurations from the generated one', () => {
