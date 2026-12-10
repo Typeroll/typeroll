@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Added
+## 0.3.105
 
 - Site members: invite a person by email to one site without making them a member of the Organization (Site settings › Access & AI › People). They are free and unlimited; the owning Organization's plan and Cloud access apply. A site member has a role (Viewer, Editor or Builder) and optional capabilities that never come with a role: `publish` (publish the site), `dns` (the site's DNS records) and `forms` (see and export form submissions; deleting one also needs the Editor or Builder role). Organization members and shares keep their access: admin permission holds every capability and lower permissions hold `forms`.
 - Only owners and administrators of the owning Organization, or its organization API key, invite, change and remove site members; a site member can leave. Site API keys and shares, also admin shares, cannot manage site members.
@@ -14,10 +12,8 @@
 - REST API: `GET /api/v1/sites/{siteId}/members`, `POST …/members/invites`, `POST …/members/invites/{inviteId}/resend`, `DELETE …/members/invites/{inviteId}`, `PATCH …/members/{userId}`, `DELETE …/members/{userId}` (remove, or leave), `GET …/members/audit` and `GET /api/v1/organization/site-members`. With a personal token, `GET /api/v1/sites` reports `access` for each site, and `site_role` and `capabilities` for sites reached as a site member.
 - MCP: `list_site_members`, `invite_site_member`, `resend_site_member_invite`, `revoke_site_member_invite`, `update_site_member`, `remove_site_member`, `read_site_member_audit` and `list_organization_site_members`. Personal connections work for site members, and `select_site` returns `access`, `site_role` and `capabilities`. `trigger_deploy` and `retry_deploy_verification` need `publish`, and `list_form_submissions`, `read_form_submission`, `set_form_submission_spam` and `delete_form_submission` need `forms`; a tool without its capability is refused with a message naming it.
 - Operator API (feature `site_members`): platform administrators list site members and invitations per site, Organization or person, change roles and capabilities, remove members and withdraw invitations with a required reason, and read the access history. They cannot invite.
-
-### Fixed
-
 - An Organization with an admin share of a site now sees only its own share when it lists the site's shares, not the owner's other shares, in the portal and through `GET /api/v1/sites/{siteId}/shares` and `list_site_shares`.
+- Self-hosted installations: the self-hosting guide describes what site members need there (account mail, `FORMS_HMAC_SECRET`) and how long the access history is kept.
 
 ## 0.3.104
 
