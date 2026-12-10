@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2474,6 +2474,26 @@ readableFrom29(mediaCard, [['letter-spacing: 0.05em; opacity: 0.7; }', 'letter-s
 ${split}[data-aspect] { aspect-ratio:auto; }
 ${ratios.map(([token, ratio]) => `${split}[data-aspect="${token}"] .block-hero-media img { aspect-ratio:${ratio}; }`).join('\n')}
 ${split}:is(${ratios.map(([token]) => `[data-aspect="${token}"]`).join(', ')}) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }`,
+  }];
+}
+
+// Render version 33: the hero heading follows the heading role of its level
+// (h1 or h2): size, weight and line height, with the hero's previous weight
+// and line height as fallbacks. Before, it was always the h1 size, weight 700
+// and line height 1.2, and the block defaults capped it at 9cqi, so a
+// full-width hero heading on a 390px phone was 31.5px whatever the site's H1
+// style said. A hero inside a column, grid cell, tab or container keeps the
+// cap, so a narrow hero keeps whole words on a line.
+{
+  const NESTED = ':is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"]';
+  const fallback = { h1: '1.75rem', h2: '1.375rem' } as const;
+  hero.render_versions = [...(hero.render_versions ?? []), {
+    from: HERO_HEADING_ROLE_RENDER_VERSION,
+    styles: `${blockOutputForVersion(hero, HERO_HEADING_ROLE_RENDER_VERSION - 1).styles}
+/* The heading takes the size, weight and line height of the heading role of its level. */
+${(['h1', 'h2'] as const).map(level => `[data-block="hero"] ${level}.block-hero-heading { font-size:var(--type-${level}, ${fallback[level]}); font-weight:var(--${level}-weight, 700); line-height:var(--${level}-leading, 1.2); }`).join('\n')}
+/* Inside a column, grid cell, tab or container the heading still scales down with the hero. */
+${(['h1', 'h2'] as const).map(level => `${NESTED} ${level}.block-hero-heading { font-size:min(var(--type-${level}, ${fallback[level]}), max(1.5rem, 9cqi)); }`).join('\n')}`,
   }];
 }
 

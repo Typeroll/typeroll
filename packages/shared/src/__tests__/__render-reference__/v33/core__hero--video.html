@@ -119,6 +119,12 @@
 [data-block="hero"]:not([data-layout="full-image"])[data-aspect="4:3"] .block-hero-media img { aspect-ratio:4/3; }
 [data-block="hero"]:not([data-layout="full-image"])[data-aspect="1:1"] .block-hero-media img { aspect-ratio:1; }
 [data-block="hero"]:not([data-layout="full-image"]):is([data-aspect="21:9"], [data-aspect="16:9"], [data-aspect="4:3"], [data-aspect="1:1"]) .block-hero-media img { object-fit:var(--hero-fit, cover); object-position:calc(var(--focal_x, 50) * 1%) calc(var(--focal_y, 50) * 1%); }
+/* The heading takes the size, weight and line height of the heading role of its level. */
+[data-block="hero"] h1.block-hero-heading { font-size:var(--type-h1, 1.75rem); font-weight:var(--h1-weight, 700); line-height:var(--h1-leading, 1.2); }
+[data-block="hero"] h2.block-hero-heading { font-size:var(--type-h2, 1.375rem); font-weight:var(--h2-weight, 700); line-height:var(--h2-leading, 1.2); }
+/* Inside a column, grid cell, tab or container the heading still scales down with the hero. */
+:is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h1.block-hero-heading { font-size:min(var(--type-h1, 1.75rem), max(1.5rem, 9cqi)); }
+:is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h2.block-hero-heading { font-size:min(var(--type-h2, 1.375rem), max(1.5rem, 9cqi)); }
 
 /* core/hero defaults */
 /* Centred heroes centre their buttons too. */

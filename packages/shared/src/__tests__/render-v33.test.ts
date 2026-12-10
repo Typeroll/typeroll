@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss } from '../index';
+import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, renderBlocks } from '../index';
 import type { Block } from '../index';
 
 // Render version 33 (demo build findings): published layout fixes that leave
@@ -35,5 +35,25 @@ describe('paragraph spacing in component text (render version 33)', () => {
     const before = collectBlockAssets([row], registry, { renderVersion: 32 }).css;
     expect(before).not.toContain('margin-block-start: var(--page-body-paragraph-spacing, 1em)');
     expect(before).toContain(BLOCKS_RUNTIME_CSS.replace('.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }', '.tr-pager .tr-pager-gap { padding: 0 0.2rem; }'));
+  });
+});
+
+describe('hero heading follows its heading role (render version 33)', () => {
+  const registry = buildCoreBlockRegistry();
+  const hero: Block = { id: 'h', type: 'core/hero', data: { heading: 'Välkommen', heading_level: 'h2' } };
+  const css = (renderVersion: number) => collectBlockAssets([hero], registry, { renderVersion }).css;
+
+  it('uses the size, weight and line height of the level, and caps it only inside a layout block', () => {
+    const styles = css(33);
+    expect(styles).toContain('[data-block="hero"] h1.block-hero-heading { font-size:var(--type-h1, 1.75rem); font-weight:var(--h1-weight, 700); line-height:var(--h1-leading, 1.2); }');
+    expect(styles).toContain('[data-block="hero"] h2.block-hero-heading { font-size:var(--type-h2, 1.375rem); font-weight:var(--h2-weight, 700); line-height:var(--h2-leading, 1.2); }');
+    expect(styles).toContain(':is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h2.block-hero-heading { font-size:min(var(--type-h2, 1.375rem), max(1.5rem, 9cqi)); }');
+    expect(renderBlocks([hero], { registry, renderVersion: 33 })).toContain('<h2 class="block-hero-heading">Välkommen</h2>');
+  });
+
+  it('keeps the h1 size, weight 700 and the 9cqi cap before version 33', () => {
+    const styles = css(32);
+    expect(styles).not.toContain('h1.block-hero-heading');
+    expect(styles).toContain('[data-block="hero"] .block-hero-heading { font-size:min(var(--type-h1, 1.75rem), max(1.5rem, 9cqi)); }');
   });
 });
