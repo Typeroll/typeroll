@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.101
+
+- Render version 33 (opt in with `render_version: 33` in site settings; sites on older versions render exactly as before):
+  - A section without a background after a section that frames a full-bleed band (a hero, a call to action, a feature row with a background or a full-width container, last in a section with `padding_y: none`) keeps its top padding, so the text after a full-bleed hero no longer touches it.
+  - Paragraphs, lists and quotes in the text of a Feature row, Hero, CTA, Media card, Icon box, Team member bio, Step card or Testimonial are spaced by the page's paragraph spacing, as in a Text block.
+  - A Hero's heading follows the site's heading style for its level (size, weight, line height) instead of a fixed H1 size capped at 9% of the hero's width. A hero inside a column, grid cell, tab or container still scales its heading down.
+  - Post cards without their own image settings show the picture at 16:9, cropped to fill (`image_aspect: landscape`, `image_fit: cover`), so a portrait picture no longer makes a row of cards uneven.
+  - A Block menu lays out its desktop links and buttons in one row, and a button in a container or menu row keeps the width of its label instead of breaking mid-word.
+  - Buttons in Hero, Feature row and Media card blocks and primary and secondary Button blocks take the site's first button and secondary button styles when the block chooses none. A part style or a style on the block still wins; Call to action buttons keep their look. Block types can declare this with `default_role` on a part.
+  - Headings in a font without a bold face show the heaviest weight the font has instead of a faked bold.
+- An anchor-like key in block data (`anchor`, `id`, `html_id` and similar) on a block without such a field is still refused as an unknown field, and the refusal now points to `style_overrides.html_id`, where every block's anchor goes.
+- Site styles take an optional `surface` (a colour token or hex colour): the background the style's text is checked against when the style sets none, for a style used only on a dark band. It is used for contrast checks only and never published. A contrast refusal on the page background now names this option.
+- Style changes report font weights the site's fonts do not have, and the standard styles a site gets are clamped to the weights its fonts load.
+
 ## 0.3.100
 
 - Demo sites: create a site as a demo to show a prospective customer (portal New site › Demo site, or from a template with "Create it as a demo site"; `POST /api/v1/sites` with `"kind": "demo"`; MCP `create_site` with `kind: "demo"`). A demo starts like any new site and can have any number of pages. Demos, also those shared with you, are listed under Dashboard › Demo sites (newest first, with search and pages) instead of the main list, and the site switcher leaves them out. `GET /api/v1/sites` and MCP `list_sites` take an optional `kind` filter (`site` or `demo`); without it they list every site as before, and every site reports its `kind`.
