@@ -241,10 +241,18 @@ export const TOOL_CAPABILITY: Readonly<Record<string, 'publish' | 'dns' | 'forms
   delete_form_submission: 'forms',
 };
 
-/** Whether a site permission (and design capability) may run a tool of this effect. */
+/**
+ * Whether a site permission (and design capability) may run a tool of this
+ * effect. A capability the connection reports is required on top of the
+ * permission; `publish` replaces the admin permission publishing needs
+ * otherwise (a site member may hold it as an editor).
+ */
 export function toolAllowed(name: string, effect: ToolEffect, permission: ToolEffect, design = false, capabilities?: readonly string[]): boolean {
   const capability = TOOL_CAPABILITY[name];
-  if (capability && capabilities) return capabilities.includes(capability);
+  if (capability && capabilities) {
+    if (!capabilities.includes(capability)) return false;
+    if (capability === 'publish') return true;
+  }
   return PERM_RANK[permission] >= PERM_RANK[effect] || (design && permission !== 'read' && DESIGN_TOOLS.has(name));
 }
 

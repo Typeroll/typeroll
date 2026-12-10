@@ -32,7 +32,7 @@ export const SITE_CAPABILITY_LABELS: Record<SiteCapability, string> = { publish:
 export const SITE_CAPABILITY_DESCRIPTIONS: Record<SiteCapability, string> = {
   publish: 'Publish the site to its live address.',
   dns: 'Manage the site’s DNS records.',
-  forms: 'See, export and delete form submissions.',
+  forms: 'See and export form submissions. Deleting one also needs the Editor or Builder role.',
 };
 
 /** The site permission a role carries (the same ladder as organization roles and shares). */
