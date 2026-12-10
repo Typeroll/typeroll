@@ -149,6 +149,23 @@ describe('per-page-view tickets', () => {
     expect(await stored()).toHaveLength(1);
   });
 
+  it('gives posts with a ticket the normal per-address budget, as a proof-of-work does', async () => {
+    const token = await setup({ liveRenderVersion: 35 });
+    const address = { 'x-forwarded-for': '203.0.113.77', accept: 'application/json' };
+    for (let i = 0; i < 7; i++) {
+      const { ticket } = (await ticketFor(token)).body;
+      later(3_100);
+      const fd = new FormData();
+      for (const [key, value] of Object.entries({ _protocol: '1', _token: token, _ticket: ticket, ...valid })) fd.set(key, value);
+      expect((await submit(fd, address)).status, `post ${i + 1}`).toBe(200);
+    }
+    // Without a ticket or proof the strict budget applies.
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) statuses.push((await submit(new URLSearchParams({ _token: token, ...valid }), { 'x-forwarded-for': '203.0.113.78' })).status);
+    expect(statuses.slice(0, 5).every((status) => status === 200)).toBe(true);
+    expect(statuses[5]).toBe(429);
+  });
+
   it('refuses a forged ticket or one for another form', async () => {
     const token = await setup({ liveRenderVersion: 35 });
     const { signFormTicket, signFormToken } = await import('../../lib/forms-signing');

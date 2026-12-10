@@ -249,7 +249,14 @@ export const POST: APIRoute = async (context) => {
   // single-use without a runtime that randomizes its starting nonce.
   const pow = typeof data._pow === 'string' ? data._pow : null;
   const hasPow = pow !== null && verifyPow(token, pow);
-  if (!hasPow) {
+  // Render version 35 pages send no proof: a ticket for this form (first
+  // step) or the signed continuation of one of its submissions buys the same
+  // budget. Tickets have their own per-address limit (api/forms/ticket.ts).
+  const signedFor = (parts: { orgId: string; siteId: string; formId: string } | null) =>
+    parts !== null && parts.orgId === orgId && parts.siteId === siteId && parts.formId === formId;
+  const hasTicketOrState = signedFor(verifyFormTicket(data._ticket))
+    || (typeof data._state === 'string' && data._state !== '' && signedFor(verifyFormState(data._state)));
+  if (!hasPow && !hasTicketOrState) {
     const strict = await rateLimit(`forms-nopow:${ip}`, RATE_LIMIT_NO_POW, RATE_LIMIT_WINDOW_MS);
     if (!strict.allowed) {
       return respond(wantsHtml, { error: formMessage('rate_limited', lang) }, 429, backUrl, lang);
