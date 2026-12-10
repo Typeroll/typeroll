@@ -1,4 +1,4 @@
-import { PAGE_BLOCK_WIDTH_RENDER_VERSION } from './render-version.js';
+import { PAGE_BLOCK_WIDTH_RENDER_VERSION, SECTION_AFTER_BAND_RENDER_VERSION } from './render-version.js';
 
 /** Shared geometry for static output and editor preview. Full-bleed sections
  * own their gutter; semantic sections such as field lists are ordinary content. */
@@ -59,6 +59,9 @@ const FLOW = ':is(.block-section-inner,.page-content--blocks,:is([data-block="co
 const HEADING_BLOCK = ':is([data-block="heading"],[data-block="rich_heading"])';
 // Running text: the blocks a heading can introduce or follow inside an article-like flow.
 const TEXT_BLOCK = ':is([data-block="prose"],[data-block="text"],[data-block="list"],[data-block="table"],[data-block="image"],[data-block="video"])';
+/** A section without background, surface, shape or background media. */
+const PLAIN_SECTION = '[data-block="section"][style*="--block-bg:;"]:not([style*="--surface"],[data-divtop="wave"],[data-divtop="curve"],[data-divtop="tilt"],[data-divbot="wave"],[data-divbot="curve"],[data-divbot="tilt"],[data-bg-media])';
+const PLAIN_SECTIONS_COLLAPSE = `.page-content--blocks > ${PLAIN_SECTION} + ${PLAIN_SECTION} { padding-block-start:0; }`;
 export const CONTENT_WELL_V14_CSS = `
 @media (max-width:639px) { :root { --section-padding:calc(var(--space-xl) * .75); } }
 :root { --heading-flow-before:calc(var(--block-gap) * 1.75); --heading-flow-after:min(var(--block-gap), .75rem); --breadcrumbs-after:clamp(1rem, .5rem + 2vw, 2.5rem); }
@@ -68,7 +71,7 @@ export const CONTENT_WELL_V14_CSS = `
 ${FLOW} > ${TEXT_BLOCK} + ${HEADING_BLOCK} { margin-block-start:var(--heading-flow-before); }
 ${FLOW} > ${HEADING_BLOCK} + ${TEXT_BLOCK} { margin-block-start:var(--heading-flow-after); }
 /* Two plain sections in a row (no background or shape) are one flow: the second does not repeat the space above it. */
-.page-content--blocks > [data-block="section"][style*="--block-bg:;"]:not([style*="--surface"],[data-divtop="wave"],[data-divtop="curve"],[data-divtop="tilt"],[data-divbot="wave"],[data-divbot="curve"],[data-divbot="tilt"],[data-bg-media]) + [data-block="section"][style*="--block-bg:;"]:not([style*="--surface"],[data-divtop="wave"],[data-divtop="curve"],[data-divtop="tilt"],[data-divbot="wave"],[data-divbot="curve"],[data-divbot="tilt"],[data-bg-media]) { padding-block-start:0; }
+${PLAIN_SECTIONS_COLLAPSE}
 /* A block placed directly in the page is its content width plus the page gutter, so its content starts where a section's does. */
 .page-content--blocks > :not([data-block="section"],[data-block="hero"],[data-block="container"][data-width="full"],[data-block="semantic-container"][data-width="full"],style,script) { max-width:calc(var(--band-width, var(--content-normal, 65rem)) + 2 * var(--content-gutter)); }
 .page-content--blocks > :is([data-block="container"],[data-block="semantic-container"],[data-block="feature_row"],[data-block="cta"])[data-width="narrow"] { --band-width:var(--content-narrow, 42rem); }
@@ -147,8 +150,26 @@ function contentWellV31(css: string): string {
     .replace(PAGE_BLOCK_BAND_NOTE, '/* A block placed directly in the page is its content width with the page gutter outside it, so it starts where a section\'s content does. */')}\n${CONTENT_WELL_V31_CSS}`;
 }
 
+/**
+ * Render version 33: a plain section that ends with a band of the page (a
+ * hero, a call to action, a feature row with a background or a full-width
+ * container) and has no vertical padding of its own, the usual frame of a
+ * full-bleed hero, does not take the next plain section's top padding away.
+ * The band reaches the section's bottom edge, so without its padding the
+ * next section's content would touch the band. A section that keeps its
+ * own padding below the band still joins the next one into one flow.
+ */
+const ENDING_BAND = ':nth-last-child(1 of :not(style,script)):is([data-block="hero"],[data-block="cta"],[data-block="feature_row"]:not([style$="--bg:"]),:is([data-block="container"],[data-block="semantic-container"])[data-width="full"])';
+const SECTION_AFTER_BAND_COLLAPSE = `.page-content--blocks > ${PLAIN_SECTION}:not([data-pad="none"]:has(> .block-section-inner > ${ENDING_BAND})) + ${PLAIN_SECTION} { padding-block-start:0; }`;
+
+function contentWellV33(css: string): string {
+  if (!css.includes(PLAIN_SECTIONS_COLLAPSE)) throw new Error('contentWellCss: the rule that joins plain sections was not found');
+  return css.replace(PLAIN_SECTIONS_COLLAPSE, SECTION_AFTER_BAND_COLLAPSE);
+}
+
 /** Preserve historical geometry; new versions consume the configurable scales. */
 export function contentWellCss(version: number): string {
+  if (version >= SECTION_AFTER_BAND_RENDER_VERSION) return contentWellV33(contentWellCss(SECTION_AFTER_BAND_RENDER_VERSION - 1));
   if (version >= PAGE_BLOCK_WIDTH_RENDER_VERSION) return contentWellV31(contentWellCss(PAGE_BLOCK_WIDTH_RENDER_VERSION - 1));
   if (version < 10) return CONTENT_WELL_CSS;
   if (version >= HEADING_SPACE_RENDER_VERSION) return `${contentWellCss(HEADING_SPACE_RENDER_VERSION - 1)}\n${CONTENT_WELL_V23_CSS}`;

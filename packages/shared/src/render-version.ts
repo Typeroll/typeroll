@@ -349,7 +349,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Button block (core/button) in a column no longer adds its 1rem margins to the gap that already spaces the column\'s blocks, so a button last in a column no longer leaves 16px below it. The same holds in a container, grid cell or tab panel, and a button first or last among its siblings has no margin on that side.',
     ],
   },
+  {
+    version: 33, core_version: '0.3.101', title: 'Spacing after full-bleed bands, button styles in blocks, hero headings and header buttons',
+    changes: [
+      'A section without a background that follows a section framing a full-bleed band (a hero, a call to action, a feature row with a background or a full-width container, last in a section with vertical padding none) keeps its top padding. Before, two sections without a background in a row always shared one padding, so the text after a full-bleed hero touched the hero.',
+    ],
+  },
 ];
+
+/** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
+export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
 
 /** Render version from which template/page_title applies its heading style (style_id). */
 export const PAGE_TITLE_STYLE_RENDER_VERSION = 32;
