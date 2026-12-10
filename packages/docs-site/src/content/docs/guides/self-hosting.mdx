@@ -439,6 +439,45 @@ on the Cloudflare profile; readers also skip and delete expired records. If you
 run Core on another document store, it must delete documents whose top-level
 `delete_at` has passed.
 
+## Customer DNS records
+
+[DNS records](../../publishing/dns-records/) lets the people who own a site's
+domain manage its records in the portal, the API and MCP. On a self-hosted
+installation it is on by default. Set `TYPEROLL_SITE_DNS_RECORDS` to `off` in
+`vars` to turn it off: the DNS pages and routes then answer that DNS records
+are not available on this installation (`dns_feature_disabled`). The profile
+gives `vars` to both Workers.
+
+It needs, per site:
+
+- A website host with automatic DNS, in an **active, full** zone of the
+  Cloudflare account that the site's Hosting Group or the Organization
+  connected. Typeroll uses that connection; the installation's own
+  `CLOUDFLARE_API_TOKEN` is not used for customer zones.
+- A connection that may read the zone and edit its DNS records. With
+  **Connect Cloudflare**, Typeroll asks for `zone.read`, `dns.read` and
+  `dns.write`, so allow these scopes on your OAuth client
+  ([Cloudflare sign-in for customer publishing](#cloudflare-sign-in-for-customer-publishing)).
+  A connection made with an API token needs **Zone → Zone → Read** and
+  **Zone → DNS → Edit** on the zone.
+
+When the domain's DNS is hosted elsewhere (external DNS, or a zone in no
+connected account), the site shows `dns_external` and Typeroll changes nothing:
+records are managed where the domain's DNS is hosted. A zone still waiting for
+its nameservers (`dns_zone_pending`), a partial CNAME setup
+(`dns_partial_zone`) and a zone that holds the Organization's own site address
+base or media host (`dns_zone_ineligible`) are not managed either.
+
+Limits, per site: 120 reads per minute and 20 changes per 10 minutes for each
+person or key, 200 changes per day for the site, and 100 Cloudflare calls per
+5 minutes for each connected Cloudflare account. Over a limit the answer is 429
+`dns_rate_limited` with `retry_after`. Five records of the zone's quota are kept
+for owners and administrators.
+
+The DNS log (`dns_audit`) is kept for two years. Like the site members' access
+history, each entry carries `delete_at`, and the store deletes it after that
+time without a TTL policy to configure (see [Site members](#site-members)).
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:
@@ -466,6 +505,12 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY` | portal        | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
 | `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
+
+Optional variables go in `vars` and reach both Workers:
+
+| Variable                    | Purpose                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `TYPEROLL_SITE_DNS_RECORDS` | `off` turns [customer DNS records](#customer-dns-records) off; on when unset |
 
 ## Isolated preview domain
 
