@@ -125,6 +125,8 @@
 /* Inside a column, grid cell, tab or container the heading still scales down with the hero. */
 :is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h1.block-hero-heading { font-size:min(var(--type-h1, 1.75rem), max(1.5rem, 9cqi)); }
 :is(.block-columns-col, [data-block="grid"], .block-tabs-panel, [data-block="container"], [data-block="semantic-container"]) > [data-block="hero"] h2.block-hero-heading { font-size:min(var(--type-h2, 1.375rem), max(1.5rem, 9cqi)); }
+/* On a full image the secondary button stays light when it takes the site's secondary button style (default_role, block-parts.ts). */
+[data-block="hero"][data-layout="full-image"]:not([style*="--bg-image:url()"])[data-text-color=""]:has(> .block-hero-inner > .block-hero-text :is(.block-hero-eyebrow, .block-hero-heading, .block-hero-sub, .block-btn-secondary):not(:empty)) .block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\#) { color: inherit; border-color: currentColor; }
 
 /* core/hero defaults */
 /* Centred heroes centre their buttons too. */

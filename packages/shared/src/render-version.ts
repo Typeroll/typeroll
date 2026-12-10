@@ -358,6 +358,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A Post card (core/post_card, also each card of a Page list or a list of post cards) whose image_aspect and image_fit are not set shows its picture at 16:9 (landscape), cropped to fill (cover), with the focal point. Before, the defaults were the picture\'s own shape, shown whole (auto, contain), so one portrait picture made a row of cards uneven. A card that sets either value keeps it.',
       'A Block menu (navigation_menu) lays out the links and buttons of its desktop content side by side in a row, vertically centred, the links taking the free space and a button keeping the width of its label. Before, a button after the links sat below them. In the menu panel on small screens they stack as before.',
       'A Button block in a container or a Block menu keeps the width of its label instead of shrinking with the row, so a header button such as "Kontakta oss" no longer breaks onto two lines, mid-word, while the links beside it keep theirs. A label longer than the whole row still wraps between words; a full-width button fills its row as before.',
+      'Buttons in Hero, Feature row and Media card blocks, and primary and secondary Button blocks, take the site\'s first button style and secondary button style when the block chooses no style of its own, so they match the rest of the site. A part style or a style chosen on the block still wins; the inverted buttons of a Call to action block keep their look.',
       'Headings whose font has no bold face show the weight the font has instead of a bold the browser fakes by smearing the letters. This applies only when the heading font was loaded without any weight of 600 or more.',
     ],
   },
@@ -380,6 +381,9 @@ export const MENU_ROW_RENDER_VERSION = 33;
 
 /** Render version from which a button in a container or menu row keeps the width of its label (core-blocks.ts). */
 export const BUTTON_IN_ROW_RENDER_VERSION = 33;
+
+/** Render version from which block buttons take the site's first button and secondary button styles by default (`default_role` on block parts, block-parts.ts). */
+export const BUTTON_ROLE_DEFAULT_RENDER_VERSION = 33;
 
 /** Render version from which headings never get a synthesized bold when the heading font has no bold face (headingWeightSynthesisCss in fonts.ts). */
 export const HEADING_SYNTHESIS_RENDER_VERSION = 33;

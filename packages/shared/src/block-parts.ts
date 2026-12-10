@@ -32,12 +32,21 @@
  *
  * Nothing here changes output for a block or site that sets no part style:
  * the attribute and the CSS are absent.
+ *
+ * From render version 33 a part can name a class role (`default_role`): the
+ * site's first style with that role then styles the part wherever no part
+ * style and no style class applies, so a block's buttons look like the
+ * site's button style without choosing it on every block. Its rule is
+ *
+ *   :where(<scope> <selector>):not([class^="s-"],[class*=" s-"]):not(#\#)
+ *
+ * with specificity (1,1,0): above the block's own CSS, below a part style.
  */
 
 import type { BreakpointWidths } from './breakpoints.js';
 import type { TextUse } from './contrast.js';
 import { closestFieldNames } from './closest-names.js';
-import { LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BUTTON_ROLE_DEFAULT_RENDER_VERSION, LATEST_RENDER_VERSION, OWN_PALETTE_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import {
   COLOR_TOKENS,
   STYLE_ELEMENT_ROLES,
@@ -88,6 +97,33 @@ export interface BlockPart {
   min_render_version?: number;
   /** The part exists up to this render version (newer output has no such element). */
   max_render_version?: number;
+  /**
+   * Render version 33: the class role whose first style in the site's
+   * library styles the part when no part style or style class applies.
+   * A list chooses the role by attributes of the block root, e.g. a
+   * button's variant.
+   */
+  default_role?: PartDefaultRole | BlockPartDefaultRole[];
+}
+
+/** Class roles a part can take by default (render version 33). */
+export const PART_DEFAULT_ROLES = ['button', 'button_secondary'] as const;
+export type PartDefaultRole = typeof PART_DEFAULT_ROLES[number];
+
+export interface BlockPartDefaultRole {
+  role: PartDefaultRole;
+  /** Attributes of the block root this role needs, e.g. `[data-variant="primary"]`. */
+  when?: string;
+  /** Background behind the part in this case (a colour token), for contrast checks. Default: the part's own. */
+  background?: string;
+}
+
+const DEFAULT_ROLE_WHEN = /^(?:\[data-[a-z][a-z0-9-]{0,31}="[a-z0-9_-]{0,32}"\]){1,4}$/;
+
+/** A part's default roles as a list (empty without `default_role`). */
+export function partDefaultRoles(part: Pick<BlockPart, 'default_role'>): BlockPartDefaultRole[] {
+  if (typeof part.default_role === 'string') return [{ role: part.default_role }];
+  return Array.isArray(part.default_role) ? part.default_role : [];
 }
 
 export const BLOCK_PART_NAME_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
@@ -171,7 +207,7 @@ export function blockPartsProblems(parts: unknown, schema: readonly FieldDefinit
   const problems: Array<[string, string]> = [];
   if (parts.length > MAX_BLOCK_PARTS) problems.push(['/parts', `A block type declares at most ${MAX_BLOCK_PARTS} parts.`]);
   const names = new Set<string>();
-  const known = new Set(['name', 'label', 'selector', 'target', 'style_field', 'color', 'background', 'background_field', 'decorative', 'min_render_version', 'max_render_version']);
+  const known = new Set(['name', 'label', 'selector', 'target', 'style_field', 'color', 'background', 'background_field', 'decorative', 'min_render_version', 'max_render_version', 'default_role']);
   parts.forEach((part, index) => {
     const at = `/parts/${index}`;
     if (!isRecord(part)) { problems.push([at, 'Each part must be an object with name, label, selector and target.']); return; }
@@ -192,6 +228,19 @@ export function blockPartsProblems(parts: unknown, schema: readonly FieldDefinit
     if (part.min_render_version !== undefined && (!Number.isInteger(part.min_render_version) || (part.min_render_version as number) < 1)) problems.push([`${at}/min_render_version`, 'min_render_version must be a whole number from 1.']);
     if (part.max_render_version !== undefined && (!Number.isInteger(part.max_render_version) || (part.max_render_version as number) < 1)) problems.push([`${at}/max_render_version`, 'max_render_version must be a whole number from 1.']);
     else if (part.max_render_version !== undefined && part.min_render_version !== undefined && (part.max_render_version as number) < (part.min_render_version as number)) problems.push([`${at}/max_render_version`, 'max_render_version must not be below min_render_version.']);
+    if (part.default_role !== undefined) {
+      const roles = `${PART_DEFAULT_ROLES.join(' or ')}`;
+      const entries = typeof part.default_role === 'string' ? [{ role: part.default_role }] : part.default_role;
+      if (!Array.isArray(entries) || !entries.length || entries.length > 4) problems.push([`${at}/default_role`, `default_role must be ${roles}, or a list of up to 4 { role, when, background }.`]);
+      else entries.forEach((entry, i) => {
+        const path = typeof part.default_role === 'string' ? `${at}/default_role` : `${at}/default_role/${i}`;
+        if (!isRecord(entry)) { problems.push([path, 'Each default role must be an object with role.']); return; }
+        for (const key of Object.keys(entry)) if (!['role', 'when', 'background'].includes(key)) problems.push([`${path}/${key}`, `Unknown default role property "${key}".`]);
+        if (!(PART_DEFAULT_ROLES as readonly unknown[]).includes(entry.role)) problems.push([typeof part.default_role === 'string' ? path : `${path}/role`, `role must be ${roles}.`]);
+        if (entry.when !== undefined && (typeof entry.when !== 'string' || !DEFAULT_ROLE_WHEN.test(entry.when))) problems.push([`${path}/when`, 'when must be up to 4 root attributes such as [data-variant="primary"].']);
+        if (entry.background !== undefined && !(COLOR_TOKENS as readonly unknown[]).includes(entry.background)) problems.push([`${path}/background`, `background must be a colour token (${COLOR_TOKENS.join(', ')}).`]);
+      });
+    }
   });
   return problems;
 }
@@ -340,6 +389,7 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
   if (!styles.length) return '';
   const byId = new Map(styles.map(style => [style.id, style]));
   const present = new Set(typeIds);
+  const defaults = defaultRolePartRules(styles, registry, present, opts);
   // Where two parts of a type overlap (a menu's links and its current link),
   // the part declared later wins: rules are ordered by part, not by style.
   const entries: Array<{ type: string; index: number; scope: number; key: string; rules: string[] }> = [];
@@ -366,7 +416,40 @@ export function blockPartStylesCss(blocks: readonly Block[], registry: Registry,
   // Stable: site-wide entries keep the library order among themselves.
   entries.sort((a, b) => a.type.localeCompare(b.type) || a.index - b.index || a.scope - b.scope || a.key.localeCompare(b.key));
   const rules = entries.flatMap(entry => entry.rules);
-  return rules.join('\n');
+  return [...defaults, ...rules].join('\n');
+}
+
+/**
+ * Render version 33: rules that give parts with a `default_role` the site's
+ * first style with that role, for the types in `present`. A part a site-wide
+ * part style reaches is skipped (the part style replaces the role entirely),
+ * an instance's own choice (`data-part-<part>`) and a style class on the
+ * element are excluded by the selector. Where the style draws a border and
+ * no shadow, the block's own inset outline is removed so it is not doubled.
+ */
+function defaultRolePartRules(styles: readonly SiteStyle[], registry: Registry, present: ReadonlySet<string>, opts: BlockPartStylesCssOptions): string[] {
+  if (resolveRenderVersion(opts.renderVersion) < BUTTON_ROLE_DEFAULT_RENDER_VERSION) return [];
+  const byRole = new Map<string, SiteStyle>();
+  for (const style of styles) if (style.role && (PART_DEFAULT_ROLES as readonly string[]).includes(style.role) && !byRole.has(style.role)) byRole.set(style.role, style);
+  if (!byRole.size) return [];
+  const partStyled = new Set(styles.flatMap(style => style.parts ?? []));
+  const rules: string[] = [];
+  for (const id of [...present].sort()) {
+    const type = lookup(registry, id);
+    if (!type || !NAME.test(type.name)) continue;
+    for (const part of blockPartsAt(type, opts.renderVersion)) {
+      if (partStyled.has(blockPartRef(type.id, part.name)) || blockPartSelectorError(part.selector)) continue;
+      for (const entry of partDefaultRoles(part)) {
+        const style = byRole.get(entry.role);
+        if (!style || !BLOCK_PART_NAME_PATTERN.test(part.name) || (entry.when !== undefined && !DEFAULT_ROLE_WHEN.test(entry.when))) continue;
+        const scope = `[data-block="${type.name}"]${entry.when ?? ''}:not([data-part-${part.name}])`;
+        const selector = `:where(${part.selector.split(',').map(item => `${scope} ${item.trim().replace(/\s+/g, ' ')}`).join(',')})${NOT_STYLED}:not(#\\#)`;
+        if (style.base.border && !style.base.shadow) rules.push(`${selector}{box-shadow:none}`);
+        rules.push(...styleRules(style, [selector], opts.breakpoints, opts.renderVersion));
+      }
+    }
+  }
+  return rules;
 }
 
 // ── Checks ──────────────────────────────────────────────────────────────
@@ -400,6 +483,25 @@ export function stylePartSurfaces(style: Pick<SiteStyle, 'parts'>, registry: Reg
     const surface = found && partContrastSurface(found.type, found.part);
     return surface ? [surface] : [];
   });
+}
+
+/**
+ * Render version 33: contrast surfaces of the parts a style reaches as the
+ * site's first style with a part default role (`default_role`). Empty for
+ * other styles and older versions.
+ */
+export function styleDefaultRoleSurfaces(style: Pick<SiteStyle, 'id' | 'role'>, library: readonly Pick<SiteStyle, 'id' | 'role' | 'parts'>[], registry: Registry, renderVersion?: number): StyleContrastSurface[] {
+  if (resolveRenderVersion(renderVersion) < BUTTON_ROLE_DEFAULT_RENDER_VERSION || !style.role || !(PART_DEFAULT_ROLES as readonly string[]).includes(style.role)) return [];
+  if (library.find(candidate => candidate.role === style.role)?.id !== style.id) return [];
+  const partStyled = new Set(library.flatMap(candidate => candidate.parts ?? []));
+  return registryTypes(registry).flatMap(type => blockPartsAt(type, renderVersion).flatMap(part => {
+    if (partStyled.has(blockPartRef(type.id, part.name))) return [];
+    return partDefaultRoles(part).filter(entry => entry.role === style.role).flatMap(entry => {
+      const surface = partContrastSurface(type, part);
+      if (!surface) return [];
+      return [{ ...surface, label: `${surface.label}${entry.when ?? ''}`, ...(entry.background ? { background: entry.background } : {}) }];
+    });
+  }));
 }
 
 /**

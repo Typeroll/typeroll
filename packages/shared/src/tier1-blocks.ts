@@ -512,8 +512,8 @@ const hero: BlockType = {
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-hero-eyebrow', target: 'text', background_field: 'background' },
     { name: 'heading', label: 'Heading', selector: '.block-hero-heading', target: 'heading', background_field: 'background' },
     { name: 'subheading', label: 'Subheading', selector: '.block-hero-sub', target: 'text', background_field: 'background' },
-    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary' },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background' },
+    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background', default_role: 'button_secondary' },
     { name: 'media', label: 'Image', selector: '.block-hero-media img', target: 'image' },
     { name: 'layout', label: 'Text and image columns', selector: '.block-hero-inner', target: 'container', decorative: true },
     { name: 'actions', label: 'Button row', selector: '.block-hero-actions', target: 'container', decorative: true },
@@ -1493,11 +1493,11 @@ const mediaCard: BlockType = {
     { name: 'body', label: 'Text column', selector: '.block-mediacard-body', target: 'container', decorative: true },
     { name: 'heading', label: 'Heading', selector: '.block-mediacard-heading', target: 'heading', background_field: 'background' },
     { name: 'text', label: 'Text', selector: '.block-mediacard-text', target: 'text', background_field: 'background' },
-    { name: 'button', label: 'Button', selector: '.block-mediacard-button', target: 'button', color: 'on_primary', background: 'primary' },
+    { name: 'button', label: 'Button', selector: '.block-mediacard-button', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
     { name: 'media', label: 'Image', selector: '.block-mediacard-media img', target: 'image' },
     { name: 'media_column', label: 'Image column', selector: '.block-mediacard-media', target: 'container', decorative: true },
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-mediacard-eyebrow', target: 'text', background_field: 'background', min_render_version: 16 },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-mediacard-secondary', target: 'button', color: 'primary', background_field: 'background', min_render_version: 16 },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-mediacard-secondary', target: 'button', color: 'primary', background_field: 'background', min_render_version: 16, default_role: 'button_secondary' },
     { name: 'actions', label: 'Button row', selector: '.block-mediacard-actions', target: 'container', decorative: true, min_render_version: 16 },
   ],
   schema: [
@@ -1581,8 +1581,8 @@ const featureRow: BlockType = {
     { name: 'eyebrow', label: 'Eyebrow', selector: '.block-frow-eyebrow', target: 'text', background_field: 'background' },
     { name: 'heading', label: 'Heading', selector: '.block-frow-heading', target: 'heading', background_field: 'background' },
     { name: 'text', label: 'Text', selector: '.block-frow-text', target: 'text', background_field: 'background' },
-    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary' },
-    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background' },
+    { name: 'primary_button', label: 'Primary button', selector: '.block-btn-primary', target: 'button', color: 'on_primary', background: 'primary', default_role: 'button' },
+    { name: 'secondary_button', label: 'Secondary button', selector: '.block-btn-secondary', target: 'button', color: 'primary', background_field: 'background', default_role: 'button_secondary' },
     { name: 'media', label: 'Image', selector: '.block-frow-media img', target: 'image' },
     { name: 'layout', label: 'Image and text columns', selector: '.block-frow-inner', target: 'container', decorative: true },
     { name: 'actions', label: 'Button row', selector: '.block-frow-actions', target: 'container', decorative: true },
@@ -2495,7 +2495,9 @@ ${split}:is(${ratios.map(([token]) => `[data-aspect="${token}"]`).join(', ')}) .
 /* The heading takes the size, weight and line height of the heading role of its level. */
 ${(['h1', 'h2'] as const).map(level => `[data-block="hero"] ${level}.block-hero-heading { font-size:var(--type-${level}, ${fallback[level]}); font-weight:var(--${level}-weight, 700); line-height:var(--${level}-leading, 1.2); }`).join('\n')}
 /* Inside a column, grid cell, tab or container the heading still scales down with the hero. */
-${(['h1', 'h2'] as const).map(level => `${NESTED} ${level}.block-hero-heading { font-size:min(var(--type-${level}, ${fallback[level]}), max(1.5rem, 9cqi)); }`).join('\n')}`,
+${(['h1', 'h2'] as const).map(level => `${NESTED} ${level}.block-hero-heading { font-size:min(var(--type-${level}, ${fallback[level]}), max(1.5rem, 9cqi)); }`).join('\n')}
+/* On a full image the secondary button stays light when it takes the site's secondary button style (default_role, block-parts.ts). */
+${HERO_WHITE_TEXT} .block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\\#) { color: inherit; border-color: currentColor; }`,
   }];
 }
 

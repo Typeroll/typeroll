@@ -536,6 +536,7 @@ with `create_block_type` or `update_block_type` (which replaces the list):
 | `decorative`         | `true` for a part without text of its own (an overlay, a layout row): its style is not checked for contrast.                                                                         |
 | `min_render_version` | The render version from which the element exists.                                                                                                                                    |
 | `max_render_version` | The last render version in which the element exists.                                                                                                                                 |
+| `default_role`       | Version 33: `button` or `button_secondary`. The site's first style with that role styles the part when no part style applies. A list of `{ role, when }` chooses by root attribute.  |
 
 Selectors may not contain braces, `;`, `@`, comments, pseudo-elements
 (`::before`) or state pseudo-classes such as `:hover` and `:focus`: hover comes

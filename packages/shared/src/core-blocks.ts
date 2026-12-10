@@ -671,7 +671,9 @@ const button: BlockType = {
   style_element_class: 'block-button-link',
   // Measured on the primary variant's colours, the default.
   parts: [
-    { name: 'link', label: 'Button', selector: '.block-button-link', target: 'button', style_field: 'style_id', color: 'on_primary', background: 'primary' },
+    { name: 'link', label: 'Button', selector: '.block-button-link', target: 'button', style_field: 'style_id', color: 'on_primary', background: 'primary',
+      // Render version 33: primary and secondary buttons take the site's button styles; an outline button keeps its own look.
+      default_role: [{ role: 'button', when: '[data-variant="primary"]' }, { role: 'button_secondary', when: '[data-variant="secondary"]', background: 'background' }] },
   ],
   schema: [
     { name: 'style_id', type: 'style', label: 'Style', style_target: 'button', editor_group: 'content' },

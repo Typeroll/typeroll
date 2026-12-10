@@ -230,6 +230,13 @@ describe('site block types with parts', () => {
     expect(validateBlockTypeDefinition({ parts: [] }, { resolveType, partial: true, existing }).value.schema?.map(field => field.name)).toEqual(['label']);
   });
 
+  it('stores a default role (render version 33)', () => {
+    const parts = [{ name: 'label', label: 'Label', selector: '.promo-label', target: 'button', default_role: [{ role: 'button', when: '[data-variant="primary"]' }] }];
+    const { value, problems } = validateBlockTypeDefinition({ ...definition, parts }, { resolveType });
+    expect(problems).toEqual([]);
+    expect(value.parts?.[0]?.default_role).toEqual(parts[0]!.default_role);
+  });
+
   it('rejects unsafe selectors and warns about a class the template never writes', () => {
     const bad = validateBlockTypeDefinition({ ...definition, parts: [{ ...definition.parts[0], selector: '.x{color:red}' }] }, { resolveType });
     expect(bad.problems).toEqual([expect.objectContaining({ severity: 'error', path: '/parts/0/selector' })]);

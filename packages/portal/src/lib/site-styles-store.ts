@@ -16,6 +16,7 @@ import {
   siteStyleLibraryErrors,
   styleContrastReport,
   stylePartErrors,
+  styleDefaultRoleSurfaces,
   stylePartSurfaces,
   validateSiteStyle,
   type BlockType,
@@ -52,9 +53,15 @@ export async function readStyles(ctx: StyleCtx): Promise<StyleSite & { styles: S
   return { styles, colors: siteColors(settings.colors), renderVersion: resolveRenderVersion(settings.render_version), registry };
 }
 
-/** A style's contrast on the site background and, for block parts it lists, on each part. */
-function contrastOf(style: SiteStyle, colors: SiteColors, renderVersion: number, registry?: Registry) {
-  return styleContrastReport(style, colors, { renderVersion, surfaces: registry ? stylePartSurfaces(style, registry) : [] });
+/**
+ * A style's contrast on the site background and, for block parts it lists,
+ * on each part. From render version 33 the library's first button and
+ * secondary button styles are also measured on the block buttons they style
+ * by default (styleDefaultRoleSurfaces).
+ */
+function contrastOf(style: SiteStyle, colors: SiteColors, renderVersion: number, registry?: Registry, library: readonly SiteStyle[] = []) {
+  const surfaces = registry ? [...stylePartSurfaces(style, registry), ...styleDefaultRoleSurfaces(style, library, registry, renderVersion)] : [];
+  return styleContrastReport(style, colors, { renderVersion, surfaces });
 }
 
 function siteColors(colors: unknown): SiteColors {
@@ -70,16 +77,16 @@ export function libraryProblems(styles: SiteStyle[], colors: SiteColors, renderV
   return [
     ...siteStyleLibraryErrors(styles),
     ...(registry ? styles.flatMap(style => stylePartErrors(style, registry).map(error => `${style.name}: ${error}`)) : []),
-    ...styles.flatMap(style => contrastOf(style, colors, renderVersion, registry).errors),
+    ...styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).errors),
   ];
 }
 
 /** Readability notes that do not block saving: text below its APCA level that meets WCAG 2 AA. */
 export function libraryWarnings(styles: SiteStyle[], colors: SiteColors, renderVersion = 1, registry?: Registry): string[] {
-  return styles.flatMap(style => contrastOf(style, colors, renderVersion, registry).warnings);
+  return styles.flatMap(style => contrastOf(style, colors, renderVersion, registry, styles).warnings);
 }
 
-const warningsFor = (style: SiteStyle, site: StyleSite) => contrastOf(style, site.colors, site.renderVersion, site.registry).warnings;
+const warningsFor = (style: SiteStyle, site: StyleSite, library: readonly SiteStyle[] = []) => contrastOf(style, site.colors, site.renderVersion, site.registry, library).warnings;
 
 /**
  * Save a library. The block parts of the written style must exist; a stale
@@ -90,7 +97,7 @@ async function save(ctx: StyleCtx, styles: SiteStyle[], site: StyleSite, written
   const problems = [
     ...siteStyleLibraryErrors(styles),
     ...(written && site.registry ? stylePartErrors(written, site.registry).map(error => `${written.name}: ${error}`) : []),
-    ...styles.flatMap(style => contrastOf(style, site.colors, site.renderVersion, site.registry).errors),
+    ...styles.flatMap(style => contrastOf(style, site.colors, site.renderVersion, site.registry, styles).errors),
   ];
   if (problems.length) throw new StyleError(problems[0], 400, problems);
   await vstore.writeSettings(ctx.orgId, ctx.siteId, ctx.versionId, { styles });
@@ -109,7 +116,7 @@ export async function createStyle(ctx: StyleCtx, input: unknown): Promise<{ styl
   const style = parse(input, site);
   if (site.styles.some(existing => existing.id === style.id)) throw new StyleError(`A style with id "${style.id}" already exists`, 409);
   await save(ctx, [...site.styles, style], site, style);
-  return { style, warnings: warningsFor(style, site) };
+  return { style, warnings: warningsFor(style, site, [...site.styles, style]) };
 }
 
 const mergeProps = (current: StyleProps | undefined, patch: unknown): StyleProps => {
@@ -153,7 +160,7 @@ export async function updateStyle(ctx: StyleCtx, id: string, patch: unknown): Pr
   const next = [...styles];
   next[index] = style;
   await save(ctx, next, site, style);
-  return { style, warnings: warningsFor(style, site) };
+  return { style, warnings: warningsFor(style, site, next) };
 }
 
 export async function deleteStyle(ctx: StyleCtx, id: string): Promise<void> {
@@ -186,7 +193,7 @@ export async function applyStandardStyles(ctx: StyleCtx, opts: { overwrite?: boo
     if (index >= 0 && !opts.overwrite) continue;
     const { style: standard, notes } = readableOnPalette(original, site);
     if (notes.length) adjusted.push(original.id);
-    warnings.push(...notes, ...warningsFor(standard, site));
+    warnings.push(...notes, ...warningsFor(standard, site, index >= 0 ? next.map((style, i) => i === index ? standard : style) : [...next, standard]));
     if (index >= 0) {
       next[index] = { ...standard, id: next[index].id, name: next[index].name, updated_at: new Date().toISOString() };
       replaced.push(next[index].id);

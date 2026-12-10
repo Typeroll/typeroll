@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss, defaultSiteSettings, fieldDefaultAt, headingFamilyMaxWeight, planSiteFonts, renderBlocks, siteThemeCss } from '../index';
+import { BLOCKS_RUNTIME_CSS, blockPartsProblems, blockPartStylesCss, buildCoreBlockRegistry, resolveBreakpointWidths, STANDARD_STYLES, styleDefaultRoleSurfaces, collectBlockAssets, contentWellCss, defaultSiteSettings, fieldDefaultAt, headingFamilyMaxWeight, planSiteFonts, renderBlocks, siteThemeCss } from '../index';
 import type { FontPlan, FontUsage } from '../index';
 import type { Block } from '../index';
 
@@ -140,5 +140,79 @@ describe('no synthesized bold in headings (render version 33)', () => {
 
   it('leaves version 32 unchanged', () => {
     expect(theme(plan('Abril Fatface'), 32)).not.toContain('font-synthesis');
+  });
+});
+
+describe('block buttons take the site button styles by default (render version 33)', () => {
+  const registry = buildCoreBlockRegistry();
+  const breakpoints = resolveBreakpointWidths();
+  const button = STANDARD_STYLES.find(style => style.role === 'button')!;
+  const secondary = STANDARD_STYLES.find(style => style.role === 'button_secondary')!;
+  const blocks: Block[] = [
+    { id: 'h', type: 'core/hero', data: { heading: 'Hej', primary_label: 'Boka', primary_url: '/boka/', secondary_label: 'Läs mer', secondary_url: '/om/' } },
+    { id: 'c', type: 'core/cta', data: { heading: 'Hej', primary_label: 'Boka', primary_url: '/boka/' } },
+  ];
+  const css = (styles: unknown[], renderVersion: number, types = ['core/hero', 'core/cta', 'core/feature_row', 'core/media_card', 'core/button']) => blockPartStylesCss(blocks, registry, types, { styles, breakpoints, renderVersion });
+  const scoped = (block: string, part: string, selector: string, when = '') => `:where([data-block="${block}"]${when}:not([data-part-${part}]) ${selector}):not([class^="s-"],[class*=" s-"]):not(#\\#)`;
+
+  it('styles hero, feature row and media card buttons and primary and secondary Button blocks', () => {
+    const out = css([button, secondary], 33);
+    for (const [block, part, selector] of [['hero', 'primary_button', '.block-btn-primary'], ['feature_row', 'primary_button', '.block-btn-primary'], ['media_card', 'button', '.block-mediacard-button']]) {
+      expect(out).toContain(`${scoped(block, part, selector)}{`);
+    }
+    expect(out).toContain(`${scoped('hero', 'secondary_button', '.block-btn-secondary')}{box-shadow:none}`);
+    expect(out).toContain(`${scoped('media_card', 'secondary_button', '.block-mediacard-secondary')}{`);
+    expect(out).toContain(`${scoped('button', 'link', '.block-button-link', '[data-variant="primary"]')}{`);
+    expect(out).toContain(`${scoped('button', 'link', '.block-button-link', '[data-variant="secondary"]')}{`);
+    expect(out).not.toContain('data-variant="ghost"');
+    expect(out).not.toContain('[data-block="cta"]');
+  });
+
+  it('uses the first style of each role and nothing without one', () => {
+    const later = { ...button, id: 'button-2', base: { ...button.base, background: 'accent' } };
+    const out = css([button, later], 33);
+    const rule = out.split('\n').find(line => line.startsWith(`${scoped('hero', 'primary_button', '.block-btn-primary')}{`));
+    expect(rule).toContain('background-color:var(--color-primary)');
+    expect(out).not.toContain('var(--color-accent)');
+    expect(css([{ ...STANDARD_STYLES.find(style => style.role === 'lead')! }], 33)).toBe('');
+  });
+
+  it('gives way to a site-wide part style, an instance choice and a style class', () => {
+    const part = { ...button, id: 'hero-button', role: undefined, parts: ['core/hero.primary_button'] };
+    const out = css([button, part], 33);
+    expect(out).not.toContain(`${scoped('hero', 'primary_button', '.block-btn-primary')}{`);
+    expect(out).toContain(`${scoped('hero', 'primary_button', '.block-btn-primary')}:not(#\\#){`);
+    expect(out).toContain(`${scoped('feature_row', 'primary_button', '.block-btn-primary')}{`);
+    // The scope leaves out an instance's own choice and any element with a style class.
+    expect(out).toContain(':not([data-part-primary_button]) .block-btn-primary):not([class^="s-"],[class*=" s-"])');
+  });
+
+  it('keeps a full-image hero secondary button light', () => {
+    const hero = collectBlockAssets([blocks[0]], registry, { renderVersion: 33 }).css;
+    expect(hero).toContain('.block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\\#) { color: inherit; border-color: currentColor; }');
+    expect(collectBlockAssets([blocks[0]], registry, { renderVersion: 32 }).css).not.toContain('border-color: currentColor');
+  });
+
+  it('measures the default styles on the buttons they reach', () => {
+    const library = [button, secondary];
+    const labels = (style: typeof button, version: number) => styleDefaultRoleSurfaces(style, library, registry, version).map(surface => surface.label);
+    expect(labels(button, 33)).toEqual(expect.arrayContaining(['core/hero.primary_button', 'core/media_card.button', 'core/button.link[data-variant="primary"]']));
+    expect(labels(secondary, 33)).toEqual(expect.arrayContaining(['core/hero.secondary_button', 'core/button.link[data-variant="secondary"]']));
+    expect(styleDefaultRoleSurfaces(secondary, library, registry, 33).find(surface => surface.label === 'core/button.link[data-variant="secondary"]')?.background).toBe('background');
+    expect(labels(button, 33)).not.toContain('core/cta.primary_button');
+    expect(labels(button, 32)).toEqual([]);
+    expect(labels({ ...button, id: 'other' }, 33)).toEqual([]);
+  });
+
+  it('validates default_role on a block type', () => {
+    const part = { name: 'cta', label: 'CTA', selector: '.cta', target: 'button' };
+    expect(blockPartsProblems([{ ...part, default_role: 'button' }], [])).toEqual([]);
+    expect(blockPartsProblems([{ ...part, default_role: [{ role: 'button_secondary', when: '[data-variant="secondary"]', background: 'background' }] }], [])).toEqual([]);
+    expect(blockPartsProblems([{ ...part, default_role: 'lead' }], []).map(([path]) => path)).toEqual(['/parts/0/default_role']);
+    expect(blockPartsProblems([{ ...part, default_role: [{ role: 'button', when: '.x' }] }], []).map(([path]) => path)).toEqual(['/parts/0/default_role/0/when']);
+  });
+
+  it('adds nothing before version 33', () => {
+    expect(css([button, secondary], 32)).toBe('');
   });
 });
