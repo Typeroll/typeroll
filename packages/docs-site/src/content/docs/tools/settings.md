@@ -746,6 +746,10 @@ cannot be undone.
   that owns the site. A key that reaches the site through a share is refused.
 - An archived demo site is refused with HTTP 409 until it is restored.
 - It is idempotent: an ordinary site answers `promoted: false`.
+- A demo publishes links to pages it does not have yet as
+  [planned links](../../guides/publication-validation/#demo-sites-planned-links).
+  An ordinary site does not: its next publication fails on such a link
+  (`internal_target_missing`), so build or remove those pages first.
 
 Over REST: `POST /api/v1/sites/{siteId}/promote`, with no body. The answer is
 `{ "site": "…", "kind": "site", "promoted": true }`.
