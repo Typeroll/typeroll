@@ -369,7 +369,7 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     ],
   },
   {
-    version: 35, core_version: '0.3.102', title: 'Bot protection for forms',
+    version: 35, core_version: '0.3.104', title: 'Bot protection for forms',
     changes: [
       'A form asks the forms service for a short-lived, single-use ticket when a visitor starts filling it in, and sends it with the first step. A submission without one (a bot posting the form directly, or a browser without JavaScript) is still kept, but as spam: it is hidden from the inbox and sends no e-mail, webhook or conversion until an administrator releases it. A form sent within 3 seconds of the ticket waits until then before it is sent.',
       'A form runs a Cloudflare Turnstile check when the visitor starts filling it in: the site\'s own Turnstile widget when it has one, else the one the installation provides (Typeroll Cloud always does). The check is invisible unless Cloudflare asks the visitor to confirm, in a box above the submit button.',

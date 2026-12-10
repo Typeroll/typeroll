@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.104
+
+- Every form on every site is protected against spam by default, with no setup:
+  - On all render versions, the forms service refuses a line break or control character in a one-line field (text, email, tel, url, number, date, time), cleans hidden fields and stores e-mail trimmed. A spam score combines protocol signals (honeypot, missing page-view ticket or Turnstile answer, unscripted post) with a content filter (links, link markup, spam phrases, the same value in every field, text in another script). A submission that scores 5 or more is kept as spam instead of being dropped: it is hidden from the inbox, list and API by default, sends no e-mail, webhook, app action or conversion, and is deleted after 30 days. The visitor sees the normal confirmation.
+  - Owners and administrators list spam (`spam=only|include`, `spam_count`), release a submission (`PATCH … {"spam": false}`, which runs its held actions once unless `run_actions: false`) or mark one as spam, in the portal's Forms pages, the REST API and MCP (`set_form_submission_spam`; `list_form_submissions` takes the spam filter). Owners can turn the content filter off (`content_filter: "off"`), not the platform checks.
+- Render version 35 (opt in with `render_version: 35` in site settings; sites on older versions render exactly as before): each page view gets a single-use, signed ticket from `POST /api/forms/ticket` (at least 3 seconds old, valid for 2 hours) that names the Turnstile check, the site's own widget or the installation's widget in a frame served by the forms host (`/api/forms/turnstile-frame`). A post without a ticket is kept as spam once the live pages carry tickets. The honeypot is a hidden text field with a plausible name, and proof-of-work is gone. Custom JSON front ends on a version 35 site must fetch a ticket first (see Forms in the docs).
+- Already published pages stay byte for byte the same; a site's own Turnstile widget is enforced from its deployment record.
+- Self-hosted installations: the Cloudflare self-host profile accepts `FORMS_TURNSTILE_SECRET_KEY` (portal and Forms); the self-hosting guide describes form spam protection and the installation widget.
+
 ## 0.3.103
 
 - Demo sites publish links to pages that are not built yet as planned links: the link keeps its look, and a click (or Enter or Space) opens a short "not built yet" notice in the site's language instead of a missing page. Publication reports them as `internal_target_planned` warnings, also listed in the job warnings and `trigger_deploy` dry runs, instead of failing; every other check still blocks. Previews of a demo show the same. Ordinary sites, including a promoted demo, still fail on broken internal targets, and their output does not change.
