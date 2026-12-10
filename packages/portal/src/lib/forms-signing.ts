@@ -162,3 +162,56 @@ export function verifyPow(token: string, pow: string, bits = POW_BITS): boolean 
   }
   return zeros >= bits;
 }
+
+// ─── Render version 35: per-page-view tickets ────────────────────────────
+//
+// The static `_token` names the form and never expires, so anyone who has
+// read the page can post to it forever. From render version 35 the runtime
+// also asks for a ticket when a visitor starts filling the form in
+// (/api/forms/ticket): signed like the token, it carries when it was
+// issued, a random nonce that makes it single-use (form_tickets/{nonce}) and
+// which Turnstile check the page must pass. The submit endpoint requires it
+// to be at least TICKET_MIN_AGE_MS old and at most TICKET_MAX_AGE_MS.
+
+export const TICKET_MIN_AGE_MS = 3_000;
+export const TICKET_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const TICKET_PREFIX = 't1';
+
+/** Which Turnstile check a ticket asks for: the site's widget, the installation's, or none. */
+export type TicketTurnstile = 'site' | 'platform' | null;
+
+export interface FormTicketParts {
+  orgId: string;
+  siteId: string;
+  formId: string;
+  /** Issued at (ms). */
+  iat: number;
+  /** Random, single-use. Also the Turnstile cData. */
+  nonce: string;
+  turnstile: TicketTurnstile;
+}
+
+export function signFormTicket(parts: Omit<FormTicketParts, 'iat' | 'nonce'> & { iat?: number; nonce?: string }): { ticket: string; parts: FormTicketParts } {
+  const full: FormTicketParts = {
+    orgId: parts.orgId, siteId: parts.siteId, formId: parts.formId,
+    iat: parts.iat ?? Date.now(), nonce: parts.nonce ?? crypto.randomBytes(16).toString('base64url'), turnstile: parts.turnstile ?? null,
+  };
+  const payload = Buffer.from(JSON.stringify({ o: full.orgId, s: full.siteId, f: full.formId, i: full.iat, n: full.nonce, t: full.turnstile }), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSecret()).update(`${TICKET_PREFIX}.${payload}`).digest('base64url');
+  return { ticket: `${TICKET_PREFIX}.${payload}.${sig}`, parts: full };
+}
+
+/** The ticket's parts when its signature is valid, else null. Age is checked by the caller. */
+export function verifyFormTicket(ticket: unknown): FormTicketParts | null {
+  if (typeof ticket !== 'string' || ticket.length > 1024) return null;
+  const parts = ticket.split('.');
+  if (parts.length !== 3 || parts[0] !== TICKET_PREFIX) return null;
+  const [prefix, payload, sig] = parts as [string, string, string];
+  if (!signatureMatches(sig, secret => crypto.createHmac('sha256', secret).update(`${prefix}.${payload}`).digest('base64url'))) return null;
+  try {
+    const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
+    if (typeof d.o !== 'string' || typeof d.s !== 'string' || typeof d.f !== 'string' || typeof d.i !== 'number' || typeof d.n !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(d.n)) return null;
+    const turnstile = d.t === 'site' || d.t === 'platform' ? d.t : null;
+    return { orgId: d.o, siteId: d.s, formId: d.f, iat: d.i, nonce: d.n, turnstile };
+  } catch { return null; }
+}

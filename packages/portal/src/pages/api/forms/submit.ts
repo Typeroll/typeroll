@@ -5,19 +5,28 @@ import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/
 // Public form submission endpoint.
 //
 // This is the only unauthenticated write endpoint in the API. Static customer
-// sites POST contact-form data here. Four defenses, in order:
+// sites POST contact-form data here. Defenses, in order:
 //
 //   1. Rate limit per IP (30 submissions per 5 minutes; cheap rejection
 //      before we burn CPU on signature checks).
 //   2. HMAC token verification. The form's hidden `_token` field is
 //      `orgId.siteId.formId.signature` — signed with FORMS_HMAC_SECRET at
 //      form-save time. Without it, the form isn't accepted, full stop.
-//      No more "anyone can POST {orgId,siteId,formId} and our action
-//      handlers fire emails".
-//   3. Honeypot: a hidden `_hp` field that humans never fill but bots do.
-//      If non-empty, we return 200 success and silently drop. (Returning
-//      4xx would let bot frameworks discover the trap.)
-//   4. Required-field validation against the saved form schema.
+//      It never expires, so it only says which form a post is for.
+//   3. The first step's checks (render version 35 pages): a per-page-view
+//      ticket (`_ticket`, see lib/forms-signing.ts) at least 3 seconds and
+//      at most 2 hours old, single-use, and the Turnstile answer it asks
+//      for. Earlier pages: the site's own Turnstile widget once its pages
+//      carry it (lib/forms/turnstile.ts).
+//   4. Raw values: a one-line field with a line break or control character
+//      is refused (no browser sends one); hidden fields are cleaned.
+//   5. Required-field and format validation against the saved form schema.
+//   6. The spam score (packages/shared/src/form-spam.ts): a filled honeypot,
+//      a missing ticket or Turnstile answer, or spammy content keeps the
+//      submission as spam. It is stored but hidden from the inbox, runs no
+//      actions and records no conversion; the visitor sees the usual
+//      confirmation (a refusal would teach a bot), and an administrator can
+//      release it (lib/form-submissions.ts).
 //
 // Forms in portal previews post nothing (the runtime simulates them); a
 // request carrying their `_preview` marker is refused before any check.
@@ -45,7 +54,7 @@ import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
 import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
-import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays } from '../../../lib/form-submissions';
+import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays, spamRetentionFields } from '../../../lib/form-submissions';
 import {
   verifyFormToken,
   isFormsSigningConfigured,
@@ -69,7 +78,10 @@ import { formStepBodyHtml, formStepPath, resolveRenderVersion } from '@typeroll/
 import type { BlockType, FormStep } from '@typeroll/shared';
 import { sanitizeBody } from '../../../lib/sanitize';
 import { BodyTooLargeError, parseFormBody, parseJsonBody, readBoundedBody } from '../../../lib/forms/request-body';
-import { enforceTurnstileForForm, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
+import { contentFilterEnabled, enforceTurnstileForForm, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTicketTurnstile, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
+import { cleanHiddenAnswer, honeypotFilled, rawAnswerError, scoreSubmission, type SpamReason } from '@typeroll/shared';
+import type { FormSubmissionSpam, SiteVersion } from '@typeroll/shared';
+import { TICKET_MAX_AGE_MS, TICKET_MIN_AGE_MS, verifyFormTicket, type FormTicketParts } from '../../../lib/forms-signing';
 
 const RATE_LIMIT_PER_IP = 30;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
@@ -256,14 +268,6 @@ export const POST: APIRoute = async (context) => {
   // {errors: string[]} shape so pre-runtime custom JS consumers don't break.
   const wantsRuntimeProtocol = data._protocol === '1';
 
-  // 3. Honeypot: a non-empty `_hp` field means a bot filled it. Return 200
-  // so the bot thinks the submission succeeded and moves on.
-  if (typeof data._hp === 'string' && data._hp.trim().length > 0) {
-    const thanks = formMessage('thanks', lang);
-    if (wantsRuntimeProtocol) return jsonCors({ ok: true, done: true, message: thanks }, 200);
-    return respond(wantsHtml, { success: true, message: thanks }, 200, backUrl, lang);
-  }
-
   // 4. Load form & dispatch. Steps are the ONLY form model — a flat
   //    fields[] input converts to a single static step at write time
   //    (fieldsToSteps), so a stored form without steps is broken/empty,
@@ -279,30 +283,62 @@ export const POST: APIRoute = async (context) => {
   if (!Array.isArray(form.steps) || form.steps.length === 0) {
     return respond(wantsHtml, { error: formMessage('no_steps', lang) }, 422, backUrl, lang);
   }
-  // 5. Turnstile, when the site has it: checked on the first step only (a
-  // continuation carries its signed `_state`). A form requires an answer once
-  // its published pages have sent a valid one; until then pages published
-  // before the widget keep working. The answer is never stored.
+  // 3. The first step's checks (a continuation carries its signed `_state`).
+  // The ticket and the Turnstile answer are never stored.
   const turnstileAnswer = typeof data[TURNSTILE_RESPONSE_FIELD] === 'string' ? data[TURNSTILE_RESPONSE_FIELD] as string : '';
   delete data[TURNSTILE_RESPONSE_FIELD];
+  const postedTicket = data._ticket;
+  delete data._ticket;
   const continuing = (typeof data._state === 'string' && data._state !== '') || typeof data._retry === 'string';
+  const protocol: SpamReason[] = [];
+  let ticket: FormTicketParts | null = null;
+  const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!continuing) {
-    const turnstile = await turnstileForForm(orgId, siteId, formId);
-    if (turnstile) {
-      const refuse = (key: 'spam_check_required' | 'spam_check_failed') => {
-        const message = formMessage(key, lang);
-        if (wantsRuntimeProtocol) return jsonCors({ v: 1, ok: false, errors: [{ field: null, code: key, message }] }, 403);
-        return respond(wantsHtml, { error: message }, 403, backUrl, lang);
-      };
-      if (turnstileAnswer) {
-        const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, address);
-        if (check.result === 'invalid') return refuse('spam_check_failed');
-        if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
-        else if (!turnstile.enforced) await enforceTurnstileForForm(orgId, siteId, formId, turnstile.siteKey);
-      } else if (turnstile.enforced) return refuse('spam_check_required');
+    const refuse = (key: 'spam_check_required' | 'spam_check_failed' | 'bad_state' | 'too_fast', code: string = key, status = 403) => {
+      const message = formMessage(key, lang);
+      if (wantsRuntimeProtocol) return jsonCors({ v: 1, ok: false, errors: [{ field: null, code, message }] }, status);
+      return respond(wantsHtml, { error: message, code }, status, backUrl, lang);
+    };
+    if (typeof postedTicket === 'string' && postedTicket) {
+      ticket = verifyFormTicket(postedTicket);
+      if (!ticket || ticket.orgId !== orgId || ticket.siteId !== siteId || ticket.formId !== formId) return refuse('bad_state', 'ticket_invalid');
+      const age = Date.now() - ticket.iat;
+      // Sooner than any person fills a form in. The runtime waits this out itself.
+      if (age < TICKET_MIN_AGE_MS) return refuse('too_fast', 'too_fast', 429);
+      if (age > TICKET_MAX_AGE_MS) return refuse('bad_state', 'ticket_expired');
+      if (ticket.turnstile) {
+        if (turnstileAnswer) {
+          const check = await verifyTicketTurnstile(ticket.turnstile, site, siteId, ticket.nonce, turnstileAnswer, address);
+          if (check.result === 'invalid') return refuse('spam_check_failed');
+          if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
+        } else protocol.push('turnstile_missing');
+      }
+    } else {
+      // No ticket: a page before render version 35, a bot posting the form
+      // directly, a browser without JavaScript or a custom embed. Once the
+      // live pages carry tickets, it is kept as spam.
+      const main = await store.getDoc<SiteVersion>(paths.version(orgId, siteId, MAIN_VERSION_ID));
+      if (typeof main?.last_deployed_render_version === 'number' && main.last_deployed_render_version >= 35) protocol.push('no_ticket');
+      // A plain form post that ran none of the runtime: how a page without
+      // JavaScript posts, and how most form bots do.
+      if (isFormBody && data._protocol !== '1' && !hasPow) protocol.push('unscripted_post');
+      // The site's own widget on pages before render version 35.
+      const turnstile = await turnstileForForm(orgId, siteId, formId);
+      if (turnstile) {
+        if (turnstileAnswer) {
+          const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, address);
+          if (check.result === 'invalid') return refuse('spam_check_failed');
+          if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
+          else if (!turnstile.enforced) await enforceTurnstileForForm(orgId, siteId, formId, turnstile.siteKey);
+        } else if (turnstile.enforced) protocol.push('turnstile_missing');
+      }
     }
   }
-  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent') });
+  // Any form step's honeypot, named after fields the form does not have.
+  const allFieldNames = form.steps.flatMap((step) => collectStepFields(step.blocks).map((field) => field.name));
+  if (honeypotFilled(data, allFieldNames)) protocol.push('honeypot');
+  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
+    protocol, ticket, contentFilter: contentFilterEnabled(site) });
 };
 
 /** True for forms that post to an installed app or Extension instead of the submissions collector. */
@@ -519,6 +555,12 @@ interface StepsCtx {
   /** For the optional Conversions API send only; never stored. */
   ip?: string | null;
   userAgent?: string | null;
+  /** Spam signals from how this step was sent. */
+  protocol: SpamReason[];
+  /** The first step's ticket, used once its step is stored. */
+  ticket: FormTicketParts | null;
+  /** The site's content filter (form_spam_filter). */
+  contentFilter: boolean;
 }
 
 async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
@@ -568,10 +610,13 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
   }
   const shapeErrors = fields.flatMap((f) => {
     if (!Object.hasOwn(userData, f.name)) return [];
-    const code = answerShapeError(f, userData[f.name]);
+    if (f.type === 'hidden') userData[f.name] = cleanHiddenAnswer(userData[f.name]);
+    const code = answerShapeError(f, userData[f.name]) ?? rawAnswerError(f, userData[f.name]);
     return code ? [{ field: f.name, code }] : [];
   });
   if (!shapeErrors.length) Object.assign(userData, normalizeFormAnswers(fields, userData));
+  // An e-mail address is stored as it was validated: without surrounding space.
+  for (const f of fields) if (f.type === 'email' && typeof userData[f.name] === 'string') userData[f.name] = (userData[f.name] as string).trim();
   const fieldErrors = shapeErrors.length ? shapeErrors : validateFieldValues(fields, userData);
   if (fieldErrors.length) {
     const errors = fieldErrors.map((e) => {
@@ -623,6 +668,26 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
 
   const next = nextStep(form, current);
   const acceptedData = { ...((existing?.data as Record<string, unknown>) ?? {}), ...accepted };
+  // The spam check, over every answer so far: the first step's protocol
+  // signals stay with the partial submission (`spam_signals`), and a
+  // submission kept as spam stays spam.
+  const protocol = [...new Set([...((existing?.spam_signals as SpamReason[] | undefined) ?? []), ...ctx.protocol])];
+  const verdict = scoreSubmission({
+    fields: (form.steps ?? []).flatMap((step) => collectStepFields(step.blocks)), data: acceptedData,
+    siteLanguage: lang, protocol, contentFilter: ctx.contentFilter,
+  });
+  const previousSpam = existing?.spam as FormSubmissionSpam | null | undefined;
+  const spam: FormSubmissionSpam | null = previousSpam?.status === 'flagged' || previousSpam?.status === 'marked'
+    ? previousSpam
+    : verdict.flagged ? { status: 'flagged', score: verdict.score, reasons: verdict.reasons, at: now.toISOString(), held_actions: true } : null;
+  if (spam && !previousSpam) console.info(`[forms] submission kept as spam for site ${siteId} form ${formId}: ${spam.reasons.join(',')} (${spam.score})`);
+  // A ticket counts once: claimed when its first step is stored.
+  if (!state && ctx.ticket) {
+    const claimed = await store.createDocIfMissing(`${paths.site(orgId, siteId)}/form_tickets/${ctx.ticket.nonce}`, {
+      form_id: formId, delete_at: new Date(ctx.ticket.iat + TICKET_MAX_AGE_MS + 60_000),
+    });
+    if (!claimed) return protocolJson({ ok: false, errors: [{ field: null, code: 'ticket_used', message: formMessage('bad_state', lang) }] }, 409);
+  }
   // Campaign values the runtime posted (_tr_utm_*): kept with the submission,
   // the first ones that arrive, and handed to app actions as `attribution`.
   const posted = postedAttribution(data);
@@ -642,6 +707,10 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
   // `delete_at` lets the store remove it then. Completing it clears that
   // TTL unless the site's retention period sets a new one.
   const expiry = completion ? { delete_at: null, ...completion } : partialExpiryFields(form, now);
+  // Spam is deleted after SPAM_RETENTION_DAYS unless someone releases it
+  // (a partial keeps its own, shorter or longer, expiry).
+  const spamExpiry = spam && !next ? spamRetentionFields(now) : null;
+  const spamFields = { spam, spam_signals: protocol.length ? protocol : null };
   if (state) {
     // Only one request may advance a continuation. In particular, completing
     // the final step and claiming its actions must be one atomic transition.
@@ -654,6 +723,8 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
         step: current.id,
         status: next ? 'partial' : 'complete',
         ...expiry,
+        ...(spamExpiry ?? {}),
+        ...spamFields,
         ...(!next?pendingCompletion(form):{}),
         ...(attribution ? { attribution } : {}),
         ...(consents ? { consents } : {}),
@@ -672,16 +743,19 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
       ...(!next?pendingCompletion(form):{}),
       ...(attribution ? { attribution } : {}),
       ...(consents ? { consents } : {}),
+      ...(spam ? { spam } : {}),
+      ...(protocol.length ? { spam_signals: protocol } : {}),
       // No IP address or user agent: abuse limits use them in memory only.
       created_at: now.toISOString(),
       updated_at: now.toISOString(),
       ...(completion ?? expiry),
+      ...(spamExpiry ?? {}),
     });
   }
 
   // Opt-in follow-up for visitors who stop part-way: index when this partial
   // submission's abandoned-partial actions fall due. A newer step moves it.
-  if (next && form.actions?.some((action) => action.trigger === 'partial_abandoned')) {
+  if (next && !spam && form.actions?.some((action) => action.trigger === 'partial_abandoned')) {
     try {
       const { scheduleAbandonedCheck } = await import('../../../lib/forms/abandoned');
       await scheduleAbandonedCheck(orgId, siteId, submissionId, form, {
@@ -691,6 +765,17 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
     } catch (e) {
       console.error('Scheduling the abandoned-partial check failed:', e);
     }
+  }
+
+  if (!next && spam) {
+    // Kept as spam: the visitor sees the usual confirmation, but no action
+    // runs and no conversion is recorded until an administrator releases it.
+    if (ctx.wantsHtml && !ctx.wantsProtocol) {
+      const redirect = noScriptRedirect(form.success_redirect_url, ctx.backUrl);
+      if (redirect) return new Response(null, { status: 303, headers: { Location: redirect, 'Cache-Control': 'no-store', ...corsHeaders } });
+      return respond(true, { success: true, message: form.success_message ?? formMessage('thanks', lang) }, 200, ctx.backUrl, lang);
+    }
+    return protocolJson({ ok: true, done: true, form_id: formId, results: [] });
   }
 
   if (!next) {

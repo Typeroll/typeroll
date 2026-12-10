@@ -4,7 +4,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json } from '../../../../../../lib/access';
-import { formExists, listFormSubmissions } from '../../../../../../lib/form-submissions';
+import { formExists, listFormSubmissions, spamFilter } from '../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -18,6 +18,7 @@ export const GET: APIRoute = async ({ request, cookies, params, locals }) => {
   return json(await listFormSubmissions(owner_org_id, site.id, formId, {
     limit: url.searchParams.get('limit'),
     cursor: url.searchParams.get('cursor'),
+    spam: spamFilter(url.searchParams.get('spam')),
     isAdmin: guard.value.permission === 'admin',
   }));
 };
