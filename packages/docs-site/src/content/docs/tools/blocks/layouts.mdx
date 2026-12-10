@@ -300,6 +300,17 @@ These settings work on standalone cards and in `page_list`/Repeater
 Hover applies only on hover-capable devices; pressed links and keyboard focus
 also get feedback. Reduced-motion preferences disable color transitions.
 
+From render version 34, a plain card (`appearance: "plain"`, the default) has
+no tinted background or frame on hover, press or focus: a plain card has no
+padding, so the frame hugged its text and the edge of its image. Its title
+link is underlined instead, also when the image link is hovered or a link has
+keyboard focus, and the focused link keeps its own focus ring. A card with
+`appearance: "card"`, and a plain card that sets `hover_background` or
+`hover_border_color`, keeps the background and frame; `hover_color` alone does
+not bring them back. The rendered card says which feedback it uses in
+`data-hover-box="true"` or `"false"`. Before version 34 every linked card gets
+the background and frame.
+
 An outlined PDF action inverts its colors by default. Use `download_color`
 for the resting text/border and `download_hover_background` /
 `download_hover_color` for the interactive pair. The default pair uses the

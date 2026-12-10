@@ -172,6 +172,9 @@ Post Card `hover_background`, `hover_border_color`, `hover_color` and outlined
 PDF `download_hover_background`/`download_hover_color` control pointer, pressed
 and keyboard feedback. Repeater/page_list item_overrides use the same schema.
 Keep focus visible and check contrasting color pairs; don't move the card.
+From render version 34 a plain card (the default appearance) underlines its
+title link instead of a background and frame; set `appearance: "card"`, or a
+`hover_background` or `hover_border_color`, only when the card should keep the box.
 Navigation Links `density: "compact-desktop"` gives footer links a 24px minimum
 on desktop with fine pointers; mobile/touch retains 44px. For dense taxonomy
 footers use `direction: "column"`, `font_size_px: 14.4`, `line_height: 1.1`,

@@ -15,7 +15,7 @@ import { tabs } from './tabs.js';
 // They render fine standalone too.
 
 import type { BlockType, FieldDefinition } from './types.js';
-import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, CLICKABLE_CARDS_RENDER_VERSION, HERO_HEADING_ROLE_RENDER_VERSION, HERO_IMAGE_ASPECT_RENDER_VERSION, PLAIN_CARD_HOVER_RENDER_VERSION, POST_CARD_IMAGE_DEFAULTS_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, TESTIMONIAL_SEPARATOR_RENDER_VERSION, VIDEO_FACADE_FOCUS_RENDER_VERSION } from './render-version.js';
 import { CLICKABLE_CARD_CSS } from './clickable-cards.js';
 import { pixels, articleHeadingFields, focalPointFields, postCardImageSizing } from './presentation-fields.js';
 import { backgroundGradientField } from './surface-presentation.js';
@@ -2511,6 +2511,45 @@ ${HERO_WHITE_TEXT} .block-btn-secondary:not([class^="s-"],[class*=" s-"]):not(#\
   testimonial.render_versions = [...(testimonial.render_versions ?? []), {
     from: TESTIMONIAL_SEPARATOR_RENDER_VERSION,
     template: template.replace(separator, '{{role}}{{#role}}{{#company}}<span class="block-testimonial-sep">, </span>{{/company}}{{/role}}{{company}}'),
+  }];
+}
+
+// Render version 34: a plain post card has no padding, background or border,
+// so the hover box (tinted background and an inset frame) hugged its text and
+// the edge of its image and looked broken. A plain card underlines its title
+// link instead, and a focused link keeps its own focus ring. The box stays on
+// a card with a panel (appearance card) and on a card that sets its own
+// hover_background or hover_border_color: render-blocks.ts writes
+// data-hover-box="true" for those and "false" for every other card. Only
+// colours and decorations change, so nothing moves.
+{
+  const base = blockOutputForVersion(postCard, PLAIN_CARD_HOVER_RENDER_VERSION - 1);
+  const attribute = ' data-interactive="{{card_interactive}}"';
+  if (!base.template.includes(attribute)) throw new Error('tier1 render version 34: core/post_card template lacks data-interactive');
+  const box = '[data-block="post_card"][data-interactive="true"]';
+  const boxRules = [`${box}:hover {`, `${box}:has(a:active),`, `${box}:has(a:focus-visible) {`];
+  let styles = base.styles;
+  for (const rule of boxRules) {
+    if (!styles.includes(rule)) throw new Error(`tier1 render version 34: core/post_card styles lack ${JSON.stringify(rule)}`);
+    styles = styles.replace(rule, rule.replace(box, `${box}[data-hover-box="true"]`));
+  }
+  const plain = `${box}[data-hover-box="false"]`;
+  const titleLink = '.block-postcard-title > .block-postcard-link';
+  postCard.render_versions = [...(postCard.render_versions ?? []), {
+    from: PLAIN_CARD_HOVER_RENDER_VERSION,
+    template: base.template.replace(attribute, `${attribute} data-hover-box="{{card_hover_box}}"`),
+    styles: `${styles}
+/* A plain card draws no box: its title link is underlined, and a focused link keeps its own focus ring. */
+@media (hover:hover) {
+  ${plain}:hover { color:var(--card-hover-fg,inherit); }
+  ${plain}:has(.block-postcard-link:hover) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
+}
+${plain}:has(a:active),
+${plain}:has(a:focus-visible) { color:var(--card-hover-fg,inherit); }
+${plain}:has(.block-postcard-link:active) ${titleLink},
+${plain}:has(.block-postcard-link:focus-visible) ${titleLink} { text-decoration:underline;text-underline-offset:.15em; }
+/* A zooming image clips its frame, so the image link's focus ring is drawn inside the frame. */
+[data-block="post_card"][data-hover-box="false"][data-hover-zoom] .block-postcard-media > .block-postcard-link:focus-visible { outline-offset:-2px; }`,
   }];
 }
 
