@@ -45,4 +45,15 @@ describe('site-access org-id discipline', () => {
     }
     expect(offences, offences.join('\n')).toEqual([]);
   });
+
+  it('covers the site members routes, which use owner_org_id too', () => {
+    const members = walk(path.join(ROOT, 'members')).map(file => path.relative(ROOT, file)).sort();
+    expect(members).toEqual(expect.arrayContaining([
+      path.join('members', 'index.ts'), path.join('members', '[userId].ts'), path.join('members', 'audit.ts'),
+      path.join('members', 'invites', 'index.ts'),
+    ]));
+    for (const file of members) {
+      expect(fs.readFileSync(path.join(ROOT, file), 'utf8'), file).toMatch(/orgId: guard\.value\.owner_org_id/);
+    }
+  });
 });
