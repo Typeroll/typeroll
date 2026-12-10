@@ -26,6 +26,9 @@
 .tr-pager .tr-pager-current { background: var(--color-primary, #111); color: var(--color-primary-fg, #fff); border-color: var(--color-primary, #111); }
 .tr-pager .tr-pager-gap { padding: 0 0.2rem; }
 
+/* Paragraphs, lists and quotes in a component's rich text are spaced like those of a Text block. */
+:is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }
+
 /* core/announcement_bar */
 .page-content--blocks > [data-block="announcement_bar"][data-tone][data-align] { max-width:none; margin-inline:0; }
 [data-block="announcement_bar"] { position:relative; padding:.625rem var(--content-gutter, 1.25rem); font-size:.9375rem; line-height:1.45; background:var(--color-primary, #111); color:var(--color-primary-fg, #fff); }

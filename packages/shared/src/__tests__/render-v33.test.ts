@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { contentWellCss } from '../index';
+import { BLOCKS_RUNTIME_CSS, buildCoreBlockRegistry, collectBlockAssets, contentWellCss } from '../index';
+import type { Block } from '../index';
 
 // Render version 33 (demo build findings): published layout fixes that leave
 // version 32 and older unchanged.
@@ -18,5 +19,21 @@ describe('a plain section after a section that frames a full-bleed band (render 
     const before = contentWellCss(32), after = contentWellCss(33);
     expect(before).toContain(joined);
     expect(after.replace(/^.*padding-block-start:0; }$/m, '')).toBe(before.replace(joined, ''));
+  });
+});
+
+describe('paragraph spacing in component text (render version 33)', () => {
+  const registry = buildCoreBlockRegistry();
+  const row: Block = { id: 'r', type: 'core/feature_row', data: { heading: 'Rows', text: '<p>One</p><p>Two</p>', image: '/a.jpg' } };
+  const rule = ':is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }';
+
+  it('spaces paragraphs and lists with the page paragraph spacing, else 1em', () => {
+    expect(collectBlockAssets([row], registry, { renderVersion: 33 }).css).toContain(rule);
+  });
+
+  it('leaves version 32 without the rule', () => {
+    const before = collectBlockAssets([row], registry, { renderVersion: 32 }).css;
+    expect(before).not.toContain('margin-block-start: var(--page-body-paragraph-spacing, 1em)');
+    expect(before).toContain(BLOCKS_RUNTIME_CSS.replace('.tr-pager .tr-pager-gap { opacity: 0.5; padding: 0 0.2rem; }', '.tr-pager .tr-pager-gap { padding: 0 0.2rem; }'));
   });
 });

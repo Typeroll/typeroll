@@ -353,12 +353,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
     version: 33, core_version: '0.3.101', title: 'Spacing after full-bleed bands, button styles in blocks, hero headings and header buttons',
     changes: [
       'A section without a background that follows a section framing a full-bleed band (a hero, a call to action, a feature row with a background or a full-width container, last in a section with vertical padding none) keeps its top padding. Before, two sections without a background in a row always shared one padding, so the text after a full-bleed hero touched the hero.',
+      'Paragraphs, lists and quotes in the text of a Feature row, Hero, CTA, Media card, Icon box, Team member bio, Step card or Testimonial quote are spaced apart by the page\'s paragraph spacing (1em unless the page body sets one), as in a Text block. Before, they had no space between them and read as one paragraph.',
     ],
   },
 ];
 
 /** Render version from which a plain section after a section that ends with a full-bleed band keeps its top padding (content-well.ts). */
 export const SECTION_AFTER_BAND_RENDER_VERSION = 33;
+
+/** Render version from which paragraphs, lists and quotes in a component's rich text are spaced apart (BLOCKS_RUNTIME_CSS_V33 in render-blocks.ts). */
+export const COMPONENT_TEXT_SPACING_RENDER_VERSION = 33;
 
 /** Render version from which template/page_title applies its heading style (style_id). */
 export const PAGE_TITLE_STYLE_RENDER_VERSION = 32;

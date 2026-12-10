@@ -87,7 +87,7 @@ import { countBlockH1s, demoteBodyH1s, normalizePageH1s } from './page-heading-p
 import { renderFieldList } from './field-list.js';
 import { STYLE_ID_PATTERN, styleClassName } from './site-styles.js';
 import { clickableCardContent } from './clickable-cards.js';
-import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
+import { BLOCK_ROOT_NAME_RENDER_VERSION, CLICKABLE_CARDS_RENDER_VERSION, COMPONENT_TEXT_SPACING_RENDER_VERSION, OWN_TEXT_SIZE_RENDER_VERSION, blockOutputForVersion, FEATURED_IMAGE_ALT_RENDER_VERSION, INLINE_BINDINGS_RENDER_VERSION, LIBRARY_ALT_MARKER, LIBRARY_ALT_RENDER_VERSION, READABLE_TEXT_RENDER_VERSION, SELECT_PLACEHOLDER_RENDER_VERSION, VIDEO_SOURCE_FROM_ADDRESS_RENDER_VERSION, WHOLE_CARD_ACTION_RENDER_VERSION, resolveRenderVersion } from './render-version.js';
 import { FEATURED_IMAGE_ASPECTS } from './template-blocks.js';
 import { styleElementText } from './custom-css.js';
 import { GLOBAL_BLOCK_MAX_DEPTH, GLOBAL_BLOCK_TYPE_ID, withGlobalBlockContent, type GlobalBlockSource } from './reusable-blocks.js';
@@ -2738,6 +2738,18 @@ if (!BLOCKS_RUNTIME_CSS.includes(PAGER_GAP_CSS)) throw new Error('BLOCKS_RUNTIME
 const BLOCKS_RUNTIME_CSS_V29 = BLOCKS_RUNTIME_CSS.replace(PAGER_GAP_CSS, '.tr-pager .tr-pager-gap { padding: 0 0.2rem; }');
 
 /**
+ * Render version 33: paragraphs, lists and quotes in the rich text of a
+ * component (a feature row's, hero's or call to action's text, a card's
+ * text, a bio, a step or a testimonial quote) are spaced apart. The reset
+ * removes every margin, so two paragraphs there read as one block of text.
+ * The space is the page's paragraph spacing (the page body's
+ * paragraph_spacing), else 1em, as in a Text block.
+ */
+const COMPONENT_TEXT_SPACING_CSS = `/* Paragraphs, lists and quotes in a component's rich text are spaced like those of a Text block. */
+:is(.block-frow-text, .block-hero-sub, .block-cta-sub, .block-mediacard-text, .block-iconbox-text, .block-team-bio, .block-step-text, .block-testimonial-quote) > :is(p,ul,ol,blockquote) + :is(p,ul,ol,blockquote) { margin-block-start: var(--page-body-paragraph-spacing, 1em); }`;
+const BLOCKS_RUNTIME_CSS_V33 = `${BLOCKS_RUNTIME_CSS_V29}\n\n${COMPONENT_TEXT_SPACING_CSS}`;
+
+/**
  * Walk a block tree and collect the set of BlockType ids actually used.
  * Used by the build pipeline (Phase 3) to tree-shake the CSS/JS bundle.
  */
@@ -2904,7 +2916,7 @@ export function collectBlockAssets(
   // Visibility runtime — emitted once for any non-empty bundle, regardless
   // of which blocks ended up used. Costs ~250 bytes; saves every block
   // type from having to repeat the rules.
-  if (ids.length > 0) css.push(`/* blocks-runtime */\n${resolveRenderVersion(opts?.renderVersion) >= READABLE_TEXT_RENDER_VERSION ? BLOCKS_RUNTIME_CSS_V29 : BLOCKS_RUNTIME_CSS}`);
+  if (ids.length > 0) css.push(`/* blocks-runtime */\n${resolveRenderVersion(opts?.renderVersion) >= COMPONENT_TEXT_SPACING_RENDER_VERSION ? BLOCKS_RUNTIME_CSS_V33 : resolveRenderVersion(opts?.renderVersion) >= READABLE_TEXT_RENDER_VERSION ? BLOCKS_RUNTIME_CSS_V29 : BLOCKS_RUNTIME_CSS}`);
 
   for (const id of ids) {
     const bt = getRegistryEntry(registry, id);
