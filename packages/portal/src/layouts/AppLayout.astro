@@ -197,7 +197,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
   </head>
   <body class:list={[bare && 'app-body--bare']}>
     {bare ? (
-      <main class="app-main app-main--bare">{serviceAccess && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} linked={!activeSiteMember} />}<slot /></main>
+      <main class="app-main app-main--bare">{serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}<slot /></main>
     ) : (
     <div class="app-shell" data-shell>
       <button
@@ -352,7 +352,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
         </div>
       </aside>
       <main class="app-main">
-        {serviceAccess && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} linked={!activeSiteMember} />}
+        {serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}
         <slot />
       </main>
     </div>
