@@ -2021,6 +2021,10 @@ function preparePostCardData(
   data.background ||= 'var(--color-background,#fff)';
   data.border_color ||= 'transparent';
   data.download_color ||= 'var(--color-primary,currentColor)';
+  // From render version 34 the hover box (tinted background and frame) is
+  // drawn only on a card with a panel or one that sets its own hover colours.
+  // Read the authored values before the defaults below fill them in.
+  data.card_hover_box = String(data.appearance === 'card' || !!surfaceColor(data.hover_background) || !!surfaceColor(data.hover_border_color));
   data.hover_background = surfaceColor(data.hover_background) || 'color-mix(in srgb,var(--color-primary,currentColor) 8%,var(--card-bg,white))';
   data.hover_border_color = surfaceColor(data.hover_border_color) || 'var(--color-primary,currentColor)';
   data.hover_color = surfaceColor(data.hover_color) || 'inherit';
