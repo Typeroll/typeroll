@@ -233,6 +233,17 @@ function assertPublicUrl(value) {
   return value;
 }
 
+/**
+ * The publication's site record with the kind of `site` as it is now: `kind:
+ * "demo"` for a demo site, no kind for an ordinary one. Every publication
+ * projects it fresh, and a republication of a frozen snapshot (a domain
+ * change) applies it again, so a promoted demo is checked like any site.
+ */
+export function withSiteKind(publicationSite, site) {
+  const { kind: _previous, ...rest } = publicationSite ?? {};
+  return site?.kind === 'demo' ? { ...rest, kind: 'demo' } : rest;
+}
+
 /** Explicit public projection; unsupported runtime modules fail before a Git write. */
 /** @param {any} input @param {{siteUrl: string, coreCommit: string, publishedAt: string, noindex?: boolean, coreBlockTypes?: readonly any[], versionId?: string, sharedPreview?: boolean}} options */
 export function projectStaticPublication(input, { siteUrl, coreCommit, publishedAt, noindex = true, coreBlockTypes = [], versionId = input.versionId ?? 'main', sharedPreview = false }) {
@@ -438,7 +449,9 @@ export function projectStaticPublication(input, { siteUrl, coreCommit, published
     version_id: versionId, git_branch: gitBranch, robots_blocked: versionId !== 'main' || noindex,
     core_commit: coreCommit, published_at: publishedAt, site_url: siteUrl,
     // The live base URL travels with the site: a render global, read as site.live_base_url.
-    site: { ...projectStrings(input.site, stringFields.site), ...(liveBaseUrl ? { live_base_url: liveBaseUrl } : {}) }, settings, pages, partials, menus, media, blockTypes, pageTemplates, redirects,
+    // A demo site's links to pages it does not have yet publish as planned links (Site.kind "demo").
+    // Ordinary sites carry no kind, so their publication stays byte-identical; promotion drops it.
+    site: withSiteKind({ ...projectStrings(input.site, stringFields.site), ...(liveBaseUrl ? { live_base_url: liveBaseUrl } : {}) }, input.site), settings, pages, partials, menus, media, blockTypes, pageTemplates, redirects,
     contentTypes, forms,
     // Site fields (values for {{site.fields.*}} and core/site_field); left out when the site has none.
     ...(siteFields && (siteFields.groups.length || Object.keys(siteFields.values).length) ? { siteFields } : {}),

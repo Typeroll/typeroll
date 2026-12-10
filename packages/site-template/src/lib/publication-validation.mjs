@@ -8,7 +8,7 @@ import { externalRoutesError } from '../../../shared/src/external-routes.mjs';
 import { robotsAllows } from './robots-policy.mjs';
 
 // Change with every change in validation semantics; never cache a prior verdict.
-export const SEO_VALIDATOR_VERSION = 3;
+export const SEO_VALIDATOR_VERSION = 4;
 // This is the report's wire shape, not the validator semantics. Existing customer
 // executors read format 1; source/configuration/artifact hashes bind each verdict.
 const SEO_REPORT_FORMAT_VERSION = 1;
@@ -46,47 +46,28 @@ export function unnamedImageLinks(html) {
   return all.filter(n => n.name === 'a' && attr(n, 'href')).filter(link => { const { images, name } = linkAccessibleName(link, all); return images.length && !name; }).map(link => attr(link, 'href'));
 }
 
-/** Validate complete output, including HTML restored from the render cache.
- * No network crawl, bot impersonation, content rewriting, or cached verdicts.
- */
-export function validatePublication({ files, publication, routes = [], sourceHash = '', configurationHash, reusedFiles = {} }) {
-  const base = new URL(publication.site_url);
-  const read = name => typeof files[name] === 'function' ? files[name]() : files[name];
-  const errors = [], warnings = [];
-  const index = new Map(), pages = [];
-  const descriptors = { ...reusedFiles };
-  const routeInfo = new Map(routes.map(entry => [key(entry.pathname), entry]));
-  const metadata = { title: new Map(), description: new Map() };
-  const add = (severity, code, page, node, message, remediation, field) => {
-    const start = node?.startIndex ?? 0;
-    let owner = node;
-    while (owner && !attr(owner, 'data-source-block-id') && !attr(owner, 'data-block-id')) owner = owner.parent;
-    const locator = { file: page.file, line: (page.html ?? '').slice(0, start).split('\n').length,
-      ...(node?.name ? { element: node.name } : {}), ...(owner ? { block_id: attr(owner, 'data-source-block-id') || attr(owner, 'data-block-id') } : {}),
-      ...(page.info?.page_id ? { page_id: page.info.page_id } : {}), ...(field ? { field } : {}) };
-    (severity === 'error' ? errors : warnings).push({ code, url: page.url.slice(0, 2048), source: locator, message: message.slice(0, 4096), remediation: remediation.slice(0, 4096) });
-  };
-  for (const [file, content] of Object.entries(files)) {
-    const value = typeof content === 'function' ? content() : content;
-    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
-    descriptors[file] = { sha256: hash(bytes), size: bytes.length };
-    index.set(key('/' + file), file);
-    if (!file.endsWith('.html')) continue;
-    const pathname = route(file), html = bytes.toString('utf8');
-    const info = routeInfo.get(key(pathname));
-    const page = { file, pathname, url: new URL(info?.pathname ?? pathname, base).href, info };
-    const documentNodes = nodes(parseDocument(html, { withStartIndices: true }));
-    page.robots = [...documentNodes.filter(n => n.name === 'meta' && ['robots', 'googlebot'].includes(attr(n, 'name').toLowerCase())).flatMap(n => attr(n, 'content').toLowerCase().split(/[\s,]+/)),
-      ...headerRobots(String(read('_headers') ?? ''), new URL(page.url))];
-    index.set(key(pathname), file); pages.push(page);
+/** Every served path of an artifact: its files, and each HTML file's route. */
+export function artifactIndex(names) {
+  const index = new Map();
+  for (const name of names) {
+    index.set(key('/' + name), name);
+    if (name.endsWith('.html')) index.set(key(route(name)), name);
   }
-  for (const name of Object.keys(reusedFiles)) index.set(key('/' + name), name);
-  const byFile = new Map(pages.map(page => [page.file, page]));
-  const redirects = String(read('_redirects') ?? '').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => {
+  return index;
+}
+
+/**
+ * Resolves links the way the published artifact serves them: same-origin
+ * paths through `_redirects` (and its bulk overflow) to a served file. The
+ * validator and the demo planned-link pass share it, so a link is planned
+ * exactly when the validator would call its target missing.
+ */
+export function artifactTargets({ base, index, redirectsSource }) {
+  const redirects = String(redirectsSource).split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => {
     const [from, to, status = '301'] = line.split(/\s+/);
     return { from, to, status: Number(status.replace('!', '')) };
   });
-  redirects.unshift(...pagesBulkRedirects(String(read('_redirects') ?? '')).map(rule => ({ from: rule.from_path, to: rule.to_path, status: rule.status_code })));
+  redirects.unshift(...pagesBulkRedirects(String(redirectsSource)).map(rule => ({ from: rule.from_path, to: rule.to_path, status: rule.status_code })));
   // Compile the ordered table once. The same targets recur in navigation and
   // cached HTML, and redirect-loop probes also revisit their destinations.
   const redirectPatterns = redirects.map(entry => {
@@ -132,9 +113,64 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     }
     let file;
     try { file = index.get(key(url.pathname)); } catch { return { invalid: true, url }; }
-    return { file, page: byFile.get(file), url, redirected };
+    return { file, url, redirected };
   }
+  return { redirects, target };
+}
+
+/** Whether a resolved link points into the site at an address the artifact does not serve (a planned page on a demo site). */
+export const plannedTarget = (result, externalRoutes = new Map()) => !result.invalid && !result.loop && !result.external && !result.file && !externalRoutes.has(result.url.pathname);
+
+/** The settings' external routes as a path → owner map, or an empty map when they are invalid (the validator reports that). */
+export function externalRouteOwners(settings) {
+  return externalRoutesError(settings?.external_routes) ? new Map() : new Map((settings?.external_routes ?? []).map(entry => [entry.path, entry.owner]));
+}
+
+/** Validate complete output, including HTML restored from the render cache.
+ * No network crawl, bot impersonation, content rewriting, or cached verdicts.
+ */
+export function validatePublication({ files, publication, routes = [], sourceHash = '', configurationHash, reusedFiles = {} }) {
+  const base = new URL(publication.site_url);
+  const read = name => typeof files[name] === 'function' ? files[name]() : files[name];
+  const errors = [], warnings = [];
+  const index = new Map(), pages = [];
+  const descriptors = { ...reusedFiles };
+  const routeInfo = new Map(routes.map(entry => [key(entry.pathname), entry]));
+  const metadata = { title: new Map(), description: new Map() };
+  const add = (severity, code, page, node, message, remediation, field) => {
+    const start = node?.startIndex ?? 0;
+    let owner = node;
+    while (owner && !attr(owner, 'data-source-block-id') && !attr(owner, 'data-block-id')) owner = owner.parent;
+    const locator = { file: page.file, line: (page.html ?? '').slice(0, start).split('\n').length,
+      ...(node?.name ? { element: node.name } : {}), ...(owner ? { block_id: attr(owner, 'data-source-block-id') || attr(owner, 'data-block-id') } : {}),
+      ...(page.info?.page_id ? { page_id: page.info.page_id } : {}), ...(field ? { field } : {}) };
+    (severity === 'error' ? errors : warnings).push({ code, url: page.url.slice(0, 2048), source: locator, message: message.slice(0, 4096), remediation: remediation.slice(0, 4096) });
+  };
+  for (const [file, content] of Object.entries(files)) {
+    const value = typeof content === 'function' ? content() : content;
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    descriptors[file] = { sha256: hash(bytes), size: bytes.length };
+    index.set(key('/' + file), file);
+    if (!file.endsWith('.html')) continue;
+    const pathname = route(file), html = bytes.toString('utf8');
+    const info = routeInfo.get(key(pathname));
+    const page = { file, pathname, url: new URL(info?.pathname ?? pathname, base).href, info };
+    const documentNodes = nodes(parseDocument(html, { withStartIndices: true }));
+    page.robots = [...documentNodes.filter(n => n.name === 'meta' && ['robots', 'googlebot'].includes(attr(n, 'name').toLowerCase())).flatMap(n => attr(n, 'content').toLowerCase().split(/[\s,]+/)),
+      ...headerRobots(String(read('_headers') ?? ''), new URL(page.url))];
+    index.set(key(pathname), file); pages.push(page);
+  }
+  for (const name of Object.keys(reusedFiles)) index.set(key('/' + name), name);
+  const byFile = new Map(pages.map(page => [page.file, page]));
+  const { redirects, target: resolveTarget } = artifactTargets({ base, index, redirectsSource: String(read('_redirects') ?? '') });
+  const target = (href, from) => {
+    const result = resolveTarget(href, from);
+    return 'file' in result ? { ...result, page: byFile.get(result.file) } : result;
+  };
   const externalRoutes = new Map();
+  // Site.kind "demo" travels as publication.site.kind; an ordinary site's publication has no kind.
+  const demo = publication.site?.kind === 'demo';
+  const plannedPaths = new Map();
   const externalError = externalRoutesError(publication.settings?.external_routes);
   const configPage = { file: 'content/settings.json', html: '', url: base.href };
   if (externalError) add('error', 'external_route_invalid', configPage, null, externalError, 'Declare exact paths and deployment owners.', 'external_routes');
@@ -205,6 +241,15 @@ export function validatePublication({ files, publication, routes = [], sourceHas
         const result = target(href, page.url);
         const otherOwner = !result.invalid && !result.loop && !result.redirected && !result.external && !result.file ? externalRoutes.get(result.url.pathname) : undefined;
         if (otherOwner) add('warning', 'external_route_owned_elsewhere', page, link, `Target ${result.url.pathname} is owned by ${otherOwner}; it was not checked in this artifact.`, 'Verify this exact public URL through the owning deployment.');
+        else if (demo && plannedTarget(result)) {
+          // A demo links to pages that will be built later: one warning per planned path, not a failure.
+          const planned = plannedPaths.get(result.url.pathname);
+          if (planned) planned.pages.add(page.file);
+          else {
+            add('warning', 'internal_target_planned', page, link, '', '');
+            plannedPaths.set(result.url.pathname, { warning: warnings.at(-1), pages: new Set([page.file]) });
+          }
+        }
         else if (result.invalid || result.loop || (!result.external && !result.file)) add('error', 'internal_target_missing', page, link, `Broken internal target: ${href}`, 'Fix the link or create the intended route.');
         else if (result.redirected) add('warning', 'internal_redirect', page, link, `Link redirects: ${href}`, 'Use the final destination where appropriate.');
       }
@@ -253,6 +298,10 @@ export function validatePublication({ files, publication, routes = [], sourceHas
     }
     if (page.robots.includes('nofollow') && !publication.robots_blocked && !publication.settings?.sitewide_nofollow && !page.info?.nofollow) add('warning', 'unexpected_nofollow', page, null, 'Navigation is marked nofollow without an explicit page or site decision.', 'Review link-following independently of indexability.', 'nofollow');
     delete page.html;
+  }
+  for (const [pathname, { warning, pages: linking }] of plannedPaths) {
+    warning.message = `Planned page on a demo site: ${decodeURI(pathname)} is linked from ${linking.size} ${linking.size === 1 ? 'page' : 'pages'} but not built yet. Visitors see a "not built yet" notice instead of a missing page.`.slice(0, 4096);
+    warning.remediation = 'Build the page when it is due. A demo can publish with planned links; an ordinary site cannot, so build or remove them before promoting the demo.';
   }
   for (const [field, values] of Object.entries(metadata)) for (const group of values.values()) if (group.length > 1) for (const page of group) add('warning', 'metadata_duplicate', page, null, `${field} duplicates ${group.find(other => other !== page).url}`, 'Review whether these pages need distinct metadata.', field);
   for (const sitemapFile of Object.keys(files).filter(name => /(?:^|\/)sitemap[^/]*\.xml$/.test(name))) {
