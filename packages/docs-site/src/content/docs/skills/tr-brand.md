@@ -164,6 +164,12 @@ Same font for heading and body is fine if it has enough weight variation
 (Inter at 700 + 400 works well). A third voice for heroes or quotes goes in
 the `display` or `accent` role (render version 15), not in custom CSS.
 
+Check the weights a family has (`search_fonts` lists them) before setting
+heading styles: a single-weight display face such as Abril Fatface has only
+400, and a heading style at 700 then shows a faked bold. Style writes,
+`list_styles` and font changes warn about such weights; set the heading
+styles to a weight the family has. `apply_standard_styles` already does.
+
 Use the exact Google Fonts family name ("Plus Jakarta Sans", not "plus
 jakarta"). Fonts are self-hosted by default (`fonts.delivery: "self_hosted"`,
 Core 0.2.130+): when a publication is frozen, Typeroll copies the Google Fonts
@@ -262,6 +268,13 @@ eyebrow, lead, quote, buttons and section rhythm are chosen per block with
 `style_id`. Set phone values in `base` and grow them in `at.tablet` and
 `at.desktop`. Prefer this to custom CSS: editors can see and change styles,
 and every page follows.
+
+From render version 33 the Primary and Secondary button styles also style the
+buttons of heroes, feature rows and media cards and primary and secondary
+Button blocks, so brand them there once. A style for light text on dark
+bands sets `surface` to the band's colour (e.g. `"primary"`): its contrast is
+then checked on that colour instead of the page background. `surface` is
+never rendered.
 
 ## Step 6 — Custom CSS only for recorded exceptions
 

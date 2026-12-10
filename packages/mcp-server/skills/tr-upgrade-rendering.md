@@ -69,7 +69,16 @@ comparison first.
    the end of the footer, unless the footer already links to
    `#cookie-settings`: check the footer bottom at every width, remove CSS that
    only moved or hid `.tr-consent__manage`, and ask whether the user wants
-   `cookie_consent.manage_button: "floating"` to keep the button. Any rule that targets platform markup
+   `cookie_consent.manage_button: "floating"` to keep the button. Version 33
+   gives hero, feature row and media card buttons and primary and secondary
+   Button blocks the site's first Primary and Secondary button styles: check
+   every page with such buttons, and remove page CSS or per-block
+   `part_styles` that only copied the button style onto them. It also lays a
+   Block menu's links and buttons out in a row: remove CSS that forced
+   `.block-menu-content` into a flex row or kept a header button from
+   wrapping, and check the header at 375px and 1440px. Spacing after a
+   full-bleed band, hero heading sizes and post card images can move too.
+   Any rule that targets platform markup
    (`.block-section-inner`, `[data-block=...]` internals) can change with a
    render version: prefer block settings and named styles, and re-check such
    rules at all three widths after the upgrade.

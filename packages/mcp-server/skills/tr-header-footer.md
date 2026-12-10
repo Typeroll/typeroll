@@ -43,7 +43,9 @@ one-off link list, use inline `links` instead.
    `page_id` from `list_pages` for every Page, `type: "children"` with a
    label for an automatic submenu of a Page's children, `type: "url"` only for
    external addresses or anchors, and `type: "heading"` for a column title in
-   a wide submenu. At most 3 levels; keep the top level to a handful of items.
+   a wide submenu. An anchor (`/#kontakt`) needs a block with that id: set
+   `style_overrides.html_id: "kontakt"` on the target section, never
+   `anchor_id` or `id` in its `data`. At most 3 levels; keep the top level to a handful of items.
 3. Keep `auto_add_pages` on while the site is being built if every new
    top-level Page belongs in the header; turn it off once the menu is curated.
    From render version 31 it adds ordinary Pages only; below 31 it also adds
@@ -133,6 +135,12 @@ link fields use matching `responsive_breakpoints` (tablet 768, laptop 1024,
 desktop 1280, wide 1536); do not independently hide all links at the menu boundary.
 Verify 1023/1024 px, Tab/Shift-Tab, Enter/Space, Escape returning focus,
 visible focus, long labels, no-JavaScript links and no horizontal overflow.
+From render version 33 the desktop content of a Block menu is one row: the
+links take the free space and a header button keeps the width of its label
+and takes the site's Primary button style (Secondary for a secondary Button).
+Do not add CSS that turns `.block-menu-content` into a flex row or stops the
+button from wrapping; below 33, upgrade the render version instead
+(`tr-upgrade-rendering`). Check the header at 375 px and 1440 px.
 
 To divide the mobile panel into groups, put one `core/navigation_links` per
 group in the second slot and give each a `group_label` (render version 13),

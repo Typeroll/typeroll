@@ -135,7 +135,9 @@ catalog family and say so in the summary.
 3. **Header and footer** with `tr-header-footer`: `get_composition_starter`,
    `update_partial` with `save: true`, then `set_partial_mode`. A one-page
    demo needs the logo and the call-to-action button, at most a few anchor
-   links to sections. The footer holds name, address, contact and
+   links to sections. An anchor target is the section's
+   `style_overrides.html_id` (e.g. `"kontakt"` for `#kontakt`), never
+   `anchor_id` or `id` in `data`. The footer holds name, address, contact and
    `{{site.current_year}}`.
 4. **Images.** Use the business's own images from its website or public
    channels (`upload_media_batch_from_urls`), or generated images following
@@ -150,6 +152,10 @@ catalog family and say so in the summary.
    `save: true`). Use ordinary editable blocks: sections, hero, feature rows
    and grids, icon boxes, testimonials, call to action, all styled through
    site tokens and named styles (see `tr-new-site` step 4 for the palette).
+   A new demo is on the latest render version, so block buttons already take
+   the Primary and Secondary button styles: style those two styles instead
+   of each block's buttons. A light text style for dark bands gets
+   `surface` set to that band's colour, so its contrast is checked there.
    No custom CSS or `core/html` workarounds. If the design needs something
    the blocks cannot do, build the nearest editable version and note it as a
    platform finding: what you wanted, what you checked, what you used instead.
