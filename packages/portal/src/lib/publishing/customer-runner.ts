@@ -38,12 +38,13 @@ import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
 import { publicationSourceTree, freezePublicationRenderer } from './source-tree';
 import { liveFormProtection, publicationFormProtection, type PublicationFormProtection } from '../forms/live-protection';
-import { projectStaticPublication } from '../../../../../scripts/lib/static-publication.mjs';
+import { projectStaticPublication, withSiteKind } from '../../../../../scripts/lib/static-publication.mjs';
 import { probePublication } from '../deploy/availability';
 import type { EnqueueArgs, DeployRunOutcome } from '../deploy/queue';
 import { preparePagesDomain, applyPreparedTraffic, validationWindowAllowed, findZone } from './domain-provider';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { assertDryRunValidation, finishDryRun, publicationLanguageWarnings } from './dry-run-validation';
+import { demoPlannedLinkWarnings } from './demo-planned-links';
 import { publicationCookieReopenWarnings, publicationMenuWarnings, publicationSiteFieldWarnings, publicationSnippetWarnings, publicationGlobalBlockWarnings, publicationLiveListWarnings } from './content-preflight';
 import { publicationDemoMediaWarnings } from '../packages/demo-media';
 import { publicationPlaceholderWarnings } from '../placeholder-content';
@@ -493,6 +494,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       if (job.publication_intent === 'domain_prepare') {
         if (!prior) throw new ConnectionError('The last public snapshot is missing. Publish the site before preparing domains.', 409);
         frozen = structuredClone(prior);
+        // The site's kind as it is now: a demo promoted since that snapshot is checked like any site.
+        frozen.site = withSiteKind(frozen.site, site);
         // Start a new immutable attempt with the installed renderer, while keeping
         // the published content frozen. Resuming this job never changes its renderer.
         frozen.core_commit = process.env.TYPEROLL_SOURCE_SHA ?? prior.core_commit;
@@ -557,7 +560,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       // Non-blocking findings (for example media left out of this publication) stay on the job for users and agents.
       // Blocks published with a required field empty (an image without a file, a button without a link): a warning, never a stop.
       const emptyFields = publicationEmptyFields(frozen);
-      const warnings = [...mapped.warnings, ...markupWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
+      // A demo's links to pages not built yet: listed here too, so a dry run (which does not build) shows them.
+      const plannedWarnings = job.publication_intent === 'domain_prepare' ? [] : await demoPlannedLinkWarnings({ store, orgId: args.orgId, siteId: args.siteId, versionId: args.versionId, site, trailingSlash: frozen.settings?.trailing_slash });
+      const warnings = [...mapped.warnings, ...markupWarnings, ...plannedWarnings, ...publicationLanguageWarnings(frozen), ...publicationCookieReopenWarnings(frozen), ...publicationMenuWarnings(frozen), ...publicationSiteFieldWarnings(frozen), ...publicationGlobalBlockWarnings(frozen), ...publicationSnippetWarnings(frozen), ...publicationLiveListWarnings(frozen), ...publicationDemoMediaWarnings(mapped.sourceMedia), ...publicationPlaceholderWarnings(frozen), ...emptyFields.warnings];
       if (warnings.length) await store.updateDoc(jobPath, { warnings, ...emptyFields.job });
       // Compare the exact media records frozen into the manifest, without a second datastore read.
       // A domain change republishes the prior content at new addresses: it keeps that fingerprint with

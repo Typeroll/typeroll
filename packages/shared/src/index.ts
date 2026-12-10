@@ -11,6 +11,7 @@ export * from './live-list.js';
 export * from './share-blocks.js';
 export * from './site-display-settings.js';
 export * from './not-found-text.js';
+export * from './planned-links.js';
 export * from './rtl-css.js';
 export * from './breakpoints.js';
 export * from './defaults.js';

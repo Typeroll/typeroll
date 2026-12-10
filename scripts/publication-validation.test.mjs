@@ -183,3 +183,54 @@ test('current validator reports remain readable by the previously released custo
   assert.equal(decoded.source_sha256, current.source_sha256);
   assert.ok(decoded.warnings.some(issue => issue.code === 'external_route_owned_elsewhere'));
 });
+
+test('a demo site publishes links to pages it does not have yet as planned-page warnings', () => {
+  const links = '<a href="/nyheter/">Nyheter</a><a href="/matcher/">Matcher</a><a href="https://example.test/nyheter/">Nyheter igen</a>';
+  const ordinary = fixture();
+  ordinary.files['index.html'] = html('/', '<a href="/companies/">Companies</a>' + links);
+  ordinary.files['companies/index.html'] = html('/companies/', '<a href="/companies/abc/" aria-label="ABC"><img src="/logo.png" alt=""></a><a href="/nyheter/">Nyheter</a>');
+  const strict = validatePublication(ordinary);
+  assert.equal(strict.passed, false);
+  assert.deepEqual(strict.errors.map(issue => [issue.code, issue.message]), [
+    ['internal_target_missing', 'Broken internal target: /nyheter/'], ['internal_target_missing', 'Broken internal target: /matcher/'],
+    ['internal_target_missing', 'Broken internal target: https://example.test/nyheter/'], ['internal_target_missing', 'Broken internal target: /nyheter/'],
+  ]);
+  assert.ok(!strict.warnings.some(issue => issue.code === 'internal_target_planned'));
+
+  const demo = { ...ordinary, publication: { ...ordinary.publication, site: { name: 'Demo', kind: 'demo' } } };
+  const lenient = validatePublication(demo);
+  assert.equal(lenient.passed, true);
+  assert.deepEqual(lenient.errors, []);
+  const planned = lenient.warnings.filter(issue => issue.code === 'internal_target_planned');
+  // One warning per planned path, located at its first link and counting the pages that link to it.
+  assert.deepEqual(planned.map(issue => issue.message), [
+    'Planned page on a demo site: /nyheter/ is linked from 2 pages but not built yet. Visitors see a "not built yet" notice instead of a missing page.',
+    'Planned page on a demo site: /matcher/ is linked from 1 page but not built yet. Visitors see a "not built yet" notice instead of a missing page.',
+  ]);
+  assert.deepEqual(planned[0].source, { file: 'index.html', line: 1, element: 'a' });
+  assert.equal(seoReport(lenient, 'a'.repeat(64)).warnings.filter(issue => issue.code === 'internal_target_planned').length, 2);
+});
+
+test('a demo site keeps every other check blocking', () => {
+  const f = fixture();
+  f.publication = { ...f.publication, site: { kind: 'demo' } };
+  f.files['index.html'] = html('/', '<a href="/companies/">Companies</a><a href="http://[bad">Bad</a><a href="/loop/">Loop</a><a href="/x/"><img src="/x.png" alt=""></a>', { canonical: origin + '/elsewhere/' });
+  f.files._redirects = '/loop/ /loop-b/ 301\n/loop-b/ /loop/ 301';
+  const report = validatePublication(f);
+  assert.equal(report.passed, false);
+  const codes = report.errors.map(issue => issue.code);
+  for (const code of ['canonical_conflict', 'internal_target_missing', 'image_link_unnamed', 'redirect_loop']) assert.ok(codes.includes(code), code);
+  // The invalid URL and the redirect loop stay errors; only the missing page is planned.
+  assert.deepEqual(report.errors.filter(issue => issue.code === 'internal_target_missing').map(issue => issue.message), ['Broken internal target: http://[bad', 'Broken internal target: /loop/']);
+  assert.deepEqual(report.warnings.filter(issue => issue.code === 'internal_target_planned').map(issue => issue.message.split(' is ')[0]), ['Planned page on a demo site: /x/']);
+});
+
+test('a promoted demo (no kind) is checked strictly again', () => {
+  const f = fixture();
+  f.files['index.html'] = html('/', '<a href="/companies/">Companies</a><a href="/nyheter/">Nyheter</a>');
+  for (const site of [undefined, { name: 'Promoted' }, { name: 'Promoted', kind: null }, { kind: 'site' }]) {
+    const report = validatePublication({ ...f, publication: { ...f.publication, site } });
+    assert.equal(report.passed, false);
+    assert.deepEqual(report.errors.map(issue => issue.code), ['internal_target_missing']);
+  }
+});

@@ -392,8 +392,11 @@ export interface Site {
    * Set only at creation (`kind: "demo"` in `POST /api/v1/sites`). Promoting
    * the demo (lib/site-promotion.ts) clears it to `null`, which makes it an
    * ordinary site; there is no way back. Read it with `siteKind` or
-   * `isDemoSite` (site-kind.ts), never by comparing to a literal. It never
-   * reaches the published output.
+   * `isDemoSite` (site-kind.ts), never by comparing to a literal. A demo's
+   * frozen publication carries `site.kind: "demo"` (an ordinary site's carries
+   * no kind), so its build publishes links to pages it does not have yet as
+   * planned links (planned-links.ts) and reports them as warnings instead of
+   * failing. Every publication takes the kind from the site as it is then.
    */
   kind?: 'demo' | null;
   /**
