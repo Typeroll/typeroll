@@ -89,3 +89,27 @@ describe('post card image defaults (render version 33)', () => {
     expect(attrs(renderBlocks([list], { registry, renderVersion: 32 }))).toEqual({ fit: 'contain', aspect: 'auto' });
   });
 });
+
+describe('header buttons in a row (render version 33)', () => {
+  const registry = buildCoreBlockRegistry();
+  const menu: Block = { id: 'm', type: 'core/navigation_menu', data: {}, slots: [[
+    { id: 'links', type: 'core/navigation_links', data: { direction: 'row', links: [{ label: 'Tjänster', href: '/tjanster/' }] } },
+    { id: 'cta', type: 'core/button', data: { label: 'Kontakta oss', href: '/kontakt/' } },
+  ], []] };
+  const css = (renderVersion: number) => collectBlockAssets([menu], registry, { renderVersion }).css;
+
+  it('lays the desktop menu content out as a row with a button that keeps its width', () => {
+    const styles = css(33);
+    expect(styles).toContain('[data-block="navigation_menu"] > .block-menu-content { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem 1.5rem; }');
+    expect(styles).toContain('[data-block="navigation_menu"] > .block-menu-content > [data-block="button"] { flex:none; margin-block:0; }');
+    expect(styles).toContain(':is([data-block="container"], [data-block="navigation_menu"] > .block-menu-content) > [data-block="button"]:not([data-full-width="true"]) { flex-shrink:0; }');
+    // The collapsed menu still hides the row (higher specificity than the row rule).
+    expect(styles).toContain('[data-block="navigation_menu"][data-collapse="1024"][data-enhanced="true"] > :is(.block-menu-content,.block-menu-mobile) { display:none; }');
+  });
+
+  it('leaves version 32 menus and buttons as they were', () => {
+    const styles = css(32);
+    expect(styles).not.toContain('.block-menu-content { display:flex');
+    expect(styles).not.toContain('[data-block="navigation_menu"] > .block-menu-content) > [data-block="button"]');
+  });
+});

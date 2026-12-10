@@ -171,6 +171,10 @@ dialog [data-block="navigation_links"][data-enhanced] li[data-submenu="dropdown"
 @media(max-width:1279px) {
 [data-block="navigation_menu"][data-collapse="1280"][data-enhanced="true"]:is([data-toggle-align="center"],[data-toggle-align="end"]) > .block-menu-open { display:flex; inline-size:fit-content; }
 }
+/* The links and buttons of the menu sit in a row. */
+[data-block="navigation_menu"] > .block-menu-content { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem 1.5rem; }
+[data-block="navigation_menu"] > .block-menu-content > :not([data-block="button"],style,script) { flex:1 1 auto; }
+[data-block="navigation_menu"] > .block-menu-content > [data-block="button"] { flex:none; margin-block:0; }
 
 
 /* block defaults */

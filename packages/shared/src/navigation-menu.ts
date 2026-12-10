@@ -1,6 +1,6 @@
 import type { BlockType } from './types.js';
 import { pixels } from './presentation-fields.js';
-import { MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION } from './render-version.js';
+import { blockOutputForVersion, MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION, MENU_ROW_RENDER_VERSION } from './render-version.js';
 
 /** A Block menu's links fold into the menu button below this width (render version 31 adds 1280, for automatic menus only). */
 const collapseCss = (width: string) => `@media(max-width:${Number(width)-1}px) {
@@ -151,6 +151,23 @@ navigationMenu.render_versions.push({
   from: MENU_COLLAPSE_BY_ITEMS_RENDER_VERSION,
   styles: `${NAVIGATION_MENU_V16_CSS}${collapseCss('1280')}\n${toggleAlignCss('1280')}\n`,
   script: navigationMenu.script!.replace(NAVIGATION_MENU_COLLAPSE_WIDTHS, "['576','768','769','1024','1280']"),
+});
+
+/**
+ * Render version 33: on wider screens the menu's content is a row: links and
+ * buttons side by side, vertically centred, the links taking the free space
+ * (so their link_align still applies) and a button keeping its width. Before,
+ * the content was an ordinary block, so a button after the links sat below
+ * them. Only the content directly in the menu is a row: moved into the menu
+ * panel on small screens it stacks as before. It wraps rather than overflow.
+ */
+navigationMenu.render_versions.push({
+  from: MENU_ROW_RENDER_VERSION,
+  styles: `${blockOutputForVersion(navigationMenu, MENU_ROW_RENDER_VERSION - 1).styles}/* The links and buttons of the menu sit in a row. */
+[data-block="navigation_menu"] > .block-menu-content { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem 1.5rem; }
+[data-block="navigation_menu"] > .block-menu-content > :not([data-block="button"],style,script) { flex:1 1 auto; }
+[data-block="navigation_menu"] > .block-menu-content > [data-block="button"] { flex:none; margin-block:0; }
+`,
 });
 
 /** The collapse width an automatic Block menu takes for its number of links and buttons. */
