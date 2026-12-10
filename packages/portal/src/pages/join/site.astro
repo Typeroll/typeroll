@@ -1,0 +1,71 @@
+---
+// /join/site?invite=… — the link in a site invite. Shows which site and
+// organization invited the person and lets them accept after signing in
+// (or creating an account) with the invited email address. Accepting gives
+// access to that one site only; the person does not join the organization.
+import MarketingLayout from '../../layouts/MarketingLayout.astro';
+import SiteInviteAccept from '../../components/SiteInviteAccept.tsx';
+import { getSessionIdentity } from '../../lib/auth';
+import { describeSiteInvite, siteInviteTokenFromInput } from '../../lib/site-members';
+import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+const token = siteInviteTokenFromInput(Astro.url.searchParams.get('invite') ?? '');
+const invite = token ? await describeSiteInvite(token) : null;
+const here = `/join/site?invite=${encodeURIComponent(token)}`;
+const identity = await getSessionIdentity(Astro.cookies);
+if (identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
+const emailMatches = identity && invite ? identity.email.trim().toLowerCase() === invite.email : false;
+---
+<MarketingLayout title="Site invitation — Typeroll">
+  <section class="container--narrow" style="padding: 4rem 1.5rem;">
+    <div class="card stack" data-site-invite>
+      {!invite ? (
+        <>
+          <h1 style="font-size: 1.5rem;">This invitation is not valid</h1>
+          <p class="muted">Check that you opened the whole link from the email, or ask the person who invited you for a new invitation.</p>
+        </>
+      ) : invite.state !== 'active' ? (
+        <>
+          <h1 style="font-size: 1.5rem;">{invite.state === 'used' ? 'This invitation has been used' : invite.state === 'expired' ? 'This invitation has expired' : 'This invitation was withdrawn'}</h1>
+          <p class="muted">{invite.state === 'used' ? 'Sign in to open the site.' : `Ask ${invite.organization_name} for a new invitation to ${invite.site_name}.`}</p>
+          {invite.state === 'used' && <a class="btn" href="/app">Go to your sites</a>}
+        </>
+      ) : (
+        <>
+          <div>
+            <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">You are invited to {invite.site_name}</h1>
+            <p class="muted">{invite.organization_name} invited <strong>{invite.email}</strong> to work on this site in Typeroll. You get access to this site only, not to the organization’s other sites or settings.</p>
+          </div>
+          <dl class="site-invite__terms">
+            <dt>Role</dt>
+            <dd><strong>{SITE_ROLE_LABELS[invite.role]}</strong> — {SITE_ROLE_DESCRIPTIONS[invite.role]}</dd>
+            {invite.capabilities.length > 0 && <><dt>Also</dt><dd>{invite.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability]).join(', ')}</dd></>}
+          </dl>
+          {!identity ? (
+            <div class="stack">
+              <a class="btn" href={`/login?mode=signup&next=${encodeURIComponent(here)}`} style="justify-content: center;">Create an account</a>
+              <a class="btn btn--secondary" href={`/login?next=${encodeURIComponent(here)}`} style="justify-content: center;">Sign in</a>
+              <p class="muted text-sm">Use {invite.email}. The invitation works only for that address.</p>
+            </div>
+          ) : !emailMatches ? (
+            <div class="stack">
+              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out, then open the invitation link again and sign in with {invite.email}.</p>
+              <form method="POST" action="/api/auth/logout">
+                <button type="submit" class="btn btn--secondary">Sign out</button>
+              </form>
+            </div>
+          ) : (
+            <SiteInviteAccept client:load token={token} siteName={invite.site_name} />
+          )}
+        </>
+      )}
+    </div>
+  </section>
+</MarketingLayout>
+<style>
+  .site-invite__terms { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; margin: 0; }
+  .site-invite__terms dt { font-weight: 600; }
+  .site-invite__terms dd { margin: 0; }
+</style>

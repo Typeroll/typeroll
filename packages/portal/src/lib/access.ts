@@ -394,7 +394,7 @@ export async function loadSiteContext(
  * pages would have rendered admin affordances to an editor whose API calls
  * then 403'd.
  */
-async function resolveSiteContext(
+export async function resolveSiteContext(
   session: Session,
   siteId: string,
   requestedVersionId: string | undefined,

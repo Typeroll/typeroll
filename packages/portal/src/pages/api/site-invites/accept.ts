@@ -1,7 +1,7 @@
 // POST /api/site-invites/accept — accept a site invite as the signed-in
 // person. Body: { token } (the token or the whole invite link). The person
-// needs a confirmed email address equal to the invited one, and no
-// organization: a site member is not a member of the site's organization.
+// needs a confirmed email address equal to the invited one and must not be a
+// member of the site's organization: a site member is not one.
 
 import type { APIRoute } from 'astro';
 import { json, requireSession } from '../../../lib/access';

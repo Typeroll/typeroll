@@ -9,6 +9,7 @@ import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import { safeReturnPath } from '../lib/return-path';
 import { getSession } from '../lib/auth';
+import { hasSiteMemberships } from '../lib/site-member-access';
 
 const session = await getSession(Astro.cookies);
 
@@ -17,6 +18,9 @@ if (!session) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 
 if (session.orgId && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite')) return Astro.redirect(next ?? '/app');
+// A site member without an organization works on their sites; creating an organization is optional (?add).
+const siteMember = !session.orgId && await hasSiteMemberships(session.userId);
+if (siteMember && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite')) return Astro.redirect(next ?? '/app');
 const organizations = await listOrganizations(session);
 const accessPolicy = organizationAccessPolicy();
 
@@ -34,7 +38,7 @@ const prefillToken = Astro.url.searchParams.get('invite') ?? undefined;
         </p>
       </div>
       {organizations.length > 0 && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId} />}
-      {session.orgId && <a href="/app">Back to dashboard</a>}
+      {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
       {accessPolicy?.mode === 'free' ? <p class="text-sm">Build and preview with a free account for as long as you need. Activate a subscription when you are ready to publish. No payment card or automatic charge.</p> : accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
       <OnboardingForm client:load prefillToken={prefillToken} next={next} />
     </div>

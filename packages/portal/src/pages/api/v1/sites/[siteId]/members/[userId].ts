@@ -22,7 +22,7 @@ export const PATCH: APIRoute = async ({ request, params }) => {
 };
 
 export const DELETE: APIRoute = async ({ request, params }) => {
-  const guard = await requireApiKey(request, params.siteId, { allowArchivedWrites: true });
+  const guard = await requireApiKey(request, params.siteId, { allowArchivedWrites: true, siteMemberSelfService: true });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   const actor = await apiSiteMemberActor(ctx);

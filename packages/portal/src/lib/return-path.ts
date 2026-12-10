@@ -8,7 +8,7 @@ export function safeReturnPath(value: unknown): string | null {
   try {
     const base = 'https://portal.invalid';
     const url = new URL(value, base);
-    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/mcp/consent')) return null;
+    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/join/site' || url.pathname === '/mcp/consent')) return null;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }

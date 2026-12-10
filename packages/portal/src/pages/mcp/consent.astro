@@ -6,6 +6,7 @@ import { consentError, requestedScope } from '../../lib/mcp-consent';
 import { needsPassword } from '../../lib/password-confirmation';
 import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
 import { buildAgentTargets } from '../../lib/builds/agents';
+import { listSiteMemberships } from '../../lib/site-member-access';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
@@ -15,7 +16,9 @@ const error = consentError(params, Astro.request);
 const session = error ? null : await getSession(Astro.cookies);
 const continuation = Astro.url.pathname + Astro.url.search;
 if (!error && !session) return Astro.redirect(`/login?next=${encodeURIComponent(continuation)}`);
-if (!error && session && !session.orgId) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
+// A person without an organization connects as a site member of their invited sites.
+const invitedSites = session ? await listSiteMemberships(session.userId) : [];
+if (!error && session && !session.orgId && invitedSites.length === 0) return Astro.redirect(`/onboarding?next=${encodeURIComponent(continuation)}`);
 // An older sign-in confirms the password with the approval.
 const askPassword = !error && !!session && await needsPassword(session);
 const passwordIncorrect = params.get('confirm') === PASSWORD_INCORRECT;
@@ -74,6 +77,7 @@ const selectedTarget = chosen ? (targetValues.includes(chosen) ? chosen : '') : 
         <p class="muted">Signed in as {session?.displayName || session?.email}. Continue only if you started this connection from a tool you trust.</p>
         <p>This connection follows your personal access to all organizations and sites, including sites you gain access to later. It never grants more permission than you have in Typeroll. Removing your access takes effect on subsequent requests.</p>
         {organizations.length > 0 && <p>Your organizations: {organizations.map(org => org.name).join(', ')}.</p>}
+        {invitedSites.length > 0 && <p>Sites you were invited to: {invitedSites.map(entry => entry.site.name || entry.siteId).join(', ')}.</p>}
         <p>Choose a site with your AI assistant before working. It can read content, make changes and perform actions allowed by your role. Review changes before saving or publishing.</p>
         <form method="POST" action="/api/mcp/oauth/complete" class="stack">
           {oauthFields.map(([name, value]) => <input type="hidden" name={name} value={value} />)}

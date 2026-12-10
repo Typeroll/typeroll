@@ -1,0 +1,70 @@
+---
+// Everyone with access to one of the organization's sites as a site member,
+// and the invitations waiting for an answer. Owners and administrators only,
+// like GET /api/orgs/{orgId}/site-members. People are managed per site.
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { getSession } from '../../../lib/auth';
+import { organizationMembership } from '../../../lib/organization-session';
+import { listOrganizationSiteAccess } from '../../../lib/site-members';
+import { roleCanManageOrganization, SITE_CAPABILITY_LABELS, SITE_ROLE_LABELS } from '@typeroll/shared';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const session = await getSession(Astro.cookies);
+if (!session) return Astro.redirect('/login');
+const orgId = session.orgId;
+if (!orgId) return Astro.redirect('/onboarding');
+const membership = await organizationMembership(session.userId, orgId);
+if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
+const { people, invites } = await listOrganizationSiteAccess(orgId);
+const date = (value: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
+const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof typeof SITE_CAPABILITY_LABELS>) =>
+  [SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
+---
+<AppLayout title="Site access">
+  <div class="app-header">
+    <div>
+      <h1>Site access</h1>
+      <p class="muted" style="max-width: 720px;">
+        People invited to individual sites of <strong>{membership?.name ?? 'your organization'}</strong>. They are not members of the organization and see only the sites listed here. Invite, change and remove them under each site’s People.
+      </p>
+    </div>
+  </div>
+
+  <section class="card stack" style="max-width: 860px;" aria-labelledby="org-site-people" data-org-site-people>
+    <h2 id="org-site-people" style="font-size: 1.125rem; margin: 0;">People</h2>
+    {people.length === 0 ? <p class="muted text-sm" style="margin: 0;">Nobody has been invited to a single site yet.</p> : (
+      <ul class="org-site-access">
+        {people.map(person => (
+          <li data-org-site-person={person.email}>
+            <strong>{person.display_name ?? person.email}</strong>
+            {person.display_name && <span class="muted text-sm"> {person.email}</span>}
+            <ul>
+              {person.sites.map(entry => (
+                <li><a href={`/app/sites/${encodeURIComponent(entry.site_id)}/settings/people`}>{entry.site_name}</a> <span class="muted text-sm">{grant(entry.role, entry.capabilities)} · since {date(entry.added_at)}</span></li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  <section class="card stack" style="max-width: 860px; margin-top: 1rem;" aria-labelledby="org-site-invites">
+    <h2 id="org-site-invites" style="font-size: 1.125rem; margin: 0;">Invitations waiting for an answer</h2>
+    {invites.length === 0 ? <p class="muted text-sm" style="margin: 0;">None.</p> : (
+      <ul class="org-site-access">
+        {invites.map(invite => (
+          <li data-org-site-invite={invite.email}>
+            <strong>{invite.email}</strong> <span class="muted text-sm">to</span> <a href={`/app/sites/${encodeURIComponent(invite.site_id)}/settings/people`}>{invite.site_name}</a>
+            <div class="muted text-sm">{grant(invite.role, invite.capabilities)} · expires {date(invite.expires_at)}</div>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+</AppLayout>
+<style>
+  .org-site-access { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+  .org-site-access ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+  .org-site-access li { overflow-wrap: anywhere; }
+</style>

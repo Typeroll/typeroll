@@ -13,7 +13,7 @@ const next = safeReturnPath(Astro.url.searchParams.get('next'));
 const identity = await getSessionIdentity(Astro.cookies);
 if (!identity) return Astro.redirect(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 // Already confirmed: continue the same way /login does.
-if (identity.emailVerified) return Astro.redirect(identity.orgId ? next ?? '/app' : next?.startsWith('/onboarding') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+if (identity.emailVerified) return Astro.redirect(identity.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 const sent = Astro.url.searchParams.get('sent') === '1';
 ---
 <MarketingLayout title="Check your email — Typeroll">

@@ -3,8 +3,9 @@ import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
 import { getSession } from '../lib/auth';
-import { resolveVersionId } from '../lib/access';
-import type { FullSession } from '../lib/access';
+import { resolveSiteContext } from '../lib/access';
+import { listSiteMemberships } from '../lib/site-member-access';
+import { canPublishSite, canUseSiteAi, canUseSiteApps } from '../lib/site-authority';
 import { getStore } from '../lib/datastore';
 import { listSiteVersions } from '../lib/version-store';
 import { hydrateSharedSites } from '../lib/shares';
@@ -19,7 +20,7 @@ import SavedNotice from '../components/SavedNotice.tsx';
 import VersionPicker from '../components/VersionPicker.tsx';
 import Icon from '../components/Icon.astro';
 import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
-import { resolveOwnerOrgAccess, siteDesignAccess } from '../lib/member-role';
+import { siteDesignAccess } from '../lib/member-role';
 
 interface Props {
   title?: string;
@@ -33,74 +34,78 @@ interface Props {
 const { title = 'Typeroll', siteId, accessSiteId, bare = false } = Astro.props;
 
 const session = await getSession(Astro.cookies);
-// Middleware redirects pending sessions to /onboarding before this layout
-// is rendered. The cast to FullSession is therefore safe here.
 if (!session) return Astro.redirect('/login');
-if (!session.orgId) return Astro.redirect('/onboarding');
-const fullSession = session as FullSession;
+// A person without an organization reaches the app only as a site member
+// (middleware lets them through to /app and their sites). They never see the
+// owning organization's navigation, members, keys or settings.
+const siteOnly = !session.orgId;
+const activeSiteId = siteId ?? accessSiteId;
+// The one site resolver (lib/access.ts): owned site first, then a share, then
+// a site membership. Its permission is the caller's real permission.
+const activeContext = activeSiteId ? await resolveSiteContext(session, activeSiteId, Astro.locals.versionId) : null;
+const siteMemberships = siteOnly || !activeContext || activeContext.access === 'site_member' || !siteId
+  ? await listSiteMemberships(session.userId)
+  : [];
+if (siteOnly && !siteMemberships.length) return Astro.redirect('/onboarding');
+if (siteOnly && activeSiteId && !activeContext) return Astro.redirect('/app');
 
 const store = getStore();
-const organizations = await listOrganizations(session);
-const organizationRole = organizations.find(org => org.id === fullSession.orgId)?.role;
+const organizations = siteOnly ? [] : await listOrganizations(session);
+const organizationRole = organizations.find(org => org.id === session.orgId)?.role;
 const canManagePublishing = organizationRole === 'owner' || organizationRole === 'admin';
-const ownedSites = await store.listDocs<Site>(paths.sites(fullSession.orgId));
-const sharedSites = await hydrateSharedSites(fullSession.orgId);
-// SiteSwitcher gets the union — owned first, then shared-in. The switcher
-// itself doesn't need to distinguish; the dashboard handles labelling.
-// Demo sites (an organization may have hundreds) stay on the dashboard's
-// Demo sites list; the switcher keeps only the one that is open.
-const sites = [...ownedSites, ...sharedSites.map((s) => s.site)].filter((site) => !isDemoSite(site) || site.id === siteId);
+const canManageOrganizationPeople = canManagePublishing;
+const ownedSites = session.orgId ? await store.listDocs<Site>(paths.sites(session.orgId)) : [];
+const sharedSites = session.orgId ? await hydrateSharedSites(session.orgId) : [];
+// SiteSwitcher gets the union — owned first, then shared-in, then the sites
+// the person was invited to. Demo sites (an organization may have hundreds)
+// stay on the dashboard's Demo sites list; the switcher keeps only the one
+// that is open.
+const reachable = new Set<string>([...ownedSites.map(site => site.id), ...sharedSites.map(entry => entry.site.id)]);
+const memberSites = siteMemberships.map(entry => entry.site).filter(site => !reachable.has(site.id));
+const sites = [...ownedSites, ...sharedSites.map((s) => s.site), ...memberSites].filter((site) => !isDemoSite(site) || site.id === siteId);
 const pathname = Astro.url.pathname;
 
-// Figure out which org owns the active site so the version picker and
-// permission badge point at the right place.
-let activeOwnerOrgId = fullSession.orgId;
-let activePermission: SharePermission = 'admin';
-if (siteId || accessSiteId) {
-  const sharedMatch = sharedSites.find((s) => s.site.id === (siteId ?? accessSiteId));
-  if (sharedMatch) {
-    activeOwnerOrgId = sharedMatch.share.owner_org_id;
-    activePermission = sharedMatch.share.permission;
-  }
-}
+const activeOwnerOrgId = activeContext?.owner_org_id ?? session.orgId;
+const activePermission: SharePermission = activeContext?.permission ?? 'admin';
+const activeAccess = activeContext?.access ?? 'organization';
+const activeSiteMember = activeAccess === 'site_member';
 
-const serviceAccess = await readOrganizationAccess(activeOwnerOrgId);
-if (!serviceAccess.can_read && siteId) return Astro.redirect(`/app/settings/access?site=${encodeURIComponent(siteId)}`);
+const serviceAccess = activeOwnerOrgId ? await readOrganizationAccess(activeOwnerOrgId) : null;
+if (serviceAccess && !serviceAccess.can_read && siteId) {
+  return Astro.redirect(activeSiteMember ? '/app' : `/app/settings/access?site=${encodeURIComponent(siteId)}`);
+}
 
 // Load version list for the active site (if any) so the picker can render.
 let siteVersions: SiteVersion[] = [];
 let currentVersionId: string = MAIN_VERSION_ID;
-if (siteId) {
-  siteVersions = await listSiteVersions(activeOwnerOrgId, siteId);
-  currentVersionId = await resolveVersionId(activeOwnerOrgId, siteId, Astro.locals.versionId);
+if (siteId && activeContext) {
+  siteVersions = await listSiteVersions(activeContext.owner_org_id, siteId);
+  currentVersionId = activeContext.versionId;
 }
 
 // The AI assistant appears only when the site's OWNER organization has its
-// own key and allows this site, and never to read-only viewers.
-// The organization collection appears, like its API (requireCollectionAccess),
-// only on the organization's own sites and to people with design access:
-// owners, administrators and builders. A site shared in never shows it.
+// own key and allows this site, and never to read-only viewers or site
+// members (canUseSiteAi). The organization collection appears, like its API
+// (requireCollectionAccess), only on the organization's own sites and to
+// people with design access: owners, administrators and builders.
 let aiChatEnabled = false;
 let canUseCollection = false;
-let canPublishSite = false;
-if (siteId) {
-  const ownerAccess = activeOwnerOrgId === fullSession.orgId
-    ? await resolveOwnerOrgAccess(fullSession.orgId, fullSession.userId)
-    : null;
-  const chatPermission = ownerAccess ? ownerAccess.permission : activePermission;
-  canPublishSite = chatPermission === 'admin';
-  aiChatEnabled = await canUseAiChat({ orgId: activeOwnerOrgId, siteId }, chatPermission);
-  canUseCollection = ownerAccess !== null && siteDesignAccess(ownerAccess.permission, ownerAccess.role);
+let canPublish = false;
+if (siteId && activeContext) {
+  canPublish = canPublishSite(activeContext);
+  aiChatEnabled = canUseSiteAi(activeContext) && await canUseAiChat({ orgId: activeContext.owner_org_id, siteId }, activePermission);
+  canUseCollection = activeContext.access === 'organization' && siteDesignAccess(activePermission, activeContext.role);
 }
+const showApps = !activeContext || canUseSiteApps(activeContext);
 
 // Insights nav appears only when the analytics app is enabled (opt-in) —
 // one small doc read per page when a site is active.
 let analyticsEnabled = false;
 let extensionNavItems: Array<{ installationId: string; page: ExtensionAdminPage }> = [];
 if (siteId) {
-  const appsDoc = await store.getDoc<import('@typeroll/shared').SiteApps>(paths.apps(activeOwnerOrgId, siteId));
+  const appsDoc = activeOwnerOrgId ? await store.getDoc<import('@typeroll/shared').SiteApps>(paths.apps(activeOwnerOrgId, siteId)) : null;
   analyticsEnabled = Boolean(appsDoc?.apps?.analytics?.enabled);
-  const installations = await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(activeOwnerOrgId, siteId));
+  const installations = showApps && activeOwnerOrgId ? await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(activeOwnerOrgId, siteId)) : [];
   const rank: Record<SharePermission, number> = { read: 0, write: 1, admin: 2 };
   for (const installation of installations) {
     if (installation.status !== 'enabled') continue;
@@ -144,7 +149,7 @@ const siteNavigation: SidebarGroup[] = siteId ? [
     siteLink('/menus', 'Menus', 'ListTree'),
     siteLink('/site-fields', 'Site fields', 'SlidersHorizontal'),
     siteLink('/snippets', 'Snippets', 'Radio'),
-    siteLink('/workflows', 'Workflows', 'Workflow'),
+    ...(showApps && !activeSiteMember ? [siteLink('/workflows', 'Workflows', 'Workflow')] : []),
   ] },
   { id: 'design', label: 'Design', links: [
     siteLink('/templates', 'Page templates', 'FileSymlink'),
@@ -152,7 +157,7 @@ const siteNavigation: SidebarGroup[] = siteId ? [
     siteLink('/blocks', 'Block types', 'Box'),
     siteLink('/fonts', 'Fonts', 'Type'),
     siteLink('/styles', 'Styles', 'Palette'),
-    siteLink('/packages', 'Packages', 'Package'),
+    ...(activeSiteMember ? [] : [siteLink('/packages', 'Packages', 'Package')]),
     ...(canUseCollection ? [siteLink('/collection', 'Collection', 'Library')] : []),
   ] },
   { id: 'website', label: 'Website', links: [
@@ -162,10 +167,10 @@ const siteNavigation: SidebarGroup[] = siteId ? [
     }),
     siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
     siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
-    siteLink('/migration', 'Migration', 'ArrowDownToLine'),
+    ...(activeSiteMember ? [] : [siteLink('/migration', 'Migration', 'ArrowDownToLine')]),
     ...(analyticsEnabled ? [siteLink('/insights', 'Insights', 'ChartLine')] : []),
     ...extensionNavItems.map(({ installationId, page }) => siteLink(`/extensions/${installationId}/${page.id}`, page.label, 'AppWindow')),
-    ...(activePermission === 'admin' ? [siteLink('/settings/extensions', 'Extensions', 'PlugZap')] : []),
+    ...(showApps && activePermission === 'admin' ? [siteLink('/settings/extensions', 'Extensions', 'PlugZap')] : []),
   ] },
 ] : [];
 
@@ -192,7 +197,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
   </head>
   <body class:list={[bare && 'app-body--bare']}>
     {bare ? (
-      <main class="app-main app-main--bare"><OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} /><slot /></main>
+      <main class="app-main app-main--bare">{serviceAccess && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} linked={!activeSiteMember} />}<slot /></main>
     ) : (
     <div class="app-shell" data-shell>
       <button
@@ -222,9 +227,14 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </button>
           </div>
 
-          <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId} />
+          {!siteOnly && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} />}
           <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
-          {siteId && activePermission !== 'admin' && (
+          {siteId && activeSiteMember && activeContext?.site_member && (
+            <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">
+              <Icon name="UserCheck" /> Invited · {activeContext.site_member.role}
+            </div>
+          )}
+          {siteId && !activeSiteMember && activePermission !== 'admin' && (
             <div class={`shared-badge shared-badge--${activePermission}`} title={`Shared with you (${activePermission}). The owning organization controls this site.`}>
               <Icon name="Share2" /> Shared · {activePermission}
             </div>
@@ -257,24 +267,28 @@ const initials = (session.displayName ?? session.email ?? 'U')
                 <span class="app-sidebar__link-icon" aria-hidden><Icon name="LayoutDashboard" /></span>
                 <span>Dashboard</span>
               </a>
-              <a href="/app/sites/new" class:list={["app-sidebar__link", isActive('/app/sites/new', true) && "app-sidebar__link--active"]}>
+              {!siteOnly && <a href="/app/sites/new" class:list={["app-sidebar__link", isActive('/app/sites/new', true) && "app-sidebar__link--active"]}>
                 <span class="app-sidebar__link-icon" aria-hidden><Icon name="Plus" /></span>
                 <span>New site</span>
-              </a>
+              </a>}
             </div>
           )}
 
           <div class="app-sidebar__section" role="group" aria-labelledby="sidebar-group-account" data-sidebar-group="account">
             <div class="app-sidebar__section-label" id="sidebar-group-account">Account</div>
-            <a href="/app/settings" class:list={["app-sidebar__link", isActive('/app/settings', true) && "app-sidebar__link--active"]}>
+            {!siteOnly && <a href="/app/settings" class:list={["app-sidebar__link", isActive('/app/settings', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="User" /></span>
               <span>Account</span>
-            </a>
-            <a href="/app/settings/members" class:list={["app-sidebar__link", isActive('/app/settings/members', true) && "app-sidebar__link--active"]}>
+            </a>}
+            {!siteOnly && <a href="/app/settings/members" class:list={["app-sidebar__link", isActive('/app/settings/members', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Users" /></span>
               <span>Members</span>
-            </a>
-            {serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
+            </a>}
+            {canManageOrganizationPeople && <a href="/app/settings/people" class:list={["app-sidebar__link", isActive('/app/settings/people', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="UserCheck" /></span>
+              <span>Site access</span>
+            </a>}
+            {!siteOnly && serviceAccess && serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="ShieldCheck" /></span>
               <span>Organization access</span>
             </a>}
@@ -296,14 +310,18 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cable" /></span>
               <span>AI connections</span>
             </a>
-            <a href="/app/settings/api-keys" class:list={["app-sidebar__link", isActive('/app/settings/api-keys', true) && "app-sidebar__link--active"]}>
+            {!siteOnly && <a href="/app/settings/api-keys" class:list={["app-sidebar__link", isActive('/app/settings/api-keys', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="KeyRound" /></span>
               <span>API keys</span>
-            </a>
-            <a href="/app/developer" class:list={["app-sidebar__link", isActive('/app/developer') && "app-sidebar__link--active"]}>
+            </a>}
+            {!siteOnly && <a href="/app/developer" class:list={["app-sidebar__link", isActive('/app/developer') && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="CodeXml" /></span>
               <span>Developer</span>
-            </a>
+            </a>}
+            {siteOnly && <a href="/onboarding?add=1" class="app-sidebar__link">
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="Plus" /></span>
+              <span>Create an organization</span>
+            </a>}
 
           </div>
         </nav>
@@ -318,7 +336,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
              navigates somewhere — matches user expectation. The text
              "Account" inside also no longer competes with the section
              label above (which is also "Account"). */}
-          <a href="/app/settings" class="app-sidebar__user" aria-label="Account settings">
+          <a href={siteOnly ? '/app/settings/ai-connections' : '/app/settings'} class="app-sidebar__user" aria-label="Account settings">
             <div class="app-sidebar__avatar" aria-hidden>{initials}</div>
             <div class="app-sidebar__user-meta">
               <div class="app-sidebar__user-name">{session.displayName ?? 'Account'}</div>
@@ -334,7 +352,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
         </div>
       </aside>
       <main class="app-main">
-        <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />
+        {serviceAccess && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} linked={!activeSiteMember} />}
         <slot />
       </main>
     </div>
@@ -1144,7 +1162,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
     </style>
 
-    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublishSite} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
+    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
 
     <script>
       // Bare editor pages: keep the editor inside the visual viewport while

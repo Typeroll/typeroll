@@ -1,0 +1,55 @@
+---
+// People of one site: site members and invitations for owners and
+// administrators of the owning organization; a site member sees their own
+// access and can leave. Same rules as /api/sites/{siteId}/members.
+import AppLayout from '../../../../../layouts/AppLayout.astro';
+import { loadSiteContext } from '../../../../../lib/access';
+import { listSiteAccess, listSiteMemberAudit } from '../../../../../lib/site-members';
+import { isSiteMemberManager, sessionSiteMemberActor } from '../../../../../lib/site-member-routes';
+import SiteMembersManager from '../../../../../components/SiteMembersManager.tsx';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const ctx = await loadSiteContext(Astro);
+if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const { site, owner_org_id: orgId } = ctx;
+const siteId = site.id;
+const actor = await sessionSiteMemberActor(ctx);
+const manager = actor.ok && isSiteMemberManager(actor.value);
+if (!manager && ctx.access !== 'site_member') return Astro.redirect(`/app/sites/${siteId}/settings?section=access`);
+const ref = { orgId, siteId };
+const [access, audit] = manager ? await Promise.all([listSiteAccess(ref), listSiteMemberAudit(ref, { limit: 100 })]) : [null, []];
+---
+<AppLayout title={`People — ${site.name}`} siteId={siteId}>
+  <div class="app-header">
+    <h1>People</h1>
+    <p class="muted text-sm" style="max-width: 720px;">
+      {manager
+        ? <>Invite people to work on <strong>{site.name}</strong> without adding them to your organization. Members of the organization reach the site already.</>
+        : <>You were invited to <strong>{site.name}</strong>.</>}
+    </p>
+  </div>
+
+  <div style="max-width: 760px;">
+    {manager && access
+      ? <SiteMembersManager client:load mode="manager" siteId={siteId} siteName={site.name} members={access.members} invites={access.invites} audit={audit} />
+      : ctx.site_member && <SiteMembersManager client:load mode="member" siteId={siteId} siteName={site.name} self={{ userId: ctx.session.userId, role: ctx.site_member.role, capabilities: ctx.site_member.capabilities }} />}
+  </div>
+
+  <p class="text-sm muted" style="margin-top: 1.5rem;">
+    <a href={`/app/sites/${siteId}/settings?section=access`}>← Back to site settings</a>
+  </p>
+</AppLayout>
+<style is:global>
+  .site-people__list, .site-people__audit { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+  .site-people__row { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; justify-content: space-between; align-items: flex-start; padding-top: 0.75rem; border-top: 1px solid var(--color-border); }
+  .site-people__row:first-child { border-top: 0; padding-top: 0; }
+  .site-people__row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .site-people__controls { display: grid; gap: 0.5rem; justify-items: start; }
+  .site-people__caps { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; border: 0; margin: 0; padding: 0; }
+  .site-people__caps legend { padding: 0; margin-bottom: 0.25rem; }
+  .site-people__check { display: inline-flex; gap: 0.4rem; align-items: center; font-weight: normal; }
+  .site-people__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .site-people__error { color: var(--color-danger); font-size: 0.875rem; margin: 0; }
+  .site-people__created { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: 0.5rem; }
+  .site-people__created input { width: 100%; font-family: var(--font-mono, monospace); font-size: 0.8125rem; }
+</style>

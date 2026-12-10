@@ -13,7 +13,7 @@ import { safeReturnPath } from '../lib/return-path';
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 const session = await getSessionIdentity(Astro.cookies);
 if (session && !session.emailVerified) return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
-if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 
 // `?mode=signup` opens account creation directly, e.g. from a "Create an account" link.
 const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' : 'signin';

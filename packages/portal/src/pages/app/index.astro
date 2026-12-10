@@ -4,7 +4,8 @@ import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites } from '../../lib/shares';
-import { paths, isArchivedSite, isDemoSite } from '@typeroll/shared';
+import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
+import { listSiteMemberships } from '../../lib/site-member-access';
 import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
 import { siteDisplayHost } from '../../lib/site-urls';
@@ -13,16 +14,22 @@ import { dashboardDemoEntries, dashboardView, demoSitesPage, demoSitesUrl, split
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
-const orgId = session.orgId;
-if (!orgId) return Astro.redirect('/onboarding');
-const allSites = await getStore().listDocs<Site>(paths.sites(orgId));
+const orgId = session.orgId ?? '';
+// Sites the person was invited to as a site member. A person without an
+// organization sees only these (middleware lets them through).
+const memberships = await listSiteMemberships(session.userId);
+if (!orgId && memberships.length === 0) return Astro.redirect('/onboarding');
+const allSites = orgId ? await getStore().listDocs<Site>(paths.sites(orgId)) : [];
 // Demo sites (Site.kind) have their own list behind ?view=demos, so a few
 // hundred of them never crowd out the sites people work on. Promoting a demo
 // moves it to the main list.
 const view = dashboardView(Astro.url.searchParams.get('view'));
 const { sites: ordinarySites } = splitSitesByKind(allSites);
 // Sites shared in from other organizations; archived ones stay off the dashboard.
-const sharedIn = (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site));
+const sharedIn = orgId ? (await hydrateSharedSites(orgId)).filter(({ site }) => !isArchivedSite(site)) : [];
+// A site id the person already reaches through their organization opens that site, so it is not listed twice.
+const reachableIds = new Set([...allSites.map(site => site.id), ...sharedIn.map(({ site }) => site.id)]);
+const invitedSites = memberships.filter(entry => !isArchivedSite(entry.site) && !reachableIds.has(entry.siteId));
 // Demo sites shared in from another organization belong in the demo list too,
 // marked as shared like the main list marks shared sites. `owner` keys each
 // entry: site ids are unique per organization only.
@@ -54,6 +61,7 @@ const addresses = new Map(await Promise.all([
     ? demoPage.items.map(async site => [`${site.owner}/${site.id}`, await addressLine(site.owner, site)] as const)
     : sites.map(async site => [`${orgId}/${site.id}`, await addressLine(orgId, site)] as const)),
   ...sharedSites.map(async ({ site, share }) => [`${share.owner_org_id}/${site.id}`, await addressLine(share.owner_org_id, site)] as const),
+  ...invitedSites.map(async ({ site, ownerOrgId }) => [`${ownerOrgId}/${site.id}`, await addressLine(ownerOrgId, site)] as const),
 ]));
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
@@ -63,7 +71,7 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
       <h1>Dashboard</h1>
       <p class="muted">Welcome back, {session.displayName ?? session.email}.</p>
     </div>
-    <a href="/app/sites/new" class="btn">+ New site</a>
+    {orgId && <a href="/app/sites/new" class="btn">+ New site</a>}
   </div>
   <SiteDeletedNotice />
 
@@ -133,9 +141,9 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
         </nav>
       )}
     </section>
-  ) : sites.length === 0 && sharedSites.length === 0 && allDemos.length > 0 ? (
+  ) : sites.length === 0 && sharedSites.length === 0 && invitedSites.length === 0 && allDemos.length > 0 ? (
     <p class="muted">No websites yet. A demo site becomes a website when you make it one from its overview.</p>
-  ) : sites.length === 0 && sharedSites.length === 0 ? (
+  ) : sites.length === 0 && sharedSites.length === 0 && invitedSites.length === 0 ? (
     <div class="card" style="text-align: center; padding: 4rem 2rem;">
       <h2 style="font-size: 1.5rem;">No sites yet</h2>
       <p class="muted" style="margin: 1rem 0 1.5rem;">Migrate a WordPress site, or start from scratch.</p>
@@ -187,6 +195,25 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
           </div>
         </section>
       )}
+
+      {invitedSites.length > 0 && (
+        <section style={sites.length > 0 || sharedSites.length > 0 ? 'margin-top: 2rem;' : undefined} data-invited-sites>
+          <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Sites you were invited to</h2>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
+            {invitedSites.map(({ site, ownerOrgId, grant }) => (
+              <a href={`/app/sites/${site.id}`} class="card" style="text-decoration: none; display: block;" data-invited-site={site.id}>
+                <h3>{site.name}</h3>
+                <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${ownerOrgId}/${site.id}`)}</p>
+                <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+                  <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
+                  <span class="perm perm--invited">{SITE_ROLE_LABELS[grant.role]}</span>
+                  {grant.capabilities.map(capability => <span class="muted text-sm">{SITE_CAPABILITY_LABELS[capability]}</span>)}
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   )}
 
@@ -231,5 +258,6 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
     }
     .perm--admin { border-color: var(--color-accent); color: var(--color-accent); }
     .perm--write { border-color: var(--color-primary); color: var(--color-primary); }
+    .perm--invited { border-color: var(--color-primary); color: var(--color-primary); }
   </style>
 </AppLayout>
