@@ -29,7 +29,7 @@ import { hydrateCanonicalSharedSites } from './shares';
 import { authClientAddress } from './auth-request';
 import { resolvePersonalSite } from './personal-site-access';
 import type { SiteAccessKind, SiteMemberGrant } from './site-authority';
-import { siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surface';
+import { capabilityRefusal, siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surface';
 import { organizationMembership } from './organization-session';
 import { siteDesignAccess } from './member-role';
 
@@ -617,6 +617,12 @@ async function resolveApiKey(
   const siteMemberMayWrite = personalGrant?.access === 'site_member' && !verified.readOnly && (
     options.siteMemberSelfService
     || (options.capability !== undefined && (personalGrant.siteMember?.capabilities ?? []).includes(options.capability)));
+  // A site member without the capability the route names is told which one
+  // is missing, whatever their role, as the portal does.
+  if (personalGrant?.access === 'site_member' && options.capability !== undefined && !verified.readOnly
+    && !(personalGrant.siteMember?.capabilities ?? []).includes(options.capability)) {
+    return { ok: false, response: json(capabilityRefusal(options.capability), 403) };
+  }
   if (isWrite && permission === 'read' && !siteMemberMayWrite) {
     return { ok: false, response: json({ error: 'This token has read-only access to this site' }, 403) };
   }

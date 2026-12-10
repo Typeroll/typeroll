@@ -43,7 +43,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
   const env = deps.env ?? process.env;
   const documents = new OperatorDocuments(store);
   const people = new OperatorPeople(store, now);
-  const siteMembers = new OperatorSiteMembers();
+  const siteMembers = new OperatorSiteMembers(deps.store, now);
   const personas = new OperatorPersonas({ store, now, env, auth: deps.auth ?? (() => getPortalAuth(env)) });
   return {
     describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION, features: [...OPERATOR_API_FEATURES] }),

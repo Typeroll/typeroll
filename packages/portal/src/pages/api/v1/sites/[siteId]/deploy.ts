@@ -29,17 +29,18 @@ import { paths } from '@typeroll/shared';
 import type { DeployEnvironment } from '@typeroll/shared';
 import { publishingReadiness } from '../../../../../lib/publishing/readiness';
 import { privateJson } from '../../../../../lib/publishing/http';
-import { apiSiteAuthority, canPublishSite } from '../../../../../lib/site-authority';
+import { apiSiteAuthority, canPublishSite, requireApiSiteCapability } from '../../../../../lib/site-authority';
 
 export const POST: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId, { capability: 'publish' });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   // Admin permission holds every capability; a site member needs `publish`.
-  if (!canPublishSite(apiSiteAuthority(ctx))) {
-    return ctx.access === 'site_member'
-      ? apiError('Publishing needs the publish capability on the site.', 403, ctx, { code: 'capability_required', details: { capability: 'publish' } })
-      : apiError('Publishing requires admin permission on the site.', 403);
+  if (ctx.access === 'site_member') {
+    const capable = requireApiSiteCapability(ctx, 'publish');
+    if (!capable.ok) return capable.response;
+  } else if (!canPublishSite(apiSiteAuthority(ctx))) {
+    return apiError('Publishing requires admin permission on the site.', 403);
   }
 
   const body = (await request.json().catch(() => ({}))) as {

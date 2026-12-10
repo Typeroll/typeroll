@@ -210,10 +210,10 @@ function memberSummary(member: SiteMember & { id: string }): SiteMemberSummary {
     added_at: member.added_at, added_by: member.added_by_email ?? member.added_by, updated_at: member.updated_at ?? null,
   };
 }
-function inviteSummary(invite: SiteMemberInvite & { id: string }): SiteInviteSummary {
+function inviteSummary(invite: SiteMemberInvite & { id: string }, now = Date.now()): SiteInviteSummary {
   return {
     id: invite.id, email: invite.email, role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [],
-    state: siteInviteState(invite), created_by: invite.created_by_email ?? invite.created_by,
+    state: siteInviteState(invite, now), created_by: invite.created_by_email ?? invite.created_by,
     created_at: invite.created_at, expires_at: invite.expires_at, revoked_at: invite.revoked_at, used_at: invite.used_at,
   };
 }
@@ -224,7 +224,8 @@ const validInvite = (ref: SiteRef) => (invite: SiteMemberInvite & { id: string }
   invite.site_id === ref.siteId && invite.owner_org_id === ref.orgId && isSiteRole(invite.role) && typeof invite.email === 'string';
 
 /** The site's members and its invites, newest invites first. The caller authorizes. */
-export async function listSiteAccess(ref: SiteRef): Promise<{ members: SiteMemberSummary[]; invites: SiteInviteSummary[] }> {
+export async function listSiteAccess(ref: SiteRef, options: { now?: number } = {}): Promise<{ members: SiteMemberSummary[]; invites: SiteInviteSummary[] }> {
+  const now = options.now ?? Date.now();
   assertRef(ref);
   const store = getStore();
   const [members, invites] = await Promise.all([
@@ -233,7 +234,7 @@ export async function listSiteAccess(ref: SiteRef): Promise<{ members: SiteMembe
   ]);
   return {
     members: members.filter(validMember(ref)).map(memberSummary).sort((a, b) => a.email.localeCompare(b.email)),
-    invites: invites.filter(validInvite(ref)).map(inviteSummary).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    invites: invites.filter(validInvite(ref)).map(invite => inviteSummary(invite, now)).sort((a, b) => b.created_at.localeCompare(a.created_at)),
   };
 }
 
@@ -316,14 +317,14 @@ export async function createSiteInvite(args: {
   if (await memberOfOrganizationByEmail(ref.orgId, input.email)) {
     throw new SiteMemberError('This person is already a member of the organization and has access to its sites through their organization role.', 409, 'already_org_member');
   }
-  const { members, invites } = await listSiteAccess(ref);
+  const now = args.now ?? Date.now();
+  const { members, invites } = await listSiteAccess(ref, { now });
   if (members.some(member => member.email.toLowerCase() === input.email)) throw new SiteMemberError('This person already has access to the site. Change their role instead.', 409, 'already_site_member');
   const active = invites.filter(invite => invite.state === 'active');
   if (active.some(invite => invite.email === input.email)) throw new SiteMemberError('There is already an active invite for this email address. Resend or revoke it.', 409, 'invite_exists');
   if (active.length >= SITE_INVITE_PENDING_LIMIT) throw new SiteMemberError(`A site can hold at most ${SITE_INVITE_PENDING_LIMIT} pending invites. Revoke some first.`, 409, 'invite_limit');
   await limitInvites(ref.orgId);
 
-  const now = args.now ?? Date.now();
   const inviteId = crypto.randomBytes(16).toString('base64url');
   const creator = auditActor(args.actor);
   const record: SiteMemberInvite = {
@@ -341,7 +342,7 @@ export async function createSiteInvite(args: {
   const token = siteInviteToken(ref.orgId, ref.siteId, inviteId);
   const url = siteInviteUrl(token);
   const mail = args.send === false ? 'not_sent' : await mailInvite({ ref, site, email: input.email, role: input.role, url, inviter: creator.email ?? null });
-  return { invite: inviteSummary({ ...record, id: inviteId }), invite_url: url, mail };
+  return { invite: inviteSummary({ ...record, id: inviteId }, now), invite_url: url, mail };
 }
 
 async function limitInvites(orgId: string): Promise<void> {
@@ -362,15 +363,15 @@ export async function resendSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
   const site = await readSite(args.ref);
   assertWritable(site);
   const invite = await readInvite(args.ref, args.inviteId);
-  if (siteInviteState(invite) !== 'active') throw new SiteMemberError('Only an active invite can be sent again. Create a new one.', 409, 'invite_not_active');
-  await limitInvites(args.ref.orgId);
   const now = args.now ?? Date.now();
+  if (siteInviteState(invite, now) !== 'active') throw new SiteMemberError('Only an active invite can be sent again. Create a new one.', 409, 'invite_not_active');
+  await limitInvites(args.ref.orgId);
   const actor = auditActor(args.actor);
   const audit = auditEffect(args.ref, { action: 'invite_resent', actor, via: args.via, target_user_id: null, target_email: invite.email, invite_id: invite.id }, now);
   await getStore().compareAndReplaceDoc(audit.path, null, audit.data, [{ path: paths.siteMemberInvite(args.ref.orgId, args.ref.siteId, invite.id), data: {}, expected: invite, guardOnly: true }]);
   const url = siteInviteUrl(siteInviteToken(args.ref.orgId, args.ref.siteId, invite.id));
   const mail = await mailInvite({ ref: args.ref, site, email: invite.email, role: invite.role, url, inviter: actor.email ?? null });
-  return { invite: inviteSummary(invite), invite_url: url, mail };
+  return { invite: inviteSummary(invite, now), invite_url: url, mail };
 }
 
 /** Stop an invite link at once. Revoking a used, expired or revoked invite is refused. */
@@ -378,8 +379,8 @@ export async function revokeSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
   assertManager(args.actor, 'change');
   await readSite(args.ref);
   const invite = await readInvite(args.ref, args.inviteId);
-  if (siteInviteState(invite) !== 'active') throw new SiteMemberError('This invite is no longer active.', 409, 'invite_not_active');
   const now = args.now ?? Date.now();
+  if (siteInviteState(invite, now) !== 'active') throw new SiteMemberError('This invite is no longer active.', 409, 'invite_not_active');
   const actor = auditActor(args.actor);
   const { id: _id, ...record } = invite;
   void _id;
@@ -390,11 +391,11 @@ export async function revokeSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
   ]);
   if (!done) throw new SiteMemberError('The invite changed meanwhile; try again.', 409, 'invite_conflict');
   await dropIndexes([inviteIndexPath(args.ref, invite.id)]);
-  return inviteSummary({ ...next, id: invite.id });
+  return inviteSummary({ ...next, id: invite.id }, now);
 }
 
 /** What a recipient sees before accepting: never the email of anyone else. */
-export async function describeSiteInvite(token: string): Promise<{ site_name: string; organization_name: string; role: SiteRole; capabilities: SiteCapability[]; email: string; state: SiteInviteState } | null> {
+export async function describeSiteInvite(token: string, now = Date.now()): Promise<{ site_name: string; organization_name: string; role: SiteRole; capabilities: SiteCapability[]; email: string; state: SiteInviteState } | null> {
   const verified = verifySiteInviteToken(token);
   if (!verified) return null;
   const ref = { orgId: verified.orgId, siteId: verified.siteId };
@@ -406,7 +407,7 @@ export async function describeSiteInvite(token: string): Promise<{ site_name: st
   if (!site || !invite || !validInvite(ref)(invite)) return null;
   return {
     site_name: site.name || ref.siteId, organization_name: org?.name || ref.orgId,
-    role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], email: invite.email, state: siteInviteState(invite),
+    role: invite.role, capabilities: normalizeSiteCapabilities(invite.capabilities) ?? [], email: invite.email, state: siteInviteState(invite, now),
   };
 }
 
@@ -557,8 +558,9 @@ export interface OrganizationSiteInvite extends SiteInviteSummary { site_id: str
  * grouped by person, and the active invites. Read through the organization's
  * index and verified against each canonical record. The caller authorizes.
  */
-export async function listOrganizationSiteAccess(orgId: string): Promise<{ people: OrganizationSitePerson[]; invites: OrganizationSiteInvite[] }> {
+export async function listOrganizationSiteAccess(orgId: string, options: { now?: number } = {}): Promise<{ people: OrganizationSitePerson[]; invites: OrganizationSiteInvite[] }> {
   if (!isIdSegment(orgId)) throw new SiteMemberError('Organization not found', 404, 'not_found');
+  const now = options.now ?? Date.now();
   const store = getStore();
   const entries = await store.listDocs<{ kind?: string; site_id?: string; user_id?: string; invite_id?: string }>(paths.orgSiteMemberIndex(orgId));
   const siteNames = new Map<string, string>();
@@ -581,8 +583,8 @@ export async function listOrganizationSiteAccess(orgId: string): Promise<{ peopl
       people.set(member.id, person);
     } else if (entry.kind === 'invite' && typeof entry.invite_id === 'string') {
       const invite = await readInvite(ref, entry.invite_id).catch(() => null);
-      if (!invite || siteInviteState(invite) !== 'active') continue;
-      invites.push({ ...inviteSummary(invite), site_id: entry.site_id, site_name: (await siteName(entry.site_id)) || entry.site_id });
+      if (!invite || siteInviteState(invite, now) !== 'active') continue;
+      invites.push({ ...inviteSummary(invite, now), site_id: entry.site_id, site_name: (await siteName(entry.site_id)) || entry.site_id });
     }
   }
   for (const person of people.values()) person.sites.sort((a, b) => a.site_name.localeCompare(b.site_name));

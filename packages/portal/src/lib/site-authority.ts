@@ -21,7 +21,8 @@
 
 import { SITE_CAPABILITIES, type SharePermission, type SiteCapability, type SiteRole } from '@typeroll/shared';
 import { json, requirePermission, type GuardResult, type SiteContext } from './access';
-import { apiError, type ApiContext } from './api-auth';
+import { withApiIdentity, type ApiContext } from './api-auth';
+import { capabilityRefusal } from './site-member-surface';
 
 /** How a caller reached a site. */
 export type SiteAccessKind = 'organization' | 'share' | 'site_member' | 'key' | 'extension';
@@ -72,11 +73,6 @@ export function canUseSiteApps(authority: SiteAuthority): boolean {
   return authority.access !== 'site_member';
 }
 
-const capabilityRefusal = (capability: SiteCapability) => ({
-  error: `This needs the ${capability} capability on the site`,
-  code: 'capability_required',
-  capability,
-});
 
 /**
  * Session routes: refuse unless the caller holds `capability`. With
@@ -99,8 +95,7 @@ export function requireSiteCapability(
 /** API routes (and MCP, which calls them): the same rule as requireSiteCapability. */
 export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapability): GuardResult<ApiContext> {
   if (!hasSiteCapability(apiSiteAuthority(ctx), capability)) {
-    const body = capabilityRefusal(capability);
-    return { ok: false, response: apiError(body.error, 403, ctx, { code: body.code, details: { capability } }) };
+    return { ok: false, response: withApiIdentity(ctx, json(capabilityRefusal(capability), 403)) };
   }
   return { ok: true, value: ctx };
 }
