@@ -51,7 +51,8 @@ import { getSiteDomains } from './publishing/domain-config';
  * Where a migrated record's earlier copy sat in the platform's managed bucket,
  * from before organizations had their own storage (media-migration.ts records
  * it as `migration_source` with provider `legacy_r2`). It is removed with the
- * platform's managed credentials, and only from the bucket the record names.
+ * platform's current managed credentials, and only from the bucket the record
+ * names; `account_id` is the platform account at migration time.
  */
 export interface LegacyPlatformLocation {
   provider: 'legacy_r2';
@@ -178,16 +179,23 @@ async function managedStorage(): Promise<{ client: import('./net/s3').S3Client; 
 
 /**
  * The managed client for a `legacy_r2` location, only when the recorded
- * account and bucket are the ones this installation manages. Anything else
- * fails closed: the object is reported, the record kept, and nothing is
- * deleted from a bucket the record does not name.
+ * bucket is the one this installation manages. Anything else fails closed:
+ * the object is reported, the record kept, and nothing is deleted from a
+ * bucket the record does not name.
+ *
+ * Only the bucket is matched. `legacy_r2` means the platform's legacy managed
+ * bucket wherever the platform keeps it now: that bucket moves with the
+ * platform when it changes Cloudflare account, while the recorded `account_id`
+ * is the R2_ACCOUNT_ID at migration time and goes stale. Nothing is deleted in
+ * the recorded account itself; it is no longer the platform's, and the
+ * platform holds no credentials there.
  */
 async function legacyPlatformStorage(location: LegacyPlatformLocation) {
   const managed = await managedStorage();
   if (!managed) {
     throw new ConnectionError(`This file's earlier copy is in legacy platform storage (bucket "${location.bucket}"), and managed platform storage is not configured here, so it was not removed. The record is kept.`, 409, 'legacy_media_storage_unavailable');
   }
-  if (location.account_id !== managed.accountId || location.bucket !== managed.bucket) {
+  if (location.bucket !== managed.bucket) {
     throw new ConnectionError(`This file's earlier copy is in legacy platform storage (bucket "${location.bucket}") that is not this installation's managed platform storage, so it was not removed. The record is kept.`, 409, 'legacy_media_storage_unavailable');
   }
   return managed;

@@ -211,15 +211,24 @@ describe('legacy platform migration sources', () => {
     expect(await exists()).toBe(false);
   });
 
-  it.each([
-    ['another bucket', { bucket: 'typeroll-old' }, /not this installation's managed platform storage/],
-    ['another account', { account_id: 'c'.repeat(32) }, /not this installation's managed platform storage/],
-  ])('refuses a legacy copy in %s and keeps the record', async (_case, override, reason) => {
-    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll', key: legacyKey, ...override });
+  it('removes a legacy copy recorded under the platform\'s earlier account from the bucket where the platform keeps it now', async () => {
+    // The platform moved Cloudflare accounts; its legacy bucket moved with it.
+    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: 'c'.repeat(32), bucket: 'typeroll', key: legacyKey });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.failed).toEqual([]);
+    expect(result.records_removed).toBe(1);
+    // The current managed account, never the recorded one.
+    expect(managed).toEqual([{ endpoint: `https://${platformAccount}.r2.cloudflarestorage.com`, bucket: 'typeroll', key: legacyKey }]);
+    expect(await exists()).toBe(false);
+  });
+
+  it('refuses a legacy copy in another bucket and keeps the record', async () => {
+    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll-old', key: legacyKey });
     const result = await deletion.purgeSiteMedia('acme', 's1');
 
     expect(result.records_retained).toBe(1);
-    expect(result.failed).toEqual([expect.objectContaining({ media_id: 'm1', source: 'migration_source', key: legacyKey, reason: expect.stringMatching(reason) })]);
+    expect(result.failed).toEqual([expect.objectContaining({ media_id: 'm1', source: 'migration_source', key: legacyKey, reason: expect.stringMatching(/not this installation's managed platform storage/) })]);
     expect(result.failed[0]!.reason).toMatch(/legacy platform storage/);
     expect(result.failed[0]!.reason).not.toMatch(/Reconnect/);
     expect(managed).toEqual([]);
