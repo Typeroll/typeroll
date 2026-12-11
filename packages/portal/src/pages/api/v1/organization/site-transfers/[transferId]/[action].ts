@@ -2,9 +2,12 @@
 //      { confirm_digest, new_site_id?, hosting_group_id? }. Starts the move and
 //      runs its first bounded slice: 200 when finished, 202 while under way.
 // POST /api/v1/organization/site-transfers/{transferId}/decline  — receiving side: { reason? }
-// POST /api/v1/organization/site-transfers/{transferId}/cancel   — either side, before execution: { reason? }
-// POST /api/v1/organization/site-transfers/{transferId}/continue — either side: the next slice;
-//      on a completed transfer, the upkeep that removes what is left in the source
+// POST /api/v1/organization/site-transfers/{transferId}/cancel   — either side: { reason? }. Pending: ends it.
+//      Executing, until access is revoked after the verification: the target's copy
+//      is removed and the source unfrozen (202 while that runs); later: refused
+// POST /api/v1/organization/site-transfers/{transferId}/continue — either side: the next slice now
+//      (Typeroll also continues by itself); on a completed transfer, the upkeep
+//      that removes what is left in the source
 // POST /api/v1/organization/site-transfers/{transferId}/confirm_domain_moved — sending side:
 //      { confirm: true, domain, reason? } once its custom domain points elsewhere
 //

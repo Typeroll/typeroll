@@ -455,7 +455,12 @@ export async function cancelSiteTransfer(input: { transferId: string; orgId: str
   const now = input.now ?? Date.now();
   if (transfer.status === 'executing') {
     await requestSiteTransferCancel(transfer.id, input.actor, reason || null, now);
-    return runSiteTransfer(transfer.id, { viewerOrg: input.orgId });
+    const outcome = await runSiteTransfer(transfer.id, { viewerOrg: input.orgId });
+    // The cancellation is recorded either way: a run under way now rolls back on its next slice.
+    if (outcome.status === 409 && outcome.body.code === 'site_transfer_running') {
+      return { status: 202, body: { status: 'cancelling', transfer: transferView(await readTransfer(transfer.id), input.orgId), message: 'The transfer is being cancelled. A run of it is under way; Typeroll rolls it back right after.' } };
+    }
+    return outcome;
   }
   return close(transfer, 'cancelled', input.actor, reason, now);
 }

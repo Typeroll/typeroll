@@ -75,7 +75,7 @@ import { getHostingGroup } from '../publishing/hosting-groups';
 import { SiteTransferError, readTransfer, recordTransferAudit, transferView, type StoredTransfer } from './core';
 import { collectionHandling } from './registry';
 import { relativePath, rewriteDocument, targetPath, targetSiteDocument, type TransferIds } from './transform';
-import { copySiteMedia, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
+import { copySiteMedia, countCopiedObjects, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
 import { exportSubmissionsSlice, readSubmissionsExportHeader } from './submissions-export';
 import { runSiteTransferHooks } from './hooks';
 import { chunkedDestination } from '../packages/package-storage';
@@ -415,7 +415,11 @@ async function copyMedia(run: Run): Promise<boolean> {
     run.execution.counts.media_objects += result.objects;
     run.execution.counts.media_records += result.records;
     run.execution.cursor = result.cursor;
-    if (result.done) return true;
+    if (result.done) {
+      // From the copy records: a lost slice or a copy repeated after a failed verification counts each file once.
+      run.execution.counts.media_objects = await countCopiedObjects(run.transfer.id);
+      return true;
+    }
     if (exhausted(run)) return false;
     await save(run);
   }
@@ -925,7 +929,14 @@ export async function runScheduledSiteTransfer(transferId: string, now = Date.no
  */
 export async function runSiteTransfer(transferId: string, options: RunOptions = {}): Promise<SiteTransferOutcome> {
   const now = options.now ?? Date.now;
-  const outcome = await runSlice(transferId, options);
+  let outcome: SiteTransferOutcome;
+  try { outcome = await runSlice(transferId, options); }
+  catch (error) {
+    // An unexpected error must not leave the frozen site without a next run.
+    const transfer = await readTransfer(transferId).catch(() => null);
+    if (transfer?.status === 'executing') await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(() => {});
+    throw error;
+  }
   const due = nextRunAfter(outcome, now());
   if (due !== null) {
     const transfer = await readTransfer(transferId).catch(() => null);

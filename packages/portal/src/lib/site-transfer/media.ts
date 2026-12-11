@@ -94,6 +94,19 @@ export async function readCopiedObject(transferId: string, key: string): Promise
   return getStore().getDoc<CopiedObject>(copiedPath(transferId, key));
 }
 
+/** How many files are recorded as copied: the count of the copy, whatever slices ran again or were lost. */
+export async function countCopiedObjects(transferId: string): Promise<number> {
+  const store = getStore();
+  let count = 0;
+  let after: string | undefined;
+  for (;;) {
+    const page = await store.listDocs(siteTransferPaths.copiedObjects(transferId), { startAfterId: after, limit: 500 });
+    count += page.length;
+    if (page.length < 500) return count;
+    after = page[page.length - 1]!.id;
+  }
+}
+
 /** Forget that a file was copied, so the next copy sends it again (the verification found it wrong in the target). */
 export async function forgetCopiedObject(transferId: string, key: string): Promise<void> {
   await getStore().deleteDoc(copiedPath(transferId, key));
