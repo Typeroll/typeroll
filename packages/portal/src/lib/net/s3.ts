@@ -1,7 +1,8 @@
 /**
  * The S3 subset Typeroll uses against R2 (and S3-compatible storage), on
  * fetch and `aws4fetch` instead of the AWS SDK: put, get, copy and delete one
- * object, and presigned GET/PUT URLs. The SDK pulled in hundreds of files
+ * object, list a prefix (ListObjectsV2), delete up to 1000 objects in one
+ * request (DeleteObjects), and presigned GET/PUT URLs. The SDK pulled in hundreds of files
  * whose Node and browser variants Workers could not mix, and its XML parser
  * needed a browser global Workers lacks; this has no such variants.
  *
@@ -10,6 +11,7 @@
  * `$metadata.httpStatusCode`), so callers and their tests read the same.
  */
 import { AwsClient } from 'aws4fetch';
+import { createHash } from 'node:crypto';
 
 export interface S3ClientConfig {
   region?: string;
@@ -61,13 +63,32 @@ export interface CopyObjectInput extends ObjectInput {
   Metadata?: Record<string, string>;
 }
 export type DeleteObjectInput = ObjectInput;
+export interface DeleteObjectsInput {
+  Bucket: string;
+  /** At most DELETE_OBJECTS_MAX_KEYS keys. `Quiet` answers with the failures only. */
+  Delete: { Objects: Array<{ Key: string }>; Quiet?: boolean };
+}
+export interface ListObjectsV2Input {
+  Bucket: string;
+  Prefix?: string;
+  ContinuationToken?: string;
+  StartAfter?: string;
+  /** At most 1000 (the default). */
+  MaxKeys?: number;
+}
+
+/** S3 and R2 refuse a DeleteObjects request with more keys than this. */
+export const DELETE_OBJECTS_MAX_KEYS = 1000;
 
 export class PutObjectCommand { readonly kind = 'put'; constructor(readonly input: PutObjectInput) {} }
 export class GetObjectCommand { readonly kind = 'get'; constructor(readonly input: GetObjectInput) {} }
 export class HeadObjectCommand { readonly kind = 'head'; constructor(readonly input: ObjectInput) {} }
 export class CopyObjectCommand { readonly kind = 'copy'; constructor(readonly input: CopyObjectInput) {} }
 export class DeleteObjectCommand { readonly kind = 'delete'; constructor(readonly input: DeleteObjectInput) {} }
-type Command = PutObjectCommand | GetObjectCommand | HeadObjectCommand | CopyObjectCommand | DeleteObjectCommand;
+export class DeleteObjectsCommand { readonly kind = 'delete_objects'; constructor(readonly input: DeleteObjectsInput) {} }
+export class ListObjectsV2Command { readonly kind = 'list'; constructor(readonly input: ListObjectsV2Input) {} }
+type ObjectCommand = PutObjectCommand | GetObjectCommand | HeadObjectCommand | CopyObjectCommand | DeleteObjectCommand;
+type Command = ObjectCommand | DeleteObjectsCommand | ListObjectsV2Command;
 
 /** A response body with the SDK's helpers; it is also async-iterable. */
 export type ObjectBody = ReadableStream<Uint8Array> & AsyncIterable<Uint8Array> & {
@@ -78,9 +99,22 @@ export interface GetObjectOutput { Body?: ObjectBody; ContentLength?: number; Co
 export interface PutObjectOutput { ETag?: string }
 export interface CopyObjectOutput { CopyObjectResult?: { ETag?: string; LastModified?: Date } }
 export type DeleteObjectOutput = Record<string, never>;
+export interface DeleteObjectsOutput {
+  /** Keys the answer names as deleted (none with `Quiet`). */
+  Deleted?: Array<{ Key: string }>;
+  /** Keys storage did not delete, each with its S3 error code. */
+  Errors?: Array<{ Key: string; Code: string; Message: string }>;
+}
+export interface ListObjectsV2Output {
+  Contents?: Array<{ Key: string; Size?: number }>;
+  IsTruncated?: boolean;
+  NextContinuationToken?: string;
+  KeyCount?: number;
+}
 
 type Output<C> = C extends GetObjectCommand | HeadObjectCommand ? GetObjectOutput : C extends PutObjectCommand ? PutObjectOutput
-  : C extends CopyObjectCommand ? CopyObjectOutput : DeleteObjectOutput;
+  : C extends CopyObjectCommand ? CopyObjectOutput : C extends DeleteObjectsCommand ? DeleteObjectsOutput
+  : C extends ListObjectsV2Command ? ListObjectsV2Output : DeleteObjectOutput;
 
 /** An S3 error response: `name` is the S3 error code (`NoSuchKey`, `PreconditionFailed`, …). */
 export class S3ServiceError extends Error {
@@ -96,6 +130,16 @@ export class S3ServiceError extends Error {
 
 const tag = (xml: string, name: string) => xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]
   ?.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+const xmlEscape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+/** Keys XML 1.0 can carry: a key with another control character cannot be named in a DeleteObjects body. */
+// eslint-disable-next-line no-control-regex
+export const xmlSafeKey = (key: string) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(key);
+
+/** The DeleteObjects request body (`Quiet` answers with the failures only). */
+export function deleteObjectsBody(keys: string[], quiet: boolean): string {
+  return `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${quiet ? '<Quiet>true</Quiet>' : ''}${keys.map(key => `<Object><Key>${xmlEscape(key)}</Key></Object>`).join('')}</Delete>`;
+}
 
 const escape = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 const encodeKey = (key: string) => key.split('/').map(escape).join('/');
@@ -139,8 +183,33 @@ export class S3Client {
     return url;
   }
 
+  /** The bucket's own URL (no key), for bucket-level requests such as list and multi-object delete. */
+  bucketUrl(bucket: string): URL {
+    const url = this.url(bucket, '');
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    return url;
+  }
+
   /** The unsigned request a command describes. */
   request(command: Command): { method: string; url: URL; headers: Record<string, string>; body?: PutObjectInput['Body'] } {
+    if (command instanceof DeleteObjectsCommand) {
+      const keys = command.input.Delete.Objects.map(object => object.Key);
+      if (!keys.length || keys.length > DELETE_OBJECTS_MAX_KEYS) throw new RangeError(`DeleteObjects takes 1 to ${DELETE_OBJECTS_MAX_KEYS} keys`);
+      const url = this.bucketUrl(command.input.Bucket);
+      url.search = '?delete';
+      const body = deleteObjectsBody(keys, command.input.Delete.Quiet === true);
+      // S3 requires an integrity header on DeleteObjects; Content-MD5 is the one every S3-compatible store accepts.
+      return { method: 'POST', url, headers: { 'content-type': 'application/xml', 'content-md5': createHash('md5').update(body).digest('base64') }, body };
+    }
+    if (command instanceof ListObjectsV2Command) {
+      const url = this.bucketUrl(command.input.Bucket);
+      url.searchParams.set('list-type', '2');
+      if (command.input.Prefix !== undefined) url.searchParams.set('prefix', command.input.Prefix);
+      if (command.input.ContinuationToken) url.searchParams.set('continuation-token', command.input.ContinuationToken);
+      if (command.input.StartAfter) url.searchParams.set('start-after', command.input.StartAfter);
+      if (command.input.MaxKeys !== undefined) url.searchParams.set('max-keys', String(command.input.MaxKeys));
+      return { method: 'GET', url, headers: {} };
+    }
     const { Bucket, Key } = command.input;
     const url = this.url(Bucket, Key);
     const headers: Record<string, string> = {};
@@ -177,6 +246,8 @@ export class S3Client {
   send(command: PutObjectCommand, options?: SendOptions): Promise<PutObjectOutput>;
   send(command: CopyObjectCommand, options?: SendOptions): Promise<CopyObjectOutput>;
   send(command: DeleteObjectCommand, options?: SendOptions): Promise<DeleteObjectOutput>;
+  send(command: DeleteObjectsCommand, options?: SendOptions): Promise<DeleteObjectsOutput>;
+  send(command: ListObjectsV2Command, options?: SendOptions): Promise<ListObjectsV2Output>;
   // Callers and test doubles see the SDK's loose shape.
   send(command: Command, options?: SendOptions): Promise<any>;
   async send<C extends Command>(command: C, options: SendOptions = {}): Promise<Output<C>> {
@@ -220,6 +291,24 @@ export class S3Client {
         ...(modified ? { LastModified: new Date(modified) } : {}),
         ETag: etag,
       } as Output<C>;
+    }
+    if (command instanceof DeleteObjectsCommand) {
+      const text = await response.text();
+      // Failures of single keys are part of a 200 answer; a whole-request error is not a DeleteResult.
+      if (!/<DeleteResult[\s>]/.test(text) && /<Error>/.test(text)) throw new S3ServiceError(tag(text, 'Code') ?? 'InternalError', tag(text, 'Message') ?? '', 500);
+      const Deleted = [...text.matchAll(/<Deleted>([\s\S]*?)<\/Deleted>/g)].map(match => ({ Key: tag(match[1]!, 'Key') ?? '' }));
+      const Errors = [...text.matchAll(/<Error>([\s\S]*?)<\/Error>/g)].map(match => ({ Key: tag(match[1]!, 'Key') ?? '', Code: tag(match[1]!, 'Code') ?? 'InternalError', Message: tag(match[1]!, 'Message') ?? '' }));
+      return { Deleted, Errors } as Output<C>;
+    }
+    if (command instanceof ListObjectsV2Command) {
+      const text = await response.text();
+      const Contents = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(match => {
+        const size = tag(match[1]!, 'Size');
+        return { Key: tag(match[1]!, 'Key') ?? '', ...(size !== undefined ? { Size: Number(size) } : {}) };
+      });
+      const token = tag(text, 'NextContinuationToken');
+      const count = tag(text, 'KeyCount');
+      return { Contents, IsTruncated: tag(text, 'IsTruncated') === 'true', ...(token ? { NextContinuationToken: token } : {}), ...(count !== undefined ? { KeyCount: Number(count) } : {}) } as Output<C>;
     }
     if (command instanceof CopyObjectCommand) {
       // A copy can fail after the 200 status line; the error is then the body.
