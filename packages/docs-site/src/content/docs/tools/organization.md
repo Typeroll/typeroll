@@ -271,12 +271,12 @@ removed from the sender when.
 | List incoming and outgoing transfers     | `list_site_transfers`                | `GET /organization/site-transfers?direction=&status=`                    |
 | Read one, with requirements and history  | `get_site_transfer`                  | `GET /organization/site-transfers/{id}`                                  |
 | Accept (receiver)                        | `accept_site_transfer`               | `POST /organization/site-transfers/{id}/accept`                          |
-| Continue a move under way (either side)  | `continue_site_transfer`             | `POST /organization/site-transfers/{id}/continue`                        |
+| Continue a move under way now (optional) | `continue_site_transfer`             | `POST /organization/site-transfers/{id}/continue`                        |
 | Decline (receiver)                       | `decline_site_transfer`              | `POST /organization/site-transfers/{id}/decline`                         |
-| Cancel before the move (either side)     | `cancel_site_transfer`               | `POST /organization/site-transfers/{id}/cancel`                          |
+| Cancel (either side)                     | `cancel_site_transfer`               | `POST /organization/site-transfers/{id}/cancel`                          |
 | Download exported submissions (sender)   | —                                    | `GET /organization/site-transfers/{id}/submissions-export`               |
 | Backup manifest or download (sender)     | `get_site_transfer_backup`           | `GET /organization/site-transfers/{id}/backup` (`?format=zip`, `?part=`) |
-| Confirm the custom domain moved (sender) | `confirm_site_transfer_domain_moved` | `POST /organization/site-transfers/{id}/confirm_domain_moved`            |
+| Confirm the custom domains moved         | `confirm_site_transfer_domain_moved` | `POST /organization/site-transfers/{id}/confirm_domain_moved`            |
 
 All of them need a personal connection (MCP or a personal API token) of an
 owner or administrator of the Organization named by `Typeroll-Organization`;
@@ -291,23 +291,37 @@ receiver `requirements` (`site_id_available` and a `suggested_site_id`,
 exact `accept` request. `accept_site_transfer` sends
 `{ "confirm_digest": "sha256:…", "new_site_id": "shop-2", "hosting_group_id": "…" }`
 (the last two only when needed). It answers 200 `completed`, or 202
-`executing` for a Site that moves in several parts: call
-`continue_site_transfer` until it answers 200. A 409 or 503 with
+`executing` for a Site that moves in several parts. Typeroll continues it by
+itself; `continue_site_transfer` runs the next part sooner. A 409 or 503 with
 `retryable: true` (for example `publication_in_progress` while a publication
-of the Site runs) loses nothing; continue later. The refusals are listed in
+of the Site runs) loses nothing. While it moves, `execution` shows the step,
+`committed_at` once access was revoked, `cancellable`, `cancel_requested` and
+`held_posts` (form posts kept during the move, delivered and refused). The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
 
+**Cancel.** `cancel_site_transfer` ends a pending transfer. An executing one
+can be cancelled until access is revoked after the verification: it answers
+202 `cancelling` while the receiver's copy is removed and the site unfrozen
+with the sender, then 200 `cancelled`; later it answers 409
+`site_transfer_committed`.
+
 **Backup, verification, removal.** The transfer carries `backup` (status,
-documents, media files, digest, `expires_at` 30 days after it was taken;
-`download` is true for the sender), `verification` (status `passed` or
+documents, media files, digest, `expires_at` 30 days after the transfer
+completed or was cancelled; `download` is true for the sender once the backup
+is verified; `submissions_owner_only` when the submissions in it are for the
+sender's owners only), `verification` (status `passed` or
 `failed`, per-collection counts, media, submissions, members, forwarding and
 the first problems) and, once completed, `cleanup`: its `status`
-(`in_progress`, `waiting_for_target`, `remaining` or `clean`) and one item per
+(`in_progress`, `waiting_for_target`, `remaining` or `clean`), the
+`served_hosts` the receiver must serve before what served them is removed,
+and one item per
 leftover in the sender, each with `status` and, when `remaining`, an
 `instruction` for the sender. `continue_site_transfer` on a completed transfer
 tries the removal again. `confirm_site_transfer_domain_moved` sends
-`{ "confirm": true, "domain": "<cleanup.live_custom_host>", "reason": "…" }`
-when the sender's custom domain moved elsewhere.
+`{ "confirm": true, "domain": "<cleanup.served_hosts[0]>", "reason": "…" }`
+when the sender's custom domains moved elsewhere. Typeroll checks this live
+and refuses while any of them still reaches the sender's deployment (409
+`domain_still_serving_site`).
 
 ## Workflows
 

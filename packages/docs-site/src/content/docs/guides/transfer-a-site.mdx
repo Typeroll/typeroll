@@ -20,8 +20,21 @@ A move has four stages, always in this order:
 2. **Copy.** The site's documents and files go to the receiving Organization.
 3. **Verify.** The receiver's copy is compared with the sender's, document by
    document and file by file.
-4. **Remove.** Only after a passed verification is the site removed from the
-   sender, part right away and the rest once the receiver serves the site.
+4. **Remove.** Only after a passed verification is access revoked and the
+   site removed from the sender, part right away and the rest once the
+   receiver serves the site.
+
+Before the backup, the site is frozen and Typeroll waits until nothing else
+works on it: no publication, media migration, media preparation or import.
+Then it reads every media and font record of the site to find each storage
+bucket its files are in. In detail, the steps are: freeze, drain, backup,
+export of submissions (when chosen), copy of the documents, copy of the
+media files, the site and its indexes in the receiver, verify, revoke access,
+remove from the sender, finalize, unfreeze and the deployment's own hooks.
+
+Revoking access after the verification is the point of no return. Until
+then either Organization can cancel the transfer (see
+[Cancel a transfer](#cancel-a-transfer)); after it, the transfer finishes.
 
 Both sides see one inventory, fingerprinted by a `digest`. If the site changes
 in a way that affects the decision (people, keys, shares, apps, the domain or
@@ -30,22 +43,22 @@ proposes it again.
 
 ## What moves, stays and is revoked
 
-| What                                                                     | After the transfer                                                                                                                                                                                           |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pages, versions and branches, partials, menus, styles, snippets, fonts   | Move with the site.                                                                                                                                                                                          |
-| Media                                                                    | Moves. Files in the sending Organization's own R2 storage are **copied** into the receiving Organization's storage, which must be connected first. The sender's copies are removed afterwards (see below).   |
-| Forms and their settings                                                 | Move.                                                                                                                                                                                                        |
-| Form submissions                                                         | The sender chooses: they **follow** the site, or they are **exported** for the sender (a JSON download) and then deleted.                                                                                    |
-| Site members and their roles                                             | Move. A site member who is already a member of the receiving Organization keeps access through that role instead.                                                                                            |
-| Pending site invites                                                     | Sent again by the person who accepts, with links of the receiving Organization. The old links stop working.                                                                                                  |
-| Installed apps and their settings                                        | Move. Apps connected to outside accounts may need to be connected again; the inventory lists them under **needs reconnecting**.                                                                              |
-| A site hosted by Typeroll                                                | Moves with its hosting.                                                                                                                                                                                      |
-| Published deployment, custom domain, Git repository                      | **Stay with the sender until the receiver serves the site**, then Typeroll removes them (see below). The old address keeps serving the last publication meanwhile. Typeroll does not move a domain silently. |
-| Publishing history                                                       | In the backup, for the sender. The receiver starts its own.                                                                                                                                                  |
-| Publishing connections, Hosting Groups, DNS access                       | Stay with each Organization. The receiver publishes with its own connections and Hosting Group.                                                                                                              |
-| Site API keys, shares with other Organizations, preview and upload links | **Revoked.** The receiver creates new ones.                                                                                                                                                                  |
-| The site's DNS management                                                | Revoked; the receiver enables it again for its own zones.                                                                                                                                                    |
-| Access history and audit logs                                            | Copied unchanged, so the history of the site stays readable.                                                                                                                                                 |
+| What                                                                     | After the transfer                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pages, versions and branches, partials, menus, styles, snippets, fonts   | Move with the site.                                                                                                                                                                                                                                                                   |
+| Media                                                                    | Moves. Every file a media or font record names in the sending Organization's own R2 storage is **copied** into the receiving Organization's storage, which must be connected first, also files outside the site's own folder. The sender's copies are removed afterwards (see below). |
+| Forms and their settings                                                 | Move.                                                                                                                                                                                                                                                                                 |
+| Form submissions                                                         | The sender chooses: they **follow** the site, or they are **exported** for the sender (a JSON download) and then deleted.                                                                                                                                                             |
+| Site members and their roles                                             | Move. A site member who is already a member of the receiving Organization keeps access through that role instead.                                                                                                                                                                     |
+| Pending site invites                                                     | Sent again by the person who accepts, with links of the receiving Organization. The old links stop working.                                                                                                                                                                           |
+| Installed apps and their settings                                        | Move. Apps connected to outside accounts may need to be connected again; the inventory lists them under **needs reconnecting**.                                                                                                                                                       |
+| A site hosted by Typeroll                                                | Moves with its hosting.                                                                                                                                                                                                                                                               |
+| Published deployment, custom domain, Git repository                      | **Stay with the sender until the receiver serves the site**, then Typeroll removes them (see below). The old address keeps serving the last publication meanwhile. Typeroll does not move a domain silently.                                                                          |
+| Publishing history                                                       | In the backup, for the sender. The receiver starts its own.                                                                                                                                                                                                                           |
+| Publishing connections, Hosting Groups, DNS access                       | Stay with each Organization. The receiver publishes with its own connections and Hosting Group.                                                                                                                                                                                       |
+| Site API keys, shares with other Organizations, preview and upload links | **Revoked** once the receiver's copy passed verification. The receiver creates new ones.                                                                                                                                                                                              |
+| The site's DNS management                                                | Revoked; the receiver enables it again for its own zones.                                                                                                                                                                                                                             |
+| Access history and audit logs                                            | Copied unchanged, so the history of the site stays readable.                                                                                                                                                                                                                          |
 
 The site keeps its id unless the receiving Organization already has (or had) a
 site with that id; then the receiver chooses a new one when accepting.
@@ -60,7 +73,9 @@ Before anything moves, Typeroll takes a **complete backup** of the frozen site:
   partials, menus, settings, design, forms, form submissions, site members and
   invites, apps and their settings, publishing state and audit trails, and the
   site document itself, as JSON lines;
-- every media and font file under the site's storage prefixes, byte for byte.
+- every media and font file under the site's storage prefixes, and every
+  file a media or font record names elsewhere in the Organization's storage,
+  byte for byte.
 
 Each part is read back and must match what was written (size, sha256 and
 CRC-32), and the backup must hold exactly as many documents as the site and
@@ -68,11 +83,23 @@ every file storage listed. Only then does the copy start. A backup that does
 not check out stops the transfer with `site_transfer_backup_failed`; nothing
 has moved, and continuing takes the backup again.
 
+The backup needs every storage bucket the site's records name. If one of
+them is not the bucket the sender's R2 connection reads, the inventory lists
+`source_media_storage_unavailable` and the backup stops with
+`backup_media_storage_unavailable`. A file a record names that the bucket does
+not have is listed in the backup as `missing_in_source`; it cannot be copied
+either, and the verification notes it instead of failing.
+
 The backup is kept in the sending Organization's own storage (or the
-platform's private storage) for **30 days** and then deleted automatically.
-Owners and administrators of the sender download it under **Account › Site
-transfers** (one zip, or part by part from its manifest). The receiver sees
-what it holds, not its content.
+platform's private storage) for **30 days after the transfer completes or is
+cancelled**, and then deleted automatically. Owners and administrators of the
+sender download a verified backup under **Account › Site transfers** (one
+zip, or part by part from its manifest); a backup that failed cannot be
+downloaded. When the form submissions follow the site, they belong to the
+receiver: in the backup they are kept apart, and only the sender's owners can
+download them (administrators get the rest, with the submissions listed under
+`withheld`). The inventory says so. The receiver sees what the backup holds,
+not its content.
 
 ### The verification
 
@@ -82,8 +109,10 @@ After the copy, Typeroll compares the receiver's copy with the sender's:
   purpose (the new Organization and site ids, files pointing at the
   receiver's storage, site members who are members of the receiver) taken
   into account;
-- every media file the receiver needs, present in its storage with the same
-  size and checksum;
+- every media and font record of the receiver points at the receiver's
+  storage, and every file it names is there with its size. Each file was
+  hashed (sha256) while it was copied, and that hash must equal the backup's
+  hash of the same file;
 - form submissions as chosen (all of them in the receiver, or a complete
   export for the sender and none in the receiver);
 - site members and their roles;
@@ -93,11 +122,15 @@ After the copy, Typeroll compares the receiver's copy with the sender's:
 The report is part of the transfer (**Verification** on the Site transfers
 page, `verification` through the API). If anything does not match, the
 transfer stops with `site_transfer_verification_failed` **before anything is
-removed from the sender**. Continuing copies again and verifies again. If a
-document of the sender changes after the verification (a late background
-write), the removal stops before deleting it
-(`source_changed_after_verification`) and the transfer copies and verifies
-again.
+removed from the sender**. Continuing copies again (a file found missing or
+different is copied again) and verifies again.
+
+If a document of the sender changes after the verification (a late background
+write), Typeroll copies it to the receiver, which is still frozen, and compares
+it again before deleting it from the sender. The transfer records this as
+`reconciled` in its history. Only if the document still does not match does
+the removal stop (`source_changed_after_verification`); nothing more is
+removed, and continuing tries again.
 
 ### What is removed from the sender, and when
 
@@ -106,22 +139,29 @@ again.
 | Right after the verification passed        | The site's documents and indexes, its DNS binding, and the original files in the sender's own R2 storage (the receiver has its copies).                                                                                                       |
 | Once the receiver serves the site          | The public copies of the files, the Cloudflare Pages project Typeroll created for the site with its generated addresses and DNS records, the generated Git repository, the site's domain claims and Bulk Redirect entries; caches are purged. |
 | 30 days after the receiver first publishes | The forwarding of already published forms, analytics and app tokens (below). The site id stays reserved with the sender, holding no data.                                                                                                     |
-| 30 days after the backup was taken         | The backup.                                                                                                                                                                                                                                   |
+| 30 days after the transfer completed       | The backup.                                                                                                                                                                                                                                   |
 
 "The receiver serves the site" means the receiver published it to production
-and, if the sender served a custom domain, the receiver now serves that domain.
-When the domain goes somewhere else instead, an owner or administrator of the
+and serves every custom host the sender served for the site (`served_hosts`:
+the domain, its alias, redirect hosts and media hosts). Until then, what
+serves the old address (the Bulk Redirect entries, the domain claims, the
+Pages project, the repository and the public files) stays the sender's.
+When the domains go somewhere else instead, an owner or administrator of the
 sender confirms it under **Account › Site transfers** (**The domain moved**) or
-with `confirm_site_transfer_domain_moved`; the removal then waits only for the
-receiver's first publication.
+with `confirm_site_transfer_domain_moved`. Typeroll checks this live and
+refuses while any of the hosts still reaches the sender's deployment; once
+confirmed, the removal waits only for the receiver's first publication.
 
 Typeroll removes only what it can prove it created for this site: a Pages
 project in its records for this site, a repository with the description it
 gives the generated repository. Anything it cannot remove (a connection or
 permission the sender no longer has, a resource it did not create) is listed
 as **remaining** with what to do, and Typeroll tries again every six hours and
-whenever either side continues the transfer. The transfer reports **clean**
-only when nothing is left.
+whenever either side continues the transfer. Files count as removed only when
+a final listing of their folder comes back empty; a folder that still lists
+files, or a removal that is refused or held, stays pending. After the removal
+Typeroll lists the sender's site path once more and reports anything still
+there as remaining. The transfer reports **clean** only when nothing is left.
 
 ### Already published pages keep working
 
@@ -161,16 +201,40 @@ accepted, you can cancel it under **Account › Site transfers**.
 
 Accepting starts the move. While it runs the site is **frozen**: nobody can
 edit, publish, archive or delete it, scheduled publications and app emails
-wait until it is done, and public forms on its pages ask visitors to
-try again shortly.
-It cannot be cancelled once it has started. A large site moves in parts; the
-page continues until it is done. If you close the page, open the transfer again
-and select **Continue**: it resumes where it stopped. Either Organization can
-continue it.
+wait until it is done, upload links take no files and media work on the site
+pauses.
+
+Form posts on the published pages keep working. Each post is checked as usual
+and kept by the transfer (nothing is written to the frozen site), and the
+visitor gets the form's answer. Once the move has finished, the kept posts are
+delivered to the site in the receiving Organization, once each, with the
+form's actions; required actions run then, and the visitor is told so. A post
+the form refuses on delivery is kept as failed and is not retried. The
+transfer shows how many posts were kept, delivered and refused.
+
+A large site moves in parts. Typeroll continues the transfer by itself until
+it is done, also when nobody has the page open; **Continue now** only runs the
+next part sooner. Either Organization can continue it.
 
 If a publication of the site is still running or waiting (for example for a
 domain cutover approval), the move waits for it (`publication_in_progress`).
-Finish or cancel that publication in the sending Organization, then continue.
+Finish or cancel that publication in the sending Organization; the transfer
+continues by itself.
+
+## Cancel a transfer
+
+Either Organization's owners and administrators can cancel a transfer under
+**Account › Site transfers** or with `cancel_site_transfer`:
+
+- **Waiting for the receiver:** the proposal ends. Nothing has moved.
+- **Moving, until access is revoked after the verification:** the receiver's
+  copy (documents, site, indexes and copied files) is removed, the site is
+  unfrozen in the sending Organization unchanged, and form posts kept during
+  the move are delivered there. The answer is 202 `cancelling` while this
+  runs, and Typeroll finishes it by itself. The backup is kept for 30 days
+  after the cancellation.
+- **After access was revoked:** cancelling is refused
+  (`site_transfer_committed`) and the transfer finishes.
 
 ## After the transfer
 
@@ -180,7 +244,7 @@ Finish or cancel that publication in the sending Organization, then continue.
 - **Sender:** the last publication keeps serving until the receiver serves the
   site; then Typeroll removes the hosting project, repository and files. Check
   **Removed from this Organization** on the transfer for anything remaining,
-  and confirm when your custom domain moved elsewhere. Download the backup
+  and confirm when your custom domains moved elsewhere. Download the backup
   within 30 days if you want to keep it. If you chose `export_then_delete`,
   download the submissions export under **Account › Site transfers**; it is
   kept for 90 days.
@@ -197,12 +261,12 @@ step, and the outcome) for two years.
 | List incoming and outgoing transfers      | `list_site_transfers`                 | `GET /api/v1/organization/site-transfers`                                                                      |
 | Read one transfer, requirements and audit | `get_site_transfer`                   | `GET /api/v1/organization/site-transfers/{id}`                                                                 |
 | Accept (receiver, owner or administrator) | `accept_site_transfer`                | `POST /api/v1/organization/site-transfers/{id}/accept`                                                         |
-| Continue a move under way (either side)   | `continue_site_transfer`              | `POST /api/v1/organization/site-transfers/{id}/continue`                                                       |
+| Continue a move under way now (optional)  | `continue_site_transfer`              | `POST /api/v1/organization/site-transfers/{id}/continue`                                                       |
 | Retry the removal after completion        | `continue_site_transfer`              | `POST /api/v1/organization/site-transfers/{id}/continue`                                                       |
-| Confirm the custom domain moved (sender)  | `confirm_site_transfer_domain_moved`  | `POST /api/v1/organization/site-transfers/{id}/confirm_domain_moved` with `{ "confirm": true, "domain": "…" }` |
+| Confirm the custom domains moved (sender) | `confirm_site_transfer_domain_moved`  | `POST /api/v1/organization/site-transfers/{id}/confirm_domain_moved` with `{ "confirm": true, "domain": "…" }` |
 | Download the backup (sender)              | `get_site_transfer_backup` (manifest) | `GET /api/v1/organization/site-transfers/{id}/backup` (`?format=zip`, `?part=…`)                               |
 | Decline (receiver)                        | `decline_site_transfer`               | `POST /api/v1/organization/site-transfers/{id}/decline`                                                        |
-| Cancel before it starts (either side)     | `cancel_site_transfer`                | `POST /api/v1/organization/site-transfers/{id}/cancel`                                                         |
+| Cancel (either side)                      | `cancel_site_transfer`                | `POST /api/v1/organization/site-transfers/{id}/cancel`                                                         |
 | Download exported submissions (sender)    | —                                     | `GET /api/v1/organization/site-transfers/{id}/submissions-export`                                              |
 
 All of them need a **personal** connection: the person's own MCP connection or
@@ -220,11 +284,14 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 | Answer                                  | Meaning                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | 201 `pending`                           | Proposed. Nothing has moved.                                                                                              |
-| 202 `executing`                         | Accepted and under way. Call `continue_site_transfer` until it answers 200.                                               |
+| 202 `executing`                         | Accepted and under way. Typeroll continues it by itself; `continue_site_transfer` runs the next part sooner.              |
+| 202 `cancelling`                        | Cancelled while moving. The receiver's copy is being removed; Typeroll finishes this by itself.                           |
+| 200 `cancelled`                         | Cancelled. The site is in the sending Organization, unfrozen and unchanged.                                               |
 | 200 `completed`                         | The site is in the receiving Organization. `message`, `execution.notes` and `cleanup` say what to do next.                |
 | 409 `site_transfer_backup_failed`       | The backup did not read back as written. Nothing moved; continue to take it again.                                        |
 | 409 `site_transfer_verification_failed` | The receiver's copy did not match; `details.problems` says where. Nothing was removed; continue to copy and verify again. |
-| 409 `source_changed_after_verification` | A document of the sender changed after the verification. Nothing more was removed; continue to copy and verify again.     |
+| 409 `source_changed_after_verification` | A document of the sender changed during the removal and could not be brought over. Nothing more was removed; continue.    |
+| 409 `backup_media_storage_unavailable`  | Files of the site are in a bucket the sender's R2 connection cannot read. Nothing moved; reconnect it or cancel.          |
 | 409 `site_transfer_blocked`             | Something must be resolved first; `details.blockers` lists it. Nothing changed.                                           |
 | 409 `site_transfer_digest_stale`        | The site changed since the inventory was read. Read it again and confirm again.                                           |
 | 409 `site_transfer_digest_mismatch`     | The digest sent with accept is not this transfer's.                                                                       |
@@ -233,15 +300,18 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 | 409 `target_media_storage_required`     | Media must be copied and the receiver's media storage is not connected.                                                   |
 | 409 `site_transfer_expired`             | The 14 days passed. The sender proposes again.                                                                            |
 | 409 `publication_in_progress`           | The move waits for a running or waiting publication of the site. Continue later.                                          |
-| 409 `site_transfer_executing`           | Too late to cancel: the move has started. Continue it instead.                                                            |
+| 409 `site_transfer_committed`           | Too late to cancel: access was revoked after the verification. The transfer finishes.                                     |
+| 409 `site_transfer_backup_failed`       | (Download) The backup did not check out and cannot be downloaded.                                                         |
+| 403 `site_transfer_backup_owner_only`   | (Download) The submissions in the backup of a transfer they follow are for the sender's owners only.                      |
 | 409 `site_transfer_in_progress`         | A write to a frozen site. Wait until the transfer is done.                                                                |
+| 409 `domain_still_serving_site`         | (Confirm the domains moved) A host still reaches the sender's deployment, named in `details.host`.                        |
 | 503 with `retryable: true`              | A service did not answer. Nothing is lost; continue the transfer.                                                         |
 
 ## Platform administrators
 
 On Typeroll Cloud, and on a self-hosted installation whose operator uses the
 [operator API](../self-hosting/#site-transfers), a platform administrator can
-see every transfer, cancel one before it starts, continue one, and, when both
+see every transfer, cancel one (until access is revoked), continue one, and, when both
 parties approved outside Typeroll or an authority decided, execute a transfer
 the receiver has not accepted in Typeroll. Executing needs a reason and a
 reference to the evidence; both are recorded in the transfer's history of both
@@ -258,4 +328,5 @@ Organizations.
 - Typeroll removes the sender's hosting project, Git repository and media
   files only when it can prove it created them for this site, and only after
   the receiver serves the site. Anything else is listed as remaining, with
-  what to do.
+  what to do. Copied files outside the site's own folder stay in the sender's
+  storage.

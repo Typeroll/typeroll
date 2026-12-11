@@ -562,17 +562,20 @@ new variables. They use what you already have:
 - **`FORMS_HMAC_SECRET`** signs the form, analytics and invite tokens that the
   forwarding after a transfer accepts. Keep it (or `FORMS_HMAC_SECRET_PREVIOUS`)
   stable while sites are being transferred.
-- **Media storage.** Files in the sending Organization's own R2 bucket are
-  copied with the S3 API into the receiving Organization's bucket, so both
-  Organizations need working media connections. Files in the installation's
-  shared bucket are not copied. After the verification, the originals in the
+- **Media storage.** Every file a media or font record of the site names in
+  the sending Organization's own R2 storage is copied with the S3 API into the
+  receiving Organization's bucket, so both Organizations need working media
+  connections, and the sender's connection must read every bucket the records
+  name. Each file is hashed (sha256) while it is sent and compared with the
+  backup. Files in the installation's shared bucket are not copied. After the verification, the originals in the
   sender's bucket are deleted, and the public copies once the receiver serves
   the site; nothing is deleted from the installation's shared buckets, which
   the receiver keeps using under the same keys.
 - **The backup** is written where packages are kept: the sending
   Organization's own R2 storage, else the installation's private bucket
   (`R2_PRIVATE_BUCKET`), else the document store, under
-  `private/site-transfer-backups/<transfer id>/`. It is deleted 30 days later.
+  `private/site-transfer-backups/<transfer id>/`. It is deleted 30 days after
+  the transfer completes or is cancelled.
 - **Removing what served the published site** uses the sender's own
   connections: its Cloudflare hosting connection for the Pages project, its
   generated addresses, DNS records and Bulk Redirect entries, and its GitHub
@@ -588,12 +591,17 @@ old id reserved in the sending Organization.
 
 A transfer moves in bounded parts (at most a few hundred document operations
 or 20 seconds per request), and each part is recorded, so an interrupted
-transfer continues where it stopped. The portal and the API continue it on
-request. After it has completed, a scheduled task (`site_transfer_upkeep` in
-the scheduler you already run) removes what is left in the sender, retries
-what could not be removed every six hours, ends the forwarding and deletes the
-backup when its retention ends. Continuing a completed transfer runs the same
-task at once.
+transfer continues where it stopped. A scheduled task (`site_transfer_run` in
+the scheduler you already run) continues an accepted or cancelled transfer by
+itself: 30 seconds after a part, two minutes after a wait that clears on its
+own (a running publication, unreachable storage), 30 minutes after a refusal
+that needs someone. The portal and the API run the next part at once on
+request. After it has completed or been cancelled, a second task
+(`site_transfer_upkeep`) removes what is left in the sender, retries what
+could not be removed every six hours, delivers form posts still held, ends the
+forwarding and deletes the backup when its retention ends. Continuing a
+completed transfer runs the same task at once. With
+`TYPEROLL_SCHEDULED_WORK=hold`, the upkeep deletes no stored files.
 
 ### Operator API and deployment hooks
 
@@ -604,24 +612,26 @@ Each names the acting administrator (`operator: { id, email }`); refusals by the
 transfer rules are results `{ ok: false, status, code, error, details }`, not
 errors:
 
-| Method                           | What it does                                                                                                                                                                      |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listSiteTransfers`              | `{ operator, orgId?, status?, limit? }`: transfers of one Organization (either side) or all, newest first.                                                                        |
-| `getSiteTransfer`                | `{ operator, transferId }`: the transfer, whether the site still matches it, and both Organizations' history.                                                                     |
-| `readSiteTransferInventory`      | `{ operator, orgId, siteId, targetOrgId, submissions? }`: the inventory an owner would read.                                                                                      |
-| `proposeSiteTransfer`            | `{ operator, authority, orgId, siteId, targetOrgId, submissions }`: propose on the sender's behalf; the receiver still accepts.                                                   |
-| `executeSiteTransfer`            | `{ operator, authority, transferId, newSiteId?, hostingGroupId? }`: execute a pending transfer the receiver has not accepted in Typeroll, then `continueSiteTransfer` until done. |
-| `continueSiteTransfer`           | `{ operator, transferId }`: the next part of a transfer under way; on a completed one, the removal from the sender again.                                                         |
-| `cancelSiteTransfer`             | `{ operator, transferId, reason }`: cancel before the move.                                                                                                                       |
-| `confirmSiteTransferDomainMoved` | `{ operator, authority, transferId, domain }`: after completion, the sender's custom domain moved elsewhere; what served it is removed once the receiver has published.           |
+| Method                           | What it does                                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listSiteTransfers`              | `{ operator, orgId?, status?, limit? }`: transfers of one Organization (either side) or all, newest first.                                                                                |
+| `getSiteTransfer`                | `{ operator, transferId }`: the transfer, whether the site still matches it, and both Organizations' history.                                                                             |
+| `readSiteTransferInventory`      | `{ operator, orgId, siteId, targetOrgId, submissions? }`: the inventory an owner would read.                                                                                              |
+| `proposeSiteTransfer`            | `{ operator, authority, orgId, siteId, targetOrgId, submissions }`: propose on the sender's behalf; the receiver still accepts.                                                           |
+| `executeSiteTransfer`            | `{ operator, authority, transferId, newSiteId?, hostingGroupId? }`: execute a pending transfer the receiver has not accepted in Typeroll, then `continueSiteTransfer` until done.         |
+| `continueSiteTransfer`           | `{ operator, transferId }`: the next part of a transfer under way; on a completed one, the removal from the sender again.                                                                 |
+| `cancelSiteTransfer`             | `{ operator, transferId, reason }`: cancel a pending transfer, or roll back an executing one until access is revoked after the verification (`site_transfer_committed` later).            |
+| `confirmSiteTransferDomainMoved` | `{ operator, authority, transferId, domain }`: after completion, the sender's custom domains moved elsewhere (checked live); what served them is removed once the receiver has published. |
 
 `authority` is `{ reason, evidence: { kind, reference, note? } }`, where `kind`
 is `both_parties_approval` (both approved outside Typeroll) or
 `authority_decision`, and `reference` says where the evidence is kept. Both
-land in the transfer history of the two Organizations. An executing operator is
-not refused when the site changed since the proposal; every other rule (the
-blockers, a free site id, the receiver's media storage, the freeze and the wait
-for running publications) applies as in the portal.
+land in the transfer history of the two Organizations. Executing is refused
+when the site changed since the proposal (`site_transfer_inventory_changed`):
+the parties approved that inventory, not whatever the site holds now. Every
+other rule (the blockers, a free site id, the receiver's media storage, the
+freeze and the wait for running publications and media work) applies as in
+the portal.
 
 A deployment that keeps its own records per Organization and site registers a
 hook from its Worker entry, which runs after the documents have moved and
