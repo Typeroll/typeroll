@@ -137,6 +137,15 @@ export async function executeScheduledWork(id: string, generation?: string, now 
         await postpone(work, path, current.generation, retryAt);
         return result;
       }
+    } else if (current.kind === 'site_transfer_upkeep') {
+      // Written by lib/site-transfer/upkeep.ts after a site moved: removes what
+      // is due in the source Organization and keeps the backup's retention.
+      const { runScheduledSiteTransferUpkeep } = await import('../site-transfer/upkeep');
+      const next = await runScheduledSiteTransferUpkeep(String(current.payload.transfer_id ?? ''), now.valueOf());
+      if (next !== null) {
+        await postpone(work, path, current.generation, next);
+        return result;
+      }
     } else if (current.kind === 'media_chain') {
       // One delivery of a media chain (publishing/media-migration-queue.ts); the chain record drops superseded ones.
       const { deliverMediaMigration } = await import('../publishing/media-migration-queue');

@@ -11,6 +11,8 @@
 //                    posts wait (site-transfer marker on the site document);
 //   drain            wait while a publication is queued, running or waiting
 //                    (any job holding a publication target counts as busy);
+//   backup           a complete backup of the frozen site (backup.ts), read
+//                    back and verified; nothing after it runs without one;
 //   export_submissions  `export_then_delete`: export the submissions for the
 //                    source before anything is removed;
 //   revoke_access    revoke site API keys and shares, drop the source's member
@@ -18,25 +20,34 @@
 //   copy_documents   copy every document beneath the site to the target path
 //                    (same store object: the target's ownership row names the
 //                    source's uid), rewriting organization and site ids;
-//   remove_source    delete the source's documents, first re-copying any that
-//                    changed after they were copied (a late background write).
-//                    It runs before the steps below change target documents
-//                    on purpose, so a re-copy never undoes them;
 //   copy_media       copy files in the source's own R2 storage to the target's
 //                    and point the target's records at them;
 //   write_site       write the target's site document, still frozen;
 //   write_indexes    member indexes, mail routes and unsubscribe links for the target;
-//   finalize         delete the source site document, install the forwarding
-//                    hold for tokens in pages the source still serves;
+//   verify           compare the target with the source (verify.ts): every
+//                    document, the media files in the target's storage,
+//                    submissions, members, forwarding. A failure stops here,
+//                    with nothing removed, and the next run copies again;
+//                    a pass records what to remove from the source (upkeep.ts);
+//   remove_source    only after a passed verification: compare every source
+//                    document with its target once more, then delete the
+//                    source's documents. A document that changed after the
+//                    verification stops the removal and sends the transfer
+//                    back to copy and verify again;
+//   finalize         delete the source site document; the forwarding hold for
+//                    tokens in pages the source still serves is in place;
 //   hooks            deployment hooks (hooks.ts), e.g. Cloud app bindings;
 //   unfreeze         lift the freeze, send pending invites again, complete.
+//
+// After completion the upkeep (upkeep.ts) removes the rest from the source:
+// files right away, serving resources once the target serves the site.
 
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   SITE_TRANSFER_STEPS, paths, siteMemberIndexKey, siteTransferPaths,
   type DeployJob, type ExtensionInstallation, type Member, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
-  type SiteTransferExecution, type SiteTransferHold, type SiteTransferStep,
+  type SiteTransferBackup, type SiteTransferCleanup, type SiteTransferExecution, type SiteTransferHold, type SiteTransferStep, type SiteTransferVerification,
 } from '@typeroll/shared';
 import { getDocuments, getStore } from '../datastore';
 import { revokeApiKey } from '../api-keys';
@@ -53,6 +64,10 @@ import { relativePath, rewriteDocument, targetPath, targetSiteDocument, type Tra
 import { copySiteMedia } from './media';
 import { exportSubmissionsSlice, readSubmissionsExportHeader } from './submissions-export';
 import { runSiteTransferHooks } from './hooks';
+import { chunkedDestination } from '../packages/package-storage';
+import { backupSlice, deleteBackupParts, newBackupSummary } from './backup';
+import { compareContext, compareDocument, newVerification, verifySlice, type CompareContext } from './verify';
+import { planSourceCleanup, runSiteTransferUpkeep } from './upkeep';
 
 /** Store operations one call may spend before answering 202. */
 export const SITE_TRANSFER_OPERATION_BUDGET = 400;
@@ -82,6 +97,8 @@ interface Run {
   deadline: number;
   now: () => number;
   inviteActor: SiteMemberActor | null;
+  /** The backup, verification and cleanup records, written with the progress. */
+  state: { backup: SiteTransferBackup | null; verification: SiteTransferVerification | null; cleanup: SiteTransferCleanup | null };
 }
 
 const exhausted = (run: Run) => run.ops >= run.budget || run.now() >= run.deadline;
@@ -117,8 +134,27 @@ async function save(run: Run, extra: Record<string, unknown> = {}, release = fal
   run.execution.lease_id = release ? null : run.lease;
   run.execution.lease_until = release ? 0 : run.now() + LEASE_MS;
   const won = await getStore().compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(run.transfer.id),
-    current => current.execution?.lease_id === run.lease, { execution: run.execution, ...extra });
+    current => current.execution?.lease_id === run.lease, { execution: run.execution, ...run.state, ...extra });
   if (!won) throw new LeaseLost();
+}
+
+/**
+ * Start a record afresh. The stores merge nested maps on update, so the
+ * earlier attempt's record is cleared first; otherwise its counts would stay.
+ */
+async function resetState<K extends keyof Run['state']>(run: Run, key: K, value: Run['state'][K]): Promise<void> {
+  run.state[key] = null;
+  await save(run);
+  run.state[key] = value;
+}
+
+const indexOfStep = (step: SiteTransferStep) => SITE_TRANSFER_STEPS.indexOf(step);
+
+/** Send the transfer back to copy again (and so to verify again); the source is untouched. */
+function backToCopy(run: Run): void {
+  run.execution.step = 'copy_documents';
+  run.execution.done = run.execution.done.filter(step => indexOfStep(step) < indexOfStep('copy_documents'));
+  run.execution.cursor = null;
 }
 
 async function finishStep(run: Run, step: SiteTransferStep): Promise<void> {
@@ -180,6 +216,45 @@ async function exportSubmissions(run: Run): Promise<boolean> {
   run.execution.counts.exported += slice.exported;
   run.execution.cursor = slice.cursor;
   return slice.done;
+}
+
+async function backup(run: Run): Promise<boolean> {
+  if (run.state.backup?.status === 'verified') return true;
+  const { fromOrg, fromSite } = run.ids;
+  const site = await getStore().getDoc<Site>(paths.site(fromOrg, fromSite));
+  if (!site) throw new SiteTransferError('The site no longer exists in the source Organization.', 409, 'site_not_found');
+  if (!run.state.backup || run.state.backup.status === 'failed') {
+    // A new attempt: remove what an earlier one wrote, so the parts are exactly this backup's.
+    for (;;) {
+      const cleared = await deleteBackupParts(fromOrg, run.transfer.id);
+      run.ops += 5;
+      if (cleared) break;
+      if (exhausted(run)) return false;
+    }
+    const storage = (await chunkedDestination(fromOrg)).provider as SiteTransferBackup['storage'];
+    await resetState(run, 'backup', newBackupSummary(run.now(), (run.state.backup?.attempt ?? 0) + 1, storage));
+    run.execution.cursor = null;
+  }
+  const summary = run.state.backup!;
+  for (;;) {
+    const slice = await backupSlice({
+      transferId: run.transfer.id, orgId: fromOrg, site, backup: summary,
+      cursor: run.execution.cursor ?? null, budget: Math.max(1, run.budget - run.ops), now: run.now(),
+    });
+    run.ops += Math.max(1, slice.operations);
+    run.execution.cursor = slice.cursor;
+    if (slice.cursor === null) {
+      if (summary.status !== 'verified' || summary.problems.length) {
+        summary.status = 'failed';
+        await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'backup_failed', detail: summary.problems.slice(0, 5).join(' ') || null }, run.now());
+        throw new SiteTransferError(`The backup could not be verified: ${summary.problems.slice(0, 3).join(' ')} Nothing has moved. Continue the transfer to take the backup again.`, 409, 'site_transfer_backup_failed', { retryable: true, problems: summary.problems.slice(0, 25) });
+      }
+      await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'backup_verified', detail: `${summary.documents} documents and ${summary.media_objects} media files, ${summary.bytes} bytes in ${summary.parts} parts (${summary.digest}). Kept until ${summary.expires_at.slice(0, 10)}.` }, run.now());
+      return true;
+    }
+    if (exhausted(run)) return false;
+    await save(run);
+  }
 }
 
 async function revokeAccess(run: Run): Promise<boolean> {
@@ -325,37 +400,107 @@ async function writeIndexes(run: Run): Promise<boolean> {
   return true;
 }
 
+/**
+ * Stop when a source document no longer matches what was verified: it changed
+ * after the verification (a late background write). Nothing of it is deleted;
+ * the transfer goes back to copy and verify again.
+ */
+async function assertUnchanged(run: Run, ctx: CompareContext, page: string[]): Promise<void> {
+  const moved = page.map(path => ({ path, handling: handlingOf(run, path) })).filter(item => item.handling !== 'source');
+  if (!moved.length) return;
+  const [sources, targets] = await Promise.all([
+    getDocuments<Record<string, unknown>>(moved.map(item => item.path)),
+    getDocuments<Record<string, unknown>>(moved.map(item => targetPath(item.path, run.ids))),
+  ]);
+  run.ops += 2;
+  const changed = moved.filter((item, index) => {
+    const source = sources[index];
+    if (!source) return false;
+    const result = compareDocument(ctx, relativePath(item.path, run.ids), item.handling as 'move' | 'history', source, targets[index] ?? null);
+    return result === 'missing' || result === 'mismatched';
+  }).map(item => relativePath(item.path, run.ids));
+  if (!changed.length) return;
+  const report = run.state.verification!;
+  report.status = 'failed';
+  for (const path of changed.slice(0, 5)) if (report.problems.length < 25) report.problems.push({ kind: 'source_changed', path, message: `${path} changed in the source after the target was verified.` });
+  backToCopy(run);
+  await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'verification_failed', detail: `Changed after verification: ${changed.slice(0, 5).join(', ')}.` }, run.now());
+  throw new SiteTransferError(`${changed.length} document${changed.length === 1 ? '' : 's'} of the source changed after the target was verified (${changed.slice(0, 3).join(', ')}). Nothing more was removed. Continue the transfer to copy and verify again.`, 409, 'source_changed_after_verification', { retryable: true, documents: changed.slice(0, 25) });
+}
+
+async function verify(run: Run): Promise<boolean> {
+  const store = getStore();
+  if (run.state.verification?.status === 'passed' && run.state.cleanup) return true;
+  const source = await store.getDoc<Site>(paths.site(run.ids.fromOrg, run.ids.fromSite));
+  if (!source) throw new SiteTransferError('The source site document is missing, so the target cannot be verified against it.', 409, 'site_not_found');
+  const current = run.state.verification;
+  if (!current || current.status !== 'in_progress') {
+    await resetState(run, 'verification', newVerification(run.now(), (current?.attempt ?? 0) + 1, run.transfer.submissions));
+    run.execution.cursor = null;
+  }
+  const report = run.state.verification!;
+  for (;;) {
+    if (report.status === 'in_progress') {
+      const slice = await verifySlice({
+        transferId: run.transfer.id, ids: run.ids, submissions: run.transfer.submissions, sourceStorage: run.transfer.source_storage ?? null,
+        report, cursor: run.execution.cursor ?? null, budget: Math.max(1, run.budget - run.ops), now: run.now(),
+        forwardingHold: () => ensureForwardingHold(run, source),
+      });
+      run.ops += Math.max(1, slice.operations);
+      run.execution.cursor = slice.cursor;
+      if (slice.cursor !== null) {
+        if (exhausted(run)) return false;
+        await save(run);
+        continue;
+      }
+    }
+    if (report.status !== 'passed') {
+      const problems = report.problems.slice(0, 3).map(problem => problem.message).join(' ');
+      backToCopy(run);
+      await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'verification_failed', detail: report.problems.slice(0, 5).map(problem => problem.message).join(' ') || null }, run.now());
+      throw new SiteTransferError(`The target did not pass verification: ${problems || 'see the verification report.'} Nothing was removed from the source. Continue the transfer to copy again and verify anew.`, 409, 'site_transfer_verification_failed', { retryable: true, problems: report.problems.slice(0, 25) });
+    }
+    // What to remove from the source, read while it is all still there.
+    const plan = await planSourceCleanup(run.transfer, run.ids, { ...source, id: run.ids.fromSite }, run.now());
+    if (run.state.cleanup) await resetState(run, 'cleanup', plan);
+    else run.state.cleanup = plan;
+    await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'verified', detail: `Attempt ${report.attempt}: ${Object.values(report.collections).reduce((sum, counts) => sum + counts.matched, 0)} documents and ${report.media.matched} media files match.` }, run.now());
+    return true;
+  }
+}
+
 async function removeSource(run: Run): Promise<boolean> {
+  // Never without a passed verification of exactly this copy.
+  if (run.state.verification?.status !== 'passed') {
+    backToCopy(run);
+    throw new SiteTransferError('The target has not passed verification, so nothing is removed from the source. Continue the transfer to copy and verify.', 409, 'site_transfer_not_verified', { retryable: true });
+  }
   if (run.transfer.submissions === 'export_then_delete' && !(await readSubmissionsExportHeader(run.ids.fromOrg, run.transfer.id))?.complete) {
     throw new SiteTransferError('The export of the form submissions is not complete, so nothing is removed from the source.', 409, 'submissions_export_incomplete');
   }
   const store = getStore();
+  const ctx = await compareContext(run.ids, run.transfer.submissions);
+  // First compare everything once more, so a change is found before anything is deleted.
+  let cursor = run.execution.cursor ?? 'check:';
+  while (cursor.startsWith('check:')) {
+    const limit = Math.max(1, Math.min(PAGE, Math.floor((run.budget - run.ops) / 2)));
+    const page = await sourcePage(run, cursor.slice(6) || null, limit);
+    run.ops++;
+    await assertUnchanged(run, ctx, page);
+    cursor = page.length < limit ? 'delete:' : `check:${page[page.length - 1]}`;
+    run.execution.cursor = cursor;
+    if (cursor !== 'delete:') {
+      if (exhausted(run)) return false;
+      await save(run);
+    }
+  }
   for (;;) {
     const limit = Math.max(1, Math.min(PAGE, Math.floor((run.budget - run.ops) / 3)));
     const page = await sourcePage(run, null, limit);
     run.ops++;
     if (!page.length) return true;
-    const kinds = page.map(path => ({ path, handling: handlingOf(run, path) }));
-    const moved = kinds.filter(item => item.handling !== 'source');
-    const [sources, targets] = await Promise.all([
-      getDocuments<Record<string, unknown>>(moved.map(item => item.path)),
-      getDocuments<Record<string, unknown>>(moved.map(item => targetPath(item.path, run.ids))),
-    ]);
-    run.ops += 2;
-    for (const [index, item] of moved.entries()) {
-      const source = sources[index];
-      if (!source) continue;
-      // Written after it was copied (a background job, a late provider event): copy it again first.
-      const wanted = rewriteDocument(source, run.ids, item.handling as 'move' | 'history');
-      const current = targets[index];
-      const { id: _id, ...currentData } = current ?? {};
-      void _id;
-      if (!current || !isDeepStrictEqual(currentData, wanted)) {
-        await store.setDoc(targetPath(item.path, run.ids), wanted);
-        run.ops++;
-      }
-    }
-    for (const item of kinds) { await store.deleteDoc(item.path); run.ops++; run.execution.counts.removed++; }
+    await assertUnchanged(run, ctx, page);
+    for (const path of page) { await store.deleteDoc(path); run.ops++; run.execution.counts.removed++; }
     if (exhausted(run)) return false;
     await save(run);
   }
@@ -375,19 +520,28 @@ async function previousHosts(orgId: string, site: Site & { id: string }): Promis
   return [...hosts].sort();
 }
 
+/** The forwarding hold for tokens in pages the source still serves (written at verification, kept by finalize). */
+async function ensureForwardingHold(run: Run, source: (Site & { id: string }) | null): Promise<SiteTransferHold> {
+  const store = getStore();
+  const { fromOrg, fromSite, toOrg, toSite } = run.ids;
+  const holdPath = siteTransferPaths.hold(fromOrg, fromSite);
+  const existing = await store.getDoc<SiteTransferHold>(holdPath);
+  if (existing) return existing;
+  const now = new Date(run.now()).toISOString();
+  const hold: SiteTransferHold = {
+    kind: 'forwarding', transfer_id: run.transfer.id, org_id: fromOrg, site_id: fromSite, created_at: now,
+    to_org_id: toOrg, to_site_id: toSite, previous_hosts: source ? await previousHosts(fromOrg, source) : [], completed_at: now, retire_after: null,
+  };
+  await store.setDoc(holdPath, hold as unknown as Record<string, unknown>);
+  run.ops += 2;
+  return hold;
+}
+
 async function finalize(run: Run): Promise<boolean> {
   const store = getStore();
   const { fromOrg, fromSite, toOrg, toSite } = run.ids;
   const source = await store.getDoc<Site>(paths.site(fromOrg, fromSite));
-  const now = new Date(run.now()).toISOString();
-  const holdPath = siteTransferPaths.hold(fromOrg, fromSite);
-  if (!(await store.getDoc<SiteTransferHold>(holdPath))) {
-    const hold: SiteTransferHold = {
-      kind: 'forwarding', transfer_id: run.transfer.id, org_id: fromOrg, site_id: fromSite, created_at: now,
-      to_org_id: toOrg, to_site_id: toSite, previous_hosts: source ? await previousHosts(fromOrg, source) : [], completed_at: now, retire_after: null,
-    };
-    await store.setDoc(holdPath, hold as unknown as Record<string, unknown>);
-  }
+  await ensureForwardingHold(run, source);
   if (source) await store.deleteDoc(paths.site(fromOrg, fromSite));
   // The source's ownership row stays (with where the site went), so its id keeps naming the same object.
   const owner = await store.getDoc(ownerPath(fromOrg, fromSite));
@@ -437,9 +591,30 @@ async function unfreeze(run: Run): Promise<boolean> {
 }
 
 const STEPS: Record<SiteTransferStep, (run: Run) => Promise<boolean>> = {
-  freeze, drain, export_submissions: exportSubmissions, revoke_access: revokeAccess, copy_documents: copyDocuments, copy_media: copyMedia,
-  write_site: writeSite, write_indexes: writeIndexes, remove_source: removeSource, finalize, hooks, unfreeze,
+  freeze, drain, backup, export_submissions: exportSubmissions, revoke_access: revokeAccess, copy_documents: copyDocuments, copy_media: copyMedia,
+  write_site: writeSite, write_indexes: writeIndexes, verify, remove_source: removeSource, finalize, hooks, unfreeze,
 };
+
+/**
+ * What every step after the backup, and after the verification, requires.
+ * A step never runs past a missing guarantee: it goes back to where the
+ * guarantee is made (the source is untouched until remove_source).
+ */
+function assertGuarantees(run: Run): void {
+  const step = run.execution.step as SiteTransferStep;
+  if (indexOfStep(step) > indexOfStep('backup') && run.state.backup?.status !== 'verified') {
+    if (indexOfStep(step) > indexOfStep('remove_source')) throw new SiteTransferError('The transfer has no verified backup.', 409, 'site_transfer_backup_missing');
+    run.execution.step = 'backup';
+    run.execution.done = run.execution.done.filter(done => indexOfStep(done) < indexOfStep('backup'));
+    run.execution.cursor = null;
+    throw new SiteTransferError('The transfer has no verified backup, so it continues with the backup.', 409, 'site_transfer_backup_missing', { retryable: true });
+  }
+  if (indexOfStep(step) > indexOfStep('verify') && run.state.verification?.status !== 'passed') {
+    if (indexOfStep(step) > indexOfStep('remove_source')) throw new SiteTransferError('The transfer has no passed verification.', 409, 'site_transfer_not_verified');
+    backToCopy(run);
+    throw new SiteTransferError('The target has not passed verification, so nothing is removed from the source. Continue the transfer to copy and verify.', 409, 'site_transfer_not_verified', { retryable: true });
+  }
+}
 
 async function complete(run: Run): Promise<void> {
   const store = getStore();
@@ -449,6 +624,8 @@ async function complete(run: Run): Promise<void> {
   const active = await store.getDoc<{ transfer_id?: string }>(siteTransferPaths.active(run.ids.fromOrg, run.ids.fromSite));
   if (active?.transfer_id === run.transfer.id) await store.deleteDoc(siteTransferPaths.active(run.ids.fromOrg, run.ids.fromSite));
   await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'completed', detail: run.execution.notes.join(' ') || null }, run.now());
+  // What can go from the source right away goes now; the rest is scheduled.
+  await runSiteTransferUpkeep(run.transfer.id, { now: run.now() }).catch(error => console.error(`[site-transfer] the first upkeep of ${run.transfer.id} failed:`, error));
 }
 
 /**
@@ -491,10 +668,12 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
     deadline: now() + (options.timeBudgetMs ?? SITE_TRANSFER_TIME_BUDGET_MS),
     now,
     inviteActor: options.inviteActor ?? null,
+    state: { backup: transfer.backup ?? null, verification: transfer.verification ?? null, cleanup: transfer.cleanup ?? null },
   };
   try {
     while (run.execution.step !== 'done') {
       const step = run.execution.step;
+      assertGuarantees(run);
       const finished = await STEPS[step](run);
       if (finished) await finishStep(run, step);
       if ((run.execution.step as SiteTransferExecution['step']) === 'done') break;

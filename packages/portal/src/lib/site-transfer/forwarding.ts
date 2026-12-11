@@ -43,7 +43,7 @@ export async function resolveSiteForwarding(orgId: string, siteId: string, now =
 }
 
 /** When the target first published the site to production after the transfer, or null. */
-async function firstPublicationAfter(orgId: string, siteId: string, after: number): Promise<number | null> {
+export async function firstPublicationAfter(orgId: string, siteId: string, after: number): Promise<number | null> {
   const jobs = await getStore().listDocs<DeployJob>(paths.deploys(orgId, siteId), { filters: [{ field: 'status', op: '==', value: 'succeeded' }] });
   const times = jobs
     .filter(job => job.environment === 'production' && !(job as { dry_run?: boolean }).dry_run)

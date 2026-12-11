@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ReadWriteStore } from '../datastore';
 
 export const WORK_COLLECTION = 'scheduled_work';
-export type WorkKind = 'page_schedule' | 'site_publish' | 'publication' | 'build_result' | 'build_continue' | 'form_partial_abandoned' | 'form_webhook_retry' | 'organization_access_notice' | 'domain_serving_check' | 'workflow_chunk' | 'deploy_dispatch' | 'media_chain' | 'application_email_queue';
+export type WorkKind = 'page_schedule' | 'site_publish' | 'publication' | 'build_result' | 'build_continue' | 'form_partial_abandoned' | 'form_webhook_retry' | 'organization_access_notice' | 'domain_serving_check' | 'workflow_chunk' | 'deploy_dispatch' | 'media_chain' | 'application_email_queue' | 'site_transfer_upkeep';
 export interface ScheduledWork {
   kind: WorkKind;
   source: string;

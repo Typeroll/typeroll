@@ -1,6 +1,7 @@
 // The inventory of a site transfer: what moves to the target Organization,
 // what stays with the source, what is revoked and what the target has to
-// connect again, plus what blocks the transfer. Read-only.
+// connect again, what the backup taken before the move holds and what is
+// removed from the source afterwards, plus what blocks the transfer. Read-only.
 //
 // Both parties approve one inventory, fingerprinted as `digest`. Content
 // keeps changing while a proposal waits (pages are edited, forms receive
@@ -10,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import {
-  isArchivedSite, paths, siteDnsPaths, siteTransferFrozen, siteTransferPaths,
+  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_FORWARDING_GRACE_DAYS, isArchivedSite, paths, siteDnsPaths, siteTransferFrozen, siteTransferPaths,
   type Extension, type ExtensionInstallation, type Media, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
   type SiteTransferBlocker, type SiteTransferInventory, type SiteTransferItem, type SiteTransferSubmissions,
 } from '@typeroll/shared';
@@ -107,7 +108,7 @@ export async function buildTransferInventory(input: {
     { kind: 'content', count: documents.total, message: 'Pages, partials, menus, versions, content types, templates, block types, design, settings and revisions move with the site and keep their ids.' },
   ];
   if (media.length || fonts.length) moves.push({ kind: 'media', count: media.length + fonts.length, message: storageRecords
-    ? `Media and font files are copied to the target Organization's R2 storage (${plural(storageRecords, 'file')} with their prepared variants). The copies in this Organization's storage stay until you delete them.`
+    ? `Media and font files are copied to the target Organization's R2 storage (${plural(storageRecords, 'file')} with their prepared variants). Once the target is verified, the originals in this Organization's storage are deleted; the public copies the published site serves go once the target serves the site.`
     : 'Media and font records move with the site; their files are in platform storage and need no copy.' });
   moves.push(submissions === 'follow'
     ? { kind: 'form_submissions', count: submissionCount, message: 'Forms and their existing submissions move to the target.' }
@@ -120,13 +121,13 @@ export async function buildTransferInventory(input: {
   const stays: SiteTransferItem[] = [];
   if (site.publishing_mode !== 'hosted') {
     const generated = generatedCloudflareNames(orgId, site.id);
-    stays.push({ kind: 'published_deployment', name: site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generated.pages_project, message: 'The site\'s published deployment in this Organization\'s hosting account keeps serving the last publication, unchanged, until the target publishes the site and moves the domain. Delete it here once the target has cut over.' });
-    if (site.domain) stays.push({ kind: 'custom_domain', name: site.domain, message: `The custom domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} is not moved. It keeps pointing at the deployment above until the target sets it up in its own publishing and cuts over; nothing changes for visitors before that.` });
-    if (site.git_repository || (documents.collections.deploys ?? 0) > 0) stays.push({ kind: 'git_repository', name: site.git_repository ?? generated.pages_project, message: 'The repository with the generated source stays in this Organization\'s GitHub account. The target publishes from its own.' });
+    stays.push({ kind: 'published_deployment', name: site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generated.pages_project, message: 'The site\'s published deployment in this Organization\'s hosting account keeps serving the last publication, unchanged, until the target publishes the site and, if it serves a custom domain, the domain has moved. Then Typeroll deletes it (see "Removed from this Organization").' });
+    if (site.domain) stays.push({ kind: 'custom_domain', name: site.domain, message: `The custom domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} is not moved. It keeps pointing at the deployment above until the target sets it up in its own publishing and cuts over; nothing changes for visitors before that. If the target does not take the domain over, confirm here once it points elsewhere, so the deployment can be removed.` });
+    if (site.git_repository || (documents.collections.deploys ?? 0) > 0) stays.push({ kind: 'git_repository', name: site.git_repository ?? generated.pages_project, message: 'The repository with the generated source stays in this Organization\'s GitHub account until the target serves the site; then Typeroll deletes it. The target publishes from its own.' });
   }
   stays.push(
     { kind: 'connections', message: 'Organization connections (GitHub, Cloudflare), Hosting Groups, the build engine, organization API keys and billing stay with this Organization.' },
-    { kind: 'publishing_history', message: 'Deployment history and publishing state stay with this Organization and are removed from the site.' },
+    { kind: 'publishing_history', message: 'The backup keeps the site\'s deployment history and publishing state for this Organization; the target starts its own.' },
     { kind: 'organization_members', message: 'Members of this Organization lose access to the site unless they are site members or members of the target.' },
   );
 
@@ -152,6 +153,23 @@ export async function buildTransferInventory(input: {
   }
   if (installations.length) needs.push({ kind: 'app_bindings', message: 'Apps that keep their own records per Organization and site are told about the move; some may ask the target to connect them again.' });
 
+  const backup: SiteTransferItem[] = [
+    { kind: 'backup_documents', count: documents.total + 1, message: 'Before anything moves, Typeroll takes a complete backup of the frozen site: every document (all versions and revisions, settings, forms, submissions, members and invites, apps, audit trails) and the site document, checked by count and sha256 before the transfer continues.' },
+    { kind: 'backup_media', count: media.length + fonts.length, message: 'Every media and font file under the site\'s storage prefixes, byte for byte, with its sha256.' },
+    { kind: 'backup_retention', message: `The backup is kept in this Organization's storage (or the platform's private storage) for ${SITE_TRANSFER_BACKUP_RETENTION_DAYS} days, then deleted automatically. Owners and administrators of this Organization can download it; the target sees its summary.` },
+  ];
+  const removed: SiteTransferItem[] = [
+    { kind: 'source_documents', count: documents.total + 1, message: 'Once the target has passed verification (every document, media file, submission, member and the forwarding compared), the site\'s documents, indexes and DNS binding are deleted here. A failed verification removes nothing.' },
+  ];
+  if (storageRecords) removed.push({ kind: 'private_media', count: storageRecords, message: 'The site\'s original files in this Organization\'s R2 storage are deleted right after the verification; the target has its own copies.' });
+  if (site.publishing_mode !== 'hosted') {
+    removed.push({ kind: 'serving_resources', message: 'Once the target has published the site and serves its custom domain (or you confirmed the domain moved): the public copies of the files, the Cloudflare Pages project Typeroll created for the site with its generated addresses and DNS records, the generated Git repository, the site\'s domain claims and Bulk Redirect entries are removed, and caches purged.' });
+  }
+  removed.push(
+    { kind: 'forwarding_alias', message: `Forwarding of forms, analytics and apps ends ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first publishes; the site id stays reserved here, holding no data.` },
+    { kind: 'remaining_items', message: 'Anything Typeroll cannot remove (a connection or permission this Organization no longer has, a resource it did not create) is listed as remaining with what to do, and tried again every few hours. The transfer reports clean only when nothing is left.' },
+  );
+
   const fingerprint = {
     organization_id: orgId,
     site: site.id,
@@ -167,7 +185,7 @@ export async function buildTransferInventory(input: {
     apps: installations.map(app => `${app.id}:${app.extension_id}`).sort(),
     storage_copy: storageRecords > 0,
     blockers: blockers.map(blocker => blocker.code).sort(),
-    lists: [moves, stays, revoked, needs].map(list => list.map(item => ({ kind: item.kind, name: item.name ?? null, message: item.message }))),
+    lists: [moves, stays, revoked, needs, backup, removed].map(list => list.map(item => ({ kind: item.kind, name: item.name ?? null, message: item.message }))),
   };
   const digest = `sha256:${createHash('sha256').update(canonical(fingerprint)).digest('hex')}`;
   const inventory: SiteTransferInventory = {
@@ -178,7 +196,7 @@ export async function buildTransferInventory(input: {
     target_organization_name: target?.name ?? input.targetOrgId,
     submissions,
     status: blockers.length ? 'blocked' : 'ready',
-    moves, stays, revoked, needs_reconnect: needs,
+    moves, stays, revoked, needs_reconnect: needs, backup, removed_from_source: removed,
     members: members.map(member => ({ user_id: member.id, email: member.email, role: member.role })).sort((a, b) => a.email.localeCompare(b.email)),
     documents,
     blockers,

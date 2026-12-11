@@ -108,6 +108,23 @@ export function transferView(transfer: StoredTransfer, viewerOrg: string | null,
     } : null,
     completed_at: transfer.completed_at ?? null,
     notification: transfer.notification ?? null,
+    backup: transfer.backup ? {
+      ...transfer.backup,
+      // Only the source downloads it; the target sees what it holds.
+      download: viewerOrg === null || sideOf(transfer, viewerOrg) === 'source'
+        ? (transfer.backup.status === 'verified' || transfer.backup.status === 'failed') && Date.parse(transfer.backup.expires_at) > now
+        : false,
+    } : null,
+    verification: transfer.verification ?? null,
+    cleanup: transfer.cleanup ? {
+      status: transfer.cleanup.status,
+      items: transfer.cleanup.items,
+      live_custom_host: transfer.cleanup.plan.live_custom_host,
+      serving_released: transfer.cleanup.serving_released ?? null,
+      domain_moved_confirmed: transfer.cleanup.domain_moved_confirmed ?? null,
+      next_run_at: transfer.cleanup.next_run_at ?? null,
+      updated_at: transfer.cleanup.updated_at,
+    } : null,
   };
 }
 export type SiteTransferView = ReturnType<typeof transferView>;

@@ -11,6 +11,9 @@
 //   - Either party cancels (the target declines) before execution. A pending
 //     transfer expires after SITE_TRANSFER_TTL_DAYS.
 //   - Accepting starts execution (execute.ts); either party continues it.
+//     Continuing a completed transfer runs its upkeep (upkeep.ts): what is
+//     due in the source is removed and what remains is reported again. The
+//     source confirms when its custom domain moved elsewhere.
 //   - A platform administrator may view, cancel before execution, continue,
 //     and execute on both parties' approval outside Typeroll or an
 //     authority's decision, with a reason and evidence, audited in both
@@ -34,6 +37,7 @@ import {
 } from './core';
 import { buildTransferInventory } from './inventory';
 import { runSiteTransfer, type RunOptions, type SiteTransferOutcome } from './execute';
+import { confirmDomainMoved, runSiteTransferUpkeep } from './upkeep';
 
 const DAY = 86_400_000;
 const REASON_MAX = 500;
@@ -359,9 +363,48 @@ export async function continueSiteTransfer(input: { transferId: string; orgId: s
     if (!sideOf(transfer, input.orgId)) throw new SiteTransferError('Transfer not found', 404, 'site_transfer_not_found');
     await assertMemberRole(input.actor, input.orgId, 'manager', 'Only owners and administrators of the two Organizations can continue a transfer.');
   }
+  if (transfer.status === 'completed') {
+    const fresh = await runSiteTransferUpkeep(transfer.id);
+    return { status: 200, body: { status: 'completed', transfer: transferView(fresh, input.orgId), message: cleanupMessage(fresh) } };
+  }
   // Pending invites are sent by the target's people only.
   const inviteActor = input.orgId === transfer.target_org_id ? input.inviteActor ?? null : null;
   return runSiteTransfer(transfer.id, { ...input.run, viewerOrg: input.orgId, inviteActor });
+}
+
+function cleanupMessage(transfer: StoredTransfer): string {
+  const cleanup = transfer.cleanup;
+  if (!cleanup) return 'The transfer has finished.';
+  const remaining = cleanup.items.filter(item => item.status === 'remaining');
+  switch (cleanup.status) {
+    case 'clean': return 'The transfer has finished and nothing of the site is left in the source Organization.';
+    case 'remaining': return `The transfer has finished. ${remaining.length} item${remaining.length === 1 ? '' : 's'} could not be removed from the source Organization; each says what to do. Typeroll keeps trying.`;
+    case 'waiting_for_target': return 'The transfer has finished. What still serves the published site stays in the source Organization until the target serves the site; then it is removed.';
+    default: return 'The transfer has finished. Typeroll is removing what is left in the source Organization.';
+  }
+}
+
+/**
+ * The source's custom domain no longer points at its own hosting (it moved
+ * to another provider, or was given up): what served it can go once the
+ * target has published. Owners and administrators of the source, or the operator.
+ */
+export async function confirmSiteTransferDomainMoved(input: { transferId: string; orgId: string | null; actor: SiteTransferActor; body?: unknown; now?: number; operator?: boolean }): Promise<SiteTransferOutcome> {
+  const transfer = await readTransfer(input.transferId);
+  if (!input.operator) {
+    if (input.orgId === null || sideOf(transfer, input.orgId) !== 'source') throw new SiteTransferError('Only the sending Organization confirms that its domain moved.', input.orgId && sideOf(transfer, input.orgId) ? 403 : 404, input.orgId && sideOf(transfer, input.orgId) ? 'site_transfer_permission' : 'site_transfer_not_found');
+    await assertMemberRole(input.actor, input.orgId, 'manager', 'Only owners and administrators of the sending Organization can confirm that the domain moved.');
+  }
+  const value = (input.body ?? {}) as Record<string, unknown>;
+  const host = transfer.cleanup?.plan.live_custom_host ?? null;
+  if (value.confirm !== true || (host && value.domain !== host)) {
+    throw new SiteTransferError(`Confirm with { "confirm": true, "domain": "${host ?? ''}" } once the domain no longer points at this Organization's deployment. Its Pages project and repository are deleted once the target has published.`, 400, 'confirmation_required', { domain: host });
+  }
+  const now = input.now ?? Date.now();
+  await confirmDomainMoved(transfer, input.actor, reasonOf(value.reason) || null, now);
+  await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transfer.id, event: 'serving_released', actor: input.actor, detail: `${host} confirmed as moved${reasonOf(value.reason) ? `: ${reasonOf(value.reason)}` : '.'}` }, now);
+  const fresh = await runSiteTransferUpkeep(transfer.id, { now });
+  return { status: 200, body: { status: 'completed', transfer: transferView(fresh, input.orgId, now), message: cleanupMessage(fresh) } };
 }
 
 async function close(transfer: StoredTransfer, status: 'declined' | 'cancelled', actor: SiteTransferActor, reason: string, now: number): Promise<SiteTransferOutcome> {

@@ -18,6 +18,10 @@ export const SITE_TRANSFER_TTL_DAYS = 14;
 export const SITE_TRANSFER_FORWARDING_GRACE_DAYS = 30;
 /** Exports of form submissions the source keeps after an `export_then_delete` transfer. */
 export const SITE_TRANSFER_EXPORT_RETENTION_DAYS = 90;
+/** The complete backup of the site taken before anything moves; deleted automatically afterwards. */
+export const SITE_TRANSFER_BACKUP_RETENTION_DAYS = 30;
+/** How often a completed transfer looks again at what is left in the source (waiting for the target, retries). */
+export const SITE_TRANSFER_UPKEEP_INTERVAL_HOURS = 6;
 
 export type SiteTransferStatus = 'pending' | 'executing' | 'completed' | 'declined' | 'cancelled' | 'expired';
 export const SITE_TRANSFER_TERMINAL: readonly SiteTransferStatus[] = ['completed', 'declined', 'cancelled', 'expired'];
@@ -29,10 +33,15 @@ export const SITE_TRANSFER_SUBMISSION_CHOICES: readonly SiteTransferSubmissions[
 export const isSiteTransferSubmissions = (value: unknown): value is SiteTransferSubmissions =>
   typeof value === 'string' && (SITE_TRANSFER_SUBMISSION_CHOICES as readonly string[]).includes(value);
 
-/** The execution steps, in order. Each is recorded on the transfer when done, so a retry continues. */
+/**
+ * The execution steps, in order. Each is recorded on the transfer when done,
+ * so a retry continues. Backup → copy → verify → remove: nothing in either
+ * Organization changes before the backup is verified (`backup`), and nothing
+ * is removed from the source before the target is verified (`verify`).
+ */
 export const SITE_TRANSFER_STEPS = [
-  'freeze', 'drain', 'export_submissions', 'revoke_access', 'copy_documents', 'remove_source',
-  'copy_media', 'write_site', 'write_indexes', 'finalize', 'hooks', 'unfreeze',
+  'freeze', 'drain', 'backup', 'export_submissions', 'revoke_access', 'copy_documents',
+  'copy_media', 'write_site', 'write_indexes', 'verify', 'remove_source', 'finalize', 'hooks', 'unfreeze',
 ] as const;
 export type SiteTransferStep = typeof SITE_TRANSFER_STEPS[number];
 
@@ -81,6 +90,10 @@ export interface SiteTransferInventory {
   stays: SiteTransferItem[];
   revoked: SiteTransferItem[];
   needs_reconnect: SiteTransferItem[];
+  /** What the backup taken before the move holds, how long it is kept and who can download it. */
+  backup: SiteTransferItem[];
+  /** What is removed from this Organization afterwards, and when. */
+  removed_from_source: SiteTransferItem[];
   /** People who keep access as site members, with their roles. */
   members: Array<{ user_id: string; email: string; role: string }>;
   /** Documents per site collection; informational, not part of the digest (content keeps changing). */
@@ -107,6 +120,94 @@ export interface SiteTransferExecution {
   updated_at: string;
   /** The last refusal that stopped a run (a publication still running, storage unreachable…). */
   waiting?: { code: string; message: string; at: string } | null;
+}
+
+/** The complete backup of the site, taken while it is frozen and before anything moves. */
+export interface SiteTransferBackup {
+  status: 'in_progress' | 'verified' | 'failed' | 'deleting' | 'deleted';
+  /** Where the backup's files are: the source Organization's R2, the platform's private bucket, or the datastore. */
+  storage: 'organization_r2' | 'draft_r2' | 'datastore';
+  /** Documents of the site (the site document and everything beneath it: all versions, settings, forms, submissions, members…). */
+  documents: number;
+  collections: Record<string, number>;
+  /** Media files copied byte for byte from the site's storage prefixes. */
+  media_objects: number;
+  media_bytes: number;
+  parts: number;
+  bytes: number;
+  /** sha256 over the parts' sha256, once every part was read back and matched. */
+  digest: string | null;
+  attempt: number;
+  created_at: string;
+  verified_at?: string | null;
+  expires_at: string;
+  deleted_at?: string | null;
+  problems: string[];
+}
+
+export interface SiteTransferVerificationCollection { source: number; target: number; matched: number; mismatched: number; missing: number }
+
+/** The comparison of source and target before anything is removed from the source. */
+export interface SiteTransferVerification {
+  status: 'in_progress' | 'passed' | 'failed';
+  attempt: number;
+  started_at: string;
+  finished_at?: string | null;
+  /** Per site collection: documents in the source, in the target, and how many matched after the transfer's own rewrites. */
+  collections: Record<string, SiteTransferVerificationCollection>;
+  site_document: 'matched' | 'missing' | 'mismatched' | null;
+  media: { checked: boolean; source_objects: number; matched: number; missing: number; size_mismatch: number; note?: string | null };
+  submissions: { choice: SiteTransferSubmissions; source: number; target: number; exported: number | null; ok: boolean | null };
+  members: { source: number; target: number; via_organization: number; ok: boolean | null };
+  forwarding: { forms_checked: number; ok: boolean | null; note?: string | null };
+  /** The first problems found (at most 25), each with the document or object it concerns. */
+  problems: Array<{ kind: string; path?: string; message: string }>;
+}
+
+/** When a leftover in the source is removed. */
+export type SiteTransferCleanupPhase = 'after_verification' | 'after_target_serves' | 'after_forwarding' | 'after_retention';
+export type SiteTransferCleanupStatus = 'pending' | 'waiting' | 'removed' | 'remaining' | 'not_applicable';
+
+export interface SiteTransferCleanupItem {
+  kind: 'source_documents' | 'private_media' | 'public_media' | 'pages_project' | 'git_repository' | 'domain_host_claims' | 'bulk_redirects' | 'forwarding_alias' | 'backup';
+  name?: string | null;
+  phase: SiteTransferCleanupPhase;
+  status: SiteTransferCleanupStatus;
+  message: string;
+  /** What a person has to do when Typeroll cannot remove it (status `remaining`). */
+  instruction?: string | null;
+  attempts: number;
+  updated_at: string;
+}
+
+/** What the transfer removes from the source Organization once the target is verified, and when. */
+export interface SiteTransferCleanup {
+  /** `clean` only when every item is removed or does not apply. */
+  status: 'in_progress' | 'waiting_for_target' | 'remaining' | 'clean';
+  items: SiteTransferCleanupItem[];
+  /** Recorded at verification, before the source site document goes: what exactly to remove. */
+  plan: {
+    media_id: string | null;
+    private_media: { account_id: string; bucket: string } | null;
+    public_media: { account_id: string; bucket: string } | null;
+    pages_project: { account_id: string; project: string; hosting_group_id: string; dns_mode: 'automatic' | 'external'; hosts: string[]; labels: string[] } | null;
+    git_repository: { owner: string; name: string; installation_id: string | null } | null;
+    /** The source's hosting connection was disconnected at verification: look for the generated project again on each run. */
+    pages_recheck?: { hosting_group_id: string } | null;
+    /** The custom domain the source served live; serving resources wait until the target serves it. */
+    live_custom_host: string | null;
+    published: boolean;
+    /** The source site's domain configuration, for purging cached copies of its public media. */
+    site_domains?: Record<string, unknown> | null;
+  };
+  /** The source confirmed its custom domain no longer points at its hosting (it moved outside Typeroll). */
+  domain_moved_confirmed?: { at: string; actor: SiteTransferActor; detail?: string | null } | null;
+  /** When the source's serving resources may go: the target published, and serves the custom domain (or the source confirmed it moved). */
+  serving_released: { at: string; reason: 'target_serves' | 'confirmed'; actor?: SiteTransferActor | null; detail?: string | null } | null;
+  /** Progress of a removal that takes several calls (the Pages project). */
+  progress?: Record<string, unknown>;
+  next_run_at: string | null;
+  updated_at: string;
 }
 
 export interface SiteTransfer {
@@ -138,6 +239,9 @@ export interface SiteTransfer {
   /** Set when a platform administrator executed the transfer. */
   operator?: SiteTransferOperatorAuthority | null;
   execution?: SiteTransferExecution | null;
+  backup?: SiteTransferBackup | null;
+  verification?: SiteTransferVerification | null;
+  cleanup?: SiteTransferCleanup | null;
   completed_at?: string | null;
   /** Mail to the target's owners and administrators when the transfer was proposed. */
   notification?: { sent: number; status: 'sent' | 'not_configured' | 'failed' | 'none' } | null;
@@ -156,7 +260,8 @@ export interface SiteTransferMarker {
  * in pages the source still serves (forms, analytics, app runtime) reach it.
  */
 export interface SiteTransferHold {
-  kind: 'incoming' | 'forwarding';
+  /** `retired`: forwarding ended; the id stays reserved in the source, holding no data. */
+  kind: 'incoming' | 'forwarding' | 'retired';
   transfer_id: string;
   org_id: string;
   site_id: string;
@@ -191,11 +296,19 @@ export const siteTransferPaths = {
   exportDoc: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_exports/${transferId}`,
   exportParts: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_exports/${transferId}/parts`,
   exportPart: (orgId: string, transferId: string, part: string) => `organizations/${orgId}/site_transfer_exports/${transferId}/parts/${part}`,
+  /** The backup taken before the move: one record per part (documents or a media file), kept in the source Organization. */
+  backupParts: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_backups/${transferId}/parts`,
+  backupPart: (orgId: string, transferId: string, part: string) => `organizations/${orgId}/site_transfer_backups/${transferId}/parts/${part}`,
+  /** Storage key prefix of the backup's files in R2. */
+  backupKeyPrefix: (transferId: string) => `private/site-transfer-backups/${transferId}/`,
+  /** The source of the scheduled upkeep of a transfer (cleanup in the source, backup expiry). */
+  upkeep: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_upkeep/${transferId}`,
 };
 
 export interface SiteTransferAuditEntry {
   transfer_id: string;
-  event: 'created' | 'accepted' | 'declined' | 'cancelled' | 'expired' | 'step' | 'completed' | 'refused' | 'operator_executed';
+  event: 'created' | 'accepted' | 'declined' | 'cancelled' | 'expired' | 'step' | 'completed' | 'refused' | 'operator_executed'
+    | 'backup_verified' | 'backup_failed' | 'verified' | 'verification_failed' | 'serving_released' | 'cleanup' | 'backup_deleted';
   step?: SiteTransferStep | null;
   actor?: SiteTransferActor | null;
   detail?: string | null;
