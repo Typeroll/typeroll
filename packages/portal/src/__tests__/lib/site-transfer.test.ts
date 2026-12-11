@@ -272,6 +272,10 @@ describe('execution', () => {
     if (!write.ok) expect((await write.response.json() as { code: string }).code).toBe('site_transfer_in_progress');
     const read = await requireApiKey(new Request(`https://portal.test/api/v1/sites/${SITE}/pages`, { headers: { authorization: `Bearer ${t.siteKey}` } }), SITE);
     expect(read.ok).toBe(true);
+    // Nor can it be archived (and so deleted) while it moves.
+    const { changeSiteLifecycle } = await import('../../lib/site-lifecycle');
+    const frozen = (await s.getDoc<Site>(paths.site(SOURCE, SITE)))!;
+    expect(await changeSiteLifecycle({ ownerOrgId: SOURCE, site: frozen, action: 'archive', actor: 'owner' })).toMatchObject({ status: 409, body: { code: 'site_transfer_in_progress' } });
     // Cancelling is no longer possible; continuing is.
     expect((await action('cancel', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('site_transfer_executing');
     expect((await action('continue', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('publication_in_progress');
