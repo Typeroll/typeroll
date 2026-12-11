@@ -2557,6 +2557,11 @@ export const paths = {
   // the site, so the record of a deletion outlives the site it deleted.
   siteDeletions: (orgId: string) => `organizations/${orgId}/site_deletions`,
   siteDeletion: (orgId: string, auditId: string) => `organizations/${orgId}/site_deletions/${auditId}`,
+  // Records of custom domains a site released after a live check proved it no
+  // longer serves them, with the values cleared. On the organization, like
+  // deletions, so the record outlives the site.
+  domainReleases: (orgId: string) => `organizations/${orgId}/domain_releases`,
+  domainRelease: (orgId: string, releaseId: string) => `organizations/${orgId}/domain_releases/${releaseId}`,
 
   // ─── Per-org ──────────────────────────────────────────────────────────
   workflows: (orgId: string) => `organizations/${orgId}/workflows`,

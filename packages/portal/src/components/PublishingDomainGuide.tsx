@@ -2,7 +2,7 @@ import PublishingDomainOnboarding from './PublishingDomainOnboarding';
 import { useEffect, useState } from 'react';
 import { withoutToolReferences as forPeople } from '../lib/publishing/customer-messages';
 
-type Guide = { previous_hosts?: Array<{ host: string; target_host: string; mode: 'redirect' | 'noindex'; status: string; message: string; issue?: { code: string; remedy: string } | null }>; title: string; revision: string; state: string; current_phase: string; traffic_live: boolean; next_action: string; can_prepare?: boolean; published_main?: boolean; elapsed_seconds?: number | null; candidate?: { id: string }; cutover?: { state: string; errors: string[] } | null; checks: Array<{ id: string; status: string; message: string }>;
+type Guide = { previous_hosts?: Array<{ host: string; target_host: string; mode: 'redirect' | 'noindex'; status: string; message: string; issue?: { code: string; remedy: string } | null }>; title: string; revision: string; state: string; current_phase: string; traffic_live: boolean; next_action: string; can_prepare?: boolean; published_main?: boolean; elapsed_seconds?: number | null; candidate?: { id: string }; cutover?: { state: string; errors: string[] } | null; checks: Array<{ id: string; status: string; message: string; details?: { status?: string } }>;
   preparation?: { validation_blocker?: { resolution: string } }; switch_summary: { interruption: string; rollback: string; validation_timeout_minutes: number; previous_host?: { message: string } | null }; };
 
 /** A single visible journey; polling only refreshes status and never advances a traffic action. */
@@ -42,6 +42,27 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
     } catch (err) { setError(err instanceof Error ? err.message : 'The domain action failed.'); }
     finally { setBusy(false); }
   }
+  /** Release a domain that moved elsewhere: a dry run shows what the live checks found, then the person confirms the host. */
+  async function releaseDomain() {
+    setBusy(true); setError(''); setNotice('');
+    const release = `/api/sites/${encodeURIComponent(siteId)}/publishing/domains/release`;
+    const post = async (body: Record<string, unknown>) => {
+      const response = await fetch(release, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const result = await response.json(); if (!response.ok) throw new Error(result.error || 'The domain could not be released.');
+      return result as { message: string; would_release?: string[]; evidence?: { website_hosts: string[] } };
+    };
+    try {
+      const check = await post({ dry_run: true });
+      const host = check.evidence?.website_hosts[0];
+      if (!host || !check.would_release?.length) { setNotice(check.message); return; }
+      if (!window.confirm(`Release ${check.would_release.join(', ')} from this site? Typeroll checked that this site no longer serves ${host}. The site's domain settings are cleared and it publishes at its generated address again. Nothing is changed at Cloudflare.`)) return;
+      const done = await post({ confirm_website_host: host });
+      window.dispatchEvent(new Event('typeroll:site-domains-changed'));
+      await load(); setNotice(done.message);
+    } catch (err) { setError(err instanceof Error ? err.message : 'The domain could not be released.'); }
+    finally { setBusy(false); }
+  }
+  const canRelease = guide?.next_action === 'remove_other_host' || !!guide?.checks.some(check => check.id.startsWith('pages_domain:') && check.details?.status === 'missing');
   const needsWindow = guide?.preparation?.validation_blocker?.resolution === 'accept_validation_window';
   return <section className="stack" aria-labelledby="domain-guide-title" style={{ border: '1px solid var(--color-border)', padding: '1.25rem', borderRadius: 'var(--radius-lg, 12px)' }}>
     <h3 id="domain-guide-title">{guide?.title ?? 'Move your site to a domain'}</h3>
@@ -72,6 +93,7 @@ export default function PublishingDomainGuide({ siteId }: { siteId: string }) {
         </div>
       </div>}
       {guide?.next_action === 'retry_validation' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('retry_validation')}>Retry validation</button>}
+      {canRelease && <button type="button" className="btn" disabled={busy} onClick={() => void releaseDomain()}>Release this domain</button>}
       {guide?.next_action === 'repair_previous_host_redirects' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void action('repair_previous_host_redirects')}>Repair address redirects</button>}
       {guide?.next_action === 'approve' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setReview(true)}>Review traffic switch</button>}
       {guide?.cutover && guide.cutover.state !== 'rolled_back' && <button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm('Restore the DNS records saved before this traffic switch? Later external edits will be reported instead of overwritten.')) void action('rollback'); }}>Restore previous traffic</button>}

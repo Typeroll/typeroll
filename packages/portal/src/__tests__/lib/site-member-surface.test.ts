@@ -55,7 +55,7 @@ describe('site member route manifest', () => {
 describe('site member surface', () => {
   const CLOSED = ['workflows', 'chat', 'ai-scripts', 'apps', 'extensions', 'integrations', 'api-keys', 'shares', 'collection',
     'packages', 'delivery', 'export', 'deletion', 'lifecycle', 'promote', 'migration-urls', 'owner-review', 'embed-settings',
-    'form-spam-protection', 'form-submission-retention'];
+    'form-spam-protection', 'form-submission-retention', 'publishing/domains/release'];
 
   it.each(['/api/sites/x', '/api/v1/sites/x'])('closes organization surfaces under %s', (prefix) => {
     for (const rest of CLOSED) {

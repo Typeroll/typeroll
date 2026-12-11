@@ -371,6 +371,22 @@ async function releaseDomainHostClaims(orgId: string, siteId: string, claims: Ar
   }
 }
 
+/**
+ * Remove this site's entry from the claim of each host, whatever its state; other sites' entries stay. Used when a
+ * site lets go of hosts outside a settings save (releasing a domain it no longer serves). Returns the hosts whose
+ * claim named this site.
+ */
+export async function releaseSiteHostClaims(orgId: string, siteId: string, hosts: Iterable<string>): Promise<string[]> {
+  const released: string[] = [];
+  for (const host of new Set(hosts)) {
+    const claim = await getStore().getDoc<DomainHostClaim>(domainHostClaimPath(orgId, host));
+    if (!claim?.holders?.some(holder => holder.site_id === siteId)) continue;
+    await updateOwnClaim(orgId, siteId, host, () => null);
+    released.push(host);
+  }
+  return released;
+}
+
 /** Mark the claims of a completed save, and release confirmed claims of hosts the site's settings no longer hold. */
 async function settleDomainHostClaims(orgId: string, siteId: string, claims: Array<{ host: string; claim_id: string }>, previous: DomainConfiguration, saved: DomainConfiguration) {
   const held = siteDomainHosts(saved);

@@ -166,7 +166,8 @@ export function requestAccessOperation(request: Request, sideEffectFree = false)
   if (request.method === 'GET' && (/^\/api\/(?:v1\/)?sites$/.test(path) || /\/sites\/[^/]+\/access$/.test(path))) return null;
   if (request.method === 'DELETE' && /\/(?:api-keys|ai-connections)(?:\/|$)/.test(path)) return null;
   if (/\/(?:preview|preview-link|render)(?:\/|$)/.test(path)) return 'preview';
-  if (!sideEffectFree && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)
+  // Releasing a domain the site no longer serves is cleanup that unblocks archiving, not publishing.
+  if (!sideEffectFree && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !/\/publishing\/domains\/release$/.test(path)
     && /\/sites\/[^/]+\/(?:deploy|deploys|publishing\/(?:prepare|cutover|domains))(?:\/|$)/.test(path)) return 'publish';
   if (sideEffectFree || ['GET', 'HEAD', 'OPTIONS'].includes(request.method) || /\/pages\/batch-read$/.test(path)) return 'read';
   return 'write';

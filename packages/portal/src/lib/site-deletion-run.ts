@@ -51,7 +51,7 @@ export function oneStepBlockers(inventory: Pick<SiteDeletionInventory, 'blockers
 }
 
 const PORTAL_BLOCKER_MESSAGES: Partial<Record<SiteDeletionBlocker['code'], string>> = {
-  domain_serving: 'A custom domain still serves this site. Move or remove it under Site settings › Publishing first, so the domain does not keep answering with nothing behind it.',
+  domain_serving: 'A custom domain still serves this site. Move or remove it under Site settings › Publishing first, so the domain does not keep answering with nothing behind it. If the domain has already moved to another site or host, choose Release this domain there; Typeroll checks first that this site no longer serves it.',
   shared_with_other_orgs: 'The site is shared with another organization. Revoke the share under Site settings › Access & AI › Sharing first.',
 };
 
