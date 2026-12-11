@@ -568,28 +568,35 @@ permission as archiving: an admin of the organization that owns the site. It
 also works on an archived site.
 
 Typeroll releases the domain only when fresh checks, run at that moment, prove
-both:
+all of this:
 
 - **The website host does not serve this site.** Another host answers, or a
   Typeroll publication answers that is not one of this site's publications
-  (compared with the site's publication history).
-- **This site's Pages project does not have the host.** The project's custom
-  domain is missing, or the project itself no longer exists, read through a
-  working connection to the project's Cloudflare account.
+  (compared with the site's publication history). An HTTP 401, 403 or 429
+  without a recognisable provider does not count as another host.
+- **No other address of the site reaches it.** No redirect host or previous
+  address answers with one of this site's publications, and each of them that
+  is your own domain answered at all.
+- **No Pages project of the site has the hosts.** None of the custom hosts the
+  site holds is a custom domain of any Cloudflare Pages project the site has
+  published to; a project may also no longer exist. Every project is read
+  through a working connection to its Cloudflare account.
+- **No publication is under way.** No publication of the site is queued,
+  running or waiting for its build.
 
 Anything else is refused with HTTP 409 and the observed evidence in
 `details.evidence`, and nothing changes:
 
-| Code                          | Meaning                                                                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `domain_release_inconclusive` | The website host could not be checked (a network or edge error, or a challenge). Try again when it answers.                  |
-| `domain_still_serving_site`   | The website host, or one of its redirect hosts, still serves one of this site's publications.                                |
-| `domain_release_unproven`     | Another Typeroll publication answers, but the site's publication history is incomplete, so it cannot be proven foreign.      |
-| `pages_domain_attached`       | The host is still a custom domain of this site's Pages project. Remove it there or move the domain with the domain settings. |
-| `pages_domain_unreadable`     | The Pages project could not be read (no recorded project, missing permission or an unreachable account).                     |
-| `publication_in_progress`     | A publication of the site is running. Wait for it to finish.                                                                 |
-| `domain_cutover_in_progress`  | A traffic switch is running. Wait for it to finish.                                                                          |
-| `domain_release_hosted_site`  | The site is hosted by Typeroll. Use `remove_domain` instead.                                                                 |
+| Code                          | Meaning                                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `domain_release_inconclusive` | A host could not be checked (a network or edge error, a challenge, or an unexplained 401, 403 or 429). Try again when it answers. |
+| `domain_still_serving_site`   | The website host, a redirect host or a previous address still serves one of this site's publications.                             |
+| `domain_release_unproven`     | Another Typeroll publication answers, but the site's publication history is incomplete, so it cannot be proven foreign.           |
+| `pages_domain_attached`       | A host is still a custom domain of one of the site's Pages projects. Remove it there or move the domain with the domain settings. |
+| `pages_domain_unreadable`     | A Pages project of the site could not be read (no recorded project, missing permission or an unreachable account).                |
+| `publication_in_progress`     | A publication of the site is queued, running or waiting. Wait for it to finish or cancel it.                                      |
+| `domain_cutover_in_progress`  | A traffic switch is running. Wait for it to finish.                                                                               |
+| `domain_release_hosted_site`  | The site is hosted by Typeroll. Use `remove_domain` instead.                                                                      |
 
 Send `dry_run: true` first: it runs the same checks and returns the evidence and
 the hosts a release would clear (`would_release`). To release, send
@@ -606,8 +613,12 @@ A release changes only Typeroll's own records:
 - its claims on those hostnames in the organization and its form and runtime
   origins for them are removed.
 
+While it writes, the release holds the site's publication target the way a
+publication does, so no publication can start, resume or finish in between.
 The previous values and the evidence are recorded in a release record
-(`release_id` in the response). Nothing changes at Cloudflare: DNS records,
+(`release_id` in the response). If a step fails after the domain settings were
+released, the response is HTTP 503 with `domain_release_incomplete`; call the
+release again and it finishes that release first. Nothing changes at Cloudflare: DNS records,
 Pages custom domains, zones and redirect rules stay as they are, and no other
 site or organization is touched. Published sites are not rebuilt.
 

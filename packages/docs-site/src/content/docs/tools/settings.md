@@ -780,9 +780,11 @@ key is recorded as `api-key:{prefix}`.
 Release a custom domain that this site, which publishes through your
 organization's accounts, provably no longer serves — the domain moved to another
 site or host and the site can no longer publish to let go of it. Fresh checks
-must prove that the website host does not serve this site and that this site's
-Cloudflare Pages project does not have it as a custom domain; otherwise it is
-refused with HTTP 409, a code and the evidence. See
+must prove that no host the site holds still reaches it, that none is a custom
+domain of a Cloudflare Pages project the site published to, and that no
+publication is under way; otherwise it is refused with HTTP 409, a code and the
+evidence. A 503 `domain_release_incomplete` means a step failed after the
+settings were released: call it again to finish. See
 [Release a domain the site no longer serves](../../publishing/domains/#release-a-domain-the-site-no-longer-serves).
 
 - `dry_run: true` runs the checks and returns `evidence` and `would_release`
