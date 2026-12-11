@@ -4258,12 +4258,31 @@ Read the selected site Hosting Group and eligible organization groups. Omitted l
 
 Permission: `write`
 
-Select the Hosting Group for an unpublished site. Requires site admin permission in the organization that owns the site (a share, however privileged, is refused) and previous_group_id from read_site_hosting_group. Published sites or active builds require a hosting migration and are rejected.
+Select the Hosting Group for an unpublished site. Requires site admin permission in the organization that owns the site (a share, however privileged, is refused) and previous_group_id from read_site_hosting_group. Published sites or active builds require a hosting migration and are rejected with hosting_migration_required: use guide_site_hosting_migration.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `hosting_group_id` | body | string | yes |  |
 | `previous_group_id` | body | string | yes |  |
+
+### `guide_site_hosting_migration`
+
+`POST /api/v1/sites/{siteId}/publishing/hosting-migration`
+
+Permission: `admin`
+
+Move an already published site to another Hosting Group whose Cloudflare account differs, without rebuilding it. Requires site admin permission in the organization that owns the site. Start with check and hosting_group_id: returns blockers for that target only (for example artifact_unavailable when the live build output is older than 7 days: publish once more with current Core, reviewing it with get_publication_impact first; apex_zone_in_other_account; zone_shared_with_other_sites; bulk_redirects_unsupported), warnings (analytics_stays_in_old_account), suggested_mode and the steps. Every response has migration (state copying, preparing, ready, armed, switching, validating, live, cleaning, completed, attention, failed or cancelled), one next_action and next_step. start (hosting_group_id, mode) copies the exact built output of the live publication to a new Pages project in the target account and verifies it against the live publication's static checks; nothing changes for visitors. mode dns_switch keeps the zone where it is and switches the one reviewed record; mode zone_moves creates the zone pending in the target account: create_zone, review_dns (returns the exact record plan and its plan_digest; proxy status is copied as is), apply_dns (plan_digest). approve needs confirm_live_domains: true after the owner approved, and for dns_switch usually accept_validation_window: true. zone_moves then waits in armed without polling: after the owner changed the nameservers at the registrar, call expect_activation (a few checks follow) or check_activation (one check now). Typeroll commits the site to the new Hosting Group only after proving who serves it: the new project's custom domain is active, DNS points at it, the host serves the same publication and redirect hosts still redirect. A dns_switch that is not proven by validation_timeout_minutes restores the previous record. rollback (confirm_live_domains) is possible until cleanup; for zone_moves it first needs the nameservers moved back (zone_move_back_required). cleanup (confirm_live_domains) proves serving again, detaches the domain from the old project, proves again, then removes the old project and the stored receipt copy; leftovers lists what stays (for example the old Web Analytics site). cancel removes the new project before anything switched; retry repeats a failed step. Publishing, domain changes and site deletion wait while a migration is open (hosting_migration_in_progress).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `action` | body | "check" \| "start" \| "create_zone" \| "review_dns" \| "apply_dns" \| "approve" \| "expect_activation" \| "check_activation" \| "rollback" \| "cleanup" \| "cancel" \| "retry" | yes |  |
+| `hosting_group_id` | body | string | no | For check and start: the target Hosting Group from list_hosting_groups. |
+| `mode` | body | "dns_switch" \| "zone_moves" | no | For check and start. Omit on check to get suggested_mode. |
+| `migration_id` | body | string | no | Optional: refuse the action if the current migration is another one. |
+| `plan_digest` | body | string | no | For apply_dns: the digest of the reviewed plan from review_dns. |
+| `confirm_live_domains` | body | boolean | no | For approve, rollback and cleanup: true only after the owner approved this exact step. |
+| `accept_validation_window` | body | boolean | no | For approve with dns_switch: accept that the host may not answer until Cloudflare validates it for the new project. |
+| `validation_timeout_minutes` | body | integer | no |  |
 
 ### `prepare_publishing_domain_change`
 
