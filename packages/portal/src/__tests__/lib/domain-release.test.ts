@@ -29,23 +29,25 @@ const marker = '/.well-known/typeroll/publication.json';
 const observation = (over: Partial<ServingObservation> = {}): ServingObservation =>
   ({ host: 'typeroll.com', role: 'website', status: 'other_publication', http_status: 200, publication: foreign, provider_hint: null, ...over });
 const evidence = (over: Partial<DomainReleaseEvidence> = {}): DomainReleaseEvidence => ({
-  publishing_mode: 'customer_git', website_hosts: ['typeroll.com'], held_hosts: ['media.typeroll.com', 'typeroll.com', 'www.typeroll.com'],
-  traffic_switch_in_progress: false, publication_in_progress: false, observations: [observation()], own_publications: [own], history_complete: true,
-  pages: [{ host: 'typeroll.com', account_id: 'acc', project: 'tr-org-site', status: 'project_missing' }], ...over,
+  publishing_mode: 'customer_git', website_hosts: ['typeroll.com'], held_hosts: ['media.typeroll.com', 'old.example', 'typeroll.com', 'www.typeroll.com'],
+  custom_hosts: ['media.typeroll.com', 'old.example', 'typeroll.com', 'www.typeroll.com'],
+  traffic_switch_in_progress: false, publications_in_progress: [], observations: [observation()], own_publications: [own], history_complete: true,
+  pages: [{ account_id: 'acc', project: 'tr-org-site', status: 'project_missing', attached: [] }], ...over,
 });
 const refusal = (input: DomainReleaseEvidence) => {
   const decision = decideDomainRelease(input);
   return decision.allowed ? null : decision.code;
 };
+const readProject = (attached: Array<{ host: string; status: string | null }> = []) => ({ account_id: 'acc', project: 'tr-org-site', status: 'read' as const, attached });
 
 describe('decideDomainRelease', () => {
   it('allows a release when another publication answers and the Pages project is gone', () => {
     expect(decideDomainRelease(evidence())).toEqual({ allowed: true, nothing_held: false });
   });
 
-  it('allows a release when another host answers and the Pages custom domain is missing', () => {
-    expect(decideDomainRelease(evidence({ observations: [observation({ status: 'other_host', publication: null })],
-      pages: [{ host: 'typeroll.com', account_id: 'acc', project: 'tr-org-site', status: 'missing' }] }))).toMatchObject({ allowed: true });
+  it('allows a release when another host answers and no held host is a Pages custom domain', () => {
+    expect(decideDomainRelease(evidence({ observations: [observation({ status: 'other_host', publication: null, http_status: 200 })],
+      pages: [readProject([{ host: 'unrelated.example', status: 'active' }])] }))).toMatchObject({ allowed: true });
   });
 
   it('refuses an inconclusive check of the website host, or no check at all', () => {
@@ -53,12 +55,26 @@ describe('decideDomainRelease', () => {
     expect(refusal(evidence({ observations: [] }))).toBe('domain_release_inconclusive');
   });
 
+  it('treats an access refusal or rate limit without a known provider as inconclusive, not as another host', () => {
+    for (const http_status of [401, 403, 429]) {
+      expect(refusal(evidence({ observations: [observation({ status: 'other_host', publication: null, http_status })] }))).toBe('domain_release_inconclusive');
+    }
+    const kinsta = { provider: 'kinsta', name: 'Kinsta', evidence: 'x-kinsta-cache: HIT', cloudflare_for_saas: true };
+    expect(refusal(evidence({ observations: [observation({ status: 'other_host', publication: null, http_status: 403, provider_hint: kinsta })] }))).toBeNull();
+  });
+
   it('refuses while the host still serves this site', () => {
     expect(refusal(evidence({ observations: [observation({ status: 'serving', publication: own })] }))).toBe('domain_still_serving_site');
     // An older publication of this site is still this site.
     expect(refusal(evidence({ observations: [observation({ publication: own })] }))).toBe('domain_still_serving_site');
-    // So is a redirect host that answers with one of its publications.
-    expect(refusal(evidence({ observations: [observation(), observation({ host: 'www.typeroll.com', role: 'redirect', publication: own })] }))).toBe('domain_still_serving_site');
+    // So is a redirect or previous host that answers with one of its publications.
+    expect(refusal(evidence({ observations: [observation(), observation({ host: 'old.example', role: 'redirect', publication: own })] }))).toBe('domain_still_serving_site');
+  });
+
+  it('refuses when a custom redirect or previous host cannot be checked, but not the generated address', () => {
+    expect(refusal(evidence({ observations: [observation(), observation({ host: 'old.example', role: 'redirect', status: 'inconclusive', publication: null })] }))).toBe('domain_release_inconclusive');
+    expect(refusal(evidence({ held_hosts: ['site-x.sites.example', 'typeroll.com'], custom_hosts: ['typeroll.com'],
+      observations: [observation(), observation({ host: 'site-x.sites.example', role: 'redirect', status: 'inconclusive', publication: null })] }))).toBeNull();
   });
 
   it('refuses another publication it cannot prove foreign', () => {
@@ -66,9 +82,15 @@ describe('decideDomainRelease', () => {
     expect(refusal(evidence({ observations: [observation({ publication: null })] }))).toBe('domain_release_unproven');
   });
 
-  it('refuses while the Pages project still has the custom domain, or cannot be read', () => {
-    expect(refusal(evidence({ pages: [{ host: 'typeroll.com', account_id: 'acc', project: 'p', status: 'attached', domain_status: 'deactivated' }] }))).toBe('pages_domain_attached');
-    expect(refusal(evidence({ pages: [{ host: 'typeroll.com', account_id: 'acc', project: 'p', status: 'unknown', error: 'Cloudflare returned HTTP 403' }] }))).toBe('pages_domain_unreadable');
+  it('refuses while any held custom host is a custom domain of a Pages project of the site', () => {
+    expect(refusal(evidence({ pages: [readProject([{ host: 'typeroll.com', status: 'deactivated' }])] }))).toBe('pages_domain_attached');
+    // A previous address still attached can serve the site: it is not released either.
+    expect(refusal(evidence({ pages: [readProject([{ host: 'old.example', status: 'active' }])] }))).toBe('pages_domain_attached');
+  });
+
+  it('refuses when any Pages project of the site cannot be read, or none is known', () => {
+    expect(refusal(evidence({ pages: [{ account_id: 'acc', project: 'p', status: 'unknown', attached: [], error: 'Cloudflare returned HTTP 403' }] }))).toBe('pages_domain_unreadable');
+    expect(refusal(evidence({ pages: [evidence().pages[0], { account_id: 'old', project: 'p-old', status: 'unknown', attached: [] }] }))).toBe('pages_domain_unreadable');
     expect(refusal(evidence({ pages: [] }))).toBe('pages_domain_unreadable');
   });
 
@@ -78,7 +100,7 @@ describe('decideDomainRelease', () => {
   });
 
   it('refuses during a publication or a traffic switch', () => {
-    expect(refusal(evidence({ publication_in_progress: true }))).toBe('publication_in_progress');
+    expect(refusal(evidence({ publications_in_progress: ['job2'] }))).toBe('publication_in_progress');
     expect(refusal(evidence({ traffic_switch_in_progress: true }))).toBe('domain_cutover_in_progress');
   });
 
@@ -99,12 +121,12 @@ describe('releaseSiteDomain', () => {
   const projectGone = async (route: string, options?: { method?: string; missing?: boolean }) => {
     if (options?.method && options.method !== 'GET') throw new Error(`unexpected Cloudflare write ${options.method} ${route}`);
     if (route === '/accounts/acc/pages/projects') return [{ name: 'tr-org-unrelated' }];
-    if (options?.missing) return null;
+    if (options?.missing && /^\/accounts\/acc\/pages\/projects\/[^/]+$/.test(route)) return null;
     throw new Error(`unexpected Cloudflare read ${route}`);
   };
   const foreignPublication = (url: URL) => url.pathname === marker
     ? Response.json({ id: foreign }, { headers: { 'x-typeroll-publication': foreign } })
-    : url.hostname === 'www.typeroll.com' ? new Response(null, { status: 301, headers: { location: `https://typeroll.com${url.pathname}${url.search}` } })
+    : ['www.typeroll.com', 'site-old.sites.example'].includes(url.hostname) ? new Response(null, { status: 301, headers: { location: `https://typeroll.com${url.pathname}${url.search}` } })
       : new Response(null, { headers: { 'x-typeroll-publication': foreign } });
 
   beforeEach(async () => {
@@ -166,18 +188,22 @@ describe('releaseSiteDomain', () => {
     for (const [, options] of cloudflare.provider.mock.calls) expect(options?.method ?? 'GET').toBe('GET');
 
     // The release record keeps what was cleared and why.
-    const record = await store().getDoc<any>(paths.domainRelease(ORG, result.release_id!));
-    expect(record).toMatchObject({ status: 'completed', site_id: SITE, actor: 'user-1', reason: 'Moved to the typeroll org',
+    const record = await store().getDoc<any>(paths.domainRelease(ORG, (result as { release_id: string }).release_id));
+    expect(record).toMatchObject({ status: 'completed', steps: { configuration: true, site: true, claims: true, origins: true }, site_id: SITE, actor: 'user-1', reason: 'Moved to the typeroll org',
       previous: { site: { domain: 'typeroll.com', domain_status: 'live' }, host_claims: ['media.typeroll.com', 'typeroll.com', 'www.typeroll.com'],
         publishing_origins: ['https://site-old.sites.example', 'https://typeroll.com'], domain_configuration: { revision: 'r1', published: { publication_id: own } } },
-      evidence: { history_complete: true, pages: [{ status: 'project_missing' }] } });
+      evidence: { history_complete: true, pages: [{ project: 'tr-org-site', status: 'project_missing' }] } });
+    // The publication target is free again, and the released settings name the release.
+    expect(await store().getDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`)).toMatchObject({ job_id: null, lease_id: null, lease_until: 0 });
+    expect(config).toMatchObject({ released_by: (result as { release_id: string }).release_id });
   });
 
   it('reports what a dry run would release without changing anything', async () => {
     const before = await store().getDoc(configPath);
     const result = await releaseSiteDomain(ORG, SITE, { dry_run: true }, 'user-1');
     expect(result).toMatchObject({ released: false, dry_run: true, would_release: ['media.typeroll.com', 'site-old.sites.example', 'typeroll.com', 'www.typeroll.com'],
-      evidence: { website_hosts: ['typeroll.com'], observations: [{ host: 'typeroll.com', status: 'other_publication', own_publication: false }, { host: 'www.typeroll.com', role: 'redirect' }] } });
+      evidence: { website_hosts: ['typeroll.com'], observations: [{ host: 'typeroll.com', status: 'other_publication', own_publication: false },
+        { host: 'www.typeroll.com', role: 'redirect', own_publication: false }, { host: 'site-old.sites.example', role: 'redirect', own_publication: false }] } });
     expect(await store().getDoc(configPath)).toEqual(before);
     expect(await store().listDocs(paths.domainReleases(ORG))).toEqual([]);
   });
@@ -192,10 +218,11 @@ describe('releaseSiteDomain', () => {
     cloudflare.provider.mockImplementation(async (route: string) => {
       if (route === '/accounts/acc/pages/projects') return [{ name: 'tr-org-site' }];
       if (route === '/accounts/acc/pages/projects/tr-org-site') return { name: 'tr-org-site' };
-      return { name: 'typeroll.com', status: 'deactivated' };
+      if (route === '/accounts/acc/pages/projects/tr-org-site/domains') return [{ name: 'tr-org-site.pages.dev', status: 'active' }, { name: 'typeroll.com', status: 'deactivated' }];
+      throw new Error(`unexpected Cloudflare read ${route}`);
     });
     await expect(releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1'))
-      .rejects.toMatchObject({ status: 409, code: 'pages_domain_attached', details: { evidence: { pages: [{ status: 'attached', domain_status: 'deactivated' }] } } });
+      .rejects.toMatchObject({ status: 409, code: 'pages_domain_attached', details: { evidence: { pages: [{ status: 'read', attached: [{ host: 'typeroll.com', status: 'deactivated' }] }] } } });
     expect(await store().getDoc(paths.site(ORG, SITE))).toMatchObject({ domain: 'typeroll.com', domain_status: 'live' });
     expect(await store().getDoc(configPath)).toMatchObject({ revision: 'r1', state: 'live' });
   });
@@ -228,5 +255,114 @@ describe('releaseSiteDomain', () => {
   it('is a no-op once nothing is held', async () => {
     await releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1');
     expect(await releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1')).toMatchObject({ released: false, released_hosts: [] });
+  });
+
+  const target = `${paths.site(ORG, SITE)}/publishing_targets/main`;
+  const confirm = () => releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1');
+  const unchanged = async () => {
+    expect(await store().getDoc(paths.site(ORG, SITE))).toMatchObject({ domain: 'typeroll.com', domain_status: 'live' });
+    expect(await store().getDoc(configPath)).toMatchObject({ revision: 'r1', state: 'live' });
+  };
+
+  it('refuses while a publication waits for its build: it owns the target even without a running lease', async () => {
+    await store().setDoc(paths.deploy(ORG, SITE, 'job2'), { status: 'running', version_id: 'main', phase: 'waiting for build' });
+    await store().updateDoc(target, { job_id: 'job2', lease_id: null, lease_until: 0 });
+    await expect(confirm()).rejects.toMatchObject({ status: 409, code: 'publication_in_progress', details: { evidence: { publications_in_progress: ['job2'] } } });
+    await unchanged();
+    // A queued publication that has not taken the target yet is refused too.
+    await store().updateDoc(target, { job_id: null });
+    await store().updateDoc(paths.deploy(ORG, SITE, 'job2'), { status: 'queued' });
+    await expect(confirm()).rejects.toMatchObject({ code: 'publication_in_progress' });
+    await unchanged();
+  });
+
+  it('clears a target pointer left by a finished publication, as the next publication would', async () => {
+    await store().setDoc(paths.deploy(ORG, SITE, 'job2'), { status: 'failed', version_id: 'main' });
+    await store().updateDoc(target, { job_id: 'job2', lease_until: 0 });
+    expect(await confirm()).toMatchObject({ released: true });
+    expect(await store().getDoc(target)).toMatchObject({ job_id: null, lease_id: null });
+  });
+
+  it('refuses and writes nothing when a publication takes the target between the checks and the release', async () => {
+    network.respond = url => {
+      // The publication starts while the host is being checked.
+      void store().setDoc(paths.deploy(ORG, SITE, 'job3'), { status: 'running', version_id: 'main' });
+      void store().updateDoc(target, { job_id: 'job3', lease_id: 'runner', lease_until: Date.now() + 300_000 });
+      return foreignPublication(url);
+    };
+    await expect(confirm()).rejects.toMatchObject({ code: 'publication_in_progress' });
+    await unchanged();
+    expect(await store().listDocs(paths.domainReleases(ORG))).toEqual([]);
+    expect(await store().getDoc(target)).toMatchObject({ job_id: 'job3', lease_id: 'runner' });
+  });
+
+  it('keeps a publication from starting while the release writes', async () => {
+    const { compareAndUpdateDoc } = store();
+    let acquired: boolean | null = null;
+    const spy = vi.spyOn(store(), 'compareAndUpdateDoc').mockImplementation(async function (this: unknown, path: string, ...rest: unknown[]) {
+      // When the release writes the settings, a publication tries to take the target the way the runner does.
+      if (path === configPath && acquired === null) {
+        acquired = Boolean(await (compareAndUpdateDoc as any).call(store(), target, (t: any) => (!t.job_id || t.job_id === 'job4') && t.lease_until < Date.now(), { job_id: 'job4', lease_id: 'runner', lease_until: Date.now() + 300_000 }));
+      }
+      return (compareAndUpdateDoc as any).call(store(), path, ...rest);
+    });
+    try { expect(await confirm()).toMatchObject({ released: true }); } finally { spy.mockRestore(); }
+    expect(acquired).toBe(false);
+  });
+
+  it('refuses while a previous address is still a custom domain of the Pages project, or serves the site', async () => {
+    await store().updateDoc(configPath, { previous_hosts: [{ host: 'old.example', target_host: 'typeroll.com', mode: 'noindex', status: 'warning', message: 'noindex' }] });
+    cloudflare.provider.mockImplementation(async (route: string) => {
+      if (route === '/accounts/acc/pages/projects') return [{ name: 'tr-org-site' }];
+      if (route === '/accounts/acc/pages/projects/tr-org-site') return { name: 'tr-org-site' };
+      if (route === '/accounts/acc/pages/projects/tr-org-site/domains') return [{ name: 'old.example', status: 'active' }];
+      throw new Error(`unexpected Cloudflare read ${route}`);
+    });
+    network.respond = url => url.hostname === 'old.example' ? new Response(null, { status: 404 }) : foreignPublication(url);
+    await expect(confirm()).rejects.toMatchObject({ code: 'pages_domain_attached', message: expect.stringContaining('old.example') });
+    // Serving one of this site's publications is refused even when the project is gone.
+    cloudflare.provider.mockImplementation(projectGone);
+    network.respond = url => url.hostname === 'old.example' ? Response.json({ id: own }, { headers: { 'x-typeroll-publication': own } }) : foreignPublication(url);
+    await expect(confirm()).rejects.toMatchObject({ code: 'domain_still_serving_site' });
+    // And an unanswered previous address is not proof of anything.
+    network.respond = url => { if (url.hostname === 'old.example') throw new TypeError('fetch failed'); return foreignPublication(url); };
+    await expect(confirm()).rejects.toMatchObject({ code: 'domain_release_inconclusive' });
+    await unchanged();
+  });
+
+  it('checks every Pages project the site published to', async () => {
+    await store().setDoc(paths.deploy(ORG, SITE, 'job0'), { status: 'succeeded', version_id: 'main', git_publication: { publication_id: 'c'.repeat(64), account_id: 'old-acc', project: 'tr-old', hosting_group_id: 'legacy' } });
+    await expect(confirm()).rejects.toMatchObject({ code: 'pages_domain_unreadable', details: { evidence: { pages: [{ project: 'tr-org-site', status: 'project_missing' }, { project: 'tr-old', status: 'unknown' }] } } });
+    expect(cloudflare.provider.mock.calls.map(([route]) => route)).toContain('/accounts/old-acc/pages/projects');
+    await unchanged();
+  });
+
+  it('finishes a release that stopped part-way, and never leaves the released origin trusted', async () => {
+    const real = store().deleteDoc.bind(store());
+    const spy = vi.spyOn(store(), 'deleteDoc').mockImplementation(async path => {
+      if (path.includes('/publishing_origins/')) throw new Error('datastore unavailable');
+      return real(path);
+    });
+    await expect(confirm()).rejects.toMatchObject({ status: 503, code: 'domain_release_incomplete', details: { failed_step: 'origins' } });
+    spy.mockRestore();
+    const [record] = await store().listDocs<any>(paths.domainReleases(ORG));
+    expect(record).toMatchObject({ status: 'failed', failed_step: 'origins', steps: { configuration: true, site: true, claims: true, origins: false } });
+    expect((await store().listDocs<{ origin: string }>(`${paths.site(ORG, SITE)}/publishing_origins`)).map(item => item.origin)).toContain('https://typeroll.com');
+
+    // A dry run says so; the next call finishes it, without checking again.
+    expect(await releaseSiteDomain(ORG, SITE, { dry_run: true }, 'user-1')).toMatchObject({ dry_run: true, resume_release_id: record.id, evidence: { website_hosts: ['typeroll.com'] } });
+    network.respond = () => { throw new Error('a resumed release reads nothing'); };
+    expect(await confirm()).toMatchObject({ released: true, resumed: true, release_id: record.id });
+    expect(await store().getDoc(paths.domainRelease(ORG, record.id))).toMatchObject({ status: 'completed', failed_step: null });
+    expect((await store().listDocs<{ origin: string }>(`${paths.site(ORG, SITE)}/publishing_origins`)).map(item => item.origin)).toEqual([]);
+  });
+
+  it('removes origins of released hosts when nothing is held any more', async () => {
+    await confirm();
+    // An origin of the released host came back (for example written by an older release that lost track of it).
+    await store().setDoc(`${paths.site(ORG, SITE)}/publishing_origins/o3`, { origin: 'https://typeroll.com', expires_at: null });
+    await store().setDoc(`${paths.site(ORG, SITE)}/publishing_origins/o4`, { origin: 'https://preview.other.example', expires_at: null });
+    expect(await confirm()).toMatchObject({ released: false, removed_origins: ['https://typeroll.com'] });
+    expect((await store().listDocs<{ origin: string }>(`${paths.site(ORG, SITE)}/publishing_origins`)).map(item => item.origin)).toEqual(['https://preview.other.example']);
   });
 });
