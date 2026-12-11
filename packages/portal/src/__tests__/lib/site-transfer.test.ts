@@ -144,7 +144,7 @@ describe('who decides', () => {
     expect(orgKey.json.code).toBe('personal_connection_required');
     const source = await action('accept', t.owner, id, { confirm_digest: created.json.transfer.digest }, SOURCE);
     expect(source.status).toBe(404);
-    expect((await (await store()).getDoc(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
+    expect((await (await store()).getDoc<Site>(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
     // The service reads the live role itself, whatever the caller claims.
     const { acceptSiteTransfer } = await import('../../lib/site-transfer/service');
     await expect(acceptSiteTransfer({ transferId: id, orgId: TARGET, actor: { kind: 'org_member', id: 'teditor', role: 'owner', via: 'portal' }, body: { confirm_digest: created.json.transfer.digest } }))
@@ -201,7 +201,7 @@ describe('fails closed before anything moves', () => {
     const refused = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
     expect(refused.status).toBe(409);
     expect(refused.json.code).toBe('site_transfer_inventory_changed');
-    expect((await (await store()).getDoc(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
+    expect((await (await store()).getDoc<Site>(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
   });
 
   it('requires a new id when the target has the site id, and suggests one', async () => {

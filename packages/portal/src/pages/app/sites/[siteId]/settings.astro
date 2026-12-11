@@ -755,6 +755,40 @@ const siteImageFields = [
   </div>
 
   {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
+    <div class="card stack" data-site-transfer data-transfer-url={`/api/sites/${siteId}/transfer`}>
+      <h2 style="font-size: 1.125rem; margin: 0;">Transfer this site</h2>
+      <p class="muted text-sm" style="margin: 0;">
+        Move {site.name} to another Organization, for example to your client. Content, media, forms, apps
+        and the people invited to this site move with it; the published site, custom domain, Git repository
+        and publishing connections stay here until the receiver publishes and moves the domain. An owner or
+        administrator of the receiving Organization must accept within 14 days before anything moves.
+        <a href="https://typeroll.com/docs/guides/transfer-a-site/" target="_blank" rel="noopener">How transfers work</a>
+      </p>
+      <label class="text-sm" for="transfer-target">Receiving Organization id</label>
+      <input id="transfer-target" type="text" autocomplete="off" spellcheck="false" placeholder="client-org" data-transfer-target />
+      <fieldset class="text-sm stack" style="border: 0; padding: 0; margin: 0;">
+        <legend style="font-weight: 500;">Existing form submissions</legend>
+        <label><input type="radio" name="transfer-submissions" value="follow" checked data-transfer-submissions /> Move them with the site</label>
+        <label><input type="radio" name="transfer-submissions" value="export_then_delete" data-transfer-submissions /> Export them for this Organization, then delete them</label>
+      </fieldset>
+      <div><button type="button" class="btn btn--secondary" data-transfer-open>Transfer this site…</button></div>
+      <p class="text-sm" style="margin: 0;" hidden data-transfer-done>See the proposal under <a href="/app/settings/transfers">Account › Site transfers</a>.</p>
+      <dialog class="lifecycle-dialog deletion-dialog" aria-labelledby="transfer-confirm-title">
+        <form method="dialog" class="stack">
+          <h2 id="transfer-confirm-title" style="font-size: 1.125rem; margin: 0;">Transfer {site.name}?</h2>
+          <p class="text-sm muted" style="margin: 0;" data-transfer-loading>Reading what the transfer moves…</p>
+          <div class="stack" data-transfer-sections></div>
+          <p class="text-sm lifecycle-status" role="status" data-transfer-status hidden></p>
+          <div class="lifecycle-dialog__actions">
+            <button type="button" class="btn btn--secondary" data-transfer-cancel autofocus>Close</button>
+            <button type="submit" class="btn" data-transfer-confirm disabled>Propose transfer</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  </div>}
+
+  {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack" data-site-deletion data-deletion-url={`/api/sites/${siteId}/deletion`}>
       <h2 style="font-size: 1.125rem; margin: 0;">Delete this site</h2>
       <p class="muted text-sm" style="margin: 0;">
@@ -862,7 +896,9 @@ const siteImageFields = [
   import { initializeSiteSettings } from '../../../../lib/site-settings-navigation';
   import { initializeSiteLifecycleForms } from '../../../../lib/site-lifecycle-form';
   import { initializeSiteDeletion } from '../../../../lib/site-deletion-form';
+  import { initializeSiteTransfer } from '../../../../lib/site-transfer-form';
   initializeSiteSettings();
   initializeSiteLifecycleForms();
   initializeSiteDeletion();
+  initializeSiteTransfer();
 </script>

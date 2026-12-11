@@ -1,0 +1,151 @@
+---
+// Site transfers this organization sends or receives (lib/site-transfer).
+// The receiving side accepts or declines; either side cancels before the
+// move, continues one under way, and the sender downloads exported form
+// submissions. Owners and administrators only, like
+// GET /api/orgs/{orgId}/site-transfers.
+import AppLayout from '../../../layouts/AppLayout.astro';
+import { getSession } from '../../../lib/auth';
+import { organizationMembership } from '../../../lib/organization-session';
+import { getSiteTransfer, listSiteTransfers } from '../../../lib/site-transfer/service';
+import { roleCanManageOrganization } from '@typeroll/shared';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const session = await getSession(Astro.cookies);
+if (!session) return Astro.redirect('/login');
+const orgId = session.orgId;
+if (!orgId) return Astro.redirect('/onboarding');
+const membership = await organizationMembership(session.userId, orgId);
+if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
+
+const transfers = await listSiteTransfers(orgId);
+const open = new Set(['pending', 'executing']);
+// Details (requirements, whether the site still matches) for the open ones.
+const details = new Map<string, Record<string, any>>();
+for (const transfer of transfers.filter(item => open.has(item.status))) {
+  details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(() => ({})) as Record<string, any>);
+}
+const highlighted = Astro.url.searchParams.get('transfer');
+const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
+const STATUS: Record<string, string> = {
+  pending: 'Waiting for the receiver', executing: 'Moving', completed: 'Completed', declined: 'Declined', cancelled: 'Cancelled', expired: 'Expired',
+};
+const base = (id: string) => `/api/orgs/${encodeURIComponent(orgId)}/site-transfers/${encodeURIComponent(id)}`;
+const lists = (inventory: any) => [
+  ['Moves', inventory?.moves], ['Stays with the sender', inventory?.stays], ['Revoked', inventory?.revoked], ['The receiver connects again', inventory?.needs_reconnect],
+].filter(([, items]) => Array.isArray(items) && items.length) as Array<[string, Array<{ message: string }>]>;
+---
+<AppLayout title="Site transfers">
+  <div class="app-header">
+    <div>
+      <h1>Site transfers</h1>
+      <p class="muted" style="max-width: 720px;">
+        Sites moving between <strong>{membership?.name ?? 'your organization'}</strong> and other Organizations. An owner
+        proposes a transfer under a site’s <em>Settings › Advanced</em>; an owner or administrator of the receiving
+        Organization accepts it here. Your Organization id is <code>{orgId}</code>.
+      </p>
+    </div>
+  </div>
+
+  {transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">No site transfers yet.</p></section>}
+
+  <div class="stack" style="max-width: 860px;">
+    {transfers.map(transfer => {
+      const incoming = transfer.direction === 'incoming';
+      const info = details.get(transfer.id) ?? {};
+      const requirements = info.requirements ?? null;
+      const execution = transfer.execution;
+      return (
+        <section class:list={['card stack site-transfer', highlighted === transfer.id && 'site-transfer--highlighted']} id={`transfer-${transfer.id}`}
+          data-transfer-row data-transfer-url={base(transfer.id)} data-transfer-digest={transfer.digest}>
+          <div class="site-transfer__head">
+            <h2 style="font-size: 1.0625rem; margin: 0;">{transfer.source.site_name}</h2>
+            <span class="muted text-sm">{STATUS[transfer.status] ?? transfer.status}</span>
+          </div>
+          <p class="text-sm" style="margin: 0;">
+            {incoming
+              ? <>From <strong>{transfer.source.organization_id}</strong> to this Organization.</>
+              : <>To <strong>{transfer.target.organization_name}</strong> (<code>{transfer.target.organization_id}</code>).</>}
+            {' '}Form submissions: {transfer.submissions === 'follow' ? 'move with the site' : 'exported for the sender, then deleted'}.
+            {' '}Proposed {date(transfer.created_at)}{transfer.status === 'pending' && <>, expires {date(transfer.expires_at)}</>}.
+            {transfer.close_reason && <> Reason: {transfer.close_reason}</>}
+          </p>
+          {transfer.status === 'pending' && (
+            <details open={incoming}>
+              <summary class="text-sm">What the transfer moves, keeps and revokes</summary>
+              {lists(transfer.inventory).map(([heading, items]) => (
+                <div class="stack" style="margin-top: .5rem;">
+                  <h3 class="site-transfer__heading">{heading}</h3>
+                  <ul class="text-sm site-transfer__list">{items.map(item => <li>{item.message}</li>)}</ul>
+                </div>
+              ))}
+            </details>
+          )}
+          {transfer.status === 'pending' && info.inventory_changed && (
+            <p class="text-sm lifecycle-notice--error" style="margin: 0;">The site changed since it was proposed. {incoming ? 'Ask the sender to cancel and propose it again.' : 'Cancel and propose it again.'}</p>
+          )}
+          {transfer.status === 'pending' && Array.isArray(info.current_blockers) && info.current_blockers.length > 0 && (
+            <ul class="text-sm site-transfer__list lifecycle-notice--error">{info.current_blockers.map((blocker: { message: string }) => <li>{blocker.message}</li>)}</ul>
+          )}
+          {transfer.status === 'pending' && incoming && requirements && (
+            <div class="stack text-sm">
+              {!requirements.site_id_available && (
+                <label>The site id <code>{requirements.site_id}</code> is taken here. New site id
+                  <input type="text" value={requirements.suggested_site_id ?? ''} autocomplete="off" spellcheck="false" data-transfer-site-id />
+                </label>
+              )}
+              {requirements.hosting_groups?.length > 1 && (
+                <label>Hosting Group
+                  <select data-transfer-group>
+                    <option value="">Default</option>
+                    {requirements.hosting_groups.map((group: { id: string; name: string }) => <option value={group.id}>{group.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {requirements.media_copy_needed && !requirements.target_media_storage_ready && (
+                <p class="lifecycle-notice--error" style="margin: 0;">The site’s files must be copied into your media storage. Connect it under <a href="/app/settings/publishing">Publishing</a> first.</p>
+              )}
+            </div>
+          )}
+          {execution && transfer.status === 'executing' && (
+            <p class="text-sm" style="margin: 0;">
+              Step: {execution.step.replace(/_/g, ' ')} · {execution.counts.copied} records copied.
+              {execution.waiting && <> Waiting: {execution.waiting.message}</>}
+            </p>
+          )}
+          {execution && transfer.status === 'completed' && execution.notes.length > 0 && (
+            <ul class="text-sm site-transfer__list">{execution.notes.map(note => <li>{note}</li>)}</ul>
+          )}
+          {transfer.status === 'completed' && incoming && transfer.target.site_id && (
+            <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${encodeURIComponent(transfer.target.site_id)}`}>Open the site</a></p>
+          )}
+          <div class="site-transfer__actions">
+            {transfer.status === 'pending' && incoming && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>Accept and move the site</button>}
+            {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">Decline</button>}
+            {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
+            {transfer.status === 'executing' && <button type="button" class="btn" data-transfer-action="continue">Continue</button>}
+            {transfer.status === 'completed' && !incoming && transfer.submissions === 'export_then_delete' && (
+              <a class="btn btn--secondary" href={`${base(transfer.id)}/submissions-export`} download>Download exported submissions</a>
+            )}
+          </div>
+          <p class="text-sm lifecycle-status" role="status" data-transfer-row-status hidden></p>
+        </section>
+      );
+    })}
+  </div>
+</AppLayout>
+<style>
+  .site-transfer { overflow-wrap: anywhere; }
+  .site-transfer--highlighted { outline: 2px solid var(--color-accent); }
+  .site-transfer__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; }
+  .site-transfer__heading { font-size: .9375rem; margin: 0; }
+  .site-transfer__list { margin: 0; padding-left: 1.25rem; display: grid; gap: .375rem; }
+  .site-transfer__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .site-transfer__actions .btn, .site-transfer input, .site-transfer select { min-height: 44px; }
+  .lifecycle-status { margin: 0; }
+  .lifecycle-status[data-error], .lifecycle-notice--error { color: var(--color-danger); }
+</style>
+<script>
+  import { initializeSiteTransfers } from '../../../lib/site-transfer-form';
+  initializeSiteTransfers();
+</script>
