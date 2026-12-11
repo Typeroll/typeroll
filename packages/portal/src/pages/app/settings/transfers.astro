@@ -1,10 +1,12 @@
 ---
 // Site transfers this organization sends or receives (lib/site-transfer).
-// The receiving side accepts or declines; either side cancels before the
-// move, continues one under way, and the sender downloads exported form
-// submissions and the backup. Each transfer shows its backup, verification
-// and what was removed from the sender (or remains, with what to do). Owners and administrators only, like
-// GET /api/orgs/{orgId}/site-transfers.
+// The receiving side accepts or declines; either side cancels a pending
+// transfer, or a moving one until access is revoked after the verification,
+// and may continue one under way sooner (Typeroll continues it by itself).
+// The sender downloads exported form submissions and a verified backup. Each
+// transfer shows its backup, verification, form posts held while it moved and
+// what was removed from the sender (or remains, with what to do). Owners and
+// administrators only, like GET /api/orgs/{orgId}/site-transfers.
 import AppLayout from '../../../layouts/AppLayout.astro';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
@@ -65,10 +67,11 @@ const lists = (inventory: any) => [
       return (
         <section class:list={['card stack site-transfer', highlighted === transfer.id && 'site-transfer--highlighted']} id={`transfer-${transfer.id}`}
           data-transfer-row data-transfer-url={endpoint(transfer.id)} data-transfer-digest={transfer.digest} data-transfer-status={transfer.status}
-          data-transfer-domain={transfer.cleanup?.live_custom_host ?? ''}>
+          data-transfer-domain={transfer.cleanup?.served_hosts?.[0] ?? transfer.cleanup?.live_custom_host ?? ''}
+          data-transfer-hosts={(transfer.cleanup?.served_hosts ?? []).join(', ')}>
           <div class="site-transfer__head">
             <h2 style="font-size: 1.0625rem; margin: 0;">{transfer.source.site_name}</h2>
-            <span class="muted text-sm">{STATUS[transfer.status] ?? transfer.status}</span>
+            <span class="muted text-sm">{transfer.status === 'executing' && transfer.cancel_requested ? 'Being cancelled' : STATUS[transfer.status] ?? transfer.status}</span>
           </div>
           <p class="text-sm" style="margin: 0;">
             {incoming
@@ -117,8 +120,15 @@ const lists = (inventory: any) => [
           )}
           {execution && transfer.status === 'executing' && (
             <p class="text-sm" style="margin: 0;">
-              Step: {execution.step.replace(/_/g, ' ')} · {execution.counts.copied} records copied.
+              {transfer.cancel_requested
+                ? <>Cancelled by request: the receiver’s copy is being removed and the site unfrozen here.</>
+                : <>Step: {execution.step.replace(/_/g, ' ')} · {execution.counts.copied} records copied. Typeroll continues by itself; the site stays frozen until it has finished.</>}
               {execution.waiting && <> Waiting: {execution.waiting.message}</>}
+            </p>
+          )}
+          {transfer.held_posts && transfer.held_posts.held > 0 && (
+            <p class="text-sm" style="margin: 0;">
+              Form posts received while the site moved: {transfer.held_posts.held}, {transfer.held_posts.delivered} delivered{transfer.held_posts.failed ? <>, <span class="lifecycle-notice--error">{transfer.held_posts.failed} refused by the form</span></> : ''}.
             </p>
           )}
           {transfer.backup && (
@@ -167,8 +177,9 @@ const lists = (inventory: any) => [
             {transfer.status === 'pending' && incoming && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>Accept and move the site</button>}
             {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">Decline</button>}
             {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
-            {transfer.status === 'executing' && <button type="button" class="btn" data-transfer-action="continue">Continue</button>}
-            {transfer.status === 'completed' && !incoming && transfer.cleanup?.live_custom_host && !transfer.cleanup.serving_released && !transfer.cleanup.domain_moved_confirmed && (
+            {transfer.status === 'executing' && <button type="button" class="btn" data-transfer-action="continue">{transfer.cancel_requested ? 'Continue cancelling now' : 'Continue now'}</button>}
+            {transfer.status === 'executing' && transfer.cancellable && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
+            {transfer.status === 'completed' && !incoming && (transfer.cleanup?.served_hosts?.length ?? 0) > 0 && !transfer.cleanup!.serving_released && !transfer.cleanup!.domain_moved_confirmed && (
               <button type="button" class="btn btn--secondary" data-transfer-action="confirm_domain_moved">The domain moved</button>
             )}
             {transfer.status === 'completed' && transfer.cleanup && transfer.cleanup.status !== 'clean' && (

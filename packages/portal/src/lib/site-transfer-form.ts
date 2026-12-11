@@ -6,8 +6,10 @@
 // with its confirm body (POST, same route).
 //
 // Account › Site transfers: the receiving side accepts (with a new site id
-// or Hosting Group when needed) or declines; either side cancels before the
-// move or continues one under way. Accepting and continuing repeat the
+// or Hosting Group when needed) or declines; either side cancels a pending
+// transfer, or a moving one until access is revoked after the verification,
+// and may continue one under way. Typeroll continues a transfer by itself;
+// while the page is open, accepting, cancelling and continuing repeat the
 // bounded step until the transfer has finished (lib/site-transfer). A failed
 // backup or verification stops and says why instead of retrying: continuing
 // is the person's decision. After completion the sender confirms when its
@@ -75,6 +77,7 @@ function retryable(status: number, body: unknown): boolean {
 }
 
 export function transferProgressText(body: unknown): string {
+  if (bodyOf(body).status === 'cancelling') return 'Cancelling: removing the receiver\'s copy and unfreezing the site…';
   const transfer = bodyOf(bodyOf(body).transfer);
   const execution = bodyOf(transfer.execution);
   const counts = bodyOf(execution.counts) as { copied?: number; removed?: number };
@@ -225,21 +228,25 @@ export function initializeSiteTransfers(root: ParentNode = document): void {
           const group = row.querySelector<HTMLSelectElement>('[data-transfer-group]')?.value;
           if (siteId) body.new_site_id = siteId;
           if (group) body.hosting_group_id = group;
-          if (!window.confirm('Accept the transfer and move the site into this Organization? The site is frozen while it moves, and this cannot be cancelled once it starts.')) return;
+          if (!window.confirm('Accept the transfer and move the site into this Organization? The site is frozen while it moves; Typeroll continues by itself, and form posts are kept and delivered afterwards. Either side can cancel until your copy has been verified.')) return;
         }
         if (action === 'confirm_domain_moved') {
           const domain = row.dataset.transferDomain ?? '';
-          if (!window.confirm(`Confirm that ${domain} no longer points at this Organization's deployment? Its Pages project, repository and public files are then removed once the receiver has published the site.`)) return;
+          const hosts = row.dataset.transferHosts || domain;
+          if (!window.confirm(`Confirm that ${hosts} no longer point at this Organization's deployment? Typeroll checks this live. The Pages project, repository and public files are then removed once the receiver has published the site.`)) return;
           body.confirm = true;
           body.domain = domain;
         }
         if (action === 'decline' || action === 'cancel') {
-          const reason = window.prompt(action === 'decline' ? 'Decline the transfer. Reason for the sender (optional):' : 'Cancel the transfer. Reason (optional):');
+          const moving = row.dataset.transferStatus === 'executing';
+          const reason = window.prompt(action === 'decline' ? 'Decline the transfer. Reason for the sender (optional):'
+            : moving ? 'Cancel the transfer? The receiver\'s copy is removed and the site stays here, unfrozen. Reason (optional):' : 'Cancel the transfer. Reason (optional):');
           if (reason === null) return;
           if (reason.trim()) body.reason = reason.trim();
         }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = true;
-        say(action === 'accept' || (action === 'continue' && row.dataset.transferStatus !== 'completed') ? 'Moving the site…' : 'Saving…');
+        say(action === 'cancel' && row.dataset.transferStatus === 'executing' ? 'Cancelling…'
+          : action === 'accept' || (action === 'continue' && row.dataset.transferStatus !== 'completed') ? 'Moving the site…' : 'Saving…');
         const result = await runTransferAction({ url: `${base}/${action}`, body, continueUrl: `${base}/continue`, onProgress: text => say(text) });
         if (result.ok) { window.location.reload(); return; }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = false;

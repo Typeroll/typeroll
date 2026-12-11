@@ -40,6 +40,19 @@ describe('accepting in the portal', () => {
     expect(progress[0]).toBe('Moving the site: copy documents (10 records copied)…');
   });
 
+  it('continues a cancellation of a moving transfer until it has been rolled back', async () => {
+    const calls: string[] = [];
+    const answers = [reply(202, { status: 'cancelling' }), reply(202, { status: 'cancelling' }), reply(200, { status: 'cancelled' })];
+    const progress: string[] = [];
+    const result = await runTransferAction({
+      url: '/t/cancel', body: { reason: 'Wrong site' }, continueUrl: '/t/continue', wait: async () => {}, onProgress: text => progress.push(text),
+      fetchImpl: (async (url: string) => { calls.push(url); return answers.shift()!; }) as never,
+    });
+    expect(result).toEqual({ ok: true, body: { status: 'cancelled' } });
+    expect(calls).toEqual(['/t/cancel', '/t/continue', '/t/continue']);
+    expect(progress[0]).toContain('Cancelling');
+  });
+
   it('stops on a refusal and on a publication that holds the site', async () => {
     const refused = await runTransferAction({ url: '/t/accept', body: {}, continueUrl: '/t/continue', wait: async () => {},
       fetchImpl: (async () => reply(409, { error: 'Mismatch', code: 'site_transfer_digest_mismatch' })) as never });
