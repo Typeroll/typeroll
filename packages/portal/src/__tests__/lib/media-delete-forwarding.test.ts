@@ -47,7 +47,7 @@ beforeEach(async () => {
     const actual = await vi.importActual<typeof import('../../lib/api-auth')>('../../lib/api-auth');
     return { ...actual, requireApiKey: async (request: Request) => ({ ok: true, value: { request, keyPrefix: 'synthetic', path: '/x', orgId: ORG, siteId: SITE, versionId: 'main', permission } }) };
   });
-  vi.doMock('../../lib/publishing/media-storage', () => ({ storageClient: async () => ({ send: async () => {} }) }));
+  vi.doMock('../../lib/publishing/media-storage', () => ({ storageClient: async () => ({ send: async () => ({ Errors: [] }) }) }));
   const s = await store();
   await s.setDoc(paths.site(ORG, SITE), { name: 'Synthetic', media_id: 'abcdefghij', created_at: '2026-01-01T00:00:00.000Z' });
   const { organizationDomainConfigPath, siteDomainConfigPath } = await import('../../lib/publishing/domain-config');

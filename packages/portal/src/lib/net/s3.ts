@@ -132,9 +132,13 @@ const tag = (xml: string, name: string) => xml.match(new RegExp(`<${name}>([\\s\
   ?.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 const xmlEscape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-/** Keys XML 1.0 can carry: a key with another control character cannot be named in a DeleteObjects body. */
+/**
+ * Keys a DeleteObjects body names exactly: no control character XML 1.0
+ * cannot carry, and no carriage return, which XML parsers turn into a line
+ * feed (so the request would name another key). Others are deleted singly.
+ */
 // eslint-disable-next-line no-control-regex
-export const xmlSafeKey = (key: string) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(key);
+export const xmlSafeKey = (key: string) => !/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/.test(key);
 
 /** The DeleteObjects request body (`Quiet` answers with the failures only). */
 export function deleteObjectsBody(keys: string[], quiet: boolean): string {
@@ -294,8 +298,13 @@ export class S3Client {
     }
     if (command instanceof DeleteObjectsCommand) {
       const text = await response.text();
-      // Failures of single keys are part of a 200 answer; a whole-request error is not a DeleteResult.
-      if (!/<DeleteResult[\s>]/.test(text) && /<Error>/.test(text)) throw new S3ServiceError(tag(text, 'Code') ?? 'InternalError', tag(text, 'Message') ?? '', 500);
+      // Failures of single keys are part of a 200 answer inside a DeleteResult.
+      // Anything else (a whole-request error, an empty or foreign body) says
+      // nothing about the keys, so none of them counts as deleted.
+      if (!/<DeleteResult[\s>/]/.test(text)) {
+        if (/<Error>/.test(text)) throw new S3ServiceError(tag(text, 'Code') ?? 'InternalError', tag(text, 'Message') ?? '', 500);
+        throw new S3ServiceError('InvalidDeleteResult', 'Storage answered DeleteObjects without a DeleteResult, so it is not known which keys were deleted.', 502);
+      }
       const Deleted = [...text.matchAll(/<Deleted>([\s\S]*?)<\/Deleted>/g)].map(match => ({ Key: tag(match[1]!, 'Key') ?? '' }));
       const Errors = [...text.matchAll(/<Error>([\s\S]*?)<\/Error>/g)].map(match => ({ Key: tag(match[1]!, 'Key') ?? '', Code: tag(match[1]!, 'Code') ?? 'InternalError', Message: tag(match[1]!, 'Message') ?? '' }));
       return { Deleted, Errors } as Output<C>;

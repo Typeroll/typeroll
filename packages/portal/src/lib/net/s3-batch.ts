@@ -16,11 +16,19 @@
 //   falls back to one DeleteObject per key with bounded concurrency, for that
 //   request and every later one of the call.
 // - A key XML cannot carry (a control character) is deleted on its own.
+// - A request answer must be a DeleteResult; an error naming a key the
+//   request did not carry fails the whole request, since it cannot be told
+//   which key it meant.
 // - `sweepPrefix` lists a prefix and batch-deletes what it finds. It refuses a
 //   prefix that is empty, does not end in "/", has fewer than two segments or
 //   a dot segment, and it refuses the whole page (deleting nothing of it) when
-//   storage lists a key outside the prefix. Callers that sweep a site's media
-//   check its exact shape first (lib/media/site-media-sweep.ts).
+//   storage lists a key outside the prefix. It reports the prefix empty only
+//   after a final listing finds nothing there. Callers that sweep a site's
+//   media check its exact shape first (lib/media/site-media-sweep.ts).
+// - An installation that holds scheduled work (TYPEROLL_SCHEDULED_WORK=hold:
+//   a replacement being restored, such as Typeroll Cloud's account rehearsal
+//   on a copy of production data) deletes nothing through these helpers: it
+//   may hold another installation's storage credentials and buckets.
 
 import { mapPublicationParts } from '../publishing/parallel';
 import { DELETE_OBJECTS_MAX_KEYS, DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command, S3ServiceError, xmlSafeKey } from './s3';
@@ -42,6 +50,13 @@ export interface BatchDeleteResult {
   method: 'batch' | 'single' | 'none';
 }
 
+/** Why this installation must not delete stored objects now, or null when it may. */
+export function storageDeletesHeld(): string | null {
+  return process.env.TYPEROLL_SCHEDULED_WORK === 'hold'
+    ? 'This installation holds scheduled work (TYPEROLL_SCHEDULED_WORK=hold, a replacement being restored), so it deletes no stored objects: its data and storage may belong to another installation.'
+    : null;
+}
+
 /** Single deletes in flight when storage does not implement DeleteObjects. */
 const SINGLE_DELETE_CONCURRENCY = 4;
 
@@ -61,6 +76,8 @@ export function deleteObjectsUnsupported(error: unknown): boolean {
  */
 export async function deleteKeys(client: BatchDeleteClient, bucket: string, keys: Iterable<string>, options: { abortSignal?: AbortSignal } = {}): Promise<BatchDeleteResult> {
   const unique = [...new Set([...keys].filter(key => typeof key === 'string' && key.length > 0))];
+  const held = storageDeletesHeld();
+  if (held) return { deleted: [], failed: unique.map(key => ({ key, code: 'StorageDeletesHeld', reason: held })), requests: 0, method: 'none' };
   const result: BatchDeleteResult = { deleted: [], failed: [], requests: 0, method: unique.length ? 'batch' : 'none' };
   const single = async (list: string[]) => {
     await mapPublicationParts(list, async key => {
@@ -89,8 +106,16 @@ export async function deleteKeys(client: BatchDeleteClient, bucket: string, keys
     }
     const inChunk = new Set(chunk);
     const errors = new Map<string, BatchDeleteFailure>();
-    for (const entry of answer?.Errors ?? []) {
-      if (inChunk.has(entry.Key)) errors.set(entry.Key, { key: entry.Key, code: entry.Code || 'InternalError', reason: entry.Message || entry.Code || 'Storage did not delete this key' });
+    const stray = (answer?.Errors ?? []).find(entry => !inChunk.has(entry.Key));
+    if (!answer || stray) {
+      // No answer, or an error for a key this request did not name: which key failed is unknown, so none counts as deleted.
+      const code = stray?.Code || 'InvalidDeleteResult';
+      const reason = stray ? `Storage reported an error for "${stray.Key}", a key this request did not name (${stray.Message || stray.Code || 'no message'}), so it is not known which keys were deleted.` : 'Storage gave no DeleteResult.';
+      for (const key of chunk) result.failed.push({ key, code, reason });
+      continue;
+    }
+    for (const entry of answer.Errors ?? []) {
+      errors.set(entry.Key, { key: entry.Key, code: entry.Code || 'InternalError', reason: entry.Message || entry.Code || 'Storage did not delete this key' });
     }
     for (const key of chunk) {
       const failure = errors.get(key);
@@ -122,6 +147,8 @@ export interface SweepResult extends BatchDeleteResult {
   listed: number;
   /** True when the listing went on beyond `maxKeys`: sweep again to continue. */
   truncated: boolean;
+  /** True only when a final listing after the deletes found nothing under the prefix. */
+  empty: boolean;
 }
 
 /**
@@ -130,10 +157,11 @@ export interface SweepResult extends BatchDeleteResult {
  * the prefix stops the sweep before that page is deleted (SweepRefused).
  */
 export async function sweepPrefix(client: BatchDeleteClient, bucket: string, prefix: string, options: { maxKeys?: number; abortSignal?: AbortSignal } = {}): Promise<SweepResult> {
-  const refusal = sweepPrefixRefusal(prefix);
+  const refusal = sweepPrefixRefusal(prefix) ?? storageDeletesHeld();
   if (refusal) throw new SweepRefused(refusal);
   const maxKeys = Math.max(1, options.maxKeys ?? DELETE_OBJECTS_MAX_KEYS);
-  const result: SweepResult = { deleted: [], failed: [], requests: 0, method: 'none', listed: 0, truncated: false };
+  const result: SweepResult = { deleted: [], failed: [], requests: 0, method: 'none', listed: 0, truncated: false, empty: false };
+  const outsideOf = (keys: unknown[]) => keys.find(key => typeof key !== 'string' || !key.startsWith(prefix));
   let token: string | undefined;
   for (;;) {
     const room = maxKeys - result.listed;
@@ -141,7 +169,7 @@ export async function sweepPrefix(client: BatchDeleteClient, bucket: string, pre
     const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: Math.min(DELETE_OBJECTS_MAX_KEYS, room), ...(token ? { ContinuationToken: token } : {}) }), options) as ListObjectsV2Output;
     result.requests++;
     const keys = (page.Contents ?? []).map(entry => entry.Key);
-    const outside = keys.find(key => typeof key !== 'string' || !key.startsWith(prefix));
+    const outside = outsideOf(keys);
     if (outside !== undefined) throw new SweepRefused(`Storage listed "${outside}" for the prefix "${prefix}"; nothing of that listing was deleted.`);
     result.listed += keys.length;
     if (keys.length) {
@@ -153,6 +181,16 @@ export async function sweepPrefix(client: BatchDeleteClient, bucket: string, pre
     }
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
     if (!token) break;
+  }
+  if (!result.truncated && !result.failed.length) {
+    // The listing ended and every delete was answered: list once more, so
+    // "empty" means storage shows nothing there now, not that the deletes said so.
+    const check = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: 1 }), options) as ListObjectsV2Output;
+    result.requests++;
+    const keys = (check.Contents ?? []).map(entry => entry.Key);
+    const outside = outsideOf(keys);
+    if (outside !== undefined) throw new SweepRefused(`Storage listed "${outside}" for the prefix "${prefix}".`);
+    result.empty = keys.length === 0;
   }
   return result;
 }

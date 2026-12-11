@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command, S3Client, S3ServiceError } from '../../lib/net/s3';
-import { deleteKeys, listKeys, sweepPrefix, sweepPrefixRefusal, SweepRefused, type BatchDeleteClient } from '../../lib/net/s3-batch';
+import { deleteKeys, listKeys, storageDeletesHeld, sweepPrefix, sweepPrefixRefusal, SweepRefused, type BatchDeleteClient } from '../../lib/net/s3-batch';
+import { xmlSafeKey } from '../../lib/net/s3';
 
 const credentials = { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY' };
 const client = (forcePathStyle = false) => new S3Client({ region: 'auto', endpoint: 'https://acct.r2.cloudflarestorage.com', credentials, forcePathStyle, retryBaseMs: 0 });
@@ -22,12 +23,12 @@ function storage(answer: (request: Request) => Response | Promise<Response>) {
   }));
   return requests;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const keysOf = (body: string) => [...body.matchAll(/<Key>([\s\S]*?)<\/Key>/g)].map(match => match[1]!.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"));
 
 /** A bucket in memory that answers the S3 commands the helpers send. */
-function bucket(initial: string[], behaviour: { unsupported?: boolean; refuse?: Set<string>; requestError?: Error; outside?: string } = {}) {
+function bucket(initial: string[], behaviour: { unsupported?: boolean; refuse?: Set<string>; requestError?: Error; outside?: string; strayError?: string; keep?: boolean } = {}) {
   const objects = new Set(initial);
   const log: Array<{ kind: 'delete_objects' | 'delete' | 'list'; keys?: string[] }> = [];
   const doubled: BatchDeleteClient = {
@@ -50,7 +51,9 @@ function bucket(initial: string[], behaviour: { unsupported?: boolean; refuse?: 
         if (behaviour.unsupported) throw new S3ServiceError('NotImplemented', 'A header you provided implies functionality that is not implemented', 501);
         if (behaviour.requestError) throw behaviour.requestError;
         const Errors = keys.filter(key => behaviour.refuse?.has(key)).map(Key => ({ Key, Code: 'AccessDenied', Message: 'Access Denied' }));
-        for (const key of keys) if (!behaviour.refuse?.has(key)) objects.delete(key);
+        if (behaviour.strayError) Errors.push({ Key: behaviour.strayError, Code: 'InternalError', Message: 'We encountered an internal error' });
+        // `keep`: a store that answers every key as deleted and keeps them.
+        if (!behaviour.keep) for (const key of keys) if (!behaviour.refuse?.has(key)) objects.delete(key);
         return { Errors };
       }
       if (command instanceof DeleteObjectCommand) {
@@ -99,6 +102,19 @@ describe('DeleteObjects on the wire', () => {
     storage(() => new Response('<Error><Code>InternalError</Code><Message>try again</Message></Error>'));
     await expect(new S3Client({ region: 'auto', endpoint: 'https://acct.r2.cloudflarestorage.com', credentials, maxAttempts: 1 })
       .send(new DeleteObjectsCommand({ Bucket: 'b', Delete: { Objects: [{ Key: 'k' }] } }))).rejects.toMatchObject({ name: 'InternalError' });
+  });
+
+  it('counts nothing as deleted when a 2xx answer is not a DeleteResult', async () => {
+    for (const body of ['', '<?xml version="1.0"?><Something/>', 'OK']) {
+      vi.unstubAllGlobals();
+      storage(() => new Response(body, { status: 200 }));
+      await expect(new S3Client({ region: 'auto', endpoint: 'https://acct.r2.cloudflarestorage.com', credentials, maxAttempts: 1 })
+        .send(new DeleteObjectsCommand({ Bucket: 'b', Delete: { Objects: [{ Key: 'k' }] } })), JSON.stringify(body)).rejects.toMatchObject({ name: 'InvalidDeleteResult' });
+    }
+    // An empty Quiet answer is a DeleteResult: everything was deleted.
+    vi.unstubAllGlobals();
+    storage(() => new Response('<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>'));
+    expect(await client().send(new DeleteObjectsCommand({ Bucket: 'b', Delete: { Objects: [{ Key: 'k' }] } }))).toEqual({ Deleted: [], Errors: [] });
   });
 });
 
@@ -165,6 +181,36 @@ describe('deleteKeys', () => {
     expect(result.failed).toEqual([{ key: keys[7], code: 'AccessDenied', reason: 'Access Denied' }]);
   });
 
+  it('fails the whole request when storage reports an error for a key the request did not name', async () => {
+    const store = bucket(many(3), { strayError: 'media/abcdefghij/not-sent.webp' });
+    const result = await deleteKeys(store.client, 'b', many(3));
+    expect(result.deleted).toEqual([]);
+    expect(result.failed.map(failure => failure.key)).toEqual(many(3));
+    expect(result.failed[0]).toMatchObject({ code: 'InternalError', reason: expect.stringMatching(/did not name/) });
+  });
+
+  it('deletes a key with a carriage return on its own: XML would read it as a line feed', async () => {
+    expect(xmlSafeKey('media/abcdefghij/a\rb.jpg')).toBe(false);
+    expect(xmlSafeKey('media/abcdefghij/a\nb.jpg')).toBe(true);
+    const odd = 'media/abcdefghij/a\rb.jpg';
+    const store = bucket([odd, ...many(1)]);
+    await deleteKeys(store.client, 'b', [odd, ...many(1)]);
+    expect(store.log).toEqual([{ kind: 'delete_objects', keys: many(1) }, { kind: 'delete', keys: [odd] }]);
+  });
+
+  it('deletes nothing in an installation that holds scheduled work (a replacement being restored)', async () => {
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'hold');
+    const store = bucket(many(3));
+    const result = await deleteKeys(store.client, 'b', many(3));
+    expect(result).toMatchObject({ deleted: [], requests: 0 });
+    expect(result.failed.map(failure => failure.code)).toEqual(['StorageDeletesHeld', 'StorageDeletesHeld', 'StorageDeletesHeld']);
+    await expect(sweepPrefix(store.client, 'b', 'media/abcdefghij/')).rejects.toBeInstanceOf(SweepRefused);
+    expect(store.log).toEqual([]);
+    expect(store.objects.size).toBe(3);
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'run');
+    expect(storageDeletesHeld()).toBeNull();
+  });
+
   it('deletes a key XML cannot carry on its own', async () => {
     const odd = 'media/abcdefghij/bad\u0001name.jpg';
     const store = bucket([odd, ...many(2)]);
@@ -206,8 +252,20 @@ describe('sweepPrefix', () => {
     const first = await sweepPrefix(store.client, 'b', 'media/abcdefghij/', { maxKeys: 2000 });
     expect(first).toMatchObject({ listed: 2000, truncated: true, failed: [] });
     expect(store.log.map(entry => entry.kind)).toEqual(['list', 'delete_objects', 'list', 'delete_objects']);
+    expect(first.empty).toBe(false);
     const second = await sweepPrefix(store.client, 'b', 'media/abcdefghij/', { maxKeys: 2000 });
-    expect(second).toMatchObject({ listed: 500, truncated: false, failed: [] });
+    expect(second).toMatchObject({ listed: 500, truncated: false, failed: [], empty: true });
+    // The last page, its delete, and the listing that confirms the prefix is empty.
+    expect(store.log.slice(4).map(entry => entry.kind)).toEqual(['list', 'delete_objects', 'list']);
     expect([...store.objects].sort()).toEqual(neighbours.sort());
+  });
+
+  it('reports a prefix empty only when a final listing finds nothing, not because the deletes said so', async () => {
+    const store = bucket(many(5), { keep: true });
+    const result = await sweepPrefix(store.client, 'b', 'media/abcdefghij/');
+    expect(result).toMatchObject({ listed: 5, truncated: false, failed: [], empty: false });
+    expect(result.deleted).toHaveLength(5);
+    expect(store.objects.size).toBe(5);
+    expect((await sweepPrefix(bucket([]).client, 'b', 'media/abcdefghij/')).empty).toBe(true);
   });
 });
