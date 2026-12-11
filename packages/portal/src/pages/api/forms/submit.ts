@@ -243,7 +243,7 @@ export const POST: APIRoute = async (context) => {
   const store = getStore();
   lang = await siteLanguage(store, orgId, siteId);
   if (located && siteTransferFrozen(located.site)) {
-    return respond(wantsHtml, { error: formMessage('form_busy', lang), code: 'site_transfer_in_progress' }, 503, backUrl, lang, { 'Retry-After': '120' });
+    return respond(wantsHtml, { error: formMessage('site_moving', lang), code: 'site_transfer_in_progress' }, 503, backUrl, lang, { 'Retry-After': '120' });
   }
   try { await assertOrganizationAccess(orgId, 'forms'); }
   catch (error) {
