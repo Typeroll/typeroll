@@ -503,6 +503,20 @@ describe('site admin tools', () => {
     ]);
   });
 
+  it('release_publishing_domain posts the release with the same admin effect as archive_site', async () => {
+    const { client, siteId, calls } = setup(() => jsonResponse({ released: true, released_hosts: ['example.com'] }));
+    const tool = find(domainTools, 'release_publishing_domain');
+    await tool.handler({ dry_run: true } as never, { client, siteId });
+    await tool.handler({ confirm_website_host: 'example.com', reason: 'Moved' } as never, { client, siteId });
+    expect(calls).toEqual([
+      { method: 'POST', url: 'https://example.test/api/v1/sites/mysite/publishing/domains/release', body: JSON.stringify({ dry_run: true }) },
+      { method: 'POST', url: 'https://example.test/api/v1/sites/mysite/publishing/domains/release', body: JSON.stringify({ confirm_website_host: 'example.com', reason: 'Moved' }) },
+    ]);
+    expect(effectFor('release_publishing_domain')).toBe('admin');
+    expect(effectFor('release_publishing_domain')).toBe(effectFor('archive_site'));
+    expect(tool.description).toContain('remove_domain');
+  });
+
   it('get_site_deletion_inventory reads and delete_site confirms the deletion of the selected site', async () => {
     const { client, siteId, calls } = setup(() => jsonResponse({ status: 'in_progress', audit_id: 'a1', remaining_documents: 12 }, 202));
     await find(siteTools, 'get_site_deletion_inventory').handler({} as never, { client, siteId });

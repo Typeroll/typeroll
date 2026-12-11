@@ -4226,6 +4226,20 @@ Save future website, redirect and media hosts before preparing a deployment. Nor
 | `www_redirect` | body | boolean | no | Default true: the www counterpart of website_host redirects to it. Send false only when the counterpart is used for something else; omit to keep the saved value. |
 | `dns_mode` | body | "automatic" \| "external" | yes |  |
 
+### `release_publishing_domain`
+
+`POST /api/v1/sites/{siteId}/publishing/domains/release`
+
+Permission: `admin`
+
+Release a custom domain that this customer-publishing site no longer serves, when the domain moved to another site, account or host and the site can no longer publish to clear it (a stale domain blocks archive_site and delete_site with domain_serving). Fail closed: fresh read-only checks at call time must prove that the website host does not serve this site (another host answers, or a Typeroll publication this site's publication history proves foreign) and that this site's own Cloudflare Pages project does not have the host as a custom domain (domain or project missing, read through a working connection). Otherwise it refuses with 409 and details.evidence: domain_release_inconclusive (the host could not be checked), domain_still_serving_site, domain_release_unproven (another publication answers but the history cannot prove it is foreign), pages_domain_attached, pages_domain_unreadable, publication_in_progress or domain_cutover_in_progress. Hosted sites are refused with domain_release_hosted_site: use remove_domain. Call with dry_run true first to see the evidence and the hosts it would clear, then with confirm_website_host set to the website host. The release is datastore-only: it clears the site's domain, domain_status and domain_verified_at, resets its domain settings (website, redirect and media hosts, aliases, previous hosts, preparations and serving checks) so it publishes at its generated address again, releases its host claims and runtime origins for those hosts, and records the previous values (release_id). It never changes DNS, Pages domains, zones or redirect rules at Cloudflare and never touches another site. Requires an admin key of the organization that OWNS the site, like archive_site; allowed on an archived site. Confirm with the user before releasing.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `confirm_website_host` | body | string | no | The website host being released, for example example.com. Required unless dry_run is true; a dry run returns it in evidence.website_hosts. |
+| `dry_run` | body | boolean | no | Run the checks and report what would be released, without changing anything. |
+| `reason` | body | string | no | Why the domain is released; kept in the release record. |
+
 ## Site: Readiness
 
 ### `read_site_readiness`

@@ -193,9 +193,10 @@ the full reference + concrete operation recipes.
 - **Demo sites** — `create_site` with `kind: "demo"`, `list_sites` with a
   `kind` filter, and `promote_demo_site` to make a demo an ordinary site
   (owner-organization admin, as for archiving).
-- **Site lifecycle** — `archive_site`, `restore_site` and `purge_site_media`
-  (media of an archived site; irreversible). Owner-organization admin, as in
-  the portal.
+- **Site lifecycle** — `archive_site`, `restore_site`, `release_publishing_domain`
+  (a custom domain the site provably no longer serves, so it can be archived)
+  and `purge_site_media` (media of an archived site; irreversible).
+  Owner-organization admin, as in the portal.
 - **Access** — list and revoke site API keys (`list_api_keys`,
   `revoke_api_key`; revoking needs site admin) and organization API keys
   (`list_organization_api_keys`, `revoke_organization_api_key`),

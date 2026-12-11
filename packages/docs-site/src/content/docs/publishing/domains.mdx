@@ -551,6 +551,66 @@ it. The checks only read public responses and provider status; their only
 provider write is Cloudflare's validation retry for the Pages custom domain.
 Typeroll never changes DNS or rolls back the switch because of them.
 
+## Release a domain the site no longer serves
+
+A site that publishes through your organization's accounts keeps its domain
+until a publication changes it. When the domain has already moved elsewhere —
+to another site, another organization's account or another host — and the
+site's Cloudflare Pages project no longer exists, the site cannot publish to
+let go of it. The stale domain then blocks [archiving](../../guides/archive-a-site/)
+and [deletion](../../guides/delete-a-site/) (`domain_serving`).
+
+Release it with **Release this domain** in **Site settings → Publishing** (the
+domain guide offers it while another host or publication answers, or the Pages
+custom domain is missing), with the MCP tool `release_publishing_domain`, or with
+`POST /api/v1/sites/{siteId}/publishing/domains/release`. It needs the same
+permission as archiving: an admin of the organization that owns the site. It
+also works on an archived site.
+
+Typeroll releases the domain only when fresh checks, run at that moment, prove
+both:
+
+- **The website host does not serve this site.** Another host answers, or a
+  Typeroll publication answers that is not one of this site's publications
+  (compared with the site's publication history).
+- **This site's Pages project does not have the host.** The project's custom
+  domain is missing, or the project itself no longer exists, read through a
+  working connection to the project's Cloudflare account.
+
+Anything else is refused with HTTP 409 and the observed evidence in
+`details.evidence`, and nothing changes:
+
+| Code                          | Meaning                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `domain_release_inconclusive` | The website host could not be checked (a network or edge error, or a challenge). Try again when it answers.                  |
+| `domain_still_serving_site`   | The website host, or one of its redirect hosts, still serves one of this site's publications.                                |
+| `domain_release_unproven`     | Another Typeroll publication answers, but the site's publication history is incomplete, so it cannot be proven foreign.      |
+| `pages_domain_attached`       | The host is still a custom domain of this site's Pages project. Remove it there or move the domain with the domain settings. |
+| `pages_domain_unreadable`     | The Pages project could not be read (no recorded project, missing permission or an unreachable account).                     |
+| `publication_in_progress`     | A publication of the site is running. Wait for it to finish.                                                                 |
+| `domain_cutover_in_progress`  | A traffic switch is running. Wait for it to finish.                                                                          |
+| `domain_release_hosted_site`  | The site is hosted by Typeroll. Use `remove_domain` instead.                                                                 |
+
+Send `dry_run: true` first: it runs the same checks and returns the evidence and
+the hosts a release would clear (`would_release`). To release, send
+`confirm_website_host` with the website host, for example
+`{ "confirm_website_host": "example.com" }`.
+
+A release changes only Typeroll's own records:
+
+- the site's `domain`, `domain_status` and `domain_verified_at` are cleared;
+- its domain settings no longer hold a website, redirect or media host,
+  retained media aliases or previous addresses, and any preparation and follow-up
+  check is cleared, so the next publication goes to the site's generated
+  address;
+- its claims on those hostnames in the organization and its form and runtime
+  origins for them are removed.
+
+The previous values and the evidence are recorded in a release record
+(`release_id` in the response). Nothing changes at Cloudflare: DNS records,
+Pages custom domains, zones and redirect rules stay as they are, and no other
+site or organization is touched. Published sites are not rebuilt.
+
 ## Check it
 
 After the switch, `poll_domain` reports the domain as verified,

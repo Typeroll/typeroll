@@ -76,6 +76,13 @@ That combination would leave the domain serving the last published version with
 no supported way to update it. Move or remove the domain first — see
 [Custom domains](../../publishing/domains/) — then archive.
 
+If the domain has already moved to another site or host and the site can no
+longer publish to let go of it, release it: **Release this domain** in **Site
+settings → Publishing**, `release_publishing_domain`, or
+`POST /api/v1/sites/{siteId}/publishing/domains/release`. Typeroll first checks
+live that the site no longer serves the domain. See
+[Release a domain the site no longer serves](../../publishing/domains/#release-a-domain-the-site-no-longer-serves).
+
 The address Typeroll generates for a site before it has a domain
 (`site-….<your sites domain>`) does not block archiving. It belongs to your
 organization's hosting, and like any address it keeps serving the last
