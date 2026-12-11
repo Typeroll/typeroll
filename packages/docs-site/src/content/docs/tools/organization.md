@@ -261,18 +261,22 @@ A Site moves to another Organization when an owner of the Organization that
 owns it proposes the transfer (`get_site_transfer_inventory` and
 `create_site_transfer`, see [Settings tools](../settings/#get_site_transfer_inventory--create_site_transfer))
 and an owner or administrator of the receiving Organization accepts the same
-inventory. See [Transfer a site](../../guides/transfer-a-site/) for what moves,
-stays and is revoked.
+inventory. Typeroll backs the Site up, copies it, verifies the copy and only
+then removes it from the sender. See [Transfer a site](../../guides/transfer-a-site/)
+for what moves, stays and is revoked, what the backup holds and what is
+removed from the sender when.
 
-| Action                                  | MCP tool                 | API route below `/api/v1`                                  |
-| --------------------------------------- | ------------------------ | ---------------------------------------------------------- |
-| List incoming and outgoing transfers    | `list_site_transfers`    | `GET /organization/site-transfers?direction=&status=`      |
-| Read one, with requirements and history | `get_site_transfer`      | `GET /organization/site-transfers/{id}`                    |
-| Accept (receiver)                       | `accept_site_transfer`   | `POST /organization/site-transfers/{id}/accept`            |
-| Continue a move under way (either side) | `continue_site_transfer` | `POST /organization/site-transfers/{id}/continue`          |
-| Decline (receiver)                      | `decline_site_transfer`  | `POST /organization/site-transfers/{id}/decline`           |
-| Cancel before the move (either side)    | `cancel_site_transfer`   | `POST /organization/site-transfers/{id}/cancel`            |
-| Download exported submissions (sender)  | —                        | `GET /organization/site-transfers/{id}/submissions-export` |
+| Action                                   | MCP tool                             | API route below `/api/v1`                                                |
+| ---------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------ |
+| List incoming and outgoing transfers     | `list_site_transfers`                | `GET /organization/site-transfers?direction=&status=`                    |
+| Read one, with requirements and history  | `get_site_transfer`                  | `GET /organization/site-transfers/{id}`                                  |
+| Accept (receiver)                        | `accept_site_transfer`               | `POST /organization/site-transfers/{id}/accept`                          |
+| Continue a move under way (either side)  | `continue_site_transfer`             | `POST /organization/site-transfers/{id}/continue`                        |
+| Decline (receiver)                       | `decline_site_transfer`              | `POST /organization/site-transfers/{id}/decline`                         |
+| Cancel before the move (either side)     | `cancel_site_transfer`               | `POST /organization/site-transfers/{id}/cancel`                          |
+| Download exported submissions (sender)   | —                                    | `GET /organization/site-transfers/{id}/submissions-export`               |
+| Backup manifest or download (sender)     | `get_site_transfer_backup`           | `GET /organization/site-transfers/{id}/backup` (`?format=zip`, `?part=`) |
+| Confirm the custom domain moved (sender) | `confirm_site_transfer_domain_moved` | `POST /organization/site-transfers/{id}/confirm_domain_moved`            |
 
 All of them need a personal connection (MCP or a personal API token) of an
 owner or administrator of the Organization named by `Typeroll-Organization`;
@@ -292,6 +296,18 @@ exact `accept` request. `accept_site_transfer` sends
 `retryable: true` (for example `publication_in_progress` while a publication
 of the Site runs) loses nothing; continue later. The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
+
+**Backup, verification, removal.** The transfer carries `backup` (status,
+documents, media files, digest, `expires_at` 30 days after it was taken;
+`download` is true for the sender), `verification` (status `passed` or
+`failed`, per-collection counts, media, submissions, members, forwarding and
+the first problems) and, once completed, `cleanup`: its `status`
+(`in_progress`, `waiting_for_target`, `remaining` or `clean`) and one item per
+leftover in the sender, each with `status` and, when `remaining`, an
+`instruction` for the sender. `continue_site_transfer` on a completed transfer
+tries the removal again. `confirm_site_transfer_domain_moved` sends
+`{ "confirm": true, "domain": "<cleanup.live_custom_host>", "reason": "…" }`
+when the sender's custom domain moved elsewhere.
 
 ## Workflows
 

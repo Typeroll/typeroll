@@ -809,7 +809,9 @@ is revoked.
 
 - `get_site_transfer_inventory` takes `target_organization_id` and
   `submissions` (`follow` or `export_then_delete`) and writes nothing. It
-  returns `moves`, `stays`, `revoked`, `needs_reconnect`, the site `members`
+  returns `moves`, `stays`, `revoked`, `needs_reconnect`, `backup` (what the
+  backup taken before the move holds and that it is kept 30 days),
+  `removed_from_source` (what is removed from this Organization and when), the site `members`
   who keep access, `documents` per collection, `blockers` (`target_not_found`,
   `same_organization`, `transfer_pending`, `transfer_in_progress`,
   `site_archived`, `deletion_in_progress`, `domain_release_unfinished`,
