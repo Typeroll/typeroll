@@ -76,7 +76,12 @@ async function seed(otherMediaId = 'otherid001') {
   await s.setDoc(paths.site(ORG, OTHER), { name: OTHER, created_at: '2026-01-01T00:00:00Z', hosting_adapter: 'cloudflare', media_id: otherMediaId });
   await s.setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: '2026-01-01' });
   await s.setDoc(paths.page(ORG, SITE, 'home'), { title: 'Home', slug: '' });
-  await s.setDoc(`${paths.fonts(ORG, SITE)}/inter`, { family: 'Inter' });
+  // A font in the organization's private bucket (goes with the prefix), one left in a bucket no target covers, one in the datastore.
+  await s.setDoc(`${paths.fonts(ORG, SITE)}/inter`, { family: 'Inter', storage: { provider: 'organization_r2', account_id: 'a'.repeat(32), bucket: 'org-private' },
+    file: { key: `private/media/${MEDIA_ID}/fonts/${'b'.repeat(64)}.woff2` } });
+  await s.setDoc(`${paths.fonts(ORG, SITE)}/lora`, { family: 'Lora', storage: { provider: 'draft_r2', account_id: 'p'.repeat(32), bucket: 'platform-drafts' },
+    file: { key: `private/media/${MEDIA_ID}/fonts/${'c'.repeat(64)}.woff2` } });
+  await s.setDoc(`${paths.fonts(ORG, SITE)}/mono`, { family: 'Mono' });
   const { connectionPath } = await import('../../lib/publishing/connections');
   await s.setDoc(connectionPath(ORG, 'cloudflare'), { status: 'connected', revision: 'r1', media_ready: true, encrypted_credentials: 'sealed',
     cloudflare: { account_id: 'a'.repeat(32), account_name: 'Org one', bucket: 'org-private', endpoint: '', public_bucket: 'org-public' } });
@@ -119,7 +124,32 @@ beforeEach(async () => {
   makeTmpFixtures();
   await resetDatastore();
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+/** Count (and optionally fail) the scans of every organization the shared media id check makes. */
+async function watchOrganizationScans(fail: () => Error | null = () => null) {
+  const s = await store();
+  const original = s.listDocs.bind(s);
+  const scans = { count: 0 };
+  vi.spyOn(s, 'listDocs').mockImplementation(async (path: string, opts?: any) => {
+    if (path === 'organizations') {
+      scans.count += 1;
+      const error = fail();
+      if (error) throw error;
+    }
+    return original(path, opts) as any;
+  });
+  return scans;
+}
+
+/** Run deleteSite directly with a small budget, so documents take several calls. */
+async function deleteDirect(body: unknown, operationBudget = 1) {
+  const { deleteSite } = await import('../../lib/site-deletion');
+  const site = { ...(await (await store()).getDoc<any>(paths.site(ORG, SITE)))!, id: SITE };
+  return deleteSite({ orgId: ORG, site, body, actor: { user_id: 'owner', key_prefix: 'tr_test' }, confirmPath: `/api/v1/sites/${SITE}/deletion`, operationBudget });
+}
+
+const kinds = (items: Array<{ kind: string; name?: string }>, kind: string) => items.filter(item => item.kind === kind).map(item => item.name);
 
 describe('the deletion inventory', () => {
   it('lists the site\'s own prefixes in every bucket as removed, and fonts with them', async () => {
@@ -130,8 +160,10 @@ describe('the deletion inventory', () => {
     const prefixes = inventory.json.also_removed.filter((item: { kind: string }) => item.kind === 'media_storage_prefix');
     expect(prefixes.map((item: { name: string }) => item.name)).toEqual([`org-public/media/${MEDIA_ID}/`, `org-private/private/media/${MEDIA_ID}/`]);
     expect(prefixes[0].message).toMatch(/files no media record names/);
-    expect(inventory.json.also_removed.map((item: { kind: string }) => item.kind)).toContain('font_files');
-    expect(inventory.json.untouched.map((item: { kind: string }) => item.kind)).not.toContain('font_files');
+    expect(kinds(inventory.json.also_removed, 'media_cache')).toHaveLength(1);
+    // Each font goes with the prefix of its own recorded bucket, or stays.
+    expect(kinds(inventory.json.also_removed, 'font_files')).toEqual([`org-private/private/media/${MEDIA_ID}/`, 'datastore']);
+    expect(kinds(inventory.json.untouched, 'font_files')).toEqual(['platform-drafts']);
     // Reading the inventory deletes nothing.
     expect(fake.requests).toEqual([]);
   });
@@ -162,7 +194,9 @@ describe('deleting the site', () => {
     } while (last.status === 202 && answers.length < 10);
     // 2305 objects at 2000 per call: one 202, then the deletion finishes.
     expect(answers, JSON.stringify(last.json)).toEqual([202, 200]);
-    expect(last.json).toMatchObject({ status: 'deleted', media_sweep: { status: 'done' } });
+    expect(last.json).toMatchObject({ status: 'deleted', media_sweep: { status: 'done', cache: { status: 'purged' } } });
+    expect(kinds(last.json.also_removed, 'media_storage_prefix')).toEqual([`org-public/media/${MEDIA_ID}/`, `org-private/private/media/${MEDIA_ID}/`]);
+    expect(kinds(last.json.also_removed, 'media_cache')).toHaveLength(1);
     expect(last.json.media_sweep.targets.map((target: { deleted: number }) => target.deleted)).toEqual([OWN_PUBLIC.length, OWN_PRIVATE.length]);
     expect(left('org-public', `media/${MEDIA_ID}/`)).toEqual([]);
     expect(left('org-private', `private/media/${MEDIA_ID}/`)).toEqual([]);
@@ -208,6 +242,130 @@ describe('deleting the site', () => {
     expect(last.json.untouched).toContainEqual(expect.objectContaining({ kind: 'media_storage_prefix', name: `org-private/private/media/${MEDIA_ID}/`, message: expect.stringMatching(/Access Denied/) }));
     expect(left('org-private', `private/media/${MEDIA_ID}/`)).toHaveLength(OWN_PRIVATE.length);
     expect(left('org-public', `media/${MEDIA_ID}/`)).toEqual([]);
+    // The font in that bucket was promised with the prefix, and is reported as not deleted.
+    expect(kinds(last.json.also_removed, 'font_files')).toEqual(['datastore']);
+    expect(last.json.untouched).toContainEqual(expect.objectContaining({ kind: 'font_files', name: `org-private/private/media/${MEDIA_ID}/`, message: expect.stringMatching(/were not deleted: Access Denied/) }));
+    expect(kinds(last.json.untouched, 'font_files')).toContain('platform-drafts');
+  });
+
+  it('answers only from the confirmed plan: a sweep the confirmed inventory could not plan is reported untouched, not removed', async () => {
+    await seed();
+    let failing = true;
+    await watchOrganizationScans(() => failing ? new Error('Too many subrequests') : null);
+    const token = await owner();
+    const inventory = await call('GET', token);
+    expect(kinds(inventory.json.also_removed, 'media_storage_prefix')).toEqual([]);
+    expect(inventory.json.untouched).toContainEqual(expect.objectContaining({ kind: 'media_storage_prefix', message: expect.stringMatching(/could not check the site's media storage/) }));
+    let last = await deleteDirect(inventory.json.confirm.body);
+    expect(last.status).toBe(202);
+    // Storage and the datastore recover: the inventory read again would now plan a sweep.
+    failing = false;
+    while (last.status === 202) last = await deleteDirect(inventory.json.confirm.body);
+    expect(last.status).toBe(200);
+    const body = last.body as any;
+    expect(fake.requests).toEqual([]);
+    expect(kinds(body.also_removed, 'media_storage_prefix')).toEqual([]);
+    expect(kinds(body.also_removed, 'media_cache')).toEqual([]);
+    expect(body.untouched).toContainEqual(expect.objectContaining({ kind: 'media_storage_prefix', message: expect.stringMatching(/could not check the site's media storage/) }));
+    // The font in the organization's bucket was never promised, and is reported as staying.
+    expect(kinds(body.also_removed, 'font_files')).toEqual(['datastore']);
+    expect(kinds(body.untouched, 'font_files')).toEqual(['org-private', 'platform-drafts']);
+  });
+
+  it('purges the cache in a later call when the public prefix is already empty, and reports a purge that never succeeds', async () => {
+    await seed();
+    const { sweepSiteMedia, initialSweepProgress } = await import('../../lib/media/site-media-sweep');
+    const s = await store();
+    const site = { ...(await s.getDoc<any>(paths.site(ORG, SITE)))!, id: SITE };
+    const plan = { media_id: MEDIA_ID, targets: [{ storage: 'organization_public' as const, account_id: 'a'.repeat(32), bucket: 'org-public', prefix: `media/${MEDIA_ID}/` }] };
+    // A call that deleted everything and then stopped before purging: the recorded progress still says the cache is pending.
+    fake.buckets.set('org-public', new Set(NEIGHBOURS_PUBLIC));
+    const stopped = { ...initialSweepProgress(plan, { sharingCheckedAt: '2026-12-11T00:00:00Z' }) };
+    stopped.targets[0]!.deleted = OWN_PUBLIC.length;
+    const resumed = await sweepSiteMedia(ORG, site, plan, stopped);
+    expect(resumed.progress).toMatchObject({ status: 'done', cache: { status: 'purged', purged_hosts: [ORG_HOST, SITE_HOST] } });
+    expect(fake.requests.filter(request => request.kind === 'delete_objects')).toEqual([]);
+
+    // A zone that never purges by prefix: no file list to fall back on, so the cache is reported, after three attempts.
+    const { publicCopyRuntime } = await import('../../lib/media/public-copies');
+    publicCopyRuntime.purger = async () => ({ purge: async () => {}, purgePrefixes: async () => { throw new Error('Purge by prefix is not available on this plan'); } });
+    let progress = initialSweepProgress(plan, { sharingCheckedAt: '2026-12-11T00:00:00Z' });
+    const statuses: string[] = [];
+    for (let call = 0; call < 5 && progress.status === 'in_progress'; call++) { progress = (await sweepSiteMedia(ORG, site, plan, progress)).progress; statuses.push(progress.status); }
+    expect(statuses).toEqual(['in_progress', 'in_progress', 'left']);
+    expect(progress.targets[0]!.done).toBe(true);
+    expect(progress.cache).toMatchObject({ status: 'failed', purged_hosts: [], reasons: expect.arrayContaining([expect.stringMatching(/not available on this plan/)]) });
+  });
+
+  it('reports the cache as not purged in the final answer when the purge fails', async () => {
+    await seed();
+    const { publicCopyRuntime } = await import('../../lib/media/public-copies');
+    publicCopyRuntime.purger = async () => ({ purge: async () => {}, purgePrefixes: async () => { throw new Error('Cache purge refused'); } });
+    const token = await owner();
+    const inventory = await call('GET', token);
+    let last = await call('POST', token, inventory.json.confirm.body);
+    while (last.status === 202) last = await call('POST', token, inventory.json.confirm.body);
+    expect(last.status).toBe(200);
+    expect(kinds(last.json.also_removed, 'media_cache')).toEqual([]);
+    expect(last.json.untouched).toContainEqual(expect.objectContaining({ kind: 'media_cache', message: expect.stringMatching(/not confirmed purged.*Cache purge refused/) }));
+    expect(kinds(last.json.also_removed, 'media_storage_prefix')).toHaveLength(2);
+  });
+
+  it('keeps a prefix that storage answers as deleted but still lists, and reports it after three attempts', async () => {
+    await seed();
+    fake.buckets.set('org-public', new Set(OWN_PUBLIC.slice(-5)));
+    const { siteMediaSweepRuntime } = await import('../../lib/media/site-media-sweep');
+    // A store that says every key was deleted and keeps the private ones.
+    siteMediaSweepRuntime.client = async (_orgId, target) => target.bucket === 'org-private'
+      ? { send: async (command: any) => command.kind === 'list' ? { Contents: OWN_PRIVATE.map(Key => ({ Key })), IsTruncated: false } : { Errors: [] } }
+      : client(target.bucket);
+    const token = await owner();
+    const inventory = await call('GET', token);
+    const answers: number[] = [];
+    let last = await call('POST', token, inventory.json.confirm.body);
+    answers.push(last.status);
+    while (last.status === 202) { last = await call('POST', token, inventory.json.confirm.body); answers.push(last.status); }
+    expect(answers).toEqual([202, 202, 200]);
+    expect(last.json.media_sweep.targets[1]).toMatchObject({ done: false, left: expect.stringMatching(/still listed under private\/media\/uurvj2dspb\/ in org-private after 3 attempts/) });
+    expect(kinds(last.json.untouched, 'media_storage_prefix')).toEqual([`org-private/private/media/${MEDIA_ID}/`]);
+    expect(kinds(last.json.also_removed, 'media_storage_prefix')).toEqual([`org-public/media/${MEDIA_ID}/`]);
+  });
+
+  it('waits for a running publication before emptying the prefixes', async () => {
+    await seed();
+    const s = await store();
+    await s.setDoc(`${paths.deploys(ORG, SITE)}/job1`, { status: 'running', started_at: new Date().toISOString(), site_id: SITE });
+    const token = await owner();
+    const inventory = await call('GET', token);
+    const blocked = await call('POST', token, inventory.json.confirm.body);
+    expect(blocked.status).toBe(409);
+    expect(blocked.json).toMatchObject({ code: 'publication_in_progress', details: { job_id: 'job1', retryable: true } });
+    expect(fake.requests).toEqual([]);
+    await s.setDoc(`${paths.deploys(ORG, SITE)}/job1`, { status: 'succeeded', started_at: new Date().toISOString(), site_id: SITE });
+    let last = await call('POST', token, inventory.json.confirm.body);
+    while (last.status === 202) last = await call('POST', token, inventory.json.confirm.body);
+    expect(last.status).toBe(200);
+    expect(left('org-public', `media/${MEDIA_ID}/`)).toEqual([]);
+  });
+
+  it('retries storage that is not configured right now (503) instead of giving the prefix up', async () => {
+    await seed();
+    const { ConnectionError } = await import('../../lib/publishing/connections');
+    let unavailable = true;
+    const { siteMediaSweepRuntime } = await import('../../lib/media/site-media-sweep');
+    siteMediaSweepRuntime.client = async (_orgId, target) => {
+      if (unavailable) throw new ConnectionError('Private draft storage is unavailable.', 503, 'media_storage_unavailable');
+      return client(target.bucket);
+    };
+    const token = await owner();
+    const inventory = await call('GET', token);
+    const first = await call('POST', token, inventory.json.confirm.body);
+    expect(first.status).toBe(503);
+    expect(first.json.details.media_sweep.targets.every((target: { left?: string }) => !target.left)).toBe(true);
+    unavailable = false;
+    let last = await call('POST', token, inventory.json.confirm.body);
+    while (last.status === 202) last = await call('POST', token, inventory.json.confirm.body);
+    expect(last.json.media_sweep.status).toBe('done');
   });
 
   it('stops before deleting anything when another site takes the media id after the inventory was confirmed', async () => {
@@ -221,10 +379,77 @@ describe('deleting the site', () => {
     const { siteMediaSweepDecision, sweepSiteMedia } = await import('../../lib/media/site-media-sweep');
     const site = { ...(await s.getDoc<any>(paths.site(ORG, SITE)))!, id: SITE };
     expect(await siteMediaSweepDecision(ORG, site)).toMatchObject({ planned: false, code: 'media_id_shared' });
-    const progress = await sweepSiteMedia(ORG, site, { media_id: MEDIA_ID, targets: [{ storage: 'organization_public', account_id: 'a'.repeat(32), bucket: 'org-public', prefix: `media/${MEDIA_ID}/` }] }, null);
-    expect(progress).toMatchObject({ status: 'left', left: expect.stringMatching(/Another site now uses/) });
+    const { progress } = await sweepSiteMedia(ORG, site, { media_id: MEDIA_ID, targets: [{ storage: 'organization_public', account_id: 'a'.repeat(32), bucket: 'org-public', prefix: `media/${MEDIA_ID}/` }] }, null);
+    expect(progress).toMatchObject({ status: 'left', left: expect.stringMatching(/Another site now uses/), cache: { status: 'failed' } });
     expect(fake.requests).toEqual([]);
     expect(inventory.status).toBe(200);
+  });
+});
+
+describe('the shared media id check', () => {
+  it('scans every organization once per request at most, and not on the calls that continue a deletion', async () => {
+    await seed();
+    const scans = await watchOrganizationScans();
+    const token = await owner();
+    const inventory = await call('GET', token);
+    expect(scans.count).toBe(1);
+    const answers: number[] = [];
+    let last = await call('POST', token, inventory.json.confirm.body);
+    answers.push(last.status);
+    // The confirming request scans once (its inventory); the sweep it starts reuses that check.
+    expect(scans.count).toBe(2);
+    while (last.status === 202) { last = await call('POST', token, inventory.json.confirm.body); answers.push(last.status); }
+    expect(answers).toEqual([202, 200]);
+    expect(scans.count).toBe(2);
+  });
+
+  it('gives the sweep up, reported, when the check keeps failing, instead of answering 503 forever', async () => {
+    await seed();
+    const { sweepSiteMedia, initialSweepProgress } = await import('../../lib/media/site-media-sweep');
+    await watchOrganizationScans(() => new Error('Too many subrequests'));
+    const site = { ...(await (await store()).getDoc<any>(paths.site(ORG, SITE)))!, id: SITE };
+    const plan = { media_id: MEDIA_ID, targets: [{ storage: 'organization_public' as const, account_id: 'a'.repeat(32), bucket: 'org-public', prefix: `media/${MEDIA_ID}/` }] };
+    let progress = initialSweepProgress(plan);
+    const retries: Array<string | undefined> = [];
+    for (let call = 0; call < 3; call++) { const answer = await sweepSiteMedia(ORG, site, plan, progress); progress = answer.progress; retries.push(answer.retry); }
+    expect(retries.map(Boolean)).toEqual([true, true, false]);
+    expect(progress).toMatchObject({ status: 'left', check_failures: 3, left: expect.stringMatching(/could not check whether another site uses the media id .*Too many subrequests/) });
+    expect(fake.requests).toEqual([]);
+  });
+});
+
+describe('an installation that holds scheduled work', () => {
+  it('plans no sweep, deletes nothing and says why (a rehearsal on a copy of production data)', async () => {
+    await seed();
+    vi.stubEnv('TYPEROLL_SCHEDULED_WORK', 'hold');
+    const token = await owner();
+    const inventory = await call('GET', token);
+    expect(kinds(inventory.json.also_removed, 'media_storage_prefix')).toEqual([]);
+    expect(inventory.json.untouched).toContainEqual(expect.objectContaining({ kind: 'media_storage_prefix', message: expect.stringMatching(/holds scheduled work/) }));
+    const deleted = await call('POST', token, inventory.json.confirm.body);
+    expect(deleted.status).toBe(200);
+    expect(fake.requests).toEqual([]);
+    expect(left('org-public', `media/${MEDIA_ID}/`)).toHaveLength(OWN_PUBLIC.length);
+    // A sweep recorded before the hold stops before it lists anything.
+    const { sweepSiteMedia, initialSweepProgress } = await import('../../lib/media/site-media-sweep');
+    const plan = { media_id: MEDIA_ID, targets: [{ storage: 'organization_public' as const, account_id: 'a'.repeat(32), bucket: 'org-public', prefix: `media/${MEDIA_ID}/` }] };
+    const { progress } = await sweepSiteMedia(ORG, { id: SITE, media_id: MEDIA_ID } as any, plan, initialSweepProgress(plan, { sharingCheckedAt: 'x' }));
+    expect(progress).toMatchObject({ status: 'left', left: expect.stringMatching(/holds scheduled work/) });
+    expect(fake.requests).toEqual([]);
+  });
+});
+
+describe('the sweep plan', () => {
+  it('keeps the organization\'s target when the platform bucket is the same bucket', async () => {
+    await seed();
+    vi.stubEnv('R2_ACCOUNT_ID', 'a'.repeat(32));
+    vi.stubEnv('R2_BUCKET', 'org-public');
+    vi.stubEnv('R2_ACCESS_KEY_ID', 'k');
+    vi.stubEnv('R2_SECRET_ACCESS_KEY', 's');
+    const { siteMediaSweepDecision } = await import('../../lib/media/site-media-sweep');
+    const site = { ...(await (await store()).getDoc<any>(paths.site(ORG, SITE)))!, id: SITE };
+    const decision = await siteMediaSweepDecision(ORG, site);
+    expect(decision.planned && decision.plan.targets.map(target => target.storage)).toEqual(['organization_public', 'organization_private']);
   });
 });
 
@@ -232,7 +457,8 @@ describe('the sweep guard', () => {
   it('sweeps only media/<id>/ and private/media/<id>/ of a media id Typeroll generates', async () => {
     const { siteSweepPrefixes, sweepTargetRefusal } = await import('../../lib/media/site-media-sweep');
     expect(siteSweepPrefixes(MEDIA_ID)).toEqual({ public: `media/${MEDIA_ID}/`, private: `private/media/${MEDIA_ID}/` });
-    for (const id of ['', 'a/b', '..', 'AB12', 'x']) expect(() => siteSweepPrefixes(id), id).toThrow();
+    // Exactly what randomMediaId generates: 10 of [0-9a-z].
+    for (const id of ['', 'a/b', '..', 'AB12', 'x', 'abcdefghi', 'abcdefghijk', 'ABCDEFGHIJ', 'abcdefgh-j']) expect(() => siteSweepPrefixes(id), id).toThrow();
     const target = (storage: 'organization_public' | 'organization_private', prefix: string) => ({ storage, account_id: 'a', bucket: 'b', prefix });
     expect(sweepTargetRefusal(target('organization_public', `media/${MEDIA_ID}/`), MEDIA_ID)).toBeNull();
     expect(sweepTargetRefusal(target('organization_private', `private/media/${MEDIA_ID}/`), MEDIA_ID)).toBeNull();

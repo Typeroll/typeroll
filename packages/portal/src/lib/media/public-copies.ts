@@ -444,7 +444,7 @@ export function siteHostPrefix(host: string, kind: HostKind, scope: CopyScope): 
  * prefix purge falls back to purging `urls` on it file by file; the report
  * says which method each host got.
  */
-export async function purgeSitePrefixes(orgId: string, siteId: string, scope: CopyScope, urls: string[]): Promise<CachePurgeReport> {
+export async function purgeSitePrefixes(orgId: string, siteId: string, scope: CopyScope, urls: string[], options: { requirePrefix?: boolean } = {}): Promise<CachePurgeReport> {
   const report = emptyCacheReport();
   const byHost = new Map<string, string[]>([...scope.hosts.keys()].map(host => [host, []]));
   for (const url of new Set(urls)) {
@@ -466,6 +466,8 @@ export async function purgeSitePrefixes(orgId: string, siteId: string, scope: Co
     }
     if (!list.length) {
       if (kind) report.prefixes.push({ host, prefixes: 1, method: 'skipped', reason });
+      // A caller that needs the prefix purged (the site media sweep) has no file list to fall back on: the host is not purged.
+      if (kind && options.requirePrefix) report.failed.push({ host, reason, urls: 0 });
       continue;
     }
     const files = await purgeUrls(orgId, siteId, list);
