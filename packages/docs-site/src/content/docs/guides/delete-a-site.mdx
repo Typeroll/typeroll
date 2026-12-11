@@ -132,6 +132,30 @@ with more than 100 deployments, so Typeroll first deletes older deployments in
 batches, keeping the active production deployment; a call then answers 202
 until the project is gone.
 
+Also emptied (from Core 0.3.109): **the site's own media prefixes.** Removing
+the media records (`purge_site_media`) deletes what the records and the
+site's publications name. Storage can still hold files no record names: copies
+an earlier build wrote in an older layout (for example under
+`media/<media_id>/media/…`), copies Typeroll does not recognize, uploads that
+never finished, fonts and prepared image variants. Everything under
+`media/<media_id>/` and `private/media/<media_id>/` belongs to this site alone,
+so deletion lists those prefixes and deletes what is left there, in batches of
+up to 1000 files per storage request, before any content is removed:
+
+- in your organization's public and private media buckets, when your
+  organization's storage is connected; and
+- on Typeroll Cloud, in Typeroll's own buckets for files uploaded before your
+  organization connected its storage.
+
+The cache of the site's media hosts is purged by prefix afterwards. The
+inventory lists each prefix under `also_removed` (kind `media_storage_prefix`),
+so the digest you confirm covers it, and a large site answers 202 while the
+prefixes are emptied. Typeroll checks first that no other site uses the same
+media id; if one does, or your organization's storage is not connected, the
+prefixes are left as they are and the inventory lists them under `untouched`
+with the reason. A bucket that refuses the deletion is listed under
+`untouched` in the answer, and the site is still deleted.
+
 Not deleted, because it is in your own accounts:
 
 - **A Pages project Typeroll did not create for this site** keeps serving the
@@ -144,10 +168,10 @@ Not deleted, because it is in your own accounts:
 - **Data an app keeps in its own storage.** The installation and its
   credentials are removed, so the app can no longer reach the site; ask the
   app's provider to delete its data.
-- **Uploaded font files** stored in your organization's private media storage.
-  To remove them, delete each file in the site's **Fonts** library, or with
-  `DELETE /api/v1/sites/{siteId}/fonts/{fontId}`, before you archive the site:
-  an archived site refuses the deletion.
+- **Uploaded font files**, when the site's private media prefix is not
+  emptied (see above). To remove them, delete each file in the site's **Fonts**
+  library, or with `DELETE /api/v1/sites/{siteId}/fonts/{fontId}`, before you
+  archive the site: an archived site refuses the deletion.
 
 The inventory lists the ones that apply to your site, by name.
 
@@ -190,9 +214,10 @@ curl -X POST https://app.typeroll.com/api/v1/sites/old-site/deletion \
 
 The answer is HTTP 200 with `status: "deleted"`, the `audit_id`, the
 `revoked_api_keys`, the number of `deleted_documents`, the `untouched` and
-`also_removed` resources as they turned out, and `pages_project`: whether the
+`also_removed` resources as they turned out, `pages_project`: whether the
 site's own Pages project was `removed` or `left`, with what was removed and why
-anything was left. Other answers:
+anything was left, and `media_sweep`: how many files were deleted under each
+media prefix and why any prefix was left. Other answers:
 
 | Status | Code                                                    | Meaning                                                                                                                                                                                                                                                                                                            |
 | ------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -204,6 +229,7 @@ anything was left. Other answers:
 | 409    | `publication_in_progress`                               | A publication of the site is still running. Wait until it has finished, then send the same request again.                                                                                                                                                                                                          |
 | 503    | `site_hosting_unreachable` (or the service's code)      | A hosted site's hosting service did not answer. Send the same request again.                                                                                                                                                                                                                                       |
 | 503    | `pages_project_unreachable`                             | Cloudflare did not answer, or Typeroll could not read its records, while removing the Pages project. No content was removed. Send the same request again later. If it keeps failing, disconnect the Hosting Group's Cloudflare connection and delete again: the project is then left and listed under `untouched`. |
+| 503    | `media_storage_unreachable`                             | Media storage did not answer while the site's media prefixes were emptied. No content was removed. Send the same request again; it continues where it stopped.                                                                                                                                                     |
 
 ## If a deletion is interrupted
 
@@ -227,9 +253,12 @@ The response's `audit_id` names it.
 ## Self-hosting
 
 Self-hosted installations delete the same way, in the portal and through the
-API. What lives outside Typeroll's datastore — your Git repository, DNS and
-object storage — is untouched and listed, as above; the site's own Pages
-project is removed under the same conditions.
+API. What lives outside Typeroll's datastore — your Git repository and DNS —
+is untouched and listed, as above; the site's own Pages project and media
+prefixes are removed under the same conditions. The media prefixes are emptied
+in every bucket the installation is configured with (`R2_PRIVATE_BUCKET` and
+`R2_BUCKET` too). Storage that does not implement S3 `DeleteObjects` is
+emptied one file per request instead.
 
 ## Check it
 
