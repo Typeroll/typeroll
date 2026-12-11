@@ -16,6 +16,8 @@ export const SITE_TRANSFER_TTL_DAYS = 14;
  * source still serves keep reaching the site for this many days.
  */
 export const SITE_TRANSFER_FORWARDING_GRACE_DAYS = 30;
+/** Forwarding also lasts this long after the source's deployment stopped serving the site (cached pages still post). */
+export const SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS = 7;
 /** Exports of form submissions the source keeps after an `export_then_delete` transfer. */
 export const SITE_TRANSFER_EXPORT_RETENTION_DAYS = 90;
 /** The complete backup of the site taken before anything moves; deleted automatically afterwards. */
@@ -272,6 +274,13 @@ export interface SiteTransfer {
   cancel_requested?: { at: string; actor: SiteTransferActor; reason?: string | null } | null;
   /** Form posts received while the site was frozen, kept and then delivered to where the site is. */
   held_posts?: { held: number; delivered: number; failed: number } | null;
+  /**
+   * Runs that failed in a row (reset by one that makes progress). After the
+   * point of no return, a failure that persists (five runs, or one that cannot
+   * succeed by retrying) needs an operator: the transfer keeps retrying, and
+   * the operator API and both parties see it.
+   */
+  attention?: { code: string; message: string; since: string; attempts: number; needs_operator: boolean } | null;
   /** Mail to the target's owners and administrators when the transfer was proposed. */
   notification?: { sent: number; status: 'sent' | 'not_configured' | 'failed' | 'none' } | null;
 }
@@ -352,7 +361,7 @@ export interface SiteTransferAuditEntry {
   transfer_id: string;
   event: 'created' | 'accepted' | 'declined' | 'cancelled' | 'expired' | 'step' | 'completed' | 'refused' | 'operator_executed'
     | 'backup_verified' | 'backup_failed' | 'verified' | 'verification_failed' | 'serving_released' | 'cleanup' | 'backup_deleted'
-    | 'reconciled' | 'cancel_requested' | 'rolled_back' | 'held_posts_delivered';
+    | 'reconciled' | 'cancel_requested' | 'rolled_back' | 'held_posts_delivered' | 'needs_operator';
   step?: SiteTransferStep | null;
   actor?: SiteTransferActor | null;
   detail?: string | null;

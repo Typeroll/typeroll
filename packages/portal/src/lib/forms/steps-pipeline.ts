@@ -9,6 +9,7 @@ import {completeRequiredActions,hasRequiredActions,pendingCompletion} from './re
 import {liveOptions} from '../extensions/form-contract';
 import { recordFormConversion } from './conversions';
 import { getStore } from '../datastore';
+import { closeFormWriteFence, openFormWriteFence } from './write-fence';
 import { paths, safeFormRedirectUrl, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution, siteTransferPaths } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
 import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays, spamRetentionFields } from '../form-submissions';
@@ -264,6 +265,8 @@ export interface StepsCtx {
    * finished (lib/site-transfer/held-posts.ts).
    */
   held?: { transferId: string; identity: { orgId: string; siteId: string } } | null;
+  /** The Organization and site the form token named: a post that finds the site frozen when it is about to write is held under it. */
+  identity?: { orgId: string; siteId: string } | null;
   /**
    * Replay of a held post: its id, recorded on the submission so a second
    * replay sees it was delivered, and the submission id its first step
@@ -328,7 +331,27 @@ export async function latestHeldPost(transferId: string, submissionId: string): 
     !latest || record.sequence > latest.sequence ? record : latest, null);
 }
 
+/**
+ * One step of a form post. Before anything is written beneath the site, a
+ * write fence is opened (lib/forms/write-fence.ts): a site transfer that
+ * froze the site after the post read it holds the post instead, and one
+ * that freezes it later waits for the fence before it takes its backup.
+ */
 export async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
+  if (ctx.held) return stepsMode(ctx);
+  const fence = await openFormWriteFence(ctx.orgId, ctx.siteId);
+  if (!fence.open) {
+    const transferId = fence.site.transfer?.id;
+    if (ctx.replay || !ctx.identity || !transferId) {
+      return jsonCors({ v: 1, ok: false, code: 'site_transfer_in_progress', errors: [{ field: null, code: 'site_transfer_in_progress', message: formMessage('site_moving', ctx.lang) }] }, 503, { 'Retry-After': '120' });
+    }
+    return stepsMode({ ...ctx, held: { transferId, identity: ctx.identity } });
+  }
+  try { return await stepsMode(ctx); }
+  finally { await closeFormWriteFence(fence.path); }
+}
+
+async function stepsMode(ctx: StepsCtx): Promise<Response> {
   const { form, orgId, siteId, formId, data, lang, sameSite } = ctx;
   const store = getStore();
   const protocolJson = (body: unknown, status = 200) =>

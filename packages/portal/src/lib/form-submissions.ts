@@ -38,7 +38,8 @@
 //     site's retention and runs the actions that were held back.
 
 import { Parser } from 'htmlparser2';
-import { collectStepFields, paths, SPAM_RETENTION_DAYS } from '@typeroll/shared';
+import { createHash } from 'node:crypto';
+import { canonicalJson, collectStepFields, paths, siteTransferFrozen, SPAM_RETENTION_DAYS } from '@typeroll/shared';
 import type { Block, Form, FormStep, FormSubmission, FormSubmissionConsent, FormSubmissionSpam, FormWebhookDelivery, Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { sanitizeBody } from './sanitize';
@@ -163,7 +164,7 @@ export function siteSubmissionRetentionDays(site: Pick<Site, 'form_submission_re
   return days != null && submissionRetentionError(days) === null ? days : null;
 }
 
-async function loadRetentionDays(orgId: string, siteId: string): Promise<number | null> {
+export async function loadRetentionDays(orgId: string, siteId: string): Promise<number | null> {
   return siteSubmissionRetentionDays(await getStore().getDoc<Site>(paths.site(orgId, siteId)));
 }
 
@@ -261,7 +262,7 @@ function isExpired(submission: StoredSubmission, days: number | null, now: numbe
 async function stampPartialTtl(orgId: string, siteId: string, submissions: StoredSubmission[]): Promise<void> {
   const pending = submissions.filter((submission) => submission.delete_at == null && partialDeadline(submission) !== null)
     .slice(0, LAZY_PURGE_LIMIT);
-  if (pending.length === 0) return;
+  if (pending.length === 0 || await siteFrozen(orgId, siteId)) return;
   try {
     const store = getStore();
     for (const submission of pending) {
@@ -272,6 +273,29 @@ async function stampPartialTtl(orgId: string, siteId: string, submissions: Store
   } catch (error) {
     console.error('[forms] stamping partial submission expiry failed:', error);
   }
+}
+
+async function siteFrozen(orgId: string, siteId: string): Promise<boolean> {
+  return siteTransferFrozen(await getStore().getDoc<Site>(paths.site(orgId, siteId)));
+}
+
+/** Whether a stored submission is past its partial TTL or the site's retention period. */
+export function submissionExpired(submission: Record<string, unknown>, days: number | null, now = Date.now()): boolean {
+  return isExpired(submission as unknown as StoredSubmission, days, now);
+}
+
+/**
+ * A digest of what a submission shows an administrator (its view without the
+ * webhook deliveries), to tell whether an export still holds it as it is.
+ */
+export function submissionFingerprint(view: Record<string, unknown>): string {
+  const { webhook_deliveries: _deliveries, ...rest } = view;
+  return createHash('sha256').update(canonicalJson(rest)).digest('hex');
+}
+
+/** The administrator's view of a stored submission, with its webhook deliveries. */
+export async function adminSubmissionViews(orgId: string, siteId: string, stored: Array<Record<string, unknown> & { id: string }>): Promise<SubmissionView[]> {
+  return withDeliveries(orgId, siteId, stored.map(item => submissionView(item as unknown as StoredSubmission, true)));
 }
 
 /**
@@ -289,7 +313,8 @@ export function submissionView(submission: StoredSubmission, isAdmin: boolean): 
 
 /** Delete expired submissions (bounded) with their delivery records. Never fails the read. */
 async function purgeExpired(orgId: string, siteId: string, expired: StoredSubmission[]): Promise<void> {
-  if (expired.length === 0) return;
+  // A site frozen by a transfer is not written: the transfer keeps or exports what it holds.
+  if (expired.length === 0 || await siteFrozen(orgId, siteId)) return;
   const batch = expired.slice(0, LAZY_PURGE_LIMIT);
   try {
     const store = getStore();

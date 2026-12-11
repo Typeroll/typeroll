@@ -49,7 +49,7 @@ import { privatePrefix, recordObjects, sameLocation, type BucketLocation } from 
 import { isFormsSigningConfigured, signFormToken, verifyFormToken } from '../forms-signing';
 import { SiteTransferError } from './core';
 import { collectionHandling } from './registry';
-import { readSubmissionsExportHeader } from './submissions-export';
+import { checkSubmissionsExport } from './submissions-export';
 import { relativePath, rewriteDocument, targetPath, type TransferIds } from './transform';
 import { resolveSiteForwarding } from './forwarding';
 
@@ -346,13 +346,18 @@ async function checksPhase(input: VerifyInput): Promise<number> {
     const counts = report.collections.submissions;
     report.submissions.ok = (counts?.matched ?? 0) === sourceSubmissions.length;
   } else {
-    const header = await readSubmissionsExportHeader(ids.fromOrg, input.transferId);
-    report.submissions.exported = header?.submissions ?? null;
-    report.submissions.ok = Boolean(header?.complete) && header!.submissions === sourceSubmissions.length && targetSubmissions.length === 0;
+    // Every submission the source holds now (expired ones excepted) is in the export as it is.
+    const exported = await checkSubmissionsExport(ids.fromOrg, ids.fromSite, input.transferId, input.now);
+    report.submissions.exported = exported.complete ? exported.exported : null;
+    report.submissions.ok = exported.complete && exported.missing.length === 0 && targetSubmissions.length === 0;
+    if (!report.submissions.ok) {
+      problem(report, { kind: 'submissions', message: !exported.complete ? 'The export of the submissions is not complete.'
+        : exported.missing.length ? `${exported.missing.length} submission(s) of the source are not in the export as they are now (e.g. ${exported.missing.slice(0, 3).join(', ')}).`
+        : `The target has ${report.submissions.target} submission(s); with an export it must have none.` });
+    }
   }
-  if (!report.submissions.ok) problem(report, { kind: 'submissions', message: input.submissions === 'follow'
-    ? `${report.submissions.source} submissions in the source, ${report.collections.submissions?.matched ?? 0} matching in the target.`
-    : `The export holds ${report.submissions.exported ?? 'no'} submissions of ${report.submissions.source}, and the target has ${report.submissions.target}.` });
+  if (!report.submissions.ok && input.submissions === 'follow') problem(report, { kind: 'submissions',
+    message: `${report.submissions.source} submissions in the source, ${report.collections.submissions?.matched ?? 0} matching in the target.` });
 
   // Site members.
   const [sourceMembers, targetMembers] = await Promise.all([

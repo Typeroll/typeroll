@@ -39,6 +39,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   forms: 'move',
   form_protection: 'move',
   form_tickets: 'move',
+  // Open while a form post writes; the drain waits for them, and they stay behind.
+  form_write_fences: 'source',
   conversion_log: 'move',
   submissions: 'submissions',
   form_webhook_deliveries: 'submissions',

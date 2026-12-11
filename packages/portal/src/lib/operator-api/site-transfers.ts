@@ -100,10 +100,11 @@ export class OperatorSiteTransfers {
     return this.store ? withStore(this.store(), work) : work();
   }
 
-  /** Transfers by status or Organization (either side), newest first. */
-  async listSiteTransfers(query: { operator: OperatorActor; orgId?: string; status?: string; limit?: number }) {
+  /** Transfers by status or Organization (either side), newest first; `needsOperator` keeps those that keep failing past the commit point. */
+  async listSiteTransfers(query: { operator: OperatorActor; orgId?: string; status?: string; needsOperator?: boolean; limit?: number }) {
     operatorOf(query?.operator);
     if (query.orgId !== undefined) assertIds(query.orgId);
+    if (query.needsOperator !== undefined && typeof query.needsOperator !== 'boolean') throw new OperatorApiError('invalid_request', 'needsOperator must be a boolean');
     const limit = query.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new OperatorApiError('invalid_request', 'limit must be 1–500');
     return this.run(() => outcome(async () => {
@@ -115,6 +116,7 @@ export class OperatorSiteTransfers {
       const transfers = lists.flat().filter(transfer => !seen.has(transfer.id) && seen.add(transfer.id))
         .map(transfer => transferView(transfer, null))
         .filter(view => !query.status || view.status === query.status)
+        .filter(view => query.needsOperator === undefined || Boolean(view.attention?.needs_operator) === query.needsOperator)
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
       return { transfers: transfers.slice(0, limit), more: transfers.length > limit };
     }));

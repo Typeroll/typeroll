@@ -233,7 +233,7 @@ export interface OperatorApiMethods {
   listOrganizationSiteDns(orgId: string): Promise<OperatorSiteDnsResult<OperatorOrganizationSiteDns>>;
   changeSiteDnsRecord(change: OperatorSiteDnsChange): Promise<OperatorSiteDnsResult<OperatorSiteDnsChangeResult>>;
   /** Site transfers between Organizations (feature `site_transfers`). The acting administrator is named on every call. */
-  listSiteTransfers(query: { operator: OperatorActor; orgId?: string; status?: string; limit?: number }): Promise<OperatorSiteTransferResult<{ transfers: OperatorSiteTransferView[]; more: boolean }>>;
+  listSiteTransfers(query: { operator: OperatorActor; orgId?: string; status?: string; needsOperator?: boolean; limit?: number }): Promise<OperatorSiteTransferResult<{ transfers: OperatorSiteTransferView[]; more: boolean }>>;
   getSiteTransfer(ref: { operator: OperatorActor; transferId: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   readSiteTransferInventory(ref: { operator: OperatorActor; orgId: string; siteId: string; targetOrgId: string; submissions?: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   proposeSiteTransfer(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; orgId: string; siteId: string; targetOrgId: string; submissions: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;

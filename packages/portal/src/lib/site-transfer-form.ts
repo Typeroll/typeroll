@@ -72,7 +72,7 @@ export function transferFailureMessage(status: number, body: unknown): string {
 function retryable(status: number, body: unknown): boolean {
   const details = bodyOf(body).details as { retryable?: unknown } | undefined;
   // These stop and say why: retrying is the person's decision.
-  const stops = ['publication_in_progress', 'site_transfer_backup_failed', 'site_transfer_verification_failed', 'source_changed_after_verification'];
+  const stops = ['publication_in_progress', 'domain_cutover_pending', 'site_transfer_backup_failed', 'site_transfer_verification_failed', 'source_changed_after_verification'];
   return status === 503 || (status === 409 && details?.retryable === true && !stops.includes(String(bodyOf(body).code)));
 }
 

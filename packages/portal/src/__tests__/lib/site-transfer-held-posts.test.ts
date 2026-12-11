@@ -260,3 +260,72 @@ describe('replaying held posts', () => {
     expect(await replayHeldFormPosts(TRANSFER, { orgId: TARGET, siteId: SITE })).toEqual({ done: true, delivered: 0, failed: 0 });
   });
 });
+
+describe('the write fence of a form post', () => {
+  /** Freeze the site just before the first fence of the site is written, as a transfer that froze it after the post read it. */
+  async function freezeBeforeTheFence(org: string) {
+    const s = await store();
+    const original = s.compareAndReplaceDoc.bind(s);
+    let frozenOnce = false;
+    vi.spyOn(s, 'compareAndReplaceDoc').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (!frozenOnce && path.startsWith(`${paths.site(org, SITE)}/form_write_fences/`)) {
+        frozenOnce = true;
+        await s.updateDoc(paths.site(org, SITE), { transfer: frozen });
+      }
+      return (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+    }) as never);
+  }
+
+  it('is closed after a post to a site that is not frozen', async () => {
+    await seed();
+    const s = await store();
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    expect((await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' })).status).toBe(200);
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toHaveLength(1);
+    expect(await s.listDocs(`${paths.site(SOURCE, SITE)}/form_write_fences`)).toEqual([]);
+    const { formWritesInFlight } = await import('../../lib/forms/write-fence');
+    expect(await formWritesInFlight(SOURCE, SITE)).toBe(false);
+  });
+
+  it('holds a post when the site froze after the post read it, and writes nothing beneath the site', async () => {
+    await seed();
+    const s = await store();
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    await freezeBeforeTheFence(SOURCE);
+    const answer = await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' });
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ ok: true, done: true, held: true });
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toEqual([]);
+    expect(await s.listDocs(`${paths.site(SOURCE, SITE)}/form_write_fences`)).toEqual([]);
+    expect(await heldPosts()).toHaveLength(1);
+  });
+
+  it('is seen by a transfer while it is open, and not once it expired', async () => {
+    await seed();
+    const s = await store();
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    const { FORM_WRITE_FENCE_TTL_MS, closeFormWriteFence, formWritesInFlight, openFormWriteFence } = await import('../../lib/forms/write-fence');
+    const now = Date.now();
+    const fence = await openFormWriteFence(SOURCE, SITE, now);
+    expect(fence).toMatchObject({ open: true });
+    expect(await formWritesInFlight(SOURCE, SITE, now + 1000)).toBe(true);
+    expect(await formWritesInFlight(SOURCE, SITE, now + FORM_WRITE_FENCE_TTL_MS + 1)).toBe(false);
+    await closeFormWriteFence((fence as { path: string }).path);
+    expect(await formWritesInFlight(SOURCE, SITE, now + 1000)).toBe(false);
+  });
+
+  it('lets a replay that finds the destination frozen give its claim back instead of failing the post', async () => {
+    await seed();
+    await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' });
+    await freezeBeforeTheFence(TARGET);
+    const { replayHeldFormPosts, countHeldFormPosts } = await import('../../lib/site-transfer/held-posts');
+    expect(await replayHeldFormPosts(TRANSFER, { orgId: TARGET, siteId: SITE })).toEqual({ done: false, delivered: 0, failed: 0 });
+    const [waiting] = await heldPosts();
+    expect(waiting).toMatchObject({ status: 'held', claimed_at: null });
+    expect(await countHeldFormPosts(TRANSFER)).toBe(1);
+    // Unfrozen again, the next replay delivers it.
+    vi.restoreAllMocks();
+    await (await store()).updateDoc(paths.site(TARGET, SITE), { transfer: null });
+    expect(await replayHeldFormPosts(TRANSFER, { orgId: TARGET, siteId: SITE })).toEqual({ done: true, delivered: 1, failed: 0 });
+  });
+});

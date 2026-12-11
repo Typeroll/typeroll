@@ -560,18 +560,25 @@ describe('already published pages', () => {
     expect(await s.listDocs(paths.analyticsEvents(TARGET, SITE))).toHaveLength(1);
   });
 
-  it('ends forwarding 30 days after the target first publishes', async () => {
+  it('forwards while the source still serves, and ends 30 days after the target first publishes and 7 after the serving release', async () => {
     await seed();
     const t = await tokens();
     const created = await propose(t.owner);
     expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
     const { resolveSiteForwarding } = await import('../../lib/site-transfer/forwarding');
+    const s = await store();
     const now = Date.now();
+    const day = 86_400_000;
     expect(await resolveSiteForwarding(SOURCE, SITE, now)).toMatchObject({ orgId: TARGET, siteId: SITE });
     const published = new Date(now + 60_000).toISOString();
-    await (await store()).setDoc(`${paths.deploys(TARGET, SITE)}/d1`, { status: 'succeeded', environment: 'production', started_at: published, finished_at: published });
+    await s.setDoc(`${paths.deploys(TARGET, SITE)}/d1`, { status: 'succeeded', environment: 'production', started_at: published, finished_at: published });
     expect(await resolveSiteForwarding(SOURCE, SITE, now + 2 * 3_600_000)).not.toBeNull();
-    expect(await resolveSiteForwarding(SOURCE, SITE, now + 31 * 86_400_000)).toBeNull();
+    // The source's deployment still serves its pages: their forms keep working past the 30 days.
+    expect(await resolveSiteForwarding(SOURCE, SITE, now + 31 * day)).not.toBeNull();
+    // Released on day 40: forwarding lasts 7 more days.
+    await s.updateDoc(siteTransferPaths.hold(SOURCE, SITE), { serving_released_at: new Date(now + 40 * day).toISOString() });
+    expect(await resolveSiteForwarding(SOURCE, SITE, now + 46 * day)).not.toBeNull();
+    expect(await resolveSiteForwarding(SOURCE, SITE, now + 48 * day)).toBeNull();
   });
 
   it('holds public form posts while the site is frozen and delivers them to the target once it has moved', async () => {

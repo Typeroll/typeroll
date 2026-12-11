@@ -669,3 +669,215 @@ describe('the media sweep in the source', () => {
     expect((await stored(id)).backup!.status).not.toBe('deleted');
   });
 });
+
+describe('form posts and submissions during the move', () => {
+  it('waits at the drain for a form post that opened its write fence before the freeze', async () => {
+    await seed();
+    const { closeFormWriteFence, openFormWriteFence } = await import('../../lib/forms/write-fence');
+    const fence = await openFormWriteFence(SOURCE, SITE);
+    expect(fence).toMatchObject({ open: true });
+    const id = await start();
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const waiting = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect(waiting.status).toBe(409);
+    expect(waiting.body).toMatchObject({ code: 'form_post_in_progress', details: { retryable: true } });
+    expect((await stored(id)).execution!.step).toBe('drain');
+    await closeFormWriteFence((fence as { path: string }).path);
+    expect((await finish(id)).status).toBe(200);
+  });
+
+  it('adds to the export a submission written or changed after it was taken, before anything is removed', async () => {
+    await seed();
+    const s = await store();
+    const id = await start('export_then_delete');
+    await runUntil(id, transfer => transfer.execution.done.includes('export_submissions'));
+    await s.setDoc(`${paths.submissions(SOURCE, SITE)}/sub-1`, { form_id: 'contact', status: 'complete', data: { name: 'Ada Lovelace' }, created_at: '2026-02-01T00:00:00Z' });
+    await s.setDoc(`${paths.submissions(SOURCE, SITE)}/sub-2`, { form_id: 'contact', status: 'complete', data: { name: 'Grace' }, created_at: '2026-12-11T10:00:00Z' });
+    expect((await finish(id)).status).toBe(200);
+    const parts = await s.listDocs<{ late?: boolean; submissions: Array<{ id: string; data: { name: string } }> }>(siteTransferPaths.exportParts(SOURCE, id));
+    const late = parts.filter(part => part.late).flatMap(part => part.submissions);
+    expect(late.map(item => [item.id, item.data.name]).sort()).toEqual([['sub-1', 'Ada Lovelace'], ['sub-2', 'Grace']]);
+    expect(await s.getDoc(siteTransferPaths.exportDoc(SOURCE, id))).toMatchObject({ complete: true, submissions: 2 });
+    expect(await events(id)).toContain('reconciled');
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toEqual([]);
+  });
+
+  it('does not wait for a submission that is gone from the source after the export', async () => {
+    await seed();
+    const s = await store();
+    const id = await start('export_then_delete');
+    await runUntil(id, transfer => transfer.execution.done.includes('export_submissions'));
+    await s.deleteDoc(`${paths.submissions(SOURCE, SITE)}/sub-1`);
+    expect((await finish(id)).status).toBe(200);
+    expect(await s.getDoc(siteTransferPaths.exportDoc(SOURCE, id))).toMatchObject({ complete: true, submissions: 1 });
+  });
+
+  it('purges no expired submission while the site is frozen', async () => {
+    await seed();
+    const s = await store();
+    await s.setDoc(`${paths.submissions(SOURCE, SITE)}/old-partial`, { form_id: 'contact', status: 'partial', data: { name: 'Bo' }, created_at: '2026-01-01T00:00:00Z', expires_at: '2026-01-08T00:00:00Z' });
+    await start('export_then_delete');
+    const { listFormSubmissions } = await import('../../lib/form-submissions');
+    await listFormSubmissions(SOURCE, SITE, 'contact', { isAdmin: true });
+    expect(await s.getDoc(`${paths.submissions(SOURCE, SITE)}/old-partial`)).not.toBeNull();
+  });
+
+  it('schedules the webhook retries and abandoned-partial checks of moved submissions at the target', async () => {
+    await seed();
+    const s = await store();
+    const now = Date.now();
+    await s.updateDoc(`${paths.forms(SOURCE, SITE)}/contact`, { actions: [{ id: 'nudge', type: 'email', trigger: 'partial_abandoned', after_hours: 2, config: { to: 'owner@example.test', subject: 'Unfinished', body: '<p>x</p>' } }] });
+    await s.setDoc(`${paths.submissions(SOURCE, SITE)}/sub-p`, { form_id: 'contact', status: 'partial', data: { name: 'Bo' }, created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(), expires_at: new Date(now + 7 * DAY).toISOString() });
+    const retryAt = now + 3_600_000;
+    await s.setDoc(`${paths.formWebhookDeliveries(SOURCE, SITE)}/d1`, { status: 'pending', payload: '{"name":"Ada"}', next_attempt_at: new Date(retryAt).toISOString(), submission_id: 'sub-1', form_id: 'contact', attempts: 1 });
+    const id = await start('follow');
+    const { workPath } = await import('../../lib/scheduling');
+    const retry = workPath(`${paths.formWebhookDeliveries(TARGET, SITE)}/d1`, 'form_webhook_retry');
+    const abandoned = workPath(`${paths.submissions(TARGET, SITE)}/sub-p`, 'form_partial_abandoned');
+    await runUntil(id, transfer => transfer.execution.done.includes('copy_documents'));
+    expect(await s.getDoc(retry)).toMatchObject({ kind: 'form_webhook_retry', due_at: retryAt });
+    expect(await s.getDoc(abandoned)).toMatchObject({ kind: 'form_partial_abandoned' });
+    // While the target is not yet written, the retry waits instead of sending.
+    const sent = vi.fn(async () => new Response('ok'));
+    vi.stubGlobal('fetch', sent);
+    const { executeScheduledWork } = await import('../../lib/scheduling/worker');
+    await executeScheduledWork(retry.split('/').pop()!, undefined, new Date(retryAt + 1));
+    vi.unstubAllGlobals();
+    expect(sent).not.toHaveBeenCalled();
+    expect((await s.getDoc<{ due_at: number }>(retry))!.due_at).toBeGreaterThan(retryAt + 1);
+    expect((await finish(id)).status).toBe(200);
+  });
+});
+
+describe('a site whose publication waits for a domain change approval', () => {
+  async function pendingCutover() {
+    const s = await store();
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await s.setDoc(siteDomainConfigPath(SOURCE, SITE), { state: 'ready_to_switch', candidate: { id: 'pub-1', job_id: 'job-c' }, active: null, media_aliases: [] });
+    await s.setDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'running', environment: 'production', started_at: new Date().toISOString() });
+    return async () => {
+      await s.deleteDoc(siteDomainConfigPath(SOURCE, SITE));
+      await s.updateDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'succeeded', finished_at: new Date().toISOString() });
+    };
+  }
+
+  it('cannot be proposed for a transfer', async () => {
+    await seed();
+    await pendingCutover();
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET, submissions: 'follow' } });
+    expect(inventory.json.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'domain_cutover_pending' })]));
+  });
+
+  it('is unfrozen again at the drain, and not frozen again until the approval is settled', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer).toMatchObject({ id });
+    const settle = await pendingCutover();
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const stepped = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect(stepped.body.code).toBe('domain_cutover_pending');
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    expect((await stored(id)).execution).toMatchObject({ step: 'freeze' });
+    // The freeze waits while the approval is pending.
+    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1 } });
+    expect(refused.body).toMatchObject({ code: 'domain_cutover_pending', details: { retryable: true } });
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    await settle();
+    expect((await finish(id)).status).toBe(200);
+  });
+});
+
+describe('form posts left held after a rollback', () => {
+  it('are delivered by the upkeep even without a backup', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    const id = await start();
+    expect((await stored(id)).backup ?? null).toBeNull();
+    expect((await postForm('Grace')).status).toBe(200);
+    // Another replay holds the post's claim while the rollback runs.
+    const [held] = await s.listDocs<{ id: string }>(siteTransferPaths.heldPosts(id));
+    await s.updateDoc(`${siteTransferPaths.heldPosts(id)}/${held!.id}`, { claimed_at: new Date().toISOString() });
+    await action('cancel', t.towner, id, { reason: 'Wrong site' });
+    const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    for (let i = 0; i < 20 && (await stored(id)).status === 'executing'; i++) await runSiteTransfer(id);
+    expect((await stored(id)).status).toBe('cancelled');
+    expect(await s.listDocs(siteTransferPaths.heldPosts(id))).toHaveLength(1);
+    const before = Date.now();
+    const upkeep = await scheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep');
+    expect(upkeep!.due_at).toBeLessThanOrEqual(before + 5 * 60_000);
+    // Still claimed when the upkeep runs: it comes back soon instead of stopping.
+    await s.updateDoc(`${siteTransferPaths.heldPosts(id)}/${held!.id}`, { claimed_at: new Date(before + 5 * 60_000).toISOString() });
+    await runScheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep', before + 6 * 60_000);
+    const again = await scheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep');
+    expect(again!.due_at).toBeLessThanOrEqual(before + 12 * 60_000);
+    await runScheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep', before + 11 * 60_000);
+    expect((await s.listDocs<{ data: { name: string } }>(paths.submissions(SOURCE, SITE))).map(item => item.data.name)).toContain('Grace');
+    expect(await s.listDocs(siteTransferPaths.heldPosts(id))).toEqual([]);
+    expect((await stored(id)).held_posts).toMatchObject({ delivered: 1 });
+  });
+});
+
+describe('a confirmation that the domain moved, during an upkeep run', () => {
+  it('is kept when the upkeep writes its cleanup, and acted on soon', async () => {
+    await publishedSource();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    expect((await acceptAndFinish(t.towner, id)).status).toBe(200);
+    const { confirmDomainMoved, runSiteTransferUpkeep, siteTransferCleanupRuntime } = await import('../../lib/site-transfer/upkeep');
+    vi.spyOn(siteTransferCleanupRuntime, 'domainMoved').mockResolvedValue({ allowed: true, nothing_held: false } as never);
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    let confirmed = false;
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      // The upkeep's final write: the owner confirmed just before it.
+      if (!confirmed && path === siteTransferPaths.transfer(id) && (rest[1] as Record<string, unknown>)?.upkeep_lease === null) {
+        confirmed = true;
+        await confirmDomainMoved(await stored(id), { kind: 'org_member', id: 'owner', role: 'owner', via: 'api' } as never, 'Moved', Date.now());
+      }
+      return (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+    }) as never);
+    const now = Date.now();
+    const transfer = await runSiteTransferUpkeep(id, { now });
+    expect(confirmed).toBe(true);
+    expect(transfer.cleanup!.domain_moved_confirmed).toMatchObject({ detail: 'Moved' });
+    expect(Date.parse(transfer.cleanup!.next_run_at!)).toBeLessThanOrEqual(now + 60_000);
+  });
+});
+
+describe('a committed transfer that keeps failing', () => {
+  it('needs an operator after five failed runs in a row, and progress clears it', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    const target = `${paths.site(SOURCE, SITE)}/publishing_targets/production`;
+    const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    // Before the point of no return, failing runs are counted but need no operator.
+    await runUntil(id, transfer => transfer.execution.step === 'drain');
+    await s.setDoc(target, { job_id: 'job-1', lease_until: 0 });
+    for (let i = 0; i < 5; i++) expect((await runSiteTransfer(id)).body.code).toBe('publication_in_progress');
+    expect((await stored(id)).attention).toMatchObject({ code: 'publication_in_progress', attempts: 5, needs_operator: false });
+    await s.updateDoc(target, { job_id: null });
+    await runUntil(id, transfer => transfer.execution.step === 'remove_source');
+    expect((await stored(id)).attention ?? null).toBeNull();
+    // After it, the fifth failure in a row needs an operator.
+    await s.setDoc(target, { job_id: 'job-2', lease_until: 0 });
+    for (let i = 0; i < 4; i++) await runSiteTransfer(id);
+    expect((await stored(id)).attention).toMatchObject({ attempts: 4, needs_operator: false });
+    await runSiteTransfer(id);
+    expect((await stored(id)).attention).toMatchObject({ code: 'publication_in_progress', attempts: 5, needs_operator: true });
+    await runSiteTransfer(id);
+    expect((await events(id)).filter(event => event === 'needs_operator')).toHaveLength(1);
+    const { createOperatorApi } = await import('../../lib/operator-api');
+    const operator = { id: 'ops-1', email: 'ops@typeroll.test' };
+    const listed = await createOperatorApi().listSiteTransfers({ operator, needsOperator: true });
+    expect(listed).toMatchObject({ ok: true, value: { transfers: [expect.objectContaining({ id, attention: expect.objectContaining({ needs_operator: true }) })] } });
+    await s.updateDoc(target, { job_id: null });
+    expect((await finish(id)).status).toBe(200);
+    expect((await stored(id)).attention ?? null).toBeNull();
+    expect(await createOperatorApi().listSiteTransfers({ operator, needsOperator: true })).toMatchObject({ ok: true, value: { transfers: [] } });
+  });
+});

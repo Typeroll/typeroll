@@ -46,10 +46,11 @@ export async function executeScheduledWork(id: string, generation?: string, now 
         { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null, blocked_by: 'organization_access' });
       return result;
     }
-    // A site moving to another Organization neither publishes nor mails until
-    // the move has finished: the work waits (at the source while it is frozen,
-    // at the target before its site document is written).
-    if (['page_schedule', 'site_publish', 'application_email_queue'].includes(current.kind) && await siteMoving(store, org, siteId)) {
+    // A site moving to another Organization neither publishes, mails nor
+    // runs form work (webhook retries, abandoned-partial actions) until the
+    // move has finished: the work waits (at the source while it is frozen, at
+    // the target before its site document is written).
+    if (['page_schedule', 'site_publish', 'application_email_queue', 'form_webhook_retry', 'form_partial_abandoned'].includes(current.kind) && await siteMoving(store, org, siteId)) {
       await postpone(work, path, current.generation, now.valueOf() + SITE_MOVING_RETRY_MS);
       return result;
     }

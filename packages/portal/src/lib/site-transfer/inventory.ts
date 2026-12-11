@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import {
-  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_FORWARDING_GRACE_DAYS, isArchivedSite, paths, siteDnsPaths, siteTransferFrozen, siteTransferPaths,
+  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, isArchivedSite, paths, siteDnsPaths, siteTransferFrozen, siteTransferPaths,
   type Extension, type ExtensionInstallation, type Media, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
   type SiteTransferBlocker, type SiteTransferInventory, type SiteTransferItem, type SiteTransferSubmissions,
 } from '@typeroll/shared';
@@ -21,6 +21,7 @@ import { siteInviteState } from '../site-members';
 import { connectionSummary, getConnection } from '../publishing/connections';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { collectionHandling } from './registry';
+import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
 import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 
 export interface TransferInventoryFacts {
@@ -101,6 +102,7 @@ export async function buildTransferInventory(input: {
   if (isArchivedSite(site)) blockers.push({ code: 'site_archived', message: 'The site is archived. Restore it before transferring it.' });
   if (site.lifecycle?.deletion) blockers.push({ code: 'deletion_in_progress', message: 'A deletion of this site has started; it cannot be transferred.' });
   if (siteTransferFrozen(site) && site.transfer?.id !== input.transferId) blockers.push({ code: 'transfer_in_progress', message: 'Another transfer of this site is executing.' });
+  if (!siteTransferFrozen(site) && await domainCutoverPending(orgId, site.id)) blockers.push({ code: 'domain_cutover_pending', message: DOMAIN_CUTOVER_PENDING_MESSAGE });
   if (activeTransfer?.transfer_id && activeTransfer.transfer_id !== input.transferId) {
     const open = await store.getDoc<{ status?: string; expires_at?: string }>(siteTransferPaths.transfer(activeTransfer.transfer_id));
     if (open && (open.status === 'executing' || (open.status === 'pending' && Date.parse(open.expires_at ?? '') > now))) {
@@ -153,7 +155,7 @@ export async function buildTransferInventory(input: {
 
   const needs: SiteTransferItem[] = [];
   if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
-  needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site until 30 days after the target first publishes it.' });
+  needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site while the source still serves those pages, and until 30 days after the target first publishes it.' });
   needs.push({ kind: 'while_moving', message: 'While the site moves, which can take from minutes to hours for a large site, changes and publishing wait. Form posts are received and kept, and delivered to the site when it has moved (or back here if the transfer is cancelled). Typeroll continues the transfer by itself.' });
   for (const app of installations) {
     if (app.developer_org_id === orgId || app.developer_org_id === input.targetOrgId) {
@@ -181,7 +183,7 @@ export async function buildTransferInventory(input: {
     removed.push({ kind: 'serving_resources', message: 'Once the target has published the site and serves its custom domain (or you confirmed the domain moved): the public copies of the files, the Cloudflare Pages project Typeroll created for the site with its generated addresses and DNS records, the generated Git repository, the site\'s domain claims and Bulk Redirect entries are removed, and caches purged.' });
   }
   removed.push(
-    { kind: 'forwarding_alias', message: `Forwarding of forms, analytics and apps ends ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first publishes; the site id stays reserved here, holding no data.` },
+    { kind: 'forwarding_alias', message: `Forwarding of forms, analytics and apps lasts while this Organization's deployment serves the site, and ends at the later of ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first publishes and ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after that deployment stops serving it; the site id stays reserved here, holding no data.` },
     { kind: 'remaining_items', message: 'Anything Typeroll cannot remove (a connection or permission this Organization no longer has, a resource it did not create) is listed as remaining with what to do, and tried again every few hours. The transfer reports clean only when nothing is left.' },
   );
 

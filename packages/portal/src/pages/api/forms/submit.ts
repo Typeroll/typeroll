@@ -328,6 +328,7 @@ export const POST: APIRoute = async (context) => {
   if (honeypotFilled(data, allFieldNames)) protocol.push('honeypot');
   return handleStepsMode({ request, form, orgId, siteId, sameSite, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
     protocol, ticket, contentFilter: contentFilterEnabled(site),
+    identity: { orgId: parts.orgId, siteId: parts.siteId },
     held: frozen ? { transferId: frozen.id, identity: { orgId: parts.orgId, siteId: parts.siteId } } : null });
 };
 

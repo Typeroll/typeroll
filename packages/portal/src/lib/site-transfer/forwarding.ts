@@ -9,11 +9,14 @@
 // continue with the site where it is now. The token was verified first, so
 // forwarding only redirects an authentic request.
 //
-// Forwarding ends SITE_TRANSFER_FORWARDING_GRACE_DAYS after the target's first
-// successful production publication: by then the target's own pages, with its
-// own tokens, serve the site. Until the target publishes, it does not end.
+// Forwarding lasts while the source's deployment serves the site (its serving
+// snapshot is not released), and ends at the later of
+// SITE_TRANSFER_FORWARDING_GRACE_DAYS after the target's first successful
+// production publication and SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS
+// after the serving release: by then the target's own pages, with its own
+// tokens, serve the site. Until the target publishes, it does not end.
 
-import { SITE_TRANSFER_FORWARDING_GRACE_DAYS, paths, siteTransferPaths, type DeployJob, type SiteTransferHold } from '@typeroll/shared';
+import { SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, paths, siteTransferPaths, type DeployJob, type SiteTransferHold } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
 
@@ -32,14 +35,32 @@ export async function resolveSiteForwarding(orgId: string, siteId: string, now =
   const path = siteTransferPaths.hold(orgId, siteId);
   const hold = await store.getDoc<SiteTransferHold & { checked_at?: number }>(path);
   if (!hold || hold.kind !== 'forwarding' || !hold.to_org_id || !hold.to_site_id) return null;
+  const forward: ForwardedSite = { orgId: hold.to_org_id, siteId: hold.to_site_id, forwarded: true, previousHosts: hold.previous_hosts ?? [] };
+  // The source's deployment still serves the site: its pages keep working.
+  if (holdServes(hold)) return forward;
   if (hold.retire_after && !(Date.parse(hold.retire_after) > now)) return null;
   if (!hold.retire_after && !((hold.checked_at ?? 0) > now - CHECK_INTERVAL_MS)) {
     const published = await firstPublicationAfter(hold.to_org_id, hold.to_site_id, Date.parse(hold.completed_at ?? hold.created_at));
-    const retireAfter = published === null ? null : new Date(published + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000).toISOString();
+    const ends = forwardingEnds(hold, published);
+    const retireAfter = ends === null ? null : new Date(ends).toISOString();
     await store.updateDoc(path, { checked_at: now, ...(retireAfter ? { retire_after: retireAfter } : {}) }).catch(() => {});
     if (retireAfter && !(Date.parse(retireAfter) > now)) return null;
   }
-  return { orgId: hold.to_org_id, siteId: hold.to_site_id, forwarded: true, previousHosts: hold.previous_hosts ?? [] };
+  return forward;
+}
+
+/**
+ * When forwarding ends: the later of the grace period after the target's
+ * first publication and the margin after the source's deployment stopped
+ * serving. Null while either has not happened (a hold without a serving
+ * snapshot only waits for the publication).
+ */
+export function forwardingEnds(hold: Pick<SiteTransferHold, 'serving' | 'serving_released_at'>, published: number | null): number | null {
+  if (published === null) return null;
+  const grace = published + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000;
+  if (!hold.serving) return grace;
+  if (!hold.serving_released_at) return null;
+  return Math.max(grace, Date.parse(hold.serving_released_at) + SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS * 86_400_000);
 }
 
 /** When the target first published the site to production after the transfer, or null. */

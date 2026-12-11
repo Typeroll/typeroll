@@ -75,8 +75,10 @@ import { getHostingGroup } from '../publishing/hosting-groups';
 import { SiteTransferError, readTransfer, recordTransferAudit, transferView, type StoredTransfer } from './core';
 import { collectionHandling } from './registry';
 import { relativePath, rewriteDocument, targetPath, targetSiteDocument, type TransferIds } from './transform';
+import { rearmFormWork, type FormCache } from './form-work';
+import { formWritesInFlight } from '../forms/write-fence';
 import { copySiteMedia, countCopiedObjects, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
-import { exportSubmissionsSlice, readSubmissionsExportHeader } from './submissions-export';
+import { exportSubmissionsSlice, readSubmissionsExportHeader, reconcileSubmissionsExport } from './submissions-export';
 import { runSiteTransferHooks } from './hooks';
 import { chunkedDestination } from '../packages/package-storage';
 import { backupSlice, deleteBackupParts, newBackupSummary } from './backup';
@@ -85,6 +87,7 @@ import { planSourceCleanup, runSiteTransferUpkeep, scheduleSiteTransferUpkeep } 
 import { scanSourceStoragesPage, sameLocation, type BucketLocation } from './media-sources';
 import { siteMediaWorkBusy } from '../media/site-media-work';
 import { siteDomainConfigPath } from '../publishing/domain-config';
+import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
 import { deleteKeys, storageDeletesHeld } from '../net/s3-batch';
 
 /** Store operations one call may spend before answering 202. */
@@ -137,7 +140,7 @@ export async function publishingBusy(orgId: string, siteId: string): Promise<{ c
   if (active) return { code: 'publication_in_progress', message: 'A publication of this site is still running. The transfer continues once it has finished.', details: { job_id: active.id } };
   // A runner keeps the job on its target while it waits (lease 0): any job id is busy.
   const held = [...targets, ...slots].find(target => typeof target.job_id === 'string' && target.job_id);
-  if (held) return { code: 'publication_in_progress', message: 'A publication of this site holds its publishing target (it may be waiting, for example for a domain cutover approval). Finish or cancel it; the transfer continues after that.', details: { job_id: held.job_id } };
+  if (held) return { code: 'publication_in_progress', message: 'A publication of this site holds its publishing target. The transfer continues once it has finished.', details: { job_id: held.job_id } };
   const building = tasks.find(task => task.identity?.site_id === siteId && (task.status === 'queued' || task.status === 'running'));
   if (building) return { code: 'publication_in_progress', message: 'A build of this site is queued or running. The transfer continues once it has finished.', details: { build: building.id } };
   return null;
@@ -228,6 +231,7 @@ async function freeze(run: Run): Promise<boolean> {
   if (!site) throw new SiteTransferError('The site no longer exists in the source Organization.', 409, 'site_not_found');
   if (site.transfer?.id === run.transfer.id) return true;
   if (site.transfer) throw new SiteTransferError('Another transfer of this site is executing.', 409, 'transfer_in_progress');
+  if (await domainCutoverPending(run.ids.fromOrg, run.ids.fromSite)) throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
   const marker = { id: run.transfer.id, status: 'executing' as const, started_at: new Date(run.now()).toISOString() };
   const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
   if (!won) throw new SiteTransferError('The site changed (archived, deleted or frozen) while the transfer started. Nothing was moved.', 409, 'site_changed');
@@ -240,10 +244,24 @@ async function assertIdle(run: Run): Promise<void> {
   run.ops += 6;
   const busy = await publishingBusy(run.ids.fromOrg, run.ids.fromSite) ?? await siteMediaWorkBusy(run.ids.fromOrg, run.ids.fromSite, run.now());
   if (busy) throw new SiteTransferError(busy.message, 409, busy.code, { ...busy.details, retryable: true });
+  // A form post that opened its write fence before the freeze may still write beneath the site.
+  if (await formWritesInFlight(run.ids.fromOrg, run.ids.fromSite, run.now())) {
+    throw new SiteTransferError('A form post to the site is still being stored. The transfer continues once it has finished (at most a few minutes).', 409, 'form_post_in_progress', { retryable: true });
+  }
 }
 
 async function drain(run: Run): Promise<boolean> {
   if (!run.execution.cursor?.startsWith('scan:')) {
+    // A publication that was running at the freeze and now waits for a domain
+    // change's approval would wait for ever (a frozen site refuses the
+    // approval): nothing has moved yet, so unfreeze and freeze again later.
+    if (await domainCutoverPending(run.ids.fromOrg, run.ids.fromSite)) {
+      await getStore().compareAndUpdateDoc<Site>(paths.site(run.ids.fromOrg, run.ids.fromSite), current => current.transfer?.id === run.transfer.id, { transfer: null });
+      run.execution.step = 'freeze';
+      run.execution.done = run.execution.done.filter(step => step !== 'freeze');
+      run.execution.cursor = null;
+      throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
+    }
     await assertIdle(run);
     run.state.media_sources = { storages: [], records: 0, keys_outside_prefix: 0, scanned_at: '' };
     run.execution.cursor = 'scan:media:';
@@ -389,12 +407,16 @@ async function copyDocuments(run: Run): Promise<boolean> {
     const moved = page.map(path => ({ path, handling: handlingOf(run, path) })).filter(item => item.handling !== 'source');
     const docs = await getDocuments<Record<string, unknown>>(moved.map(item => item.path));
     run.ops += Math.ceil(moved.length / 64);
+    const forms: FormCache = new Map();
     for (const [index, item] of moved.entries()) {
       const doc = docs[index];
       if (!doc) continue;
-      await store.setDoc(targetPath(item.path, run.ids), rewriteDocument(doc, run.ids, item.handling as 'move' | 'history'));
+      const copy = rewriteDocument(doc, run.ids, item.handling as 'move' | 'history');
+      await store.setDoc(targetPath(item.path, run.ids), copy);
       run.ops++;
       run.execution.counts.copied++;
+      // Webhook retries and abandoned-partial checks continue with the target's copy.
+      run.ops += await rearmFormWork({ from: { orgId: run.ids.fromOrg, siteId: run.ids.fromSite }, to: { orgId: run.ids.toOrg, siteId: run.ids.toSite }, relative: relativePath(item.path, run.ids), doc: copy, forms, now: run.now() });
     }
     if (page.length < limit) { run.execution.cursor = null; return true; }
     run.execution.cursor = page[page.length - 1]!;
@@ -542,6 +564,20 @@ async function reconcile(run: Run, ctx: CompareContext, page: string[]): Promise
   await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'reconciled', detail: `Changed after the verification and copied to the target again: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}.` }, run.now());
 }
 
+/**
+ * With `export_then_delete`: add to the export every submission the source
+ * holds that it does not hold as it is now (one changed after the export).
+ * Submissions stay with the source, so `reconcile` does not bring them over.
+ */
+async function reconcileExport(run: Run): Promise<void> {
+  if (run.transfer.submissions !== 'export_then_delete') return;
+  const added = await reconcileSubmissionsExport(run.ids.fromOrg, run.ids.fromSite, run.transfer.id, run.now());
+  run.ops += 3;
+  if (added) {
+    await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'reconciled', detail: `${added} form submission(s) changed after the export and were added to it.` }, run.now());
+  }
+}
+
 async function verify(run: Run): Promise<boolean> {
   const store = getStore();
   if (run.state.verification?.status === 'passed' && run.state.cleanup) return true;
@@ -551,6 +587,7 @@ async function verify(run: Run): Promise<boolean> {
   if (!current || current.status !== 'in_progress') {
     // Nothing may have started publishing or working on the media since the drain.
     await assertIdle(run);
+    await reconcileExport(run);
     await resetState(run, 'verification', newVerification(run.now(), (current?.attempt ?? 0) + 1, run.transfer.submissions));
     run.execution.cursor = null;
   }
@@ -598,7 +635,7 @@ async function removeSource(run: Run): Promise<boolean> {
   const ctx = await compareContext(run.ids, run.transfer.submissions);
   // First compare everything once more (bringing late changes over), before anything is deleted.
   let cursor = run.execution.cursor ?? 'check:';
-  if (cursor === 'check:') await assertIdle(run);
+  if (cursor === 'check:') { await assertIdle(run); await reconcileExport(run); }
   while (cursor.startsWith('check:')) {
     const limit = Math.max(1, Math.min(PAGE, Math.floor((run.budget - run.ops) / 2)));
     const page = await sourcePage(run, cursor.slice(6) || null, limit);
@@ -705,7 +742,8 @@ async function deliverHeldPosts(run: Run, destination: { orgId: string; siteId: 
     await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'held_posts_delivered', detail: `${result.delivered} form post${result.delivered === 1 ? '' : 's'} received while the site was frozen ${result.delivered === 1 ? 'was' : 'were'} delivered to ${destination.orgId}/${destination.siteId}${result.failed ? `; ${result.failed} could not be (kept with the transfer)` : ''}.` }, run.now());
     await save(run, { held_posts: counts });
   }
-  // No progress (the destination cannot take them right now): the upkeep delivers them later.
+  // No progress (the destination cannot take them right now, or another replay holds their claim):
+  // the step goes on, and the upkeep, scheduled while any post waits, delivers them later.
   return result.done || !(result.delivered || result.failed);
 }
 
@@ -859,9 +897,11 @@ async function rollback(run: Run): Promise<boolean> {
       const active = await store.getDoc<{ transfer_id?: string }>(siteTransferPaths.active(fromOrg, fromSite));
       if (active?.transfer_id === run.transfer.id) await store.deleteDoc(siteTransferPaths.active(fromOrg, fromSite));
       await recordTransferAudit([fromOrg, toOrg], { transfer_id: run.transfer.id, event: 'rolled_back', actor: request.actor, detail: `The target's copy was deleted and the source unfrozen; nothing of the site moved.${run.state.backup ? ` The backup is kept until ${run.state.backup.expires_at.slice(0, 10)}.` : ''}${run.execution.notes.length ? ` ${run.execution.notes.join(' ')}` : ''}` }, run.now());
-      if (run.state.backup && run.state.backup.status !== 'deleted') {
-        await scheduleSiteTransferUpkeep(run.transfer, Date.parse(run.state.backup.expires_at)).catch(error => console.error(`[site-transfer] scheduling the backup expiry of ${run.transfer.id} failed:`, error));
-      }
+      // The upkeep delivers posts still held (stored after the held phase, or whose claim was busy) and later deletes the backup.
+      const { countHeldFormPosts } = await import('./held-posts');
+      const heldLeft = await countHeldFormPosts(run.transfer.id).catch(() => 1);
+      const due = heldLeft ? run.now() + 5 * 60_000 : run.state.backup && run.state.backup.status !== 'deleted' ? Date.parse(run.state.backup.expires_at) : null;
+      if (due !== null) await scheduleSiteTransferUpkeep(run.transfer, due).catch(error => console.error(`[site-transfer] scheduling the upkeep of ${run.transfer.id} failed:`, error));
       return true;
     }
     if (exhausted(run)) { await save(run); return false; }
@@ -912,6 +952,36 @@ function nextRunAfter(outcome: SiteTransferOutcome, now: number): number | null 
   return now + ((outcome.body.details as { retryable?: boolean } | undefined)?.retryable === false ? 30 * 60_000 : 2 * 60_000);
 }
 
+/** Failed runs in a row after which a committed transfer needs an operator. */
+const ATTENTION_ATTEMPTS = 5;
+
+/**
+ * Keep count of runs that failed in a row (`attention`); one that makes
+ * progress clears it. Committed and failing persistently (or in a way a retry
+ * cannot fix): `needs_operator`, audited once, and visible to the operator API.
+ */
+async function recordAttention(transferId: string, outcome: SiteTransferOutcome, now: number): Promise<void> {
+  const store = getStore();
+  const path = siteTransferPaths.transfer(transferId);
+  const code = String(outcome.body.code ?? '');
+  const transfer = await readTransfer(transferId);
+  if (outcome.status === 200 || outcome.status === 202) {
+    if (transfer.attention) await store.compareAndUpdateDoc<StoredTransfer>(path, current => Boolean(current.attention), { attention: null });
+    return;
+  }
+  if (code === 'site_transfer_running' || transfer.status !== 'executing') return;
+  const previous = transfer.attention?.code === code ? transfer.attention : null;
+  const attempts = (previous?.attempts ?? 0) + 1;
+  const retryable = (outcome.body.details as { retryable?: boolean } | undefined)?.retryable !== false;
+  const needsOperator = Boolean(transfer.execution?.committed_at) && (attempts >= ATTENTION_ATTEMPTS || !retryable);
+  const attention = { code, message: String(outcome.body.error ?? ''), since: previous?.since ?? new Date(now).toISOString(), attempts, needs_operator: needsOperator };
+  await store.compareAndUpdateDoc<StoredTransfer>(path, current => current.status === 'executing', { attention });
+  if (needsOperator && !previous?.needs_operator) {
+    console.error(`[site-transfer] transfer ${transferId} needs an operator: ${code} after ${attempts} run(s).`);
+    await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transferId, event: 'needs_operator', detail: `Past the point of no return, the transfer keeps failing (${code}, ${attempts} run(s)): ${attention.message} Typeroll keeps retrying; an operator should look at it.` }, now);
+  }
+}
+
 /** One scheduled run (scheduled work `site_transfer_run`); it schedules the next itself. */
 export async function runScheduledSiteTransfer(transferId: string, now = Date.now()): Promise<void> {
   if (!transferId) return;
@@ -937,6 +1007,7 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
     if (transfer?.status === 'executing') await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(() => {});
     throw error;
   }
+  await recordAttention(transferId, outcome, now()).catch(error => console.error(`[site-transfer] recording the state of ${transferId} failed:`, error));
   const due = nextRunAfter(outcome, now());
   if (due !== null) {
     const transfer = await readTransfer(transferId).catch(() => null);

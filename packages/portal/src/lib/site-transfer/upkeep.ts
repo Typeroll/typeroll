@@ -25,8 +25,10 @@
 //                        owned by the source (Bulk Redirect entries, host claims).
 //
 // The forwarding alias (forms, analytics and apps in the source's published
-// pages) is retired SITE_TRANSFER_FORWARDING_GRACE_DAYS after the target first
-// published (and not before the serving resources went); the id stays reserved
+// pages) lasts while the source's deployment serves the site, and is retired
+// at the later of SITE_TRANSFER_FORWARDING_GRACE_DAYS after the target first
+// published and SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS after the serving
+// resources were released (forwarding.ts `forwardingEnds`); the id stays reserved
 // in the source, holding no data. The backup is deleted
 // SITE_TRANSFER_BACKUP_RETENTION_DAYS after the transfer completed, or after
 // it was cancelled (a cancelled transfer's upkeep only does that, and delivers
@@ -45,7 +47,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_UPKEEP_INTERVAL_HOURS, paths, siteTransferPaths,
+  SITE_TRANSFER_FORWARDING_GRACE_DAYS, SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS, SITE_TRANSFER_UPKEEP_INTERVAL_HOURS, paths, siteTransferPaths,
   type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferCleanup, type SiteTransferCleanupItem, type SiteTransferHold,
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
@@ -63,7 +65,7 @@ import { siteSweepPrefixes, sitesSharingMediaId } from '../media/site-media-swee
 import { purgeSitePrefixes, scopeFromDomains, urlsForKey } from '../media/public-copies';
 import { SiteTransferError, readTransfer, recordTransferAudit, type StoredTransfer } from './core';
 import { deleteBackupParts } from './backup';
-import { firstPublicationAfter } from './forwarding';
+import { firstPublicationAfter, forwardingEnds } from './forwarding';
 import { privatePrefix, sameLocation as sameRecordLocation, type BucketLocation } from './media-sources';
 import { checkDomainReleaseSnapshot, snapshotDomainRelease, type DomainReleaseSnapshot } from '../publishing/domain-release';
 import type { TransferIds } from './transform';
@@ -192,7 +194,7 @@ export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_sto
   items.push(published
     ? item('bulk_redirects', 'after_target_serves', 'waiting', 'Typeroll\'s Bulk Redirect entries for the site in this Organization\'s hosting account are removed once the target serves the site.', at)
     : item('bulk_redirects', 'after_target_serves', 'not_applicable', 'The site published no redirects from this Organization.', at));
-  items.push(item('forwarding_alias', 'after_forwarding', 'waiting', `Forms, analytics and apps in pages the source still serves are forwarded to the target until ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first publishes; then the alias is removed. The site id stays reserved here, holding no data.`, at));
+  items.push(item('forwarding_alias', 'after_forwarding', 'waiting', `Forms, analytics and apps in pages the source still serves are forwarded to the target while they are served, and until ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first publishes (at least ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after the source's deployment stops serving the site); then the alias is removed. The site id stays reserved here, holding no data.`, at));
   items.push(item('backup', 'after_retention', 'waiting', 'The backup taken before the move is deleted when its retention ends.', at));
 
   const liveHost = [domains?.active?.website_host, source.domain_status === 'live' || source.domain_status === 'verified' ? source.domain : null]
@@ -362,11 +364,11 @@ async function retireForwarding(run: UpkeepRun, entry: SiteTransferCleanupItem):
   const hold = await store.getDoc<SiteTransferHold>(path);
   if (!hold || hold.kind !== 'forwarding' || hold.transfer_id !== run.transfer.id) { update(run, entry, 'removed', 'The forwarding alias was removed.'); return; }
   const published = await firstPublicationAfter(run.ids.toOrg, run.ids.toSite, Date.parse(hold.completed_at ?? hold.created_at));
-  if (published === null) { update(run, entry, 'waiting', 'Forwarding continues until the target first publishes the site, and for 30 days after.'); return; }
-  const ends = published + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000;
-  if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}, ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first published.`); return; }
-  // The hold also keeps what the source's deployment serves owned; it goes only after that deployment does.
-  if (!run.cleanup.serving_released) { update(run, entry, 'waiting', 'Forwarding has ended. The reservation stays until the target serves the site and the source\'s deployment is removed.'); return; }
+  if (published === null) { update(run, entry, 'waiting', `Forwarding continues until the target first publishes the site, for ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after, and while this Organization's deployment still serves it.`); return; }
+  // The hold also keeps what the source's deployment serves owned; forwarding lasts while it serves.
+  if (!run.cleanup.serving_released) { update(run, entry, 'waiting', 'Forwarding continues while this Organization\'s deployment still serves the site, and for a while after it stops.'); return; }
+  const ends = forwardingEnds(hold, published)!;
+  if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}: ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first published, and at least ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after this Organization's deployment stopped serving the site.`); return; }
   const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString(), serving_released_at: hold.serving_released_at ?? new Date(run.now).toISOString() };
   // Replaced whole: the reservation keeps no forwarding fields.
   await store.setDoc(path, retired as unknown as Record<string, unknown>);
@@ -394,6 +396,12 @@ async function deliverLateHeldPosts(run: UpkeepRun): Promise<void> {
   }
 }
 
+/** Form posts of the transfer that still wait for delivery. */
+async function heldPostsLeft(transferId: string): Promise<number> {
+  const { countHeldFormPosts } = await import('./held-posts');
+  return countHeldFormPosts(transferId);
+}
+
 /**
  * A cancelled transfer keeps its backup for SITE_TRANSFER_BACKUP_RETENTION_DAYS
  * after the cancellation, then deletes it; form posts still held reach the source.
@@ -401,12 +409,18 @@ async function deliverLateHeldPosts(run: UpkeepRun): Promise<void> {
 async function cancelledUpkeep(transfer: StoredTransfer, now: number, schedule: boolean): Promise<StoredTransfer> {
   const store = getStore();
   const { replayHeldFormPosts } = await import('./held-posts');
-  await replayHeldFormPosts(transfer.id, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, { now }).catch(() => null);
+  const replayed = await replayHeldFormPosts(transfer.id, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, { now }).catch(() => null);
+  if (replayed && (replayed.delivered || replayed.failed)) {
+    const counts = transfer.held_posts ?? { held: 0, delivered: 0, failed: 0 };
+    await store.updateDoc(siteTransferPaths.transfer(transfer.id), { held_posts: { ...counts, delivered: counts.delivered + replayed.delivered, failed: counts.failed + replayed.failed } });
+  }
+  // Until no post waits, the upkeep comes back soon, whether or not there is a backup.
+  if (schedule && (!replayed || !replayed.done)) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
   const backup = transfer.backup;
   if (!backup || backup.status === 'deleted') return transfer;
   const expiry = Date.parse(backup.expires_at);
   if (expiry > now || storageDeletesHeld()) {
-    if (schedule) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
+    if (schedule && replayed?.done) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
     return transfer;
   }
   const done = await deleteBackupParts(transfer.source_org_id, transfer.id).catch(() => false);
@@ -530,12 +544,25 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
     const busy = run.cleanup.items.some(entry => entry.status === 'pending');
     const open = run.cleanup.items.some(entry => entry.status !== 'removed' && entry.status !== 'not_applicable');
     const expiry = transfer.backup && transfer.backup.status !== 'deleted' ? Date.parse(transfer.backup.expires_at) : Infinity;
-    const next = !open ? null : Math.min(busy ? now + SOON : now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR, backupItem?.status === 'waiting' && Number.isFinite(expiry) ? Math.max(expiry, now + 60_000) : Infinity);
-    run.cleanup.next_run_at = next === null ? null : new Date(next).toISOString();
+    // Form posts still held (one a request held after the unfreeze, or one whose claim was busy) are delivered soon.
+    const heldLeft = await heldPostsLeft(transfer.id).catch(() => 0);
+    let next: number | null = !open ? null : Math.min(busy ? now + SOON : now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR, backupItem?.status === 'waiting' && Number.isFinite(expiry) ? Math.max(expiry, now + 60_000) : Infinity);
+    if (heldLeft) next = Math.min(next ?? Infinity, now + SOON);
     run.cleanup.updated_at = new Date(now).toISOString();
     const backupPatch = backupItem?.status === 'removed' && transfer.backup && transfer.backup.status !== 'deleted' ? { backup: { ...transfer.backup, status: 'deleted' as const, deleted_at: new Date(now).toISOString() } } : {};
-    await store.compareAndUpdateDoc<StoredTransfer & { upkeep_lease?: { id: string } | null }>(path, current => current.upkeep_lease?.id === lease,
-      { cleanup: run.cleanup, upkeep_lease: null, ...backupPatch });
+    // Written only over the cleanup this run read; a confirmation that the
+    // domain moved, written meanwhile, is kept and acted on soon.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = await store.getDoc<StoredTransfer & { upkeep_lease?: { id: string } | null }>(path);
+      if (current?.upkeep_lease?.id !== lease) break;
+      const seen = current.cleanup?.updated_at ?? null;
+      const confirmed = current.cleanup?.domain_moved_confirmed ?? run.cleanup.domain_moved_confirmed ?? null;
+      if (confirmed && !run.cleanup.domain_moved_confirmed && !run.cleanup.serving_released) next = Math.min(next ?? Infinity, now + 60_000);
+      const cleanup = { ...run.cleanup, domain_moved_confirmed: confirmed, next_run_at: next === null ? null : new Date(next).toISOString() };
+      const won = await store.compareAndUpdateDoc<StoredTransfer & { upkeep_lease?: { id: string } | null }>(path,
+        value => value.upkeep_lease?.id === lease && (value.cleanup?.updated_at ?? null) === seen, { cleanup, upkeep_lease: null, ...backupPatch });
+      if (won) { run.cleanup = cleanup; break; }
+    }
     for (const entry of run.audit) await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: transfer.id, event: entry.event, detail: entry.detail, actor: entry.actor ?? null }, now);
     if (next !== null && options.schedule !== false) await scheduleSiteTransferUpkeep(transfer, next).catch(error => console.error(`[site-transfer] scheduling the upkeep of ${transfer.id} failed:`, error));
   }
@@ -553,6 +580,7 @@ export async function runScheduledSiteTransferUpkeep(transferId: string, now = D
   const held = (transfer as StoredTransfer & { upkeep_lease?: { until: number } | null }).upkeep_lease;
   if (held && held.until > now) return held.until + 1000;
   if (transfer.status === 'cancelled') {
+    if (await heldPostsLeft(transfer.id).catch(() => 0)) return now + SOON;
     if (!transfer.backup || transfer.backup.status === 'deleted') return null;
     return Math.max(Date.parse(transfer.backup.expires_at), now + (storageDeletesHeld() ? SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR : 60_000));
   }
@@ -581,8 +609,9 @@ export async function confirmDomainMoved(transfer: StoredTransfer, actor: SiteTr
     const current = await readTransfer(transfer.id);
     if (current.status !== 'completed' || !current.cleanup) throw new SiteTransferError('The transfer has not completed.', 409, 'site_transfer_not_completed');
     const seen = current.cleanup.updated_at;
+    // A new updated_at, so an upkeep that read the cleanup before keeps this confirmation instead of writing over it.
     const won = await store.compareAndUpdateDoc<StoredTransfer>(path, value => value.status === 'completed' && value.cleanup?.updated_at === seen,
-      { cleanup: { ...current.cleanup, domain_moved_confirmed: { at: new Date(now).toISOString(), actor, detail } } });
+      { cleanup: { ...current.cleanup, domain_moved_confirmed: { at: new Date(now).toISOString(), actor, detail }, updated_at: new Date(Math.max(now, Date.parse(seen ?? '') + 1 || now)).toISOString() } });
     if (won) return;
   }
   throw new SiteTransferError('The transfer\'s cleanup changed meanwhile. Confirm again.', 409, 'site_transfer_changed', { retryable: true });

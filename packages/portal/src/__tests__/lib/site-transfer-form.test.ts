@@ -53,7 +53,7 @@ describe('accepting in the portal', () => {
     expect(progress[0]).toContain('Cancelling');
   });
 
-  it('stops on a refusal and on a publication that holds the site', async () => {
+  it('stops on a refusal, on a publication that holds the site and on a domain change awaiting approval', async () => {
     const refused = await runTransferAction({ url: '/t/accept', body: {}, continueUrl: '/t/continue', wait: async () => {},
       fetchImpl: (async () => reply(409, { error: 'Mismatch', code: 'site_transfer_digest_mismatch' })) as never });
     expect(refused).toMatchObject({ ok: false, status: 409, message: 'Mismatch' });
@@ -61,6 +61,11 @@ describe('accepting in the portal', () => {
     const waiting = await runTransferAction({ url: '/t/continue', body: {}, continueUrl: '/t/continue', wait: async () => {},
       fetchImpl: (async () => { count++; return reply(409, { error: 'A publication is running.', code: 'publication_in_progress', details: { retryable: true } }); }) as never });
     expect(waiting).toMatchObject({ ok: false, message: 'A publication is running.' });
+    expect(count).toBe(1);
+    count = 0;
+    const approval = await runTransferAction({ url: '/t/continue', body: {}, continueUrl: '/t/continue', wait: async () => {},
+      fetchImpl: (async () => { count++; return reply(409, { error: 'Approve the domain change first.', code: 'domain_cutover_pending', details: { retryable: true } }); }) as never });
+    expect(approval).toMatchObject({ ok: false, message: 'Approve the domain change first.' });
     expect(count).toBe(1);
   });
 
