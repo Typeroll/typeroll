@@ -544,6 +544,85 @@ The DNS log (`dns_audit`) is kept for two years. Like the site members' access
 history, each entry carries `delete_at`, and the store deletes it after that
 time without a TTL policy to configure (see [Site members](#site-members)).
 
+## Site transfers
+
+[Site transfers](../transfer-a-site/) work on a self-hosted installation without
+new variables. They use what you already have:
+
+- **The document store** must list a site's documents (`listTree`). The
+  Cloudflare profile's Durable Object store and the SQLite and fixture stores
+  do; on another store the inventory shows `store_cannot_enumerate` and nothing
+  can be transferred. With Durable Objects the site keeps its store object:
+  the receiving Organization's ownership row names the same object, and the
+  documents are rewritten in place.
+- **Account mail** (`ACCOUNT_EMAIL`) tells the receiving Organization's owners
+  and administrators about a proposal. Without it the proposal is still
+  created and listed under **Account › Site transfers**; the answer's
+  `notification.status` says `not_configured`.
+- **`FORMS_HMAC_SECRET`** signs the form, analytics and invite tokens that the
+  forwarding after a transfer accepts. Keep it (or `FORMS_HMAC_SECRET_PREVIOUS`)
+  stable while sites are being transferred.
+- **Media storage.** Files in the sending Organization's own R2 bucket are
+  copied with the S3 API into the receiving Organization's bucket, so both
+  Organizations need working media connections. Files in the installation's
+  shared bucket are not copied.
+
+The transfer's records expire on their own through `delete_at`, like the site
+members' access history ([Site members](#site-members)): the transfer history
+after two years, an export of deleted form submissions after 90 days. The
+forwarding record that keeps old tokens working stays, and keeps the site's old
+id reserved in the sending Organization.
+
+A transfer moves in bounded parts (at most a few hundred document operations
+or 20 seconds per request), and each part is recorded, so an interrupted
+transfer continues where it stopped. The portal and the API continue it on
+request; nothing runs in the background.
+
+### Operator API and deployment hooks
+
+If you run an operator Worker bound to the portal Worker's `OperatorApi` entrypoint
+(`packages/portal/src/lib/operator-api`), `describe()` reports the feature
+`site_transfers` with these methods.
+Each names the acting administrator (`operator: { id, email }`); refusals by the
+transfer rules are results `{ ok: false, status, code, error, details }`, not
+errors:
+
+| Method                      | What it does                                                                                                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listSiteTransfers`         | `{ operator, orgId?, status?, limit? }`: transfers of one Organization (either side) or all, newest first.                                                                        |
+| `getSiteTransfer`           | `{ operator, transferId }`: the transfer, whether the site still matches it, and both Organizations' history.                                                                     |
+| `readSiteTransferInventory` | `{ operator, orgId, siteId, targetOrgId, submissions? }`: the inventory an owner would read.                                                                                      |
+| `proposeSiteTransfer`       | `{ operator, authority, orgId, siteId, targetOrgId, submissions }`: propose on the sender's behalf; the receiver still accepts.                                                   |
+| `executeSiteTransfer`       | `{ operator, authority, transferId, newSiteId?, hostingGroupId? }`: execute a pending transfer the receiver has not accepted in Typeroll, then `continueSiteTransfer` until done. |
+| `continueSiteTransfer`      | `{ operator, transferId }`: the next part of a transfer under way.                                                                                                                |
+| `cancelSiteTransfer`        | `{ operator, transferId, reason }`: cancel before the move.                                                                                                                       |
+
+`authority` is `{ reason, evidence: { kind, reference, note? } }`, where `kind`
+is `both_parties_approval` (both approved outside Typeroll) or
+`authority_decision`, and `reference` says where the evidence is kept. Both
+land in the transfer history of the two Organizations. An executing operator is
+not refused when the site changed since the proposal; every other rule (the
+blockers, a free site id, the receiver's media storage, the freeze and the wait
+for running publications) applies as in the portal.
+
+A deployment that keeps its own records per Organization and site registers a
+hook from its Worker entry, which runs after the documents have moved and
+before the site is unfrozen:
+
+```ts
+import { registerSiteTransferHook } from "./lib/site-transfer/hooks";
+
+registerSiteTransferHook("my-records", async (event) => {
+  // event: { transfer_id, from: { org_id, site_id }, to: { org_id, site_id },
+  //          uid, installations: [{ id, extension_id, developer_org_id }], completed_steps }
+  // Re-key your records from `from` to `to`. Must be idempotent: a failed or
+  // interrupted transfer calls it again with the same event.
+});
+```
+
+A hook that throws stops the transfer at that step (503
+`site_transfer_hook_failed`, retryable); continuing calls it again.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:

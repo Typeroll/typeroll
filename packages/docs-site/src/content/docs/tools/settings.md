@@ -799,6 +799,41 @@ settings were released: call it again to finish. See
 
 Over REST: `POST /api/v1/sites/{siteId}/publishing/domains/release`.
 
+## `get_site_transfer_inventory` / `create_site_transfer`
+
+Propose moving this site to another Organization. Nothing moves until an owner
+or administrator of the receiving Organization accepts it with
+`accept_site_transfer` ([Organization tools](../organization/#transfer-a-site-to-another-organization)).
+See [Transfer a site](../../guides/transfer-a-site/) for what moves, stays and
+is revoked.
+
+- `get_site_transfer_inventory` takes `target_organization_id` and
+  `submissions` (`follow` or `export_then_delete`) and writes nothing. It
+  returns `moves`, `stays`, `revoked`, `needs_reconnect`, the site `members`
+  who keep access, `documents` per collection, `blockers` (`target_not_found`,
+  `same_organization`, `transfer_pending`, `transfer_in_progress`,
+  `site_archived`, `deletion_in_progress`, `domain_release_unfinished`,
+  `source_media_storage_unavailable`, `unknown_collection`,
+  `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
+  send.
+- `create_site_transfer` takes `target_organization_id`, `submissions`,
+  `confirm_digest` and an optional `reason`. It answers 201 `pending`, and
+  refuses a changed site (409 `site_transfer_digest_stale`) and a blocked one
+  (409 `site_transfer_blocked` with `details.blockers`). The receiving
+  Organization's owners and administrators are emailed; the proposal expires
+  after 14 days.
+- Both require an owner of the organization that owns the site, through the
+  owner's own MCP connection or personal API token (403
+  `owner_authority_required` otherwise).
+
+An agent must show the inventory to the owner and get explicit confirmation of
+the site, the receiving Organization and the submissions choice before calling
+`create_site_transfer`.
+
+Over REST: `GET /api/v1/sites/{siteId}/transfer?target_organization_id=…&submissions=…`
+and `POST /api/v1/sites/{siteId}/transfer` with
+`{ "target_organization_id": "…", "submissions": "follow", "confirm_digest": "sha256:…" }`.
+
 ## `get_site_deletion_inventory` / `delete_site`
 
 Permanently delete an **archived** site and all its content, in two steps. See

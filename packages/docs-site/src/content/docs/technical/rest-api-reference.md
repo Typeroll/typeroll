@@ -367,6 +367,84 @@ Choose which of the Organization's own Sites show the portal AI chat: mode "all"
 | `mode` | body | "all" \| "selected" | yes |  |
 | `site_ids` | body | string[] | no | Required when mode is "selected". |
 
+### `list_site_transfers`
+
+`GET /api/v1/organization/site-transfers`
+
+Permission: `read`
+
+Site transfers the Organization sends (outgoing) or receives (incoming), newest first, with status (pending, executing, completed, declined, cancelled, expired), both parties, the inventory and progress. Owners and administrators, through a personal connection; organization API keys are refused (personal_connection_required).
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `direction` | query | "incoming" \| "outgoing" | no |  |
+| `status` | query | "pending" \| "executing" \| "completed" \| "declined" \| "cancelled" \| "expired" | no |  |
+
+### `get_site_transfer`
+
+`GET /api/v1/organization/site-transfers/00000000-0000-4000-8000-000000000000`
+
+Permission: `read`
+
+One site transfer as this Organization sees it: the inventory and digest both parties confirm, whether the site still matches it (inventory_changed, current_blockers), for the receiver what it must settle before accepting (`requirements`: whether the site id is free or a suggested new one, Hosting Groups, whether media must be copied and whether its media storage is connected) and the exact `accept` request, progress while executing (execution.step, counts, notes, waiting), and the audit trail of both sides. Same authority as list_site_transfers.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `transfer_id` | query | string | yes | Transfer id from create_site_transfer or list_site_transfers. |
+
+### `accept_site_transfer`
+
+`POST /api/v1/organization/site-transfers/00000000-0000-4000-8000-000000000000/accept`
+
+Permission: `admin`
+
+Accept an incoming site transfer and move the site into this Organization. Irreversible once it starts: the site is frozen (no edits, no publishing) while it moves and cannot be cancelled. Call get_site_transfer first, show the receiving owner or administrator the inventory and the requirements, and accept only after their explicit confirmation. Send the transfer's `digest` as confirm_digest (409 site_transfer_digest_mismatch otherwise; 409 site_transfer_inventory_changed when the site changed since the proposal: the sender must cancel and propose again). When the site id is taken here (409 site_id_taken with suggested_site_id), accept with new_site_id. When files must be copied and this Organization's media storage is not connected, 409 target_media_storage_required. HTTP 202 means it is under way: call continue_site_transfer until it answers 200 completed (409 publication_in_progress waits for a running publication of the site; continue later). What moves: content, versions, media (files in the sending Organization's own R2 storage are copied into the receiving Organization's), forms, apps and their settings, site members with their roles, and a hosted site's hosting. What stays with the sender: its published deployment and custom domain (the old address keeps serving until the receiver publishes and moves the domain, and already published forms, analytics and app pages keep working meanwhile), Git repository, publishing connections and history. What is revoked: site API keys, shares, links and the site's DNS management. Pending site invites are sent again by the receiver. Owners and administrators of the receiving Organization, through a personal connection.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `transfer_id` | body | string | yes | Transfer id from create_site_transfer or list_site_transfers. |
+| `confirm_digest` | body | string | yes | The transfer's digest, from get_site_transfer, as confirmed by the person accepting. |
+| `new_site_id` | body | string | no | The site's id in this Organization, when its own id is taken here. |
+| `hosting_group_id` | body | string | no | Hosting Group for a hosted site (default: the Organization's default group). From get_site_transfer → requirements.hosting_groups. |
+
+### `continue_site_transfer`
+
+`POST /api/v1/organization/site-transfers/00000000-0000-4000-8000-000000000000/continue`
+
+Permission: `admin`
+
+Run the next bounded part of an accepted site transfer. Answers 202 while it is under way (call again), 200 when completed, and a 409 or 503 with `retryable: true` when it waits (for example publication_in_progress while a publication of the site runs): nothing is lost, call again later. Either Organization's owners or administrators, through a personal connection.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `transfer_id` | body | string | yes | Transfer id from create_site_transfer or list_site_transfers. |
+
+### `decline_site_transfer`
+
+`POST /api/v1/organization/site-transfers/00000000-0000-4000-8000-000000000000/decline`
+
+Permission: `admin`
+
+Decline an incoming site transfer before it starts. Nothing moves; the sender sees the reason. Owners and administrators of the receiving Organization.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `transfer_id` | body | string | yes | Transfer id from create_site_transfer or list_site_transfers. |
+| `reason` | body | string | no |  |
+
+### `cancel_site_transfer`
+
+`POST /api/v1/organization/site-transfers/00000000-0000-4000-8000-000000000000/cancel`
+
+Permission: `admin`
+
+Cancel a pending site transfer, outgoing or incoming, before it starts. Nothing moves. Once accepted it executes and cannot be cancelled (409 site_transfer_executing): continue it instead. Owners and administrators of either Organization.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `transfer_id` | body | string | yes | Transfer id from create_site_transfer or list_site_transfers. |
+| `reason` | body | string | no |  |
+
 ## Organization publishing
 
 ### `onboard_publishing_domain_zone`
@@ -4694,6 +4772,36 @@ Add the standard styles the site is missing (body, H1–H6, link, lead, eyebrow,
 | --- | --- | --- | --- | --- |
 | `overwrite` | body | boolean | no |  |
 | `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+## Site: Transfer
+
+### `get_site_transfer_inventory`
+
+`GET /api/v1/sites/{siteId}/transfer`
+
+Permission: `read`
+
+Step 1 of transferring this site to another Organization. Writes nothing. Returns what the transfer moves, keeps with this Organization, revokes and asks the receiver to connect again (moves, stays, revoked, needs_reconnect), the site members who keep access, `blockers` (target_not_found, same_organization, transfer_pending, site_archived, domain_release_unfinished, source_media_storage_unavailable…), a `digest` of all of it and `confirm` — exactly what create_site_transfer needs. What moves: content, versions, media (files in the sending Organization's own R2 storage are copied into the receiving Organization's), forms, apps and their settings, site members with their roles, and a hosted site's hosting. What stays with the sender: its published deployment and custom domain (the old address keeps serving until the receiver publishes and moves the domain, and already published forms, analytics and app pages keep working meanwhile), Git repository, publishing connections and history. What is revoked: site API keys, shares, links and the site's DNS management. Pending site invites are sent again by the receiver. Requires an owner of the Organization that owns the site, through their own MCP connection or personal API token (403 owner_authority_required otherwise). Show the inventory to the owner and get their explicit confirmation naming the site, the receiving Organization and the submissions choice before create_site_transfer.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `target_organization_id` | query | string | yes | The receiving Organization's id (its slug, as list_organizations shows it to its members; ask the receiver for it). |
+| `submissions` | query | "follow" \| "export_then_delete" | no | What happens to the site's existing form submissions: "follow" moves them with the site; "export_then_delete" exports them for the sending Organization (download from get_site_transfer → submissions_export) and deletes them before the site moves. The sender chooses. |
+
+### `create_site_transfer`
+
+`POST /api/v1/sites/{siteId}/transfer`
+
+Permission: `admin`
+
+Step 2: propose transferring this site to another Organization. Nothing moves yet: owners and administrators of the receiving Organization are emailed and must accept the same inventory within 14 days (accept_site_transfer); until then either side can cancel (cancel_site_transfer). Send the inventory's `confirm.body` unchanged; a changed site answers 409 site_transfer_digest_stale (read the inventory again and re-confirm), a blocked one 409 site_transfer_blocked, an open transfer of the site 409 site_transfer_blocked with transfer_pending. Call only after the owner explicitly confirmed the inventory in the conversation. Same authority as get_site_transfer_inventory.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `target_organization_id` | body | string | yes | From the inventory's confirm.body. |
+| `submissions` | body | "follow" \| "export_then_delete" | yes | What happens to the site's existing form submissions: "follow" moves them with the site; "export_then_delete" exports them for the sending Organization (download from get_site_transfer → submissions_export) and deletes them before the site moves. The sender chooses. |
+| `confirm_digest` | body | string | yes | The inventory digest the owner confirmed. From the inventory's confirm.body. |
+| `reason` | body | string | no | A note for the receiver and the audit. |
 
 ## Site: Versions
 

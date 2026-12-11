@@ -255,6 +255,44 @@ capability. Parts of a Site a site member never reaches, such as
 API keys, sharing, apps and Extensions, the built-in AI assistant and
 workflows, answer `403 site_member_not_allowed`.
 
+## Transfer a Site to another Organization
+
+A Site moves to another Organization when an owner of the Organization that
+owns it proposes the transfer (`get_site_transfer_inventory` and
+`create_site_transfer`, see [Settings tools](../settings/#get_site_transfer_inventory--create_site_transfer))
+and an owner or administrator of the receiving Organization accepts the same
+inventory. See [Transfer a site](../../guides/transfer-a-site/) for what moves,
+stays and is revoked.
+
+| Action                                  | MCP tool                 | API route below `/api/v1`                                  |
+| --------------------------------------- | ------------------------ | ---------------------------------------------------------- |
+| List incoming and outgoing transfers    | `list_site_transfers`    | `GET /organization/site-transfers?direction=&status=`      |
+| Read one, with requirements and history | `get_site_transfer`      | `GET /organization/site-transfers/{id}`                    |
+| Accept (receiver)                       | `accept_site_transfer`   | `POST /organization/site-transfers/{id}/accept`            |
+| Continue a move under way (either side) | `continue_site_transfer` | `POST /organization/site-transfers/{id}/continue`          |
+| Decline (receiver)                      | `decline_site_transfer`  | `POST /organization/site-transfers/{id}/decline`           |
+| Cancel before the move (either side)    | `cancel_site_transfer`   | `POST /organization/site-transfers/{id}/cancel`            |
+| Download exported submissions (sender)  | —                        | `GET /organization/site-transfers/{id}/submissions-export` |
+
+All of them need a personal connection (MCP or a personal API token) of an
+owner or administrator of the Organization named by `Typeroll-Organization`;
+organization API keys get `403 personal_connection_required`, builders and
+editors `403 site_transfer_permission`. Each answers with the transfer as that
+Organization sees it.
+
+**Accept.** `get_site_transfer` returns the transfer's `digest`, whether the
+Site still matches it (`inventory_changed`, `current_blockers`), and for the
+receiver `requirements` (`site_id_available` and a `suggested_site_id`,
+`hosting_groups`, `media_copy_needed`, `target_media_storage_ready`) with the
+exact `accept` request. `accept_site_transfer` sends
+`{ "confirm_digest": "sha256:…", "new_site_id": "shop-2", "hosting_group_id": "…" }`
+(the last two only when needed). It answers 200 `completed`, or 202
+`executing` for a Site that moves in several parts: call
+`continue_site_transfer` until it answers 200. A 409 or 503 with
+`retryable: true` (for example `publication_in_progress` while a publication
+of the Site runs) loses nothing; continue later. The refusals are listed in
+[Transfer a site](../../guides/transfer-a-site/#answers).
+
 ## Workflows
 
 Server-side workflows run in the background on one Site. The same runs appear
