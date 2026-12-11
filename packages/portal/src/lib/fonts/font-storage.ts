@@ -25,7 +25,7 @@
 // same object again.
 
 import { createHash } from 'node:crypto';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '../net/s3';
+import { GetObjectCommand, PutObjectCommand } from '../net/s3';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { getConnection } from '../publishing/connections';
@@ -103,9 +103,9 @@ export async function deleteFontObjects(orgId: string, storage: FontStorage, key
   if (storage.provider === 'datastore') return;
   const r2 = await storageClient(orgId, storage);
   try {
-    for (const key of keys) {
-      await r2.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) })
-        .catch(error => console.warn(JSON.stringify({ event: 'font_object_delete_failed', key, error: error instanceof Error ? error.message : String(error) })));
-    }
+    // Batch deletion (DeleteObjects); a key storage did not delete is logged, as before.
+    const { deleteKeys } = await import('../net/s3-batch');
+    const result = await deleteKeys(r2, storage.bucket, keys, { abortSignal: AbortSignal.timeout(TIMEOUT_MS) });
+    for (const failure of result.failed) console.warn(JSON.stringify({ event: 'font_object_delete_failed', key: failure.key, error: failure.reason }));
   } finally { r2.destroy(); }
 }

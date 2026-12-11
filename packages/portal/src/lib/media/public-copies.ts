@@ -42,7 +42,6 @@ import { mapPublicationParts } from '../publishing/parallel';
 //   returns `remaining` and a `next` cursor to continue from.
 
 import { paths, type Media, type Redirect } from '@typeroll/shared';
-import { AwsClient } from 'aws4fetch';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { ConnectionError, getConnection } from '../publishing/connections';
@@ -77,6 +76,13 @@ export interface CopyScope {
   hosts: Map<string, HostKind>;
   /** Hosts where media was served from the website deployment itself (not the public bucket). */
   website_hosts: Set<string>;
+  /**
+   * Path prefixes of website-host ("static") delivery. Such a build still
+   * writes its copies into the public bucket, at `<prefix><static prefix><path>`
+   * (`media/<id>/media/<name>`, lib/publishing/media-manifest.ts), where the
+   * organization's media host serves them. Absent: `/media`, the default.
+   */
+  static_prefixes?: Set<string>;
 }
 
 /** The organization's buckets, reachable with its stored R2 access keys. */
@@ -84,7 +90,8 @@ export interface PublicCopyStorage {
   public_bucket: string;
   original_bucket: string;
   list(bucket: string, prefix: string): Promise<string[]>;
-  remove(bucket: string, key: string): Promise<void>;
+  /** Batch deletion (lib/net/s3-batch.ts): every key ends up deleted or failed with a reason. */
+  removeMany(bucket: string, keys: string[]): Promise<{ deleted: string[]; failed: Array<{ key: string; reason: string }> }>;
 }
 
 export interface CachePurger {
@@ -103,6 +110,8 @@ export const PURGE_PREFIXES_PER_REQUEST = 30;
  * inside a Worker's subrequest budget; the scan returns a cursor to continue.
  */
 export const PUBLICATION_SCAN_BATCH = 25;
+/** Prefix listings in flight while finding copies. */
+const LISTING_CONCURRENCY = 6;
 
 // Suffixes the build writes beside a base object (lib/publishing/r2-build-grants.ts):
 // responsive variants and their receipts, the publication receipt, and share copies.
@@ -130,12 +139,16 @@ export async function copyScope(orgId: string, siteId: string): Promise<CopyScop
 
 /** The scope of already-read domain settings (a publication passes the domains it freezes). */
 export function scopeFromDomains(prefix: string, organization: { media_host?: string | null }, site: Pick<DomainConfiguration, 'desired' | 'active' | 'published' | 'media_aliases'>): CopyScope {
-  const scope: CopyScope = { prefix, hosts: new Map(), website_hosts: new Set() };
+  const scope: CopyScope = { prefix, hosts: new Map(), website_hosts: new Set(), static_prefixes: new Set(['/media']) };
   if (organization.media_host) scope.hosts.set(organization.media_host, 'organization');
   const configured: Array<PublicationHosts | null | undefined> = [site.desired, site.active, site.published?.hosts, ...(site.media_aliases ?? [])];
   for (const hosts of configured) {
     if (!hosts?.media_host) continue;
-    if (hosts.media_host === hosts.website_host) { scope.website_hosts.add(hosts.media_host); continue; }
+    if (hosts.media_host === hosts.website_host) {
+      scope.website_hosts.add(hosts.media_host);
+      if (hosts.media_path_prefix) { try { scope.static_prefixes!.add(publicMediaPath(hosts.media_path_prefix)); } catch { /* unsafe prefixes were never published */ } }
+      continue;
+    }
     if (!scope.hosts.has(hosts.media_host)) scope.hosts.set(hosts.media_host, 'site');
   }
   return scope;
@@ -167,6 +180,19 @@ export function urlsForKey(key: string, scope: CopyScope): string[] {
 /** The key a record's default published name maps to (`<sha16>-<name>`, or its chosen public path). */
 function defaultBases(identity: MediaIdentity, scope: CopyScope): string[] {
   return identityPublicPaths(identity).map(path => `${scope.prefix}${path}`);
+}
+
+/**
+ * Where a website-host ("static") build wrote a record's copies into the
+ * public bucket: `<prefix><static prefix><path>`, `media/<id>/media/<name>`
+ * by default. Pages never link these keys (the website deployment serves the
+ * file), but the organization's media host serves them, so removal must find
+ * them. Not a published address: forwarding does not use them.
+ */
+export function staticCopyBases(identity: MediaIdentity, scope: CopyScope): string[] {
+  if (!scope.hosts.size) return [];
+  const statics = [...(scope.static_prefixes ?? ['/media'])];
+  return identityPublicPaths(identity).flatMap(path => statics.map(prefix => `${scope.prefix}${prefix}${path}`));
 }
 
 /** Public paths (relative to the media namespace) a media identity was or may have been published at. */
@@ -214,7 +240,7 @@ export function existingClaims(records: Media[], scope: CopyScope, removing: Set
   const claims: Claims = { bases: new Map(), private_keys: new Map(), shas: new Map() };
   for (const record of records) {
     if (removing.has(record.id)) continue;
-    for (const base of identityBases(record, scope)) if (!claims.bases.has(base)) claims.bases.set(base, record.id);
+    for (const base of [...identityBases(record, scope), ...staticCopyBases(record, scope)]) if (!claims.bases.has(base)) claims.bases.set(base, record.id);
     const variantKeys = (record.variants ?? []).map(variant => { try { return new URL(variant.cdn_url).pathname.replace(/^\/+/, ''); } catch { return undefined; } });
     for (const key of [record.storage?.key, record.r2_key, record.migration_source?.key, ...variantKeys]) if (key && !claims.private_keys.has(key)) claims.private_keys.set(key, record.id);
     if (record.sha256 && !claims.shas.has(record.sha256)) claims.shas.set(record.sha256, record.id);
@@ -302,39 +328,17 @@ async function connectedStorage(orgId: string): Promise<PublicCopyStorage> {
     throw new ConnectionError('The organization’s R2 storage is not connected, so published copies cannot be reached. Reconnect storage in Publishing, then retry.', 409, 'media_storage_unavailable');
   }
   const { storageClient } = await import('../publishing/media-storage');
-  const { DeleteObjectCommand } = await import('../net/s3');
+  const { deleteKeys, listKeys } = await import('../net/s3-batch');
   const client = await storageClient(orgId, { provider: 'organization_r2', account_id: cf.account_id, bucket: cf.bucket });
-  const aws = new AwsClient({ accessKeyId: client.config.credentials.accessKeyId, secretAccessKey: client.config.credentials.secretAccessKey, service: 's3', region: 'auto', retries: 2 });
   return {
     public_bucket: cf.public_bucket,
     original_bucket: cf.bucket,
-    list: (bucket, prefix) => listKeys(aws, client.url(bucket, ''), prefix),
-    remove: async (bucket, key) => { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); },
+    list: (bucket, prefix) => listKeys(client, bucket, prefix),
+    removeMany: async (bucket, keys) => {
+      const result = await deleteKeys(client, bucket, keys);
+      return { deleted: result.deleted, failed: result.failed.map(failure => ({ key: failure.key, reason: failure.reason })) };
+    },
   };
-}
-
-const xmlText = (value: string) => value.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-
-/** ListObjectsV2 under an exact prefix (the S3 shim covers single-object calls only). */
-export async function listKeys(aws: Pick<AwsClient, 'fetch'>, bucketUrl: URL, prefix: string, maxPages = 20): Promise<string[]> {
-  const keys: string[] = [];
-  let token: string | null = null;
-  for (let page = 0; page < maxPages; page++) {
-    const url = new URL(bucketUrl.toString());
-    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
-    url.searchParams.set('list-type', '2');
-    url.searchParams.set('prefix', prefix);
-    if (token) url.searchParams.set('continuation-token', token);
-    const response = await aws.fetch(url.toString(), { method: 'GET' });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Listing ${prefix} failed (HTTP ${response.status}${/<Code>([^<]+)<\/Code>/.exec(text)?.[1] ? `, ${/<Code>([^<]+)<\/Code>/.exec(text)![1]}` : ''})`);
-    for (const match of text.matchAll(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>[\s\S]*?<\/Contents>/g)) keys.push(xmlText(match[1]!));
-    if (!/<IsTruncated>true<\/IsTruncated>/.test(text)) return keys;
-    token = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(text)?.[1] ?? null;
-    if (!token) return keys;
-    token = xmlText(token);
-  }
-  throw new Error(`Listing ${prefix} returned more than ${maxPages} pages`);
 }
 
 async function zonePurger(orgId: string, siteId: string, host: string): Promise<CachePurger> {
@@ -427,6 +431,55 @@ export async function purgeUrls(orgId: string, siteId: string, urls: string[], p
   return report;
 }
 
+/** The prefix (`host/path`) that covers everything of the site on one media host. */
+export function siteHostPrefix(host: string, kind: HostKind, scope: CopyScope): string {
+  return kind === 'organization' ? `${host}/${scope.prefix}/` : `${host}/`;
+}
+
+/**
+ * Purge the cache of a site's whole media namespace on every media host: one
+ * prefix purge per host (`<organization host>/media/<id>/`, `<site media
+ * host>/`) instead of one purge per 30 URLs. Used when all of a site's media
+ * goes (purge_site_media, site deletion). A host whose zone refuses the
+ * prefix purge falls back to purging `urls` on it file by file; the report
+ * says which method each host got.
+ */
+export async function purgeSitePrefixes(orgId: string, siteId: string, scope: CopyScope, urls: string[], options: { requirePrefix?: boolean } = {}): Promise<CachePurgeReport> {
+  const report = emptyCacheReport();
+  const byHost = new Map<string, string[]>([...scope.hosts.keys()].map(host => [host, []]));
+  for (const url of new Set(urls)) {
+    try { const host = new URL(url).hostname; byHost.set(host, [...byHost.get(host) ?? [], url]); } catch { /* not a URL */ }
+  }
+  for (const [host, list] of byHost) {
+    const kind = scope.hosts.get(host);
+    let reason = 'This connection cannot purge by prefix.';
+    if (kind) {
+      try {
+        const purger = await publicCopyRuntime.purger(orgId, siteId, host);
+        if (purger.purgePrefixes) {
+          await purger.purgePrefixes([siteHostPrefix(host, kind, scope)]);
+          if (list.length) report.purged.push({ host, urls: list.length });
+          report.prefixes.push({ host, prefixes: 1, method: 'prefix' });
+          continue;
+        }
+      } catch (error) { reason = errorText(error); }
+    }
+    if (!list.length) {
+      if (kind) report.prefixes.push({ host, prefixes: 1, method: 'skipped', reason });
+      // A caller that needs the prefix purged (the site media sweep) has no file list to fall back on: the host is not purged.
+      if (kind && options.requirePrefix) report.failed.push({ host, reason, urls: 0 });
+      continue;
+    }
+    const files = await purgeUrls(orgId, siteId, list);
+    report.purged.push(...files.purged);
+    report.unavailable.push(...files.unavailable);
+    report.failed.push(...files.failed);
+    report.pending_urls.push(...files.pending_urls);
+    if (kind) report.prefixes.push({ host, prefixes: 1, method: files.pending_urls.length ? 'skipped' : 'files', reason });
+  }
+  return report;
+}
+
 /** What a removal found, before anything is deleted: callers record it first, so a Worker that dies mid-way leaves a retryable record. */
 export interface CopyPlan {
   /** Objects found (`would_remove`, `protected`, `unrecognized`) and lookups that failed. */
@@ -472,32 +525,33 @@ export async function findCopies(orgId: string, _siteId: string, input: {
       if (!listings.has(id)) listings.set(id, storage!.list(bucket, prefix));
       return listings.get(id)!;
     };
-    for (const subject of subjects) {
-      const lookups: Array<{ bucket: 'public' | 'private'; prefix: string; base?: string; accept: (key: string) => boolean }> = [
-        ...[...subject.bases].map(base => ({ bucket: 'public' as const, prefix: base, base, accept: (key: string) => splitCopyKey(key).base === base })),
-        ...[...subject.public_keys].map(key => ({ bucket: 'public' as const, prefix: key, accept: (found: string) => found === key })),
-        ...[...subject.private_keys].map(key => ({ bucket: 'private' as const, prefix: key, accept: (found: string) => found === key })),
-        ...[...subject.prepared_shas].flatMap(sha => [...new Set(['v1', 'v2', MEDIA_RECIPE_VERSION])].map(recipe => (
-          { bucket: 'private' as const, prefix: `private/${scope.prefix}/prepared/${recipe}/${sha}/`, accept: () => true }))),
-      ];
-      const fetched = await mapPublicationParts(lookups, async lookup => {
-        try { return { keys: await list(lookup.bucket === 'public' ? storage!.public_bucket : storage!.original_bucket, lookup.prefix) }; }
-        catch (error) { return { error }; }
-      }, 4);
-      for (let index = 0; index < lookups.length; index++) {
-        const lookup = lookups[index]!;
-        try {
-          const result = fetched[index]!;
-          if ('error' in result) throw result.error;
-          const keys = result.keys!;
-          for (const key of keys) {
-            if (lookup.accept(key)) add(lookup.bucket, key, subject.media_id);
-            // Another existing record's file (its own base) is that record's business.
-            else if (lookup.base && !reservedKey(scope, key) && !claimedBy(claims, 'public', key)) strays.push({ key, base: lookup.base, media_id: subject.media_id });
-          }
-        } catch (error) {
-          result.errors.push({ media_id: subject.media_id, key: lookup.prefix, reason: errorText(error) });
+    // Every subject's lookups in one bounded pool (a purge passes many records
+    // at once); results are applied in subject order, as if listed one by one.
+    const lookups: Array<{ subject: CopySubject; bucket: 'public' | 'private'; prefix: string; base?: string; accept: (key: string) => boolean }> = subjects.flatMap(subject => [
+      ...[...subject.bases].map(base => ({ subject, bucket: 'public' as const, prefix: base, base, accept: (key: string) => splitCopyKey(key).base === base })),
+      ...[...subject.public_keys].map(key => ({ subject, bucket: 'public' as const, prefix: key, accept: (found: string) => found === key })),
+      ...[...subject.private_keys].map(key => ({ subject, bucket: 'private' as const, prefix: key, accept: (found: string) => found === key })),
+      ...[...subject.prepared_shas].flatMap(sha => [...new Set(['v1', 'v2', MEDIA_RECIPE_VERSION])].map(recipe => (
+        { subject, bucket: 'private' as const, prefix: `private/${scope.prefix}/prepared/${recipe}/${sha}/`, accept: () => true }))),
+    ]);
+    const fetched = await mapPublicationParts(lookups, async lookup => {
+      try { return { keys: await list(lookup.bucket === 'public' ? storage!.public_bucket : storage!.original_bucket, lookup.prefix) }; }
+      catch (error) { return { error }; }
+    }, LISTING_CONCURRENCY);
+    for (let index = 0; index < lookups.length; index++) {
+      const lookup = lookups[index]!;
+      const subject = lookup.subject;
+      try {
+        const result = fetched[index]!;
+        if ('error' in result) throw result.error;
+        const keys = result.keys!;
+        for (const key of keys) {
+          if (lookup.accept(key)) add(lookup.bucket, key, subject.media_id);
+          // Another existing record's file (its own base) is that record's business.
+          else if (lookup.base && !reservedKey(scope, key) && !claimedBy(claims, 'public', key)) strays.push({ key, base: lookup.base, media_id: subject.media_id });
         }
+      } catch (error) {
+        result.errors.push({ media_id: subject.media_id, key: lookup.prefix, reason: errorText(error) });
       }
     }
   }
@@ -537,32 +591,38 @@ export function plannedKeys(plan: CopyPlan, mediaId?: string | null): PendingKey
  * run removed without purging, so a retry finishes the job), then the plan's
  * prefixes.
  */
-export async function applyCopyRemoval(orgId: string, siteId: string, plan: CopyPlan, input: { dryRun: boolean; alwaysPurge?: string[] }): Promise<CopyRemovalResult> {
+export async function applyCopyRemoval(orgId: string, siteId: string, plan: CopyPlan, input: { dryRun: boolean; alwaysPurge?: string[]; siteScope?: CopyScope }): Promise<CopyRemovalResult> {
   const { result, storage } = plan;
   if (storage && !input.dryRun) {
-    await mapPublicationParts(result.objects, async object => {
-      if (object.status !== 'would_remove') return;
-      try {
-        await storage.remove(object.bucket === 'public' ? storage.public_bucket : storage.original_bucket, object.key);
-        object.status = 'removed';
-      } catch (error) {
-        object.status = 'failed';
-        object.reason = errorText(error);
+    // Batch deletion per bucket (DeleteObjects, 1000 keys per request), never one request per copy.
+    for (const bucket of ['public', 'private'] as const) {
+      const objects = result.objects.filter(object => object.bucket === bucket && object.status === 'would_remove');
+      if (!objects.length) continue;
+      let outcome: Awaited<ReturnType<PublicCopyStorage['removeMany']>>;
+      try { outcome = await storage.removeMany(bucket === 'public' ? storage.public_bucket : storage.original_bucket, objects.map(object => object.key)); }
+      catch (error) { outcome = { deleted: [], failed: objects.map(object => ({ key: object.key, reason: errorText(error) })) }; }
+      const failed = new Map(outcome.failed.map(failure => [failure.key, failure.reason]));
+      const deleted = new Set(outcome.deleted);
+      for (const object of objects) {
+        if (failed.has(object.key) || !deleted.has(object.key)) { object.status = 'failed'; object.reason = failed.get(object.key) ?? 'Storage did not confirm the deletion.'; }
+        else object.status = 'removed';
       }
-    }, 4);
+    }
   }
   const served = result.objects.filter(object => object.bucket === 'public' && (object.status === 'would_remove' || object.status === 'removed')).flatMap(object => object.urls ?? []);
   result.urls = [...new Set(served)];
   if (!input.dryRun) {
     const purge = [...new Set([...result.objects.filter(object => object.status === 'removed').flatMap(object => object.urls ?? []), ...input.alwaysPurge ?? []])];
-    if (purge.length || plan.prefixes.length) result.cache = await purgeUrls(orgId, siteId, purge, plan.prefixes);
+    // All of the site's media goes: one prefix purge per media host covers every URL.
+    if (input.siteScope && purge.length) result.cache = await purgeSitePrefixes(orgId, siteId, input.siteScope, purge);
+    else if (purge.length || plan.prefixes.length) result.cache = await purgeUrls(orgId, siteId, purge, plan.prefixes);
   }
   return result;
 }
 
 /** findCopies, then applyCopyRemoval, for callers that keep no record of their own between the two. */
 export async function removeCopies(orgId: string, siteId: string, input: {
-  scope: CopyScope; subjects: CopySubject[]; claims: Claims; dryRun: boolean; alwaysPurge?: string[]; purgePrefixes?: boolean;
+  scope: CopyScope; subjects: CopySubject[]; claims: Claims; dryRun: boolean; alwaysPurge?: string[]; purgePrefixes?: boolean; siteScope?: CopyScope;
 }): Promise<CopyRemovalResult> {
   const plan = await findCopies(orgId, siteId, input);
   return applyCopyRemoval(orgId, siteId, plan, input);

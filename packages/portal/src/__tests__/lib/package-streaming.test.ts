@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { PACKAGE_LIMITS, paths, type SitePackage } from '@typeroll/shared';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
+import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { packageUpload } from '../../lib/packages/package-requests';
@@ -49,6 +49,7 @@ function fakeR2() {
       return { ETag: '"put"' };
     }
     if (command instanceof DeleteObjectCommand) { objects.delete(id); return {}; }
+    if (command instanceof DeleteObjectsCommand) { for (const { Key } of command.input.Delete.Objects) objects.delete(`${command.input.Bucket}/${Key}`); return { Errors: [] }; }
     if (command instanceof GetObjectCommand) {
       const stored = objects.get(id);
       if (!stored) throw new Error(`no object ${id}`);

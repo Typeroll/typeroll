@@ -216,7 +216,7 @@ describe('font storage', () => {
   it('uses the organization\'s private R2 bucket once it is media ready, and the platform private bucket before', async () => {
     const objects = new Map<string, { body: Uint8Array; contentType?: string; cacheControl?: string }>();
     // Modules are reset before each test: spy on the instance the routes load.
-    const { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } = await import('../../lib/net/s3');
+    const { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } = await import('../../lib/net/s3');
     vi.spyOn(S3Client.prototype, 'send').mockImplementation((async (command: unknown) => {
       if (command instanceof PutObjectCommand) { const i = command.input; objects.set(`${i.Bucket}/${i.Key}`, { body: i.Body as Uint8Array, contentType: i.ContentType, cacheControl: i.CacheControl }); return {}; }
       if (command instanceof GetObjectCommand) {
@@ -225,6 +225,7 @@ describe('font storage', () => {
         return { Body: { transformToByteArray: async () => found.body } };
       }
       if (command instanceof DeleteObjectCommand) { objects.delete(`${command.input.Bucket}/${command.input.Key}`); return {}; }
+      if (command instanceof DeleteObjectsCommand) { for (const { Key } of command.input.Delete.Objects) objects.delete(`${command.input.Bucket}/${Key}`); return { Errors: [] }; }
       throw new Error('Unexpected S3 operation');
     }) as never);
     vi.stubEnv('R2_ACCOUNT_ID', 'b'.repeat(32));

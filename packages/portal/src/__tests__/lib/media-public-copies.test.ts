@@ -38,6 +38,8 @@ interface Fake {
   prefixes: Map<string, string[]>; prefixPurge: (host: string) => Promise<void>;
   /** Called before each object removal, e.g. to look at the tombstone a run wrote before deleting. */
   beforeRemove: (key: string) => Promise<void>;
+  /** Batch deletion requests, per bucket. */
+  batches: Array<{ bucket: string; keys: string[] }>;
 }
 let fake: Fake;
 
@@ -52,15 +54,21 @@ async function setup() {
   await store.setDoc(siteDomainConfigPath(ORG, SITE), { revision: 'r', dns_mode: 'automatic', state: 'live', media_aliases: [],
     desired: { website_host: 'moveria.fi', media_host: SITE_HOST, media_path_prefix: '' }, active: { website_host: 'moveria.fi', media_host: SITE_HOST, media_path_prefix: '' } });
   fake = { public: new Set([...COPIES, SITE_KEY, SITE_KEY + variant('original', 'webp'), ...BYSTANDERS]), private: new Set([ORIGINAL, ...PREPARED]),
-    removed: [], purged: new Map(), purge: async () => {}, failRemove: new Set(), prefixes: new Map(), prefixPurge: async () => {}, beforeRemove: async () => {} };
+    removed: [], purged: new Map(), purge: async () => {}, failRemove: new Set(), prefixes: new Map(), prefixPurge: async () => {}, beforeRemove: async () => {}, batches: [] };
   const { publicCopyRuntime } = await import('../../lib/media/public-copies');
   publicCopyRuntime.storage = async () => ({
     public_bucket: 'moveria-public', original_bucket: 'moveria-private',
     list: async (bucket, prefix) => [...(bucket === 'moveria-public' ? fake.public : fake.private)].filter(key => key.startsWith(prefix)),
-    remove: async (bucket, key) => {
-      await fake.beforeRemove(key);
-      if (fake.failRemove.has(key)) throw new Error('R2 unavailable');
-      (bucket === 'moveria-public' ? fake.public : fake.private).delete(key); fake.removed.push(key);
+    // One batch per bucket (DeleteObjects); a key storage refuses is reported failed, the others go.
+    removeMany: async (bucket, keys) => {
+      fake.batches.push({ bucket, keys: [...keys] });
+      const deleted: string[] = [], failed: Array<{ key: string; reason: string }> = [];
+      for (const key of keys) {
+        await fake.beforeRemove(key);
+        if (fake.failRemove.has(key)) { failed.push({ key, reason: 'R2 unavailable' }); continue; }
+        (bucket === 'moveria-public' ? fake.public : fake.private).delete(key); fake.removed.push(key); deleted.push(key);
+      }
+      return { deleted, failed };
     },
   });
   publicCopyRuntime.purger = async (_org, _site, host) => {
@@ -72,7 +80,10 @@ async function setup() {
   };
   // The record's own private objects go through the storage client of their location.
   vi.doMock('../../lib/publishing/media-storage', () => ({
-    storageClient: async () => ({ send: async (command: { input: { Key: string } }) => { fake.private.delete(command.input.Key); fake.removed.push(command.input.Key); } }),
+    storageClient: async () => ({ send: async (command: { input: { Key?: string; Delete?: { Objects: Array<{ Key: string }> } } }) => {
+      for (const key of command.input.Delete ? command.input.Delete.Objects.map(object => object.Key) : [command.input.Key!]) { fake.private.delete(key); fake.removed.push(key); }
+      return {};
+    } }),
   }));
   return store;
 }
@@ -598,24 +609,6 @@ describe('media API routes', () => {
   });
 });
 
-describe('listing a bucket prefix', () => {
-  it('follows continuation tokens, decodes keys and reports a refused listing', async () => {
-    const { listKeys } = await import('../../lib/media/public-copies');
-    const requests: string[] = [];
-    const pages = [
-      '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>media/a/x.jpg</Key></Contents><Contents><Key>media/a/x&amp;y.jpg</Key></Contents><NextContinuationToken>t&amp;2</NextContinuationToken></ListBucketResult>',
-      '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>media/a/x.jpg.v2.original.0123456789abcdef.webp</Key></Contents></ListBucketResult>',
-    ];
-    const aws = { fetch: async (url: string) => { requests.push(url); return new Response(pages[requests.length - 1]!, { status: 200 }); } };
-    expect(await listKeys(aws as any, new URL('https://acct.r2.cloudflarestorage.com/bucket/'), 'media/a/x')).toEqual(['media/a/x.jpg', 'media/a/x&y.jpg', 'media/a/x.jpg.v2.original.0123456789abcdef.webp']);
-    expect(new URL(requests[0]!).pathname).toBe('/bucket');
-    expect(new URL(requests[0]!).searchParams.get('prefix')).toBe('media/a/x');
-    expect(new URL(requests[1]!).searchParams.get('continuation-token')).toBe('t&2');
-    const denied = { fetch: async () => new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 }) };
-    await expect(listKeys(denied as any, new URL('https://acct.r2.cloudflarestorage.com/bucket/'), 'media/a/')).rejects.toThrow('AccessDenied');
-  });
-});
-
 it('finds Unicode paths, nested names and earlier assigned names without crossing site ownership', async () => {
  await setup();
  const { copyScope, keyForUrl, identityBases, mediaIdentity } = await import('../../lib/media/public-copies');
@@ -672,4 +665,22 @@ describe('media delivery receipts after a removal', () => {
     expect(during).toEqual(expect.any(String));
     expect(after).not.toBe(during);
   });
+});
+
+it('removes the copies a website-host build wrote into the bucket (media/<id>/media/<name>), which no published address names', async () => {
+  // A branch build, or a site whose media stays on its website host, still
+  // writes its copies at `<prefix>/media/<name>` (lib/publishing/media-manifest.ts),
+  // and the organization's media host serves them. They were left behind.
+  const store = await setup();
+  const staticBase = `${PREFIX}/media/630c00d43ea74e18-${NAME}`;
+  for (const key of [staticBase, staticBase + variant('w320', 'webp'), staticBase + variant('original', 'avif')]) fake.public.add(key);
+  await store.setDoc(`${paths.media(ORG, SITE)}/photo`, record());
+  const { deleteMediaItem } = await import('../../lib/media-deletion');
+  const outcome = (await deleteMediaItem(ORG, SITE, 'photo'))!;
+  expect(outcome.status).toBe(200);
+  for (const key of [staticBase, staticBase + variant('w320', 'webp'), staticBase + variant('original', 'avif')]) expect(fake.public.has(key), key).toBe(false);
+  expect(fake.purged.get(ORG_HOST)).toContain(`https://${ORG_HOST}/${staticBase}`);
+  // All public copies went in one batch request.
+  expect(fake.batches.filter(batch => batch.bucket === 'moveria-public')).toHaveLength(1);
+  for (const key of BYSTANDERS) expect(fake.public.has(key)).toBe(true);
 });

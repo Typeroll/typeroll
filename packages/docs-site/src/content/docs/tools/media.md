@@ -582,8 +582,12 @@ Deletes a media item by `media_id`, and everything it left behind:
 - every published copy in the organization's public R2 bucket: the file, its
   `.v2.` and `.v3.` `<width>.<hash>.webp`/`.avif` variants, their receipts and
   share copies,
-  at every media host address a publication served it from;
+  at every media host address a publication served it from, and the copies a
+  build that served the file from the website host itself wrote into the
+  bucket (`media/<media_id>/media/<name>`, from Core 0.3.109);
 - Cloudflare's cache of each of those URLs, on every media host of the site.
+
+Objects are deleted in batches, up to 1000 per storage request.
 
 Typeroll lists the copies first and writes a deletion tombstone that already
 names every URL to purge and every object to remove. Then the record is
@@ -930,8 +934,12 @@ irreversible, so it has two preconditions:
   key or an organization key of the owning organization. Shared access is
   refused.
 
-One call handles at most 20 media records, in id order, so it stays within the
-server's request budget. The response counts `records` (handled by this call),
+One call handles at most 50 media records, in id order, so it stays within the
+server's request budget (20 before Core 0.3.109). Objects are deleted in
+batches of up to 1000 per storage request (S3 `DeleteObjects`; storage without
+it gets one request per object), and the cache is purged once per media host
+by the site's media prefix, falling back to the individual URLs where the zone
+refuses a prefix purge. The response counts `records` (handled by this call),
 `records_total`, `objects_deleted`, `records_removed`, `records_retained` and
 `remaining`, and reports the site's published copies in the public bucket and
 the cache purge of their URLs in `public_copies`, as for
@@ -944,7 +952,9 @@ left. Otherwise the call answers HTTP 207:
 - `failed` lists objects that could not be removed; their records are kept so
   nothing becomes untraceable, and calling again retries exactly those.
 - `public_copies.unrecognized` lists keys under a file's published name that are
-  not recognized copies. They are reported, not removed: review them.
+  not recognized copies. They are reported, not removed: review them. Deleting
+  the site afterwards empties the site's whole media prefix, these included
+  (see [Delete a site](../../guides/delete-a-site/#what-is-deleted-and-what-is-not)).
 
 Over REST: `POST /api/v1/sites/{siteId}/media/purge`, with an optional JSON body
 `{ "after": "<next>" }`.

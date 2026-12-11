@@ -47,7 +47,7 @@ beforeEach(async () => {
     const actual = await vi.importActual<typeof import('../../lib/api-auth')>('../../lib/api-auth');
     return { ...actual, requireApiKey: async (request: Request) => ({ ok: true, value: { request, keyPrefix: 'synthetic', path: '/x', orgId: ORG, siteId: SITE, versionId: 'main', permission } }) };
   });
-  vi.doMock('../../lib/publishing/media-storage', () => ({ storageClient: async () => ({ send: async () => {} }) }));
+  vi.doMock('../../lib/publishing/media-storage', () => ({ storageClient: async () => ({ send: async () => ({ Errors: [] }) }) }));
   const s = await store();
   await s.setDoc(paths.site(ORG, SITE), { name: 'Synthetic', media_id: 'abcdefghij', created_at: '2026-01-01T00:00:00.000Z' });
   const { organizationDomainConfigPath, siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
@@ -68,7 +68,7 @@ beforeEach(async () => {
   const { publicCopyRuntime } = await import('../../lib/media/public-copies');
   publicCopyRuntime.storage = async () => ({ public_bucket: 'public-bucket', original_bucket: 'private-bucket',
     list: async (bucket, prefix) => bucket === 'public-bucket' ? [...fake.public].filter(key => key.startsWith(prefix)) : [],
-    remove: async (_bucket, key) => { fake.public.delete(key); } });
+    removeMany: async (_bucket, keys) => { for (const key of keys) fake.public.delete(key); return { deleted: keys, failed: [] }; } });
   publicCopyRuntime.purger = async () => ({ purge: async urls => { fake.purged.push(...urls); } });
 });
 
@@ -185,7 +185,7 @@ describe('POST …/media/{id}/delete', () => {
   it('reports 207 like DELETE when a published copy could not be removed', async () => {
     const { publicCopyRuntime } = await import('../../lib/media/public-copies');
     const storage = await publicCopyRuntime.storage(ORG);
-    publicCopyRuntime.storage = async () => ({ ...storage, remove: async () => { throw new Error('R2 unavailable'); } });
+    publicCopyRuntime.storage = async () => ({ ...storage, removeMany: async () => { throw new Error('R2 unavailable'); } });
     const partial = await route('delete', 'POST', 'oldphoto01', { forward: { media_id: 'newphoto02' } });
     expect(partial.status).toBe(207);
     expect(partial.body).toMatchObject({ deleted: true, complete: false, forward: { media_id: 'newphoto02' } });
@@ -382,7 +382,7 @@ describe('deleted files after the fact', () => {
   it('a cleanup retry never undoes forwarding set meanwhile', async () => {
     const { publicCopyRuntime } = await import('../../lib/media/public-copies');
     const storage = await publicCopyRuntime.storage(ORG);
-    publicCopyRuntime.storage = async () => ({ ...storage, remove: async () => { throw new Error('R2 unavailable'); } });
+    publicCopyRuntime.storage = async () => ({ ...storage, removeMany: async () => { throw new Error('R2 unavailable'); } });
     await route('item', 'DELETE', 'oldphoto01');
     await route('forward', 'POST', 'oldphoto01', { forward: { url: 'https://example.org/moved' } });
     publicCopyRuntime.storage = async () => storage;

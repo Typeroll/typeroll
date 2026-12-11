@@ -41,7 +41,7 @@ import { invalidateMediaDeliveryReceipts } from './publishing/media-delivery-rec
 import {
   applyCopyRemoval, copyScope, emptySubject, existingClaims, findCopies, findMediaReferences, identityBases, identityUrls, keyForUrl, MAX_PENDING_KEYS,
   mediaIdentity, mediaRemovalPath, plannedKeys, plannedUrls, privateCopiesSummary, publicCopiesSummary, referenceWarnings, removalIncomplete, removeCopies,
-  scanPublicationMedia, splitCopyKey, unrecognizedWarning, urlsForKey, validMediaId, validScanCursor,
+  scanPublicationMedia, splitCopyKey, staticCopyBases, unrecognizedWarning, urlsForKey, validMediaId, validScanCursor,
   type Claims, type CopyRemovalResult, type CopyScope, type CopySubject, type MediaIdentity, type MediaRemovalRecord, type PendingKey, type UrlRefusal,
 } from './media/public-copies';
 import { assertNoDanglingPointers, forwardSources, pointerFields, validateDeleteTargets, type MediaDeleteOptions } from './media/forwarding';
@@ -161,7 +161,7 @@ async function invalidateReceiptsAfterRemoval(orgId: string, prefix: string) {
 }
 
 /** The platform's managed storage, read from the R2_* environment; null when it is not configured. */
-async function managedStorage(): Promise<{ client: import('./net/s3').S3Client; accountId: string; bucket: string } | null> {
+export async function managedStorage(): Promise<{ client: import('./net/s3').S3Client; accountId: string; bucket: string } | null> {
   const accountId = process.env.R2_ACCOUNT_ID;
   const bucket = process.env.R2_BUCKET;
   if (!accountId || !bucket || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) return null;
@@ -201,58 +201,87 @@ async function legacyPlatformStorage(location: LegacyPlatformLocation) {
   return managed;
 }
 
-/** Delete one object, resolving the client for wherever it lives. */
-async function deleteObject(orgId: string, object: MediaObject): Promise<void> {
-  const { DeleteObjectCommand } = await import('./net/s3');
-  if (object.location?.provider === 'legacy_r2') {
-    const managed = await legacyPlatformStorage(object.location);
-    await managed.client.send(new DeleteObjectCommand({ Bucket: managed.bucket, Key: object.key }));
-    return;
-  }
-  if (object.location) {
-    const client = await storageClient(orgId, object.location);
-    await client.send(new DeleteObjectCommand({ Bucket: object.location.bucket, Key: object.key }));
-    return;
-  }
-  const managed = await managedStorage();
-  if (!managed) throw new Error('Managed media storage is not configured');
-  await managed.client.send(new DeleteObjectCommand({ Bucket: managed.bucket, Key: object.key }));
+/** Where an object lives, as one storage client and bucket: objects with the same id are deleted together. */
+function locationId(location: MediaObject['location']): string {
+  if (!location) return 'managed';
+  if (location.provider === 'legacy_r2') return `legacy_r2\n${location.bucket}`;
+  return `${location.provider}\n${location.account_id}\n${location.bucket}`;
 }
 
+/** The client and bucket for wherever an object lives. */
+async function locationClient(orgId: string, location: MediaObject['location']): Promise<{ client: import('./net/s3-batch').BatchDeleteClient; bucket: string }> {
+  if (location?.provider === 'legacy_r2') {
+    const managed = await legacyPlatformStorage(location);
+    return { client: managed.client, bucket: managed.bucket };
+  }
+  if (location) return { client: await storageClient(orgId, location), bucket: location.bucket };
+  const managed = await managedStorage();
+  if (!managed) throw new Error('Managed media storage is not configured');
+  return { client: managed.client, bucket: managed.bucket };
+}
+
+/** Locations resolved and batch-deleted at once. */
+const LOCATION_CONCURRENCY = 4;
+
 /**
- * Remove the objects behind one media record.
+ * Remove the objects behind several media records at once: their keys are
+ * grouped by location (client and bucket) and deleted in DeleteObjects
+ * batches (lib/net/s3-batch.ts), never one request per object. A location
+ * that cannot be reached fails every key in it, with the reason.
  *
  * A key that is already gone counts as deleted: these calls have to be
  * re-runnable, and R2 answers a missing key with success anyway.
  */
-export async function deleteMediaObjects(orgId: string, media: Media, options: { claims?: Pick<Claims, 'private_keys'> } = {}): Promise<MediaDeletionResult> {
-  const result: MediaDeletionResult = { deleted: 0, failed: [], kept: [] };
-  await mapPublicationParts(mediaObjects(media), async object => {
-    // Originals are content-addressed (`originals/<sha256>/<name>`): the same
-    // file imported twice shares one object, which must outlive this record.
-    const referencedBy = options.claims?.private_keys.get(object.key);
-    if (referencedBy && referencedBy !== media.id) {
-      result.kept.push({ key: object.key, source: object.source, referenced_by: referencedBy });
-      return;
+export async function deleteRecordsObjects(orgId: string, records: Media[], options: { claims?: Pick<Claims, 'private_keys'> } = {}): Promise<Map<string, MediaDeletionResult>> {
+  const results = new Map<string, MediaDeletionResult>(records.map(media => [media.id, { deleted: 0, failed: [], kept: [] }]));
+  const groups = new Map<string, { location: MediaObject['location']; keys: Map<string, Array<{ media: Media; object: MediaObject }>> }>();
+  for (const media of records) {
+    for (const object of mediaObjects(media)) {
+      // Originals are content-addressed (`originals/<sha256>/<name>`): the same
+      // file imported twice shares one object, which must outlive this record.
+      const referencedBy = options.claims?.private_keys.get(object.key);
+      if (referencedBy && referencedBy !== media.id) {
+        results.get(media.id)!.kept.push({ key: object.key, source: object.source, referenced_by: referencedBy });
+        continue;
+      }
+      const id = locationId(object.location);
+      const group = groups.get(id) ?? { location: object.location, keys: new Map() };
+      group.keys.set(object.key, [...group.keys.get(object.key) ?? [], { media, object }]);
+      groups.set(id, group);
     }
+  }
+  const { deleteKeys } = await import('./net/s3-batch');
+  await mapPublicationParts([...groups.values()], async group => {
+    let outcome: { deleted: string[]; failed: Array<{ key: string; reason: string }> };
     try {
-      await deleteObject(orgId, object);
-      result.deleted += 1;
+      const { client, bucket } = await locationClient(orgId, group.location);
+      outcome = await deleteKeys(client, bucket, group.keys.keys());
     } catch (error) {
-      result.failed.push({
-        key: object.key,
-        source: object.source,
-        reason: error instanceof Error ? error.message : 'Unknown error',
-      });
+      const reason = error instanceof Error ? error.message : 'Unknown error';
+      outcome = { deleted: [], failed: [...group.keys.keys()].map(key => ({ key, reason })) };
     }
-  }, 4);
-  return result;
+    const failed = new Map(outcome.failed.map(failure => [failure.key, failure.reason]));
+    const deleted = new Set(outcome.deleted);
+    for (const [key, owners] of group.keys) {
+      for (const { media, object } of owners) {
+        const result = results.get(media.id)!;
+        if (deleted.has(key) && !failed.has(key)) result.deleted += 1;
+        else result.failed.push({ key, source: object.source, reason: failed.get(key) ?? 'Storage did not confirm the deletion.' });
+      }
+    }
+  }, LOCATION_CONCURRENCY);
+  return results;
+}
+
+/** Remove the objects behind one media record (deleteRecordsObjects for one record). */
+export async function deleteMediaObjects(orgId: string, media: Media, options: { claims?: Pick<Claims, 'private_keys'> } = {}): Promise<MediaDeletionResult> {
+  return (await deleteRecordsObjects(orgId, [media], options)).get(media.id)!;
 }
 
 /** The copies to look for of one media identity: its published bases and its prepared variants. */
 function identitySubject(identity: MediaIdentity, scope: CopyScope): CopySubject {
   const subject = emptySubject(identity.id);
-  for (const base of identityBases(identity, scope)) subject.bases.add(base);
+  for (const base of [...identityBases(identity, scope), ...staticCopyBases(identity, scope)]) subject.bases.add(base);
   if (identity.sha256 && /^[a-f0-9]{64}$/.test(identity.sha256) && identity.storage?.provider === 'organization_r2') subject.prepared_shas.add(identity.sha256);
   return subject;
 }
@@ -484,11 +513,16 @@ export interface SiteMediaPurgeResult {
 }
 
 /**
- * Records one purge call handles. Each record costs a few dozen subrequests
- * (private objects, listings, deletes, cache purges), so a batch keeps one
- * request well inside a Worker's subrequest budget.
+ * Records one purge call handles. Deletes are batched (DeleteObjects, 1000
+ * keys per request, per bucket), so what a record costs is its listings:
+ * about one per published name on each media host key, one more for its
+ * website-host copies, and three for its prepared variants, at most six in
+ * flight. At 50 records that is about 300–400 storage requests, a few cache
+ * purges and one datastore delete per record — under half of a Worker's
+ * 1000-subrequest budget, and a few seconds of wall time
+ * (media-deletion-batching.test.ts counts them).
  */
-export const SITE_MEDIA_PURGE_BATCH = 20;
+export const SITE_MEDIA_PURGE_BATCH = 50;
 
 export function validPurgeCursor(value: unknown): value is string {
   return typeof value === 'string' && validMediaId(value);
@@ -530,12 +564,13 @@ export async function purgeSiteMedia(orgId: string, siteId: string, options: { l
   const failedPrivate = new Map<string, MediaDeletionResult['failed']>();
   let objectsDeleted = 0;
   await invalidateMediaDeliveryReceipts(orgId, scope.prefix);
-  for (const media of records) {
-    const outcome = await deleteMediaObjects(orgId, media);
+  // Every record of the batch in one go: grouped per storage location, batch-deleted.
+  for (const [mediaId, outcome] of await deleteRecordsObjects(orgId, records)) {
     objectsDeleted += outcome.deleted;
-    if (outcome.failed.length > 0) failedPrivate.set(media.id, outcome.failed);
+    if (outcome.failed.length > 0) failedPrivate.set(mediaId, outcome.failed);
   }
-  const copies = await removeCopies(orgId, siteId, { scope, subjects: records.map(media => identitySubject(mediaIdentity(media), scope)), claims: noClaims, dryRun: false });
+  // The site is archived and all of its media goes, so the cache is purged per media host by the site's prefix.
+  const copies = await removeCopies(orgId, siteId, { scope, subjects: records.map(media => identitySubject(mediaIdentity(media), scope)), claims: noClaims, dryRun: false, siteScope: scope });
   await invalidateReceiptsAfterRemoval(orgId, scope.prefix);
   const warnings = [...copies.cache.unavailable.map(entry => entry.message)];
   const stray = unrecognizedWarning(copies);

@@ -19,7 +19,7 @@
 // reads are served from it.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '../net/s3';
+import { GetObjectCommand, PutObjectCommand } from '../net/s3';
 import { getStore } from '../datastore';
 import { fontStorageDestination, type FontStorage } from '../fonts/font-storage';
 import { storageClient } from '../publishing/media-storage';
@@ -136,9 +136,9 @@ export async function deleteChunkedFile(orgId: string, file: Pick<ChunkedFile, '
     const r2 = await storageClient(orgId, storage).catch(() => null);
     if (r2) {
       try {
-        for (let index = 0; index < file.chunks; index++) {
-          await r2.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: chunkKey(file, index) }), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => undefined);
-        }
+        // Batch deletion (DeleteObjects, 1000 chunks per request); best effort, as before.
+        const { deleteKeys } = await import('../net/s3-batch');
+        await deleteKeys(r2, storage.bucket, Array.from({ length: file.chunks }, (_, index) => chunkKey(file, index)), { abortSignal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => undefined);
       } finally { r2.destroy(); }
     }
   }

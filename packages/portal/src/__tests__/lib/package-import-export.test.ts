@@ -15,7 +15,7 @@ vi.mock('../../lib/access', async (importOriginal) => ({ ...(await importOrigina
 // need the importer's licence confirmation. Demo media is flagged and listed.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
+import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '../../lib/net/s3';
 import type { APIRoute } from 'astro';
 import { createHash } from 'node:crypto';
 import { MAIN_VERSION_ID, paths, type Media, type SiteSettings, type SiteStyle } from '@typeroll/shared';
@@ -49,6 +49,7 @@ function fakeR2() {
     if (command instanceof PutObjectCommand) { objects.set(id, new Uint8Array(input.Body as Uint8Array)); return { ETag: '"put"' }; }
     if (command instanceof CopyObjectCommand) { objects.set(id, objects.get(String(input.CopySource))!); return {}; }
     if (command instanceof DeleteObjectCommand) { objects.delete(id); return {}; }
+    if (command instanceof DeleteObjectsCommand) { for (const { Key } of command.input.Delete.Objects) objects.delete(`${input.Bucket}/${Key}`); return { Errors: [] }; }
     if (command instanceof GetObjectCommand) {
       const bytes = objects.get(id);
       if (!bytes) throw new Error(`no object ${id}`);
@@ -185,7 +186,7 @@ describe('package import', () => {
     vi.mocked(S3Client.prototype.send).mockImplementation(async (command: unknown) => {
       const input = (command as { input: Record<string, unknown> }).input;
       if (command instanceof PutObjectCommand) throw Object.assign(new Error('Access Denied'), { name: 'AccessDenied' });
-      if (command instanceof DeleteObjectCommand) { objects.delete(`${input.Bucket}/${input.Key}`); return {}; }
+      if (command instanceof DeleteObjectsCommand) { for (const { Key } of command.input.Delete.Objects) objects.delete(`${input.Bucket}/${Key}`); return { Errors: [] }; }
       throw new Error('unexpected');
     });
     await expect(defaultPackageMediaIO.store(DST_ORG, DST, {

@@ -147,12 +147,12 @@ describe('the dialog', () => {
 
 describe('deleting in one step', () => {
   it('archives, purges media, deletes and lands on the dashboard notice', async () => {
-    await seed({}, 45);
+    await seed({}, 120);
     const { result, progress } = await run();
     expect(result.ok).toBe(true);
     expect(await currentSite()).toBeNull();
     expect(await (await store()).listTree!(paths.site(ORG, SITE))).toEqual([]);
-    // Media went in batches, one per call.
+    // Media went in batches of SITE_MEDIA_PURGE_BATCH (50), one per call.
     expect(media.calls.length).toBe(3);
     expect(progress.some(text => text.startsWith('Removing media'))).toBe(true);
     const audits = await (await store()).listDocs<{ status: string; actor: { user_id: string } }>(paths.siteDeletions(ORG));

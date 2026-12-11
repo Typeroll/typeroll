@@ -31,6 +31,13 @@
 // serving another hostname) is left and listed. Media objects are
 // purged beforehand (`media_present` blocks until `purge_site_media` ran),
 // because that purge reports partial failures that need their own retry.
+// What no record named is removed by the deletion itself: it empties the
+// site's own prefixes (`media/<media_id>/`, `private/media/<media_id>/`) in
+// each bucket the inventory lists under `also_removed`
+// (lib/media/site-media-sweep.ts), in batches, before any document goes.
+// The final answer lists a prefix, the media cache or font files as removed
+// only when the progress recorded for the confirmed plan says so; whatever
+// the confirmed run did not plan or finish is listed under `untouched`.
 // A site in the `hosted` publishing mode is retired on the bound hosting
 // service, which Core owns through the binding and whose retirement is
 // idempotent.
@@ -61,6 +68,7 @@ import { pruneBulkRedirectsAfter } from './publishing/bulk-redirects';
 import { ProviderError, ProviderTransportError } from './publishing/providers.mjs';
 import { findActiveDeploy } from './deploy/in-flight';
 import { finalizedRemoval, removeSitePagesProject, retryableProviderFailure, sitePagesProject, type PagesProjectRemoval, type SitePagesProject, type SitePagesProjectDecision } from './publishing/site-unpublish';
+import { initialSweepProgress, siteMediaSweepDecision, sweepSiteMedia, type SiteMediaSweepPlan, type SiteMediaSweepProgress, type SweepDecision, type SweepTarget } from './media/site-media-sweep';
 
 /** Store operations one call may spend before answering 202 with what remains. */
 export const SITE_DELETION_OPERATION_BUDGET = 400;
@@ -148,6 +156,18 @@ interface AuditRecord {
   pages_project_plan?: SitePagesProject | null;
   /** Removal of that project. */
   pages_project?: PagesProjectRemoval;
+  /**
+   * The media prefixes the confirmed inventory listed under `also_removed`,
+   * recorded when the confirmed run started; null when it listed none.
+   * Absent in records of deletions started before Core swept them: read as null.
+   */
+  media_sweep_plan?: SiteMediaSweepPlan | null;
+  /** Emptying those prefixes. */
+  media_sweep?: SiteMediaSweepProgress;
+  /** The confirmed inventory's `untouched` lines about media prefixes (why some were not planned), recorded with the plan. */
+  media_untouched?: ExternalResource[];
+  /** Where the confirmed inventory's uploaded font files are, recorded with the plan. Absent in older records. */
+  font_files_plan?: FontFilesPlan;
   runs?: number;
   started_at: string;
   updated_at: string;
@@ -218,10 +238,78 @@ const PAGES_PROJECT_KEPT: Record<string, string> = {
   unrecorded: 'The Cloudflare Pages project in your hosting account keeps serving the last publication at its pages.dev address and the site\'s generated address. Typeroll has no record that it created this project for this site, so it does not delete it. Delete the project in Cloudflare to take the website down.',
 };
 
-function externalResources(orgId: string, site: Site & { id: string }, tree: string[], counts: SiteDeletionCounts, pages: SitePagesProjectDecision | null): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+const SWEEP_STORAGE_LABEL: Record<SweepTarget['storage'], string> = {
+  organization_public: 'your organization\'s public media bucket',
+  organization_private: 'your organization\'s private media bucket',
+  draft: 'Typeroll\'s private upload bucket (files uploaded before your organization connected its own storage)',
+  managed: 'Typeroll\'s managed media bucket (media from before private storage)',
+};
+
+const sweptPrefixMessage = (target: SweepTarget) => `Everything still stored under ${target.prefix} in ${SWEEP_STORAGE_LABEL[target.storage]} is deleted, including files no media record names (older layouts, copies Typeroll does not recognize, unfinished uploads${target.storage === 'organization_private' || target.storage === 'draft' ? ', fonts, prepared variants' : ''}). This prefix belongs to this site alone.`;
+const MEDIA_CACHE_PURGED = 'The cache of the site\'s media hosts is purged by the site\'s media prefix once its public media prefix is empty, so removed files stop being served.';
+
+/** The inventory lines for the site's media prefixes: what deletion empties, or why it does not. */
+function sweepResources(sweep: SweepDecision): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+  if (!sweep.planned) {
+    return sweep.code === 'no_media_id' ? { untouched: [], also_removed: [] }
+      : { untouched: [{ kind: 'media_storage_prefix', name: `media/${sweep.media_id}/`, message: sweep.message }], also_removed: [] };
+  }
+  return {
+    also_removed: [
+      ...sweep.plan.targets.map(target => ({ kind: 'media_storage_prefix', name: `${target.bucket}/${target.prefix}`, message: sweptPrefixMessage(target) })),
+      ...(sweep.plan.targets.some(target => target.storage === 'organization_public') ? [{ kind: 'media_cache', message: MEDIA_CACHE_PURGED }] : []),
+    ],
+    untouched: sweep.notes.map(note => ({ kind: 'media_storage_prefix', message: note.message })),
+  };
+}
+
+type StoredFont = { id: string; file?: { key?: string }; original?: { key?: string }; storage?: { provider: string; account_id?: string; bucket?: string } };
+
+/** Where the site's uploaded font files are, as the deletion treats them. */
+export interface FontFilesPlan {
+  /** Fonts in a bucket and prefix the sweep empties (`name` is the prefix line's name). */
+  swept: Array<{ name: string; count: number }>;
+  /** Fonts in storage the sweep does not cover, which stay. */
+  kept: Array<{ location: string; count: number }>;
+  /** Fonts whose bytes are in the datastore beneath the font document, deleted with the site's documents. */
+  in_datastore: number;
+}
+
+/** Each font goes with the planned prefix of its own recorded storage location, or stays. */
+function fontFilesPlan(fonts: StoredFont[], sweep: SweepDecision): FontFilesPlan {
+  const plan: FontFilesPlan = { swept: [], kept: [], in_datastore: 0 };
+  const swept = new Map<string, number>(), kept = new Map<string, number>();
+  for (const font of fonts) {
+    const storage = font.storage;
+    if (!storage || storage.provider === 'datastore') { plan.in_datastore += 1; continue; }
+    const keys = [font.file?.key, font.original?.key].filter((key): key is string => typeof key === 'string' && key.length > 0);
+    const target = sweep.planned ? sweep.plan.targets.find(entry => (entry.storage === 'organization_private' || entry.storage === 'draft')
+      && entry.account_id === storage.account_id && entry.bucket === storage.bucket && keys.length > 0 && keys.every(key => key.startsWith(entry.prefix))) : undefined;
+    if (target) { const name = `${target.bucket}/${target.prefix}`; swept.set(name, (swept.get(name) ?? 0) + 1); }
+    else { const location = storage.bucket ?? storage.provider; kept.set(location, (kept.get(location) ?? 0) + 1); }
+  }
+  plan.swept = [...swept].map(([name, count]) => ({ name, count }));
+  plan.kept = [...kept].map(([location, count]) => ({ location, count }));
+  return plan;
+}
+
+const fontCount = (count: number) => `${count} uploaded font file${count === 1 ? '' : 's'}`;
+const fontsKeptMessage = (count: number, location: string) => `${fontCount(count)} stored in ${location} stay there (private, never publicly addressed). Delete fonts with delete_font before deleting the site to remove them.`;
+
+/** The inventory lines for the font files of a plan. */
+function fontResources(plan: FontFilesPlan): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+  return {
+    also_removed: [
+      ...plan.swept.map(entry => ({ kind: 'font_files', name: entry.name, message: `${fontCount(entry.count)} stored under ${entry.name} are deleted with the site's private media prefix.` })),
+      ...(plan.in_datastore ? [{ kind: 'font_files', name: 'datastore', message: `${fontCount(plan.in_datastore)} stored in the datastore are deleted with the site's documents.` }] : []),
+    ],
+    untouched: plan.kept.map(entry => ({ kind: 'font_files', name: entry.location, message: fontsKeptMessage(entry.count, entry.location) })),
+  };
+}
+
+function externalResources(orgId: string, site: Site & { id: string }, counts: SiteDeletionCounts, pages: SitePagesProjectDecision | null, sweep: SweepDecision, fonts: FontFilesPlan): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
   const untouched: ExternalResource[] = [];
   const also_removed: ExternalResource[] = [];
-  const depth = sitePrefixLength(orgId, site.id);
   if (isHostedSite(site)) {
     also_removed.push({
       kind: 'hosted_site',
@@ -268,14 +356,9 @@ function externalResources(orgId: string, site: Site & { id: string }, tree: str
       message: `Remove any DNS records you created for ${site.domain} at your DNS provider.`,
     });
   }
-  const fonts = tree.filter(item => { const rel = item.split('/').slice(depth); return rel[0] === 'fonts' && rel.length === 2; }).length;
-  if (fonts > 0) {
-    untouched.push({
-      kind: 'font_files',
-      message: `${fonts} uploaded font file${fonts === 1 ? '' : 's'} stored in your organization's private media storage stay there (private, never publicly addressed). Delete fonts with delete_font before deleting the site to remove them.`,
-    });
-  }
-  return { untouched, also_removed };
+  const fontLines = fontResources(fonts);
+  const prefixes = sweepResources(sweep);
+  return { untouched: [...untouched, ...fontLines.untouched, ...prefixes.untouched], also_removed: [...also_removed, ...fontLines.also_removed, ...prefixes.also_removed] };
 }
 
 async function installations(orgId: string, siteId: string): Promise<Array<ExtensionInstallation & { id: string }>> {
@@ -290,18 +373,26 @@ export async function siteDeletionInventory(orgId: string, site: Site & { id: st
   return (await readInventory(orgId, site, confirmPath)).inventory;
 }
 
-/** The inventory, and the Pages project decision it lists, which a confirmed run records. */
-async function readInventory(orgId: string, site: Site & { id: string }, confirmPath: string): Promise<{ inventory: SiteDeletionInventory; pages: SitePagesProjectDecision | null }> {
+/** The inventory, and the Pages project and media sweep decisions it lists, which a confirmed run records. */
+async function readInventory(orgId: string, site: Site & { id: string }, confirmPath: string): Promise<{ inventory: SiteDeletionInventory; pages: SitePagesProjectDecision | null; sweep: SweepDecision; fonts: FontFilesPlan }> {
   const store = getStore();
   const tree = await siteTree(orgId, site.id);
   const counts = countTree(orgId, site.id, tree ?? []);
-  const [keys, shares, apps, pages] = await Promise.all([
+  // A confirmed deletion has its plan recorded; reading the inventory again
+  // while it runs need not scan every organization for the media id.
+  const running = Boolean(site.lifecycle?.deletion);
+  const [keys, shares, apps, pages, sweep, fontDocs] = await Promise.all([
     store.listDocs<SiteApiKey>(paths.apiKeys(orgId, site.id)),
     store.listDocs<SiteShare>(paths.shares(orgId, site.id)),
     installations(orgId, site.id),
     // A failed read degrades to "kept": the inventory never promises a removal it could not decide.
     sitePagesProject(orgId, site).catch((): SitePagesProjectDecision => ({ removable: false, project: generatedCloudflareNames(orgId, site.id).pages_project!, reason: 'unreadable' })),
+    // A failed read degrades to "not emptied": the inventory never promises a removal it could not decide.
+    siteMediaSweepDecision(orgId, site, { checkSharing: !running }).catch((error): SweepDecision => ({ planned: false, media_id: typeof site.media_id === 'string' ? site.media_id : null, code: 'no_storage',
+      message: `Typeroll could not check the site's media storage just now (${error instanceof Error ? error.message : 'unknown error'}), so this inventory does not empty its media prefixes. Read the inventory again to have them emptied with the site.` })),
+    store.listDocs<StoredFont>(paths.fonts(orgId, site.id)),
   ]);
+  const fonts = fontFilesPlan(fontDocs, sweep);
   const liveShares = shares.filter(share => !share.revoked_at);
   const media = counts.collections.media ?? 0;
 
@@ -330,7 +421,7 @@ async function readInventory(orgId: string, site: Site & { id: string }, confirm
     blockers.push({ code: 'hosting_service_unavailable', message: 'The site is served by a hosting service this installation cannot reach, so it cannot be taken off that service. Nothing was deleted.' });
   }
 
-  const external = externalResources(orgId, site, tree ?? [], counts, pages);
+  const external = externalResources(orgId, site, counts, pages, sweep, fonts);
   for (const app of apps) {
     external.untouched.push({
       kind: 'extension_data',
@@ -376,7 +467,7 @@ async function readInventory(orgId: string, site: Site & { id: string }, confirm
         ? 'A confirmed deletion of this site was interrupted. Send the confirmation again to finish it; the site cannot be restored.'
         : 'Nothing has been deleted. Deleting is permanent and cannot be undone: show this inventory to an owner of the organization and send the confirmation only after they agree.',
   };
-  return { inventory, pages };
+  return { inventory, pages, sweep, fonts };
 }
 
 async function writeAudit(orgId: string, id: string, record: AuditRecord): Promise<void> {
@@ -417,7 +508,7 @@ export async function deleteSite(input: {
   }
   const { confirm_site_id: confirmSiteId, confirm_digest: confirmDigest, reason: rawReason } = body as Record<string, unknown>;
   const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 500) : '';
-  const { inventory, pages: confirmedPages } = await readInventory(orgId, site, confirmPath);
+  const { inventory, pages: confirmedPages, sweep: confirmedSweep, fonts: confirmedFonts } = await readInventory(orgId, site, confirmPath);
 
   if (confirmSiteId !== site.id) {
     const audit = await recordRefusal(orgId, site.id, actor, 'unconfirmed', 'confirm_site_id_mismatch', { reason });
@@ -463,6 +554,8 @@ export async function deleteSite(input: {
   // an interrupted run can be resumed (and not restored) from any point.
   let marker = site.lifecycle?.deletion;
   let audit: AuditRecord | null = null;
+  // Set when this request read and confirmed the inventory that starts the deletion (its shared media id check just passed).
+  let startedNow: string | null = null;
   if (!marker) {
     const started = { status: 'in_progress' as const, started_at: now, started_by: actor.user_id ?? `api-key:${actor.key_prefix}`, audit_id: randomUUID(), digest: inventory.digest };
     // Conditional, so two concurrent confirmations start one deletion.
@@ -474,9 +567,13 @@ export async function deleteSite(input: {
         site_id: site.id, org_id: orgId, status: 'started', actor, digest: inventory.digest,
         // The decision of exactly the inventory whose digest was just confirmed.
         pages_project_plan: confirmedPages?.removable && inventory.also_removed.some(item => item.kind === 'pages_project') ? confirmedPages.target : null,
+        media_sweep_plan: confirmedSweep.planned && inventory.also_removed.some(item => item.kind === 'media_storage_prefix') ? confirmedSweep.plan : null,
+        media_untouched: inventory.untouched.filter(item => item.kind === 'media_storage_prefix'),
+        font_files_plan: confirmedFonts,
         ...(reason ? { reason } : {}), revoked_api_keys: [], documents_total: inventory.documents.total, deleted_documents: 0, runs: 0, started_at: now, updated_at: now,
       };
       await writeAudit(orgId, marker.audit_id, audit);
+      startedNow = now;
     } else {
       marker = (await store.getDoc<Site>(sitePath))?.lifecycle?.deletion;
       if (!marker) return { status: 409, body: { error: 'The site changed while the deletion was being confirmed. Nothing was deleted. Read the inventory again.', code: 'site_deletion_digest_stale' } };
@@ -583,6 +680,73 @@ export async function deleteSite(input: {
     }
   }
 
+  // 1c. Empty the site's own media prefixes the confirmed inventory listed:
+  //     what no record named (older layouts, unrecognized copies, unfinished
+  //     uploads, fonts). Before any document goes, because the site document
+  //     holds the media id and the domain settings the cache purge needs.
+  //     Bounded per call; 202 while there is more.
+  const sweepPlan = audit.media_sweep_plan ?? null;
+  if (sweepPlan && (!audit.media_sweep || audit.media_sweep.status === 'in_progress')) {
+    if ((audit.deleted_documents ?? 0) > 0) {
+      const stopped = audit.media_sweep ?? initialSweepProgress(sweepPlan);
+      const reason = 'The site\'s documents were already being removed, so its media prefixes were not swept.';
+      audit.media_sweep = { ...stopped, status: 'left', left: reason, ...(stopped.cache && stopped.cache.status === 'pending' ? { cache: { ...stopped.cache, status: 'failed' as const, reasons: [reason] } } : {}), updated_at: new Date().toISOString() };
+    } else {
+      // A publication still running could write to the prefixes again after they are emptied.
+      const running = findActiveDeploy(await store.listDocs<DeployJob>(paths.deploys(orgId, site.id)));
+      if (running) {
+        audit.updated_at = new Date().toISOString();
+        await writeAudit(orgId, auditId, audit);
+        return {
+          status: 409,
+          body: {
+            error: 'A publication of this site is still running. Wait until it has finished, then send the same request again. Nothing of the site\'s content was removed yet.',
+            code: 'publication_in_progress',
+            details: { site: site.id, organization_id: orgId, audit_id: auditId, job_id: running.id, retryable: true },
+          },
+        };
+      }
+      if (!audit.media_sweep) {
+        // Recorded before anything is deleted, so the pending cache purge survives a call that stops mid-way.
+        audit.media_sweep = initialSweepProgress(sweepPlan, startedNow ? { sharingCheckedAt: startedNow } : {});
+        audit.updated_at = new Date().toISOString();
+        await writeAudit(orgId, auditId, audit);
+      }
+      const { progress, retry } = await sweepSiteMedia(orgId, site, sweepPlan, audit.media_sweep);
+      audit.media_sweep = progress;
+      if (retry) {
+        audit.updated_at = new Date().toISOString();
+        await writeAudit(orgId, auditId, audit);
+        return {
+          status: 503,
+          body: {
+            error: `Media storage did not answer while Typeroll emptied the site's media prefixes (${retry}). The deletion has started and nothing of the site's content was removed yet. Send the same request again; it continues where it stopped.`,
+            code: 'media_storage_unreachable',
+            details: { site: site.id, organization_id: orgId, audit_id: auditId, retryable: true, media_sweep: progress },
+          },
+        };
+      }
+    }
+    audit.updated_at = new Date().toISOString();
+    await writeAudit(orgId, auditId, audit);
+    if (audit.media_sweep?.status === 'in_progress') {
+      const deleted = audit.media_sweep.targets.reduce((sum, target) => sum + target.deleted, 0);
+      return {
+        status: 202,
+        body: {
+          status: 'in_progress',
+          site: site.id,
+          organization_id: orgId,
+          audit_id: auditId,
+          deleted_documents: 0,
+          remaining_documents: inventory.documents.total,
+          media_sweep: audit.media_sweep,
+          message: `Emptying the site's media storage: ${deleted} file(s) removed so far. Send the same request again to continue; the site cannot be restored.`,
+        },
+      };
+    }
+  }
+
   // 2. Revoke the site's API keys before deleting anything, so no key keeps
   //    working against a half-deleted site.
   const revoked = new Set(audit.revoked_api_keys ?? []);
@@ -661,7 +825,7 @@ export async function deleteSite(input: {
   audit.status = 'succeeded';
   audit.finished_at = audit.updated_at = new Date().toISOString();
   await writeAudit(orgId, auditId, audit);
-  const outcome = withPagesProjectOutcome(inventory, audit.pages_project);
+  const outcome = withMediaSweepOutcome(withPagesProjectOutcome(inventory, audit.pages_project), audit);
   return {
     status: 200,
     body: {
@@ -674,9 +838,66 @@ export async function deleteSite(input: {
       untouched: outcome.untouched,
       also_removed: outcome.also_removed,
       ...(audit.pages_project ? { pages_project: audit.pages_project } : {}),
+      ...(audit.media_sweep ? { media_sweep: audit.media_sweep } : {}),
       message: `Site ${site.id} and its content have been permanently deleted. The resources listed in "untouched" are in your own accounts and were left as they are.`,
     },
   };
+}
+
+const MEDIA_KINDS = new Set(['media_storage_prefix', 'media_cache', 'font_files']);
+
+/**
+ * The media lines of the final answer, from what the confirmed run recorded
+ * and nothing else: a prefix, the cache or font files count as removed only
+ * when the recorded progress of the confirmed plan says so. The inventory read
+ * again at the end is not used for them; without a recorded plan (one that
+ * could not be decided at confirmation, or a deletion started before Core
+ * swept prefixes) nothing was swept, and its lines move to `untouched`.
+ */
+function withMediaSweepOutcome(lists: { untouched: ExternalResource[]; also_removed: ExternalResource[] }, audit: AuditRecord): { untouched: ExternalResource[]; also_removed: ExternalResource[] } {
+  const untouched = lists.untouched.filter(item => !MEDIA_KINDS.has(item.kind));
+  const also_removed = lists.also_removed.filter(item => !MEDIA_KINDS.has(item.kind));
+  const plan = audit.media_sweep_plan ?? null;
+  const sweep = audit.media_sweep;
+  const progressOf = (name: string) => sweep?.targets.find(target => `${target.bucket}/${target.prefix}` === name);
+  const notSwept = 'The confirmed deletion did not empty this prefix, so what is stored under it stays.';
+  if (plan) {
+    for (const target of plan.targets) {
+      const name = `${target.bucket}/${target.prefix}`;
+      const progress = progressOf(name);
+      if (progress?.done) also_removed.push({ kind: 'media_storage_prefix', name, message: sweptPrefixMessage(target) });
+      else untouched.push({ kind: 'media_storage_prefix', name, message: `${progress?.left ?? sweep?.left ?? notSwept} Delete what is left under ${target.prefix} in ${target.bucket} yourself.` });
+    }
+    if (plan.targets.some(target => target.storage === 'organization_public')) {
+      if (sweep?.cache?.status === 'purged') also_removed.push({ kind: 'media_cache', message: MEDIA_CACHE_PURGED });
+      else untouched.push({ kind: 'media_cache', message: `The cache of the site's media hosts was not confirmed purged${sweep?.cache?.reasons.length ? ` (${sweep.cache.reasons.join(' ')})` : ''}. Removed files can be served from the cache until it expires; purge the site's media prefix in Cloudflare to stop that.` });
+    }
+    untouched.push(...(audit.media_untouched ?? []));
+  } else if (audit.media_untouched) {
+    untouched.push(...audit.media_untouched);
+  } else {
+    for (const item of [...lists.also_removed, ...lists.untouched]) {
+      if (item.kind === 'media_storage_prefix') untouched.push({ ...item, message: lists.also_removed.includes(item) ? notSwept : item.message });
+    }
+  }
+  const fonts = audit.font_files_plan;
+  if (fonts) {
+    for (const entry of fonts.swept) {
+      const progress = progressOf(entry.name);
+      if (progress?.done) also_removed.push({ kind: 'font_files', name: entry.name, message: `${fontCount(entry.count)} stored under ${entry.name} are deleted with the site's private media prefix.` });
+      else untouched.push({ kind: 'font_files', name: entry.name, message: `${fontCount(entry.count)} stored under ${entry.name} were not deleted: ${progress?.left ?? sweep?.left ?? notSwept} Delete them in the bucket yourself.` });
+    }
+    if (fonts.in_datastore) also_removed.push({ kind: 'font_files', name: 'datastore', message: `${fontCount(fonts.in_datastore)} stored in the datastore are deleted with the site's documents.` });
+    for (const entry of fonts.kept) untouched.push({ kind: 'font_files', name: entry.location, message: fontsKeptMessage(entry.count, entry.location) });
+  } else {
+    // A deletion recorded before font files were planned: they were never swept.
+    for (const item of [...lists.also_removed, ...lists.untouched]) {
+      if (item.kind !== 'font_files') continue;
+      if (item.name === 'datastore') also_removed.push(item);
+      else untouched.push({ ...item, message: lists.also_removed.includes(item) ? `${item.message.replace(/ are deleted with the site's private media prefix\.$/, '')} were not deleted: the confirmed deletion did not plan them. Delete them in the bucket yourself.` : item.message });
+    }
+  }
+  return { untouched, also_removed };
 }
 
 /**
