@@ -1,0 +1,79 @@
+// What the portal (session) routes and the public API routes share for site
+// transfers: the actors, the actions and how a refusal becomes a response.
+
+import type { MemberRole, SiteTransferActor } from '@typeroll/shared';
+import type { SiteMemberActor } from '../site-members';
+import { siteTransferFailure } from './core';
+import { readSubmissionsExportHeader, submissionsExportStream } from './submissions-export';
+import { acceptSiteTransfer, cancelSiteTransfer, continueSiteTransfer, declineSiteTransfer, getSiteTransfer } from './service';
+import { readTransfer, sideOf } from './core';
+import type { SiteTransferOutcome } from './execute';
+
+export const SITE_TRANSFER_ACTIONS = ['accept', 'decline', 'cancel', 'continue'] as const;
+export type SiteTransferAction = (typeof SITE_TRANSFER_ACTIONS)[number];
+
+export interface TransferPerson { userId: string; role: MemberRole; email?: string | null }
+
+export function transferActor(person: TransferPerson, via: 'portal' | 'api'): SiteTransferActor {
+  return { kind: 'org_member', id: person.userId, email: person.email ?? null, role: person.role, via };
+}
+
+/** Who sends the moved site's pending invites again: the accepting person. */
+function inviteActor(person: TransferPerson): SiteMemberActor {
+  return { kind: 'org_member', userId: person.userId, email: person.email ?? null, role: person.role };
+}
+
+/** Run a transfer operation; a refusal by the transfer rules becomes its status and body. */
+export async function transferOutcome(work: () => Promise<SiteTransferOutcome | object>, status = 200): Promise<SiteTransferOutcome> {
+  try {
+    const result = await work();
+    if (typeof (result as SiteTransferOutcome).status === 'number' && (result as SiteTransferOutcome).body) return result as SiteTransferOutcome;
+    return { status, body: result as unknown as Record<string, unknown> };
+  } catch (error) {
+    const failure = siteTransferFailure(error);
+    if (!failure) throw error;
+    return { status: failure.status, body: failure.body };
+  }
+}
+
+export function runTransferAction(input: { action: string | undefined; transferId: string; orgId: string; person: TransferPerson; via: 'portal' | 'api'; body: unknown }): Promise<SiteTransferOutcome> {
+  const actor = transferActor(input.person, input.via);
+  return transferOutcome(async () => {
+    switch (input.action) {
+      case 'accept': return acceptSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body ?? {}, inviteActor: inviteActor(input.person) });
+      case 'decline': return declineSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body });
+      case 'cancel': return cancelSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body });
+      case 'continue': return continueSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, inviteActor: inviteActor(input.person) });
+      default: return { status: 404, body: { error: `Unknown action. Use one of: ${SITE_TRANSFER_ACTIONS.join(', ')}.`, code: 'not_found' } };
+    }
+  });
+}
+
+export function readTransferFor(transferId: string, orgId: string): Promise<SiteTransferOutcome> {
+  return transferOutcome(() => getSiteTransfer(transferId, orgId));
+}
+
+/**
+ * The source's export of the form submissions a transfer deleted
+ * (`export_then_delete`), as one JSON download. The source Organization only.
+ */
+export async function submissionsExportResponse(transferId: string, orgId: string): Promise<Response> {
+  const refusal = (error: string, code: string, status: number) => new Response(JSON.stringify({ error, code }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  const found = await transferOutcome(async () => {
+    const transfer = await readTransfer(transferId);
+    if (sideOf(transfer, orgId) !== 'source') return { status: 404, body: { error: 'Transfer not found', code: 'site_transfer_not_found' } };
+    return { status: 200, body: { site_id: transfer.source_site_id } };
+  });
+  if (found.status !== 200) return refusal(String(found.body.error), String(found.body.code), found.status);
+  const header = await readSubmissionsExportHeader(orgId, transferId);
+  if (!header) return refusal('This transfer has no export of form submissions: they moved with the site, or the export expired.', 'site_transfer_export_not_found', 404);
+  if (!header.complete) return refusal('The export of form submissions is not complete yet. Continue the transfer.', 'site_transfer_export_incomplete', 409);
+  return new Response(submissionsExportStream(orgId, transferId, header), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${found.body.site_id}-form-submissions-${transferId.slice(0, 8)}.json"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+}

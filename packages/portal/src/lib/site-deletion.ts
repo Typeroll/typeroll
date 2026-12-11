@@ -176,8 +176,8 @@ interface AuditRecord {
 
 const sitePrefixLength = (orgId: string, siteId: string) => paths.site(orgId, siteId).split('/').length;
 
-/** Every document path beneath the site, in path order. */
-async function siteTree(orgId: string, siteId: string): Promise<string[] | null> {
+/** Every document path beneath the site, in path order; null when the store cannot enumerate a tree. */
+export async function siteTree(orgId: string, siteId: string): Promise<string[] | null> {
   const store = getStore();
   if (typeof store.listTree !== 'function') return null;
   const root = paths.site(orgId, siteId);
@@ -197,7 +197,7 @@ function collectionKey(segments: string[]): string {
   return segments.slice(0, -1).map((segment, index) => (index % 2 === 1 ? '*' : segment)).join('/');
 }
 
-function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionCounts {
+export function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionCounts {
   const depth = sitePrefixLength(orgId, siteId);
   const counts: SiteDeletionCounts = { total: tree.length + 1, collections: {}, versions: {} };
   for (const item of tree) {
@@ -218,7 +218,7 @@ function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionC
 }
 
 /** Deterministic JSON: object keys sorted, so the digest does not depend on read order. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value && typeof value === 'object') {
     return `{${Object.keys(value as Record<string, unknown>).sort()

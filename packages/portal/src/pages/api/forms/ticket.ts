@@ -13,7 +13,8 @@
 
 import type { APIRoute } from 'astro';
 import { randomBytes } from 'node:crypto';
-import { paths, type Form, type Site } from '@typeroll/shared';
+import { paths, siteTransferFrozen, type Form, type Site } from '@typeroll/shared';
+import { siteForToken } from '../../../lib/site-transfer/forwarding';
 import { getStore } from '../../../lib/datastore';
 import { isFormsSigningConfigured, signFormTicket, TICKET_MAX_AGE_MS, TICKET_MIN_AGE_MS, verifyFormToken } from '../../../lib/forms-signing';
 import { BodyTooLargeError, parseFormBody, parseJsonBody, readBoundedBody } from '../../../lib/forms/request-body';
@@ -62,14 +63,16 @@ export const POST: APIRoute = async (context) => {
   if (!parts) return json({ v: 1, ok: false, code: 'invalid_token' }, 403);
 
   const store = getStore();
-  const [form, site] = await Promise.all([
-    store.getDoc<Form>(`${paths.forms(parts.orgId, parts.siteId)}/${parts.formId}`),
-    store.getDoc<Site>(paths.site(parts.orgId, parts.siteId)),
-  ]);
+  // After a site transfer the token names where the site was (lib/site-transfer/forwarding.ts).
+  const located = await siteForToken<Site>(parts.orgId, parts.siteId);
+  if (located && siteTransferFrozen(located.site)) return new Response(JSON.stringify({ v: 1, ok: false, code: 'site_transfer_in_progress' }), { status: 503, headers: { ...headers, 'Retry-After': '120' } });
+  const orgId = located?.orgId ?? parts.orgId, siteId = located?.siteId ?? parts.siteId;
+  const form = await store.getDoc<Form>(`${paths.forms(orgId, siteId)}/${parts.formId}`);
+  const site = located?.site ?? null;
   if (!form || isAppTargetedForm(form)) return json({ v: 1, ok: false, code: 'form_not_found' }, 404);
 
   const nonce = randomBytes(16).toString('base64url');
-  const turnstile = await ticketTurnstile(site, parts.siteId, nonce);
+  const turnstile = await ticketTurnstile(site, siteId, nonce);
   const { ticket } = signFormTicket({ ...parts, nonce, turnstile: turnstile?.kind ?? null });
   return json({
     v: 1,

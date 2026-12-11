@@ -412,6 +412,18 @@ export interface Site {
    * the site's documents and leaves resources in the customer's own accounts
    * (Git repository, hosting project, DNS) untouched and listed.
    */
+  /**
+   * Set while a confirmed transfer to another Organization executes
+   * (site-transfer.ts). The site is frozen like an archived one: writes,
+   * publishing and public form posts wait until it has finished.
+   */
+  transfer?: import('./site-transfer.js').SiteTransferMarker;
+  /**
+   * The Organizations and ids this site had before transfers, oldest first.
+   * Identities derived from them (mail suppressions keyed by the old
+   * organization and site) stay honoured.
+   */
+  transferred_from?: Array<{ org_id: string; site_id: string; transfer_id: string; at: string }>;
   lifecycle?: {
     status: 'archived';
     archived_at: string;

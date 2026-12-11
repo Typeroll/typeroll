@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readOrganizationAccess } from '../organization-access';
-import { paths, type EmailConnector } from '@typeroll/shared';
+import { paths, type EmailConnector, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { sendViaConnector } from './index';
 import type { EmailMessage, SendResult } from './types';
@@ -24,6 +24,23 @@ const base = (scope: Pick<MailScope, 'orgId' | 'siteId'>) => paths.site(scope.or
 const receiptPath = (scope: MailScope, id: string) => `${base(scope)}/mail_deliveries/${id}`;
 const suppressionPath = (scope: MailScope, digest: string) => `${base(scope)}/mail_suppressions/${digest}`;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/**
+ * Whether a bounce or complaint suppressed this address for the site. A
+ * suppression's id digests the Organization and site it was recorded under,
+ * and its body holds no address to re-key it with, so a site moved by a
+ * transfer also checks the identities it had before (`Site.transferred_from`).
+ */
+export async function isSuppressedRecipient(scope: Pick<MailScope, 'orgId' | 'siteId'>, address: string): Promise<boolean> {
+  const store = getStore();
+  const email = address.trim().toLowerCase();
+  if (await store.getDoc(`${base(scope)}/mail_suppressions/${hash(`${scope.orgId}\0${scope.siteId}\0${email}`)}`)) return true;
+  const site = await store.getDoc<Site>(paths.site(scope.orgId, scope.siteId));
+  for (const before of site?.transferred_from ?? []) {
+    if (await store.getDoc(`${base(scope)}/mail_suppressions/${hash(`${before.org_id}\0${before.site_id}\0${email}`)}`)) return true;
+  }
+  return false;
+}
 /** Transactional mail one site may send per UTC day, across all senders. */
 export const DAILY_TRANSACTIONAL_SITE_LIMIT = 500;
 /** Transactional mail one sender (an app installation, or Forms to submitted addresses) may send per site per UTC day. */
@@ -86,8 +103,7 @@ export async function sendApplicationEmail(scope: MailScope,
     if ((await readOrganizationAccess(scope.orgId)).own_smtp && connector.type !== 'smtp') {
       throw new DeliveryError('Configure your own SMTP account to send email with free Cloud access. Saved form answers and webhooks are unaffected.', 409);
     }
-    const suppression = await store.getDoc(suppressionPath(scope, recipient));
-    if (suppression) throw new DeliveryError('This destination is suppressed after a bounce or complaint', 409);
+    if (await isSuppressedRecipient(scope, input.to)) throw new DeliveryError('This destination is suppressed after a bounce or complaint', 409);
     if (groupOptout && await store.getDoc(groupOptout)) throw new DeliveryError('This destination opted out of this email category', 409);
     const quotaPath = dailyQuotaPath(scope, bulk, now.slice(0, 10));
     const quota = await store.getDoc<{ total: number; installations: Record<string, number> }>(quotaPath);

@@ -13,7 +13,7 @@ import { siteMemberSurface, siteMemberSurfaceRefusal } from './site-member-surfa
 // actually belongs to the user's org.
 
 import type { AstroCookies } from 'astro';
-import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, isArchivedSite } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
 import type { MemberRole, Site, SiteShare, SharePermission, SiteVersion } from '@typeroll/shared';
 import { getSession, isPendingSession, type Session } from './auth';
 import { getStore } from './datastore';
@@ -270,6 +270,10 @@ export function requirePermission(
   }
   if (required !== 'read' && isArchivedSite(ctx.site)) {
     return { ok: false, response: json({ error: ARCHIVED_SITE_MESSAGE }, 409) };
+  }
+  // A site being transferred to another Organization is frozen the same way.
+  if (required !== 'read' && siteTransferFrozen(ctx.site)) {
+    return { ok: false, response: json({ error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' }, 409) };
   }
   return { ok: true, value: ctx };
 }

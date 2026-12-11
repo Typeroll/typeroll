@@ -330,6 +330,26 @@ export class S3Client {
     return (command instanceof PutObjectCommand ? { ETag: etag } : {}) as Output<C>;
   }
 
+  /**
+   * One page of ListObjectsV2 beneath `prefix`: keys with their sizes, and the
+   * token of the next page (null on the last one).
+   */
+  async listObjects(bucket: string, prefix: string, options: { continuationToken?: string | null; maxKeys?: number } = {}): Promise<{ objects: Array<{ key: string; size: number }>; next: string | null }> {
+    const url = this.url(bucket, '');
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    url.searchParams.set('list-type', '2');
+    url.searchParams.set('prefix', prefix);
+    url.searchParams.set('max-keys', String(Math.max(1, Math.min(1000, options.maxKeys ?? 1000))));
+    if (options.continuationToken) url.searchParams.set('continuation-token', options.continuationToken);
+    const response = await this.aws.fetch(url.toString(), { method: 'GET' });
+    const text = await response.text();
+    if (!response.ok) throw new S3ServiceError(tag(text, 'Code') ?? `Http${response.status}`, tag(text, 'Message') ?? '', response.status);
+    const objects = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(match => ({ key: tag(match[1]!, 'Key') ?? '', size: Number(tag(match[1]!, 'Size') ?? 0) }))
+      .filter(item => item.key);
+    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(text);
+    return { objects, next: truncated ? tag(text, 'NextContinuationToken') ?? null : null };
+  }
+
   /** Nothing to release: every request is one fetch. Kept so SDK-shaped callers need no change. */
   destroy(): void {}
 

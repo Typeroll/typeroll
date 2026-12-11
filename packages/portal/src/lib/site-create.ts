@@ -14,7 +14,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-  contentPagePath, DEFAULT_CONTENT_TYPE, defaultSiteSettings, getPartialCompositionStarter, LATEST_RENDER_VERSION, MAIN_VERSION_ID, newSiteStyles, paths, siteTimeZone, slugify, STYLE_ELEMENT_ROLES, uiText,
+  contentPagePath, DEFAULT_CONTENT_TYPE, defaultSiteSettings, getPartialCompositionStarter, LATEST_RENDER_VERSION, MAIN_VERSION_ID, newSiteStyles, paths, siteTimeZone, slugify, STYLE_ELEMENT_ROLES, uiText, siteTransferPaths,
 } from '@typeroll/shared';
 import type { Block, Menu, Page, PackageDesignMode, Site, SitePackage, SiteSettings, SiteStyle } from '@typeroll/shared';
 import { getStore, generateDocId } from './datastore';
@@ -102,10 +102,12 @@ export async function reserveSite(orgId: string, name: string, options: { id?: s
     created_at: new Date().toISOString(),
   };
   const store = getStore();
-  if (options.id && !await store.createDocIfMissing(paths.site(orgId, options.id), site)) throw new SiteIdTakenError(options.id);
+  // An id held by a site transfer (arriving here, or forwarding for a site that left) is taken.
+  const held = async (id: string) => Boolean(await store.getDoc(siteTransferPaths.hold(orgId, id)));
+  if (options.id && (await held(options.id) || !await store.createDocIfMissing(paths.site(orgId, options.id), site))) throw new SiteIdTakenError(options.id);
   if (options.id) return { siteId: options.id, site };
   let siteId = baseId;
-  while (!await store.createDocIfMissing(paths.site(orgId, siteId), site)) {
+  while (await held(siteId) || !await store.createDocIfMissing(paths.site(orgId, siteId), site)) {
     siteId = `${baseId}-${randomBytes(6).toString('hex')}`;
   }
   return { siteId, site };

@@ -1,0 +1,113 @@
+// Records, errors, audit and authority of site transfers (see service.ts).
+
+import { randomUUID } from 'node:crypto';
+import {
+  SITE_TRANSFER_AUDIT_RETENTION_DAYS, isTerminalSiteTransfer, paths, roleCanManageOrganization, siteTransferPaths,
+  type Member, type MemberRole, type SiteTransfer, type SiteTransferActor, type SiteTransferAuditEntry, type SiteTransferStatus,
+} from '@typeroll/shared';
+import { getStore } from '../datastore';
+import { isIdSegment } from '../id-segment';
+
+export type StoredTransfer = SiteTransfer & { id: string };
+
+export class SiteTransferError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string, readonly details?: Record<string, unknown>) { super(message); }
+}
+
+/** A refusal as `{ status, body }`, or null for an unexpected error. */
+export function siteTransferFailure(error: unknown): { status: number; body: { error: string; code: string; details?: Record<string, unknown> } } | null {
+  if (!(error instanceof SiteTransferError)) return null;
+  return { status: error.status, body: { error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) } };
+}
+
+const TRANSFER_ID = /^[a-f0-9-]{36}$/;
+
+export async function readTransfer(transferId: unknown): Promise<StoredTransfer> {
+  if (typeof transferId !== 'string' || !TRANSFER_ID.test(transferId)) throw new SiteTransferError('Transfer not found', 404, 'site_transfer_not_found');
+  const transfer = await getStore().getDoc<SiteTransfer>(siteTransferPaths.transfer(transferId));
+  if (!transfer) throw new SiteTransferError('Transfer not found', 404, 'site_transfer_not_found');
+  return transfer;
+}
+
+export const newTransferId = () => randomUUID();
+
+/** A pending transfer past its expiry reads as expired, whether or not anyone has written that yet. */
+export function effectiveStatus(transfer: Pick<SiteTransfer, 'status' | 'expires_at'>, now = Date.now()): SiteTransferStatus {
+  if (transfer.status === 'pending' && !(Date.parse(transfer.expires_at) > now)) return 'expired';
+  return transfer.status;
+}
+
+export const isOpen = (status: SiteTransferStatus) => !isTerminalSiteTransfer(status);
+
+/** Which side of a transfer an Organization is on, or null. */
+export function sideOf(transfer: Pick<SiteTransfer, 'source_org_id' | 'target_org_id'>, orgId: string): 'source' | 'target' | null {
+  if (transfer.source_org_id === orgId) return 'source';
+  if (transfer.target_org_id === orgId) return 'target';
+  return null;
+}
+
+/** Record one event in the audit trail of each Organization involved. */
+export async function recordTransferAudit(orgIds: string[], entry: Omit<SiteTransferAuditEntry, 'at' | 'delete_at'>, now = Date.now()): Promise<void> {
+  const at = new Date(now).toISOString();
+  const deleteAt = new Date(now + SITE_TRANSFER_AUDIT_RETENTION_DAYS * 86_400_000).toISOString();
+  // Sortable ids: newest last by time, unique by suffix.
+  const id = `${now.toString(36).padStart(10, '0')}-${randomUUID().slice(0, 8)}`;
+  await Promise.all([...new Set(orgIds)].map(orgId => getStore().setDoc(siteTransferPaths.auditEntry(orgId, id), { ...entry, at, delete_at: deleteAt } as unknown as Record<string, unknown>)));
+}
+
+export async function listTransferAudit(orgId: string, transferId: string): Promise<Array<Omit<SiteTransferAuditEntry, 'delete_at'> & { id: string }>> {
+  const entries = await getStore().listDocs<SiteTransferAuditEntry>(siteTransferPaths.audit(orgId), { filters: [{ field: 'transfer_id', op: '==', value: transferId }] });
+  return entries.sort((a, b) => a.id.localeCompare(b.id)).map(({ delete_at: _deleteAt, ...entry }) => { void _deleteAt; return entry; });
+}
+
+/** The live role of a person in an Organization, or null. */
+export async function liveRole(orgId: string, userId: string): Promise<MemberRole | null> {
+  if (!isIdSegment(orgId) || !isIdSegment(userId)) return null;
+  const [org, member] = await Promise.all([getStore().getDoc(paths.org(orgId)), getStore().getDoc<Member>(`${paths.members(orgId)}/${userId}`)]);
+  return org && member ? member.role : null;
+}
+
+/** The person must hold one of `roles` in the Organization right now; a platform administrator never passes here. */
+export async function assertMemberRole(actor: SiteTransferActor, orgId: string, roles: 'owner' | 'manager', refusal: string): Promise<void> {
+  if (actor.kind !== 'org_member') throw new SiteTransferError(refusal, 403, 'site_transfer_permission');
+  const role = await liveRole(orgId, actor.id);
+  const allowed = roles === 'owner' ? role === 'owner' : role !== null && roleCanManageOrganization(role);
+  if (!allowed) throw new SiteTransferError(refusal, 403, 'site_transfer_permission');
+}
+
+export async function organizationExists(orgId: unknown): Promise<{ id: string; name: string } | null> {
+  if (typeof orgId !== 'string' || !isIdSegment(orgId)) return null;
+  const org = await getStore().getDoc<{ name?: string }>(paths.org(orgId));
+  return org ? { id: orgId, name: org.name || orgId } : null;
+}
+
+/** What either party sees of a transfer. */
+export function transferView(transfer: StoredTransfer, viewerOrg: string | null, now = Date.now()) {
+  const status = effectiveStatus(transfer, now);
+  return {
+    id: transfer.id,
+    status,
+    direction: viewerOrg ? sideOf(transfer, viewerOrg) === 'source' ? 'outgoing' : 'incoming' : null,
+    source: { organization_id: transfer.source_org_id, site_id: transfer.source_site_id, site_name: transfer.source_site_name },
+    target: { organization_id: transfer.target_org_id, organization_name: transfer.target_org_name, site_id: transfer.target_site_id ?? null, hosting_group_id: transfer.target_hosting_group_id ?? null },
+    submissions: transfer.submissions,
+    digest: transfer.digest,
+    inventory: transfer.inventory,
+    created_at: transfer.created_at,
+    created_by: transfer.created_by,
+    expires_at: transfer.expires_at,
+    accepted_at: transfer.accepted_at ?? null,
+    accepted_by: transfer.accepted_by ?? null,
+    closed_at: transfer.closed_at ?? null,
+    closed_by: transfer.closed_by ?? null,
+    close_reason: transfer.close_reason ?? null,
+    operator: transfer.operator ?? null,
+    execution: transfer.execution ? {
+      step: transfer.execution.step, done: transfer.execution.done, counts: transfer.execution.counts, notes: transfer.execution.notes,
+      runs: transfer.execution.runs, started_at: transfer.execution.started_at, updated_at: transfer.execution.updated_at, waiting: transfer.execution.waiting ?? null,
+    } : null,
+    completed_at: transfer.completed_at ?? null,
+    notification: transfer.notification ?? null,
+  };
+}
+export type SiteTransferView = ReturnType<typeof transferView>;

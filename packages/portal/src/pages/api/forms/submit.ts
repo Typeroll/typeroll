@@ -54,6 +54,8 @@ import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
 import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
+import { siteTransferFrozen } from '@typeroll/shared';
+import { siteForToken } from '../../../lib/site-transfer/forwarding';
 import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays, spamRetentionFields } from '../../../lib/form-submissions';
 import {
   verifyFormToken,
@@ -228,9 +230,21 @@ export const POST: APIRoute = async (context) => {
   if (!parts) {
     return respond(wantsHtml, { error: formMessage('invalid_token', lang) }, 403, backUrl, lang);
   }
-  const { orgId, siteId, formId } = parts;
+  const { formId } = parts;
+  // A transferred site's source keeps serving its pages until the target
+  // publishes; their tokens still name the old Organization and site, and
+  // forwarding continues with the site where it is now (lib/site-transfer).
+  const located = await siteForToken<Site>(parts.orgId, parts.siteId);
+  const orgId = located?.orgId ?? parts.orgId;
+  const siteId = located?.siteId ?? parts.siteId;
+  /** True when a signed ticket or continuation names this site, by its token's identity or its current one. */
+  const sameSite = (signed: { orgId: string; siteId: string }) =>
+    (signed.orgId === orgId && signed.siteId === siteId) || (signed.orgId === parts.orgId && signed.siteId === parts.siteId);
   const store = getStore();
   lang = await siteLanguage(store, orgId, siteId);
+  if (located && siteTransferFrozen(located.site)) {
+    return respond(wantsHtml, { error: formMessage('form_busy', lang), code: 'site_transfer_in_progress' }, 503, backUrl, lang, { 'Retry-After': '120' });
+  }
   try { await assertOrganizationAccess(orgId, 'forms'); }
   catch (error) {
     if (!(error instanceof OrganizationAccessError)) throw error;
@@ -253,7 +267,7 @@ export const POST: APIRoute = async (context) => {
   // step) or the signed continuation of one of its submissions buys the same
   // budget. Tickets have their own per-address limit (api/forms/ticket.ts).
   const signedFor = (parts: { orgId: string; siteId: string; formId: string } | null) =>
-    parts !== null && parts.orgId === orgId && parts.siteId === siteId && parts.formId === formId;
+    parts !== null && sameSite(parts) && parts.formId === formId;
   const hasTicketOrState = signedFor(verifyFormTicket(data._ticket))
     || (typeof data._state === 'string' && data._state !== '' && signedFor(verifyFormState(data._state)));
   if (!hasPow && !hasTicketOrState) {
@@ -308,7 +322,7 @@ export const POST: APIRoute = async (context) => {
     };
     if (typeof postedTicket === 'string' && postedTicket) {
       ticket = verifyFormTicket(postedTicket);
-      if (!ticket || ticket.orgId !== orgId || ticket.siteId !== siteId || ticket.formId !== formId) return refuse('bad_state', 'ticket_invalid');
+      if (!ticket || !sameSite(ticket) || ticket.formId !== formId) return refuse('bad_state', 'ticket_invalid');
       const age = Date.now() - ticket.iat;
       // Sooner than any person fills a form in. The runtime waits this out itself.
       if (age < TICKET_MIN_AGE_MS) return refuse('too_fast', 'too_fast', 429);
@@ -344,7 +358,7 @@ export const POST: APIRoute = async (context) => {
   // Any form step's honeypot, named after fields the form does not have.
   const allFieldNames = form.steps.flatMap((step) => collectStepFields(step.blocks).map((field) => field.name));
   if (honeypotFilled(data, allFieldNames)) protocol.push('honeypot');
-  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
+  return handleStepsMode({ request, form, orgId, siteId, sameSite, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
     protocol, ticket, contentFilter: contentFilterEnabled(site) });
 };
 
@@ -552,6 +566,8 @@ interface StepsCtx {
   form: Form;
   orgId: string;
   siteId: string;
+  /** Whether a signed continuation names this site (forwarding after a transfer accepts the old identity). */
+  sameSite: (signed: { orgId: string; siteId: string }) => boolean;
   formId: string;
   data: Record<string, unknown>;
   wantsHtml: boolean;
@@ -571,14 +587,14 @@ interface StepsCtx {
 }
 
 async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
-  const { form, orgId, siteId, formId, data, lang } = ctx;
+  const { form, orgId, siteId, formId, data, lang, sameSite } = ctx;
   const store = getStore();
   const protocolJson = (body: unknown, status = 200) =>
     jsonCors({ v: 1, ...(body as Record<string, unknown>) }, status);
 
   if(typeof data._retry==='string') {
     const retry=verifyFormState(data._retry);
-    if(!retry||retry.step!=='$actions'||retry.orgId!==orgId||retry.siteId!==siteId||retry.formId!==formId||Date.now()-retry.iat>86_400_000)
+    if(!retry||retry.step!=='$actions'||!sameSite(retry)||retry.formId!==formId||Date.now()-retry.iat>86_400_000)
       return protocolJson({ok:false,errors:[{field:null,code:'bad_retry',message:formMessage('bad_state',lang)}]},403);
     try { const results=await completeRequiredActions(orgId,siteId,formId,retry.submissionId);const saved=await store.getDoc<{data?:Record<string,unknown>;attribution?:unknown}>(`${paths.submissions(orgId,siteId)}/${retry.submissionId}`);return protocolJson({ok:true,done:true,form_id:formId,results,...await completionExtras(ctx,retry.submissionId,results,saved?.attribution,saved?.data??{})}); }
     catch {return protocolJson({ok:false,retry:data._retry,errors:[{field:null,code:'action_incomplete',message:'Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.'}]},409);}
@@ -587,7 +603,7 @@ async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
   let state = null as ReturnType<typeof verifyFormState>;
   if (typeof data._state === 'string' && data._state) {
     state = verifyFormState(data._state);
-    if (!state || state.step==='$actions' || state.orgId !== orgId || state.siteId !== siteId || state.formId !== formId) {
+    if (!state || state.step==='$actions' || !sameSite(state) || state.formId !== formId) {
       return protocolJson({ ok: false, errors: [{ field: null, code: 'bad_state', message: formMessage('bad_state', lang) }] }, 403);
     }
     // Faster than any human moves between steps → automated.

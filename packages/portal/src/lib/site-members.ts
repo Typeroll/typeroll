@@ -23,7 +23,7 @@
 
 import crypto from 'node:crypto';
 import {
-  SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, isArchivedSite, isSiteRole, normalizeSiteCapabilities, paths,
+  SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeSiteCapabilities, paths, siteTransferFrozen,
   roleCanManageOrganization, siteMemberIndexKey,
   type Member, type MemberRole, type Organization, type Site, type SiteCapability, type SiteMember,
   type SiteMemberAuditAction, type SiteMemberAuditActor, type SiteMemberAuditEntry, type SiteMemberInvite, type SiteRole,
@@ -102,6 +102,7 @@ async function readSite({ orgId, siteId }: SiteRef): Promise<Site & { id: string
 
 function assertWritable(site: Site): void {
   if (isArchivedSite(site)) throw new SiteMemberError('This site is archived. Restore it before changing who has access.', 409, 'site_archived');
+  if (siteTransferFrozen(site)) throw new SiteMemberError(SITE_TRANSFER_FROZEN_MESSAGE, 409, 'site_transfer_in_progress');
 }
 
 // ── Input ─────────────────────────────────────────────────────────────────

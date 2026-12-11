@@ -1,0 +1,200 @@
+// The inventory of a site transfer: what moves to the target Organization,
+// what stays with the source, what is revoked and what the target has to
+// connect again, plus what blocks the transfer. Read-only.
+//
+// Both parties approve one inventory, fingerprinted as `digest`. Content
+// keeps changing while a proposal waits (pages are edited, forms receive
+// submissions), so the digest covers the decisions, not the document counts:
+// the sites, the Organizations, the submissions choice, who keeps access,
+// which keys, shares and apps are affected, and every item of the lists.
+
+import { createHash } from 'node:crypto';
+import {
+  isArchivedSite, paths, siteDnsPaths, siteTransferFrozen, siteTransferPaths,
+  type Extension, type ExtensionInstallation, type Media, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
+  type SiteTransferBlocker, type SiteTransferInventory, type SiteTransferItem, type SiteTransferSubmissions,
+} from '@typeroll/shared';
+import { getStore } from '../datastore';
+import { canonical, countTree, siteTree } from '../site-deletion';
+import { siteInviteState } from '../site-members';
+import { connectionSummary, getConnection } from '../publishing/connections';
+import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
+import { collectionHandling } from './registry';
+
+export interface TransferInventoryFacts {
+  /** Media and font records whose bytes are in the source Organization's own R2 bucket. */
+  organizationStorageRecords: number;
+  sourceStorage: { account_id: string; bucket: string } | null;
+  sourceStorageReady: boolean;
+  activeInvites: number;
+}
+
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** The site's documents by collection, from one walk of its tree. */
+function documentSummary(orgId: string, siteId: string, tree: string[]) {
+  const counts = countTree(orgId, siteId, tree);
+  const collections: Record<string, number> = {};
+  const prefix = `${paths.site(orgId, siteId)}/`;
+  for (const item of tree) {
+    const top = item.slice(prefix.length).split('/')[0]!;
+    collections[top] = (collections[top] ?? 0) + 1;
+  }
+  return { total: counts.total, collections };
+}
+
+function storedInOrganization(record: { storage?: { provider?: string; account_id?: string; bucket?: string } }): boolean {
+  return record.storage?.provider === 'organization_r2';
+}
+
+export async function buildTransferInventory(input: {
+  orgId: string;
+  site: Site & { id: string };
+  target: { id: string; name: string } | null;
+  targetOrgId: string;
+  submissions: SiteTransferSubmissions;
+  /** The transfer this inventory belongs to; an open transfer of another id blocks. */
+  transferId?: string | null;
+}): Promise<{ inventory: SiteTransferInventory; facts: TransferInventoryFacts }> {
+  const { orgId, site, target, submissions } = input;
+  const store = getStore();
+  const tree = await siteTree(orgId, site.id);
+  const documents = documentSummary(orgId, site.id, tree ?? []);
+  const [keys, shares, members, invites, installations, media, fonts, dns, releases, connection, activeTransfer] = await Promise.all([
+    store.listDocs<SiteApiKey>(paths.apiKeys(orgId, site.id)),
+    store.listDocs<SiteShare>(paths.shares(orgId, site.id)),
+    store.listDocs<SiteMember>(paths.siteMembers(orgId, site.id)),
+    store.listDocs<SiteMemberInvite>(paths.siteMemberInvites(orgId, site.id)),
+    store.listDocs<ExtensionInstallation>(paths.extensionInstallations(orgId, site.id)),
+    store.listDocs<Media>(paths.media(orgId, site.id)),
+    store.listDocs<{ storage?: Media['storage'] }>(paths.fonts(orgId, site.id)),
+    store.getDoc<{ enabled?: boolean; zone_name?: string | null }>(siteDnsPaths.settings(orgId, site.id)),
+    store.listDocs<{ site_id?: string; status?: string; steps?: { configuration?: unknown } }>(paths.domainReleases(orgId)),
+    getConnection(orgId, 'cloudflare'),
+    store.getDoc<{ transfer_id?: string }>(siteTransferPaths.active(orgId, site.id)),
+  ]);
+  const now = Date.now();
+  const activeKeys = keys.filter(key => !key.revoked_at).map(key => key.id).sort();
+  const liveShares = shares.filter(share => !share.revoked_at);
+  const pendingInvites = invites.filter(invite => siteInviteState(invite, now) === 'active');
+  const storageRecords = [...media, ...fonts].filter(storedInOrganization).length;
+  const summary = connectionSummary(connection);
+  const submissionCount = documents.collections.submissions ?? 0;
+
+  const blockers: SiteTransferBlocker[] = [];
+  if (!target) blockers.push({ code: 'target_not_found', message: `There is no Organization "${input.targetOrgId}". Ask an owner of the receiving Organization for its id (Organization settings).` });
+  else if (target.id === orgId) blockers.push({ code: 'same_organization', message: 'The site already belongs to this Organization.' });
+  if (tree === null) blockers.push({ code: 'store_cannot_enumerate', message: 'This installation\'s datastore cannot list a site\'s documents, so it cannot move a site completely.' });
+  const unknown = Object.keys(documents.collections).filter(name => collectionHandling(name, submissions) === 'unknown').sort();
+  if (unknown.length) blockers.push({ code: 'unknown_collection', message: `The site holds documents this version of Typeroll does not know how to transfer (${unknown.join(', ')}). Nothing was changed; update Typeroll or contact support.`, details: { collections: unknown } });
+  if (isArchivedSite(site)) blockers.push({ code: 'site_archived', message: 'The site is archived. Restore it before transferring it.' });
+  if (site.lifecycle?.deletion) blockers.push({ code: 'deletion_in_progress', message: 'A deletion of this site has started; it cannot be transferred.' });
+  if (siteTransferFrozen(site) && site.transfer?.id !== input.transferId) blockers.push({ code: 'transfer_in_progress', message: 'Another transfer of this site is executing.' });
+  if (activeTransfer?.transfer_id && activeTransfer.transfer_id !== input.transferId) {
+    const open = await store.getDoc<{ status?: string; expires_at?: string }>(siteTransferPaths.transfer(activeTransfer.transfer_id));
+    if (open && (open.status === 'executing' || (open.status === 'pending' && Date.parse(open.expires_at ?? '') > now))) {
+      blockers.push({ code: 'transfer_pending', message: 'This site already has an open transfer. Cancel it before proposing another.', details: { transfer_id: activeTransfer.transfer_id } });
+    }
+  }
+  if (releases.some(release => release.site_id === site.id && (release.status === 'in_progress' || release.status === 'failed') && release.steps?.configuration)) {
+    blockers.push({ code: 'domain_release_unfinished', message: 'A release of the site\'s domain did not finish. Finish it (release_site_domain) before transferring the site.' });
+  }
+  if (storageRecords > 0 && !summary.media_ready) {
+    blockers.push({ code: 'source_media_storage_unavailable', message: `${plural(storageRecords, 'file')} of this site are stored in this Organization's R2 storage, which is not connected right now. Reconnect it in Publishing so the files can be copied.` });
+  }
+
+  const moves: SiteTransferItem[] = [
+    { kind: 'content', count: documents.total, message: 'Pages, partials, menus, versions, content types, templates, block types, design, settings and revisions move with the site and keep their ids.' },
+  ];
+  if (media.length || fonts.length) moves.push({ kind: 'media', count: media.length + fonts.length, message: storageRecords
+    ? `Media and font files are copied to the target Organization's R2 storage (${plural(storageRecords, 'file')} with their prepared variants). The copies in this Organization's storage stay until you delete them.`
+    : 'Media and font records move with the site; their files are in platform storage and need no copy.' });
+  moves.push(submissions === 'follow'
+    ? { kind: 'form_submissions', count: submissionCount, message: 'Forms and their existing submissions move to the target.' }
+    : { kind: 'form_submissions', count: submissionCount, message: 'Forms move to the target. Existing submissions are exported for this Organization first and then deleted; the target starts with none.' });
+  if (members.length) moves.push({ kind: 'site_members', count: members.length, message: 'Site members keep their roles and capabilities. The target can remove them afterwards. Anyone who is already a member of the target Organization keeps access through that role instead.' });
+  if (installations.length) moves.push({ kind: 'apps', count: installations.length, name: installations.map(app => app.extension_id).sort().join(', '), message: 'App installations, their settings and credentials move with the site.' });
+  if (site.publishing_mode === 'hosted') moves.push({ kind: 'hosted_site', name: site.hosting_config?.fallback_subdomain as string | undefined, message: 'The site is served by Typeroll\'s hosting service, which keeps serving it, its platform address and any custom domain on that service, now for the target.' });
+  moves.push({ kind: 'integrations', message: 'Site integrations (email delivery, analytics settings) and the site\'s audit trails move with the site.' });
+
+  const stays: SiteTransferItem[] = [];
+  if (site.publishing_mode !== 'hosted') {
+    const generated = generatedCloudflareNames(orgId, site.id);
+    stays.push({ kind: 'published_deployment', name: site.publishing_migration?.project ?? (site.hosting_config?.pages_project as string | undefined) ?? generated.pages_project, message: 'The site\'s published deployment in this Organization\'s hosting account keeps serving the last publication, unchanged, until the target publishes the site and moves the domain. Delete it here once the target has cut over.' });
+    if (site.domain) stays.push({ kind: 'custom_domain', name: site.domain, message: `The custom domain ${site.domain}${site.domain_alias ? ` (with ${site.domain_alias})` : ''} is not moved. It keeps pointing at the deployment above until the target sets it up in its own publishing and cuts over; nothing changes for visitors before that.` });
+    if (site.git_repository || (documents.collections.deploys ?? 0) > 0) stays.push({ kind: 'git_repository', name: site.git_repository ?? generated.pages_project, message: 'The repository with the generated source stays in this Organization\'s GitHub account. The target publishes from its own.' });
+  }
+  stays.push(
+    { kind: 'connections', message: 'Organization connections (GitHub, Cloudflare), Hosting Groups, the build engine, organization API keys and billing stay with this Organization.' },
+    { kind: 'publishing_history', message: 'Deployment history and publishing state stay with this Organization and are removed from the site.' },
+    { kind: 'organization_members', message: 'Members of this Organization lose access to the site unless they are site members or members of the target.' },
+  );
+
+  const revoked: SiteTransferItem[] = [];
+  if (activeKeys.length) revoked.push({ kind: 'site_api_keys', count: activeKeys.length, name: activeKeys.join(', '), message: 'The site\'s API keys are revoked. The target creates new ones.' });
+  if (liveShares.length) revoked.push({ kind: 'shares', count: liveShares.length, name: liveShares.map(share => share.shared_with_org_id).sort().join(', '), message: 'Shares of the site with other Organizations are revoked. The target can share it again.' });
+  if (pendingInvites.length) revoked.push({ kind: 'pending_invites', count: pendingInvites.length, message: 'Pending invites stop working under this Organization; the target sends them again (same people, roles and expiry).' });
+  if (dns?.enabled) revoked.push({ kind: 'site_dns', name: dns.zone_name ?? undefined, message: 'The site\'s DNS management, bound to a zone through this Organization\'s Cloudflare connection, is unbound. Records already in the zone stay as they are.' });
+  revoked.push({ kind: 'links_and_sessions', message: 'Preview links, MCP site selections and media upload links made for the site end; people select the site again in the target.' });
+
+  const needs: SiteTransferItem[] = [];
+  if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
+  needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site until 30 days after the target first publishes it.' });
+  for (const app of installations) {
+    if (app.developer_org_id === orgId || app.developer_org_id === input.targetOrgId) {
+      needs.push({ kind: 'app_developer_preview', name: app.extension_id, message: `${app.extension_id} is developed by ${app.developer_org_id}; installed in another Organization it runs as a regular installation, not in developer preview.` });
+      continue;
+    }
+    const extension = await store.getDoc<Extension>(paths.extension(app.developer_org_id, app.extension_id));
+    if (extension?.allowed_site_ids?.length || extension?.allowed_org_ids?.length) {
+      needs.push({ kind: 'private_app', name: app.extension_id, message: `${app.extension_id} is a private app limited to named sites or Organizations. Its developer has to allow the site in the target Organization before it works there again.` });
+    }
+  }
+  if (installations.length) needs.push({ kind: 'app_bindings', message: 'Apps that keep their own records per Organization and site are told about the move; some may ask the target to connect them again.' });
+
+  const fingerprint = {
+    organization_id: orgId,
+    site: site.id,
+    site_name: site.name,
+    target_organization_id: input.targetOrgId,
+    submissions,
+    publishing_mode: site.publishing_mode ?? 'customer_git',
+    domain: site.domain ?? null,
+    members: members.map(member => `${member.id}:${member.role}:${[...(member.capabilities ?? [])].sort().join('+')}`).sort(),
+    invites: pendingInvites.map(invite => invite.id).sort(),
+    api_keys: activeKeys,
+    shares: shares.map(share => `${share.id}:${share.revoked_at ? 'revoked' : 'live'}`).sort(),
+    apps: installations.map(app => `${app.id}:${app.extension_id}`).sort(),
+    storage_copy: storageRecords > 0,
+    blockers: blockers.map(blocker => blocker.code).sort(),
+    lists: [moves, stays, revoked, needs].map(list => list.map(item => ({ kind: item.kind, name: item.name ?? null, message: item.message }))),
+  };
+  const digest = `sha256:${createHash('sha256').update(canonical(fingerprint)).digest('hex')}`;
+  const inventory: SiteTransferInventory = {
+    site: site.id,
+    site_name: site.name || site.id,
+    organization_id: orgId,
+    target_organization_id: input.targetOrgId,
+    target_organization_name: target?.name ?? input.targetOrgId,
+    submissions,
+    status: blockers.length ? 'blocked' : 'ready',
+    moves, stays, revoked, needs_reconnect: needs,
+    members: members.map(member => ({ user_id: member.id, email: member.email, role: member.role })).sort((a, b) => a.email.localeCompare(b.email)),
+    documents,
+    blockers,
+    digest,
+    message: blockers.length
+      ? 'Nothing has changed. Resolve the blockers, then read the inventory again.'
+      : 'Nothing has changed. Show this inventory to an owner of the Organization. Proposing the transfer sends it to the target Organization, which must accept the same inventory before anything moves.',
+  };
+  const first = [...media, ...fonts].find(storedInOrganization);
+  return {
+    inventory,
+    facts: {
+      organizationStorageRecords: storageRecords,
+      sourceStorage: first?.storage ? { account_id: first.storage.account_id, bucket: first.storage.bucket } : null,
+      sourceStorageReady: summary.media_ready,
+      activeInvites: pendingInvites.length,
+    },
+  };
+}

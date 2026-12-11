@@ -94,3 +94,11 @@ export function siteInviteMail(to: string, invite: { siteName: string; organizat
     'Accept the invitation', invite.url,
     'Sign in, or create a Typeroll account with this email address. The invitation can be used once and expires in a few days. If you were not expecting it, you can ignore this email.');
 }
+
+/** To the owners and administrators of the Organization a site is offered to: invite-like, it links to the review. */
+export function siteTransferMail(to: string, transfer: { siteName: string; fromOrganization: string; toOrganization: string; url: string; expiresAt: string }): AccountMail {
+  return linkMail(to, `${transfer.fromOrganization} wants to transfer ${transfer.siteName} to ${transfer.toOrganization} in Typeroll`,
+    `${transfer.fromOrganization} proposes to transfer the website ${transfer.siteName} to your Organization ${transfer.toOrganization} in Typeroll. Review what moves, what stays with ${transfer.fromOrganization} and what is revoked before you accept or decline.`,
+    'Review the transfer', transfer.url,
+    `An owner or administrator of ${transfer.toOrganization} can accept or decline it. The proposal expires on ${transfer.expiresAt.slice(0, 10)}. If you were not expecting it, you can ignore this email or decline it.`);
+}
