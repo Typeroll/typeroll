@@ -105,21 +105,30 @@ export function transferView(transfer: StoredTransfer, viewerOrg: string | null,
     execution: transfer.execution ? {
       step: transfer.execution.step, done: transfer.execution.done, counts: transfer.execution.counts, notes: transfer.execution.notes,
       runs: transfer.execution.runs, started_at: transfer.execution.started_at, updated_at: transfer.execution.updated_at, waiting: transfer.execution.waiting ?? null,
+      committed_at: transfer.execution.committed_at ?? null,
     } : null,
+    /** An executing transfer can be cancelled until it commits (revoke_access). */
+    cancellable: transfer.status === 'executing' && !transfer.execution?.committed_at && !transfer.cancel_requested,
+    cancel_requested: transfer.cancel_requested ?? null,
+    held_posts: transfer.held_posts ?? null,
+    media_sources: transfer.media_sources ?? null,
     completed_at: transfer.completed_at ?? null,
     notification: transfer.notification ?? null,
     backup: transfer.backup ? {
       ...transfer.backup,
-      // Only the source downloads it; the target sees what it holds.
+      // Only the source downloads it, and only a verified one; the target sees what it holds.
       download: viewerOrg === null || sideOf(transfer, viewerOrg) === 'source'
-        ? (transfer.backup.status === 'verified' || transfer.backup.status === 'failed') && Date.parse(transfer.backup.expires_at) > now
+        ? transfer.backup.status === 'verified' && Date.parse(transfer.backup.expires_at) > now
         : false,
+      // Submissions that moved with the site are personal data now kept by the target: in the backup, owners of the source only.
+      submissions_owner_only: transfer.submissions === 'follow',
     } : null,
     verification: transfer.verification ?? null,
     cleanup: transfer.cleanup ? {
       status: transfer.cleanup.status,
       items: transfer.cleanup.items,
       live_custom_host: transfer.cleanup.plan.live_custom_host,
+      served_hosts: transfer.cleanup.plan.served_hosts ?? (transfer.cleanup.plan.live_custom_host ? [transfer.cleanup.plan.live_custom_host] : []),
       serving_released: transfer.cleanup.serving_released ?? null,
       domain_moved_confirmed: transfer.cleanup.domain_moved_confirmed ?? null,
       next_run_at: transfer.cleanup.next_run_at ?? null,

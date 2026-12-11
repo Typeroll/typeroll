@@ -16,15 +16,24 @@
 //                        DNS records), the generated Git repository, the
 //                        site's domain host claims and its Bulk Redirect
 //                        entries. "Serves" means the target published the site
-//                        to production and, when the source served a custom
-//                        domain live, the target serves that domain now (or an
-//                        owner or administrator of the source confirmed it
-//                        moved elsewhere).
+//                        to production and serves every custom host the source
+//                        served (website, redirect and media hosts), or an
+//                        owner or administrator of the source confirmed they
+//                        moved elsewhere, and a live check found none of them
+//                        still reaching the source's deployment. Until then
+//                        the forwarding hold keeps what that deployment serves
+//                        owned by the source (Bulk Redirect entries, host claims).
 //
 // The forwarding alias (forms, analytics and apps in the source's published
 // pages) is retired SITE_TRANSFER_FORWARDING_GRACE_DAYS after the target first
-// published; the id stays reserved in the source, holding no data. The backup
-// is deleted SITE_TRANSFER_BACKUP_RETENTION_DAYS after it was taken.
+// published (and not before the serving resources went); the id stays reserved
+// in the source, holding no data. The backup is deleted
+// SITE_TRANSFER_BACKUP_RETENTION_DAYS after the transfer completed, or after
+// it was cancelled (a cancelled transfer's upkeep only does that, and delivers
+// any form post still held to the source). Form posts held after the
+// unfreeze (a request that saw the site frozen) are delivered by the upkeep.
+// When storage deletions are held on the installation
+// (TYPEROLL_SCHEDULED_WORK=hold), no file is deleted and the items wait.
 //
 // Each item records its status. Removal Typeroll cannot do (a connection the
 // source no longer has, a permission it was never given, a resource it cannot
@@ -41,7 +50,7 @@ import {
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { S3ServiceError, type S3Client } from '../net/s3';
-import { sweepPrefix } from '../net/s3-batch';
+import { SweepRefused, storageDeletesHeld, sweepPrefix } from '../net/s3-batch';
 import { ConnectionError, connectionPath, type Connection } from '../publishing/connections';
 import { storageClient } from '../publishing/media-storage';
 import { siteDomainConfigPath, getOrganizationDomains, type DomainConfiguration } from '../publishing/domain-config';
@@ -55,6 +64,8 @@ import { purgeSitePrefixes, scopeFromDomains, urlsForKey } from '../media/public
 import { SiteTransferError, readTransfer, recordTransferAudit, type StoredTransfer } from './core';
 import { deleteBackupParts } from './backup';
 import { firstPublicationAfter } from './forwarding';
+import { privatePrefix, sameLocation as sameRecordLocation, type BucketLocation } from './media-sources';
+import { checkDomainReleaseSnapshot, snapshotDomainRelease, type DomainReleaseSnapshot } from '../publishing/domain-release';
 import type { TransferIds } from './transform';
 
 const HOUR = 3_600_000;
@@ -80,6 +91,8 @@ export const siteTransferCleanupRuntime = {
   },
   pages: undefined as ((orgId: string, hostingGroupId: string) => Promise<ProviderClient>) | undefined,
   pruneBulkRedirects: async (orgId: string): Promise<boolean> => (await import('../publishing/bulk-redirects')).pruneBulkRedirects(orgId),
+  /** The live check behind confirm_domain_moved (publishing/domain-release.ts). */
+  domainMoved: (orgId: string, snapshot: DomainReleaseSnapshot) => checkDomainReleaseSnapshot(orgId, snapshot),
 };
 
 const item = (kind: SiteTransferCleanupItem['kind'], phase: SiteTransferCleanupItem['phase'], status: SiteTransferCleanupItem['status'], message: string, now: string, name?: string | null): SiteTransferCleanupItem =>
@@ -99,7 +112,7 @@ const sameBucket = (a: { account_id: string; bucket: string } | null, b: { accou
  * Read-only: it must not write beneath the source site (the verification
  * compared exactly what is there).
  */
-export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_storage'>, ids: TransferIds, source: Site & { id: string }, now: number): Promise<SiteTransferCleanup> {
+export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_storage' | 'media_sources'>, ids: TransferIds, source: Site & { id: string }, now: number): Promise<SiteTransferCleanup> {
   const at = new Date(now).toISOString();
   const store = getStore();
   const [sourceBuckets, targetBuckets, domains, deploys, githubConnection] = await Promise.all([
@@ -117,8 +130,9 @@ export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_sto
   // Original files: in the source's bucket only when they were copied out of it.
   const privateMedia = mediaId && transfer.source_storage && !sameBucket(sourceBuckets.private, targetBuckets.private) && sameBucket(sourceBuckets.private, { account_id: transfer.source_storage.account_id, bucket: transfer.source_storage.bucket })
     ? sourceBuckets.private : null;
+  const outside = transfer.media_sources?.keys_outside_prefix ?? 0;
   items.push(privateMedia
-    ? item('private_media', 'after_verification', 'pending', `The site's original files under private/media/${mediaId}/ in ${privateMedia.bucket} are deleted once the target is verified; the target has its own copies.`, at, privateMedia.bucket)
+    ? item('private_media', 'after_verification', 'pending', `The site's original files under private/media/${mediaId}/ in ${privateMedia.bucket} are deleted once the target is verified; the target has its own copies.${outside ? ` ${outside} file(s) its records named outside that prefix were copied too and stay in this Organization's bucket, because other sites may use them.` : ''}`, at, privateMedia.bucket)
     : item('private_media', 'after_verification', 'not_applicable', transfer.source_storage ? 'The target uses the same bucket, so the files stay where they are (now the target\'s).' : 'The site\'s files are in platform storage, which the target uses with the same keys; nothing of them stays with this Organization.', at));
 
   const hosted = source.publishing_mode === 'hosted';
@@ -183,12 +197,22 @@ export async function planSourceCleanup(transfer: Pick<SiteTransfer, 'source_sto
 
   const liveHost = [domains?.active?.website_host, source.domain_status === 'live' || source.domain_status === 'verified' ? source.domain : null]
     .find((host): host is string => typeof host === 'string' && Boolean(host) && !isGeneratedSiteAddress(ids.fromOrg, ids.fromSite, host)) ?? null;
+  // Every custom host the source served: all of them must reach the target (or be confirmed moved) before what serves them goes.
+  const served = new Set<string>();
+  for (const host of [liveHost, domains?.active?.website_host, ...(domains?.active?.redirect_hosts ?? []), ...(domains?.media_aliases ?? []).map(alias => (alias as { host?: string }).host),
+    source.domain_status === 'live' || source.domain_status === 'verified' ? source.domain_alias : null]) {
+    if (typeof host === 'string' && host && !host.endsWith('.pages.dev') && !isGeneratedSiteAddress(ids.fromOrg, ids.fromSite, host)) served.add(host.toLowerCase());
+  }
+  // What a later live check of the move needs. A site published before domain configurations existed has none: its hosts then come from the site document.
+  const fallback = served.size ? { desired: null, active: { website_host: liveHost ?? [...served][0]!, redirect_hosts: [...served].filter(host => host !== (liveHost ?? [...served][0])) }, media_aliases: [] } as unknown as DomainConfiguration : null;
+  const releaseConfig = domains ?? fallback;
+  const releaseSnapshot = published && releaseConfig ? await snapshotDomainRelease(ids.fromOrg, ids.fromSite, source, releaseConfig).catch(() => null) : null;
   return {
     status: 'in_progress',
     items,
     plan: {
       media_id: mediaId, private_media: privateMedia, public_media: publicMedia, pages_project: pagesProject, pages_recheck: pagesRecheck, git_repository: repository,
-      live_custom_host: liveHost?.toLowerCase() ?? null, published,
+      live_custom_host: liveHost?.toLowerCase() ?? null, served_hosts: [...served].sort(), release_snapshot: releaseSnapshot as Record<string, unknown> | null, published,
       site_domains: domains ? { desired: domains.desired, active: domains.active, published: domains.published ?? null, media_aliases: domains.media_aliases ?? [] } : null,
     },
     serving_released: null,
@@ -238,26 +262,39 @@ async function sweep(run: UpkeepRun, location: { account_id: string; bucket: str
   const others = (await sitesSharingMediaId(run.ids.fromOrg, run.ids.fromSite, mediaId)).filter(site => !(site.org_id === run.ids.toOrg && site.site_id === run.ids.toSite));
   if (others.length) return { status: 'remaining', message: `Other sites (${others.map(site => `${site.org_id}/${site.site_id}`).join(', ')}) use the media id ${mediaId}, so ${prefix} was not emptied.`, instruction: `Check which files under ${prefix} in ${location.bucket} still belong to another site before deleting them in your Cloudflare account.`, deleted: [] };
   const client = await siteTransferCleanupRuntime.bucketClient(run.ids.fromOrg, location);
-  const result = await sweepPrefix(client as never, location.bucket, prefix, { maxKeys: SWEEP_KEYS });
+  let result;
+  try { result = await sweepPrefix(client as never, location.bucket, prefix, { maxKeys: SWEEP_KEYS }); }
+  catch (error) {
+    // Refused (a prefix the guard does not accept, or deletions held on this installation): nothing was deleted.
+    if (error instanceof SweepRefused) return { status: 'pending', message: `Not deleted yet: ${error.message}`, deleted: [] };
+    throw error;
+  }
   if (result.failed.length) return { status: 'pending', message: `${result.deleted.length} files deleted, ${result.failed.length} not yet; Typeroll tries again.`, deleted: result.deleted };
-  if (result.truncated) return { status: 'pending', message: `${result.deleted.length} files deleted so far; Typeroll continues.`, deleted: result.deleted };
+  // Only a listing after the deletes that found nothing counts as removed.
+  if (!result.empty) return { status: 'pending', message: `${result.deleted.length} files deleted so far; Typeroll continues.`, deleted: result.deleted };
   return { status: 'removed', message: `Everything under ${prefix} in ${location.bucket} was deleted.`, deleted: result.deleted };
 }
 
 const storageInstruction = (location: { bucket: string } | null, prefix: string) => `Reconnect this Organization's Cloudflare storage under Publishing so Typeroll can finish, or delete ${prefix} in the bucket ${location?.bucket ?? ''} in your Cloudflare account.`;
+
+/** Every custom host the source served (older plans recorded only the website host). */
+export const servedHosts = (cleanup: SiteTransferCleanup): string[] =>
+  cleanup.plan.served_hosts?.length ? cleanup.plan.served_hosts : cleanup.plan.live_custom_host ? [cleanup.plan.live_custom_host] : [];
 
 async function servingReleased(run: UpkeepRun): Promise<SiteTransferCleanup['serving_released']> {
   if (run.cleanup.serving_released) return run.cleanup.serving_released;
   const completed = Date.parse(run.transfer.completed_at ?? run.transfer.accepted_at ?? run.transfer.created_at);
   const published = await firstPublicationAfter(run.ids.toOrg, run.ids.toSite, completed);
   if (published === null) return null;
-  const host = run.cleanup.plan.live_custom_host;
-  if (!host) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: 'The target published the site.' };
+  const hosts = servedHosts(run.cleanup);
+  if (!hosts.length) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: 'The target published the site.' };
   const domains = await getStore().getDoc<DomainConfiguration>(siteDomainConfigPath(run.ids.toOrg, run.ids.toSite));
-  const served = [domains?.active?.website_host, ...(domains?.active?.redirect_hosts ?? [])].some(value => typeof value === 'string' && value.toLowerCase() === host);
-  if (served) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: `The target published the site and serves ${host}.` };
+  const targetHosts = new Set([domains?.active?.website_host, ...(domains?.active?.redirect_hosts ?? []), ...(domains?.media_aliases ?? []).map(alias => (alias as { host?: string }).host)]
+    .filter((value): value is string => typeof value === 'string').map(value => value.toLowerCase()));
+  const missing = hosts.filter(host => !targetHosts.has(host));
+  if (!missing.length) return { at: new Date(run.now).toISOString(), reason: 'target_serves', detail: `The target published the site and serves ${hosts.join(', ')}.` };
   const confirmed = run.cleanup.domain_moved_confirmed;
-  if (confirmed) return { at: new Date(run.now).toISOString(), reason: 'confirmed', actor: confirmed.actor, detail: `The target published the site; ${host} moved, as confirmed${confirmed.detail ? `: ${confirmed.detail}` : '.'}` };
+  if (confirmed) return { at: new Date(run.now).toISOString(), reason: 'confirmed', actor: confirmed.actor, detail: `The target published the site; ${missing.join(', ')} moved, as confirmed and checked${confirmed.detail ? `: ${confirmed.detail}` : '.'}` };
   return null;
 }
 
@@ -328,7 +365,9 @@ async function retireForwarding(run: UpkeepRun, entry: SiteTransferCleanupItem):
   if (published === null) { update(run, entry, 'waiting', 'Forwarding continues until the target first publishes the site, and for 30 days after.'); return; }
   const ends = published + SITE_TRANSFER_FORWARDING_GRACE_DAYS * 86_400_000;
   if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}, ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first published.`); return; }
-  const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString() };
+  // The hold also keeps what the source's deployment serves owned; it goes only after that deployment does.
+  if (!run.cleanup.serving_released) { update(run, entry, 'waiting', 'Forwarding has ended. The reservation stays until the target serves the site and the source\'s deployment is removed.'); return; }
+  const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString(), serving_released_at: hold.serving_released_at ?? new Date(run.now).toISOString() };
   // Replaced whole: the reservation keeps no forwarding fields.
   await store.setDoc(path, retired as unknown as Record<string, unknown>);
   update(run, entry, 'removed', 'The forwarding alias was removed. The site id stays reserved in this Organization, holding no data.');
@@ -344,6 +383,41 @@ async function expireBackup(run: UpkeepRun, entry: SiteTransferCleanupItem): Pro
     run.audit.push({ event: 'backup_deleted', detail: 'The backup reached the end of its retention and was deleted.' });
     return { status: 'removed', message: 'The backup was deleted at the end of its retention.' };
   }, () => `Reconnect this Organization's Cloudflare storage so Typeroll can delete the backup, or delete ${siteTransferPaths.backupKeyPrefix(run.transfer.id)} in your bucket.`);
+}
+
+async function deliverLateHeldPosts(run: UpkeepRun): Promise<void> {
+  const { replayHeldFormPosts } = await import('./held-posts');
+  const result = await replayHeldFormPosts(run.transfer.id, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, { now: run.now }).catch(() => null);
+  if (result && (result.delivered || result.failed)) {
+    const counts = run.transfer.held_posts ?? { held: 0, delivered: 0, failed: 0 };
+    await getStore().updateDoc(siteTransferPaths.transfer(run.transfer.id), { held_posts: { ...counts, delivered: counts.delivered + result.delivered, failed: counts.failed + result.failed } });
+  }
+}
+
+/**
+ * A cancelled transfer keeps its backup for SITE_TRANSFER_BACKUP_RETENTION_DAYS
+ * after the cancellation, then deletes it; form posts still held reach the source.
+ */
+async function cancelledUpkeep(transfer: StoredTransfer, now: number, schedule: boolean): Promise<StoredTransfer> {
+  const store = getStore();
+  const { replayHeldFormPosts } = await import('./held-posts');
+  await replayHeldFormPosts(transfer.id, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, { now }).catch(() => null);
+  const backup = transfer.backup;
+  if (!backup || backup.status === 'deleted') return transfer;
+  const expiry = Date.parse(backup.expires_at);
+  if (expiry > now || storageDeletesHeld()) {
+    if (schedule) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
+    return transfer;
+  }
+  const done = await deleteBackupParts(transfer.source_org_id, transfer.id).catch(() => false);
+  if (!done) {
+    if (schedule) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
+    return transfer;
+  }
+  await store.compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(transfer.id), current => current.status === 'cancelled',
+    { backup: { ...backup, status: 'deleted', deleted_at: new Date(now).toISOString() } });
+  await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transfer.id, event: 'backup_deleted', detail: 'The backup of the cancelled transfer reached the end of its retention and was deleted.' }, now);
+  return readTransfer(transfer.id);
 }
 
 function overall(cleanup: SiteTransferCleanup): SiteTransferCleanup['status'] {
@@ -369,6 +443,7 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
   const store = getStore();
   const path = siteTransferPaths.transfer(transferId);
   const transfer = await readTransfer(transferId);
+  if (transfer.status === 'cancelled') return cancelledUpkeep(transfer, now, options.schedule !== false);
   if (transfer.status !== 'completed' || !transfer.cleanup || !transfer.target_site_id) return transfer;
   const lease = randomUUID();
   const held = await store.compareAndUpdateDoc<StoredTransfer & { upkeep_lease?: { id: string; until: number } | null }>(path,
@@ -384,10 +459,20 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
   const targetBuckets = await mediaBuckets(run.ids.toOrg);
   try {
     const documents = find('source_documents');
-    if (documents && documents.status !== 'removed') update(run, documents, 'removed', 'The site\'s documents, indexes, publishing state and DNS binding in this Organization were deleted after the target was verified.');
+    if (documents && documents.status !== 'removed') {
+      // Checked, never assumed: anything still beneath the source site is a leftover.
+      const left = typeof store.listTree === 'function' ? await store.listTree(paths.site(run.ids.fromOrg, run.ids.fromSite), { limit: 5 }) : [];
+      const siteDoc = await store.getDoc(paths.site(run.ids.fromOrg, run.ids.fromSite));
+      if (left.length || siteDoc) update(run, documents, 'remaining', `${siteDoc ? 'The site document' : ''}${siteDoc && left.length ? ' and ' : ''}${left.length ? `documents beneath it (${left.slice(0, 3).join(', ')})` : ''} are still in this Organization.`, 'Continue the transfer from Settings › Transfers, or contact support with the transfer id.');
+      else update(run, documents, 'removed', 'The site\'s documents, indexes, publishing state and DNS binding in this Organization were deleted after the target was verified.');
+    }
 
+    // Posts a request held after the unfreeze (it saw the site frozen) reach the target now.
+    await deliverLateHeldPosts(run);
+    const held = storageDeletesHeld();
     const privateMedia = find('private_media');
-    if (due(privateMedia) && run.cleanup.plan.private_media && run.cleanup.plan.media_id) {
+    if (held) for (const entry of run.cleanup.items) if (due(entry) && ['private_media', 'public_media', 'backup'].includes(entry.kind)) update(run, entry, 'pending', `Waiting: ${held}`, entry.instruction ?? null);
+    if (!held && due(privateMedia) && run.cleanup.plan.private_media && run.cleanup.plan.media_id) {
       const location = run.cleanup.plan.private_media, prefix = `private/media/${run.cleanup.plan.media_id}/`;
       await attempt(run, privateMedia, () => sweep(run, location, prefix, targetBuckets.private), () => storageInstruction(location, prefix));
     }
@@ -397,13 +482,16 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
       const released = await servingReleased(run);
       if (released) {
         run.cleanup.serving_released = released;
+        // From now on the source no longer owns what its deployment served.
+        const holdPath = siteTransferPaths.hold(run.ids.fromOrg, run.ids.fromSite);
+        await store.compareAndUpdateDoc<SiteTransferHold>(holdPath, current => current.transfer_id === run.transfer.id && !current.serving_released_at, { serving_released_at: released.at });
         run.audit.push({ event: 'serving_released', detail: released.detail ?? 'The target serves the site.', actor: released.actor ?? null });
         for (const entry of run.cleanup.items) if (entry.phase === 'after_target_serves' && entry.status === 'waiting') update(run, entry, 'pending', entry.message, entry.instruction ?? null);
       }
     }
     if (run.cleanup.serving_released) {
       const publicMedia = find('public_media');
-      if (due(publicMedia) && run.cleanup.plan.public_media && run.cleanup.plan.media_id) {
+      if (!held && due(publicMedia) && run.cleanup.plan.public_media && run.cleanup.plan.media_id) {
         const location = run.cleanup.plan.public_media, prefix = `media/${run.cleanup.plan.media_id}/`, mediaId = run.cleanup.plan.media_id;
         await attempt(run, publicMedia, async () => {
           const result = await sweep(run, location, prefix, targetBuckets.public);
@@ -435,7 +523,7 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
     const forwarding = find('forwarding_alias');
     if (forwarding && forwarding.status !== 'removed') await retireForwarding(run, forwarding);
     const backup = find('backup');
-    if (backup && backup.status !== 'removed') await expireBackup(run, backup);
+    if (!held && backup && backup.status !== 'removed') await expireBackup(run, backup);
   } finally {
     run.cleanup.status = overall(run.cleanup);
     const backupItem = find('backup');
@@ -464,13 +552,38 @@ export async function runScheduledSiteTransferUpkeep(transferId: string, now = D
   }
   const held = (transfer as StoredTransfer & { upkeep_lease?: { until: number } | null }).upkeep_lease;
   if (held && held.until > now) return held.until + 1000;
+  if (transfer.status === 'cancelled') {
+    if (!transfer.backup || transfer.backup.status === 'deleted') return null;
+    return Math.max(Date.parse(transfer.backup.expires_at), now + (storageDeletesHeld() ? SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR : 60_000));
+  }
   return transfer.cleanup?.next_run_at ? Date.parse(transfer.cleanup.next_run_at) : null;
 }
 
-/** The source confirms its custom domain no longer points at its hosting; serving resources may go once the target has published. */
+/**
+ * The source confirms its custom domains no longer point at its hosting.
+ * Checked live first (the same checks as releasing a domain,
+ * publishing/domain-release.ts): refused while any of them still reaches the
+ * source's deployment. Serving resources may then go once the target has
+ * published. Written conditionally on the cleanup read, so a concurrent
+ * upkeep's record is never overwritten with an older one.
+ */
 export async function confirmDomainMoved(transfer: StoredTransfer, actor: SiteTransferActor, detail: string | null, now = Date.now()): Promise<void> {
   if (transfer.status !== 'completed' || !transfer.cleanup) throw new SiteTransferError('The transfer has not completed.', 409, 'site_transfer_not_completed');
-  if (!transfer.cleanup.plan.live_custom_host) throw new SiteTransferError('The site served no custom domain from this Organization; nothing to confirm.', 409, 'no_custom_domain');
-  await getStore().compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(transfer.id), current => current.status === 'completed' && Boolean(current.cleanup),
-    { cleanup: { ...transfer.cleanup, domain_moved_confirmed: { at: new Date(now).toISOString(), actor, detail } } });
+  const hosts = servedHosts(transfer.cleanup);
+  if (!hosts.length) throw new SiteTransferError('The site served no custom domain from this Organization; nothing to confirm.', 409, 'no_custom_domain');
+  const snapshot = transfer.cleanup.plan.release_snapshot as DomainReleaseSnapshot | null | undefined;
+  if (!snapshot) throw new SiteTransferError(`Typeroll has no record of what ${hosts.join(', ')} served from this Organization, so it cannot check that the domain moved. Contact support with the transfer id.`, 409, 'domain_move_unverifiable');
+  const decision = await siteTransferCleanupRuntime.domainMoved(transfer.source_org_id, snapshot);
+  if (!decision.allowed) throw new SiteTransferError(`${decision.message} Confirm again once it no longer does.`, decision.status, decision.code, { ...(decision.host ? { host: decision.host } : {}), retryable: true });
+  const store = getStore();
+  const path = siteTransferPaths.transfer(transfer.id);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = await readTransfer(transfer.id);
+    if (current.status !== 'completed' || !current.cleanup) throw new SiteTransferError('The transfer has not completed.', 409, 'site_transfer_not_completed');
+    const seen = current.cleanup.updated_at;
+    const won = await store.compareAndUpdateDoc<StoredTransfer>(path, value => value.status === 'completed' && value.cleanup?.updated_at === seen,
+      { cleanup: { ...current.cleanup, domain_moved_confirmed: { at: new Date(now).toISOString(), actor, detail } } });
+    if (won) return;
+  }
+  throw new SiteTransferError('The transfer\'s cleanup changed meanwhile. Confirm again.', 409, 'site_transfer_changed', { retryable: true });
 }

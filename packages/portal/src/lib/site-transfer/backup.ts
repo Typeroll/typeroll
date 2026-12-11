@@ -1,29 +1,44 @@
 // The complete backup a site transfer takes before anything moves.
 //
-// Taken while the site is frozen (nothing writes it), before any step changes
-// either Organization: every document of the site (the site document and
-// everything beneath it: all versions and their revisions, settings, forms,
-// submissions, members and invites, installations, audit trails…) as JSON
-// lines, and every media file under the site's own storage prefixes, byte for
-// byte. The files go where the portal keeps package files
+// Taken while the site is frozen and drained (nothing writes it, no media
+// work runs), before any step changes either Organization: every document of
+// the site (the site document and everything beneath it: all versions and
+// their revisions, settings, forms, members and invites, installations, audit
+// trails…) as JSON lines, form submissions in parts of their own, and every
+// media file of the site, byte for byte: everything under the site's storage
+// prefixes, and every file a media or font record names in an Organization
+// bucket, wherever it is. The files go where the portal keeps package files
 // (packages/package-storage.ts): the source Organization's own R2 storage,
 // else the platform's private bucket, else the datastore. Each part is one
 // stored file with its sha256 and CRC-32; a record per part, in the source
 // Organization, says what it holds.
 //
+// A bucket the records name that Typeroll cannot read (not the connected
+// one, or credentials missing) fails the backup instead of being skipped.
+//
+// Part ids follow from what they hold (the documents page's position, the
+// file's bucket and key), so a slice that stops part-way and runs again
+// rewrites the same parts; the counts are taken from the part records when
+// the backup is verified, never added up in memory.
+//
 // The backup is verified before the transfer continues: every part is read
 // back and its bytes, sha256 and CRC-32 must match what was written, a
 // documents part must hold the lines it was written with, a media part must
-// have the size storage listed, and the documents must be exactly as many as
-// the frozen site holds. A failed verification stops the transfer (nothing
-// has moved yet) and the next run takes the backup again.
+// have the size storage listed; every file storage lists under the prefixes
+// and every file a record names has its part (or is recorded as missing in
+// the source), and the documents are exactly as many as the frozen site holds.
+// A failed verification stops the transfer (nothing has moved yet) and the
+// next run takes the backup again.
 //
 // Owners and administrators of the source download it (a zip, or part by
-// part); both Organizations see its summary. It is deleted automatically
-// SITE_TRANSFER_BACKUP_RETENTION_DAYS after it was taken (upkeep.ts).
+// part). When the submissions follow the site, its submission parts are for
+// owners of the source only. Both Organizations see its summary. It is
+// deleted automatically SITE_TRANSFER_BACKUP_RETENTION_DAYS after the
+// transfer completed or was cancelled (upkeep.ts).
 //
 // Bounded and resumable like the other steps: the cursor says where the
-// backup stopped (`docs:<path>`, `media:<source>:<token>`, `verify:<part>`).
+// backup stopped (`docs:<path>`, `media:<source>:<token>`,
+// `records:<collection>:<id>`, `verify:<part>`, `relist:<source>:<token>`, `final:`).
 
 import { createHash } from 'node:crypto';
 import {
@@ -31,31 +46,37 @@ import {
   type Site, type SiteTransferBackup,
 } from '@typeroll/shared';
 import { getDocuments, getStore } from '../datastore';
-import { GetObjectCommand, type S3Client } from '../net/s3';
+import { GetObjectCommand, HeadObjectCommand, S3ServiceError, type S3Client } from '../net/s3';
 import { connectionPath, type Connection } from '../publishing/connections';
 import { storageClient } from '../publishing/media-storage';
 import { chunkedDestination, chunkedFileStream, deleteChunkedFile, writeChunkedFile, type ChunkedFile } from '../packages/package-storage';
 import { crc32 } from '../packages/zip-io';
 import { siteSweepPrefixes } from '../media/site-media-sweep';
 import { SiteTransferError } from './core';
+import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 
-/** Documents in one documents part. */
+/** Documents read per documents part. */
 const DOCUMENTS_PER_PART = 50;
 /** Media objects listed per call. */
 const MEDIA_PAGE = 25;
 /** A single media file larger than this is refused (it would not fit the backup's storage either). */
 const MAX_PART_BYTES = 5 * 1024 * 1024 * 1024;
+/** Media bytes one call backs up at most (at least one file); the next call continues. */
+export const BACKUP_BYTES_PER_CALL = 256 * 1024 * 1024;
+/** Collections whose documents go into submission parts (personal data, downloaded by owners only when they follow the site). */
+export const SUBMISSION_COLLECTIONS = new Set(['submissions', 'form_webhook_deliveries']);
+const MISSING_LIMIT = 100;
 
 export interface BackupPart {
-  kind: 'documents' | 'media';
+  kind: 'documents' | 'submissions' | 'media';
   /** Documents: the part file name. Media: `<source>/<storage key>`. */
   name: string;
   file: ChunkedFile;
   crc32: number;
-  /** Documents parts: how many lines (documents), by collection. */
+  /** Documents and submissions parts: how many lines (documents), by collection. */
   documents?: number;
   collections?: Record<string, number>;
-  /** Media parts: where the file came from and the size storage listed. */
+  /** Media parts: where the file came from and its size in storage. */
   source?: { label: string; bucket: string; key: string; size: number };
   verified?: boolean;
   created_at: string;
@@ -65,34 +86,50 @@ export interface BackupPart {
 export interface BackupMediaSource {
   label: 'organization' | 'platform_private' | 'platform_managed';
   bucket: string;
+  /** Set for an Organization bucket: the records name files in it. */
+  account_id?: string;
   prefix: string;
   list(token: string | null, maxKeys: number): Promise<{ objects: Array<{ key: string; size: number }>; next: string | null }>;
   read(key: string): Promise<AsyncIterable<Uint8Array>>;
+  /** The size of one file, or null when the bucket has no such file. */
+  head(key: string): Promise<number | null>;
 }
 
-function s3Source(label: BackupMediaSource['label'], client: S3Client, bucket: string, prefix: string): BackupMediaSource {
+function s3Source(label: BackupMediaSource['label'], client: S3Client, bucket: string, prefix: string, accountId?: string): BackupMediaSource {
   return {
-    label, bucket, prefix,
+    label, bucket, prefix, ...(accountId ? { account_id: accountId } : {}),
     list: (token, maxKeys) => client.listObjects(bucket, prefix, { continuationToken: token, maxKeys }),
     async read(key) {
       const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       if (!object.Body) throw new SiteTransferError(`The file ${key} could not be read for the backup.`, 503, 'backup_media_unreadable', { retryable: true });
       return object.Body as AsyncIterable<Uint8Array>;
     },
+    async head(key) {
+      try { return Number((await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key })) as { ContentLength?: number }).ContentLength ?? 0); }
+      catch (error) { if (error instanceof S3ServiceError && error.$metadata.httpStatusCode === 404) return null; throw error; }
+    },
   };
 }
 
-/** The site's own storage prefixes that hold its original files: the Organization's private bucket and the platform's buckets. */
-async function defaultMediaSources(orgId: string, site: Site & { id: string }): Promise<BackupMediaSource[]> {
-  if (typeof site.media_id !== 'string') return [];
-  let prefixes: { public: string; private: string };
-  try { prefixes = siteSweepPrefixes(site.media_id); } catch { return []; }
+/**
+ * The site's storage: every Organization bucket its records name (each must
+ * be readable, else the backup fails) and the platform's buckets.
+ */
+async function defaultMediaSources(orgId: string, site: Site & { id: string }, storages: BucketLocation[]): Promise<BackupMediaSource[]> {
+  let prefixes: { public: string; private: string } | null = null;
+  if (typeof site.media_id === 'string') { try { prefixes = siteSweepPrefixes(site.media_id); } catch { prefixes = null; } }
   const sources: BackupMediaSource[] = [];
   const connection = await getStore().getDoc<Connection>(connectionPath(orgId, 'cloudflare'));
   const cf = connection?.cloudflare;
-  if (connection?.status === 'connected' && connection.media_ready && connection.encrypted_credentials && cf?.account_id && cf.bucket) {
-    sources.push(s3Source('organization', await storageClient(orgId, { provider: 'organization_r2', account_id: cf.account_id, bucket: cf.bucket }), cf.bucket, prefixes.private));
+  const connected = connection?.status === 'connected' && connection.media_ready && connection.encrypted_credentials && cf?.account_id && cf.bucket
+    ? { account_id: cf.account_id, bucket: cf.bucket } : null;
+  for (const storage of storages) {
+    if (!sameLocation(storage, connected)) {
+      throw new SiteTransferError(`Files of the site are in the bucket ${storage.bucket}, which this Organization's R2 connection cannot read right now${connected ? ` (it is connected to ${connected.bucket})` : ''}. Nothing has moved. Reconnect that storage in Publishing and continue the transfer, or cancel it.`, 409, 'backup_media_storage_unavailable', { retryable: true, bucket: storage.bucket });
+    }
+    sources.push(s3Source('organization', await storageClient(orgId, { provider: 'organization_r2', ...storage }), storage.bucket, prefixes?.private ?? '', storage.account_id));
   }
+  if (!prefixes) return sources;
   const accountId = process.env.R2_ACCOUNT_ID?.trim(), privateBucket = process.env.R2_PRIVATE_BUCKET?.trim(), managedBucket = process.env.R2_BUCKET?.trim();
   if (accountId && privateBucket && privateBucket !== managedBucket && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY) {
     sources.push(s3Source('platform_private', await storageClient(orgId, { provider: 'draft_r2', account_id: accountId, bucket: privateBucket }), privateBucket, prefixes.private));
@@ -104,13 +141,14 @@ async function defaultMediaSources(orgId: string, site: Site & { id: string }): 
 }
 
 export const siteTransferBackupRuntime = {
-  mediaSources: defaultMediaSources as (orgId: string, site: Site & { id: string }) => Promise<BackupMediaSource[]>,
+  mediaSources: defaultMediaSources as (orgId: string, site: Site & { id: string }, storages: BucketLocation[]) => Promise<BackupMediaSource[]>,
 };
 
 export function newBackupSummary(now: number, attempt: number, storage: SiteTransferBackup['storage']): SiteTransferBackup {
   return {
     status: 'in_progress', storage, documents: 0, collections: {}, media_objects: 0, media_bytes: 0, parts: 0, bytes: 0, digest: null, attempt,
-    created_at: new Date(now).toISOString(), verified_at: null, expires_at: new Date(now + SITE_TRANSFER_BACKUP_RETENTION_DAYS * 86_400_000).toISOString(), problems: [],
+    // Provisional: the retention counts from when the transfer completes (or is cancelled).
+    created_at: new Date(now).toISOString(), verified_at: null, expires_at: new Date(now + SITE_TRANSFER_BACKUP_RETENTION_DAYS * 86_400_000).toISOString(), missing_in_source: [], problems: [],
   };
 }
 
@@ -119,14 +157,20 @@ interface SliceInput {
   orgId: string;
   site: Site & { id: string };
   backup: SiteTransferBackup;
+  /** The Organization buckets the site's records name (found after the freeze). */
+  storages: BucketLocation[];
   cursor: string | null;
   budget: number;
   now: number;
+  byteBudget?: number;
+  /** Called after each file, so a long backup keeps its lease. */
+  heartbeat?: () => Promise<void>;
 }
 
 export interface SliceResult { done: boolean; cursor: string | null; operations: number }
 
 const textEncoder = new TextEncoder();
+const hashOf = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** Write one part from what `produce` writes; records its file, CRC-32 and facts. */
 async function writePart(input: SliceInput, partId: string, part: Omit<BackupPart, 'file' | 'crc32' | 'created_at'>, produce: (write: (bytes: Uint8Array) => Promise<void>) => Promise<void>): Promise<BackupPart> {
@@ -145,8 +189,6 @@ async function writePart(input: SliceInput, partId: string, part: Omit<BackupPar
   const file = await writer.close();
   const stored: BackupPart = { ...part, file, crc32: crc, verified: false, created_at: new Date(input.now).toISOString() };
   await getStore().setDoc(record, stored as unknown as Record<string, unknown>);
-  input.backup.parts += 1;
-  input.backup.bytes += file.bytes;
   if (input.backup.storage !== storage.provider) input.backup.storage = storage.provider;
   return stored;
 }
@@ -163,30 +205,32 @@ async function documentsSlice(input: SliceInput, after: string | null): Promise<
     const first = cursor === null;
     const docs = await getDocuments<Record<string, unknown>>(page);
     operations += Math.ceil(page.length / 64);
-    const collections: Record<string, number> = {};
-    const lines: string[] = [];
+    const groups = { documents: { lines: [] as string[], collections: {} as Record<string, number> }, submissions: { lines: [] as string[], collections: {} as Record<string, number> } };
     if (first) {
       const site = await store.getDoc<Record<string, unknown>>(sitePath);
       if (!site) throw new SiteTransferError('The site no longer exists in the source Organization.', 409, 'site_not_found');
-      lines.push(JSON.stringify({ path: '', data: site }));
-      collections[''] = 1;
+      groups.documents.lines.push(JSON.stringify({ path: '', data: site }));
+      groups.documents.collections[''] = 1;
     }
     for (const [index, path] of page.entries()) {
       const doc = docs[index];
       if (!doc) continue;
       const relative = path.slice(sitePath.length + 1);
       const top = relative.split('/')[0]!;
-      collections[top] = (collections[top] ?? 0) + 1;
-      lines.push(JSON.stringify({ path: relative, data: doc }));
+      const group = SUBMISSION_COLLECTIONS.has(top) ? groups.submissions : groups.documents;
+      group.collections[top] = (group.collections[top] ?? 0) + 1;
+      group.lines.push(JSON.stringify({ path: relative, data: doc }));
     }
-    if (lines.length) {
-      const partId = `d-${String(input.backup.parts).padStart(6, '0')}`;
-      await writePart(input, partId, { kind: 'documents', name: `documents/${partId}.jsonl`, documents: lines.length, collections }, async write => {
+    // The part id follows from the page's position: a page written again replaces its part.
+    const position = hashOf(cursor ?? '^').slice(0, 24);
+    for (const kind of ['documents', 'submissions'] as const) {
+      const { lines, collections } = groups[kind];
+      if (!lines.length) continue;
+      const partId = `${kind === 'documents' ? 'd' : 's'}-${position}`;
+      await writePart(input, partId, { kind, name: `${kind}/${partId}.jsonl`, documents: lines.length, collections }, async write => {
         for (const line of lines) await write(textEncoder.encode(`${line}\n`));
       });
       operations += 2;
-      input.backup.documents += lines.length;
-      for (const [name, count] of Object.entries(collections)) input.backup.collections[name] = (input.backup.collections[name] ?? 0) + count;
     }
     if (page.length < DOCUMENTS_PER_PART) return { done: true, cursor: 'media:0:', operations };
     cursor = page[page.length - 1]!;
@@ -194,32 +238,76 @@ async function documentsSlice(input: SliceInput, after: string | null): Promise<
   }
 }
 
-const mediaPartId = (label: string, key: string) => `m-${createHash('sha256').update(`${label}\0${key}`).digest('hex').slice(0, 32)}`;
+/** The part of one file: the id follows from where it is. */
+export const mediaPartId = (bucket: string, key: string) => `m-${hashOf(`${bucket}\0${key}`).slice(0, 32)}`;
 
-async function mediaSlice(input: SliceInput, position: string): Promise<SliceResult> {
+async function backUpObject(input: SliceInput, source: BackupMediaSource, key: string, size: number): Promise<number> {
+  const partId = mediaPartId(source.bucket, key);
+  const existing = await getStore().getDoc<BackupPart>(siteTransferPaths.backupPart(input.orgId, input.transferId, partId));
+  if (existing?.file && existing.source?.size === size) return 0;
+  const body = await source.read(key);
+  await writePart(input, partId, {
+    kind: 'media', name: `media/${source.label}/${source.bucket}/${key}`, source: { label: source.label, bucket: source.bucket, key, size },
+  }, async write => { for await (const chunk of body) await write(chunk); });
+  await input.heartbeat?.();
+  return Math.max(1, size);
+}
+
+async function mediaSlice(input: SliceInput, position: string, sources: BackupMediaSource[]): Promise<SliceResult> {
   const [indexText, token] = position.split(/:(.*)/s) as [string, string | undefined];
-  let index = Number(indexText) || 0;
-  const sources = await siteTransferBackupRuntime.mediaSources(input.orgId, input.site);
-  let operations = 1;
-  let next: string | null = token || null;
-  while (index < sources.length && operations < input.budget) {
-    const source = sources[index]!;
-    const page = await source.list(next, Math.max(1, Math.min(MEDIA_PAGE, input.budget - operations)));
-    operations++;
-    for (const object of page.objects) {
-      const body = await source.read(object.key);
-      await writePart(input, mediaPartId(source.label, object.key), {
-        kind: 'media', name: `media/${source.label}/${object.key}`, source: { label: source.label, bucket: source.bucket, key: object.key, size: object.size },
-      }, async write => { for await (const chunk of body) await write(chunk); });
-      operations += 2 + Math.ceil(object.size / (8 * 1024 * 1024));
-      input.backup.media_objects += 1;
-      input.backup.media_bytes += object.size;
-    }
-    if (page.next) next = page.next;
-    else { index++; next = null; }
+  const index = Number(indexText) || 0;
+  const source = sources[index];
+  if (!source) return { done: false, cursor: 'records:media:', operations: 1 };
+  if (!source.prefix) return { done: false, cursor: `media:${index + 1}:`, operations: 1 };
+  const page = await source.list(token || null, Math.max(1, Math.min(MEDIA_PAGE, input.budget)));
+  let operations = 2;
+  let bytes = 0;
+  for (const object of page.objects) {
+    // Over the byte budget: the next call lists the same page and skips the parts already written.
+    if (bytes >= (input.byteBudget ?? BACKUP_BYTES_PER_CALL)) return { done: false, cursor: `media:${position}`, operations };
+    const written = await backUpObject(input, source, object.key, object.size);
+    bytes += written;
+    operations += 1 + (written ? 1 + Math.ceil(object.size / (8 * 1024 * 1024)) : 0);
   }
-  if (index >= sources.length) return { done: true, cursor: 'verify:', operations };
-  return { done: false, cursor: `media:${index}:${next ?? ''}`, operations };
+  return { done: false, cursor: page.next ? `media:${index}:${page.next}` : `media:${index + 1}:`, operations };
+}
+
+/** Every file a record names in an Organization bucket has its part (or is recorded as missing in the source). */
+async function recordsSlice(input: SliceInput, position: string, sources: BackupMediaSource[]): Promise<SliceResult> {
+  const [collection, after] = position.split(/:(.*)/s) as ['media' | 'fonts', string | undefined];
+  const store = getStore();
+  const limit = 50;
+  const page = collection === 'media'
+    ? await store.listDocs<Record<string, unknown>>(paths.media(input.orgId, input.site.id), { startAfterId: after || undefined, limit })
+    : await store.listDocs<Record<string, unknown>>(paths.fonts(input.orgId, input.site.id));
+  let operations = 1;
+  let bytes = 0;
+  const missing = input.backup.missing_in_source ??= [];
+  for (const record of page) {
+    for (const object of recordObjects(collection, record)) {
+      const source = sources.find(item => item.label === 'organization' && item.account_id === object.account_id && item.bucket === object.bucket);
+      if (!source) {
+        // defaultMediaSources refuses a bucket it cannot read; a test seam may list fewer.
+        input.backup.problems.push(`${collection}/${String(record.id)} names ${object.key} in ${object.bucket}, which the backup cannot read.`);
+        continue;
+      }
+      const part = await store.getDoc<BackupPart>(siteTransferPaths.backupPart(input.orgId, input.transferId, mediaPartId(object.bucket, object.key)));
+      operations++;
+      if (part?.file) continue;
+      if (bytes >= (input.byteBudget ?? BACKUP_BYTES_PER_CALL)) return { done: false, cursor: `records:${position}`, operations };
+      const size = await source.head(object.key);
+      operations++;
+      if (size === null) {
+        const label = `${object.bucket}/${object.key}`;
+        if (!missing.includes(label) && missing.length < MISSING_LIMIT) missing.push(label);
+        continue;
+      }
+      bytes += await backUpObject(input, source, object.key, size);
+      operations += 2;
+    }
+  }
+  if (collection === 'media' && page.length === limit) return { done: false, cursor: `records:media:${String(page[page.length - 1]!.id)}`, operations };
+  return { done: false, cursor: collection === 'media' ? 'records:fonts:' : 'verify:', operations };
 }
 
 /** Read a part back: its bytes, sha256, CRC-32 and (documents) lines. */
@@ -233,7 +321,7 @@ async function readBack(orgId: string, part: BackupPart): Promise<{ bytes: numbe
     hash.update(value);
     bytes += value.byteLength;
     crc = crc32(value, crc);
-    if (part.kind === 'documents') for (const byte of value) if (byte === 10) lines++;
+    if (part.kind !== 'media') for (const byte of value) if (byte === 10) lines++;
   }
   return { bytes, sha256: hash.digest('hex'), crc32: crc, lines };
 }
@@ -247,41 +335,79 @@ async function verifySlice(input: SliceInput, after: string): Promise<SliceResul
     operations++;
     for (const part of parts) {
       last = part.id;
+      if (part.verified) continue;
       const read = await readBack(input.orgId, part).catch(error => { throw new SiteTransferError(`The backup part ${part.name} could not be read back (${error instanceof Error ? error.message : 'unknown error'}).`, 503, 'backup_unreadable', { retryable: true }); });
       operations += 1 + part.file.chunks;
       const wrong: string[] = [];
       if (read.bytes !== part.file.bytes) wrong.push(`${read.bytes} bytes instead of ${part.file.bytes}`);
       if (read.sha256 !== part.file.sha256) wrong.push('its sha256 differs');
       if (read.crc32 !== part.crc32) wrong.push('its CRC-32 differs');
-      if (part.kind === 'documents' && read.lines !== part.documents) wrong.push(`${read.lines} documents instead of ${part.documents}`);
+      if (part.kind !== 'media' && read.lines !== part.documents) wrong.push(`${read.lines} documents instead of ${part.documents}`);
       if (part.kind === 'media' && part.source && part.source.size !== read.bytes) wrong.push(`${read.bytes} bytes where storage listed ${part.source.size}`);
       if (wrong.length) input.backup.problems.push(`${part.name}: ${wrong.join(', ')}.`);
       else await store.updateDoc(`${siteTransferPaths.backupParts(input.orgId, input.transferId)}/${part.id}`, { verified: true });
+      await input.heartbeat?.();
       if (operations >= input.budget) return { done: false, cursor: `verify:${last}`, operations };
     }
     if (parts.length < 20) break;
   }
-  // Complete: as many documents as the frozen site holds, and every listed file.
-  const tree = await store.listTree!(paths.site(input.orgId, input.site.id));
-  operations++;
-  if (input.backup.documents !== tree.length + 1) input.backup.problems.push(`The backup holds ${input.backup.documents} documents; the site holds ${tree.length + 1}.`);
+  return { done: false, cursor: 'relist:0:', operations };
+}
+
+/** Every file storage lists under the site's prefixes has its part. */
+async function relistSlice(input: SliceInput, position: string, sources: BackupMediaSource[]): Promise<SliceResult> {
+  const [indexText, token] = position.split(/:(.*)/s) as [string, string | undefined];
+  const index = Number(indexText) || 0;
+  const source = sources[index];
+  if (!source) return { done: false, cursor: 'final:', operations: 1 };
+  if (!source.prefix) return { done: false, cursor: `relist:${index + 1}:`, operations: 1 };
+  const page = await source.list(token || null, 100);
+  const parts = await getDocuments<BackupPart>(page.objects.map(object => siteTransferPaths.backupPart(input.orgId, input.transferId, mediaPartId(source.bucket, object.key))));
+  for (const [i, object] of page.objects.entries()) {
+    if (!parts[i]?.file) input.backup.problems.push(`${source.bucket}/${object.key} is in storage but not in the backup.`);
+    else if (parts[i]!.source?.size !== object.size) input.backup.problems.push(`${source.bucket}/${object.key} changed in storage after it was backed up.`);
+  }
+  return { done: false, cursor: page.next ? `relist:${index}:${page.next}` : `relist:${index + 1}:`, operations: 2 + Math.ceil(page.objects.length / 64) };
+}
+
+/** The totals, from the part records; complete when the documents are as many as the frozen site holds. */
+async function finalSlice(input: SliceInput): Promise<SliceResult> {
+  const store = getStore();
   const all = await store.listDocs<BackupPart>(siteTransferPaths.backupParts(input.orgId, input.transferId));
-  const media = all.filter(part => part.kind === 'media').length;
-  if (media !== input.backup.media_objects) input.backup.problems.push(`The backup holds ${media} media files; ${input.backup.media_objects} were listed.`);
-  if (input.backup.problems.length) return { done: true, cursor: null, operations };
-  input.backup.digest = `sha256:${createHash('sha256').update(all.map(part => `${part.id}:${part.file.sha256}`).sort().join('\n')).digest('hex')}`;
-  input.backup.status = 'verified';
-  input.backup.verified_at = new Date(input.now).toISOString();
-  return { done: true, cursor: null, operations };
+  const tree = await store.listTree!(paths.site(input.orgId, input.site.id));
+  const backup = input.backup;
+  backup.documents = 0; backup.collections = {}; backup.media_objects = 0; backup.media_bytes = 0; backup.parts = all.length; backup.bytes = 0;
+  for (const part of all) {
+    backup.bytes += part.file.bytes;
+    if (!part.verified && !backup.problems.some(problem => problem.startsWith(`${part.name}:`))) backup.problems.push(`${part.name} was not read back.`);
+    if (part.kind === 'media') { backup.media_objects++; backup.media_bytes += part.source?.size ?? part.file.bytes; continue; }
+    backup.documents += part.documents ?? 0;
+    for (const [name, count] of Object.entries(part.collections ?? {})) backup.collections[name] = (backup.collections[name] ?? 0) + count;
+  }
+  if (backup.documents !== tree.length + 1) backup.problems.push(`The backup holds ${backup.documents} documents; the site holds ${tree.length + 1}.`);
+  if (backup.problems.length) return { done: true, cursor: null, operations: 3 };
+  backup.digest = `sha256:${createHash('sha256').update(all.map(part => `${part.id}:${part.file.sha256}`).sort().join('\n')).digest('hex')}`;
+  backup.status = 'verified';
+  backup.verified_at = new Date(input.now).toISOString();
+  return { done: true, cursor: null, operations: 3 };
 }
 
 /** One bounded slice of taking and verifying the backup. */
 export async function backupSlice(input: SliceInput): Promise<SliceResult> {
   const cursor = input.cursor ?? 'docs:';
   if (cursor.startsWith('docs:')) return documentsSlice(input, cursor.slice(5) || null);
-  if (cursor.startsWith('media:')) return mediaSlice(input, cursor.slice(6));
   if (cursor.startsWith('verify:')) return verifySlice(input, cursor.slice(7));
+  if (cursor.startsWith('final:')) return finalSlice(input);
+  const sources = await siteTransferBackupRuntime.mediaSources(input.orgId, input.site, input.storages);
+  if (cursor.startsWith('media:')) return mediaSlice(input, cursor.slice(6), sources);
+  if (cursor.startsWith('records:')) return recordsSlice(input, cursor.slice(8), sources);
+  if (cursor.startsWith('relist:')) return relistSlice(input, cursor.slice(7), sources);
   throw new SiteTransferError('The backup position is not one Typeroll wrote.', 409, 'backup_cursor_invalid');
+}
+
+/** The backup's part of one file, if it has one: the verification compares the copy's sha256 with it. */
+export async function backupPartOf(orgId: string, transferId: string, bucket: string, key: string): Promise<BackupPart | null> {
+  return getStore().getDoc<BackupPart>(siteTransferPaths.backupPart(orgId, transferId, mediaPartId(bucket, key)));
 }
 
 export async function listBackupParts(orgId: string, transferId: string): Promise<Array<BackupPart & { id: string }>> {

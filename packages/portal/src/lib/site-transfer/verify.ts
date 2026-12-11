@@ -11,10 +11,16 @@
 //              collection;
 //   site       the target's site document exists, frozen by this transfer,
 //              with the same name and media prefix;
-//   media      every file under the site's private prefix in the source's
-//              bucket is in the target's bucket with the same size (and the
-//              same ETag when both are a single-part MD5), and every record
-//              that needed a copy points at the target's bucket;
+//   media      per record: every media and font record of the target whose
+//              files are in an Organization bucket points at the target's
+//              bucket, and every file it names (original, variants, font
+//              files) is there with a size; a copied file's sha256, taken
+//              while it was sent, equals the backup's sha256 of the same file.
+//              Then every file storage lists under the site's prefix in each
+//              source bucket has its copy. A file a record names that the
+//              source did not have either (the backup recorded it) is noted,
+//              not failed. A file found missing or different loses its copy
+//              record, so the next copy sends it again;
 //   submissions  followed: all of them in the target; exported: the export
 //              is complete with every submission, and the target has none;
 //   members    every site member in the target, unless the target
@@ -24,9 +30,10 @@
 //
 // The report is recorded on the transfer. A failed verification removes
 // nothing: the transfer copies again from `copy_documents` on the next run
-// and verifies again. `remove_source` compares every document once more
-// before deleting it (compareDocument), so a write after the verification
-// sends the transfer back to copying instead of losing it.
+// and verifies again. Once removal has begun, a source document that changed
+// after the verification is copied to the (still frozen) target again and
+// compared once more (`reconciledTarget`) instead of going back to copying:
+// the source is then partly removed and can no longer be verified as a whole.
 
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -36,6 +43,9 @@ import { getDocuments, getStore } from '../datastore';
 import { HeadObjectCommand, S3ServiceError, type S3Client } from '../net/s3';
 import { connectionPath, type Connection } from '../publishing/connections';
 import { storageClient } from '../publishing/media-storage';
+import { backupPartOf } from './backup';
+import { forgetCopiedObject, readCopiedObject } from './media';
+import { privatePrefix, recordObjects, sameLocation, type BucketLocation } from './media-sources';
 import { isFormsSigningConfigured, signFormToken, verifyFormToken } from '../forms-signing';
 import { SiteTransferError } from './core';
 import { collectionHandling } from './registry';
@@ -45,6 +55,7 @@ import { resolveSiteForwarding } from './forwarding';
 
 const PROBLEMS = 25;
 const PAGE = 200;
+const RECORD_PAGE = 50;
 
 export interface CompareContext {
   ids: TransferIds;
@@ -90,6 +101,30 @@ export function compareDocument(ctx: CompareContext, relative: string, handling:
   return isDeepStrictEqual(normalize(top, rewriteDocument(source, ctx.ids, handling)), normalize(top, target)) ? 'matched' : 'mismatched';
 }
 
+/**
+ * The target copy a changed source document needs: the source after the
+ * transfer's rewrites, keeping what the transfer changed on purpose in the
+ * target (the bucket of a media or font record whose files were copied, an
+ * invite the transfer revoked). Null when the document must not be in the
+ * target (a site member who belongs to the target Organization).
+ */
+export function reconciledTarget(ctx: CompareContext, relative: string, handling: 'move' | 'history', source: Record<string, unknown>, previous: Record<string, unknown> | null, target: { account_id: string; bucket: string; revision?: string } | null, sources: BucketLocation[]): Record<string, unknown> | null {
+  const top = relative.split('/')[0] ?? '';
+  if (top === 'site_members' && relative.split('/').length === 2) {
+    const member = source as Partial<SiteMember>;
+    if (ctx.orgUsers.has(relative.split('/')[1]!) || ctx.orgEmails.has(String(member.email ?? '').trim().toLowerCase())) return null;
+  }
+  const next = rewriteDocument(source, ctx.ids, handling);
+  if ((top === 'media' || top === 'fonts') && next.storage && typeof next.storage === 'object') {
+    const storage = next.storage as Record<string, unknown>;
+    if (storage.provider === 'organization_r2' && target && sources.some(location => sameLocation(location, storage as BucketLocation))) {
+      next.storage = { ...storage, account_id: target.account_id, bucket: target.bucket, ...(top === 'media' && target.revision ? { generation: target.revision } : {}) };
+    }
+  }
+  if (top === 'site_member_invites' && previous?.revoked_at) { next.revoked_at = previous.revoked_at; next.revoked_by = previous.revoked_by ?? null; }
+  return next;
+}
+
 /** Replaceable in tests: how the media check reads the two buckets. */
 export const siteTransferVerifyRuntime = {
   client: (orgId: string, location: { account_id: string; bucket: string }): Promise<Pick<S3Client, 'listObjects' | 'send'>> =>
@@ -120,17 +155,17 @@ export interface VerifyInput {
   transferId: string;
   ids: TransferIds;
   submissions: SiteTransferSubmissions;
-  /** The source's bucket the files were copied from, or null when none needed a copy. */
-  sourceStorage: { account_id: string; bucket: string } | null;
+  /** The source buckets the files were copied from (found after the freeze); empty when none needed a copy. */
+  sources: BucketLocation[];
   report: SiteTransferVerification;
   cursor: string | null;
   budget: number;
   now: number;
+  /** Files the records name that the source's storage did not have (from the backup): `<bucket>/<key>`. */
+  missingInSource?: string[];
   /** Writes the forwarding hold (finalize keeps it); computed by the caller from the source site. */
   forwardingHold: () => Promise<SiteTransferHold>;
 }
-
-const etagOf = (value: unknown) => typeof value === 'string' ? value.replace(/"/g, '') : null;
 
 async function documentsPhase(input: VerifyInput, after: string | null): Promise<{ done: boolean; cursor: string; operations: number }> {
   const store = getStore();
@@ -172,54 +207,124 @@ async function documentsPhase(input: VerifyInput, after: string | null): Promise
   }
 }
 
-async function mediaPhase(input: VerifyInput, token: string): Promise<{ done: boolean; cursor: string; operations: number }> {
+type HeadResult = { ContentLength?: number; ETag?: string } | null;
+
+async function head(client: Pick<S3Client, 'send'>, bucket: string, key: string): Promise<HeadResult> {
+  try { return await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key })) as HeadResult; }
+  catch (error) { if (error instanceof S3ServiceError && error.$metadata.httpStatusCode === 404) return null; throw error; }
+}
+
+/** One file a target record names: in the target's bucket, with a size, and (when copied) the same bytes as the backup's. */
+async function checkObject(input: VerifyInput, path: string, key: string, target: BucketLocation, to: Pick<S3Client, 'send'>, missingInSource: Set<string>): Promise<number> {
   const media = input.report.media;
-  const source = input.sourceStorage;
-  if (!source) {
-    media.note = 'No file needed a copy: the site\'s files are in platform storage, which the target uses with the same keys.';
-    return { done: true, cursor: 'checks:', operations: 1 };
-  }
-  const target = await targetBucket(input.ids.toOrg);
-  if (!target) {
-    problem(input.report, { kind: 'target_storage_missing', message: 'The target Organization\'s media storage is not connected, so its copies of the files cannot be checked.' });
-    return { done: true, cursor: 'checks:', operations: 1 };
-  }
-  if (target.account_id === source.account_id && target.bucket === source.bucket) {
-    media.note = 'The source and the target use the same bucket; the files were not copied and stay where they are.';
-    return { done: true, cursor: 'checks:', operations: 1 };
-  }
-  const site = await getStore().getDoc<Site>(paths.site(input.ids.toOrg, input.ids.toSite));
-  if (!site?.media_id) { problem(input.report, { kind: 'media_prefix_missing', message: 'The target site has no media prefix to check.' }); return { done: true, cursor: 'checks:', operations: 1 }; }
-  media.checked = true;
-  const [from, to] = await Promise.all([siteTransferVerifyRuntime.client(input.ids.fromOrg, source), siteTransferVerifyRuntime.client(input.ids.toOrg, target)]);
-  const page = await from.listObjects(source.bucket, `private/media/${site.media_id}/`, { continuationToken: token || null, maxKeys: Math.max(1, Math.min(100, input.budget)) });
-  let operations = 1;
-  for (const object of page.objects) {
-    media.source_objects++;
-    let head: { ContentLength?: number; ETag?: string } | null = null;
-    try { head = await to.send(new HeadObjectCommand({ Bucket: target.bucket, Key: object.key })) as { ContentLength?: number; ETag?: string }; }
-    catch (error) { if (!(error instanceof S3ServiceError && error.$metadata.httpStatusCode === 404)) throw error; }
-    operations++;
-    if (!head) { media.missing++; problem(input.report, { kind: 'media_missing', path: object.key, message: `${object.key} is not in the target's bucket.` }); continue; }
-    if (head.ContentLength !== undefined && head.ContentLength !== object.size) {
-      media.size_mismatch++;
-      problem(input.report, { kind: 'media_size', path: object.key, message: `${object.key} has ${head.ContentLength} bytes in the target and ${object.size} in the source.` });
-      continue;
+  media.source_objects++;
+  const found = await head(to, target.bucket, key);
+  if (!found || typeof found.ContentLength !== 'number') {
+    if (!found && missingInSource.has(key)) {
+      media.note = `Files the records name that the source did not have either were not copied (the backup lists them as missing in the source), e.g. ${key}.`;
+      return 1;
     }
-    const targetTag = etagOf(head.ETag);
-    if (targetTag && !targetTag.includes('-')) {
-      const sourceHead = await from.send(new HeadObjectCommand({ Bucket: source.bucket, Key: object.key })) as { ETag?: string };
-      operations++;
-      const sourceTag = etagOf(sourceHead.ETag);
-      if (sourceTag && !sourceTag.includes('-') && sourceTag !== targetTag) {
+    media.missing++;
+    await forgetCopiedObject(input.transferId, key);
+    problem(input.report, { kind: 'media_missing', path, message: found ? `${key} in the target's bucket reports no size.` : `${key}, named by ${path}, is not in the target's bucket.` });
+    return 1;
+  }
+  const copied = input.sources.some(source => !sameLocation(source, target)) ? await readCopiedObject(input.transferId, key) : null;
+  if (copied) {
+    const part = await backupPartOf(input.ids.fromOrg, input.transferId, copied.source_bucket, key);
+    if (copied.size !== found.ContentLength) {
+      media.size_mismatch++;
+      await forgetCopiedObject(input.transferId, key);
+      problem(input.report, { kind: 'media_size', path, message: `${key} has ${found.ContentLength} bytes in the target; ${copied.size} were copied.` });
+      return 3;
+    }
+    if (!part || part.file.sha256 !== copied.sha256 || (part.source && part.source.size !== copied.size)) {
+      media.size_mismatch++;
+      await forgetCopiedObject(input.transferId, key);
+      problem(input.report, { kind: 'media_content', path, message: part ? `${key} was copied with other content than the backup holds.` : `${key} is not in the backup, so its copy cannot be compared.` });
+      return 3;
+    }
+  } else {
+    // Not recorded as copied: only right when the file was never in a source bucket.
+    for (const source of input.sources.filter(location => !sameLocation(location, target))) {
+      if (await backupPartOf(input.ids.fromOrg, input.transferId, source.bucket, key)) {
         media.size_mismatch++;
-        problem(input.report, { kind: 'media_content', path: object.key, message: `${object.key} has other content in the target than in the source.` });
-        continue;
+        problem(input.report, { kind: 'media_content', path, message: `${key} is in the target's bucket but was not recorded as copied from ${source.bucket}, so its content cannot be compared.` });
+        return 3;
       }
     }
-    media.matched++;
   }
-  return page.next ? { done: false, cursor: `media:${page.next}`, operations } : { done: true, cursor: 'checks:', operations };
+  media.matched++;
+  return 3;
+}
+
+/**
+ * The media check, per record (`media:records:<id>`, `media:fonts:`), then
+ * per listed file of each source bucket (`media:list:<source>:<token>`).
+ */
+async function mediaPhase(input: VerifyInput, position: string): Promise<{ done: boolean; cursor: string; operations: number }> {
+  const media = input.report.media;
+  const store = getStore();
+  const target = await targetBucket(input.ids.toOrg);
+  const missingInSource = new Set((input.missingInSource ?? []).map(entry => entry.slice(entry.indexOf('/') + 1)));
+  let operations = 1;
+  if (position.startsWith('records:') || position.startsWith('fonts:')) {
+    const fonts = position.startsWith('fonts:');
+    const after = fonts ? '' : position.slice(8);
+    const collection = fonts ? paths.fonts(input.ids.toOrg, input.ids.toSite) : paths.media(input.ids.toOrg, input.ids.toSite);
+    const page = fonts
+      ? await store.listDocs<Record<string, unknown>>(collection)
+      : await store.listDocs<Record<string, unknown>>(collection, { startAfterId: after || undefined, limit: RECORD_PAGE });
+    operations++;
+    let to: Pick<S3Client, 'send'> | null = null;
+    for (const record of page) {
+      const objects = recordObjects(fonts ? 'fonts' : 'media', record);
+      if (!objects.length) continue;
+      const path = `${fonts ? 'fonts' : 'media'}/${String(record.id)}`;
+      media.records_checked = (media.records_checked ?? 0) + 1;
+      media.checked = true;
+      if (!target) {
+        problem(input.report, { kind: 'target_storage_missing', message: 'The target Organization\'s media storage is not connected, so its copies of the files cannot be checked.' });
+        media.missing += objects.length;
+        continue;
+      }
+      const elsewhere = objects.find(object => !sameLocation(object, target));
+      if (elsewhere) {
+        media.missing++;
+        problem(input.report, { kind: 'media_record', path, message: `The record ${String(record.id)} still points at ${elsewhere.bucket}, not at the target's bucket.` });
+        continue;
+      }
+      to ??= await siteTransferVerifyRuntime.client(input.ids.toOrg, target);
+      for (const object of objects) operations += await checkObject(input, path, object.key, target, to, missingInSource);
+    }
+    if (!fonts && page.length === RECORD_PAGE) return { done: false, cursor: `media:records:${String(page[page.length - 1]!.id)}`, operations };
+    return { done: false, cursor: fonts ? 'media:list:0:' : 'media:fonts:', operations };
+  }
+
+  // Every file each source bucket lists under the site's prefix has its copy.
+  const [indexText, token] = position.slice(5).split(/:(.*)/s) as [string, string | undefined];
+  const index = Number(indexText) || 0;
+  const sources = input.sources.filter(source => !sameLocation(source, target));
+  const source = sources[index];
+  if (!source) {
+    if (!input.sources.length && !media.checked) media.note = 'No file needed a copy: the site\'s files are in platform storage, which the target uses with the same keys.';
+    else if (input.sources.length && !sources.length) media.note = 'The source and the target use the same bucket; the files were not copied and stay where they are.';
+    return { done: true, cursor: 'checks:', operations };
+  }
+  const site = await store.getDoc<Site>(paths.site(input.ids.toOrg, input.ids.toSite));
+  if (!site?.media_id) { problem(input.report, { kind: 'media_prefix_missing', message: 'The target site has no media prefix to check.' }); return { done: true, cursor: 'checks:', operations }; }
+  const from = await siteTransferVerifyRuntime.client(input.ids.fromOrg, source);
+  const page = await from.listObjects(source.bucket, privatePrefix(site.media_id), { continuationToken: token || null, maxKeys: Math.max(1, Math.min(100, input.budget)) });
+  operations++;
+  for (const object of page.objects) {
+    const copied = await readCopiedObject(input.transferId, object.key);
+    operations++;
+    if (!copied || copied.size !== object.size) {
+      media.missing++;
+      problem(input.report, { kind: 'media_missing', path: object.key, message: copied ? `${object.key} has ${object.size} bytes in the source; ${copied.size} were copied.` : `${object.key} in ${source.bucket} was not copied to the target.` });
+    }
+  }
+  return { done: false, cursor: page.next ? `media:list:${index}:${page.next}` : `media:list:${index + 1}:`, operations };
 }
 
 async function checksPhase(input: VerifyInput): Promise<number> {
@@ -229,19 +334,6 @@ async function checksPhase(input: VerifyInput): Promise<number> {
   report.site_document = !target ? 'missing'
     : target.transfer?.id === input.transferId && target.name === source?.name && target.media_id === source?.media_id ? 'matched' : 'mismatched';
   if (report.site_document !== 'matched') problem(report, { kind: 'site_document', message: report.site_document === 'missing' ? 'The target has no site document.' : 'The target\'s site document differs from the source (name, media prefix or transfer).' });
-
-  // Records whose files were copied point at the target's bucket.
-  if (input.sourceStorage && report.media.checked) {
-    const targetStorage = await targetBucket(ids.toOrg);
-    for (const collection of [paths.media(ids.toOrg, ids.toSite), paths.fonts(ids.toOrg, ids.toSite)]) {
-      for (const record of await store.listDocs<{ storage?: { provider?: string; account_id?: string; bucket?: string } }>(collection)) {
-        if (record.storage?.provider === 'organization_r2' && (record.storage.bucket !== targetStorage?.bucket || record.storage.account_id !== targetStorage?.account_id)) {
-          problem(report, { kind: 'media_record', path: `${collection.split('/').pop()}/${record.id}`, message: `The record ${record.id} still points at ${record.storage.bucket}, not at the target's bucket.` });
-          report.media.missing++;
-        }
-      }
-    }
-  }
 
   // Submissions, as the sender chose.
   const [sourceSubmissions, targetSubmissions] = await Promise.all([
@@ -299,7 +391,7 @@ async function checksPhase(input: VerifyInput): Promise<number> {
   }
 
   const collectionsOk = Object.values(report.collections).every(counts => counts.matched === counts.source && counts.missing === 0 && counts.mismatched === 0);
-  const mediaOk = report.media.missing === 0 && report.media.size_mismatch === 0 && !report.problems.some(item => item.kind === 'target_storage_missing' || item.kind === 'media_prefix_missing');
+  const mediaOk = report.media.missing === 0 && report.media.size_mismatch === 0 && !report.problems.some(item => item.kind === 'target_storage_missing' || item.kind === 'media_prefix_missing' || item.kind === 'media_record');
   const passed = collectionsOk && report.site_document === 'matched' && mediaOk && report.submissions.ok === true && report.members.ok === true && report.forwarding.ok === true;
   report.status = passed ? 'passed' : 'failed';
   report.finished_at = new Date(input.now).toISOString();
@@ -310,7 +402,14 @@ async function checksPhase(input: VerifyInput): Promise<number> {
 export async function verifySlice(input: VerifyInput): Promise<{ done: boolean; cursor: string | null; operations: number }> {
   const cursor = input.cursor ?? 'docs:';
   if (cursor.startsWith('docs:')) return documentsPhase(input, cursor.slice(5) || null);
-  if (cursor.startsWith('media:')) return mediaPhase(input, cursor.slice(6));
+  if (cursor.startsWith('media:')) {
+    for (let operations = 0, position = cursor.slice(6); ;) {
+      const slice = await mediaPhase(input, position || 'records:');
+      operations += slice.operations;
+      if (slice.done || operations >= input.budget) return { ...slice, operations };
+      position = slice.cursor.slice(6);
+    }
+  }
   if (cursor.startsWith('checks:')) return { done: true, cursor: null, operations: await checksPhase(input) };
   throw new SiteTransferError('The verification position is not one Typeroll wrote.', 409, 'verification_cursor_invalid');
 }

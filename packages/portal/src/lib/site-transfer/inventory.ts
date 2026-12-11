@@ -21,6 +21,7 @@ import { siteInviteState } from '../site-members';
 import { connectionSummary, getConnection } from '../publishing/connections';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { collectionHandling } from './registry';
+import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 
 export interface TransferInventoryFacts {
   /** Media and font records whose bytes are in the source Organization's own R2 bucket. */
@@ -80,6 +81,15 @@ export async function buildTransferInventory(input: {
   const pendingInvites = invites.filter(invite => siteInviteState(invite, now) === 'active');
   const storageRecords = [...media, ...fonts].filter(storedInOrganization).length;
   const summary = connectionSummary(connection);
+  // Every Organization bucket a record names (not only the first record's).
+  const buckets: BucketLocation[] = [];
+  for (const [collection, records] of [['media', media], ['fonts', fonts]] as const) {
+    for (const record of records) for (const object of recordObjects(collection, record as unknown as Record<string, unknown>)) {
+      if (!buckets.some(bucket => sameLocation(bucket, object))) buckets.push({ account_id: object.account_id, bucket: object.bucket });
+    }
+  }
+  const connectedBucket = summary.media_ready && connection.cloudflare?.account_id && connection.cloudflare.bucket ? { account_id: connection.cloudflare.account_id, bucket: connection.cloudflare.bucket } : null;
+  const unreadable = buckets.filter(bucket => !sameLocation(bucket, connectedBucket));
   const submissionCount = documents.collections.submissions ?? 0;
 
   const blockers: SiteTransferBlocker[] = [];
@@ -102,6 +112,8 @@ export async function buildTransferInventory(input: {
   }
   if (storageRecords > 0 && !summary.media_ready) {
     blockers.push({ code: 'source_media_storage_unavailable', message: `${plural(storageRecords, 'file')} of this site are stored in this Organization's R2 storage, which is not connected right now. Reconnect it in Publishing so the files can be copied.` });
+  } else if (unreadable.length) {
+    blockers.push({ code: 'source_media_storage_unavailable', message: `Files of this site are in ${unreadable.map(bucket => bucket.bucket).join(', ')}, which this Organization's R2 connection${connectedBucket ? ` (connected to ${connectedBucket.bucket})` : ''} cannot read. Move them into the connected storage (Publishing › Media storage) or reconnect that bucket, so every file can be backed up and copied.`, details: { buckets: unreadable.map(bucket => bucket.bucket) } });
   }
 
   const moves: SiteTransferItem[] = [
@@ -137,10 +149,12 @@ export async function buildTransferInventory(input: {
   if (pendingInvites.length) revoked.push({ kind: 'pending_invites', count: pendingInvites.length, message: 'Pending invites stop working under this Organization; the target sends them again (same people, roles and expiry).' });
   if (dns?.enabled) revoked.push({ kind: 'site_dns', name: dns.zone_name ?? undefined, message: 'The site\'s DNS management, bound to a zone through this Organization\'s Cloudflare connection, is unbound. Records already in the zone stay as they are.' });
   revoked.push({ kind: 'links_and_sessions', message: 'Preview links, MCP site selections and media upload links made for the site end; people select the site again in the target.' });
+  revoked.push({ kind: 'when_revoked', message: 'Access is revoked only after the target has passed verification. Until then either Organization can cancel the transfer: the target\'s copy is deleted and the site stays here, unchanged.' });
 
   const needs: SiteTransferItem[] = [];
   if (site.publishing_mode !== 'hosted') needs.push({ kind: 'publishing', message: 'The target publishes the site with its own Hosting Group and build engine. Until it does, the source\'s deployment keeps serving the last publication.' });
   needs.push({ kind: 'forms_and_analytics', message: 'Forms, analytics and apps in the pages the source still serves keep working: their requests are forwarded to the site until 30 days after the target first publishes it.' });
+  needs.push({ kind: 'while_moving', message: 'While the site moves, which can take from minutes to hours for a large site, changes and publishing wait. Form posts are received and kept, and delivered to the site when it has moved (or back here if the transfer is cancelled). Typeroll continues the transfer by itself.' });
   for (const app of installations) {
     if (app.developer_org_id === orgId || app.developer_org_id === input.targetOrgId) {
       needs.push({ kind: 'app_developer_preview', name: app.extension_id, message: `${app.extension_id} is developed by ${app.developer_org_id}; installed in another Organization it runs as a regular installation, not in developer preview.` });
@@ -156,8 +170,9 @@ export async function buildTransferInventory(input: {
   const backup: SiteTransferItem[] = [
     { kind: 'backup_documents', count: documents.total + 1, message: 'Before anything moves, Typeroll takes a complete backup of the frozen site: every document (all versions and revisions, settings, forms, submissions, members and invites, apps, audit trails) and the site document, checked by count and sha256 before the transfer continues.' },
     { kind: 'backup_media', count: media.length + fonts.length, message: 'Every media and font file under the site\'s storage prefixes, byte for byte, with its sha256.' },
-    { kind: 'backup_retention', message: `The backup is kept in this Organization's storage (or the platform's private storage) for ${SITE_TRANSFER_BACKUP_RETENTION_DAYS} days, then deleted automatically. Owners and administrators of this Organization can download it; the target sees its summary.` },
+    { kind: 'backup_retention', message: `The backup is kept in this Organization's storage (or the platform's private storage) for ${SITE_TRANSFER_BACKUP_RETENTION_DAYS} days after the transfer completes or is cancelled, then deleted automatically. Owners and administrators of this Organization can download it; the target sees its summary.` },
   ];
+  if (submissions === 'follow' && submissionCount) backup.push({ kind: 'backup_submissions', count: submissionCount, message: 'The form submissions move to the target and become its data. In the backup they are kept apart, and only owners of this Organization can download them.' });
   const removed: SiteTransferItem[] = [
     { kind: 'source_documents', count: documents.total + 1, message: 'Once the target has passed verification (every document, media file, submission, member and the forwarding compared), the site\'s documents, indexes and DNS binding are deleted here. A failed verification removes nothing.' },
   ];
@@ -210,7 +225,7 @@ export async function buildTransferInventory(input: {
     inventory,
     facts: {
       organizationStorageRecords: storageRecords,
-      sourceStorage: first?.storage ? { account_id: first.storage.account_id, bucket: first.storage.bucket } : null,
+      sourceStorage: buckets[0] ?? (first?.storage ? { account_id: first.storage.account_id, bucket: first.storage.bucket } : null),
       sourceStorageReady: summary.media_ready,
       activeInvites: pendingInvites.length,
     },

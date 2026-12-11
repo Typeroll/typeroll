@@ -276,8 +276,6 @@ describe('execution', () => {
     const { changeSiteLifecycle } = await import('../../lib/site-lifecycle');
     const frozen = (await s.getDoc<Site>(paths.site(SOURCE, SITE)))!;
     expect(await changeSiteLifecycle({ ownerOrgId: SOURCE, site: frozen, action: 'archive', actor: 'owner' })).toMatchObject({ status: 409, body: { code: 'site_transfer_in_progress' } });
-    // Cancelling is no longer possible; continuing is.
-    expect((await action('cancel', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('site_transfer_executing');
     expect((await action('continue', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('publication_in_progress');
     await s.updateDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/production`, { job_id: null });
     let reply = await action('continue', t.owner, created.json.transfer.id, {}, SOURCE);
@@ -576,7 +574,7 @@ describe('already published pages', () => {
     expect(await resolveSiteForwarding(SOURCE, SITE, now + 31 * 86_400_000)).toBeNull();
   });
 
-  it('refuses public form posts with 503 while the site is frozen', async () => {
+  it('holds public form posts while the site is frozen and delivers them to the target once it has moved', async () => {
     await seed();
     const t = await tokens();
     const s = await store();
@@ -590,8 +588,15 @@ describe('already published pages', () => {
     body.set('_protocol', '1');
     body.set('name', 'Grace');
     const posted = await submit({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.11', accept: 'application/json' }, body }) } as never) as Response;
-    expect(posted.status).toBe(503);
-    expect(posted.headers.get('retry-after')).toBe('120');
+    expect(posted.status).toBe(200);
+    expect(((await s.listDocs<{ data: { name: string } }>(paths.submissions(SOURCE, SITE))).map(item => item.data.name))).not.toContain('Grace');
+    await s.updateDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/production`, { job_id: null });
+    let reply = await action('continue', t.owner, created.json.transfer.id, {}, SOURCE);
+    for (let i = 0; i < 200 && reply.status === 202; i++) reply = await action('continue', t.owner, created.json.transfer.id, {}, SOURCE);
+    expect(reply.status).toBe(200);
+    const delivered = await s.listDocs<{ data: { name: string } }>(paths.submissions(TARGET, SITE));
+    expect(delivered.map(item => item.data.name)).toEqual(expect.arrayContaining(['Ada', 'Grace']));
+    expect((await readTransfer(t.towner, created.json.transfer.id)).json.held_posts).toMatchObject({ held: 1, delivered: 1, failed: 0 });
   });
 });
 
@@ -706,14 +711,16 @@ describe('backup, verification and removal from the source', () => {
     expect(await s.getDoc(paths.site(TARGET, SITE))).toBeNull();
     expect(await s.listDocs(paths.pages(TARGET, SITE, MAIN_VERSION_ID))).toEqual([]);
     const tree = await sourceTree();
-    expect(atVerify.backup).toMatchObject({ status: 'in_progress', documents: tree.length + 1, attempt: 1 });
+    expect(atVerify.backup).toMatchObject({ status: 'in_progress', attempt: 1 });
 
-    // A chunk of the first documents part no longer holds what was written.
-    const chunks = await s.listDocs<{ data: string }>(`${siteTransferPaths.backupPart(SOURCE, id, 'd-000000')}/bytes`);
+    // A chunk of a documents part no longer holds what was written.
+    const parts = await s.listDocs<{ kind: string }>(siteTransferPaths.backupParts(SOURCE, id));
+    const first = parts.find(part => part.kind === 'documents')!;
+    const chunks = await s.listDocs<{ data: string }>(`${siteTransferPaths.backupPart(SOURCE, id, first.id)}/bytes`);
     expect(chunks.length).toBeGreaterThan(0);
     const bytes = Buffer.from(chunks[0]!.data, 'base64');
     bytes[10] = bytes[10] === 0x41 ? 0x42 : 0x41;
-    await s.setDoc(`${siteTransferPaths.backupPart(SOURCE, id, 'd-000000')}/bytes/${chunks[0]!.id}`, { ...chunks[0], data: bytes.toString('base64') });
+    await s.setDoc(`${siteTransferPaths.backupPart(SOURCE, id, first.id)}/bytes/${chunks[0]!.id}`, { ...chunks[0], data: bytes.toString('base64') });
 
     const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
     const failed = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
@@ -790,30 +797,62 @@ describe('backup, verification and removal from the source', () => {
     await seed();
     const id = await start();
     const s = await store();
-    await runUntil(id, transfer => transfer.execution.step === 'remove_source');
-    const before = await sourceTree();
     const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const core = await import('../../lib/site-transfer/core');
+    const tamper = async (status: string) => {
+      const stored = await s.getDoc<any>(siteTransferPaths.transfer(id));
+      await s.updateDoc(siteTransferPaths.transfer(id), { verification: { ...stored.verification, status } });
+    };
 
-    // A report that did not pass never lets the removal run.
-    const stored = await s.getDoc<any>(siteTransferPaths.transfer(id));
-    await s.updateDoc(siteTransferPaths.transfer(id), { verification: { ...stored.verification, status: 'failed' } });
+    // Before the commit, a report that did not pass sends the transfer back to copy and verify.
+    await runUntil(id, transfer => transfer.execution.step === 'revoke_access');
+    const before = await sourceTree();
+    await tamper('failed');
+    const back = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect(back.status).toBe(409);
+    expect(back.body.code).toBe('site_transfer_not_verified');
+    expect((await core.readTransfer(id)).execution!.step).toBe('copy_documents');
+    expect(await sourceTree()).toEqual(before);
+
+    // After the commit, it stops for good without removing anything.
+    await runUntil(id, transfer => transfer.execution.step === 'remove_source');
+    expect((await core.readTransfer(id)).execution!.committed_at).toBeTruthy();
+    const committed = await sourceTree();
+    await tamper('failed');
     const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('site_transfer_not_verified');
-    expect(await sourceTree()).toEqual(before);
-    await runUntil(id, transfer => transfer.execution.step === 'remove_source');
+    expect((refused.body.details as { retryable?: boolean }).retryable).toBe(false);
+    expect((await core.readTransfer(id)).execution!.step).toBe('remove_source');
+    expect(await sourceTree()).toEqual(committed);
 
-    // A source document written after the verification stops the removal before anything goes.
-    await s.updateDoc(paths.page(SOURCE, SITE, 'page-5'), { title: 'Late write' });
-    const changed = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
-    expect(changed.status).toBe(409);
-    expect(changed.body.code).toBe('source_changed_after_verification');
-    expect(await sourceTree()).toEqual(before);
-    expect((await (await import('../../lib/site-transfer/core')).readTransfer(id)).execution!.step).toBe('copy_documents');
+    await tamper('passed');
+    expect((await finish(id)).status).toBe(200);
+    expect(await sourceTree()).toEqual([]);
+  });
+
+  it('brings a document written during the removal to the target before it deletes it', async () => {
+    await seed();
+    const id = await start();
+    const s = await store();
+    const core = await import('../../lib/site-transfer/core');
+    await runUntil(id, transfer => transfer.execution.step === 'remove_source' && String(transfer.execution.cursor ?? '').startsWith('delete') && transfer.execution.counts.removed >= 1);
+    const remaining = (await sourceTree()).filter(path => path.includes('/pages/'));
+    expect(remaining.length).toBeGreaterThan(0);
+    const later = remaining[remaining.length - 1]!;
+    // A late background write to a page still to be removed, and a document created meanwhile.
+    await s.updateDoc(later, { title: 'Late write' });
+    await s.setDoc(`${paths.submissions(SOURCE, SITE)}/late-1`, { form_id: 'contact', status: 'complete', data: { name: 'Late' }, created_at: '2026-03-01T00:00:00Z' });
 
     expect((await finish(id)).status).toBe(200);
-    expect(await s.getDoc(paths.page(TARGET, SITE, 'page-5'))).toMatchObject({ title: 'Late write' });
+    const targetOf = later.replace(paths.site(SOURCE, SITE), paths.site(TARGET, SITE));
+    expect(await s.getDoc(targetOf)).toMatchObject({ title: 'Late write' });
+    expect(await s.getDoc(`${paths.submissions(TARGET, SITE)}/late-1`)).toMatchObject({ data: { name: 'Late' } });
     expect(await sourceTree()).toEqual([]);
+    const done = await core.readTransfer(id);
+    expect(done.verification).toMatchObject({ status: 'passed', attempt: 1 });
+    expect(done.execution!.counts.reconciled).toBeGreaterThanOrEqual(2);
+    expect((await core.listTransferAudit(SOURCE, id)).map(entry => entry.event)).toContain('reconciled');
   });
 
   async function publishedSource() {
@@ -876,9 +915,19 @@ describe('backup, verification and removal from the source', () => {
     expect(transfer.cleanup!.status).toBe('waiting_for_target');
     expect(calls).toEqual([]);
 
-    // Only the source confirms the domain moved, and only with the domain named.
+    // Only the source confirms the domain moved, only with the domain named, and only once the live check finds it moved.
+    expect(transfer.cleanup!.plan.served_hosts).toEqual(['shop.example.test']);
+    expect(transfer.cleanup!.plan.release_snapshot).toMatchObject({ website_hosts: ['shop.example.test'] });
     expect((await action('confirm_domain_moved', t.towner, id, { confirm: true, domain: 'shop.example.test' }, TARGET)).status).toBe(403);
     expect((await action('confirm_domain_moved', t.owner, id, { confirm: true }, SOURCE)).status).toBe(400);
+    const { siteTransferCleanupRuntime } = await import('../../lib/site-transfer/upkeep');
+    const live = vi.spyOn(siteTransferCleanupRuntime, 'domainMoved').mockResolvedValue({ allowed: false, status: 409, code: 'domain_still_serving_site', message: 'shop.example.test still serves this deployment.', host: 'shop.example.test' } as never);
+    const still = await action('confirm_domain_moved', t.owner, id, { confirm: true, domain: 'shop.example.test', reason: 'Moved to another host' }, SOURCE);
+    expect(still.status).toBe(409);
+    expect(still.json.code).toBe('domain_still_serving_site');
+    expect((await core.readTransfer(id)).cleanup!.domain_moved_confirmed ?? null).toBeNull();
+    expect(calls).toEqual([]);
+    live.mockResolvedValue({ allowed: true, nothing_held: false });
     const confirmed = await action('confirm_domain_moved', t.owner, id, { confirm: true, domain: 'shop.example.test', reason: 'Moved to another host' }, SOURCE);
     expect(confirmed.status).toBe(200);
     transfer = await core.readTransfer(id);

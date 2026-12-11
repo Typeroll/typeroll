@@ -83,9 +83,12 @@ export async function submissionsExportResponse(transferId: string, orgId: strin
 /**
  * The backup a transfer took before anything moved, for the source
  * Organization only: the manifest (JSON), one part (`?part=<id>`), or the
- * whole backup as one zip (`?format=zip`). Kept until it expires.
+ * whole backup as one zip (`?format=zip`). Kept until it expires. A backup
+ * that failed its verification is not offered. When the submissions followed
+ * the site, its submission parts are for owners only (administrators get the
+ * rest, and the manifest says what was withheld).
  */
-export async function backupResponse(transferId: string, orgId: string, url: URL): Promise<Response> {
+export async function backupResponse(transferId: string, orgId: string, url: URL, role: string | null = null): Promise<Response> {
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   const refusal = (error: string, code: string, status: number) => new Response(JSON.stringify({ error, code }), { status, headers });
   const found = await transferOutcome(async () => {
@@ -102,24 +105,28 @@ export async function backupResponse(transferId: string, orgId: string, url: URL
     return refusal('This transfer has no backup to download: none was taken yet, or it expired and was deleted.', 'site_transfer_backup_not_found', 404);
   }
   if (backup.status === 'in_progress') return refusal('The backup is not complete yet. Continue the transfer.', 'site_transfer_backup_incomplete', 409);
-  const parts = await listBackupParts(orgId, transferId);
+  if (backup.status === 'failed') return refusal('This backup failed its verification, so it is not offered for download. The transfer takes the backup again before anything moves.', 'site_transfer_backup_failed', 409);
+  const all = await listBackupParts(orgId, transferId);
+  const withheld = transfer.submissions === 'follow' && role !== 'owner';
+  const parts = withheld ? all.filter(part => part.kind !== 'submissions') : all;
   const name = `${transfer.source_site_id}-backup-${transferId.slice(0, 8)}`;
   const partId = url.searchParams.get('part');
   if (partId) {
     const part = parts.find(item => item.id === partId);
+    if (!part && all.some(item => item.id === partId)) return refusal('The form submissions in this backup moved with the site; only owners of this Organization can download them.', 'site_transfer_backup_owner_only', 403);
     if (!part) return refusal('The backup has no such part.', 'not_found', 404);
     return new Response(backupPartStream(orgId, part), {
       status: 200,
       headers: {
-        'Content-Type': part.kind === 'documents' ? 'application/x-ndjson' : 'application/octet-stream',
+        'Content-Type': part.kind !== 'media' ? 'application/x-ndjson' : 'application/octet-stream',
         'Content-Length': String(part.file.bytes),
-        'Content-Disposition': `attachment; filename="${name}-${part.id}${part.kind === 'documents' ? '.jsonl' : ''}"`,
+        'Content-Disposition': `attachment; filename="${name}-${part.id}${part.kind !== 'media' ? '.jsonl' : ''}"`,
         'X-Content-SHA256': part.file.sha256,
         'Cache-Control': 'no-store',
       },
     });
   }
-  const manifest = backupManifest(backup, parts);
+  const manifest = { ...backupManifest(backup, parts), ...(withheld ? { withheld: { submissions: all.length - parts.length, reason: 'The form submissions moved with the site; only owners of this Organization can download them.' } } : {}) };
   if (url.searchParams.get('format') === 'zip') {
     const bytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
     if (!backupZipFits(parts, bytes.byteLength)) return refusal('The backup is too large for one zip. Download its parts one by one (see the manifest).', 'site_transfer_backup_too_large', 413);

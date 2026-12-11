@@ -9,12 +9,15 @@
 //     inventory: the digest it was shown must still be the site's digest.
 //     When the site's id is taken in the target, accepting needs a new id.
 //   - Either party cancels (the target declines) before execution. A pending
-//     transfer expires after SITE_TRANSFER_TTL_DAYS.
-//   - Accepting starts execution (execute.ts); either party continues it.
+//     transfer expires after SITE_TRANSFER_TTL_DAYS. An executing transfer can
+//     be cancelled by either party until it commits (revoke_access): it is
+//     rolled back (execute.ts), and the source keeps the site.
+//   - Accepting starts execution (execute.ts), which then continues by
+//     itself (scheduled work); either party can run the next part sooner.
 //     Continuing a completed transfer runs its upkeep (upkeep.ts): what is
 //     due in the source is removed and what remains is reported again. The
 //     source confirms when its custom domain moved elsewhere.
-//   - A platform administrator may view, cancel before execution, continue,
+//   - A platform administrator may view, cancel (as the parties can), continue,
 //     and execute on both parties' approval outside Typeroll or an
 //     authority's decision, with a reason and evidence, audited in both
 //     Organizations (operator-api/site-transfers.ts).
@@ -36,8 +39,8 @@ import {
   recordTransferAudit, sideOf, transferView, type StoredTransfer,
 } from './core';
 import { buildTransferInventory } from './inventory';
-import { runSiteTransfer, type RunOptions, type SiteTransferOutcome } from './execute';
-import { confirmDomainMoved, runSiteTransferUpkeep } from './upkeep';
+import { requestSiteTransferCancel, runSiteTransfer, type RunOptions, type SiteTransferOutcome } from './execute';
+import { confirmDomainMoved, runSiteTransferUpkeep, servedHosts } from './upkeep';
 
 const DAY = 86_400_000;
 const REASON_MAX = 500;
@@ -273,7 +276,8 @@ export async function acceptSiteTransfer(input: {
   if (!target) throw new SiteTransferError('The receiving Organization no longer exists.', 409, 'target_not_found');
   const { inventory, facts } = await buildTransferInventory({ orgId: transfer.source_org_id, site, target, targetOrgId: transfer.target_org_id, submissions: transfer.submissions, transferId: transfer.id });
   if (inventory.blockers.length) throw new SiteTransferError('The transfer cannot start right now. Nothing was changed.', 409, 'site_transfer_blocked', { blockers: inventory.blockers });
-  if (inventory.digest !== transfer.digest && !input.operator) {
+  // The operator too: both parties approved exactly this inventory, not whatever the site holds now.
+  if (inventory.digest !== transfer.digest) {
     throw new SiteTransferError('The site changed since the transfer was proposed (people, keys, shares, apps, domain or the lists differ). Nothing was changed. Ask the source Organization to cancel and propose it again.', 409, 'site_transfer_inventory_changed', { proposed_digest: transfer.digest, current_digest: inventory.digest });
   }
 
@@ -367,6 +371,10 @@ export async function continueSiteTransfer(input: { transferId: string; orgId: s
     const fresh = await runSiteTransferUpkeep(transfer.id);
     return { status: 200, body: { status: 'completed', transfer: transferView(fresh, input.orgId), message: cleanupMessage(fresh) } };
   }
+  if (transfer.status === 'cancelled') {
+    const fresh = await runSiteTransferUpkeep(transfer.id);
+    return { status: 200, body: { status: 'cancelled', transfer: transferView(fresh, input.orgId), message: 'The transfer was cancelled; nothing of the site moved.' } };
+  }
   // Pending invites are sent by the target's people only.
   const inviteActor = input.orgId === transfer.target_org_id ? input.inviteActor ?? null : null;
   return runSiteTransfer(transfer.id, { ...input.run, viewerOrg: input.orgId, inviteActor });
@@ -396,13 +404,14 @@ export async function confirmSiteTransferDomainMoved(input: { transferId: string
     await assertMemberRole(input.actor, input.orgId, 'manager', 'Only owners and administrators of the sending Organization can confirm that the domain moved.');
   }
   const value = (input.body ?? {}) as Record<string, unknown>;
-  const host = transfer.cleanup?.plan.live_custom_host ?? null;
+  const hosts = transfer.cleanup ? servedHosts(transfer.cleanup) : [];
+  const host = hosts[0] ?? null;
   if (value.confirm !== true || (host && value.domain !== host)) {
-    throw new SiteTransferError(`Confirm with { "confirm": true, "domain": "${host ?? ''}" } once the domain no longer points at this Organization's deployment. Its Pages project and repository are deleted once the target has published.`, 400, 'confirmation_required', { domain: host });
+    throw new SiteTransferError(`Confirm with { "confirm": true, "domain": "${host ?? ''}" } once ${hosts.length > 1 ? `${hosts.join(', ')} no longer point` : 'the domain no longer points'} at this Organization's deployment. Typeroll checks that live first. Its Pages project and repository are deleted once the target has published.`, 400, 'confirmation_required', { domain: host, hosts });
   }
   const now = input.now ?? Date.now();
   await confirmDomainMoved(transfer, input.actor, reasonOf(value.reason) || null, now);
-  await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transfer.id, event: 'serving_released', actor: input.actor, detail: `${host} confirmed as moved${reasonOf(value.reason) ? `: ${reasonOf(value.reason)}` : '.'}` }, now);
+  await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transfer.id, event: 'serving_released', actor: input.actor, detail: `${hosts.join(', ')} confirmed as moved and checked live${reasonOf(value.reason) ? `: ${reasonOf(value.reason)}` : '.'}` }, now);
   const fresh = await runSiteTransferUpkeep(transfer.id, { now });
   return { status: 200, body: { status: 'completed', transfer: transferView(fresh, input.orgId, now), message: cleanupMessage(fresh) } };
 }
@@ -411,7 +420,7 @@ async function close(transfer: StoredTransfer, status: 'declined' | 'cancelled',
   const current = effectiveStatus(transfer, now);
   if (current === 'expired') { await persistExpiry(transfer, now); throw new SiteTransferError('This transfer already expired.', 409, 'site_transfer_expired'); }
   if (current !== 'pending') {
-    throw new SiteTransferError(current === 'executing' ? 'This transfer is executing and can no longer be cancelled; continue it to finish.' : `This transfer is already ${current}.`, 409, `site_transfer_${current}`);
+    throw new SiteTransferError(current === 'executing' ? 'This transfer is executing; only either Organization can cancel it, not decline it.' : `This transfer is already ${current}.`, 409, `site_transfer_${current}`);
   }
   const won = await getStore().compareAndUpdateDoc<SiteTransfer>(siteTransferPaths.transfer(transfer.id), value => value.status === 'pending',
     { status, closed_at: new Date(now).toISOString(), closed_by: actor, close_reason: reason || null });
@@ -429,7 +438,12 @@ export async function declineSiteTransfer(input: { transferId: string; orgId: st
   return close(transfer, 'declined', input.actor, reasonOf((input.body as Record<string, unknown> | undefined)?.reason), input.now ?? Date.now());
 }
 
-/** Cancel before execution: an owner or administrator of either Organization, or (with `operator`) the platform. */
+/**
+ * Cancel: an owner or administrator of either Organization, or (with
+ * `operator`) the platform. Before execution it closes the proposal; while it
+ * executes, until it commits, the transfer is rolled back (the target's copy
+ * deleted, the source unfrozen, held form posts delivered to the source).
+ */
 export async function cancelSiteTransfer(input: { transferId: string; orgId: string | null; actor: SiteTransferActor; body?: unknown; now?: number; operator?: boolean }): Promise<SiteTransferOutcome> {
   const transfer = await readTransfer(input.transferId);
   if (!input.operator) {
@@ -438,7 +452,12 @@ export async function cancelSiteTransfer(input: { transferId: string; orgId: str
   }
   const reason = reasonOf((input.body as Record<string, unknown> | undefined)?.reason);
   if (input.operator && !reason) throw new SiteTransferError('A reason is required.', 400, 'reason_required');
-  return close(transfer, 'cancelled', input.actor, reason, input.now ?? Date.now());
+  const now = input.now ?? Date.now();
+  if (transfer.status === 'executing') {
+    await requestSiteTransferCancel(transfer.id, input.actor, reason || null, now);
+    return runSiteTransfer(transfer.id, { viewerOrg: input.orgId });
+  }
+  return close(transfer, 'cancelled', input.actor, reason, now);
 }
 
 /** For the operator: a transfer with its audit, whichever Organization asks. */

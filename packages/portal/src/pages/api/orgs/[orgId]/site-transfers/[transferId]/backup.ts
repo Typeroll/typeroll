@@ -9,5 +9,5 @@ import { backupResponse } from '../../../../../../lib/site-transfer/routes';
 export const GET: APIRoute = async ({ cookies, params, url }) => {
   const guard = await requireMemberManager(cookies, params.orgId);
   if (!guard.ok) return guard.response;
-  return backupResponse(params.transferId ?? '', guard.value.orgId, url);
+  return backupResponse(params.transferId ?? '', guard.value.orgId, url, guard.value.role);
 };

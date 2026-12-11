@@ -12,5 +12,5 @@ import { requireTransferManager } from '../../../../../../lib/site-transfer/api-
 export const GET: APIRoute = async ({ request, params, url }) => {
   const guard = await requireTransferManager(request);
   if (!guard.ok) return guard.response;
-  return withApiIdentity(guard.value.ctx, await backupResponse(params.transferId ?? '', guard.value.ctx.tokenOrgId, url));
+  return withApiIdentity(guard.value.ctx, await backupResponse(params.transferId ?? '', guard.value.ctx.tokenOrgId, url, guard.value.person.role));
 };

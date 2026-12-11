@@ -22,6 +22,8 @@ export const SITE_TRANSFER_EXPORT_RETENTION_DAYS = 90;
 export const SITE_TRANSFER_BACKUP_RETENTION_DAYS = 30;
 /** How often a completed transfer looks again at what is left in the source (waiting for the target, retries). */
 export const SITE_TRANSFER_UPKEEP_INTERVAL_HOURS = 6;
+/** How soon the platform continues an executing transfer by itself after a slice (no one has to keep calling continue). */
+export const SITE_TRANSFER_CONTINUE_SECONDS = 30;
 
 export type SiteTransferStatus = 'pending' | 'executing' | 'completed' | 'declined' | 'cancelled' | 'expired';
 export const SITE_TRANSFER_TERMINAL: readonly SiteTransferStatus[] = ['completed', 'declined', 'cancelled', 'expired'];
@@ -36,12 +38,14 @@ export const isSiteTransferSubmissions = (value: unknown): value is SiteTransfer
 /**
  * The execution steps, in order. Each is recorded on the transfer when done,
  * so a retry continues. Backup → copy → verify → remove: nothing in either
- * Organization changes before the backup is verified (`backup`), and nothing
- * is removed from the source before the target is verified (`verify`).
+ * Organization changes before the backup is verified (`backup`), nothing in
+ * the source changes before the target is verified (`verify`), and nothing
+ * irreversible happens before `revoke_access`. Until then the transfer can be
+ * cancelled: the target's copy is deleted and the source unfrozen.
  */
 export const SITE_TRANSFER_STEPS = [
-  'freeze', 'drain', 'backup', 'export_submissions', 'revoke_access', 'copy_documents',
-  'copy_media', 'write_site', 'write_indexes', 'verify', 'remove_source', 'finalize', 'hooks', 'unfreeze',
+  'freeze', 'drain', 'backup', 'export_submissions', 'copy_documents', 'copy_media', 'write_site',
+  'write_indexes', 'verify', 'revoke_access', 'remove_source', 'finalize', 'unfreeze', 'hooks',
 ] as const;
 export type SiteTransferStep = typeof SITE_TRANSFER_STEPS[number];
 
@@ -104,13 +108,14 @@ export interface SiteTransferInventory {
 }
 
 export interface SiteTransferExecution {
-  step: SiteTransferStep | 'done';
+  /** `rollback` while a cancelled transfer is being undone. */
+  step: SiteTransferStep | 'rollback' | 'done';
   done: SiteTransferStep[];
   /** Position within the current step (a document path or storage key), so a retry continues there. */
   cursor?: string | null;
   /** The source site's store object id, kept by the target. Null when the store has no site objects. */
   uid?: string | null;
-  counts: { copied: number; removed: number; media_objects: number; media_records: number; exported: number };
+  counts: { copied: number; removed: number; media_objects: number; media_records: number; exported: number; reconciled?: number };
   /** Short facts about what the execution did, shown to both parties. */
   notes: string[];
   runs: number;
@@ -120,6 +125,18 @@ export interface SiteTransferExecution {
   updated_at: string;
   /** The last refusal that stopped a run (a publication still running, storage unreachable…). */
   waiting?: { code: string; message: string; at: string } | null;
+  /** When the transfer passed the point of no return (`revoke_access` started); it cannot be cancelled after this. */
+  committed_at?: string | null;
+}
+
+/** The Organization R2 buckets holding files of the site, found after the freeze from every media and font record. */
+export interface SiteTransferMediaSources {
+  storages: Array<{ account_id: string; bucket: string }>;
+  /** Media and font records stored in an Organization bucket. */
+  records: number;
+  /** Their files outside the site's private prefix (`private/media/{media_id}/`), copied one by one. */
+  keys_outside_prefix: number;
+  scanned_at: string;
 }
 
 /** The complete backup of the site, taken while it is frozen and before anything moves. */
@@ -142,6 +159,8 @@ export interface SiteTransferBackup {
   verified_at?: string | null;
   expires_at: string;
   deleted_at?: string | null;
+  /** Files a record names that were not in the source's storage when the backup was taken (nothing to copy). */
+  missing_in_source?: string[];
   problems: string[];
 }
 
@@ -156,7 +175,7 @@ export interface SiteTransferVerification {
   /** Per site collection: documents in the source, in the target, and how many matched after the transfer's own rewrites. */
   collections: Record<string, SiteTransferVerificationCollection>;
   site_document: 'matched' | 'missing' | 'mismatched' | null;
-  media: { checked: boolean; source_objects: number; matched: number; missing: number; size_mismatch: number; note?: string | null };
+  media: { checked: boolean; source_objects: number; matched: number; missing: number; size_mismatch: number; records_checked?: number; note?: string | null };
   submissions: { choice: SiteTransferSubmissions; source: number; target: number; exported: number | null; ok: boolean | null };
   members: { source: number; target: number; via_organization: number; ok: boolean | null };
   forwarding: { forms_checked: number; ok: boolean | null; note?: string | null };
@@ -196,6 +215,10 @@ export interface SiteTransferCleanup {
     pages_recheck?: { hosting_group_id: string } | null;
     /** The custom domain the source served live; serving resources wait until the target serves it. */
     live_custom_host: string | null;
+    /** Every custom host the source served (website, redirect and media hosts); serving resources wait until the target serves all of them. */
+    served_hosts?: string[];
+    /** What the live check of `confirm_domain_moved` compares against: the source's own publications and Pages projects. */
+    release_snapshot?: Record<string, unknown> | null;
     published: boolean;
     /** The source site's domain configuration, for purging cached copies of its public media. */
     site_domains?: Record<string, unknown> | null;
@@ -243,6 +266,12 @@ export interface SiteTransfer {
   verification?: SiteTransferVerification | null;
   cleanup?: SiteTransferCleanup | null;
   completed_at?: string | null;
+  /** Found after the freeze: the source buckets the files are copied from. */
+  media_sources?: SiteTransferMediaSources | null;
+  /** Someone asked to cancel the executing transfer; the next run rolls it back. */
+  cancel_requested?: { at: string; actor: SiteTransferActor; reason?: string | null } | null;
+  /** Form posts received while the site was frozen, kept and then delivered to where the site is. */
+  held_posts?: { held: number; delivered: number; failed: number } | null;
   /** Mail to the target's owners and administrators when the transfer was proposed. */
   notification?: { sent: number; status: 'sent' | 'not_configured' | 'failed' | 'none' } | null;
 }
@@ -274,6 +303,14 @@ export interface SiteTransferHold {
   completed_at?: string;
   /** Forwarding only: when forwarding ends; set once the target has published. */
   retire_after?: string | null;
+  /**
+   * Forwarding only: what the source's deployment still serves, so the source
+   * keeps owning it (Bulk Redirect entries, domain host claims) after its site
+   * document is gone, until the target serves the site.
+   */
+  serving?: { domain_config: Record<string, unknown> | null; version_ids: string[]; site_label: string | null } | null;
+  /** Forwarding only: when the target took over what the source served (or the source confirmed it moved). */
+  serving_released_at?: string | null;
 }
 
 export const SITE_TRANSFER_FROZEN_MESSAGE =
@@ -303,12 +340,19 @@ export const siteTransferPaths = {
   backupKeyPrefix: (transferId: string) => `private/site-transfer-backups/${transferId}/`,
   /** The source of the scheduled upkeep of a transfer (cleanup in the source, backup expiry). */
   upkeep: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_upkeep/${transferId}`,
+  /** The source of the scheduled continuation of an executing transfer. */
+  run: (orgId: string, transferId: string) => `organizations/${orgId}/site_transfer_run/${transferId}`,
+  /** Per copied file: its key, size and the sha256 of the bytes sent to the target. */
+  copiedObjects: (transferId: string) => `site_transfers/${transferId}/copied_objects`,
+  /** Form posts received while the site was frozen. */
+  heldPosts: (transferId: string) => `site_transfers/${transferId}/held_posts`,
 };
 
 export interface SiteTransferAuditEntry {
   transfer_id: string;
   event: 'created' | 'accepted' | 'declined' | 'cancelled' | 'expired' | 'step' | 'completed' | 'refused' | 'operator_executed'
-    | 'backup_verified' | 'backup_failed' | 'verified' | 'verification_failed' | 'serving_released' | 'cleanup' | 'backup_deleted';
+    | 'backup_verified' | 'backup_failed' | 'verified' | 'verification_failed' | 'serving_released' | 'cleanup' | 'backup_deleted'
+    | 'reconciled' | 'cancel_requested' | 'rolled_back' | 'held_posts_delivered';
   step?: SiteTransferStep | null;
   actor?: SiteTransferActor | null;
   detail?: string | null;
