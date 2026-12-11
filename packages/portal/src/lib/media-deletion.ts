@@ -47,15 +47,28 @@ import {
 import { assertNoDanglingPointers, forwardSources, pointerFields, validateDeleteTargets, type MediaDeleteOptions } from './media/forwarding';
 import { getSiteDomains } from './publishing/domain-config';
 
+/**
+ * Where a migrated record's earlier copy sat in the platform's managed bucket,
+ * from before organizations had their own storage (media-migration.ts records
+ * it as `migration_source` with provider `legacy_r2`). It is removed with the
+ * platform's managed credentials, and only from the bucket the record names.
+ */
+export interface LegacyPlatformLocation {
+  provider: 'legacy_r2';
+  account_id: string;
+  bucket: string;
+}
+
 /** One object to remove, and where it lives. */
 export interface MediaObject {
   key: string;
   /**
    * `null` means the platform-managed public bucket, addressed through the
    * R2_* environment. Objects predating the `storage` field live there and
-   * carry no location of their own.
+   * carry no location of their own. `legacy_r2` is the same managed storage,
+   * recorded explicitly by a migration, and must match the configured bucket.
    */
-  location: NonNullable<Media['storage']> | null;
+  location: NonNullable<Media['storage']> | LegacyPlatformLocation | null;
   /** Which field produced this key — surfaced in results so a failure is diagnosable. */
   source: 'storage' | 'r2_key' | 'migration_source' | 'variant';
 }
@@ -87,15 +100,21 @@ export function mediaObjects(media: Media): MediaObject[] {
   add(media.storage?.key, 'storage', media.storage ?? null);
   add(media.r2_key, 'r2_key', media.storage ? location : null);
   if (media.migration_source?.bucket && media.migration_source.key) {
-    add(media.migration_source.key, 'migration_source', {
-      provider: media.migration_source.provider === 'draft_r2' ? 'draft_r2' : 'organization_r2',
-      account_id: media.migration_source.account_id ?? '',
-      bucket: media.migration_source.bucket,
-      key: media.migration_source.key,
-      generation: '',
-      state: 'ready',
-      grant_expires_at: '',
-    });
+    // A legacy source is the platform's managed bucket, never an organization's
+    // own R2: mapping it there made it undeletable (the organization's
+    // connection never names the platform bucket), so its record was kept forever.
+    const source = media.migration_source;
+    add(source.key, 'migration_source', source.provider === 'legacy_r2'
+      ? { provider: 'legacy_r2', account_id: source.account_id ?? '', bucket: source.bucket }
+      : {
+        provider: source.provider === 'draft_r2' ? 'draft_r2' : 'organization_r2',
+        account_id: source.account_id ?? '',
+        bucket: source.bucket,
+        key: source.key,
+        generation: '',
+        state: 'ready',
+        grant_expires_at: '',
+      });
   }
   for (const variant of media.variants ?? []) {
     add(variantKey(variant.cdn_url), 'variant', location);
@@ -140,20 +159,12 @@ async function invalidateReceiptsAfterRemoval(orgId: string, prefix: string) {
   catch (error) { console.warn(`[media-deletion] media delivery receipts for ${prefix} were not invalidated again after a removal: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-/** Delete one object, resolving the client for wherever it lives. */
-async function deleteObject(orgId: string, object: MediaObject): Promise<void> {
-  const { DeleteObjectCommand } = await import('./net/s3');
-  if (object.location) {
-    const client = await storageClient(orgId, object.location);
-    await client.send(new DeleteObjectCommand({ Bucket: object.location.bucket, Key: object.key }));
-    return;
-  }
-  const { S3Client } = await import('./net/s3');
+/** The platform's managed storage, read from the R2_* environment; null when it is not configured. */
+async function managedStorage(): Promise<{ client: import('./net/s3').S3Client; accountId: string; bucket: string } | null> {
   const accountId = process.env.R2_ACCOUNT_ID;
   const bucket = process.env.R2_BUCKET;
-  if (!accountId || !bucket || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) {
-    throw new Error('Managed media storage is not configured');
-  }
+  if (!accountId || !bucket || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) return null;
+  const { S3Client } = await import('./net/s3');
   const client = new S3Client({
     region: 'auto',
     endpoint: r2Endpoint(accountId, bucket),
@@ -162,7 +173,42 @@ async function deleteObject(orgId: string, object: MediaObject): Promise<void> {
       secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
     },
   });
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: object.key }));
+  return { client, accountId, bucket };
+}
+
+/**
+ * The managed client for a `legacy_r2` location, only when the recorded
+ * account and bucket are the ones this installation manages. Anything else
+ * fails closed: the object is reported, the record kept, and nothing is
+ * deleted from a bucket the record does not name.
+ */
+async function legacyPlatformStorage(location: LegacyPlatformLocation) {
+  const managed = await managedStorage();
+  if (!managed) {
+    throw new ConnectionError(`This file's earlier copy is in legacy platform storage (bucket "${location.bucket}"), and managed platform storage is not configured here, so it was not removed. The record is kept.`, 409, 'legacy_media_storage_unavailable');
+  }
+  if (location.account_id !== managed.accountId || location.bucket !== managed.bucket) {
+    throw new ConnectionError(`This file's earlier copy is in legacy platform storage (bucket "${location.bucket}") that is not this installation's managed platform storage, so it was not removed. The record is kept.`, 409, 'legacy_media_storage_unavailable');
+  }
+  return managed;
+}
+
+/** Delete one object, resolving the client for wherever it lives. */
+async function deleteObject(orgId: string, object: MediaObject): Promise<void> {
+  const { DeleteObjectCommand } = await import('./net/s3');
+  if (object.location?.provider === 'legacy_r2') {
+    const managed = await legacyPlatformStorage(object.location);
+    await managed.client.send(new DeleteObjectCommand({ Bucket: managed.bucket, Key: object.key }));
+    return;
+  }
+  if (object.location) {
+    const client = await storageClient(orgId, object.location);
+    await client.send(new DeleteObjectCommand({ Bucket: object.location.bucket, Key: object.key }));
+    return;
+  }
+  const managed = await managedStorage();
+  if (!managed) throw new Error('Managed media storage is not configured');
+  await managed.client.send(new DeleteObjectCommand({ Bucket: managed.bucket, Key: object.key }));
 }
 
 /**
