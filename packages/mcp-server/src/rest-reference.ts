@@ -51,6 +51,8 @@ const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   continue_site_transfer: { transfer_id: TRANSFER },
   decline_site_transfer: { transfer_id: TRANSFER, reason: '{reason}' },
   cancel_site_transfer: { transfer_id: TRANSFER, reason: '{reason}' },
+  get_site_transfer_backup: { transfer_id: TRANSFER },
+  confirm_site_transfer_domain_moved: { transfer_id: TRANSFER, domain: '{domain}', reason: '{reason}' },
   upload_font: { filename: 'BrandSans-Regular.woff2', data_base64: '{data_base64}', licence_confirmed: true, licence_note: 'Web licence, order 1234' },
 };
 const SITE = '{siteId}';

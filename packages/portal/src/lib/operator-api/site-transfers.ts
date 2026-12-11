@@ -14,13 +14,17 @@
 // replaced by the recorded authority. Pending site invites are not sent on an
 // operator execution (the transfer notes it); the target's people send them
 // again.
+//
+// After completion, continuing runs the upkeep that removes what is left in
+// the source; confirming that the source's custom domain moved (with a
+// reason and evidence) lets what served it go once the target published.
 
 import { isSiteTransferSubmissions, paths, siteTransferPaths, type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferOperatorAuthority } from '@typeroll/shared';
 import { getStore, withStore, type ReadWriteStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
 import { readTransfer, siteTransferFailure, transferView } from '../site-transfer/core';
 import {
-  acceptSiteTransfer, cancelSiteTransfer, continueSiteTransfer, createSiteTransfer, describeSiteTransferForOperator, readSiteTransferInventory,
+  acceptSiteTransfer, cancelSiteTransfer, confirmSiteTransferDomainMoved, continueSiteTransfer, createSiteTransfer, describeSiteTransferForOperator, readSiteTransferInventory,
 } from '../site-transfer/service';
 import {
   OperatorApiError, type OperatorActor, type OperatorSiteTransferAuthority, type OperatorSiteTransferResult,
@@ -170,7 +174,18 @@ export class OperatorSiteTransfers {
     }));
   }
 
-  /** The next bounded slice of an executing transfer. */
+  /** The source's custom domain points elsewhere: what served it goes once the target has published. Reason and evidence are audited. */
+  async confirmSiteTransferDomainMoved(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; domain: string }) {
+    const operator = operatorOf(change?.operator);
+    assertTransferId(change.transferId);
+    const authority = authorityOf(operator, change.authority);
+    return this.run(() => ran(() => confirmSiteTransferDomainMoved({
+      transferId: change.transferId, orgId: null, actor: actorOf(operator), operator: true,
+      body: { confirm: true, domain: change.domain, reason: `${authority.reason} (evidence: ${authority.evidence.kind} ${authority.evidence.reference})` },
+    })));
+  }
+
+  /** The next bounded slice of an executing transfer; on a completed one, its upkeep. */
   async continueSiteTransfer(ref: { operator: OperatorActor; transferId: string }) {
     const operator = operatorOf(ref?.operator);
     assertTransferId(ref.transferId);

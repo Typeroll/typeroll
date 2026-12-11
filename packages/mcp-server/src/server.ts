@@ -215,6 +215,8 @@ export function effectFor(name: string): ToolEffect {
     || name === 'continue_site_transfer'
     || name === 'decline_site_transfer'
     || name === 'cancel_site_transfer'
+    || name === 'get_site_transfer_backup'
+    || name === 'confirm_site_transfer_domain_moved'
     // DNS management of a site and the organization's DNS protection rules
     // (records themselves are read/write with the dns capability).
     || name === 'configure_site_dns'

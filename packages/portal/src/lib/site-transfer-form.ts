@@ -8,7 +8,10 @@
 // Account › Site transfers: the receiving side accepts (with a new site id
 // or Hosting Group when needed) or declines; either side cancels before the
 // move or continues one under way. Accepting and continuing repeat the
-// bounded step until the transfer has finished (lib/site-transfer).
+// bounded step until the transfer has finished (lib/site-transfer). A failed
+// backup or verification stops and says why instead of retrying: continuing
+// is the person's decision. After completion the sender confirms when its
+// custom domain moved, and either side tries the removal again.
 
 export interface TransferItem { kind: string; name?: string; count?: number; message: string }
 export interface TransferInventory {
@@ -16,6 +19,8 @@ export interface TransferInventory {
   stays: TransferItem[];
   revoked: TransferItem[];
   needs_reconnect: TransferItem[];
+  backup?: TransferItem[];
+  removed_from_source?: TransferItem[];
   blockers: Array<{ code: string; message: string }>;
   digest: string;
   message?: string;
@@ -36,6 +41,8 @@ export function transferSections(inventory: TransferInventory): Array<{ heading:
     { heading: 'Stays with this Organization', lines: lines(inventory.stays) },
     { heading: 'Revoked', lines: lines(inventory.revoked) },
     { heading: 'The receiver connects again', lines: lines(inventory.needs_reconnect) },
+    { heading: 'Backed up before anything moves', lines: lines(inventory.backup ?? []) },
+    { heading: 'Removed from this Organization afterwards', lines: lines(inventory.removed_from_source ?? []) },
   ].filter(section => section.lines.length);
 }
 
@@ -52,12 +59,19 @@ export function transferFailureMessage(status: number, body: unknown): string {
     return [error || 'The site cannot be transferred yet.', ...blockers.map(blocker => blocker.message).filter(Boolean)].join(' ');
   }
   if (code === 'site_id_taken' && typeof details?.suggested_site_id === 'string') return `${error} For example: ${details.suggested_site_id}.`;
+  if (code === 'site_transfer_verification_failed' || code === 'source_changed_after_verification') {
+    const problems = (details?.problems as Array<{ message?: string }> | undefined) ?? [];
+    const lines = problems.map(problem => problem.message).filter(Boolean).slice(0, 3);
+    return [error, ...lines, 'Select Continue to copy and verify again.'].filter(Boolean).join(' ');
+  }
   return error || `The request failed (${status || 'network error'}). Try again.`;
 }
 
 function retryable(status: number, body: unknown): boolean {
   const details = bodyOf(body).details as { retryable?: unknown } | undefined;
-  return status === 503 || (status === 409 && details?.retryable === true && bodyOf(body).code !== 'publication_in_progress');
+  // These stop and say why: retrying is the person's decision.
+  const stops = ['publication_in_progress', 'site_transfer_backup_failed', 'site_transfer_verification_failed', 'source_changed_after_verification'];
+  return status === 503 || (status === 409 && details?.retryable === true && !stops.includes(String(bodyOf(body).code)));
 }
 
 export function transferProgressText(body: unknown): string {
@@ -213,13 +227,19 @@ export function initializeSiteTransfers(root: ParentNode = document): void {
           if (group) body.hosting_group_id = group;
           if (!window.confirm('Accept the transfer and move the site into this Organization? The site is frozen while it moves, and this cannot be cancelled once it starts.')) return;
         }
+        if (action === 'confirm_domain_moved') {
+          const domain = row.dataset.transferDomain ?? '';
+          if (!window.confirm(`Confirm that ${domain} no longer points at this Organization's deployment? Its Pages project, repository and public files are then removed once the receiver has published the site.`)) return;
+          body.confirm = true;
+          body.domain = domain;
+        }
         if (action === 'decline' || action === 'cancel') {
           const reason = window.prompt(action === 'decline' ? 'Decline the transfer. Reason for the sender (optional):' : 'Cancel the transfer. Reason (optional):');
           if (reason === null) return;
           if (reason.trim()) body.reason = reason.trim();
         }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = true;
-        say(action === 'accept' || action === 'continue' ? 'Moving the site…' : 'Saving…');
+        say(action === 'accept' || (action === 'continue' && row.dataset.transferStatus !== 'completed') ? 'Moving the site…' : 'Saving…');
         const result = await runTransferAction({ url: `${base}/${action}`, body, continueUrl: `${base}/continue`, onProgress: text => say(text) });
         if (result.ok) { window.location.reload(); return; }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = false;

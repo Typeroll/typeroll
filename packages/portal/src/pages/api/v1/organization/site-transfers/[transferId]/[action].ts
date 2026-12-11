@@ -3,7 +3,10 @@
 //      runs its first bounded slice: 200 when finished, 202 while under way.
 // POST /api/v1/organization/site-transfers/{transferId}/decline  — receiving side: { reason? }
 // POST /api/v1/organization/site-transfers/{transferId}/cancel   — either side, before execution: { reason? }
-// POST /api/v1/organization/site-transfers/{transferId}/continue — either side: the next slice
+// POST /api/v1/organization/site-transfers/{transferId}/continue — either side: the next slice;
+//      on a completed transfer, the upkeep that removes what is left in the source
+// POST /api/v1/organization/site-transfers/{transferId}/confirm_domain_moved — sending side:
+//      { confirm: true, domain, reason? } once its custom domain points elsewhere
 //
 // A personal connection of an owner or administrator (lib/site-transfer/api-guard.ts).
 

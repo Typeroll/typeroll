@@ -144,6 +144,7 @@ export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements Operator
   proposeSiteTransfer(...args: Parameters<OperatorApiMethods['proposeSiteTransfer']>) { return this.#api.proposeSiteTransfer(...args); }
   executeSiteTransfer(...args: Parameters<OperatorApiMethods['executeSiteTransfer']>) { return this.#api.executeSiteTransfer(...args); }
   continueSiteTransfer(...args: Parameters<OperatorApiMethods['continueSiteTransfer']>) { return this.#api.continueSiteTransfer(...args); }
+  confirmSiteTransferDomainMoved(...args: Parameters<OperatorApiMethods['confirmSiteTransferDomainMoved']>) { return this.#api.confirmSiteTransferDomainMoved(...args); }
   cancelSiteTransfer(...args: Parameters<OperatorApiMethods['cancelSiteTransfer']>) { return this.#api.cancelSiteTransfer(...args); }
 }
 

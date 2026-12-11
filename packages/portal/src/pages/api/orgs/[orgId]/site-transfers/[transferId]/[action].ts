@@ -3,7 +3,9 @@
 // accept   — the receiving Organization: { confirm_digest, new_site_id?, hosting_group_id? }
 // decline  — the receiving Organization: { reason? }
 // cancel   — either Organization, before execution: { reason? }
-// continue — either Organization: the next bounded slice of an executing transfer
+// continue — either Organization: the next bounded slice of an executing transfer;
+//            on a completed one, the upkeep that removes what is left in the source
+// confirm_domain_moved — the sending Organization: { confirm: true, domain, reason? }
 //
 // Owners and administrators only; the role is read again by lib/site-transfer.
 

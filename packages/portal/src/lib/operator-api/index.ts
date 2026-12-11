@@ -81,6 +81,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
     executeSiteTransfer: change => siteTransfers.executeSiteTransfer(change),
     continueSiteTransfer: ref => siteTransfers.continueSiteTransfer(ref),
     cancelSiteTransfer: change => siteTransfers.cancelSiteTransfer(change),
+    confirmSiteTransferDomainMoved: change => siteTransfers.confirmSiteTransferDomainMoved(change),
     runMigrationStep: async request => {
       if (!deps.migration) throw new OperatorApiError('not_enabled', 'The migration bucket is not bound on this deployment');
       return deps.migration(request);

@@ -240,6 +240,8 @@ export interface OperatorApiMethods {
   executeSiteTransfer(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; newSiteId?: string; hostingGroupId?: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   continueSiteTransfer(ref: { operator: OperatorActor; transferId: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   cancelSiteTransfer(change: { operator: OperatorActor; transferId: string; reason: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  /** After a completed transfer: the source's custom domain points elsewhere, so what served it may go once the target published. */
+  confirmSiteTransferDomainMoved(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; domain: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -249,7 +251,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'listSiteMembers', 'listOrganizationSiteMembers', 'listPersonSiteMemberships', 'readSiteMemberAudit',
   'updateSiteMember', 'removeSiteMember', 'revokeSiteMemberInvite',
   'readSiteDns', 'listSiteDnsRecords', 'readSiteDnsAudit', 'listSiteDnsAccess', 'listOrganizationSiteDns', 'changeSiteDnsRecord',
-  'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer',
+  'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer', 'confirmSiteTransferDomainMoved',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

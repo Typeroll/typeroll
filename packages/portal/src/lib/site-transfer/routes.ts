@@ -5,11 +5,12 @@ import type { MemberRole, SiteTransferActor } from '@typeroll/shared';
 import type { SiteMemberActor } from '../site-members';
 import { siteTransferFailure } from './core';
 import { readSubmissionsExportHeader, submissionsExportStream } from './submissions-export';
-import { acceptSiteTransfer, cancelSiteTransfer, continueSiteTransfer, declineSiteTransfer, getSiteTransfer } from './service';
+import { acceptSiteTransfer, cancelSiteTransfer, confirmSiteTransferDomainMoved, continueSiteTransfer, declineSiteTransfer, getSiteTransfer } from './service';
+import { backupManifest, backupPartStream, backupZipFits, backupZipStream, listBackupParts } from './backup';
 import { readTransfer, sideOf } from './core';
 import type { SiteTransferOutcome } from './execute';
 
-export const SITE_TRANSFER_ACTIONS = ['accept', 'decline', 'cancel', 'continue'] as const;
+export const SITE_TRANSFER_ACTIONS = ['accept', 'decline', 'cancel', 'continue', 'confirm_domain_moved'] as const;
 export type SiteTransferAction = (typeof SITE_TRANSFER_ACTIONS)[number];
 
 export interface TransferPerson { userId: string; role: MemberRole; email?: string | null }
@@ -44,6 +45,7 @@ export function runTransferAction(input: { action: string | undefined; transferI
       case 'decline': return declineSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body });
       case 'cancel': return cancelSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body });
       case 'continue': return continueSiteTransfer({ transferId: input.transferId, orgId: input.orgId, actor, inviteActor: inviteActor(input.person) });
+      case 'confirm_domain_moved': return confirmSiteTransferDomainMoved({ transferId: input.transferId, orgId: input.orgId, actor, body: input.body });
       default: return { status: 404, body: { error: `Unknown action. Use one of: ${SITE_TRANSFER_ACTIONS.join(', ')}.`, code: 'not_found' } };
     }
   });
@@ -76,4 +78,55 @@ export async function submissionsExportResponse(transferId: string, orgId: strin
       'Cache-Control': 'no-store',
     },
   });
+}
+
+/**
+ * The backup a transfer took before anything moved, for the source
+ * Organization only: the manifest (JSON), one part (`?part=<id>`), or the
+ * whole backup as one zip (`?format=zip`). Kept until it expires.
+ */
+export async function backupResponse(transferId: string, orgId: string, url: URL): Promise<Response> {
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  const refusal = (error: string, code: string, status: number) => new Response(JSON.stringify({ error, code }), { status, headers });
+  const found = await transferOutcome(async () => {
+    const transfer = await readTransfer(transferId);
+    const side = sideOf(transfer, orgId);
+    if (!side) return { status: 404, body: { error: 'Transfer not found', code: 'site_transfer_not_found' } };
+    if (side !== 'source') return { status: 403, body: { error: 'Only the sending Organization downloads the backup; the transfer shows its summary.', code: 'site_transfer_permission' } };
+    return { status: 200, body: { transfer } };
+  });
+  if (found.status !== 200) return refusal(String(found.body.error), String(found.body.code), found.status);
+  const transfer = found.body.transfer as Awaited<ReturnType<typeof readTransfer>>;
+  const backup = transfer.backup;
+  if (!backup || backup.status === 'deleted' || backup.status === 'deleting' || !(Date.parse(backup.expires_at) > Date.now())) {
+    return refusal('This transfer has no backup to download: none was taken yet, or it expired and was deleted.', 'site_transfer_backup_not_found', 404);
+  }
+  if (backup.status === 'in_progress') return refusal('The backup is not complete yet. Continue the transfer.', 'site_transfer_backup_incomplete', 409);
+  const parts = await listBackupParts(orgId, transferId);
+  const name = `${transfer.source_site_id}-backup-${transferId.slice(0, 8)}`;
+  const partId = url.searchParams.get('part');
+  if (partId) {
+    const part = parts.find(item => item.id === partId);
+    if (!part) return refusal('The backup has no such part.', 'not_found', 404);
+    return new Response(backupPartStream(orgId, part), {
+      status: 200,
+      headers: {
+        'Content-Type': part.kind === 'documents' ? 'application/x-ndjson' : 'application/octet-stream',
+        'Content-Length': String(part.file.bytes),
+        'Content-Disposition': `attachment; filename="${name}-${part.id}${part.kind === 'documents' ? '.jsonl' : ''}"`,
+        'X-Content-SHA256': part.file.sha256,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+  const manifest = backupManifest(backup, parts);
+  if (url.searchParams.get('format') === 'zip') {
+    const bytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
+    if (!backupZipFits(parts, bytes.byteLength)) return refusal('The backup is too large for one zip. Download its parts one by one (see the manifest).', 'site_transfer_backup_too_large', 413);
+    return new Response(backupZipStream(orgId, bytes, parts), {
+      status: 200,
+      headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}.zip"`, 'Cache-Control': 'no-store' },
+    });
+  }
+  return new Response(JSON.stringify(manifest), { status: 200, headers });
 }

@@ -50,4 +50,12 @@ describe('accepting in the portal', () => {
     expect(waiting).toMatchObject({ ok: false, message: 'A publication is running.' });
     expect(count).toBe(1);
   });
+
+  it('stops on a failed backup or verification and shows what did not match', async () => {
+    let count = 0;
+    const failed = await runTransferAction({ url: '/t/continue', body: {}, continueUrl: '/t/continue', wait: async () => {},
+      fetchImpl: (async () => { count++; return reply(409, { error: 'The target did not pass verification.', code: 'site_transfer_verification_failed', details: { retryable: true, problems: [{ message: 'pages/p1 differs.' }] } }); }) as never });
+    expect(failed).toMatchObject({ ok: false, message: 'The target did not pass verification. pages/p1 differs. Select Continue to copy and verify again.' });
+    expect(count).toBe(1);
+  });
 });

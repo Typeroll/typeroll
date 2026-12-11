@@ -2,7 +2,8 @@
 // Site transfers this organization sends or receives (lib/site-transfer).
 // The receiving side accepts or declines; either side cancels before the
 // move, continues one under way, and the sender downloads exported form
-// submissions. Owners and administrators only, like
+// submissions and the backup. Each transfer shows its backup, verification
+// and what was removed from the sender (or remains, with what to do). Owners and administrators only, like
 // GET /api/orgs/{orgId}/site-transfers.
 import AppLayout from '../../../layouts/AppLayout.astro';
 import { getSession } from '../../../lib/auth';
@@ -30,9 +31,15 @@ const date = (value: string | null | undefined) => value ? new Date(value).toLoc
 const STATUS: Record<string, string> = {
   pending: 'Waiting for the receiver', executing: 'Moving', completed: 'Completed', declined: 'Declined', cancelled: 'Cancelled', expired: 'Expired',
 };
-const base = (id: string) => `/api/orgs/${encodeURIComponent(orgId)}/site-transfers/${encodeURIComponent(id)}`;
+const CLEANUP: Record<string, string> = {
+  in_progress: 'Removing what is left with the sender', waiting_for_target: 'Waiting until the receiver serves the site', remaining: 'Some items remain with the sender', clean: 'Nothing is left with the sender',
+};
+const ITEM: Record<string, string> = { pending: 'Pending', waiting: 'Waiting', removed: 'Removed', remaining: 'Remaining', not_applicable: 'Nothing to remove' };
+const bytes = (value: number) => value >= 1_048_576 ? `${(value / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(value / 1024))} KB`;
+const endpoint = (id: string) => `/api/orgs/${encodeURIComponent(orgId)}/site-transfers/${encodeURIComponent(id)}`;
 const lists = (inventory: any) => [
   ['Moves', inventory?.moves], ['Stays with the sender', inventory?.stays], ['Revoked', inventory?.revoked], ['The receiver connects again', inventory?.needs_reconnect],
+  ['Backed up before anything moves', inventory?.backup], ['Removed from the sender afterwards', inventory?.removed_from_source],
 ].filter(([, items]) => Array.isArray(items) && items.length) as Array<[string, Array<{ message: string }>]>;
 ---
 <AppLayout title="Site transfers">
@@ -57,7 +64,8 @@ const lists = (inventory: any) => [
       const execution = transfer.execution;
       return (
         <section class:list={['card stack site-transfer', highlighted === transfer.id && 'site-transfer--highlighted']} id={`transfer-${transfer.id}`}
-          data-transfer-row data-transfer-url={base(transfer.id)} data-transfer-digest={transfer.digest}>
+          data-transfer-row data-transfer-url={endpoint(transfer.id)} data-transfer-digest={transfer.digest} data-transfer-status={transfer.status}
+          data-transfer-domain={transfer.cleanup?.live_custom_host ?? ''}>
           <div class="site-transfer__head">
             <h2 style="font-size: 1.0625rem; margin: 0;">{transfer.source.site_name}</h2>
             <span class="muted text-sm">{STATUS[transfer.status] ?? transfer.status}</span>
@@ -113,6 +121,42 @@ const lists = (inventory: any) => [
               {execution.waiting && <> Waiting: {execution.waiting.message}</>}
             </p>
           )}
+          {transfer.backup && (
+            <p class="text-sm" style="margin: 0;">
+              Backup: {transfer.backup.status === 'verified'
+                ? <>{transfer.backup.documents} documents and {transfer.backup.media_objects} media files ({bytes(transfer.backup.bytes)}), checked. Kept until {date(transfer.backup.expires_at)}.</>
+                : transfer.backup.status === 'deleted' ? <>deleted at the end of its retention.</>
+                : transfer.backup.status === 'failed' ? <span class="lifecycle-notice--error">did not check out ({transfer.backup.problems.slice(0, 2).join(' ')}). Nothing has moved; continue to take it again.</span>
+                : <>being taken.</>}
+            </p>
+          )}
+          {transfer.verification && transfer.verification.status !== 'in_progress' && (
+            <details open={transfer.verification.status === 'failed'}>
+              <summary class:list={['text-sm', transfer.verification.status === 'failed' && 'lifecycle-notice--error']}>
+                Verification {transfer.verification.status === 'passed' ? 'passed' : 'failed'} (attempt {transfer.verification.attempt})
+              </summary>
+              <ul class="text-sm site-transfer__list" style="margin-top: .5rem;">
+                {Object.entries(transfer.verification.collections).map(([name, counts]) => <li>{name}: {counts.matched} of {counts.source} match{counts.missing ? `, ${counts.missing} missing` : ''}{counts.mismatched ? `, ${counts.mismatched} differ` : ''}</li>)}
+                <li>Media files: {transfer.verification.media.matched} of {transfer.verification.media.source_objects} present in the receiver’s storage{transfer.verification.media.note ? ` (${transfer.verification.media.note})` : ''}</li>
+                <li>Site members: {transfer.verification.members.target} in the receiver, {transfer.verification.members.via_organization} through its Organization</li>
+                <li>Forwarding of published pages: {transfer.verification.forwarding.ok ? 'works' : 'does not work'}{transfer.verification.forwarding.note ? ` (${transfer.verification.forwarding.note})` : ''}</li>
+                {transfer.verification.problems.map(problem => <li class="lifecycle-notice--error">{problem.message}</li>)}
+              </ul>
+            </details>
+          )}
+          {transfer.cleanup && (
+            <details open={transfer.cleanup.status === 'remaining'}>
+              <summary class:list={['text-sm', transfer.cleanup.status === 'remaining' && 'lifecycle-notice--error']}>Removed from the sender: {CLEANUP[transfer.cleanup.status] ?? transfer.cleanup.status}</summary>
+              <ul class="text-sm site-transfer__list" style="margin-top: .5rem;">
+                {transfer.cleanup.items.map(item => (
+                  <li>
+                    <strong>{ITEM[item.status] ?? item.status}</strong> · {item.message}
+                    {item.status === 'remaining' && item.instruction && <><br /><span class="lifecycle-notice--error">To do: {item.instruction}</span></>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {execution && transfer.status === 'completed' && execution.notes.length > 0 && (
             <ul class="text-sm site-transfer__list">{execution.notes.map(note => <li>{note}</li>)}</ul>
           )}
@@ -124,8 +168,20 @@ const lists = (inventory: any) => [
             {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">Decline</button>}
             {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
             {transfer.status === 'executing' && <button type="button" class="btn" data-transfer-action="continue">Continue</button>}
+            {transfer.status === 'completed' && !incoming && transfer.cleanup?.live_custom_host && !transfer.cleanup.serving_released && !transfer.cleanup.domain_moved_confirmed && (
+              <button type="button" class="btn btn--secondary" data-transfer-action="confirm_domain_moved">The domain moved</button>
+            )}
+            {transfer.status === 'completed' && transfer.cleanup && transfer.cleanup.status !== 'clean' && (
+              <button type="button" class="btn btn--secondary" data-transfer-action="continue">Try the removal again</button>
+            )}
+            {!incoming && transfer.backup?.download && (
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup?format=zip`} download>Download the backup</a>
+            )}
+            {!incoming && transfer.backup?.download && (
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup`} target="_blank" rel="noopener">Backup manifest</a>
+            )}
             {transfer.status === 'completed' && !incoming && transfer.submissions === 'export_then_delete' && (
-              <a class="btn btn--secondary" href={`${base(transfer.id)}/submissions-export`} download>Download exported submissions</a>
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/submissions-export`} download>Download exported submissions</a>
             )}
           </div>
           <p class="text-sm lifecycle-status" role="status" data-transfer-row-status hidden></p>
