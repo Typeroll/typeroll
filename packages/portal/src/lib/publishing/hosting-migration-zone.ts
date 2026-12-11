@@ -1,0 +1,171 @@
+// DNS and rule copies for a hosting migration whose zone moves with the site
+// (mode `zone_moves`): the zone is created, pending, in the target hosting
+// account; its records are copied exactly as the owner reviewed them, with
+// the migrated hosts pointed at the new Pages project; Typeroll's own rules
+// are copied too. Nothing here touches the zone that serves visitors today.
+
+import { createHash } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { ConnectionError } from './connections';
+import { dnsRecordBody } from './domain-cutover-journal';
+import { findZone, type ZoneSummary } from './domain-provider';
+import { REDIRECT_PHASE } from './redirect-hosts';
+import { TRANSPORT_PHASE } from './transport-compression';
+import { ProviderError, type ProviderClient } from './providers.mjs';
+
+export interface DnsPlanItem {
+  action: 'copy' | 'switch' | 'skip';
+  record: { type: string; name: string; content: string; proxied?: boolean; ttl?: number; priority?: number; data?: unknown; comment?: string | null; tags?: string[]; settings?: unknown };
+  /** For `switch`: the record it replaces in the current zone. */
+  replaces?: { type: string; content: string; proxied?: boolean }[];
+  reason?: string;
+}
+export interface DnsPlan { digest: string; zone_name: string; source_zone_id: string; target_zone_id: string; items: DnsPlanItem[]; warnings: string[]; reviewed_at: string; expires_at: number }
+
+/** Phases whose Typeroll-owned rules (ref `typeroll_…`) move with the zone. */
+export const COPIED_RULE_PHASES = [REDIRECT_PHASE, TRANSPORT_PHASE] as const;
+const copiedTypes = new Set(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'HTTPS', 'SVCB', 'PTR', 'LOC', 'NAPTR', 'CERT', 'DS', 'DNSKEY', 'SSHFP', 'TLSA', 'URI', 'SMIMEA']);
+const normal = (value: unknown) => String(value ?? '').toLowerCase().replace(/\.$/, '');
+const pagesDev = (project: string) => `${project}.pages.dev`;
+const pointsAt = (record: { type?: string; content?: string }, project: string) =>
+  record.type === 'CNAME' && (normal(record.content) === pagesDev(project) || normal(record.content).endsWith(`.${pagesDev(project)}`));
+const stable = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().filter(key => item[key] !== undefined).map(key => [key, item[key]])) : item);
+export const planDigest = (items: DnsPlanItem[]) => createHash('sha256').update(stable(items)).digest('hex');
+
+/** Every record of a zone; refuses inventories larger than guided migration supports. */
+export async function zoneRecords(provider: ProviderClient, zoneId: string): Promise<any[]> {
+  const records = await provider(`/zones/${zoneId}/dns_records?per_page=5000`);
+  if (!Array.isArray(records) || records.length >= 5000) throw new ConnectionError('The zone has too many DNS records for a guided hosting migration. Move it with your DNS administrator.', 409, 'zone_inventory_too_large');
+  return records;
+}
+
+/**
+ * The exact copy the owner reviews. Records of the migrated hosts that send
+ * traffic to the old Pages project are switched to the new project; every
+ * other record is copied with its proxy status, TTL and comment unchanged.
+ */
+export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteHost: string; redirectHosts: string[]; oldProject: string; newProject: string }): { items: DnsPlanItem[]; warnings: string[] } {
+  const items: DnsPlanItem[] = [], warnings: string[] = [];
+  const website = normal(input.websiteHost);
+  const websiteRecords = input.records.filter(record => normal(record.name) === website && ['A', 'AAAA', 'CNAME'].includes(record.type));
+  for (const record of input.records) {
+    const name = normal(record.name);
+    const body = dnsRecordBody(record) as DnsPlanItem['record'];
+    if (record.type === 'NS' && name === normal(input.zoneName)) { items.push({ action: 'skip', record: body, reason: 'Cloudflare assigns the zone nameservers.' }); continue; }
+    if (record.type === 'SOA') { items.push({ action: 'skip', record: body, reason: 'Cloudflare manages the SOA record.' }); continue; }
+    if (record.meta?.read_only === true) {
+      items.push({ action: 'skip', record: body, reason: 'Cloudflare created this record itself and does not let it be copied.' }); continue;
+    }
+    if (!copiedTypes.has(record.type)) { items.push({ action: 'skip', record: body, reason: `Record type ${record.type} is not copied; add it in the new account yourself.` }); continue; }
+    if (name === website && ['A', 'AAAA', 'CNAME'].includes(record.type)) continue;
+    if (input.redirectHosts.map(normal).includes(name) && pointsAt(record, input.oldProject)) {
+      items.push({ action: 'switch', record: { ...body, content: pagesDev(input.newProject), proxied: true }, replaces: [{ type: record.type, content: record.content, proxied: record.proxied }], reason: 'Redirect host moves to the new Pages project.' });
+      continue;
+    }
+    if (pointsAt(record, input.oldProject)) warnings.push(`${record.name} points at the old Pages project ${pagesDev(input.oldProject)} and is copied unchanged. It stops working when the old project is removed at cleanup; point it elsewhere first.`);
+    items.push({ action: 'copy', record: body });
+  }
+  if (websiteRecords.length) {
+    const first = websiteRecords[0];
+    items.push({ action: 'switch', record: { type: 'CNAME', name: first.name, content: pagesDev(input.newProject), proxied: true, ttl: 1, comment: 'Typeroll static publication' },
+      replaces: websiteRecords.map(record => ({ type: record.type, content: record.content, proxied: record.proxied })), reason: 'The website host moves to the new Pages project.' });
+  } else {
+    warnings.push(`${input.websiteHost} has no address record in the current zone; Typeroll adds the proxied CNAME to ${pagesDev(input.newProject)}.`);
+    items.push({ action: 'switch', record: { type: 'CNAME', name: input.websiteHost, content: pagesDev(input.newProject), proxied: true, ttl: 1, comment: 'Typeroll static publication' }, reason: 'The website host moves to the new Pages project.' });
+  }
+  return { items: items.sort((a, b) => stable([a.record.name, a.record.type, a.record.content]).localeCompare(stable([b.record.name, b.record.type, b.record.content]))), warnings };
+}
+
+const identity = (record: any) => stable([record.type, normal(record.name), record.type === 'CNAME' ? normal(record.content) : record.content, record.priority ?? null, record.data ?? null]);
+
+/**
+ * Create the reviewed records in the pending target zone. An identical record
+ * already there is kept; a different record with the same name and type (or a
+ * CNAME clash) stops before anything is written.
+ */
+export async function applyDnsPlan(provider: ProviderClient, zoneId: string, items: DnsPlanItem[]): Promise<{ created: Array<{ id: string; type: string; name: string }>; kept: number }> {
+  const current = await zoneRecords(provider, zoneId);
+  const wanted = items.filter(item => item.action !== 'skip').map(item => item.record);
+  const conflicts = wanted.filter(record => !current.some(item => identity(item) === identity(record)) &&
+    current.some(item => normal(item.name) === normal(record.name) && (item.type === 'CNAME' || record.type === 'CNAME' ||
+      (item.type === record.type && ['A', 'AAAA'].includes(record.type) && !wanted.some(other => identity(other) === identity(item))))));
+  if (conflicts.length) throw new ConnectionError(`The new zone already has different records for ${[...new Set(conflicts.map(record => record.name))].join(', ')}. Remove them in the new account or review the DNS plan again; nothing was written.`, 409, 'target_zone_records_conflict');
+  const created: Array<{ id: string; type: string; name: string }> = [];
+  let kept = 0;
+  for (const record of wanted) {
+    const existing = current.find(item => identity(item) === identity(record));
+    if (existing) {
+      if (Boolean(existing.proxied) !== Boolean(record.proxied)) throw new ConnectionError(`The new zone has ${record.type} ${record.name} with a different proxy status. Fix it there or review the DNS plan again.`, 409, 'target_zone_records_conflict');
+      kept++; continue;
+    }
+    const saved = await provider(`/zones/${zoneId}/dns_records`, { method: 'POST', body: record });
+    created.push({ id: String(saved?.id ?? ''), type: record.type, name: record.name });
+  }
+  return { created, kept };
+}
+
+const typerollRule = (rule: any) => typeof rule?.ref === 'string' && rule.ref.startsWith('typeroll_');
+const ruleBody = (rule: any) => Object.fromEntries(['ref', 'description', 'expression', 'action', 'action_parameters', 'enabled'].filter(key => rule[key] !== undefined).map(key => [key, rule[key]]));
+
+/**
+ * Copy Typeroll's own rules (redirects, HTML transport) to the target zone.
+ * Rules of other owners are named, never copied. A refusal while the zone is
+ * pending is reported, so the step runs again right after activation.
+ */
+export async function copyTyperollRules(source: ProviderClient, sourceZoneId: string, target: ProviderClient, targetZoneId: string): Promise<{ copied: string[]; not_copied: string[]; refused: string | null }> {
+  const copied: string[] = [], notCopied: string[] = [];
+  for (const phase of COPIED_RULE_PHASES) {
+    const from = await source(`/zones/${sourceZoneId}/rulesets/phases/${phase}/entrypoint`, { missing: true });
+    const rules: any[] = Array.isArray(from?.rules) ? from.rules : [];
+    for (const rule of rules.filter(rule => !typerollRule(rule))) notCopied.push(`${phase}: ${rule.description || rule.ref || rule.id}`);
+    const ours = rules.filter(typerollRule);
+    if (!ours.length) continue;
+    try {
+      const to = await target(`/zones/${targetZoneId}/rulesets/phases/${phase}/entrypoint`, { missing: true });
+      const existing: any[] = Array.isArray(to?.rules) ? to.rules : [];
+      const add = ours.filter(rule => {
+        const same = existing.find(item => item.ref === rule.ref);
+        if (!same) return true;
+        if (stable(ruleBody(same)) !== stable(ruleBody(rule))) throw new ConnectionError(`The new zone already has a different rule ${rule.ref}. Remove it there, then continue the migration.`, 409, 'target_zone_rule_conflict');
+        return false;
+      });
+      if (!add.length) { copied.push(...ours.map(rule => rule.ref)); continue; }
+      if (!to) await target(`/zones/${targetZoneId}/rulesets`, { method: 'POST', body: { name: 'Typeroll', kind: 'zone', phase, rules: add.map(ruleBody) } });
+      else for (const rule of add) await target(`/zones/${targetZoneId}/rulesets/${to.id}/rules`, { method: 'POST', body: ruleBody(rule) });
+      copied.push(...ours.map(rule => rule.ref));
+    } catch (error) {
+      if (error instanceof ProviderError && error.status < 500 && error.status !== 429) return { copied, not_copied: notCopied, refused: `Cloudflare refused to write ${phase} rules in the new zone (HTTP ${error.status}${error.codes.length ? `, code ${error.codes.join(', ')}` : ''}).` };
+      throw error;
+    }
+  }
+  return { copied, not_copied: notCopied, refused: null };
+}
+
+/** Create the zone, pending, in the target account; an existing pending zone of the same name is used as it is. */
+export async function ensureTargetZone(provider: ProviderClient, accountId: string, name: string): Promise<{ zone: ZoneSummary; created: boolean }> {
+  const existing = await findZone(provider, accountId, name);
+  if (existing && existing.name === name) {
+    if (existing.status === 'active') throw new ConnectionError(`${name} is already active in the target account. Choose the DNS switch mode instead.`, 409, 'target_zone_already_active');
+    return { zone: existing, created: false };
+  }
+  try {
+    // jump_start false: Cloudflare must not import records on its own; only the reviewed plan is written.
+    await provider('/zones', { method: 'POST', body: { account: { id: accountId }, name, type: 'full', jump_start: false } });
+  } catch (error) {
+    if (error instanceof ProviderError && error.status === 403) throw new ConnectionError(`Cloudflare refused to create the zone ${name} in the target account: this connection may not add domains. Add ${name} yourself in Cloudflare → Add a domain (keep the current nameservers and skip the record scan), then run create_zone again; Typeroll uses that pending zone.`, 409, 'zone_create_permission_required');
+    throw error;
+  }
+  const zone = await findZone(provider, accountId, name);
+  if (!zone || zone.name !== name) throw new ConnectionError('Cloudflare did not return the new zone. Run create_zone again.', 502);
+  return { zone, created: true };
+}
+
+/** The nameservers the public DNS currently delegates the zone to. Null when that cannot be read. */
+export async function publicNameServers(zoneName: string): Promise<string[] | null> {
+  try { return (await new Resolver({ timeout: 3000, tries: 2 }).resolveNs(zoneName)).map(normal).sort(); }
+  catch { return null; }
+}
+
+export const sameNameServers = (actual: string[] | null, expected: string[] | undefined) =>
+  !!actual?.length && !!expected?.length && JSON.stringify([...actual].map(normal).sort()) === JSON.stringify([...expected].map(normal).sort());

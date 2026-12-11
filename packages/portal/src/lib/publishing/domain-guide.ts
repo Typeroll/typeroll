@@ -4,7 +4,8 @@ import { pagesBulkRedirects } from '@typeroll/shared';
 import { readPreviousHosts, repairPreviousHostRedirects } from './previous-hosts';
 import { buildMigrationLaunchReport } from '../migration-launch-report';
 import { Resolver } from 'node:dns/promises';
-import { paths, pagesRedirectsFile } from '@typeroll/shared';
+import { paths, pagesRedirectsFile, type Site } from '@typeroll/shared';
+import { assertNoOpenHostingMigration } from './hosting-migration-guard';
 import { checkPagesRedirects, PAGES_REDIRECT_LIMITS } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { getSiteDomains, saveSiteDomains, approveDomainCutover } from './domain-config';
@@ -158,6 +159,10 @@ export async function readDomainGuide(org: string, site: string) {
 }
 
 export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>) {
+  // The hosting migration owns the site's DNS and Pages domains while it is open.
+  if (['save', 'prepare', 'approve', 'repair_previous_host_redirects'].includes(String(input.action))) {
+    assertNoOpenHostingMigration(await getStore().getDoc<Site>(paths.site(org, site)), 'domain');
+  }
   switch (input.action) {
     case 'check': return readDomainGuide(org, site);
     case 'preview': return domainChangeImpact(org, site, input);
