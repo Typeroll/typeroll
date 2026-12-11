@@ -3,7 +3,7 @@
 // connects storage) and variants (up to a dozen per image). Both silently.
 // These pin the enumeration and the ordering that replaced it.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Media } from '@typeroll/shared';
 import { mediaObjects, variantKey } from '../../lib/media-deletion';
 
@@ -78,6 +78,22 @@ describe('mediaObjects', () => {
     expect(source?.location?.bucket).toBe('typeroll-managed');
   });
 
+  it('keeps a legacy platform source as legacy storage, not the organization\'s R2', () => {
+    const objects = mediaObjects(media({
+      storage: organizationStorage,
+      migration_source: { provider: 'legacy_r2', account_id: 'b'.repeat(32), bucket: 'typeroll', key: 'media/uurvj2dspb/logo.svg' },
+    }));
+    expect(objects.find((o) => o.source === 'migration_source')?.location).toEqual({ provider: 'legacy_r2', account_id: 'b'.repeat(32), bucket: 'typeroll' });
+  });
+
+  it('keeps a draft source in draft storage', () => {
+    const objects = mediaObjects(media({
+      storage: organizationStorage,
+      migration_source: { provider: 'draft_r2', account_id: 'b'.repeat(32), bucket: 'typeroll-private', key: 'private/ab12cd34ef/uploads/u1/hero.jpg' },
+    }));
+    expect(objects.find((o) => o.source === 'migration_source')?.location).toMatchObject({ provider: 'draft_r2', bucket: 'typeroll-private' });
+  });
+
   it('does not delete the same key twice when r2_key mirrors storage.key', () => {
     const objects = mediaObjects(media({ storage: organizationStorage, r2_key: organizationStorage.key }));
     expect(objects).toHaveLength(1);
@@ -133,5 +149,120 @@ describe('purgeSiteMedia ordering', () => {
     expect(result.records_removed).toBe(1);
     expect(sent).toEqual(['media/ab12cd34ef/hero.jpg', 'media/ab12cd34ef/hero-800.webp']);
     expect(await getStore().getDoc(`${paths.media('acme', 's1')}/m1`)).toBeNull();
+  });
+});
+
+describe('legacy platform migration sources', () => {
+  const platformAccount = 'b'.repeat(32);
+  const legacyKey = 'media/uurvj2dspb/1789104811379-typeroll-logo.svg';
+  const env = ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'] as const;
+  const saved = Object.fromEntries(env.map(name => [name, process.env[name]]));
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.R2_ACCOUNT_ID = platformAccount;
+    process.env.R2_BUCKET = 'typeroll';
+    process.env.R2_ACCESS_KEY_ID = 'platform-key';
+    process.env.R2_SECRET_ACCESS_KEY = 'platform-secret';
+  });
+  afterEach(() => {
+    for (const name of env) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
+  });
+
+  /** Organization storage answers through storageClient; the platform bucket through a managed S3 client. */
+  async function setup(migrationSource: NonNullable<Media['migration_source']>) {
+    const organization: Array<{ provider: string; bucket: string; key: string }> = [];
+    const managed: Array<{ endpoint: string; bucket: string; key: string }> = [];
+    vi.doMock('../../lib/publishing/media-storage', () => ({
+      storageClient: async (_orgId: string, location: { provider: string; bucket: string }) => {
+        if (location.provider === 'organization_r2' && location.bucket !== organizationStorage.bucket) {
+          throw new Error('Reconnect the organization’s original R2 storage in Publishing. New uploads cannot fall back to another account.');
+        }
+        return { send: async (command: { input: { Bucket: string; Key: string } }) => { organization.push({ provider: location.provider, bucket: command.input.Bucket, key: command.input.Key }); } };
+      },
+    }));
+    vi.doMock('../../lib/net/s3', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../../lib/net/s3')>()),
+      S3Client: class {
+        constructor(readonly config: { endpoint: string }) {}
+        async send(command: { input: { Bucket: string; Key: string } }) { managed.push({ endpoint: this.config.endpoint, bucket: command.input.Bucket, key: command.input.Key }); return {}; }
+      },
+    }));
+    const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
+    makeTmpFixtures();
+    await resetDatastore();
+    const { paths } = await import('@typeroll/shared');
+    const { getStore } = await import('../../lib/datastore');
+    const path = `${paths.media('acme', 's1')}/m1`;
+    const record = media({ storage: organizationStorage, migration_source: migrationSource });
+    await getStore().setDoc(path, record);
+    const deletion = await import('../../lib/media-deletion');
+    return { organization, managed, record, deletion, exists: async () => (await getStore().getDoc(path)) !== null };
+  }
+
+  it('removes the legacy copy from the managed bucket it names, so the record can go', async () => {
+    const { organization, managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll', key: legacyKey });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.failed).toEqual([]);
+    expect(result.records_removed).toBe(1);
+    expect(managed).toEqual([{ endpoint: `https://${platformAccount}.r2.cloudflarestorage.com`, bucket: 'typeroll', key: legacyKey }]);
+    expect(organization).toEqual([{ provider: 'organization_r2', bucket: 'moveria-media', key: organizationStorage.key }]);
+    expect(await exists()).toBe(false);
+  });
+
+  it('removes a legacy copy recorded under the platform\'s earlier account from the bucket where the platform keeps it now', async () => {
+    // The platform moved Cloudflare accounts; its legacy bucket moved with it.
+    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: 'c'.repeat(32), bucket: 'typeroll', key: legacyKey });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.failed).toEqual([]);
+    expect(result.records_removed).toBe(1);
+    // The current managed account, never the recorded one.
+    expect(managed).toEqual([{ endpoint: `https://${platformAccount}.r2.cloudflarestorage.com`, bucket: 'typeroll', key: legacyKey }]);
+    expect(await exists()).toBe(false);
+  });
+
+  it('refuses a legacy copy in another bucket and keeps the record', async () => {
+    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll-old', key: legacyKey });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.records_retained).toBe(1);
+    expect(result.failed).toEqual([expect.objectContaining({ media_id: 'm1', source: 'migration_source', key: legacyKey, reason: expect.stringMatching(/not this installation's managed platform storage/) })]);
+    expect(result.failed[0]!.reason).toMatch(/legacy platform storage/);
+    expect(result.failed[0]!.reason).not.toMatch(/Reconnect/);
+    expect(managed).toEqual([]);
+    expect(await exists()).toBe(true);
+  });
+
+  it('refuses a legacy copy when managed storage is not configured (self-hosting without it)', async () => {
+    delete process.env.R2_SECRET_ACCESS_KEY;
+    const { managed, deletion, exists } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll', key: legacyKey });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.failed).toEqual([expect.objectContaining({ source: 'migration_source', reason: expect.stringMatching(/legacy platform storage .* not configured/) })]);
+    expect(managed).toEqual([]);
+    expect(await exists()).toBe(true);
+  });
+
+  it('leaves a draft source to draft storage, as before', async () => {
+    const { organization, managed, deletion } = await setup({ provider: 'draft_r2', account_id: platformAccount, bucket: 'typeroll-private', key: 'private/ab12cd34ef/uploads/u1/hero.jpg' });
+    const result = await deletion.purgeSiteMedia('acme', 's1');
+
+    expect(result.records_removed).toBe(1);
+    expect(organization).toContainEqual({ provider: 'draft_r2', bucket: 'typeroll-private', key: 'private/ab12cd34ef/uploads/u1/hero.jpg' });
+    expect(managed).toEqual([]);
+  });
+
+  it('keeps a legacy key another record still points at', async () => {
+    const { managed, record, deletion } = await setup({ provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll', key: legacyKey });
+    const { existingClaims } = await import('../../lib/media/public-copies');
+    const other = media({ id: 'm2', migration_source: { provider: 'legacy_r2', account_id: platformAccount, bucket: 'typeroll', key: legacyKey } });
+    const claims = existingClaims([record, other], { prefix: 'ab12cd34ef', hosts: new Map(), website_hosts: new Set() }, new Set(['m1']));
+    const result = await deletion.deleteMediaObjects('acme', record, { claims });
+
+    expect(result.kept).toEqual([{ key: legacyKey, source: 'migration_source', referenced_by: 'm2' }]);
+    expect(result.failed).toEqual([]);
+    expect(managed).toEqual([]);
   });
 });
