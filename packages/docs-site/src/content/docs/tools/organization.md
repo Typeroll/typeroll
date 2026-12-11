@@ -294,9 +294,15 @@ exact `accept` request. `accept_site_transfer` sends
 `executing` for a Site that moves in several parts. Typeroll continues it by
 itself; `continue_site_transfer` runs the next part sooner. A 409 or 503 with
 `retryable: true` (for example `publication_in_progress` while a publication
-of the Site runs) loses nothing. While it moves, `execution` shows the step,
-`committed_at` once access was revoked, `cancellable`, `cancel_requested` and
-`held_posts` (form posts kept during the move, delivered and refused). The refusals are listed in
+of the Site runs, or `form_post_in_progress` while a form post that started
+before the freeze is stored) loses nothing. `domain_cutover_pending` means a
+publication waits for the approval of a domain change: the Site is not frozen
+and the sender approves or cancels the change first. While it moves,
+`execution` shows the step, `committed_at` once access was revoked,
+`cancellable`, `cancel_requested` and `held_posts` (form posts kept during the
+move, delivered and refused). `attention` counts runs that failed in a row
+(`code`, `attempts`, `since`); `needs_operator` is true once a transfer past
+the point of no return keeps failing, while Typeroll keeps retrying. The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
 
 **Cancel.** `cancel_site_transfer` ends a pending transfer. An executing one

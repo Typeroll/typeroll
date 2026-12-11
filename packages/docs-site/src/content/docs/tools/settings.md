@@ -816,8 +816,9 @@ is revoked.
   who keep access, `documents` per collection, `blockers` (`target_not_found`,
   `same_organization`, `transfer_pending`, `transfer_in_progress`,
   `site_archived`, `deletion_in_progress`, `domain_release_unfinished`,
-  `source_media_storage_unavailable`, `unknown_collection`,
-  `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
+  `source_media_storage_unavailable`, `domain_cutover_pending` (a publication
+  waits for the approval of a domain change: approve or cancel it first),
+  `unknown_collection`, `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
   send.
 - `create_site_transfer` takes `target_organization_id`, `submissions`,
   `confirm_digest` and an optional `reason`. It answers 201 `pending`, and

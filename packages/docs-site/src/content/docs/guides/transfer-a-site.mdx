@@ -113,8 +113,9 @@ After the copy, Typeroll compares the receiver's copy with the sender's:
   storage, and every file it names is there with its size. Each file was
   hashed (sha256) while it was copied, and that hash must equal the backup's
   hash of the same file;
-- form submissions as chosen (all of them in the receiver, or a complete
-  export for the sender and none in the receiver);
+- form submissions as chosen (all of them in the receiver, or none in the
+  receiver and every submission the sender holds in the export, as it is
+  now);
 - site members and their roles;
 - that form tokens in pages the sender still serves reach the receiver's
   forms.
@@ -132,14 +133,21 @@ it again before deleting it from the sender. The transfer records this as
 the removal stop (`source_changed_after_verification`); nothing more is
 removed, and continuing tries again.
 
+With an export, the same holds for submissions: a submission written or
+changed after the export was taken is added to the export as a later part
+before the verification, and again before anything is removed (also recorded
+as `reconciled`). The download holds each submission as it was last added. A
+submission that expired or was deleted after the export is not waited for.
+While the site is frozen, expired submissions are not purged.
+
 ### What is removed from the sender, and when
 
-| When                                       | What                                                                                                                                                                                                                                          |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Right after the verification passed        | The site's documents and indexes, its DNS binding, and the original files in the sender's own R2 storage (the receiver has its copies).                                                                                                       |
-| Once the receiver serves the site          | The public copies of the files, the Cloudflare Pages project Typeroll created for the site with its generated addresses and DNS records, the generated Git repository, the site's domain claims and Bulk Redirect entries; caches are purged. |
-| 30 days after the receiver first publishes | The forwarding of already published forms, analytics and app tokens (below). The site id stays reserved with the sender, holding no data.                                                                                                     |
-| 30 days after the transfer completed       | The backup.                                                                                                                                                                                                                                   |
+| When                                 | What                                                                                                                                                                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Right after the verification passed  | The site's documents and indexes, its DNS binding, and the original files in the sender's own R2 storage (the receiver has its copies).                                                                                                       |
+| Once the receiver serves the site    | The public copies of the files, the Cloudflare Pages project Typeroll created for the site with its generated addresses and DNS records, the generated Git repository, the site's domain claims and Bulk Redirect entries; caches are purged. |
+| When forwarding ends (below)         | The forwarding of already published forms, analytics and app tokens. The site id stays reserved with the sender, holding no data.                                                                                                             |
+| 30 days after the transfer completed | The backup.                                                                                                                                                                                                                                   |
 
 "The receiver serves the site" means the receiver published it to production
 and serves every custom host the sender served for the site (`served_hosts`:
@@ -169,9 +177,11 @@ Published pages carry the Organization in their signed form, analytics and app
 tokens. After the transfer, Typeroll forwards those tokens to the site where it
 is now: forms on the old address keep storing submissions (now in the
 receiving Organization), analytics events keep arriving and apps keep loading.
-Forwarding ends 30 days after the receiver's first publication of the site; by
-then the receiver's own pages serve it. Until the receiver publishes, it does
-not end.
+Forwarding lasts as long as the sender's deployment serves the site, and ends
+at the later of 30 days after the receiver's first publication of the site and
+7 days after what served the old address was released (so pages and caches
+that still carry the old tokens have time to change). Until the receiver
+publishes, and while the old address is still served, it does not end.
 
 In the sending Organization the site's id stays reserved, so a new site there
 cannot take it and receive the forwarded requests.
@@ -212,14 +222,32 @@ form's actions; required actions run then, and the visitor is told so. A post
 the form refuses on delivery is kept as failed and is not retried. The
 transfer shows how many posts were kept, delivered and refused.
 
+A post that had already started storing when the site froze is finished
+first: before it writes anything, each post opens a short-lived marker beneath
+the site, in one step with a check that the site is not frozen. The move waits
+for such posts (`form_post_in_progress`, at most a few minutes); a post that
+finds the site frozen is kept by the transfer instead. Webhook retries and
+abandoned-partial actions of submissions that follow the site continue in the
+receiving Organization once the move has finished.
+
 A large site moves in parts. Typeroll continues the transfer by itself until
 it is done, also when nobody has the page open; **Continue now** only runs the
 next part sooner. Either Organization can continue it.
 
-If a publication of the site is still running or waiting (for example for a
-domain cutover approval), the move waits for it (`publication_in_progress`).
-Finish or cancel that publication in the sending Organization; the transfer
-continues by itself.
+If a publication of the site is still running, the move waits for it
+(`publication_in_progress`); the transfer continues by itself.
+
+A publication that waits for the approval of a domain change would wait for
+ever on a frozen site, because the approval is a change to the site. Such a
+site cannot be proposed or accepted (`domain_cutover_pending` under **Resolve
+first**). If a running publication reaches that approval while the move waits
+for it, Typeroll unfreezes the site again before anything moved
+(`domain_cutover_pending`). Approve or cancel the domain change under
+**Publishing › Domain**; an accepted transfer then continues by itself.
+
+If the transfer keeps failing after access was revoked (five runs in a row, or
+a failure a retry cannot fix), it shows `attention` with `needs_operator`:
+Typeroll keeps retrying, and the platform's operators see it in their list.
 
 ## Cancel a transfer
 
@@ -230,9 +258,10 @@ Either Organization's owners and administrators can cancel a transfer under
 - **Moving, until access is revoked after the verification:** the receiver's
   copy (documents, site, indexes and copied files) is removed, the site is
   unfrozen in the sending Organization unchanged, and form posts kept during
-  the move are delivered there. The answer is 202 `cancelling` while this
-  runs, and Typeroll finishes it by itself. The backup is kept for 30 days
-  after the cancellation.
+  the move are delivered there (posts that could not be delivered yet are
+  delivered within minutes afterwards). The answer is 202 `cancelling` while
+  this runs, and Typeroll finishes it by itself. The backup is kept for 30
+  days after the cancellation.
 - **After access was revoked:** cancelling is refused
   (`site_transfer_committed`) and the transfer finishes.
 
@@ -300,6 +329,8 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 | 409 `target_media_storage_required`     | Media must be copied and the receiver's media storage is not connected.                                                   |
 | 409 `site_transfer_expired`             | The 14 days passed. The sender proposes again.                                                                            |
 | 409 `publication_in_progress`           | The move waits for a running or waiting publication of the site. Continue later.                                          |
+| 409 `domain_cutover_pending`            | A publication waits for the approval of a domain change. Approve or cancel it; the site is not frozen meanwhile.          |
+| 409 `form_post_in_progress`             | The move waits a few minutes for a form post that started before the freeze. Typeroll continues by itself.                |
 | 409 `site_transfer_committed`           | Too late to cancel: access was revoked after the verification. The transfer finishes.                                     |
 | 409 `site_transfer_backup_failed`       | (Download) The backup did not check out and cannot be downloaded.                                                         |
 | 403 `site_transfer_backup_owner_only`   | (Download) The submissions in the backup of a transfer they follow are for the sender's owners only.                      |
@@ -311,7 +342,7 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 
 On Typeroll Cloud, and on a self-hosted installation whose operator uses the
 [operator API](../self-hosting/#site-transfers), a platform administrator can
-see every transfer, cancel one (until access is revoked), continue one, and, when both
+see every transfer (also only those that need an operator), cancel one (until access is revoked), continue one, and, when both
 parties approved outside Typeroll or an authority decided, execute a transfer
 the receiver has not accepted in Typeroll. Executing needs a reason and a
 reference to the evidence; both are recorded in the transfer's history of both
