@@ -641,8 +641,9 @@ further than the caller. Nothing here returns a new secret.
   `blockers` and `installations` (`installation_id`, `account { login, type,
   id }`, `usable`, `blockers`). A blocker has `code`, `who` (`you`,
   `github_owner`, `publisher`, `typeroll_admin`), `message`, an optional
-  `action` (`kind` `link`, `sign_in`, `switch_account`, `retry`, `install`,
-  `contact_publisher` or `confirm_account_change`; `label`; `url` only for
+  `action` (`kind` `link`, `sign_in`, `retry`, `install`, `contact_publisher`
+  or `confirm_account_change`; `switch_account` is no longer returned from Core
+  0.3.110; `label`; `url` only for
   `https://github.com/` or documentation pages) and, where relevant,
   `retry_after` or `previous_account`. `?recheck=true` re-checks the connected
   installation with the publisher App's authority and stores the result; an API
