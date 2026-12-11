@@ -1,0 +1,508 @@
+// Site transfer between Organizations (lib/site-transfer, the /api/v1 routes
+// and the operator API). These pin who decides, that both parties confirm
+// one inventory, the fail-closed refusals, that execution is bounded,
+// resumable and complete on the fixture and the sharded store, and that
+// already published pages keep working through the forwarding hold.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { APIRoute } from 'astro';
+import fs from 'node:fs';
+import path from 'node:path';
+import { MAIN_VERSION_ID, paths, siteTransferPaths } from '@typeroll/shared';
+import type { Site, SiteShare } from '@typeroll/shared';
+import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
+
+const SOURCE = 'source-org';
+const TARGET = 'target-org';
+const SITE = 'shop';
+
+async function store() { return (await import('../../lib/datastore')).getStore(); }
+
+async function seed() {
+  const s = await store();
+  await s.setDoc(paths.org(SOURCE), { name: 'Source agency' });
+  await s.setDoc(paths.org(TARGET), { name: 'Customer AB' });
+  await s.setDoc(`${paths.members(SOURCE)}/owner`, { role: 'owner', email: 'owner@source.test' });
+  await s.setDoc(`${paths.members(SOURCE)}/admin`, { role: 'admin', email: 'admin@source.test' });
+  await s.setDoc(`${paths.members(TARGET)}/towner`, { role: 'owner', email: 'owner@target.test' });
+  await s.setDoc(`${paths.members(TARGET)}/tadmin`, { role: 'admin', email: 'admin@target.test' });
+  await s.setDoc(`${paths.members(TARGET)}/teditor`, { role: 'editor', email: 'editor@target.test' });
+  await s.setDoc(paths.site(SOURCE, SITE), { name: 'Shop', created_at: '2026-01-01T00:00:00Z', hosting_adapter: 'cloudflare', domain: 'shop.example.test' });
+  await s.setDoc(paths.version(SOURCE, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: '2026-01-01' });
+  for (let i = 0; i < 12; i++) await s.setDoc(paths.page(SOURCE, SITE, `page-${i}`), { title: `Page ${i}`, slug: `p${i}`, owner_org_id: SOURCE, site_id: SITE });
+  await s.setDoc(paths.partial(SOURCE, SITE, 'header'), { name: 'Header' });
+  await s.setDoc(`${paths.forms(SOURCE, SITE)}/contact`, {
+    name: 'Contact', actions: [], created_at: '2026-01-01T00:00:00Z',
+    steps: [{ id: 'main', blocks: [{ id: 'n', type: 'form/text', data: { name: 'name', label: 'Name' } }] }],
+  });
+  await s.setDoc(`${paths.submissions(SOURCE, SITE)}/sub-1`, { form_id: 'contact', status: 'complete', data: { name: 'Ada' }, created_at: '2026-02-01T00:00:00Z' });
+  await s.setDoc(paths.extensionInstallation(SOURCE, SITE, 'inst-1'), { extension_id: 'acme-app', developer_org_id: 'acme', owner_org_id: SOURCE, site_id: SITE, status: 'enabled' });
+  await s.setDoc(paths.siteMember(SOURCE, SITE, 'person'), {
+    user_id: 'person', site_id: SITE, owner_org_id: SOURCE, email: 'person@example.test', role: 'editor', capabilities: [], added_at: '2026-01-01', added_by: 'owner',
+  });
+}
+
+async function tokens() {
+  const { createApiKey, createPersonalConnection } = await import('../../lib/api-keys');
+  return {
+    owner: (await createPersonalConnection('owner', 'Owner agent')).token,
+    admin: (await createPersonalConnection('admin', 'Admin agent')).token,
+    towner: (await createPersonalConnection('towner', 'Target owner')).token,
+    tadmin: (await createPersonalConnection('tadmin', 'Target admin')).token,
+    teditor: (await createPersonalConnection('teditor', 'Target editor')).token,
+    orgKey: (await createApiKey({ orgId: SOURCE, siteId: null, name: 'org', createdBy: 'owner@source.test' })).token,
+    targetOrgKey: (await createApiKey({ orgId: TARGET, siteId: null, name: 'org', createdBy: 'owner@target.test' })).token,
+    siteKey: (await createApiKey({ orgId: SOURCE, siteId: SITE, name: 'site', createdBy: 'owner@source.test', createdByOrgId: SOURCE })).token,
+  };
+}
+
+type Reply = { status: number; json: any; headers: Headers };
+
+async function respond(response: Response): Promise<Reply> {
+  return { status: response.status, json: await response.json().catch(() => null), headers: response.headers };
+}
+
+function request(method: string, url: string, token: string, org: string, body?: unknown) {
+  return new Request(url, {
+    method,
+    headers: { authorization: `Bearer ${token}`, 'Typeroll-Organization': org, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function siteRoute(method: 'GET' | 'POST', token: string, options: { query?: Record<string, string>; body?: unknown; site?: string } = {}): Promise<Reply> {
+  const handler = (await import('../../pages/api/v1/sites/[siteId]/transfer'))[method] as APIRoute;
+  const site = options.site ?? SITE;
+  const url = new URL(`https://portal.test/api/v1/sites/${site}/transfer`);
+  for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, value);
+  return respond(await handler({ request: request(method, url.toString(), token, SOURCE, options.body), params: { siteId: site }, url, cookies: { get: () => undefined }, locals: {} } as never) as Response);
+}
+
+async function action(name: string, token: string, transferId: string, body: unknown = {}, org = TARGET): Promise<Reply> {
+  const { POST } = await import('../../pages/api/v1/organization/site-transfers/[transferId]/[action]');
+  const url = `https://portal.test/api/v1/organization/site-transfers/${transferId}/${name}`;
+  return respond(await POST({ request: request('POST', url, token, org, body), params: { transferId, action: name } } as never) as Response);
+}
+
+async function readTransfer(token: string, transferId: string, org = TARGET): Promise<Reply> {
+  const { GET } = await import('../../pages/api/v1/organization/site-transfers/[transferId]');
+  const url = `https://portal.test/api/v1/organization/site-transfers/${transferId}`;
+  return respond(await GET({ request: request('GET', url, token, org), params: { transferId } } as never) as Response);
+}
+
+async function propose(token: string, submissions = 'follow'): Promise<Reply> {
+  const inventory = await siteRoute('GET', token, { query: { target_organization_id: TARGET, submissions } });
+  expect(inventory.status).toBe(200);
+  expect(inventory.json.blockers).toEqual([]);
+  return siteRoute('POST', token, { body: inventory.json.confirm.body });
+}
+
+/** Accept, then continue until the transfer has finished. */
+async function acceptAndFinish(token: string, transferId: string, body: Record<string, unknown> = {}): Promise<Reply> {
+  const view = await readTransfer(token, transferId);
+  let reply = await action('accept', token, transferId, { confirm_digest: view.json.digest, ...body });
+  for (let i = 0; i < 200 && reply.status === 202; i++) reply = await action('continue', token, transferId);
+  return reply;
+}
+
+beforeEach(async () => {
+  makeTmpFixtures();
+  await resetDatastore();
+  process.env.FORMS_HMAC_SECRET = 'f'.repeat(48);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  const { setRuntimeStore } = await import('../../lib/datastore');
+  setRuntimeStore(null);
+});
+
+describe('who decides', () => {
+  it('lets only an owner of the source propose, through a personal connection', async () => {
+    await seed();
+    const t = await tokens();
+    for (const token of [t.admin, t.orgKey, t.siteKey]) {
+      const read = await siteRoute('GET', token, { query: { target_organization_id: TARGET } });
+      expect(read.status).toBe(403);
+      expect(read.json.code).toBe('owner_authority_required');
+    }
+    const read = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(read.status).toBe(200);
+    expect(read.json.moves.map((item: { kind: string }) => item.kind)).toContain('content');
+    expect(read.json.revoked.map((item: { kind: string }) => item.kind)).toContain('site_api_keys');
+    expect(read.json.digest).toMatch(/^sha256:/);
+  });
+
+  it('lets only an owner or administrator of the target accept, and never the source', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    expect(created.status).toBe(201);
+    const id = created.json.transfer.id;
+    expect((await action('accept', t.teditor, id, { confirm_digest: created.json.transfer.digest })).status).toBe(403);
+    const orgKey = await action('accept', t.targetOrgKey, id, { confirm_digest: created.json.transfer.digest });
+    expect(orgKey.status).toBe(403);
+    expect(orgKey.json.code).toBe('personal_connection_required');
+    const source = await action('accept', t.owner, id, { confirm_digest: created.json.transfer.digest }, SOURCE);
+    expect(source.status).toBe(404);
+    expect((await (await store()).getDoc(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
+    // The service reads the live role itself, whatever the caller claims.
+    const { acceptSiteTransfer } = await import('../../lib/site-transfer/service');
+    await expect(acceptSiteTransfer({ transferId: id, orgId: TARGET, actor: { kind: 'org_member', id: 'teditor', role: 'owner', via: 'portal' }, body: { confirm_digest: created.json.transfer.digest } }))
+      .rejects.toMatchObject({ status: 403 });
+    const accepted = await acceptAndFinish(t.tadmin, id);
+    expect(accepted.status).toBe(200);
+    expect(accepted.json.status).toBe('completed');
+  });
+});
+
+describe('fails closed before anything moves', () => {
+  it('refuses a target that does not exist and the own Organization', async () => {
+    await seed();
+    const t = await tokens();
+    const missing = await siteRoute('GET', t.owner, { query: { target_organization_id: 'nobody' } });
+    expect(missing.json.blockers.map((b: { code: string }) => b.code)).toContain('target_not_found');
+    expect(missing.json.confirm).toBeUndefined();
+    const self = await siteRoute('GET', t.owner, { query: { target_organization_id: SOURCE } });
+    expect(self.json.blockers.map((b: { code: string }) => b.code)).toContain('same_organization');
+    const forced = await siteRoute('POST', t.owner, { body: { target_organization_id: 'nobody', submissions: 'follow', confirm_digest: missing.json.digest } });
+    expect(forced.status).toBe(409);
+    expect(forced.json.code).toBe('site_transfer_blocked');
+  });
+
+  it('requires the digest of the current inventory to propose, and of the proposal to accept', async () => {
+    await seed();
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect((await siteRoute('POST', t.owner, { body: { target_organization_id: TARGET, submissions: 'follow' } })).json.code).toBe('confirm_digest_required');
+    const stale = await siteRoute('POST', t.owner, { body: { ...inventory.json.confirm.body, confirm_digest: 'sha256:other' } });
+    expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe('site_transfer_digest_stale');
+    // The submissions choice is part of what is confirmed.
+    const otherChoice = await siteRoute('POST', t.owner, { body: { ...inventory.json.confirm.body, submissions: 'export_then_delete' } });
+    expect(otherChoice.json.code).toBe('site_transfer_digest_stale');
+    const created = await siteRoute('POST', t.owner, { body: inventory.json.confirm.body });
+    expect(created.status).toBe(201);
+    const again = await siteRoute('POST', t.owner, { body: inventory.json.confirm.body });
+    expect(again.status).toBe(409);
+    expect(again.json.code).toBe('site_transfer_blocked');
+    const mismatch = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: 'sha256:other' });
+    expect(mismatch.status).toBe(409);
+    expect(mismatch.json.code).toBe('site_transfer_digest_mismatch');
+  });
+
+  it('refuses to accept when the site changed since the proposal', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const { createApiKey } = await import('../../lib/api-keys');
+    await createApiKey({ orgId: SOURCE, siteId: SITE, name: 'late key', createdBy: 'owner@source.test', createdByOrgId: SOURCE });
+    const view = await readTransfer(t.towner, created.json.transfer.id);
+    expect(view.json.inventory_changed).toBe(true);
+    const refused = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
+    expect(refused.status).toBe(409);
+    expect(refused.json.code).toBe('site_transfer_inventory_changed');
+    expect((await (await store()).getDoc(paths.site(SOURCE, SITE)))?.transfer).toBeUndefined();
+  });
+
+  it('requires a new id when the target has the site id, and suggests one', async () => {
+    await seed();
+    const t = await tokens();
+    await (await store()).setDoc(paths.site(TARGET, SITE), { name: 'Their own shop', created_at: '2026-01-01T00:00:00Z' });
+    const created = await propose(t.owner);
+    const view = await readTransfer(t.towner, created.json.transfer.id);
+    expect(view.json.requirements).toMatchObject({ site_id_available: false, suggested_site_id: 'shop-2' });
+    const taken = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
+    expect(taken.status).toBe(409);
+    expect(taken.json.code).toBe('site_id_taken');
+    const done = await acceptAndFinish(t.towner, created.json.transfer.id, { new_site_id: 'shop-2' });
+    expect(done.status).toBe(200);
+    expect(await (await store()).getDoc(paths.site(TARGET, 'shop-2'))).toMatchObject({ name: 'Shop' });
+    expect(await (await store()).getDoc(paths.site(TARGET, SITE))).toMatchObject({ name: 'Their own shop' });
+  });
+
+  it('expires a pending transfer after 14 days', async () => {
+    await seed();
+    const { createSiteTransfer, readSiteTransferInventory, acceptSiteTransfer } = await import('../../lib/site-transfer/service');
+    const site = (await (await store()).getDoc<Site>(paths.site(SOURCE, SITE)))!;
+    const actor = { kind: 'org_member' as const, id: 'owner', role: 'owner' as const, via: 'api' as const };
+    const inventory = await readSiteTransferInventory({ orgId: SOURCE, site, query: { target_organization_id: TARGET }, confirmPath: '' });
+    const created = await createSiteTransfer({ orgId: SOURCE, site, actor, body: { target_organization_id: TARGET, submissions: 'follow', confirm_digest: inventory.digest }, now: Date.now() - 15 * 86_400_000 });
+    const transfer = created.body.transfer as { id: string; digest: string };
+    const t = await tokens();
+    expect((await readTransfer(t.towner, transfer.id)).json.status).toBe('expired');
+    await expect(acceptSiteTransfer({ transferId: transfer.id, orgId: TARGET, actor: { kind: 'org_member', id: 'towner', role: 'owner', via: 'api' }, body: { confirm_digest: transfer.digest } }))
+      .rejects.toMatchObject({ code: 'site_transfer_expired' });
+    // The site can be proposed again.
+    expect((await propose(t.owner)).status).toBe(201);
+  });
+
+  it('lets either party cancel or the target decline before execution, and nothing moves', async () => {
+    await seed();
+    const t = await tokens();
+    const first = await propose(t.owner);
+    expect((await action('cancel', t.owner, first.json.transfer.id, { reason: 'Wrong customer' }, SOURCE)).json.status).toBe('cancelled');
+    expect((await action('accept', t.towner, first.json.transfer.id, { confirm_digest: first.json.transfer.digest })).json.code).toBe('site_transfer_cancelled');
+    const second = await propose(t.owner);
+    expect((await action('decline', t.tadmin, second.json.transfer.id)).json.status).toBe('declined');
+    const third = await propose(t.owner);
+    expect((await action('cancel', t.towner, third.json.transfer.id)).json.status).toBe('cancelled');
+    const audit = (await readTransfer(t.owner, first.json.transfer.id, SOURCE)).json.audit.map((entry: { event: string }) => entry.event);
+    expect(audit).toEqual(expect.arrayContaining(['created', 'cancelled']));
+    expect(await (await store()).getDoc(paths.site(SOURCE, SITE))).toMatchObject({ name: 'Shop' });
+    expect(await (await store()).getDoc(paths.site(TARGET, SITE))).toBeNull();
+  });
+});
+
+describe('execution', () => {
+  it('freezes the site and waits while a publication holds it', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    await s.setDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/production`, { job_id: 'job-1', lease_until: 0 });
+    const created = await propose(t.owner);
+    const waiting = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
+    expect(waiting.status).toBe(409);
+    expect(waiting.json.code).toBe('publication_in_progress');
+    expect(waiting.json.details.retryable).toBe(true);
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))?.transfer?.id).toBe(created.json.transfer.id);
+    // Frozen: the site's own key cannot write, and a deploy cannot be queued.
+    const { requireApiKey } = await import('../../lib/api-auth');
+    const write = await requireApiKey(new Request(`https://portal.test/api/v1/sites/${SITE}/pages`, { method: 'POST', headers: { authorization: `Bearer ${t.siteKey}` } }), SITE);
+    expect(write.ok).toBe(false);
+    if (!write.ok) expect((await write.response.json() as { code: string }).code).toBe('site_transfer_in_progress');
+    const read = await requireApiKey(new Request(`https://portal.test/api/v1/sites/${SITE}/pages`, { headers: { authorization: `Bearer ${t.siteKey}` } }), SITE);
+    expect(read.ok).toBe(true);
+    // Cancelling is no longer possible; continuing is.
+    expect((await action('cancel', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('site_transfer_executing');
+    expect((await action('continue', t.owner, created.json.transfer.id, {}, SOURCE)).json.code).toBe('publication_in_progress');
+    await s.updateDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/production`, { job_id: null });
+    let reply = await action('continue', t.owner, created.json.transfer.id, {}, SOURCE);
+    for (let i = 0; i < 50 && reply.status === 202; i++) reply = await action('continue', t.owner, created.json.transfer.id, {}, SOURCE);
+    expect(reply.status).toBe(200);
+    expect((await s.getDoc<Site>(paths.site(TARGET, SITE)))?.transfer ?? null).toBeNull();
+  });
+
+  it('moves every document in bounded slices that resume where they stopped', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    const { writeShare } = await import('../../lib/shares');
+    await s.setDoc(paths.org('partner'), { name: 'Partner' });
+    await writeShare({ id: 'share-1', site_id: SITE, owner_org_id: SOURCE, shared_with_org_id: 'partner', permission: 'admin', created_at: 1, created_by: 'owner@source.test' } satisfies SiteShare);
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    const { acceptSiteTransfer, continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const actor = { kind: 'org_member' as const, id: 'towner', role: 'owner' as const, via: 'api' as const };
+    let outcome = await acceptSiteTransfer({ transferId: id, orgId: TARGET, actor, body: { confirm_digest: created.json.transfer.digest }, run: { budget: 5 } });
+    let slices = 1;
+    while (outcome.status === 202) {
+      outcome = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 5 } });
+      slices++;
+      expect(slices).toBeLessThan(200);
+    }
+    expect(outcome.status).toBe(200);
+    expect(slices).toBeGreaterThan(3);
+
+    expect(await s.listTree!(paths.site(SOURCE, SITE))).toEqual([]);
+    expect(await s.getDoc(paths.site(SOURCE, SITE))).toBeNull();
+    const moved = await s.getDoc<Site>(paths.site(TARGET, SITE));
+    expect(moved).toMatchObject({ name: 'Shop', transferred_from: [expect.objectContaining({ org_id: SOURCE, site_id: SITE, transfer_id: id })] });
+    expect(await s.getDoc(paths.page(TARGET, SITE, 'page-11'))).toMatchObject({ title: 'Page 11', owner_org_id: TARGET, site_id: SITE });
+    expect(await s.getDoc(paths.extensionInstallation(TARGET, SITE, 'inst-1'))).toMatchObject({ owner_org_id: TARGET, site_id: SITE });
+    expect(await s.getDoc(`${paths.submissions(TARGET, SITE)}/sub-1`)).toMatchObject({ data: { name: 'Ada' } });
+    expect(await s.getDoc(paths.siteMember(TARGET, SITE, 'person'))).toMatchObject({ role: 'editor' });
+    expect(await s.getDoc(paths.userSiteMembership('person', TARGET, SITE))).toMatchObject({ owner_org_id: TARGET });
+    // Revoked: keys and shares do not follow.
+    expect(await s.listDocs(paths.apiKeys(TARGET, SITE))).toEqual([]);
+    expect(await s.listDocs(paths.shares(TARGET, SITE))).toEqual([]);
+    expect(await s.getDoc(paths.sharesWithOrgEntry('partner', 'share-1'))).toBeNull();
+    const { requireApiKey } = await import('../../lib/api-auth');
+    expect((await requireApiKey(new Request(`https://portal.test/api/v1/sites/${SITE}`, { headers: { authorization: `Bearer ${t.siteKey}` } }), SITE)).ok).toBe(false);
+    // The id stays reserved in the source, and forwards there.
+    expect(await s.getDoc(siteTransferPaths.hold(SOURCE, SITE))).toMatchObject({ kind: 'forwarding', to_org_id: TARGET, to_site_id: SITE, previous_hosts: expect.arrayContaining(['shop.example.test']) });
+    const view = (await readTransfer(t.towner, id)).json;
+    expect(view.status).toBe('completed');
+    expect(view.execution.counts.copied).toBeGreaterThan(14);
+    expect(view.audit.map((entry: { event: string }) => entry.event)).toEqual(expect.arrayContaining(['created', 'accepted', 'step', 'completed']));
+  });
+
+  it('exports the submissions for the source before deleting them when the sender chose so', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner, 'export_then_delete');
+    const done = await acceptAndFinish(t.towner, created.json.transfer.id);
+    expect(done.status).toBe(200);
+    const s = await store();
+    expect(await s.listDocs(paths.submissions(TARGET, SITE))).toEqual([]);
+    expect(await s.getDoc(`${paths.forms(TARGET, SITE)}/contact`)).toMatchObject({ name: 'Contact' });
+    const { GET } = await import('../../pages/api/v1/organization/site-transfers/[transferId]/submissions-export');
+    const url = `https://portal.test/api/v1/organization/site-transfers/${created.json.transfer.id}/submissions-export`;
+    const download = await GET({ request: request('GET', url, t.owner, SOURCE), params: { transferId: created.json.transfer.id } } as never) as Response;
+    expect(download.status).toBe(200);
+    const exported = await download.json() as { format: string; submissions: number; parts: Array<{ form_id: string; submissions: Array<{ data: unknown }> }> };
+    expect(exported.format).toBe('typeroll-form-submissions-export/1');
+    expect(exported.submissions).toBe(1);
+    expect(exported.parts[0]).toMatchObject({ form_id: 'contact', submissions: [expect.objectContaining({ data: { name: 'Ada' } })] });
+    const forTarget = await GET({ request: request('GET', url, t.towner, TARGET), params: { transferId: created.json.transfer.id } } as never) as Response;
+    expect(forTarget.status).toBe(404);
+  });
+
+  it('keeps the store object of the site on the sharded store', async () => {
+    const { SqlDocumentEngine } = await import('../../lib/store/sql-engine');
+    const { nodeSqliteDriver } = await import('../../lib/store/node-sqlite');
+    const { localTransport } = await import('../../lib/store/sql-store');
+    const { ShardedStore, ownerPath } = await import('../../lib/store/sharded-store');
+    const { setRuntimeStore } = await import('../../lib/datastore');
+    const engines = new Map<string, InstanceType<typeof SqlDocumentEngine>>();
+    let n = 0;
+    const sharded = new ShardedStore({ transport: name => {
+      if (!engines.has(name)) engines.set(name, new SqlDocumentEngine(nodeSqliteDriver(':memory:')));
+      return localTransport(engines.get(name)!);
+    } }, () => `id${n++}`);
+    setRuntimeStore(() => sharded);
+    await seed();
+    const uid = await sharded.siteUid(SOURCE, SITE);
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const done = await acceptAndFinish(t.towner, created.json.transfer.id);
+    expect(done.status).toBe(200);
+    expect(await sharded.getDoc(ownerPath(TARGET, SITE))).toMatchObject({ uid });
+    expect(await sharded.getDoc(ownerPath(SOURCE, SITE))).toMatchObject({ uid, moved_to: { org: TARGET, site: SITE } });
+    expect(await sharded.listTree!(paths.site(SOURCE, SITE))).toEqual([]);
+    expect(await sharded.getDoc(paths.page(TARGET, SITE, 'page-3'))).toMatchObject({ title: 'Page 3' });
+    expect((await sharded.listDocs<Site>(paths.sites(TARGET))).map(site => site.id)).toEqual([SITE]);
+    expect((await sharded.listDocs<Site>(paths.sites(SOURCE))).map(site => site.id)).toEqual([]);
+  });
+});
+
+describe('already published pages', () => {
+  it('keep their form and analytics tokens working through the forwarding hold', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    await s.setDoc(paths.apps(SOURCE, SITE), { apps: { analytics: { enabled: true, config: { event_rules: [{ id: 'lead', name: 'lead', destination: 'thanks', parameters: [] }] } } } });
+    const { signFormToken } = await import('../../lib/forms-signing');
+    const { signAnalyticsEventToken } = await import('../../lib/apps/analytics-events');
+    const formToken = signFormToken(SOURCE, SITE, 'contact');
+    const analyticsToken = signAnalyticsEventToken(SOURCE, SITE);
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+
+    const { POST: submit } = await import('../../pages/api/forms/submit');
+    const body = new FormData();
+    body.set('_token', formToken);
+    body.set('_protocol', '1');
+    body.set('name', 'Grace');
+    const posted = await submit({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9', accept: 'application/json' }, body }) } as never) as Response;
+    expect(posted.status).toBe(200);
+    const stored = await s.listDocs<{ data: { name: string } }>(paths.submissions(TARGET, SITE));
+    expect(stored.map(item => item.data.name)).toContain('Grace');
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toEqual([]);
+
+    const { POST: events } = await import('../../pages/api/analytics/events');
+    const event = (origin: string) => events({ request: new Request('https://portal.test/api/analytics/events', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: analyticsToken, event: { name: 'lead', funnel_id: 'lead', destination: 'thanks', path: '/' } }),
+    }), clientAddress: '10.0.0.10' } as never) as Promise<Response>;
+    expect((await event('https://shop.example.test')).status).toBe(202);
+    expect((await event('https://elsewhere.example.test')).status).toBe(403);
+    expect(await s.listDocs(paths.analyticsEvents(TARGET, SITE))).toHaveLength(1);
+  });
+
+  it('ends forwarding 30 days after the target first publishes', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+    const { resolveSiteForwarding } = await import('../../lib/site-transfer/forwarding');
+    const now = Date.now();
+    expect(await resolveSiteForwarding(SOURCE, SITE, now)).toMatchObject({ orgId: TARGET, siteId: SITE });
+    const published = new Date(now + 60_000).toISOString();
+    await (await store()).setDoc(`${paths.deploys(TARGET, SITE)}/d1`, { status: 'succeeded', environment: 'production', started_at: published, finished_at: published });
+    expect(await resolveSiteForwarding(SOURCE, SITE, now + 2 * 3_600_000)).not.toBeNull();
+    expect(await resolveSiteForwarding(SOURCE, SITE, now + 31 * 86_400_000)).toBeNull();
+  });
+
+  it('refuses public form posts with 503 while the site is frozen', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    await s.setDoc(`${paths.site(SOURCE, SITE)}/publishing_targets/production`, { job_id: 'job-1' });
+    const created = await propose(t.owner);
+    await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
+    const { signFormToken } = await import('../../lib/forms-signing');
+    const { POST: submit } = await import('../../pages/api/forms/submit');
+    const body = new FormData();
+    body.set('_token', signFormToken(SOURCE, SITE, 'contact'));
+    body.set('_protocol', '1');
+    body.set('name', 'Grace');
+    const posted = await submit({ request: new Request('http://localhost/api/forms/submit', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.11', accept: 'application/json' }, body }) } as never) as Response;
+    expect(posted.status).toBe(503);
+    expect(posted.headers.get('retry-after')).toBe('120');
+  });
+});
+
+describe('the operator', () => {
+  const operator = { id: 'ops-1', email: 'ops@typeroll.test' };
+  const authority = { reason: 'Customer and agency both signed off', evidence: { kind: 'both_parties_approval' as const, reference: 'TICKET-42' } };
+
+  it('executes a pending transfer only with a reason and evidence, audited in both Organizations', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const { createOperatorApi } = await import('../../lib/operator-api');
+    const api = createOperatorApi();
+    expect((await api.describe()).features).toContain('site_transfers');
+    await expect(api.executeSiteTransfer({ operator, authority: { ...authority, reason: '' }, transferId: created.json.transfer.id })).rejects.toThrow(/operator_api\/invalid_request/);
+    await expect(api.executeSiteTransfer({ operator, authority: { reason: 'x', evidence: { kind: 'hunch' as never, reference: 'x' } }, transferId: created.json.transfer.id })).rejects.toThrow(/operator_api\/invalid_request/);
+    let result = await api.executeSiteTransfer({ operator, authority, transferId: created.json.transfer.id });
+    for (let i = 0; i < 50 && result.ok && result.value.http_status === 202; i++) result = await api.continueSiteTransfer({ operator, transferId: created.json.transfer.id });
+    expect(result).toMatchObject({ ok: true, value: { status: 'completed' } });
+    for (const org of [SOURCE, TARGET]) {
+      const { listTransferAudit } = await import('../../lib/site-transfer/core');
+      const entries = await listTransferAudit(org, created.json.transfer.id);
+      expect(entries.find(entry => entry.event === 'operator_executed')).toMatchObject({ actor: { kind: 'platform_admin', id: 'ops-1' }, detail: expect.stringContaining('TICKET-42') });
+    }
+  });
+
+  it('cancels with a reason and returns refusals as results', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const { createOperatorApi } = await import('../../lib/operator-api');
+    const api = createOperatorApi();
+    await expect(api.cancelSiteTransfer({ operator, transferId: created.json.transfer.id, reason: ' ' })).rejects.toThrow(/reason/);
+    expect(await api.cancelSiteTransfer({ operator, transferId: created.json.transfer.id, reason: 'Duplicate' })).toMatchObject({ ok: true, value: { status: 'cancelled' } });
+    expect(await api.cancelSiteTransfer({ operator, transferId: created.json.transfer.id, reason: 'Again' })).toMatchObject({ ok: false, status: 409, code: 'site_transfer_cancelled' });
+    expect(await api.listSiteTransfers({ operator, orgId: TARGET })).toMatchObject({ ok: true, value: { transfers: [expect.objectContaining({ id: created.json.transfer.id })] } });
+  });
+});
+
+describe('path coverage', () => {
+  it('knows how to transfer every collection Core stores beneath a site', async () => {
+    const { SITE_COLLECTIONS } = await import('../../lib/site-transfer/registry');
+    const roots = [path.resolve(__dirname, '../../../src'), path.resolve(__dirname, '../../../../shared/src')];
+    const found = new Map<string, string>();
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { if (entry.name !== '__tests__' && entry.name !== 'node_modules') walk(full); continue; }
+        if (!/\.(ts|astro)$/.test(entry.name) || entry.name.endsWith('.test.ts')) continue;
+        const text = fs.readFileSync(full, 'utf8');
+        // `${paths.site(org, site)}/collection`, `${site(org, site)}/collection` and `${base(scope)}/collection`.
+        // And literal `organizations/${org}/sites/${site}/collection` paths.
+        const patterns = [
+          /\$\{(?:(?:paths\.)?site\([^),]+,[^)]*\)|base\([^)]*\))\}\/([a-z][a-z0-9_]*)/g,
+          /organizations\/\$\{[^}]+\}\/sites\/\$\{[^}]+\}\/([a-z][a-z0-9_]*)/g,
+        ];
+        for (const pattern of patterns) {
+          for (const match of text.matchAll(pattern)) if (!found.has(match[1]!)) found.set(match[1]!, path.relative(roots[0]!, full));
+        }
+      }
+    };
+    for (const root of roots) walk(root);
+    expect(found.size).toBeGreaterThan(40);
+    const unknown = [...found].filter(([name]) => !(name in SITE_COLLECTIONS)).map(([name, file]) => `${name} (${file})`);
+    expect(unknown).toEqual([]);
+  });
+});
