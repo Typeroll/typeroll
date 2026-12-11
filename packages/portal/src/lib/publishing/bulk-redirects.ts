@@ -12,6 +12,7 @@ import { findPublishingZone } from './domain-provider';
 import { getOrganizationDomains, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration } from './domain-config';
 import { generatedCloudflareNames } from './cloudflare-account-claims';
 import { mapPublicationParts } from './parallel';
+import { retainedServingHolds } from '../site-transfer/forwarding';
 import { createSafeFetch } from '../net/safe-fetch';
 
 const PHASE = 'http_request_redirect';
@@ -125,9 +126,11 @@ function journalItems(ctx: BulkRedirectContext, rules: JournalRedirect[]): Item[
  * Site exists and is not being deleted, its Version exists, and that Site still
  * holds the source host in its domain settings or as its generated address.
  * Archived Sites keep their items: archiving is reversible and their generated
- * address keeps serving the last publication. Returns null when ownership
- * cannot be read, or omits the publishing owner itself, so nothing is pruned
- * on missing data.
+ * address keeps serving the last publication. A Site transferred to another
+ * Organization keeps its items while the source deployment still serves it:
+ * its forwarding hold's serving snapshot stands in for the deleted Site, until
+ * the transfer releases it. Returns null when ownership cannot be read, or
+ * omits the publishing owner itself, so nothing is pruned on missing data.
  */
 async function retainedOwnership(org: string, publishing?: string): Promise<((item: Item) => boolean) | null> {
   try {
@@ -136,25 +139,37 @@ async function retainedOwnership(org: string, publishing?: string): Promise<((it
     const owners = new Map<string, Owner>();
     // The organization's shared media host serves every Site: forwarded media addresses there belong to their Site.
     const organizationMediaHost = (await getOrganizationDomains(org)).media_host;
-    for (const site of await store.listDocs<{ lifecycle?: { deletion?: unknown }; publishing_migration?: { website_host?: string } }>(paths.sites(org))) {
-      if (site.lifecycle?.deletion) continue;
-      const [versions, domains] = await Promise.all([
-        store.listDocs(paths.versions(org, site.id)),
-        store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, site.id)),
-      ]);
+    const addSite = (site: string, versions: string[], domains: DomainConfiguration | null, label: string, extra?: string) => {
       const held = new Set<string>(organizationMediaHost ? [organizationMediaHost] : []);
       if (domains) {
         const hosts = siteDomainHosts(domains);
         for (const host of hosts.exclusive) held.add(host);
         for (const entry of hosts.media) held.add(entry.host);
       }
-      if (site.publishing_migration?.website_host) held.add(site.publishing_migration.website_host);
-      const label = generatedCloudflareNames(org, site.id).site_label!;
-      for (const version of new Set(['main', SITE_PREVIEW_TARGET, ...versions.map(item => item.id)])) {
+      if (extra) held.add(extra);
+      for (const version of new Set(['main', SITE_PREVIEW_TARGET, ...versions])) {
         const hostLabel = version === SITE_PREVIEW_TARGET ? publicationAddressLabel(label, version) :
           `${version === 'main' ? '' : `v-${digest(version).slice(0, 8)}-`}${label}`;
-        owners.set(ownerKey(org, site.id, version), { site: site.id, version, held, generated: hostLabel + '.' });
+        owners.set(ownerKey(org, site, version), { site, version, held, generated: hostLabel + '.' });
       }
+    };
+    const live = new Set<string>();
+    for (const site of await store.listDocs<{ lifecycle?: { deletion?: unknown }; publishing_migration?: { website_host?: string } }>(paths.sites(org))) {
+      live.add(site.id);
+      if (site.lifecycle?.deletion) continue;
+      const [versions, domains] = await Promise.all([
+        store.listDocs(paths.versions(org, site.id)),
+        store.getDoc<DomainConfiguration>(siteDomainConfigPath(org, site.id)),
+      ]);
+      addSite(site.id, versions.map(item => item.id), domains, generatedCloudflareNames(org, site.id).site_label!, site.publishing_migration?.website_host);
+    }
+    // A transferred Site's source deployment serves its hosts until the target takes over: what the Site
+    // contributed before its document was deleted, from the snapshot its forwarding hold keeps.
+    for (const hold of await retainedServingHolds(org)) {
+      if (live.has(hold.site_id)) continue;
+      const serving = hold.serving!;
+      addSite(hold.site_id, serving.version_ids ?? [], serving.domain_config as unknown as DomainConfiguration | null,
+        serving.site_label ?? generatedCloudflareNames(org, hold.site_id).site_label!);
     }
     if (publishing && !owners.has(publishing)) throw new Error('The publishing Site or Version is missing from the ownership read');
     const legacy = new Map<string, Map<string, Owner>>();

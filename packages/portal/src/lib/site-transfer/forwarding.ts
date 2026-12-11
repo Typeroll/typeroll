@@ -65,3 +65,26 @@ export async function siteForToken<T>(orgId: string, siteId: string): Promise<{ 
   const moved = await store.getDoc<T>(paths.site(forwarded.orgId, forwarded.siteId));
   return moved ? { orgId: forwarded.orgId, siteId: forwarded.siteId, site: moved, forwarded: true, previousHosts: forwarded.previousHosts } : null;
 }
+
+/** A forwarding hold whose source deployment still serves: a serving snapshot that was not released. */
+function holdServes(hold: SiteTransferHold | null | undefined): hold is SiteTransferHold & { serving: NonNullable<SiteTransferHold['serving']> } {
+  return !!hold && hold.kind === 'forwarding' && !!hold.serving && typeof hold.serving === 'object' && !hold.serving_released_at;
+}
+
+/** Forwarding holds of an Organization whose source deployment still serves (serving snapshot present, not released). */
+export async function retainedServingHolds(orgId: string): Promise<Array<SiteTransferHold & { id: string }>> {
+  if (!isIdSegment(orgId)) return [];
+  // The top-level collection of siteTransferPaths.hold().
+  const holds = await getStore().listDocs<SiteTransferHold>('site_transfer_holds', {
+    filters: [{ field: 'org_id', op: '==', value: orgId }, { field: 'kind', op: '==', value: 'forwarding' }],
+  });
+  return holds.filter(hold => hold.org_id === orgId && isIdSegment(hold.site_id ?? '') && holdServes(hold));
+}
+
+/** The serving snapshot of one moved site, while its source deployment still serves; null otherwise. */
+export async function retainedServing(orgId: string, siteId: string): Promise<NonNullable<SiteTransferHold['serving']> | null> {
+  if (!isIdSegment(orgId) || !isIdSegment(siteId)) return null;
+  const hold = await getStore().getDoc<SiteTransferHold>(siteTransferPaths.hold(orgId, siteId));
+  if (!holdServes(hold) || hold.org_id !== orgId || hold.site_id !== siteId) return null;
+  return hold.serving;
+}

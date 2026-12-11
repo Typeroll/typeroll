@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { bulkRedirectItems, preflightBulkRedirects, prepareBulkRedirects, rollbackBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, releaseStagedBulkRedirects, pruneBulkRedirects, pruneBulkRedirectsAfter, type BulkRedirectContext } from '../../lib/publishing/bulk-redirects';
-import { pagesRedirectsFile, paths, type PagesPathRedirect } from '@typeroll/shared';
+import { pagesRedirectsFile, paths, siteTransferPaths, type PagesPathRedirect } from '@typeroll/shared';
 import { siteDomainConfigPath } from '../../lib/publishing/domain-config';
 import { digest, ProviderError, type ProviderClient } from '../../lib/publishing/providers.mjs';
 import { generatedCloudflareNames } from '../../lib/publishing/cloudflare-account-claims';
@@ -413,6 +413,33 @@ it('prunes items of deleted Sites and Versions and of released hosts on the next
   await finish(p, { ...ctx, publication: 'p2', job: ctx.job + '-p2' }, [{ ...rules[0]!, to_path: '/changed/' }]);
   // The generated address of an existing Site is held without domain settings.
   expect(activeSources(p)).toEqual([generated.host + '/old/', 'www.example.test/old/']);
+});
+
+it('keeps a transferred Site\'s items while its source deployment still serves, and prunes them once that is released', async () => {
+  const p = provider(), label = generatedCloudflareNames(ctx.org, 'two').site_label!;
+  await seedSite('two', 'second.example.test', ['draft']);
+  const two = { ...ctx, site: 'two', host: 'second.example.test', publication: 'two', job: ctx.job + '-two' };
+  const draft = { ...ctx, site: 'two', version: 'draft', host: `v-${digest('draft').slice(0, 8)}-${label}.sites.example.test`, publication: 'draft', job: ctx.job + '-draft' };
+  await finish(p, two); await finish(p, draft); await finish(p);
+  const all = [draft.host + '/old/', 'second.example.test/old/', 'www.example.test/old/'].sort();
+  expect(activeSources(p)).toEqual(all);
+  // The transfer snapshots what the Site serves, then deletes the Site and everything beneath it.
+  const domainConfig = await getStore().getDoc<Record<string, unknown>>(siteDomainConfigPath(ctx.org, 'two'));
+  await getStore().deleteTree(paths.site(ctx.org, 'two'));
+  const hold = siteTransferPaths.hold(ctx.org, 'two');
+  await getStore().setDoc(hold, { kind: 'forwarding', transfer_id: 't1', org_id: ctx.org, site_id: 'two', to_org_id: 'target', to_site_id: 'two',
+    created_at: '2026-12-01T00:00:00.000Z', completed_at: '2026-12-01T00:00:00.000Z', retire_after: null,
+    serving: { domain_config: domainConfig, version_ids: ['draft'], site_label: label }, serving_released_at: null });
+  // A publication of another Site of the source Organization prunes, and keeps what the source deployment serves.
+  await finish(p, { ...ctx, publication: 'p2', job: ctx.job + '-p2' }, [{ ...rules[0]!, to_path: '/changed/' }]);
+  expect(activeSources(p)).toEqual(all);
+  // A hold of another Organization, or one that holds no serving snapshot, backs nothing.
+  await getStore().setDoc(siteTransferPaths.hold('elsewhere', 'two'), { kind: 'forwarding', transfer_id: 't0', org_id: 'elsewhere', site_id: 'two', created_at: '2026-12-01T00:00:00.000Z',
+    serving: { domain_config: domainConfig, version_ids: ['draft'], site_label: label } });
+  // Once the target serves the Site, the source's items go.
+  await getStore().updateDoc(hold, { serving_released_at: '2026-12-02T00:00:00.000Z' });
+  await finish(p, { ...ctx, publication: 'p3', job: ctx.job + '-p3' });
+  expect(activeSources(p)).toEqual(['www.example.test/old/']);
 });
 
 it('keeps items of an archived Site and prunes nothing when ownership cannot be read', async () => {
