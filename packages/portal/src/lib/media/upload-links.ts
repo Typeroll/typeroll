@@ -12,7 +12,7 @@
 // reads the media id from it.
 
 import crypto from 'node:crypto';
-import { paths, type Site } from '@typeroll/shared';
+import { SITE_TRANSFER_FROZEN_MESSAGE, paths, siteTransferFrozen, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { readOrganizationAccess } from '../organization-access';
 import { ConnectionError } from '../publishing/connections';
@@ -53,6 +53,11 @@ export interface UploadLinkView {
 
 const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
+/** A site moving to another Organization takes no files: the transfer copies and verifies its media. */
+function refuseFrozenSite(site: Site | null) {
+  if (siteTransferFrozen(site)) throw new ConnectionError(SITE_TRANSFER_FROZEN_MESSAGE, 409, 'site_transfer_in_progress');
+}
+
 function portalBase(): string {
   const base = process.env.PORTAL_PUBLIC_URL?.replace(/\/$/, '');
   if (!base) throw new ConnectionError('The administrator must configure the public portal address.', 503);
@@ -78,6 +83,7 @@ export async function createUploadLink(input: { orgId: string; siteId: string; a
   }
   const filename = input.filename?.trim() || undefined;
   if (filename && filename.length > 255) throw new ConnectionError('filename is longer than 255 characters.', 400);
+  refuseFrozenSite(await getStore().getDoc<Site>(paths.site(input.orgId, input.siteId)));
   const id = crypto.randomBytes(12).toString('base64url');
   const secret = crypto.randomBytes(24).toString('base64url');
   const now = Date.now();
@@ -109,9 +115,9 @@ export async function openUploadLink(token: string | undefined): Promise<{ id: s
 }
 
 /**
- * Store the one file a link takes. Refuses an expired or used link, and a
- * site whose organization can no longer write. A failed attempt frees the
- * link for another try.
+ * Store the one file a link takes. Refuses an expired or used link, a site
+ * whose organization can no longer write, and a site being transferred to
+ * another Organization. A failed attempt frees the link for another try.
  */
 export async function receiveUploadLinkFile(opened: { id: string; link: UploadLink }, file: { bytes: Uint8Array; contentType: string; filename?: string; sha256?: string }): Promise<UploadLinkView> {
   const { id, link } = opened;
@@ -121,6 +127,7 @@ export async function receiveUploadLinkFile(opened: { id: string; link: UploadLi
   if (!(await readOrganizationAccess(link.org_id)).can_write) throw new ConnectionError('This organization cannot add files right now.', 403, 'organization_read_only');
   const site = await getStore().getDoc<Site>(paths.site(link.org_id, link.site_id));
   if (!site) throw new ConnectionError('The site of this link no longer exists.', 404, 'site_not_found');
+  refuseFrozenSite(site);
   const claim = `${COLLECTION}/${id}/claims/file`;
   if (!await getStore().createDocIfMissing(claim, { at: new Date().toISOString() })) {
     throw new ConnectionError('A file is already being uploaded through this link.', 409, 'upload_link_busy');

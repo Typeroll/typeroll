@@ -41,7 +41,7 @@
 // once the public prefix is empty, whichever call that is: one prefix purge of
 // the site's media namespace per media host.
 
-import { paths, type Site } from '@typeroll/shared';
+import { paths, siteTransferPaths, type Site, type SiteTransfer } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { connectionPath, ConnectionError, type Connection } from '../publishing/connections';
 import { getOrganizationDomains, getSiteDomains } from '../publishing/domain-config';
@@ -131,14 +131,34 @@ export function sweepTargetRefusal(target: SweepTarget, mediaId: string): string
  * organization, filtered on media_id. The datastore has no index across
  * organizations, so this is read when the inventory is read and once when the
  * sweep starts, not on every call.
+ *
+ * A site moving to another Organization keeps its media id, and its target
+ * site document is written only late in the transfer: until then the target
+ * exists only in the transfer. So each executing transfer whose site has this
+ * media id reports its target as sharing it too (the source site's document,
+ * or the target's once the source is gone, says which media id it has).
  */
 export async function sitesSharingMediaId(orgId: string, siteId: string, mediaId: string): Promise<Array<{ org_id: string; site_id: string }>> {
   const store = getStore();
   const organizations = await store.listDocs<{ id: string }>('organizations');
-  const found = await mapPublicationParts(organizations, async organization => (await store.listDocs<Site>(paths.sites(organization.id), {
+  const found = (await mapPublicationParts(organizations, async organization => (await store.listDocs<Site>(paths.sites(organization.id), {
     filters: [{ field: 'media_id', op: '==', value: mediaId }], limit: 3,
-  })).filter(site => site.media_id === mediaId && !(organization.id === orgId && site.id === siteId)).map(site => ({ org_id: organization.id, site_id: site.id })), 8);
-  return found.flat();
+  })).filter(site => site.media_id === mediaId && !(organization.id === orgId && site.id === siteId)).map(site => ({ org_id: organization.id, site_id: site.id })), 8)).flat();
+  const transfers = await store.listDocs<SiteTransfer>(siteTransferPaths.transfers(), { filters: [{ field: 'status', op: '==', value: 'executing' }] });
+  const moving = await mapPublicationParts(transfers.filter(transfer => transfer.status === 'executing' && transfer.target_org_id && transfer.target_site_id), async transfer => {
+    const target = { org_id: transfer.target_org_id, site_id: transfer.target_site_id! };
+    if (target.org_id === orgId && target.site_id === siteId) return [];
+    const site = await store.getDoc<Site>(paths.site(transfer.source_org_id, transfer.source_site_id))
+      ?? await store.getDoc<Site>(paths.site(target.org_id, target.site_id));
+    return site?.media_id === mediaId ? [target] : [];
+  }, 8);
+  const seen = new Set(found.map(entry => `${entry.org_id}/${entry.site_id}`));
+  for (const entry of moving.flat()) {
+    if (seen.has(`${entry.org_id}/${entry.site_id}`)) continue;
+    seen.add(`${entry.org_id}/${entry.site_id}`);
+    found.push(entry);
+  }
+  return found;
 }
 
 const managedEnv = () => {

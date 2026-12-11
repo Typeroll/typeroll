@@ -1,6 +1,6 @@
 import { MEDIA_RECIPE_VERSION, CURRENT_RASTER_TYPES, legacyPreparedSource } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { randomUUID } from 'node:crypto';
-import { paths, type Media } from '@typeroll/shared';
+import { paths, siteTransferFrozen, type Media, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { getConnection } from '../publishing/connections';
@@ -17,6 +17,9 @@ import { buildFailureMessage } from '../builds/failure-message';
 
 interface Preparation { recipe?: string; full_scan?: boolean; org: string; site: string; state: 'queued' | 'running' | 'complete' | 'waiting' | 'failed'; request: string; active_request?: string; lease: string | null; lease_until: number; next_at: number; first_requested_at?: number; round_request?: string; task?: string | null; error?: string | null; entries?: Array<{ id: string; sha256: string }>; completed?: number; total?: number; unreadable?: string[]; retries?: number; error_code?: string | null; failed_task?: string | null }
 const jobPath = (org: string, site: string) => `media_preparations/${sha256(`${org}\0${site}`)}`;
+/** Where a site's preparation job is stored (lib/media/site-media-work.ts reads it). */
+export const mediaPreparationPath = jobPath;
+export type MediaPreparationJob = Preparation;
 const imageTypes = new Set(CURRENT_RASTER_TYPES);
 /** Already prepared, or known not to decode, for these exact bytes and recipe. */
 const settled = (file: Media) => !!file.preparation && ['ready', 'unreadable'].includes(file.preparation.state) &&
@@ -122,12 +125,20 @@ export async function requestMediaPreparation(org: string, site: string, mediaId
   return true;
 }
 
-/** Uses the selected customer engine, with private cache grants and no hosting target. */
+/**
+ * Uses the selected customer engine, with private cache grants and no hosting target.
+ * A site being transferred to another Organization is left as it is: no lease,
+ * no round, and no completion written, until the transfer has finished. A
+ * round's build already in flight finishes on the engine; the transfer waits
+ * for it (lib/media/site-media-work.ts) and its records are written afterwards.
+ */
 export async function runPendingMediaPreparation(org?: string): Promise<boolean> {
   const store = getStore(); let pending = false;
+  const frozen = async (item: Preparation) => siteTransferFrozen(await store.getDoc<Site>(paths.site(item.org, item.site)));
   for (const item of await store.listDocs<Preparation>('media_preparations', { filters: org ? [{ field: 'org', op: '==', value: org }] : [{ field: 'state', op: 'in', value: ['queued', 'running', 'waiting'] }] })) {
     if (item.state === 'complete' || item.state === 'failed') continue;
     if (item.lease_until > Date.now() || item.next_at > Date.now()) { pending = true; continue; }
+    if (await frozen(item)) { pending = true; continue; }
     const path = jobPath(item.org, item.site), lease = randomUUID();
     const won = await store.compareAndUpdateDoc<Preparation>(path, value => value.lease_until <= Date.now() && value.request === item.request,
       { lease, lease_until: Date.now() + 90000 });
@@ -135,6 +146,9 @@ export async function runPendingMediaPreparation(org?: string): Promise<boolean>
     const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Preparation>(path, value => value.lease === lease, { lease_until: Date.now() + 90000 }).catch(() => {}); }, 20000);
     const update = (value: Record<string, unknown>) => store.compareAndUpdateDoc<Preparation>(path, current => current.lease === lease && current.lease_until > Date.now(), value);
     try {
+      // A transfer freezes the site, then waits while this lease is held (siteMediaWorkBusy).
+      // Looking again after taking the lease closes the gap between the two; the lease is released below.
+      if (await frozen(item)) { pending = true; continue; }
       if (item.task) {
         let result;
         try { result = await completedBuild(item.org, item.task); }
