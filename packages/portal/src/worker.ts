@@ -138,6 +138,13 @@ export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements Operator
   listSiteDnsAccess(...args: Parameters<OperatorApiMethods['listSiteDnsAccess']>) { return this.#api.listSiteDnsAccess(...args); }
   listOrganizationSiteDns(...args: Parameters<OperatorApiMethods['listOrganizationSiteDns']>) { return this.#api.listOrganizationSiteDns(...args); }
   changeSiteDnsRecord(...args: Parameters<OperatorApiMethods['changeSiteDnsRecord']>) { return this.#api.changeSiteDnsRecord(...args); }
+  listSiteTransfers(...args: Parameters<OperatorApiMethods['listSiteTransfers']>) { return this.#api.listSiteTransfers(...args); }
+  getSiteTransfer(...args: Parameters<OperatorApiMethods['getSiteTransfer']>) { return this.#api.getSiteTransfer(...args); }
+  readSiteTransferInventory(...args: Parameters<OperatorApiMethods['readSiteTransferInventory']>) { return this.#api.readSiteTransferInventory(...args); }
+  proposeSiteTransfer(...args: Parameters<OperatorApiMethods['proposeSiteTransfer']>) { return this.#api.proposeSiteTransfer(...args); }
+  executeSiteTransfer(...args: Parameters<OperatorApiMethods['executeSiteTransfer']>) { return this.#api.executeSiteTransfer(...args); }
+  continueSiteTransfer(...args: Parameters<OperatorApiMethods['continueSiteTransfer']>) { return this.#api.continueSiteTransfer(...args); }
+  cancelSiteTransfer(...args: Parameters<OperatorApiMethods['cancelSiteTransfer']>) { return this.#api.cancelSiteTransfer(...args); }
 }
 
 export default {

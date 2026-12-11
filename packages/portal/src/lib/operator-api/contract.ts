@@ -30,7 +30,7 @@ export const OPERATOR_API_VERSION = 1;
  * feature before calling its methods, so a newer operator works against an
  * older Core without a version bump.
  */
-export const OPERATOR_API_FEATURES = ['site_members', 'site_dns'] as const;
+export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers'] as const;
 export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
@@ -182,6 +182,24 @@ export interface OperatorSiteDnsRecords { records: SiteDnsRecord[]; quota: SiteD
 export interface OperatorSiteDnsChangeResult { record: SiteDnsRecord | null; previous: Record<string, unknown> | null }
 export interface OperatorOrganizationSiteDns { sites: SiteDnsOverviewEntry[]; protection: { revision: string; rules: SiteDnsProtectionRule[]; updated_at: string | null; updated_by: string | null } }
 
+/**
+ * Why a platform administrator proposes or executes a site transfer (feature
+ * `site_transfers`): a reason and where the evidence is kept. Both land in the
+ * transfer audit of the two Organizations.
+ */
+export interface OperatorSiteTransferAuthority {
+  reason: string;
+  evidence: { kind: 'both_parties_approval' | 'authority_decision'; reference: string; note?: string | null };
+}
+
+/** A refusal by the shared transfer rules is a result, not an error. */
+export type OperatorSiteTransferResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; code: string; error: string; details?: Record<string, unknown> };
+
+/** A transfer as lib/site-transfer describes it (status, parties, inventory, execution, audit). */
+export type OperatorSiteTransferView = Record<string, unknown>;
+
 export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
@@ -214,6 +232,14 @@ export interface OperatorApiMethods {
   listSiteDnsAccess(ref: OperatorSiteDnsRef): Promise<OperatorSiteDnsResult<{ people: SiteDnsAccessEntry[] }>>;
   listOrganizationSiteDns(orgId: string): Promise<OperatorSiteDnsResult<OperatorOrganizationSiteDns>>;
   changeSiteDnsRecord(change: OperatorSiteDnsChange): Promise<OperatorSiteDnsResult<OperatorSiteDnsChangeResult>>;
+  /** Site transfers between Organizations (feature `site_transfers`). The acting administrator is named on every call. */
+  listSiteTransfers(query: { operator: OperatorActor; orgId?: string; status?: string; limit?: number }): Promise<OperatorSiteTransferResult<{ transfers: OperatorSiteTransferView[]; more: boolean }>>;
+  getSiteTransfer(ref: { operator: OperatorActor; transferId: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  readSiteTransferInventory(ref: { operator: OperatorActor; orgId: string; siteId: string; targetOrgId: string; submissions?: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  proposeSiteTransfer(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; orgId: string; siteId: string; targetOrgId: string; submissions: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  executeSiteTransfer(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; newSiteId?: string; hostingGroupId?: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  continueSiteTransfer(ref: { operator: OperatorActor; transferId: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  cancelSiteTransfer(change: { operator: OperatorActor; transferId: string; reason: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -223,6 +249,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'listSiteMembers', 'listOrganizationSiteMembers', 'listPersonSiteMemberships', 'readSiteMemberAudit',
   'updateSiteMember', 'removeSiteMember', 'revokeSiteMemberInvite',
   'readSiteDns', 'listSiteDnsRecords', 'readSiteDnsAudit', 'listSiteDnsAccess', 'listOrganizationSiteDns', 'changeSiteDnsRecord',
+  'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;
