@@ -18,11 +18,14 @@
 //   copy_documents   copy every document beneath the site to the target path
 //                    (same store object: the target's ownership row names the
 //                    source's uid), rewriting organization and site ids;
-//   copy_media       copy files in the source's own R2 storage to the target's;
+//   remove_source    delete the source's documents, first re-copying any that
+//                    changed after they were copied (a late background write).
+//                    It runs before the steps below change target documents
+//                    on purpose, so a re-copy never undoes them;
+//   copy_media       copy files in the source's own R2 storage to the target's
+//                    and point the target's records at them;
 //   write_site       write the target's site document, still frozen;
 //   write_indexes    member indexes, mail routes and unsubscribe links for the target;
-//   remove_source    delete the source's documents, first re-copying any that
-//                    changed after they were copied (a late background write);
 //   finalize         delete the source site document, install the forwarding
 //                    hold for tokens in pages the source still serves;
 //   hooks            deployment hooks (hooks.ts), e.g. Cloud app bindings;
@@ -71,6 +74,7 @@ export interface RunOptions {
 
 interface Run {
   transfer: StoredTransfer;
+  lease: string;
   ids: TransferIds;
   execution: SiteTransferExecution;
   ops: number;
@@ -101,9 +105,20 @@ export async function publishingBusy(orgId: string, siteId: string): Promise<{ c
   return null;
 }
 
-async function save(run: Run, extra: Record<string, unknown> = {}): Promise<void> {
+/** This run no longer holds the lease (it expired and another run took over): stop without writing. */
+class LeaseLost extends Error {}
+
+/**
+ * Record progress, only while this run still holds the lease, and extend it.
+ * `release` lifts the lease with the same write.
+ */
+async function save(run: Run, extra: Record<string, unknown> = {}, release = false): Promise<void> {
   run.execution.updated_at = new Date(run.now()).toISOString();
-  await getStore().updateDoc(siteTransferPaths.transfer(run.transfer.id), { execution: run.execution, ...extra });
+  run.execution.lease_id = release ? null : run.lease;
+  run.execution.lease_until = release ? 0 : run.now() + LEASE_MS;
+  const won = await getStore().compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(run.transfer.id),
+    current => current.execution?.lease_id === run.lease, { execution: run.execution, ...extra });
+  if (!won) throw new LeaseLost();
 }
 
 async function finishStep(run: Run, step: SiteTransferStep): Promise<void> {
@@ -430,9 +445,7 @@ async function complete(run: Run): Promise<void> {
   const store = getStore();
   const now = new Date(run.now()).toISOString();
   run.execution.step = 'done';
-  run.execution.lease_id = null;
-  run.execution.lease_until = 0;
-  await save(run, { status: 'completed', completed_at: now });
+  await save(run, { status: 'completed', completed_at: now }, true);
   const active = await store.getDoc<{ transfer_id?: string }>(siteTransferPaths.active(run.ids.fromOrg, run.ids.fromSite));
   if (active?.transfer_id === run.transfer.id) await store.deleteDoc(siteTransferPaths.active(run.ids.fromOrg, run.ids.fromSite));
   await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'completed', detail: run.execution.notes.join(' ') || null }, run.now());
@@ -452,15 +465,25 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
   if (stored.status !== 'executing' || !stored.execution || !stored.target_site_id) {
     throw new SiteTransferError('This transfer is not executing.', 409, 'site_transfer_not_executing');
   }
-  const acquired = await store.compareAndUpdateDoc<StoredTransfer>(transferPath,
-    current => current.status === 'executing' && !((current.execution?.lease_until ?? 0) > now()),
-    { execution: { ...stored.execution, lease_id: lease, lease_until: now() + LEASE_MS } });
+  // Take the lease on exactly the progress read: a run that finished meanwhile
+  // changed it, and its newer progress must not be written back.
+  let acquired = null;
+  for (let attempt = 0, current: StoredTransfer = stored; attempt < 3; attempt++) {
+    if (current.status !== 'executing' || !current.execution || (current.execution.lease_until ?? 0) > now()) break;
+    const seen = current.execution;
+    acquired = await store.compareAndUpdateDoc<StoredTransfer>(transferPath,
+      value => value.status === 'executing' && isDeepStrictEqual(value.execution, seen),
+      { execution: { ...seen, lease_id: lease, lease_until: now() + LEASE_MS } });
+    if (acquired) break;
+    current = await readTransfer(transferId);
+  }
   if (!acquired) {
     return { status: 409, body: { error: 'Another run of this transfer is working right now. Try again in a minute.', code: 'site_transfer_running', details: { transfer_id: transferId, retryable: true } } };
   }
   const transfer = await readTransfer(transferId);
   const run: Run = {
     transfer,
+    lease,
     ids: { fromOrg: transfer.source_org_id, fromSite: transfer.source_site_id, toOrg: transfer.target_org_id, toSite: transfer.target_site_id! },
     execution: { ...transfer.execution!, lease_id: lease, lease_until: now() + LEASE_MS, runs: (transfer.execution!.runs ?? 0) + 1 },
     ops: 0,
@@ -469,10 +492,6 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
     now,
     inviteActor: options.inviteActor ?? null,
   };
-  const release = async () => {
-    run.execution.lease_id = null;
-    run.execution.lease_until = 0;
-  };
   try {
     while (run.execution.step !== 'done') {
       const step = run.execution.step;
@@ -480,8 +499,7 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
       if (finished) await finishStep(run, step);
       if ((run.execution.step as SiteTransferExecution['step']) === 'done') break;
       if (!finished || exhausted(run)) {
-        await release();
-        await save(run);
+        await save(run, {}, true);
         const fresh = await readTransfer(transferId);
         return {
           status: 202,
@@ -502,14 +520,17 @@ export async function runSiteTransfer(transferId: string, options: RunOptions = 
       },
     };
   } catch (error) {
-    await release();
+    if (error instanceof LeaseLost) {
+      return { status: 409, body: { error: 'Another run of this transfer took over. Try again in a minute.', code: 'site_transfer_running', details: { transfer_id: transferId, retryable: true } } };
+    }
     if (error instanceof SiteTransferError) {
       run.execution.waiting = { code: error.code, message: error.message, at: new Date(run.now()).toISOString() };
-      await save(run);
+      try { await save(run, {}, true); }
+      catch (lost) { if (!(lost instanceof LeaseLost)) throw lost; }
       return { status: error.status, body: { error: error.message, code: error.code, details: { transfer_id: transferId, step: run.execution.step, retryable: true, ...error.details } } };
     }
     run.execution.waiting = { code: 'internal_error', message: 'The transfer stopped on an unexpected error. Continue it to retry from the same step.', at: new Date(run.now()).toISOString() };
-    await save(run).catch(() => {});
+    await save(run, {}, true).catch(() => {});
     throw error;
   }
 }

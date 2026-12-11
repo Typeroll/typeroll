@@ -1,7 +1,7 @@
 import { readOrganizationAccess } from '../organization-access';
 import { createHash, randomUUID } from 'node:crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
-import { paths, type DeployJob } from '@typeroll/shared';
+import { paths, siteTransferFrozen, siteTransferPaths, type DeployJob, type Site, type SiteTransferHold } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
 import { liveListRecordsChanged } from '../live-lists';
 import { findActiveDeploy } from '../deploy/in-flight';
@@ -44,6 +44,13 @@ export async function executeScheduledWork(id: string, generation?: string, now 
     if (['page_schedule', 'site_publish'].includes(current.kind) && !(await readOrganizationAccess(org)).can_publish) {
       await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && value.lease_owner === owner,
         { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null, blocked_by: 'organization_access' });
+      return result;
+    }
+    // A site moving to another Organization neither publishes nor mails until
+    // the move has finished: the work waits (at the source while it is frozen,
+    // at the target before its site document is written).
+    if (['page_schedule', 'site_publish', 'application_email_queue'].includes(current.kind) && await siteMoving(store, org, siteId)) {
+      await postpone(work, path, current.generation, now.valueOf() + SITE_MOVING_RETRY_MS);
       return result;
     }
     if (current.kind === 'organization_access_notice') {
@@ -187,6 +194,14 @@ export async function executeScheduledWork(id: string, generation?: string, now 
     await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && value.lease_owner === owner, { lease_until: 0, lease_owner: null });
     throw error;
   }
+}
+
+const SITE_MOVING_RETRY_MS = 120_000;
+
+async function siteMoving(store: ReadWriteStore, org: string, siteId: string): Promise<boolean> {
+  const site = await store.getDoc<Site>(paths.site(org, siteId));
+  if (site) return siteTransferFrozen(site);
+  return (await store.getDoc<SiteTransferHold>(siteTransferPaths.hold(org, siteId)))?.kind === 'incoming';
 }
 
 async function postpone(store: ReadWriteStore, path: string, generation: string, due: number) {

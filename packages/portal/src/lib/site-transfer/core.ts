@@ -111,3 +111,26 @@ export function transferView(transfer: StoredTransfer, viewerOrg: string | null,
   };
 }
 export type SiteTransferView = ReturnType<typeof transferView>;
+
+/**
+ * The site was deleted in its Organization: a transfer still waiting for the
+ * receiver ends with it, so a later site with the same id is never accepted
+ * in its place. A transfer under way cannot meet this (a frozen site is not
+ * deleted).
+ */
+export async function cancelTransferOfDeletedSite(orgId: string, siteId: string, actor: SiteTransferActor, now = Date.now()): Promise<void> {
+  const store = getStore();
+  const activePath = siteTransferPaths.active(orgId, siteId);
+  const active = await store.getDoc<{ transfer_id?: string }>(activePath);
+  if (!active?.transfer_id) return;
+  const reason = 'The site was deleted in the sending Organization.';
+  const closed = await store.compareAndUpdateDoc<SiteTransfer>(siteTransferPaths.transfer(active.transfer_id), current => current.status === 'pending',
+    { status: 'cancelled', closed_at: new Date(now).toISOString(), closed_by: actor, close_reason: reason });
+  if (closed) {
+    await store.deleteDoc(activePath);
+    await recordTransferAudit([closed.source_org_id, closed.target_org_id], { transfer_id: closed.id, event: 'cancelled', actor, detail: reason }, now);
+  } else {
+    const transfer = await store.getDoc<SiteTransfer>(siteTransferPaths.transfer(active.transfer_id));
+    if (!transfer || isTerminalSiteTransfer(transfer.status)) await store.deleteDoc(activePath);
+  }
+}

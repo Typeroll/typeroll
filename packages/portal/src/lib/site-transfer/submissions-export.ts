@@ -29,7 +29,7 @@ export interface SubmissionsExportHeader {
   delete_at: string;
 }
 
-interface ExportPart { form_id: string; fields: unknown; submissions: unknown[]; delete_at: string }
+interface ExportPart { form_id: string | null; fields: unknown; submissions: unknown[]; delete_at: string }
 
 /** Form ids that have submissions or exist, in a stable order. */
 async function formIds(orgId: string, siteId: string): Promise<string[]> {
@@ -39,6 +39,19 @@ async function formIds(orgId: string, siteId: string): Promise<string[]> {
     store.listDocs<{ form_id?: string }>(paths.submissions(orgId, siteId)),
   ]);
   return [...new Set([...forms.map(form => form.id), ...submissions.map(item => item.form_id).filter((id): id is string => typeof id === 'string')])].sort();
+}
+
+/** Submissions in parts that each fit one document. */
+function split(submissions: unknown[]): unknown[][] {
+  const chunks: unknown[][] = [];
+  let chunk: unknown[] = [], size = 0;
+  for (const submission of submissions) {
+    const bytes = JSON.stringify(submission).length;
+    if (chunk.length && size + bytes > PART_BYTES) { chunks.push(chunk); chunk = []; size = 0; }
+    chunk.push(submission); size += bytes;
+  }
+  if (chunk.length) chunks.push(chunk);
+  return chunks;
 }
 
 /**
@@ -70,15 +83,7 @@ export async function exportSubmissionsSlice(input: {
     const formId = forms[index]!;
     const page = await listFormSubmissions(input.orgId, input.siteId, formId, { limit: 200, cursor: listCursor || null, isAdmin: true, spam: 'include' });
     operations += 2;
-    // Split a page that would not fit one document.
-    const chunks: unknown[][] = [];
-    let chunk: unknown[] = [], size = 0;
-    for (const submission of page.submissions) {
-      const bytes = JSON.stringify(submission).length;
-      if (chunk.length && size + bytes > PART_BYTES) { chunks.push(chunk); chunk = []; size = 0; }
-      chunk.push(submission); size += bytes;
-    }
-    if (chunk.length) chunks.push(chunk);
+    const chunks = split(page.submissions);
     for (const items of chunks) {
       // Part ids derive from the position, so a repeated slice overwrites instead of duplicating.
       const part = `${String(index).padStart(4, '0')}-${(listCursor || 'start').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}-${chunks.indexOf(items)}`;
@@ -89,6 +94,18 @@ export async function exportSubmissionsSlice(input: {
     }
     if (page.next_cursor) listCursor = page.next_cursor;
     else { index++; listCursor = ''; }
+  }
+  if (index >= forms.length) {
+    // Submissions that name no form (no listing shows them) are exported as they are stored.
+    const loose = (await store.listDocs<{ form_id?: unknown }>(paths.submissions(input.orgId, input.siteId)))
+      .filter(item => typeof item.form_id !== 'string' || !item.form_id);
+    operations++;
+    for (const [n, items] of split(loose).entries()) {
+      const data: ExportPart = { form_id: null, fields: null, submissions: items, delete_at: deleteAt };
+      await store.setDoc(siteTransferPaths.exportPart(input.orgId, input.transferId, `9999-without-form-${n}`), data as unknown as Record<string, unknown>);
+      operations++;
+      exported += items.length;
+    }
   }
   const parts = await store.listDocs<ExportPart>(siteTransferPaths.exportParts(input.orgId, input.transferId));
   const total = parts.reduce((sum, part) => sum + (Array.isArray(part.submissions) ? part.submissions.length : 0), 0);

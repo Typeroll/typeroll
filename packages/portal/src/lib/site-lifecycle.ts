@@ -119,7 +119,9 @@ export async function changeSiteLifecycle(input: {
       archived_by: actor,
       ...(reason ? { reason } : {}),
     };
-    await getStore().updateDoc(paths.site(ownerOrgId, site.id), { lifecycle });
+    // Conditional: a transfer freezing the site meanwhile wins, and archiving waits for it.
+    const won = await getStore().compareAndUpdateDoc<Site>(paths.site(ownerOrgId, site.id), current => !siteTransferFrozen(current), { lifecycle });
+    if (!won) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
     return { status: 200, body: { status: 'archived', site: site.id, message: ARCHIVED_SITE_MESSAGE } };
   }
 

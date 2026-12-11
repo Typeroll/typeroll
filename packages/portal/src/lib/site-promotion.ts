@@ -12,7 +12,7 @@
 // Authorization is the caller's job and the same as archiving (owner
 // organization, admin): requireSiteLifecycleChange / requireApiSiteLifecycleChange.
 
-import { ARCHIVED_SITE_MESSAGE, isArchivedSite, isDemoSite, paths } from '@typeroll/shared';
+import { ARCHIVED_SITE_MESSAGE, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isDemoSite, paths, siteTransferFrozen } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 
@@ -31,6 +31,7 @@ export async function promoteDemoSite(input: { ownerOrgId: string; site: Site & 
   const { ownerOrgId, site } = input;
   if (!isDemoSite(site)) return { status: 200, body: { site: site.id, kind: 'site', promoted: false } };
   if (isArchivedSite(site)) return { status: 409, body: { error: ARCHIVED_SITE_MESSAGE, code: 'site_archived' } };
+  if (siteTransferFrozen(site)) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
   // `null` rather than a deleted key so the write is a plain field update on every datastore backend.
   await getStore().updateDoc(paths.site(ownerOrgId, site.id), { kind: null });
   return { status: 200, body: { site: site.id, kind: 'site', promoted: true } };

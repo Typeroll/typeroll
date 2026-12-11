@@ -31,8 +31,8 @@ export const isSiteTransferSubmissions = (value: unknown): value is SiteTransfer
 
 /** The execution steps, in order. Each is recorded on the transfer when done, so a retry continues. */
 export const SITE_TRANSFER_STEPS = [
-  'freeze', 'drain', 'export_submissions', 'revoke_access', 'copy_documents', 'copy_media',
-  'write_site', 'write_indexes', 'remove_source', 'finalize', 'hooks', 'unfreeze',
+  'freeze', 'drain', 'export_submissions', 'revoke_access', 'copy_documents', 'remove_source',
+  'copy_media', 'write_site', 'write_indexes', 'finalize', 'hooks', 'unfreeze',
 ] as const;
 export type SiteTransferStep = typeof SITE_TRANSFER_STEPS[number];
 

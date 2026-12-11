@@ -18,6 +18,7 @@ import {
 } from '@typeroll/shared';
 import type { Block, Menu, Page, PackageDesignMode, Site, SitePackage, SiteSettings, SiteStyle } from '@typeroll/shared';
 import { getStore, generateDocId } from './datastore';
+import { ownerPath } from './store/sharded-store';
 import { vstore } from './version-store';
 import { randomMediaId } from './media-keys';
 import { newSitePublishingMode } from './publishing/readiness';
@@ -102,12 +103,26 @@ export async function reserveSite(orgId: string, name: string, options: { id?: s
     created_at: new Date().toISOString(),
   };
   const store = getStore();
-  // An id held by a site transfer (arriving here, or forwarding for a site that left) is taken.
-  const held = async (id: string) => Boolean(await store.getDoc(siteTransferPaths.hold(orgId, id)));
-  if (options.id && (await held(options.id) || !await store.createDocIfMissing(paths.site(orgId, options.id), site))) throw new SiteIdTakenError(options.id);
+  // An id held by a site transfer (arriving here, or forwarding for a site that
+  // left) is taken, and so is one whose ownership row an unfinished transfer wrote.
+  const held = async (id: string) => {
+    if (await store.getDoc(siteTransferPaths.hold(orgId, id))) return true;
+    const owner = await store.getDoc<{ transfer_id?: string }>(ownerPath(orgId, id));
+    if (!owner?.transfer_id) return false;
+    return (await store.getDoc<{ status?: string }>(siteTransferPaths.transfer(owner.transfer_id)))?.status !== 'completed';
+  };
+  // Checked again once the document is written: a transfer accepting into this id
+  // meanwhile holds it first and then looks for the document, so one sees the other.
+  const reserve = async (id: string) => {
+    if (await held(id) || !await store.createDocIfMissing(paths.site(orgId, id), site)) return false;
+    if (!await held(id)) return true;
+    await store.deleteDoc(paths.site(orgId, id));
+    return false;
+  };
+  if (options.id && !await reserve(options.id)) throw new SiteIdTakenError(options.id);
   if (options.id) return { siteId: options.id, site };
   let siteId = baseId;
-  while (await held(siteId) || !await store.createDocIfMissing(paths.site(orgId, siteId), site)) {
+  while (!await reserve(siteId)) {
     siteId = `${baseId}-${randomBytes(6).toString('hex')}`;
   }
   return { siteId, site };

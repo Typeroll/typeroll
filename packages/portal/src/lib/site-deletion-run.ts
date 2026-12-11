@@ -24,7 +24,7 @@
 // so far is recorded on the site (archived, media gone, `lifecycle.deletion`),
 // so a stopped or failed run is resumed by starting the action again.
 
-import { isArchivedSite, paths } from '@typeroll/shared';
+import { SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, paths, siteTransferFrozen } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { purgeSiteMedia, SITE_MEDIA_PURGE_BATCH, validPurgeCursor } from './media-deletion';
@@ -139,6 +139,9 @@ export async function runSiteDeletionStep(input: SiteDeletionStepInput): Promise
   const next = body.next && typeof body.next === 'object' ? body.next as Record<string, unknown> : {};
   const cursor = readCursor(next.purge);
   if (!cursor) return { status: 400, body: { error: 'next.purge.after must be the value of a previous answer.', code: 'invalid_body' } };
+
+  // A site moving to another Organization is not deleted under the move.
+  if (siteTransferFrozen(site)) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
 
   const store = getStore();
   const sitePath = paths.site(orgId, site.id);

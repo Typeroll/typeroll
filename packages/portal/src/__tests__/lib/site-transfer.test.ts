@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAIN_VERSION_ID, paths, siteTransferPaths } from '@typeroll/shared';
+import { MAIN_VERSION_ID, SITE_TRANSFER_STEPS as SITE_STEPS, paths, siteTransferPaths } from '@typeroll/shared';
 import type { Site, SiteShare } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 
@@ -332,6 +332,7 @@ describe('execution', () => {
 
   it('exports the submissions for the source before deleting them when the sender chose so', async () => {
     await seed();
+    await (await store()).setDoc(`${paths.submissions(SOURCE, SITE)}/loose`, { status: 'complete', data: { note: 'no form' }, created_at: '2026-02-02T00:00:00Z' });
     const t = await tokens();
     const created = await propose(t.owner, 'export_then_delete');
     const done = await acceptAndFinish(t.towner, created.json.transfer.id);
@@ -345,8 +346,10 @@ describe('execution', () => {
     expect(download.status).toBe(200);
     const exported = await download.json() as { format: string; submissions: number; parts: Array<{ form_id: string; submissions: Array<{ data: unknown }> }> };
     expect(exported.format).toBe('typeroll-form-submissions-export/1');
-    expect(exported.submissions).toBe(1);
+    expect(exported.submissions).toBe(2);
     expect(exported.parts[0]).toMatchObject({ form_id: 'contact', submissions: [expect.objectContaining({ data: { name: 'Ada' } })] });
+    // A submission that names no form is exported as stored, not lost.
+    expect(exported.parts[1]).toMatchObject({ form_id: null, submissions: [expect.objectContaining({ data: { note: 'no form' } })] });
     const forTarget = await GET({ request: request('GET', url, t.towner, TARGET), params: { transferId: created.json.transfer.id } } as never) as Response;
     expect(forTarget.status).toBe(404);
   });
@@ -376,6 +379,149 @@ describe('execution', () => {
     expect(await sharded.getDoc(paths.page(TARGET, SITE, 'page-3'))).toMatchObject({ title: 'Page 3' });
     expect((await sharded.listDocs<Site>(paths.sites(TARGET))).map(site => site.id)).toEqual([SITE]);
     expect((await sharded.listDocs<Site>(paths.sites(SOURCE))).map(site => site.id)).toEqual([]);
+  });
+});
+
+describe('races and the steps after the copy', () => {
+  const actor = { kind: 'org_member' as const, id: 'towner', role: 'owner' as const, via: 'api' as const };
+
+  it('keeps what the later steps change in the target when the source is removed', async () => {
+    await seed();
+    const s = await store();
+    // A site member who is already a member of the target Organization: write_indexes drops the site membership.
+    await s.setDoc(paths.siteMember(SOURCE, SITE, 'tadmin'), {
+      user_id: 'tadmin', site_id: SITE, owner_org_id: SOURCE, email: 'admin@target.test', role: 'editor', capabilities: [], added_at: '2026-01-01', added_by: 'owner',
+    });
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const done = await acceptAndFinish(t.towner, created.json.transfer.id);
+    expect(done.status).toBe(200);
+    expect(await s.getDoc(paths.siteMember(TARGET, SITE, 'tadmin'))).toBeNull();
+    expect(await s.getDoc(paths.siteMember(TARGET, SITE, 'person'))).toMatchObject({ role: 'editor' });
+  });
+
+  it('never writes back progress over a run that took the lease over', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    const s = await store();
+    const { registerSiteTransferHook } = await import('../../lib/site-transfer/hooks');
+    // Another run takes the lease while this one is in the hooks step.
+    const remove = registerSiteTransferHook('intruder', async () => {
+      const current = await s.getDoc<any>(siteTransferPaths.transfer(id));
+      await s.updateDoc(siteTransferPaths.transfer(id), { execution: { ...current.execution, lease_id: 'other-run', lease_until: Date.now() + 60_000, step: 'hooks' } });
+    });
+    try {
+      const { acceptSiteTransfer } = await import('../../lib/site-transfer/service');
+      const outcome = await acceptSiteTransfer({ transferId: id, orgId: TARGET, actor, body: { confirm_digest: created.json.transfer.digest } });
+      expect(outcome.status).toBe(409);
+      expect(outcome.body.code).toBe('site_transfer_running');
+      const stored = await s.getDoc<any>(siteTransferPaths.transfer(id));
+      expect(stored.execution).toMatchObject({ lease_id: 'other-run', step: 'hooks' });
+      expect(stored.status).toBe('executing');
+    } finally { remove(); }
+  });
+
+  it('takes the lease only on the progress it read', async () => {
+    await seed();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    const { acceptSiteTransfer } = await import('../../lib/site-transfer/service');
+    expect((await acceptSiteTransfer({ transferId: id, orgId: TARGET, actor, body: { confirm_digest: created.json.transfer.digest }, run: { budget: 3 } })).status).toBe(202);
+    const s = await store();
+    const coreModule = await import('../../lib/site-transfer/core');
+    const stale = await coreModule.readTransfer(id);
+    // A run finishes a slice between this run's read and its lease.
+    const original = s.compareAndUpdateDoc.bind(s);
+    let advanced = false;
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (docPath: string, check: any, data: any) => {
+      if (!advanced && docPath === siteTransferPaths.transfer(id) && data?.execution?.lease_id) {
+        advanced = true;
+        await s.updateDoc(docPath, { execution: { ...stale.execution, step: 'copy_documents', done: ['freeze', 'drain', 'export_submissions', 'revoke_access'], counts: { ...stale.execution!.counts, copied: 999 } } });
+      }
+      return original(docPath, check, data);
+    });
+    const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    await runSiteTransfer(id, { budget: 1 });
+    const after = await coreModule.readTransfer(id);
+    // The newer progress survives: the count only grows from it.
+    expect(after.execution!.counts.copied).toBeGreaterThanOrEqual(999);
+    expect(SITE_STEPS.indexOf(after.execution!.step as never)).toBeGreaterThanOrEqual(SITE_STEPS.indexOf('copy_documents'));
+  });
+
+  it('removes only what a losing accept created, and keeps what the winner holds', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    const { acceptSiteTransfer } = await import('../../lib/site-transfer/service');
+    const race = async (meanwhile: (transferPath: string) => Promise<void>) => {
+      const created = await propose(t.owner);
+      const id = created.json.transfer.id;
+      const original = s.compareAndUpdateDoc.bind(s);
+      const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (docPath: string, check: any, data: any) => {
+        if (docPath === siteTransferPaths.transfer(id) && data?.status === 'executing') await meanwhile(docPath);
+        return original(docPath, check, data);
+      });
+      const outcome = await acceptSiteTransfer({ transferId: id, orgId: TARGET, actor, body: { confirm_digest: created.json.transfer.digest } }).catch(error => error);
+      spy.mockRestore();
+      return { id, outcome };
+    };
+    // Declined meanwhile: the hold this accept wrote goes.
+    const declined = await race(path => s.updateDoc(path, { status: 'declined' }));
+    expect(declined.outcome.code).toBe('site_transfer_changed');
+    expect(await s.getDoc(siteTransferPaths.hold(TARGET, SITE))).toBeNull();
+    await s.deleteDoc(siteTransferPaths.active(SOURCE, SITE));
+    // Another accept of the same transfer won meanwhile: its hold stays.
+    const won = await race(path => s.updateDoc(path, { status: 'executing', target_site_id: SITE }));
+    expect(won.outcome.code).toBe('site_transfer_changed');
+    expect(await s.getDoc(siteTransferPaths.hold(TARGET, SITE))).toMatchObject({ transfer_id: won.id });
+  });
+
+  it('does not create a site on an id an unfinished transfer claimed', async () => {
+    await seed();
+    const s = await store();
+    const { reserveSite } = await import('../../lib/site-create');
+    const { ownerPath } = await import('../../lib/store/sharded-store');
+    await s.setDoc(siteTransferPaths.transfer('00000000-0000-4000-8000-000000000001'), { status: 'cancelled' });
+    await s.setDoc(ownerPath(TARGET, 'claimed'), { uid: 'source-uid', org: TARGET, site: 'claimed', transfer_id: '00000000-0000-4000-8000-000000000001' });
+    await expect(reserveSite(TARGET, 'Claimed', { id: 'claimed' })).rejects.toThrow();
+    expect(await s.getDoc(paths.site(TARGET, 'claimed'))).toBeNull();
+    // A hold that appears while the site is written: the site gives way.
+    const original = s.createDocIfMissing.bind(s);
+    vi.spyOn(s, 'createDocIfMissing').mockImplementation(async (docPath: string, data: any) => {
+      const created = await original(docPath, data);
+      if (docPath === paths.site(TARGET, 'raced')) await s.setDoc(siteTransferPaths.hold(TARGET, 'raced'), { kind: 'incoming', transfer_id: 'x' });
+      return created;
+    });
+    await expect(reserveSite(TARGET, 'Raced', { id: 'raced' })).rejects.toThrow();
+    expect(await s.getDoc(paths.site(TARGET, 'raced'))).toBeNull();
+  });
+
+  it('keeps a moving site from being archived, deleted or promoted, and ends a pending transfer with its site', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    const unfrozen = { ...(await s.getDoc<Site>(paths.site(SOURCE, SITE)))!, id: SITE };
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: { id, status: 'executing', started_at: '2026-12-01T00:00:00Z' } });
+    const frozen = { ...(await s.getDoc<Site>(paths.site(SOURCE, SITE)))!, id: SITE };
+    // Archiving with a site read before the freeze still loses to it.
+    const { changeSiteLifecycle } = await import('../../lib/site-lifecycle');
+    expect(await changeSiteLifecycle({ ownerOrgId: SOURCE, site: { ...unfrozen, domain: undefined } as never, action: 'archive', actor: 'owner' })).toMatchObject({ status: 409, body: { code: 'site_transfer_in_progress' } });
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))?.lifecycle ?? null).toBeNull();
+    const { runSiteDeletionStep } = await import('../../lib/site-deletion-run');
+    expect(await runSiteDeletionStep({ orgId: SOURCE, userId: 'owner', site: frozen, body: { confirm_name: 'Shop' } } as never)).toMatchObject({ status: 409, body: { code: 'site_transfer_in_progress' } });
+    const { promoteDemoSite } = await import('../../lib/site-promotion');
+    expect(await promoteDemoSite({ ownerOrgId: SOURCE, site: { ...frozen, kind: 'demo' } as never })).toMatchObject({ status: 409, body: { code: 'site_transfer_in_progress' } });
+    // Deleted while still pending: the transfer ends with it.
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    const { cancelTransferOfDeletedSite } = await import('../../lib/site-transfer/core');
+    await cancelTransferOfDeletedSite(SOURCE, SITE, { kind: 'org_member', id: 'owner', via: 'portal' });
+    expect(await s.getDoc(siteTransferPaths.transfer(id))).toMatchObject({ status: 'cancelled', close_reason: expect.stringContaining('deleted') });
+    expect(await s.getDoc(siteTransferPaths.active(SOURCE, SITE))).toBeNull();
   });
 });
 

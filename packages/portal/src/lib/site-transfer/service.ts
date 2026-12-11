@@ -295,23 +295,41 @@ export async function acceptSiteTransfer(input: {
   }
 
   // Reserve the id in the target before anything else: site creation there refuses a held id.
+  // What this call creates it also removes when the accept does not go through,
+  // and nothing another accept of the same transfer created.
   const store = getStore();
   const holdPath = siteTransferPaths.hold(transfer.target_org_id, siteId);
+  const targetOwner = ownerPath(transfer.target_org_id, siteId);
+  const created = { hold: false, owner: false };
+  const rollback = async () => {
+    const fresh = await store.getDoc<SiteTransfer>(siteTransferPaths.transfer(transfer.id));
+    if ((fresh?.status === 'executing' || fresh?.status === 'completed') && fresh.target_site_id === siteId) return;
+    if (created.owner) await store.deleteDoc(targetOwner);
+    if (created.hold) await store.deleteDoc(holdPath);
+  };
   const hold: SiteTransferHold = { kind: 'incoming', transfer_id: transfer.id, org_id: transfer.target_org_id, site_id: siteId, created_at: new Date(now).toISOString() };
-  if (!await store.createDocIfMissing(holdPath, hold as unknown as Record<string, unknown>)) {
+  created.hold = await store.createDocIfMissing(holdPath, hold as unknown as Record<string, unknown>);
+  if (!created.hold) {
     const existing = await store.getDoc<SiteTransferHold>(holdPath);
     if (existing?.transfer_id !== transfer.id) throw new SiteTransferError(`The id "${siteId}" is held in the receiving Organization. Accept with another id in new_site_id.`, 409, 'site_id_taken', { site_id: siteId });
   }
   // The target's ownership row names the source's store object, so the documents can be rewritten in place.
   if (uid) {
-    const targetOwner = ownerPath(transfer.target_org_id, siteId);
-    if (!await store.createDocIfMissing(targetOwner, { uid, org: transfer.target_org_id, site: siteId, transfer_id: transfer.id })) {
+    created.owner = await store.createDocIfMissing(targetOwner, { uid, org: transfer.target_org_id, site: siteId, transfer_id: transfer.id });
+    if (!created.owner) {
       const existing = await store.getDoc<{ uid?: string }>(targetOwner);
       if (existing?.uid !== uid) {
-        await store.deleteDoc(holdPath);
+        await rollback();
         throw new SiteTransferError(`The id "${siteId}" was used before in the receiving Organization. Accept with another id in new_site_id.`, 409, 'site_id_taken', { site_id: siteId, suggested_site_id: requirements.suggestion });
       }
     }
+  }
+  // A site created there between the check above and the hold (site creation
+  // checks the hold again after it wrote the site, so one of the two sees the other).
+  const raced = await store.getDoc<Site>(paths.site(transfer.target_org_id, siteId));
+  if (raced && raced.transfer?.id !== transfer.id) {
+    await rollback();
+    throw new SiteTransferError(`The receiving Organization created a site "${siteId}" meanwhile. Accept with another id in new_site_id.`, 409, 'site_id_taken', { site_id: siteId, suggested_site_id: requirements.suggestion });
   }
   const at = new Date(now).toISOString();
   const execution: SiteTransferExecution = {
@@ -324,7 +342,7 @@ export async function acceptSiteTransfer(input: {
     ...(input.operator ? { operator: input.operator } : {}),
   });
   if (!won) {
-    await store.deleteDoc(holdPath);
+    await rollback();
     throw new SiteTransferError('The transfer changed while it was being accepted (cancelled, declined or expired). Nothing was moved.', 409, 'site_transfer_changed');
   }
   await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], {

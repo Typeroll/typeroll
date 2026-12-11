@@ -334,6 +334,9 @@ export function requireSiteLifecycleChange(ctx: SiteContext): GuardResult<SiteCo
   if (PERMISSION_RANK[ctx.permission] < PERMISSION_RANK.admin) {
     return { ok: false, response: json({ error: 'Insufficient permission' }, 403) };
   }
+  if (siteTransferFrozen(ctx.site)) {
+    return { ok: false, response: json({ error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' }, 409) };
+  }
   return { ok: true, value: ctx };
 }
 
