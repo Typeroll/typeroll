@@ -762,7 +762,8 @@ portal. See [Archive a site](../../guides/archive-a-site/) for what archiving
 does.
 
 - `archive_site` takes an optional `reason`. It is refused with HTTP 409 while a
-  custom domain is live or verified on the site.
+  custom domain is live or verified on the site. When that domain already moved
+  elsewhere, `release_publishing_domain` releases it (see below).
 - `restore_site` makes the site accept changes and publishing again.
 - Both are idempotent and require an admin of the organization that owns the
   site: a site API key, or an organization key of the owning organization. A key
@@ -773,6 +774,30 @@ Over REST: `POST /api/v1/sites/{siteId}/lifecycle` with
 `{ "action": "archive", "reason": "…" }` or `{ "action": "restore" }`, and
 `GET /api/v1/sites/{siteId}/lifecycle` for the current state. The archiving
 key is recorded as `api-key:{prefix}`.
+
+## `release_publishing_domain`
+
+Release a custom domain that this site, which publishes through your
+organization's accounts, provably no longer serves — the domain moved to another
+site or host and the site can no longer publish to let go of it. Fresh checks
+must prove that no host the site holds still reaches it, that none is a custom
+domain of a Cloudflare Pages project the site published to, and that no
+publication is under way; otherwise it is refused with HTTP 409, a code and the
+evidence. A 503 `domain_release_incomplete` means a step failed after the
+settings were released: call it again to finish. See
+[Release a domain the site no longer serves](../../publishing/domains/#release-a-domain-the-site-no-longer-serves).
+
+- `dry_run: true` runs the checks and returns `evidence` and `would_release`
+  without changing anything.
+- `confirm_website_host` (the website host, for example `example.com`) is
+  required to release. `reason` is optional and kept in the release record.
+- It clears the site's domain and domain settings, its host claims and runtime
+  origins for those hosts, and records the previous values (`release_id`). It
+  never changes anything at Cloudflare.
+- Same permission as `archive_site`; allowed on an archived site. Sites hosted
+  by Typeroll use `remove_domain` instead.
+
+Over REST: `POST /api/v1/sites/{siteId}/publishing/domains/release`.
 
 ## `get_site_deletion_inventory` / `delete_site`
 

@@ -148,7 +148,14 @@ describe('POST /api/sites/{siteId}/lifecycle (portal session)', () => {
     await getStore().setDoc(paths.site('default', 's'), { name: 'S', created_at: '2026-01-01T00:00:00Z', domain: 'www.example.com', domain_status: 'live' });
     const refused = await post({ action: 'archive' });
     expect(refused.status).toBe(409);
-    expect((await refused.json()).error).toContain('www.example.com');
+    const body = await refused.json();
+    expect(body).toMatchObject({ code: 'domain_serving', error: expect.stringContaining('www.example.com') });
+    // A customer-publishing site is pointed at the release action; a hosted site at remove_domain.
+    expect(body.error).toContain('release_publishing_domain');
+    await getStore().updateDoc(paths.site('default', 's'), { publishing_mode: 'hosted' });
+    const hosted = await (await post({ action: 'archive' })).json();
+    expect(hosted.error).toContain('remove_domain');
+    expect(hosted.error).not.toContain('release_publishing_domain');
 
     const generated = `${generatedCloudflareNames('default', 's').site_label}.sites.example.com`;
     await getStore().setDoc(paths.site('default', 's'), { name: 'S', created_at: '2026-01-01T00:00:00Z', domain: generated, domain_status: 'live' });

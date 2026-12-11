@@ -53,7 +53,7 @@ import { isArchivedSite, paths } from '@typeroll/shared';
 import type { DeployJob, ExtensionInstallation, Site, SiteApiKey, SiteShare } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { revokeApiKey } from './api-keys';
-import { siteLifecycleState, servedCustomDomain, isGeneratedSiteAddress } from './site-lifecycle';
+import { siteLifecycleState, servedCustomDomain, servedDomainRemedy, isGeneratedSiteAddress } from './site-lifecycle';
 import { generatedCloudflareNames } from './publishing/cloudflare-account-claims';
 import { isHostedSite, retireHostedSite, siteHostingAvailable } from './publishing/site-hosting';
 import { ConnectionError } from './publishing/connections';
@@ -314,7 +314,7 @@ async function readInventory(orgId: string, site: Site & { id: string }, confirm
   }
   const domain = servedCustomDomain(orgId, site);
   if (domain) {
-    blockers.push({ code: 'domain_serving', message: `The site still serves ${domain}. Move or remove the domain first.`, details: { domain, domain_status: site.domain_status } });
+    blockers.push({ code: 'domain_serving', message: `The site still serves ${domain}. ${servedDomainRemedy(site)}`, details: { domain, domain_status: site.domain_status } });
   }
   if (liveShares.length > 0) {
     blockers.push({

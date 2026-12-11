@@ -33,6 +33,8 @@ const API_RULES: Rule[] = [
   CLOSED(/^\/(?:workflows|chat|ai-scripts|apps|extensions|integrations|api-keys|shares|collection|packages|clipboard\/import|delivery)(?:\/|$)/i),
   CLOSED(/^\/(?:export|deletion|lifecycle|promote|migration-urls|migration-report|migration-preflight|owner-review|embed-settings|form-spam-protection|form-submission-retention)(?:\/|$)/i),
   CLOSED(/^\/members\/audit$/i),
+  // Releasing a domain needs the owning organization, like the lifecycle.
+  CLOSED(/^\/publishing\/domains\/release(?:\/|$)/i),
   { path: /^\/forms\/[^/]+\/(?:submissions|intake-responses)(?:\/|$)/i, capability: 'forms' },
   // DNS records of the site's zone (lib/publishing/site-dns). Enabling DNS
   // and protection rules stay with the organization: the routes refuse a

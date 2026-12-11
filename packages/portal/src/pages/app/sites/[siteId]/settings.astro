@@ -722,6 +722,9 @@ const siteImageFields = [
             <p class="muted text-sm" style="margin: 0;">
               {site.domain} still points at this site. Move or remove the domain first — archiving
               stops publishing, so the live site would keep answering with no way to update it.
+              {site.publishing_mode !== 'hosted' && <> If the domain has already moved to another site or host,
+              release it under <a href={`/app/sites/${siteId}/settings?section=publishing`}>Publishing</a> with
+              Release this domain; Typeroll checks first that this site no longer serves it.</>}
             </p>
           ) : (
             <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-site-id={siteId}

@@ -44,7 +44,7 @@ describe('free account lifecycle', () => {
     for(const path of ['/api/sites/s/deploy','/api/v1/sites/s/deploys','/api/v1/sites/s/publishing/prepare','/api/sites/s/publishing/cutover','/api/sites/s/publishing/domains']) {
       expect((await organizationRequestRefusal('default',request(path)))?.status).toBe(403);
     }
-    for(const [path,method] of [['/api/v1/sites/s/pages','POST'],['/api/sites/s/preview-link','POST'],['/api/v1/sites/s/export','GET'],['/api/v1/sites/s/publishing/impact','GET']]) {
+    for(const [path,method] of [['/api/v1/sites/s/pages','POST'],['/api/sites/s/preview-link','POST'],['/api/v1/sites/s/export','GET'],['/api/v1/sites/s/publishing/impact','GET'],['/api/v1/sites/s/publishing/domains/release','POST'],['/api/sites/s/publishing/domains/release','POST']]) {
       expect(await organizationRequestRefusal('default',request(path,method))).toBeNull();
     }
     expect(await organizationUploadTtl('default')).toBe(300);

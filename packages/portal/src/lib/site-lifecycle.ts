@@ -56,6 +56,18 @@ export function servedCustomDomain(ownerOrgId: string, site: Pick<Site, 'id' | '
 }
 
 /**
+ * What to do about a custom domain that blocks archiving or deletion. A
+ * customer-publishing site can no longer clear it by publishing once the
+ * domain has moved elsewhere, so it is pointed at the release action, which
+ * proves with live checks that the site no longer serves the domain.
+ */
+export function servedDomainRemedy(site: Pick<Site, 'publishing_mode'>): string {
+  if (site.publishing_mode === 'hosted') return 'Move or remove the domain first (remove_domain).';
+  return 'Move or remove the domain first. If the domain already moved to another site or host and this site no longer serves it, ' +
+    'release it with release_publishing_domain (POST /api/v1/sites/{siteId}/publishing/domains/release), which checks that live before clearing it.';
+}
+
+/**
  * Apply `action` to `site`. `actor` is recorded as `archived_by`: a user id for
  * a session, `api-key:<prefix>` for an API key.
  *
@@ -92,8 +104,9 @@ export async function changeSiteLifecycle(input: {
         status: 409,
         body: {
           error:
-            `This site still serves ${site.domain}. Move or remove the domain before archiving, ` +
-            'otherwise the live site would keep answering with no way to update it.',
+            `This site still serves ${site.domain}. Archiving now would leave the live site answering with no way to update it. ` +
+            servedDomainRemedy(site),
+          code: 'domain_serving',
         },
       };
     }

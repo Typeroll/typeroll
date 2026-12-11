@@ -139,6 +139,8 @@ export function effectFor(name: string): ToolEffect {
     // Site field definitions are site administration; values are write.
     || name === 'define_site_fields'
     || name === 'archive_site'
+    // Clears a stale custom domain so the site can be archived; same authority as archiving.
+    || name === 'release_publishing_domain'
     || name === 'restore_site'
     || name === 'promote_demo_site'
     || name === 'purge_site_media'

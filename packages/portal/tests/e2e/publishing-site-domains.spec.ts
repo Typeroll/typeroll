@@ -179,3 +179,36 @@ for (const width of [390, 1280]) test(`shows verified redirects and noindex warn
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`previous-hosts-${width}.png`), animations: 'disabled' });
 });
+
+test('releases a domain that moved elsewhere only after a dry run and an explicit confirmation', async ({ page }) => {
+  await customerPublishingSite();
+  const requests: Array<Record<string, unknown>> = [];
+  const alarm = { ...guideBase, state: 'live', next_action: 'remove_other_host', current_phase: 'Another host is serving example.com',
+    checks: [{ id: 'serving:example.com', status: 'action_required', message: 'example.com serves Typeroll publication b, not the current publication a.' }] };
+  let current: Record<string, unknown> = alarm;
+  await page.route(endpoint, route => route.fulfill({ json: base }));
+  await page.route(guideEndpoint, route => route.fulfill({ json: current }));
+  await page.route(`**/api/sites/${site}/publishing/domains/release`, async route => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    if (body.dry_run) return route.fulfill({ json: { released: false, dry_run: true, would_release: ['example.com', 'www.example.com'], message: 'A release would clear example.com, www.example.com.', evidence: { website_hosts: ['example.com'] } } });
+    current = { ...guideBase, state: 'unconfigured', next_action: 'prepare', checks: [] };
+    return route.fulfill({ json: { released: true, released_hosts: ['example.com', 'www.example.com'], message: 'Released example.com, www.example.com. The site publishes at its generated address again. Nothing was changed at Cloudflare.' } });
+  });
+  await authenticatePersona(page, 'owner');
+  await page.goto(`/app/sites/${site}/settings?section=publishing`);
+  const release = page.getByRole('button', { name: 'Release this domain' });
+  // One handler answers the confirmations in order: cancel first, then accept.
+  const answers = [false, true], messages: string[] = [];
+  page.on('dialog', dialog => { messages.push(dialog.message()); void (answers.shift() ? dialog.accept() : dialog.dismiss()); });
+  // Cancelling the confirmation releases nothing.
+  await release.click();
+  await expect.poll(() => messages.length).toBe(1);
+  await expect(release).toBeEnabled();
+  expect(requests).toEqual([{ dry_run: true }]);
+  expect(messages[0]).toContain('Nothing is changed at Cloudflare');
+  await release.click();
+  await expect(page.getByText('Released example.com, www.example.com.', { exact: false })).toBeVisible();
+  expect(requests).toEqual([{ dry_run: true }, { dry_run: true }, { confirm_website_host: 'example.com' }]);
+  await expect(page.getByRole('button', { name: 'Release this domain' })).toHaveCount(0);
+});
