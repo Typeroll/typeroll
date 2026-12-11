@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.110
+
+- Connect GitHub connects the account the person chooses on GitHub. **Connect GitHub** opens the publisher App's installation page; the setup return with `installation_id` starts a PKCE sign-in bound to that one installation (without GitHub's account picker, since the person just installed as that account), which proves the person owns or administers the account and connects it immediately. Other installations of the App are not evaluated or shown. Without an attempt, `primary_action` is now `{ kind: "install", label: "Connect GitHub" }` in the portal, the API and MCP.
+- A setup return without Typeroll's state (installed or saved from GitHub directly) passes `installation_id` on to the card as a hint: **Check again** looks only at that installation and explains it only once the person's proven GitHub identity owns its account; otherwise the answer is the same whether or not it exists. Without a sign-in within the hour, the card's sign-in is bound to that installation (`chosen_installation_id`). Nothing is connected without the person's confirmation.
+- When nothing can be connected, the diagnosis always has the top-level `no_installation` reason with the person's own next step (install, or **Choose another account**). Before, an account the person owned but that another Typeroll organization used left no way forward, and another owner's organization (`not_org_owner`) became the next step. A fix for an account the person owns still ranks first. The reason never names an account.
+- `claimed_by_other_organization` names the Typeroll organization that uses the account when the person is a member of it, and says that a disconnect there does not free the account. `other_users_personal_account` now offers **Choose another account** (`install`); `switch_account` is no longer returned.
+- The GitHub card no longer shows **Use a different GitHub account** (Typeroll cannot change the account a browser is signed in to on GitHub, so it re-used the same account and appeared to do nothing) or the **Installed the App on another organization?** form. Every remaining button is covered in Chromium, Firefox and WebKit at phone size.
+
 ## 0.3.109
 
 - Storage cleanup deletes in batches: objects are removed with S3 `DeleteObjects`, up to 1000 keys per request, instead of one request per file. Media deletion, public copies, `purge_site_media`, font files and package chunks use it. Per-key errors are kept as failures with their S3 code; a store without `DeleteObjects` (HTTP 501 `NotImplemented` or 405, some S3-compatible stores used for self-hosting) falls back to single deletes.
