@@ -147,14 +147,19 @@ up to 1000 files per storage request, before any content is removed:
 - on Typeroll Cloud, in Typeroll's own buckets for files uploaded before your
   organization connected its storage.
 
-The cache of the site's media hosts is purged by prefix afterwards. The
-inventory lists each prefix under `also_removed` (kind `media_storage_prefix`),
-so the digest you confirm covers it, and a large site answers 202 while the
-prefixes are emptied. Typeroll checks first that no other site uses the same
-media id; if one does, or your organization's storage is not connected, the
-prefixes are left as they are and the inventory lists them under `untouched`
-with the reason. A bucket that refuses the deletion is listed under
-`untouched` in the answer, and the site is still deleted.
+Once the public prefix is empty, the cache of the site's media hosts is purged
+by the site's media prefix. The inventory lists each prefix under
+`also_removed` (kind `media_storage_prefix`) and the cache purge (kind
+`media_cache`), so the digest you confirm covers them, and a large site answers
+202 while the prefixes are emptied. A prefix counts as emptied only when a
+final listing finds nothing left there. Typeroll checks first that no other
+site uses the same media id; if one does, if the check cannot be completed, or
+if your organization's storage is not connected, the prefixes are left as they
+are and listed under `untouched` with the reason. A bucket that refuses the
+deletion, a prefix that still lists files after three attempts, or a cache
+purge that does not succeed is listed under `untouched` in the answer, and the
+site is still deleted. The answer lists a prefix, the cache or font files as
+removed only when the deletion you confirmed did remove them.
 
 Not deleted, because it is in your own accounts:
 
@@ -168,8 +173,11 @@ Not deleted, because it is in your own accounts:
 - **Data an app keeps in its own storage.** The installation and its
   credentials are removed, so the app can no longer reach the site; ask the
   app's provider to delete its data.
-- **Uploaded font files**, when the site's private media prefix is not
-  emptied (see above). To remove them, delete each file in the site's **Fonts**
+- **Uploaded font files** stored in a bucket whose prefix deletion does not
+  empty, or whose prefix could not be emptied (see above). The inventory lists
+  font files per bucket: those under an emptied prefix are deleted with it,
+  and those kept in the datastore are deleted with the site's content. To
+  remove the others, delete each file in the site's **Fonts**
   library, or with `DELETE /api/v1/sites/{siteId}/fonts/{fontId}`, before you
   archive the site: an archived site refuses the deletion.
 
@@ -226,7 +234,7 @@ media prefix and why any prefix was left. Other answers:
 | 403    | `owner_authority_required`                              | The caller is not an owner's own connection.                                                                                                                                                                                                                                                                       |
 | 409    | `confirm_digest_required`, `site_deletion_digest_stale` | No digest, or not the current inventory's. Read it again.                                                                                                                                                                                                                                                          |
 | 409    | `site_deletion_blocked`                                 | `details.blockers` lists what to resolve.                                                                                                                                                                                                                                                                          |
-| 409    | `publication_in_progress`                               | A publication of the site is still running. Wait until it has finished, then send the same request again.                                                                                                                                                                                                          |
+| 409    | `publication_in_progress`                               | A publication of the site is still running (checked before the Pages project is removed and before the media prefixes are emptied). Wait until it has finished, then send the same request again.                                                                                                                  |
 | 503    | `site_hosting_unreachable` (or the service's code)      | A hosted site's hosting service did not answer. Send the same request again.                                                                                                                                                                                                                                       |
 | 503    | `pages_project_unreachable`                             | Cloudflare did not answer, or Typeroll could not read its records, while removing the Pages project. No content was removed. Send the same request again later. If it keeps failing, disconnect the Hosting Group's Cloudflare connection and delete again: the project is then left and listed under `untouched`. |
 | 503    | `media_storage_unreachable`                             | Media storage did not answer while the site's media prefixes were emptied. No content was removed. Send the same request again; it continues where it stopped.                                                                                                                                                     |
@@ -258,7 +266,11 @@ is untouched and listed, as above; the site's own Pages project and media
 prefixes are removed under the same conditions. The media prefixes are emptied
 in every bucket the installation is configured with (`R2_PRIVATE_BUCKET` and
 `R2_BUCKET` too). Storage that does not implement S3 `DeleteObjects` is
-emptied one file per request instead.
+emptied one file per request instead. An installation started with
+`TYPEROLL_SCHEDULED_WORK=hold` (a replacement being restored from another
+installation's data) deletes no stored files: the inventory lists the media
+prefixes under `untouched`, and media and font deletions report their files
+as not deleted.
 
 ## Check it
 
