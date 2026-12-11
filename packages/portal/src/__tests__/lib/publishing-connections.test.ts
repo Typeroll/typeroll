@@ -199,8 +199,12 @@ describe('GitHub organization authorization', () => {
 
 describe('GitHub installation continuation', () => {
   const grantPath = 'organizations/default/publishing_authorizations/github';
-  // A required installation is durable: it is the primary action of the person's stored diagnosis.
-  const githubNextStep = async (actor: typeof session) => (await currentGithubDiagnosis(actor.orgId, actor)).primary_action?.kind === 'install' ? 'install' : null;
+  // A required installation is durable: it is the reason and primary action of the person's stored diagnosis.
+  // (Connect GitHub without any attempt also opens the installation page, but has no reason.)
+  const githubNextStep = async (actor: typeof session) => {
+    const diagnosis = await currentGithubDiagnosis(actor.orgId, actor);
+    return diagnosis.primary_action?.kind === 'install' && diagnosis.blockers.some(blocker => blocker.code === 'no_installation') ? 'install' : null;
+  };
   async function requireInstallation() {
     const input = await authorization();
     await expect(finishGithubConnection(session, input, providerFetch({
@@ -233,7 +237,8 @@ describe('GitHub installation continuation', () => {
     const context = routeContext();
     context.url = new URL('http://localhost/api/orgs/publishing/github/callback');
     context.url.searchParams.set('state', url.searchParams.get('state')!);
-    context.url.searchParams.set('installation_id', '999999');
+    // The account the person chose on GitHub.
+    context.url.searchParams.set('installation_id', '34');
     context.url.searchParams.set('code', 'untrusted-installation-code');
     context.cookies.get.mockImplementation(((name: string) => name === 'typeroll_publishing_github' ? { value: browser } : undefined) as any);
     const fetcher = providerFetch(); vi.stubGlobal('fetch', fetcher);
@@ -244,6 +249,9 @@ describe('GitHub installation continuation', () => {
     expect(next.origin + next.pathname).toBe('https://github.com/login/oauth/authorize');
     expect(next.searchParams.get('code_challenge_method')).toBe('S256');
     expect(next.searchParams.get('state')).not.toBe(original.state);
+    // The person just installed as this GitHub user: no account picker, and the sign-in is bound to the chosen installation.
+    expect(next.searchParams.has('prompt')).toBe(false);
+    expect(await getStore().getDoc(grantPath)).toMatchObject({ installation_id: '34', consumed: false });
     expect(context.cookies.delete).not.toHaveBeenCalled();
     expect(context.cookies.set).toHaveBeenCalledWith('typeroll_publishing_github', expect.any(String), expect.objectContaining({ httpOnly: true, sameSite: 'lax' }));
     expect(fetcher).not.toHaveBeenCalled();

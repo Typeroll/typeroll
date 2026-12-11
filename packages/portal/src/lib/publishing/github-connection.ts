@@ -11,6 +11,7 @@ import {
   type BlockerContext, type GithubBlocker, type GithubConnectionDiagnosis, type GithubDiagnosisInstallation, type GithubIdentity,
 } from './github-diagnosis';
 import { withoutRedirects } from '../net/no-redirect.mjs';
+import { organizationMembership } from '../organization-session';
 
 export { CALLBACK_PATH, githubConfiguration, githubSetup, GithubFlowError };
 export const GITHUB_COOKIE = 'typeroll_publishing_github';
@@ -26,9 +27,14 @@ interface Authorization {
   expires_at: number;
   consumed: boolean;
   owner: string;
+  /** The installation the person chose on GitHub. The sign-in then considers only that installation. */
+  installation_id?: string;
   revision: string;
   encrypted_verifier: string | null;
 }
+const INSTALLATION_ID = /^\d{1,20}$/;
+/** A GitHub installation id from a query or body, or undefined. Never trusted as proof of anything. */
+export const installationIdHint = (value: unknown) => typeof value === 'string' && INSTALLATION_ID.test(value) ? value : undefined;
 const grantPath = (orgId: string) => `organizations/${orgId}/publishing_authorizations/github`;
 
 /**
@@ -91,8 +97,10 @@ function othersSignIn(grant: Authorization) {
  * Installation callbacks are navigation only. A fresh PKCE exchange proves authority.
  * `setup_action=request` means a member asked the organization's owners to
  * install the App; nothing is installed yet, so the person waits for an owner.
+ * Otherwise `installationId` is the account the person chose on GitHub: the
+ * sign-in that follows considers only that installation.
  */
-export async function resumeGithubInstallation(session: FullSession, input: { state: string; browser: string; setupAction?: string | null }) {
+export async function resumeGithubInstallation(session: FullSession, input: { state: string; browser: string; setupAction?: string | null; installationId?: string | null }) {
   const attempt = await newAttempt(session);
   try {
     if (!/^install_[\w-]{43}$/.test(input.state)) throw unrecorded(githubBlocker('state_expired'));
@@ -108,13 +116,19 @@ export async function resumeGithubInstallation(session: FullSession, input: { st
       const diagnosis = await recordAttempt(session, attempt, { blockers: [githubBlocker('install_request_pending')] });
       return { owner: grant.owner, waiting: true as const, diagnosis };
     }
-    return { owner: grant.owner, waiting: false as const };
+    return { owner: grant.owner, installationId: installationIdHint(input.installationId), waiting: false as const };
   } catch (error) { return failed(session, attempt, error); }
 }
 
-export async function startGithubConnection(session: FullSession, owner = '') {
+/**
+ * Start a PKCE sign-in. `installationId` binds it to the account the person chose on GitHub: only that
+ * installation is evaluated and, when usable, connected. Right after an installation the person is
+ * signed in to GitHub as the account that installed, so GitHub's account picker is skipped.
+ */
+export async function startGithubConnection(session: FullSession, owner = '', options: { installationId?: string; selectAccount?: boolean } = {}) {
   const config = githubConfiguration();
   if (owner && !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)) throw new ConnectionError('Use the organization’s GitHub address name, such as moveria-ab, without spaces. You can also leave it blank and choose after signing in.');
+  if (options.installationId !== undefined && !installationIdHint(options.installationId)) throw new ConnectionError('installation_id must be a GitHub installation id.', 400);
   const connection = await getConnection(session.orgId, 'github');
   await getStore().deleteDoc(choicePath(session.orgId));
   const state = nonce();
@@ -122,13 +136,13 @@ export async function startGithubConnection(session: FullSession, owner = '') {
   const verifier = nonce();
   await getStore().setDoc(grantPath(session.orgId), {
     state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId,
-    expires_at: Date.now() + TTL_MS, consumed: false, owner,
+    expires_at: Date.now() + TTL_MS, consumed: false, owner, ...(options.installationId ? { installation_id: options.installationId } : {}),
     revision: connection.revision, encrypted_verifier: sealCredentials(session.orgId, 'github', { verifier }),
   } satisfies Authorization);
   const url = new URL('https://github.com/login/oauth/authorize');
   url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.callback,
     state, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-    code_challenge_method: 'S256', allow_signup: 'false', prompt: 'select_account' }).toString();
+    code_challenge_method: 'S256', allow_signup: 'false', ...(options.selectAccount === false ? {} : { prompt: 'select_account' }) }).toString();
   return { url: url.toString(), browser, maxAge: TTL_MS / 1000 };
 }
 
@@ -265,6 +279,8 @@ export async function installationConfigurationBlockers(installation: any, conte
  */
 export async function evaluateInstallations(input: {
   orgId: string; appId: string; user: { id: string | number; login: string }; current: Connection;
+  /** The Typeroll user connecting. An organization that already holds an account is named only to its members. */
+  userId?: string;
   installations: any[];
   /** Organization membership of the user, or null when GitHub reports none. Throws ProviderError. */
   membership: (installation: any) => Promise<any | null>;
@@ -310,7 +326,10 @@ export async function evaluateInstallations(input: {
       try {
         blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(() => null)));
         const claim = await getStore().getDoc<{ org_id: string }>(`publishing_account_claims/github-${account.id}`);
-        if (claim && claim.org_id !== input.orgId) blockers.push(githubBlocker('claimed_by_other_organization', context()));
+        if (claim && claim.org_id !== input.orgId) {
+          const member = input.userId ? await organizationMembership(input.userId, claim.org_id) : null;
+          blockers.push(githubBlocker('claimed_by_other_organization', { ...context(), claimedBy: member ? { name: member.name } : null }));
+        }
         if (account.type === 'User' && input.personalGrant === 'expiring_tokens_disabled') blockers.push(githubBlocker('expiring_tokens_disabled', context()));
       } catch (error) { blockers.push(blockerFromError(error, context())); }
     }
@@ -330,9 +349,13 @@ export async function evaluateInstallations(input: {
   return result;
 }
 
-/** Top-level blockers when no installation can be connected right away. */
-function unusableBlockers(evaluation: InstallationEvaluation): GithubBlocker[] {
-  return evaluation.ownsAny ? [] : [githubBlocker('no_installation')];
+/**
+ * The top-level reason when nothing can be connected right away. It is always present, so the person always has a
+ * next step of their own (choose or install on an account they own), and an unrelated installation never becomes
+ * the next step. A fix for an account the person owns still ranks first.
+ */
+export function unusableBlocker(evaluation: Pick<InstallationEvaluation, 'ownsAny'>, chosen = false): GithubBlocker {
+  return githubBlocker('no_installation', { fallback: evaluation.ownsAny ? 'owned_blocked' : chosen ? 'chosen' : 'none_owned' });
 }
 
 // ─── OAuth callback ──────────────────────────────────────────────────────
@@ -363,10 +386,13 @@ export async function finishGithubConnection(session: FullSession, input: { stat
       const result = await userClient(`/user/installations?per_page=100&page=${page}`);
       if (!Array.isArray(result.installations)) throw new GithubFlowError(githubBlocker('github_unavailable'), 502);
       listed.push(...result.installations.filter((item: any) => String(item?.app_id) === config.appId
-        && (!grant.owner || item.account?.login?.toLowerCase() === grant.owner.toLowerCase())));
+        && (!grant.owner || item.account?.login?.toLowerCase() === grant.owner.toLowerCase())
+        // Bound to the account the person chose on GitHub: no other installation is shown or connected.
+        && (!grant.installation_id || String(item.id) === grant.installation_id)));
       if (result.installations.length < 100) break;
     }
-    if (!listed.length) throw new GithubFlowError(githubBlocker('no_installation'));
+    const chosen = Boolean(grant.installation_id);
+    if (!listed.length) throw new GithubFlowError(unusableBlocker({ ownsAny: false }, chosen));
     let personal: GithubUserGrant | undefined;
     let personalGrant: 'available' | 'expiring_tokens_disabled' = 'available';
     if (listed.some(item => item.account?.type === 'User')) {
@@ -375,14 +401,14 @@ export async function finishGithubConnection(session: FullSession, input: { stat
     }
     const current = await getConnection(session.orgId, 'github');
     const evaluation = await evaluateInstallations({
-      orgId: session.orgId, appId: config.appId, user, current, installations: listed, personalGrant, retry: 'sign_in',
+      orgId: session.orgId, userId: session.userId, appId: config.appId, user, current, installations: listed, personalGrant, retry: 'sign_in',
       membership: installation => userClient(`/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
       appPermissions: async () => (await githubAppClient(config, fetchImpl)('/app'))?.permissions ?? null,
     });
     attempt.installations = evaluation.installations;
     // "Check again" may re-read exactly the accounts GitHub showed this person.
     attempt.identity.accounts = evaluation.installations.map(item => ({ login: item.account.login, type: item.account.type, origin: 'oauth' as const }));
-    return await concludeEvaluation(session, attempt, evaluation, grant.revision, fetchImpl, personal);
+    return await concludeEvaluation(session, attempt, evaluation, grant.revision, fetchImpl, personal, chosen);
   } catch (error) { return failed(session, attempt, error); }
 }
 
@@ -408,12 +434,14 @@ async function exchangeCode(config: ReturnType<typeof githubConfiguration>, code
 
 /** Connect a single usable installation, or keep proven choices for an explicit selection. */
 async function concludeEvaluation(session: FullSession, attempt: Attempt, evaluation: InstallationEvaluation, revision: string,
-  fetchImpl: typeof fetch, personal?: GithubUserGrant): Promise<'connected' | 'select'> {
+  fetchImpl: typeof fetch, personal?: GithubUserGrant, chosen = false): Promise<'connected' | 'select'> {
   const { choices } = evaluation;
   if (!choices.length) {
-    const blockers = unusableBlockers(evaluation);
-    const all = [...blockers, ...evaluation.installations.flatMap(item => item.blockers)];
-    const error = new GithubFlowError(all.find(blocker => blocker.action === primaryAction(all)) ?? all[0] ?? githubBlocker('no_installation'));
+    const blockers = [unusableBlocker(evaluation, chosen)];
+    // The error names the most specific reason, such as the claim on the chosen account; the recorded diagnosis
+    // keeps the person's own next step as its primary action.
+    const reasons = evaluation.installations.flatMap(item => item.blockers);
+    const error = new GithubFlowError(reasons.find(blocker => blocker.action === primaryAction(reasons)) ?? reasons[0] ?? blockers[0]);
     error.diagnosis = await recordAttempt(session, attempt, { blockers });
     throw error;
   }

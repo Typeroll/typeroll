@@ -47,8 +47,8 @@ export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
 export interface GithubDiagnosisAction {
   /**
    * link — open url (github.com or documentation) in a new tab.
-   * sign_in / switch_account — start GitHub sign-in (account picker shown).
-   * install — start the App installation on GitHub.
+   * sign_in — start GitHub sign-in. switch_account is no longer returned: only github.com can change the signed-in account.
+   * install — open GitHub's installation page, where the person picks the account to connect.
    * retry — check again without signing in, or sign in again when the proven identity expired.
    * confirm_account_change — connect this account instead of the previous one, after confirmation.
    * contact_publisher — the operator of this Typeroll installation must act; url explains what.
@@ -135,6 +135,14 @@ export interface BlockerContext {
   /** The App itself does not request a required permission, so no owner can grant it. */
   notRequested?: boolean;
   detail?: string;
+  /** The other Typeroll organization that holds the account, named only when the person is a member of it. */
+  claimedBy?: { name: string } | null;
+  /**
+   * Why nothing can be connected (no_installation): no installation on an account the person owns, only owned
+   * accounts that are blocked, or the account the person chose on GitHub is not one they own. Never names an account,
+   * because every publishing admin may see this top-level reason.
+   */
+  fallback?: 'none_owned' | 'owned_blocked' | 'chosen';
 }
 
 const accountName = (account?: BlockerContext['account']) => account ? (account.type === 'User' ? `@${account.login}` : account.login) : 'this account';
@@ -193,8 +201,9 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
       return make(fixer, `The App installation on ${name} is suspended. ${ownerText} unsuspend it in the installation settings.`,
         settings ? { kind: 'link', label: `Open ${name} installation settings`, url: settings } : undefined);
     case 'other_users_personal_account':
-      return make('you', `${name} is another person’s personal account. Only ${name} can connect it. Sign in as ${name}, or connect your own account or an organization you own.`,
-        { kind: 'switch_account', label: 'Use a different GitHub account' });
+      // Typeroll cannot switch the GitHub account a browser is signed in to; only github.com can.
+      return make('you', `${name} is another person’s personal account. Only ${name} can connect it, signed in to GitHub as ${name}. Choose your own account or an organization you own instead.`,
+        { kind: 'install', label: 'Choose another account', ...(installUrl() ? { url: installUrl() } : {}) });
     case 'locked_to_account': {
       const previous = context.previous;
       const previousName = previous ? accountName(previous) : 'another account';
@@ -205,11 +214,22 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
           { kind: 'confirm_account_change', label: `Use ${name} instead of ${previousName}`, ...(context.installationId ? { installation_id: context.installationId } : {}) }, previousAccount);
     }
     case 'claimed_by_other_organization':
-      return make('typeroll_admin', `${name} is already connected to another Typeroll organization. Disconnect it there, or ask your Typeroll administrator to transfer it.`,
+      // A GitHub account publishes for one Typeroll organization; a disconnect there does not release it.
+      return make('typeroll_admin', context.claimedBy
+        ? `${name} is already used by your Typeroll organization ${context.claimedBy.name}. A GitHub account publishes for one Typeroll organization, also after a disconnect, so it cannot be connected here too. Publish these sites from ${context.claimedBy.name}, choose another account you own here, or ask the Typeroll publisher to move ${name} to this organization.`
+        : `${name} is already used by another Typeroll organization. A GitHub account publishes for one Typeroll organization, also after a disconnect. Choose another account you own, or ask the Typeroll publisher to move ${name} to this organization.`,
         { kind: 'link', label: 'How account transfers work', url: help(code) });
-    case 'no_installation':
+    case 'no_installation': {
+      const choose = { kind: 'install' as const, label: 'Choose another account', ...(installUrl() ? { url: installUrl() } : {}) };
+      if (context.fallback === 'chosen') {
+        return make('you', `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there with All repositories access.`, choose);
+      }
+      if (context.fallback === 'owned_blocked') {
+        return make('you', `None of your accounts with ${appName()} can be connected yet. Fix the reason shown for the account, or choose another account you own.`, choose);
+      }
       return make('you', `${AppName()} is not installed on your personal account or on an organization you own. Install it with All repositories access.`,
         { kind: 'install', label: 'Install the GitHub App', ...(installUrl() ? { url: installUrl() } : {}) });
+    }
     case 'install_request_pending':
       return make('github_owner', `Your request to install ${appName()} was sent to the organization’s owners. An owner must approve it on GitHub. Then select Check again.`,
         { kind: 'retry', label: 'Check again' });
@@ -246,7 +266,8 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
 }
 
 const CONNECTED: GithubDiagnosisOutcome[] = ['connected', 'needs_attention'];
-const CONNECT: GithubDiagnosisAction = { kind: 'sign_in', label: 'Connect GitHub' };
+/** GitHub's installation page, where the person picks the account. That choice is what gets connected. */
+const CONNECT: GithubDiagnosisAction = { kind: 'install', label: 'Connect GitHub' };
 const FLOW_SIGN_IN: GithubBlockerCode[] = ['oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser'];
 const FLOW_RETRY: GithubBlockerCode[] = ['github_unavailable', 'github_rate_limited', 'revision_conflict'];
 const PUBLISHER: GithubBlockerCode[] = ['publisher_app_misconfigured', 'encryption_unavailable'];

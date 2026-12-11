@@ -18,6 +18,7 @@ import { GET as CALLBACK } from '../../pages/api/orgs/publishing/github/callback
 import { safeReturnPath } from '../../lib/return-path';
 import { recheckGithubDiagnosis } from '../../lib/publishing/github-recheck';
 import { GET as DIAGNOSIS, POST as RECHECK } from '../../pages/api/orgs/publishing/github/diagnosis';
+import { POST as PROVIDER } from '../../pages/api/orgs/publishing/[provider]';
 
 const session = { userId: 'dev-user', email: 'dev@typeroll.local', orgId: 'default' };
 const diagnosisPath = 'organizations/default/publishing_authorizations/github_diagnosis';
@@ -182,8 +183,9 @@ describe('GitHub connection diagnosis', () => {
     expect(diagnosis.outcome).toBe('action_required');
     expect(diagnosis.installations[0].blockers[0]).toMatchObject({ code, who, action: { kind: 'link', url } });
     if (who === 'you') expect(diagnosis.primary_action).toMatchObject({ url });
-    // Ownership was proven, so "install somewhere you own" would be misleading.
-    if (who === 'you') expect(diagnosis.blockers).toEqual([]);
+    // Ownership was proven: the fix for the owned account comes first, and choosing another account you own stays available.
+    expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you',
+      action: who === 'you' ? expect.objectContaining({ kind: 'install', label: 'Choose another account' }) : expect.objectContaining({ kind: 'install' }) })]);
   });
 
   it('attributes permissions the App never requests to the publisher', async () => {
@@ -196,8 +198,16 @@ describe('GitHub connection diagnosis', () => {
     await claimAccount('another-org', 'github', '56');
     await attempt(installations(someone, owned));
     const diagnosis = await stored();
-    expect(diagnosis.installations.find(item => item.installation_id === '37')!.blockers[0]).toMatchObject({ code: 'other_users_personal_account', action: { kind: 'switch_account' } });
-    expect(diagnosis.installations.find(item => item.installation_id === '34')!.blockers[0]).toMatchObject({ code: 'claimed_by_other_organization', who: 'typeroll_admin' });
+    // Typeroll cannot switch the GitHub account the browser is signed in to; the step is choosing an account the person owns.
+    expect(diagnosis.installations.find(item => item.installation_id === '37')!.blockers[0]).toMatchObject({ code: 'other_users_personal_account',
+      action: { kind: 'install', label: 'Choose another account', url: 'https://github.com/apps/synthetic-publisher/installations/new' } });
+    const claimed = diagnosis.installations.find(item => item.installation_id === '34')!.blockers[0];
+    expect(claimed).toMatchObject({ code: 'claimed_by_other_organization', who: 'typeroll_admin' });
+    // The person is not a member of the organization that holds the account, so it is not named.
+    expect(claimed.message).toContain('already used by another Typeroll organization');
+    expect(claimed.message).not.toContain('another-org');
+    // Nothing is usable: the person's own next step, never another person's account or a Typeroll administrator.
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
   });
 
   it('asks for an installation when none is visible and waits for an owner after an installation request', async () => {
@@ -222,14 +232,16 @@ describe('GitHub connection diagnosis', () => {
     const grant = await getStore().getDoc(grantPath);
     const before = await getStore().getDoc(diagnosisPath);
     const query = `installation_id=999${setupAction ? `&setup_action=${setupAction}` : ''}`;
+    // The installation id is passed on only as a hint for the card's Check again, which explains it only to a proven owner.
+    const location = `/app/settings/publishing?github=${returned}${returned === 'installation_returned' ? '&installation_id=999' : ''}#github`;
     // Installed from GitHub directly: no state at all.
     const direct = routeContext(`?${query}`, started.browser);
-    expect((await call(CALLBACK, direct)).headers.get('location')).toBe(`/app/settings/publishing?github=${returned}#github`);
+    expect((await call(CALLBACK, direct)).headers.get('location')).toBe(location);
     expect(direct.cookies.delete).not.toHaveBeenCalled();
     // An installation link that matches nothing this browser started.
     if (setupAction) {
       const foreign = routeContext(`?${query}&state=install_${'x'.repeat(43)}`, started.browser);
-      expect((await call(CALLBACK, foreign)).headers.get('location')).toBe(`/app/settings/publishing?github=${returned}#github`);
+      expect((await call(CALLBACK, foreign)).headers.get('location')).toBe(location);
     }
     // Nothing recorded or consumed: the installation started here can still return, and the card only checks again.
     expect(await getStore().getDoc(diagnosisPath)).toEqual(before);
@@ -700,5 +712,141 @@ describe('Check again without a new sign-in', () => {
     expect((await (await call(DIAGNOSIS, routeContext())).json()).diagnosis.outcome).toBe('choose');
     await getStore().updateDoc('organizations/default/members/dev-user', { role: 'editor' });
     expect((await call(RECHECK, request('http://localhost', { action: 'recheck' }))).status).toBe(403);
+  });
+});
+
+// Production, December 2026: @bootingbots connects a new Typeroll organization. The App is installed on
+// Moveria-AB (member only), the Typeroll organization and bootingbots (both already used by other Typeroll
+// organizations), and the person installs it on Pulsello, choosing Pulsello on GitHub's installation page.
+describe('The account chosen on GitHub is the one that is connected', () => {
+  const user = { id: 78, login: 'bootingbots' };
+  const org = (id: number, login: string, accountId: number) => ({ id, app_id: 12, account: { id: accountId, login, type: 'Organization' }, repository_selection: 'all', suspended_at: null, permissions });
+  const moveria = org(101, 'Moveria-AB', 201);
+  const typeroll = org(190351803, 'Typeroll', 202);
+  const pulsello = org(191829604, 'Pulsello', 203);
+  const own = { id: 160961505, app_id: 12, account: { id: 78, login: 'bootingbots', type: 'User' }, repository_selection: 'all', suspended_at: null, permissions: { contents: 'write', administration: 'write' } };
+  const member = (orgId: number) => ({ state: 'active', role: 'member', user: { id: 78 }, organization: { id: orgId } });
+  const github = (overrides: Record<string, unknown> = {}) => providerFetch({
+    '/user': user, '/user/installations?per_page=100&page=1': { installations: [moveria, typeroll, own, pulsello] },
+    '/orgs/Moveria-AB/memberships/bootingbots': member(201), '/orgs/Typeroll/memberships/bootingbots': admin(202), '/orgs/Pulsello/memberships/bootingbots': admin(203),
+    '/app/installations/191829604': pulsello, '/app/installations/191829604/access_tokens': { token: 'synthetic-installation-token' },
+    '/app/installations/101': moveria, '/app/installations/101/access_tokens': { token: 'synthetic-installation-token' },
+    '/app/installations/190351803': typeroll, '/app/installations/190351803/access_tokens': { token: 'synthetic-installation-token' },
+    '/orgs/Pulsello': { id: 203 }, '/orgs/Typeroll': { id: 202 },
+    ...overrides });
+  beforeEach(async () => {
+    // The Typeroll GitHub organization is used by a Typeroll organization this person does not belong to; their
+    // personal account by one they are an owner of.
+    await claimAccount('typeroll', 'github', '202');
+    await claimAccount('autopilot-sverige-ab-4', 'github', '78');
+    await getStore().setDoc('organizations/autopilot-sverige-ab-4', { name: 'Autopilot Sverige AB' });
+    await getStore().setDoc('organizations/autopilot-sverige-ab-4/members/dev-user', { role: 'owner' });
+    await getStore().setDoc('organizations/typeroll', { name: 'Typeroll internal' });
+  });
+  const signIn = async (fetcher: typeof fetch, options: { installationId?: string } = {}) => {
+    const started = await startGithubConnection(session, '', options);
+    const input = { browser: started.browser, state: new URL(started.url).searchParams.get('state')!, code: 'synthetic-code' };
+    try { return await finishGithubConnection(session, input, fetcher); } catch (error) { return error as Error & { code?: string }; }
+  };
+
+  it('connects Pulsello right after it was chosen on GitHub, and shows no other account', async () => {
+    // Connect GitHub opens GitHub's installation page.
+    expect((await currentGithubDiagnosis('default', session)).primary_action).toEqual({ kind: 'install', label: 'Connect GitHub' });
+    const started = await startGithubInstallation(session);
+    const state = new URL(started.url).searchParams.get('state')!;
+    // GitHub returns to the Setup URL with the installation the person chose.
+    const returned = routeContext(`?state=${state}&setup_action=install&installation_id=191829604`, started.browser);
+    const location = new URL((await call(CALLBACK, returned)).headers.get('location')!);
+    expect(location.origin + location.pathname).toBe('https://github.com/login/oauth/authorize');
+    const browser = returned.cookies.set.mock.calls[0][1];
+    // GitHub lists every installation the person can see; only the chosen one is evaluated and connected.
+    const fetcher = github();
+    expect(await finishGithubConnection(session, { state: location.searchParams.get('state')!, browser, code: 'synthetic-code' }, fetcher)).toBe('connected');
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'Pulsello', installation_id: '191829604', account_id: '203' });
+    const diagnosis = await stored();
+    expect(diagnosis).toMatchObject({ outcome: 'connected', blockers: [], installations: [expect.objectContaining({ installation_id: '191829604', usable: true })] });
+    expect(diagnosis.installations).toHaveLength(1);
+    expect(JSON.stringify(await getStore().getDoc(diagnosisPath))).not.toMatch(/Moveria|Autopilot|"Typeroll"/);
+    // Unrelated organizations were never asked about.
+    expect(fetcher.mock.calls.map(([url]) => String(url)).filter(url => /Moveria|Typeroll\//.test(url))).toEqual([]);
+  });
+
+  it('explains only the chosen account when it cannot be connected, and names a Typeroll organization the person belongs to', async () => {
+    const error = await signIn(github(), { installationId: '160961505' });
+    expect(error).toMatchObject({ code: 'claimed_by_other_organization' });
+    const diagnosis = await stored();
+    expect(diagnosis.installations.map(item => item.account.login)).toEqual(['bootingbots']);
+    const claim = diagnosis.installations[0].blockers[0];
+    expect(claim.code).toBe('claimed_by_other_organization');
+    expect(claim.message).toContain('already used by your Typeroll organization Autopilot Sverige AB');
+    expect(claim.message).toContain('Publish these sites from Autopilot Sverige AB, choose another account you own here');
+    // The next step is the person's own: choose another account they own.
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
+    // Other publishing admins and API keys see neither the account nor the other organization.
+    expect(JSON.stringify(await currentGithubDiagnosis('default'))).not.toMatch(/bootingbots|Autopilot/);
+  });
+
+  it('never makes another owner’s organization the next step when nothing can be connected', async () => {
+    // Before Pulsello had the App: an unbound sign-in sees Moveria-AB (member only) and two accounts used elsewhere.
+    expect(await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria, typeroll, own] } }))).toBeInstanceOf(Error);
+    const diagnosis = await stored();
+    expect(diagnosis.outcome).toBe('action_required');
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
+    expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you' })]);
+    expect(diagnosis.blockers[0].message).not.toMatch(/Moveria|bootingbots|Typeroll /);
+    const claims = Object.fromEntries(diagnosis.installations.map(item => [item.account.login, item.blockers.map(blocker => blocker.message).join(' ')]));
+    expect(claims.bootingbots).toContain('your Typeroll organization Autopilot Sverige AB');
+    // Not a member of the organization that holds the Typeroll account: it is not named.
+    expect(claims.Typeroll).toContain('already used by another Typeroll organization');
+    expect(claims.Typeroll).not.toContain('Typeroll internal');
+  });
+
+  it('finds the installation chosen on GitHub with Check again after a return without Typeroll’s state', async () => {
+    await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria, typeroll, own] } }));
+    const app = (overrides: Record<string, unknown> = {}) => github({ '/users/bootingbots/installation': own, '/orgs/Moveria-AB/installation': moveria,
+      '/orgs/Typeroll/installation': typeroll, ...overrides });
+    // Installed from GitHub directly: the setup return carries no state, only the installation id.
+    const returned = await call(CALLBACK, routeContext('?setup_action=install&installation_id=191829604'));
+    expect(returned.headers.get('location')).toBe('/app/settings/publishing?github=installation_returned&installation_id=191829604#github');
+    const diagnosis = await recheckGithubDiagnosis(session, { person: true, installationId: '191829604' }, app());
+    expect(diagnosis).toMatchObject({ outcome: 'choose', blockers: [], installations: [expect.objectContaining({ installation_id: '191829604', usable: true })] });
+    expect(diagnosis.installations).toHaveLength(1);
+    expect(await githubChoices(session)).toEqual([expect.objectContaining({ installation_id: '191829604', owner: 'Pulsello' })]);
+    await selectGithubOrganization(session, '191829604', app());
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'Pulsello' });
+  });
+
+  it('reveals nothing about a hinted installation the person does not own', async () => {
+    await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [own] } }));
+    const answers = [];
+    for (const overrides of [{ '/orgs/Moveria-AB/memberships/bootingbots': member(201) }, { '/app/installations/101': new Response('{}', { status: 404 }) }]) {
+      await getStore().updateDoc(diagnosisPath, { rechecked_at: null });
+      answers.push(await recheckGithubDiagnosis(session, { person: true, installationId: '101' }, github(overrides)));
+    }
+    for (const diagnosis of answers) {
+      expect(diagnosis.installations).toEqual([]);
+      expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you', action: expect.objectContaining({ kind: 'install', label: 'Choose another account' }) })]);
+      expect(JSON.stringify(diagnosis)).not.toMatch(/Moveria|"101"/);
+    }
+    expect(answers[0]).toEqual({ ...answers[1], checked_at: answers[0].checked_at });
+    await expect(recheckGithubDiagnosis(session, { person: true, installationId: 'not-an-id' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('binds a sign-in from the card to the installation chosen on GitHub', async () => {
+    vi.stubGlobal('fetch', github());
+    const context = routeContext();
+    context.request = new Request('http://localhost/api/orgs/publishing/github', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
+      body: JSON.stringify({ chosen_installation_id: '191829604' }) });
+    const { authorization_url: url } = await (await call(PROVIDER, context)).json();
+    expect(new URL(url).pathname).toBe('/login/oauth/authorize');
+    expect(await getStore().getDoc('organizations/default/publishing_authorizations/github')).toMatchObject({ installation_id: '191829604' });
+    const browser = context.cookies.set.mock.calls[0][1];
+    expect(await finishGithubConnection(session, { state: new URL(url).searchParams.get('state')!, browser, code: 'synthetic-code' }, github())).toBe('connected');
+    expect((await getConnection('default', 'github')).github?.owner).toBe('Pulsello');
+    // An installation the person cannot see is never connected in its place.
+    await disconnect('default', 'github', (await getConnection('default', 'github')).revision);
+    const error = await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria] } }), { installationId: '191829604' });
+    expect(error).toMatchObject({ code: 'no_installation' });
+    expect((await stored()).blockers[0].message).toContain('The account you chose on GitHub cannot be connected');
   });
 });

@@ -49,7 +49,7 @@ function fallbackDiagnosis(data: GithubPublishingData): GithubConnectionDiagnosi
   const connected = data.github.status === 'connected' && data.github.github;
   return { version: 1, checked_at: '', revision: data.github.revision, attempted_by: null, github_user: null,
     outcome: connected ? 'connected' : data.github_setup.available ? 'sign_in_required' : 'unavailable',
-    primary_action: connected || !data.github_setup.available ? null : { kind: 'sign_in', label: 'Connect GitHub' }, blockers: [],
+    primary_action: connected || !data.github_setup.available ? null : { kind: 'install', label: 'Connect GitHub' }, blockers: [],
     installations: connected ? [{ installation_id: '', account: { login: data.github.github!.owner, type: data.github.github!.account_type ?? 'Organization', id: '' }, usable: true, blockers: [] }] : [],
     app: { slug: data.github_setup.app_slug ?? null, install_url: data.github_setup.install_url } };
 }
@@ -68,10 +68,15 @@ function Reason({ blocker }: { blocker: Pick<GithubBlocker, 'who' | 'message'> }
   </div>;
 }
 
-export default function PublishingGithubConnection({ data, disabled, disconnecting, returned, onRefresh, onDisconnect, feedback }: {
+export default function PublishingGithubConnection({ data, disabled, disconnecting, returned, returnedInstallation = null, onRefresh, onDisconnect, feedback }: {
   data: GithubPublishingData; disabled: boolean; disconnecting: boolean;
   /** Value of ?github= when the person just came back from GitHub. */
   returned: string | null;
+  /**
+   * The installation the person chose on GitHub, when GitHub returned without Typeroll's state. Check again and
+   * sign-in then consider only that installation; the server explains it only to a proven owner.
+   */
+  returnedInstallation?: string | null;
   onRefresh: () => Promise<void>; onDisconnect: () => void; feedback?: ReactNode;
 }) {
   const [busy, setBusy] = useState<'' | 'sign_in' | 'install' | 'recheck' | 'select'>('');
@@ -118,11 +123,11 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     requestAnimationFrame(() => { summaryRef.current?.focus({ preventScroll: true }); summaryRef.current?.scrollIntoView({ block: 'center', behavior: 'instant' }); });
   }, [returned]);
 
-  async function recheck(owner?: string) {
+  async function recheck() {
     lastCheck.current = Date.now();
     setBusy('recheck'); setError('');
     try {
-      const result = await request('/diagnosis', { action: 'recheck', ...(owner ? { owner } : {}) });
+      const result = await request('/diagnosis', { action: 'recheck', ...(returnedInstallation ? { installation_id: returnedInstallation } : {}) });
       const next: GithubConnectionDiagnosis | undefined = result.diagnosis;
       // Refresh first, so a new choice and its list of accounts appear together.
       try { await onRefresh(); } finally { setChecked(next ?? null); }
@@ -152,7 +157,8 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   async function navigate(kind: 'sign_in' | 'install') {
     setBusy(kind); setError(''); setChecked(null);
     try {
-      const result = await request('', kind === 'install' ? { action: 'install' } : {});
+      const result = await request('', kind === 'install' ? { action: 'install' }
+        : returnedInstallation ? { chosen_installation_id: returnedInstallation } : {});
       if (result.authorization_url) { window.location.assign(result.authorization_url); return; }
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not open GitHub.'); }
     setBusy('');
@@ -201,6 +207,9 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   const owner = data.github.github?.owner;
   const status = disconnecting ? 'Disconnecting…' : outcome === 'connected' ? `Connected · ${owner ?? 'GitHub'}` : outcome === 'needs_attention' ? `Connected · ${owner ?? 'GitHub'} · Needs attention` : STATUS[outcome];
   const ordinaryChoices = choices.filter(choice => !choice.account_change);
+  // When the next step fixes an account the person owns, choosing another account they own stays available beside it.
+  const alternative = !connected && outcome === 'action_required' && !sessionExpired
+    ? diagnosis.blockers.find(blocker => blocker.code === 'no_installation' && blocker.action && blocker.action.kind !== primaryAction?.kind)?.action : undefined;
 
   return <PublishingCard id="github" title="GitHub account" state={cardState} status={status}>
     <p>Stores a private repository for each site and its version branches.</p>
@@ -213,6 +222,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
       {primaryBlocker && (outcome !== 'connected' || diagnosis.blockers.includes(primaryBlocker)) && <Reason blocker={primaryBlocker} />}
       <div className="github-connection__actions">
         {primaryAction && (outcome !== 'choose' || stalledChoice) && actionControl(primaryAction, true)}
+        {alternative && actionControl(alternative)}
         {setup.available && !connected && primaryAction?.kind !== 'retry' && <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void recheck()}>{busy === 'recheck' ? 'Checking GitHub…' : 'Check again'}</button>}
       </div>
       {personal && <p className="muted" data-github-primary-hint>{CONFIRM_ONCE}</p>}
@@ -240,9 +250,10 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
       </Step>
       <Step id="sign-in" title="2. Sign in to GitHub" state={disconnecting ? 'waiting' : renew ? 'error' : signedIn || connected ? 'ready' : setup.available ? 'error' : 'waiting'}
         status={disconnecting ? 'Disconnecting…' : renew ? 'Action required · Renew authorization' : signedIn ? `Signed in as @${diagnosis.github_user!.login}` : connected ? 'Verified when GitHub was connected' : setup.available ? 'Required · Sign in and approve access' : 'Waiting for the publisher'}>
-        {/* Signing in is always possible before a connection exists, unless it is already the primary action. */}
-        {setup.available && (signedIn || renew || (!connected && !['sign_in', 'switch_account'].includes(primaryAction?.kind ?? ''))) && <div className="github-connection__actions">
-          <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void navigate('sign_in')}>{renew ? 'Reconnect GitHub' : signedIn ? 'Use a different GitHub account' : 'Sign in to GitHub'}</button>
+        {/* Signing in finds accounts that already have the App. It is offered until GitHub proved who the person is, unless it is
+            already the primary action. Typeroll cannot change the account a browser is signed in to on GitHub, so no button claims to. */}
+        {setup.available && (renew || (!connected && !signedIn && !['sign_in', 'switch_account'].includes(primaryAction?.kind ?? ''))) && <div className="github-connection__actions">
+          <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void navigate('sign_in')}>{renew ? 'Reconnect GitHub' : 'Sign in to GitHub'}</button>
         </div>}
         {connected && data.github.github?.account_type === 'User' && <details open={renew}><summary>Personal account authorization</summary>
           <p>Typeroll securely stores and renews your authorization when creating repositories. If you revoke access or leave it unused for six months, reconnect here. Existing repositories are kept.</p>
@@ -278,19 +289,6 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
             </select></div>
           <button className="btn" disabled={working} type="submit">{busy === 'select' ? 'Connecting…' : 'Connect selected account'}</button>
         </form>}
-        {setup.available && !connected && <details>
-          <summary>Installed the App on another organization?</summary>
-          <form className="stack" onSubmit={(event: FormEvent<HTMLFormElement>) => {
-            event.preventDefault();
-            const value = String(new FormData(event.currentTarget).get('owner') ?? '').trim();
-            if (value) void recheck(value);
-          }}>
-            <div className="field"><label htmlFor="github-owner-check">GitHub organization name</label>
-              <input id="github-owner-check" name="owner" required maxLength={39} pattern="[A-Za-z0-9](?:[A-Za-z0-9\-]{0,37}[A-Za-z0-9])?" autoComplete="off" /></div>
-            <button className="btn btn--secondary" disabled={working} type="submit">Check this organization</button>
-          </form>
-          <p className="muted">Typeroll checks with the App’s own access and the GitHub account you signed in with during the last hour. Otherwise, sign in again.</p>
-        </details>}
       </Step>
       <Step id="access" title="4. Access & permissions" state={connected ? (outcome === 'needs_attention' ? 'error' : 'ready') : accessBlocked ? 'error' : usable ? 'ready' : 'waiting'}
         status={connected ? (outcome === 'needs_attention' ? 'Action required · See the account above' : `Repository access verified for ${owner}`) : accessBlocked ? 'Action required · See the account above' : usable ? 'All repositories, Administration and Contents access granted' : 'Checked after the App is installed'}>
@@ -300,9 +298,9 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     </ol>
     <details><summary>GitHub setup instructions</summary>
       <ol>
-        <li>Select <strong>Connect GitHub</strong> and sign in with your personal account or as an owner of the organization that will own your site repositories.</li>
-        <li>If asked, install the App on that account with <strong>All repositories</strong> access and approve the requested permissions.</li>
-        <li>Typeroll verifies access and shows every account it found with the reason it can or cannot be used. Fix the reason with the button beside it, then select <strong>Check again</strong>.</li>
+        <li>Select <strong>Connect GitHub</strong>. GitHub asks where to install the App: choose your personal account or an organization you own, with <strong>All repositories</strong> access.</li>
+        <li>If the App is already installed there, GitHub opens its settings instead: select <strong>Save</strong> to come back.</li>
+        <li>Typeroll verifies that you own the account you chose and connects it. If it cannot, the card explains why for that account only.</li>
       </ol>
     </details>
     {connected && <button className="btn btn--secondary" disabled={working} onClick={onDisconnect}>{disconnecting ? 'Disconnecting…' : 'Disconnect GitHub'}</button>}
