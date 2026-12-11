@@ -102,7 +102,7 @@ const incident = () => diagnosis('action_required', { github_user: githubUser, p
 const empty = { status: 'disconnected', revision: 'synthetic-revision', credentials_saved: false, github: null, cloudflare: null };
 const noHorizontalScroll = (page: import('@playwright/test').Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts with sign-in and connects a verified ${accountType} account without a text field`, async ({ page }, testInfo) => {
+for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts at the installation page and connects a verified ${accountType} account without a text field`, async ({ page }, testInfo) => {
   await authenticatePersona(page, 'owner');
   let selecting = false;
   let connected = false;
@@ -116,7 +116,7 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
     github_choices: selecting && !connected ? [{ owner: 'synthetic-company', installation_id: '34', account_type: 'Organization' }, { owner: 'synthetic-selected', installation_id: '35', account_type: accountType }] : [],
     github_diagnosis: connected ? diagnosis('connected', { github_user: githubUser, installations: [selected] })
       : selecting ? diagnosis('choose', { github_user: githubUser, installations: [{ ...selected, installation_id: '34', account: { login: 'synthetic-company', type: 'Organization', id: '56' } }, selected] })
-      : diagnosis('sign_in_required', { primary_action: { kind: 'sign_in', label: 'Connect GitHub' } }),
+      : diagnosis('sign_in_required', { primary_action: { kind: 'install', label: 'Connect GitHub' } }),
   } }));
   await page.route('**/api/orgs/publishing/github', route => {
     submitted = route.request().postDataJSON();
@@ -131,7 +131,8 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await page.getByRole('button', { name: 'Connect GitHub', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Choose a GitHub account' })).toBeVisible();
   await expect(page.locator('.github-connection__next')).toBeFocused();
-  expect(submitted).not.toHaveProperty('owner');
+  // Connect GitHub opens GitHub's installation page, where the person picks the account.
+  expect(submitted).toEqual({ action: 'install' });
   await page.screenshot({ path: testInfo.outputPath('github-account-choice-mobile.png') });
   await page.getByRole('combobox', { name: 'Choose a GitHub account' }).selectOption('35');
   await page.getByRole('button', { name: 'Connect selected account' }).click();
@@ -467,7 +468,8 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   await expect(card.getByText('Not connected · Action required', { exact: true })).toBeVisible();
   await expect(next.locator('[data-github-announcement]')).toContainText('GitHub is not connected yet.');
   await expect(card.locator('[data-github-step="sign-in"]')).toContainText('Signed in as @synthetic-owner');
-  await expect(card.locator('[data-github-step="sign-in"]').getByRole('button', { name: 'Use a different GitHub account' })).toBeVisible();
+  // Typeroll cannot change the account the browser is signed in to on GitHub, so no button claims to.
+  await expect(card.getByRole('button', { name: 'Use a different GitHub account' })).toHaveCount(0);
   const row = card.getByRole('list', { name: 'Accounts with the GitHub App' }).getByRole('listitem').filter({ hasText: 'member-org' }).first();
   await expect(row.locator('.github-connection__who')).toHaveText('Who acts: GitHub organization owner');
   await expect(row).toContainText('is not an owner of member-org');

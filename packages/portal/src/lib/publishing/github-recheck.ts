@@ -12,11 +12,16 @@
 // Only accounts GitHub showed the person at sign-in, their own account and
 // accounts they prove they own are explained in detail. An organization the
 // person names gets the same answer whether or not the App is installed there.
+// After a return from GitHub's installation page the check is limited to the
+// installation the person chose there (`installationId`, a hint from the URL):
+// it is explained only when the person proves they own its account, and no
+// other account is shown.
 
 import { ConnectionError, getConnection, type Connection } from './connections';
 import { githubConfiguration } from './github-config';
 import {
-  evaluateInstallations, installationConfigurationBlockers, pendingGithubInstallation, storeGithubSelection, type GithubChoice,
+  evaluateInstallations, installationConfigurationBlockers, installationIdHint, pendingGithubInstallation, storeGithubSelection, unusableBlocker,
+  type GithubChoice,
 } from './github-connection';
 import {
   blockerFromError, composeDiagnosis, connectPersonalAction, currentGithubDiagnosis, githubBlocker, githubDiagnosisSequence, organizationView, publicDiagnosis,
@@ -43,10 +48,13 @@ export interface GithubRecheckActor { orgId: string; userId: string }
  * The result of a check is returned even when a concurrent result was
  * recorded first; it is never replaced by a stored or synthesized one.
  */
-export async function recheckGithubDiagnosis(actor: GithubRecheckActor, options: { owner?: string; person: boolean },
+export async function recheckGithubDiagnosis(actor: GithubRecheckActor, options: { owner?: string; installationId?: string; person: boolean },
   fetchImpl: typeof fetch = fetch): Promise<GithubConnectionDiagnosis> {
   if (options.owner !== undefined && (typeof options.owner !== 'string' || (options.owner && !LOGIN.test(options.owner)))) {
     throw new ConnectionError('Use the GitHub organization’s address name, such as example-org.', 400);
+  }
+  if (options.installationId !== undefined && !installationIdHint(options.installationId)) {
+    throw new ConnectionError('installation_id must be a GitHub installation id.', 400);
   }
   const viewer = options.person ? { userId: actor.userId } : undefined;
   const stored = await storedGithubDiagnosis(actor.orgId);
@@ -75,7 +83,7 @@ export async function recheckGithubDiagnosis(actor: GithubRecheckActor, options:
     return next;
   }
   const identity: GithubIdentity = { user, verifiedAt: stored!.identity_verified_at!, accounts: stored!.accounts ?? [] };
-  const result = await checkIdentity(actor, connection, config, identity, stored!, options.owner ?? '', fetchImpl);
+  const result = await checkIdentity(actor, connection, config, identity, stored!, options.owner ?? '', options.installationId, fetchImpl);
   await recordGithubDiagnosis(actor.orgId, result.diagnosis, { userId: actor.userId, recheckedAt: now, expectedSequence: sequence,
     identity: { ...identity, accounts: result.accounts }, selectionExpiresAt: result.selectionExpiresAt });
   return publicDiagnosis(result.diagnosis);
@@ -107,19 +115,26 @@ async function checkConnected(actor: GithubRecheckActor, connection: Connection,
  * proved they own, and an optional named organization.
  */
 async function checkIdentity(actor: GithubRecheckActor, connection: Connection, config: ReturnType<typeof githubConfiguration>,
-  identity: GithubIdentity, stored: StoredDiagnosis, owner: string, fetchImpl: typeof fetch) {
+  identity: GithubIdentity, stored: StoredDiagnosis, owner: string, chosenId: string | undefined, fetchImpl: typeof fetch) {
   const { user } = identity;
   const app = githubAppClient(config, fetchImpl);
-  const self = user.login.toLowerCase(), named = owner.toLowerCase();
+  const self = user.login.toLowerCase(), named = chosenId ? '' : owner.toLowerCase();
   const known = new Map<string, GithubCheckedAccount>((identity.accounts ?? []).map(account => [account.login.toLowerCase(), account]));
-  const visible = (login: string) => login === self || known.has(login);
-  const candidates = new Map<string, 'User' | 'Organization'>([[self, 'User']]);
-  for (const [login, account] of known) candidates.set(login, account.type);
+  // The installation the person chose on GitHub is shown only once they prove they own it.
+  const visible = (login: string) => !chosenId && (login === self || known.has(login));
+  const candidates = new Map<string, 'User' | 'Organization'>(chosenId ? [] : [[self, 'User']]);
+  if (!chosenId) for (const [login, account] of known) candidates.set(login, account.type);
   if (named && !candidates.has(named)) candidates.set(named, 'Organization');
   const found: any[] = [];
   const blockers: GithubBlocker[] = [];
   const failures: GithubDiagnosisInstallation[] = [];
   let namedLookedUp = false;
+  if (chosenId) {
+    try {
+      const installation = await app(`/app/installations/${encodeURIComponent(chosenId)}`, { missing: true });
+      if (installation) found.push(installation);
+    } catch (error) { blockers.push(blockerFromError(error, { retry: 'recheck' })); }
+  }
   for (const [login, type] of candidates) {
     try {
       const installation = await app(`/${type === 'User' ? 'users' : 'orgs'}/${encodeURIComponent(login)}/installation`, { missing: true });
@@ -139,7 +154,7 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
     return tokens.get(id)!;
   };
   const evaluation = await evaluateInstallations({
-    orgId: actor.orgId, appId: config.appId, user, current: connection, installations: found, personalGrant: 'sign_in_required', retry: 'recheck',
+    orgId: actor.orgId, userId: actor.userId, appId: config.appId, user, current: connection, installations: found, personalGrant: 'sign_in_required', retry: 'recheck',
     // Installation tokens are not subject to the person's SSO session and need the App's Members permission.
     membership: async installation => (await installationClient(String(installation.id)))(
       `/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
@@ -147,7 +162,8 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   });
   // A named account is explained only when the person proves they own it. Otherwise it gets one answer,
   // whether or not the App is installed there, so the check reveals nothing about another organization.
-  const accounts = [...known.values()];
+  // After a choice on GitHub, later checks re-read only the chosen account.
+  const accounts = chosenId ? [] : [...known.values()];
   const evaluated = evaluation.installations.filter(row => {
     const login = row.account.login.toLowerCase();
     if (visible(login)) return true;
@@ -160,13 +176,14 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   if (namedLookedUp && !visible(named) && !evaluated.some(row => row.account.login.toLowerCase() === named)) {
     blockers.push(githubBlocker('not_org_owner', { account: { login: owner, type: 'Organization', id: '' }, user, unverified: true }));
   }
-  if (!evaluation.ownsAny && !lookupFailed) blockers.push(githubBlocker('no_installation'));
+  const shown = new Set(evaluated.map(row => row.installation_id));
+  const choices = evaluation.choices.filter(choice => shown.has(choice.installation_id));
+  // Nothing can be connected: the person's own next step is to choose or install on an account they own.
+  if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ ownsAny: evaluated.some(row => evaluation.owned.includes(row.installation_id)) }, Boolean(chosenId)));
   // The person installed the App on an account they own, but GitHub never returned to the callback for the
   // installation they started here: the publisher's App probably has no Setup URL. The person can still continue.
   const installStartedAt = evaluation.ownsAny ? await pendingGithubInstallation(actor) : null;
   if (installStartedAt !== null && Date.now() - installStartedAt >= SETUP_RETURN_GRACE_MS) blockers.push(githubBlocker('setup_url_missing'));
-  const shown = new Set(evaluated.map(row => row.installation_id));
-  const choices = evaluation.choices.filter(choice => shown.has(choice.installation_id));
   const organizations = choices.filter(choice => choice.account_type !== 'User');
   const personal = choices.find(choice => choice.account_type === 'User' && !choice.account_change);
   const selectionExpiresAt = organizations.length ? await storeGithubSelection(actor, identity, connection.revision, organizations as GithubChoice[]) : null;

@@ -35,6 +35,8 @@ export default function PublishingConnections() {
   const [connectionFeedback, setConnectionFeedback] = useState<{ provider: 'github' | 'cloudflare'; error: boolean; message: string } | null>(null);
   // GitHub and Cloudflare results are explained inside their cards from the stored diagnosis, never in a page-level alert.
   const [githubReturn, setGithubReturn] = useState<string | null>(null);
+  // The installation the person chose on GitHub's installation page, when GitHub returned without Typeroll's state.
+  const [githubInstallation, setGithubInstallation] = useState<string | null>(null);
   const [cloudflareReturn, setCloudflareReturn] = useState<string | null>(null);
   const metadataGeneration = useRef(0);
   const feedbackRef = useRef<HTMLParagraphElement>(null);
@@ -101,6 +103,8 @@ export default function PublishingConnections() {
     const parameters = new URLSearchParams(window.location.search);
     const result = parameters.get('github');
     if (result && /^[a-z_]{1,40}$/.test(result)) setGithubReturn(result);
+    const installation = parameters.get('installation_id');
+    if (result === 'installation_returned' && installation && /^\d{1,20}$/.test(installation)) setGithubInstallation(installation);
     if (result) window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
   }, []);
 
@@ -205,6 +209,7 @@ export default function PublishingConnections() {
     {notice && <p role="status">{notice}</p>}
     {!data ? <>{([['github', 'GitHub account'], ['cloudflare', 'Cloudflare account'], ['media', 'Media storage']] as const).map(([key, title]) => <PublishingCard key={key} id={`loading-${key}`} title={title} state={error ? 'error' : 'waiting'} status={error ? 'Could not load settings' : 'Loading…'}><p className="muted">{error ? 'Reload the page to try again.' : 'Checking your organization’s settings.'}</p></PublishingCard>)}</> : <>
       <PublishingGithubConnection data={data} disabled={busy || checkingMedia} disconnecting={disconnecting === 'github'} returned={githubReturn}
+        returnedInstallation={githubInstallation}
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
       <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Connection needs attention' : cloudflareView.outcome === 'connected' ? `Connected · ${cloudflareAccount?.account_name ?? 'Cloudflare'}` : cloudflareView.outcome === 'needs_attention' ? `Connected · ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}>

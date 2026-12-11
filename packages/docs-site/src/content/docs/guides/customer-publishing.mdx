@@ -88,19 +88,17 @@ Open the sidebar, select the correct **Organization**, then select **Publishing*
 under **Account**. On mobile, open the menu first. Organization owners and admins
 manage these connections.
 
-1. Select **Connect GitHub**, sign in to your personal account or as an owner of your GitHub organization,
-   and authorize Typeroll. When you return, the GitHub card shows who you are
-   signed in as and every account that has the Typeroll GitHub App, with the
-   reason each can or cannot be used. If the App is missing, select **Install the
-   GitHub App**, choose the account that will own your repositories, select **All
-   repositories**, and approve the installation. Typeroll returns automatically
-   to verify access. If GitHub stays on its own settings page, go back to the
-   Publishing tab: the card checks again by itself and, for your personal
-   account, offers **Connect @your-login**, which GitHub asks you to confirm
-   once. Choose an account if more than one is available. The card
-   confirms **Connected** when all checks pass; signing in alone is not completion.
-   No account name or ID needs to be typed. If something blocks the connection,
-   see [When Connect GitHub does not finish](#when-connect-github-does-not-finish).
+1. Select **Connect GitHub**. GitHub asks where to install the Typeroll GitHub
+   App: choose your personal account or an organization you own, the account
+   that will own your repositories, select **All repositories** and install. If
+   the App is already installed on that account, GitHub opens its settings
+   instead; select **Save** there. GitHub returns you to Typeroll, which checks
+   that you own the account you chose and connects it. The account you choose on
+   GitHub is the one that is connected; other accounts with the App are not
+   shown. The card confirms **Connected** when all checks pass. No account name
+   or ID needs to be typed. If something blocks the connection, the card
+   explains it for the account you chose; see
+   [When Connect GitHub does not finish](#when-connect-github-does-not-finish).
 2. Select **Connect Cloudflare**, sign in and approve the account. Cloudflare
    lists the permissions Typeroll asks for; see
    [Cloudflare permissions](#cloudflare-permissions) for what each one
@@ -164,9 +162,12 @@ the failed step and next action, rather than a continuing preparation message.
 
 In Core releases after 0.2.60, the GitHub card shows five steps, each with its
 own status symbol and text: **1. Publisher ready**, **2. Sign in to GitHub**
-(with the GitHub account you signed in as and **Use a different GitHub
-account**), **3. Account with the GitHub App** (every account GitHub showed, with
-its reason and fix), **4. Access & permissions** and **5. Connected**. One
+(with the GitHub account you signed in as), **3. Account with the GitHub App**
+(the account you chose, or the accounts a sign-in found, with each reason and
+fix), **4. Access & permissions** and **5. Connected**. From Core 0.3.110 the
+card no longer offers **Use a different GitHub account**: Typeroll cannot change
+the account your browser is signed in to on GitHub. Sign in as the other account
+on github.com first, then select **Connect GitHub**. One
 **Next step** box at the top names who must act and offers the one button that
 fixes the current blocker. If a personal account needs renewed authorization,
 the sign-in step identifies it without asking you to reinstall the App. Earlier
@@ -275,14 +276,14 @@ Typeroll keeps the result of your latest GitHub attempt for 24 hours and shows
 it in the GitHub card, even after you reload. Each reason starts with **Who
 acts**, naming who can fix it:
 
-- **You** — for example sign in with another account, authorize single sign-on
-  for an organization, allow **All repositories**, or install the App.
+- **You** — for example choose another account you own, authorize single
+  sign-on for an organization, allow **All repositories**, or install the App.
 - **GitHub organization owner** — you are a member but not an owner, or an
   owner must approve the installation or a permission request.
 - **Typeroll publisher** — the operator of this Typeroll installation must
   finish its GitHub App or encrypted credential storage settings.
-- **Typeroll administrator** — the GitHub account is already connected to
-  another Typeroll Organization.
+- **Typeroll administrator** — the GitHub account is already used by another
+  Typeroll Organization. If you are a member of it, the card names it.
 
 The button beside each reason opens the exact GitHub page or starts the right
 step. After fixing something on GitHub, return to Typeroll: the card checks
@@ -290,14 +291,15 @@ again automatically when the page opens or you return to its tab, or select
 **Check again**. Checking again uses the
 publisher App's own access and the GitHub account you signed in with during the
 last hour, so you do not need to sign in again; after an hour the card asks you
-to sign in. Connecting a personal account still needs a sign-in. If you installed the App on an organization the card does
-not list, open **Installed the App on another organization?** and enter its
-GitHub name.
+to sign in. Connecting a personal account still needs a sign-in. When nothing
+can be connected, the next step is always one you can take: choose or install on
+another account you own. An organization where you are only a member is never
+the next step.
 
-A common case: you own one GitHub organization but installed the App on another
-one where you are only a member. The card lists that organization with **GitHub
-organization owner** and the reason. Install the App on the organization you own
-instead, or ask an owner of the other organization to connect GitHub.
+A common case: the App is installed on an organization where you are only a
+member. Select **Connect GitHub** and choose the organization you own on
+GitHub's page instead, or ask an owner of the other organization to connect
+GitHub.
 
 Every reason, with its fix, is listed in
 [GitHub connection troubleshooting](../github-troubleshooting/).
@@ -342,7 +344,7 @@ a GitHub account still belongs to one Organization. See
 
 While GitHub is connected, Typeroll keeps using the same GitHub account. To move
 new sites to another account, select **Disconnect GitHub**, then
-**Connect GitHub** and sign in. The card shows the previously connected account
+**Connect GitHub** and choose the other account on GitHub. The card shows the previously connected account
 and asks you to confirm the change with **Use … instead of …**. Existing
 repositories stay in the previous account and are not moved. Sites that already
 publish from the previous account may need to be set up again. An account
