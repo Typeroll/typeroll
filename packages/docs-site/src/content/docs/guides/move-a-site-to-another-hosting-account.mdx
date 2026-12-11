@@ -1,0 +1,110 @@
+---
+title: Move a site to another hosting account
+description: Move a published site to another Hosting Group and Cloudflare account without rebuilding it, with an approval before every step that affects visitors and a rollback until the old project is removed.
+---
+
+A published site cannot simply switch Hosting Groups: its live output, its
+domain and its DNS belong to the Cloudflare account of its current group. A
+**hosting migration** moves all of that to the account of another Hosting Group
+while the site stays online.
+
+The migration does not rebuild the site. It copies the exact output of the live
+publication, byte for byte, to a new Pages project in the target account and
+proves that the copy passes the live publication's own checks before anything
+switches. Media stays in the organization's storage.
+
+Open **Site settings → Publishing → Hosting Group** and select the new group.
+For a published site the portal opens the migration card, which shows one next
+step at a time. An agent uses `guide_site_hosting_migration` (site admin); the
+REST API uses `GET` and `POST /api/v1/sites/{siteId}/publishing/hosting-migration`
+with the same actions.
+
+## Before you start
+
+`check` lists everything that stops the migration for the chosen group, and
+changes nothing. The most common reasons:
+
+| Code                           | What to do                                                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifact_unavailable`         | Build output is kept for 7 days. Review the changes with `get_publication_impact`, publish once with current Core, then start the migration within 7 days. |
+| `target_connection_required`   | Connect Cloudflare for the target Hosting Group first.                                                                                                     |
+| `custom_domain_required`       | A site on its generated address needs no migration: publish it in the new group.                                                                           |
+| `domain_change_pending`        | Finish or roll back the prepared domain change.                                                                                                            |
+| `publication_in_progress`      | Wait until the running publication finishes.                                                                                                               |
+| `apex_zone_in_other_account`   | The domain is the zone apex: use mode `zone_moves`.                                                                                                        |
+| `zone_shared_with_other_sites` | The zone also serves another site, a sites domain or the media host; use `dns_switch` for a subdomain.                                                     |
+| `bulk_redirects_unsupported`   | Sites with Bulk Redirects cannot be moved yet.                                                                                                             |
+| `automatic_dns_required`       | With external DNS, move the site together with your DNS administrator.                                                                                     |
+| `same_hosting_account`         | The target group uses the same account; assign it directly, nothing has to move.                                                                           |
+| `site_transfer_in_progress`    | Wait until the transfer to another organization finishes.                                                                                                  |
+| `migrated_project_unsupported` | The site still publishes to its originally migrated Pages project; moving it is not supported yet.                                                         |
+
+While a migration is open, the site cannot be published, its domains cannot be
+changed and it cannot be deleted. Once the new account serves the
+site, publishing works again (to the new account).
+
+## Two ways the domain moves
+
+`check` suggests a mode.
+
+- **`dns_switch`**: the zone stays where it is. Typeroll registers the website
+  host on the new project and, after your approval, switches its one DNS record
+  to the new project. Cloudflare can only validate the host once the record
+  points at the new project, so the site may not answer for a short time; you
+  accept that window with `accept_validation_window: true`. If the new project
+  is not proven to serve within the chosen time (5 to 45 minutes, default 15),
+  Typeroll restores the previous record by itself.
+- **`zone_moves`**: the whole zone moves to the new account. This is needed when
+  the website is the zone apex (`example.com`), because Pages serves an apex only
+  from a project in the zone's own account. Typeroll creates the zone pending in
+  the new account (`create_zone`), shows every record it will copy with its proxy
+  status (`review_dns`) and copies exactly that list (`apply_dns` with the
+  reviewed `plan_digest`). You approve, then change the nameservers at the
+  registrar and say so with `expect_activation`; Typeroll checks a few times
+  after that, and `check_activation` checks once at any time. Typeroll does not
+  watch the zone on its own. A step Cloudflare refuses while the zone is still
+  pending is listed under `after_activation` and runs as soon as the zone is
+  active.
+
+## The steps
+
+1. `start` with `hosting_group_id` and `mode`. Typeroll copies and verifies the
+   output; nothing changes for visitors.
+2. In `zone_moves`: `create_zone`, `review_dns`, `apply_dns`.
+3. `approve` with `confirm_live_domains: true` (and, for `dns_switch`,
+   `accept_validation_window: true`). Approval is refused if the site was
+   published after the copy.
+4. Typeroll proves who serves the site: the new project's custom domain is
+   active, DNS sends the host to the new project, and the host answers with the
+   same publication. Only then does the site belong to the new Hosting Group.
+5. `cleanup` with `confirm_live_domains: true` removes the old project. Typeroll
+   proves again that the new account serves, detaches the domain from the old
+   project, proves it once more and only then deletes the old project. If the
+   proof fails, the domain is attached to the old project again and nothing is
+   removed.
+
+Every response carries `next_action` and `next_step`, so an agent can follow
+the migration without knowing these steps in advance.
+
+## Roll back
+
+Until `cleanup`, `rollback` with `confirm_live_domains: true` returns the site to
+its previous group, project and DNS record. Before the nameservers move in
+`zone_moves`, `rollback` simply withdraws the approval. After the zone moved,
+set the nameservers back at the registrar first (`zone_move_back_required`):
+Cloudflare removes a moved zone from the old account after some days, so roll
+back early. A rollback is refused once the site was published again in the new
+account (`rollback_superseded`).
+
+`cancel` ends a migration that has not switched anything and removes the new
+project it created.
+
+## What stays behind
+
+- **Web Analytics**: the copied pages report to the Web Analytics site in the old
+  account until the next publication. After that, enable Analytics again in the
+  new group. The old Analytics site is never deleted.
+- Anything Typeroll did not create for this site, such as a Pages project with
+  other domains or the old zone, is left in place and listed under `leftovers`.
+  Cloudflare rules that are not Typeroll's are not copied to a moved zone; they
+  are listed under `warnings`.

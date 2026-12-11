@@ -50,6 +50,7 @@ export default defineConfig({
             { label: 'Self-hosting quickstart', slug: 'getting-started/self-hosting-quickstart' },
             { label: 'Teams and roles', slug: 'guides/teams-and-roles' },
             { label: 'Client sites', slug: 'guides/agencies' },
+            { label: 'Move a site to another hosting account', slug: 'guides/move-a-site-to-another-hosting-account' },
             { label: 'Demo sites', slug: 'guides/demo-sites' },
             { label: 'Hand a site over', slug: 'guides/handover' },
             { label: 'Transfer a site', slug: 'guides/transfer-a-site' },

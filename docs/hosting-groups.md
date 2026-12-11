@@ -75,8 +75,28 @@ source and required media are available.
 Use idempotent Default initialization and backwards-compatible reads. Freeze the
 group, hosting account, domain revision, and media source in each publication.
 Changing settings must not redirect an in-flight job to another account. Moving
-an already published site between groups is an explicit migration requiring a
-verified candidate, not an ordinary metadata edit.
+an already published site between groups is an explicit hosting migration, not
+an ordinary metadata edit.
+
+The hosting migration (`guide_site_hosting_migration`,
+`/api/v1/sites/{siteId}/publishing/hosting-migration`, the Hosting Group card in
+site settings) copies the exact direct-upload output of the live publication to
+a new Pages project in the target account; it never rebuilds. Every file is read
+from the live immutable deployment URL and checked against the publication
+receipt's SHA-256 and size before upload, and the new deployment must pass the
+live publication's static checks. Without the build artifact (kept 7 days) the
+owner publishes once with current Core, after reviewing its impact, and starts
+again. The website host then moves by switching its one DNS record
+(`dns_switch`, automatic restore after a deadline) or by moving the zone
+(`zone_moves`: pending zone, reviewed DNS copy with proxy status, owner changes
+nameservers, `expect_activation` starts a few bounded checks, no monitor).
+The site's group, `hosting_project` and main publication are rewritten only
+after the new project is proven to serve (active Pages domain, DNS to the new
+project, same publication served). Rollback restores the journaled state until
+`cleanup`, which re-proves, detaches the old domain, proves again and only then
+removes the old project and the stored receipt copy (batch delete). An open
+migration holds publishing, domain changes and deletion; state lives in
+`sites/{site}/hosting_migrations/{id}` with a marker on the site.
 
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated

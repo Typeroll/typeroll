@@ -500,13 +500,14 @@ publish to. Every Organization has a Default group that uses the Organization's
 own Publishing connection. Media storage and GitHub stay shared across groups.
 See [Connect your accounts](../../guides/customer-publishing/).
 
-| Action                                    | MCP tool                  | Permission       |
-| ----------------------------------------- | ------------------------- | ---------------- |
-| List groups and their connection status   | `list_hosting_groups`     | Organization key |
-| Create or rename a group                  | `save_hosting_group`      | Organization key |
-| Connect or disconnect a group's account   | `connect_hosting_group`   | Organization key |
-| Read a Site's group and eligible groups   | `read_site_hosting_group` | Site key         |
-| Move an unpublished Site to another group | `set_site_hosting_group`  | Site admin       |
+| Action                                    | MCP tool                       | Permission       |
+| ----------------------------------------- | ------------------------------ | ---------------- |
+| List groups and their connection status   | `list_hosting_groups`          | Organization key |
+| Create or rename a group                  | `save_hosting_group`           | Organization key |
+| Connect or disconnect a group's account   | `connect_hosting_group`        | Organization key |
+| Read a Site's group and eligible groups   | `read_site_hosting_group`      | Site key         |
+| Move an unpublished Site to another group | `set_site_hosting_group`       | Site admin       |
+| Move a published Site to another group    | `guide_site_hosting_migration` | Site admin       |
 
 - `save_hosting_group` takes `name`, `sites_domain` and `dns_mode`, plus `id`
   and `revision` when updating. It does not move existing Sites, media or
@@ -524,7 +525,18 @@ See [Connect your accounts](../../guides/customer-publishing/).
   permission in the Organization that owns the Site; a caller that reaches the
   Site through a share is refused with 403, however privileged the share. A
   published Site, or one with an active build, needs a hosting migration
-  instead and is rejected.
+  instead and is rejected with `hosting_migration_required`, which names
+  `guide_site_hosting_migration`.
+- `guide_site_hosting_migration` moves a published Site to another Hosting
+  Group's Cloudflare account without rebuilding it. It takes `action` (`check`,
+  `start`, `create_zone`, `review_dns`, `apply_dns`, `approve`,
+  `expect_activation`, `check_activation`, `rollback`, `cleanup`, `cancel`,
+  `retry`), and as the action needs `hosting_group_id`, `mode` (`dns_switch` or
+  `zone_moves`), `migration_id`, `plan_digest`, `confirm_live_domains`,
+  `accept_validation_window` and `validation_timeout_minutes`. Every response
+  names the single `next_action`. Steps that affect the live site need
+  `confirm_live_domains: true` after the owner approved them. See
+  [Move a site to another hosting account](../../guides/move-a-site-to-another-hosting-account/).
 
 ## Build engines
 
