@@ -47,6 +47,7 @@ import { appTools } from './tools/apps.js';
 import { extensionTools, developerExtensionTools } from './tools/extensions.js';
 import { skillTools } from './tools/skills.js';
 import { accessTools } from './tools/access.js';
+import { siteTransferTools } from './tools/site-transfers.js';
 import { collectionTools } from './tools/collection.js';
 import { clipboardTools } from './tools/clipboard.js';
 import { workflowTools } from './tools/workflows.js';
@@ -100,6 +101,7 @@ export const ALL_TOOLS: ToolDef[] = [
   ...dnsTools,
   ...workflowTools,
   ...accessTools,
+  ...siteTransferTools,
 ];
 
 const PERM_RANK: Record<ToolEffect, number> = { read: 0, write: 1, admin: 2 };
@@ -206,6 +208,13 @@ export function effectFor(name: string): ToolEffect {
     || name === 'update_site_member'
     || name === 'read_site_member_audit'
     || name === 'list_organization_site_members'
+    // Site transfers: the routes require an owner (propose) or an owner or
+    // administrator (accept, decline, cancel, continue) of the Organization.
+    || name === 'create_site_transfer'
+    || name === 'accept_site_transfer'
+    || name === 'continue_site_transfer'
+    || name === 'decline_site_transfer'
+    || name === 'cancel_site_transfer'
     // DNS management of a site and the organization's DNS protection rules
     // (records themselves are read/write with the dns capability).
     || name === 'configure_site_dns'

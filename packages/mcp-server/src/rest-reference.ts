@@ -30,6 +30,7 @@ export interface RestEntry {
 export const LOCAL_TOOLS = new Set(['read_guide', 'list_skills', 'read_skill']);
 
 const BASE = 'https://portal.invalid';
+const TRANSFER = '00000000-0000-4000-8000-000000000000';
 
 /** Valid example input for tools that validate more than placeholders satisfy. */
 const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
@@ -45,6 +46,11 @@ const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   import_package: { source_url: 'https://example.com/acme-sections-1.0.0.typeroll', options: { design: 'content' } },
   create_site: { name: '{name}', id: '{id}', language: 'en', domain: 'example.com', from_site_id: '{from_site_id}', design: 'full', font_licence_confirmed: true },
   delete_site: { confirm_site_id: '{siteId}', confirm_digest: '{confirm_digest}', reason: '{reason}' },
+  get_site_transfer: { transfer_id: TRANSFER },
+  accept_site_transfer: { transfer_id: TRANSFER, confirm_digest: '{digest}', new_site_id: '{new_site_id}' },
+  continue_site_transfer: { transfer_id: TRANSFER },
+  decline_site_transfer: { transfer_id: TRANSFER, reason: '{reason}' },
+  cancel_site_transfer: { transfer_id: TRANSFER, reason: '{reason}' },
   upload_font: { filename: 'BrandSans-Regular.woff2', data_base64: '{data_base64}', licence_confirmed: true, licence_note: 'Web licence, order 1234' },
 };
 const SITE = '{siteId}';
