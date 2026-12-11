@@ -200,7 +200,7 @@ export type FormMessageKey =
   | 'payload_too_large' | 'rate_limited' | 'form_busy' | 'preview_refused' | 'missing_token'
   | 'not_configured' | 'invalid_token' | 'form_not_found' | 'no_steps' | 'bad_state' | 'too_fast'
   | 'step_submitted' | 'action_failed' | 'failed' | 'page_ok' | 'page_error'
-  | 'spam_check_required' | 'spam_check_failed' | 'site_moving';
+  | 'spam_check_required' | 'spam_check_failed' | 'site_moving' | 'site_moving_held';
 
 const FORM_MESSAGES: Record<FormMessageKey, { en: string; sv: string }> = {
   submit: { en: 'Send', sv: 'Skicka' },
@@ -270,8 +270,12 @@ const FORM_MESSAGES: Record<FormMessageKey, { en: string; sv: string }> = {
     sv: 'Det gick inte att ta emot svaret. Försök igen.',
   },
   site_moving: {
-    en: 'This form cannot receive answers for a few minutes. Try again shortly.',
-    sv: 'Formuläret kan inte ta emot svar under några minuter. Försök igen om en stund.',
+    en: 'This site is moving to a new owner right now. Please try again later.',
+    sv: 'Webbplatsen flyttas till en ny ägare just nu. Försök igen senare.',
+  },
+  site_moving_held: {
+    en: 'Your answers were received. The site is moving to a new owner, and they are processed as soon as the move has finished.',
+    sv: 'Dina svar har tagits emot. Webbplatsen flyttas till en ny ägare, och svaren behandlas så snart flytten är klar.',
   },
   failed: { en: 'Submission failed.', sv: 'Det gick inte att skicka.' },
   page_ok: { en: 'Sent', sv: 'Skickat' },
