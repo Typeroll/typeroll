@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../lib/media/remote-transfer', () => ({ remoteTransfersEnabled: vi.fn(async () => false) }));
 vi.mock('../../lib/publishing/media-migration-queue', () => ({ enqueueMediaMigration: vi.fn(async () => {}) }));
 import crypto from 'node:crypto';
-import { S3Client, GetObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
+import { S3Client, GetObjectCommand, DeleteObjectsCommand } from '../../lib/net/s3';
 import type { APIRoute } from 'astro';
 import { paths, type Media } from '@typeroll/shared';
 import { getStore } from '../../lib/datastore';
@@ -107,9 +107,10 @@ it('removes the media record and stored object of a file that is not image data,
   expect(puts).toHaveLength(1);
   // No "Pending" item is left in the library, and the bytes are gone from storage.
   expect(await getStore().listDocs(paths.media('owner', 'site'))).toHaveLength(0);
-  const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectCommand) as DeleteObjectCommand[];
+  // Deleted as a batch (DeleteObjects), the platform's standard.
+  const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectsCommand) as DeleteObjectsCommand[];
   expect(deleted.map(command => command.input.Bucket)).toEqual(['owner-private']);
-  expect(deleted[0]!.input.Key).toMatch(/\/uploads\/[^/]+\/broken\.png$/);
+  expect(deleted[0]!.input.Delete.Objects.map(object => object.Key)).toEqual([expect.stringMatching(/\/uploads\/[^/]+\/broken\.png$/)]);
   send.mockImplementation(async command =>
     command instanceof GetObjectCommand ? { Body: { transformToByteArray: async () => Buffer.from(PICTURE) }, ContentLength: PICTURE.length, ETag: 'etag' } : {});
   const retried = await put(`${link.upload_url}?filename=chair.png`, PICTURE, { 'Content-Type': 'image/png', 'X-Content-SHA256': sha(PICTURE) });

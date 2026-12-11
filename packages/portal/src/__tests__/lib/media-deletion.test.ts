@@ -7,6 +7,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Media } from '@typeroll/shared';
 import { mediaObjects, variantKey } from '../../lib/media-deletion';
 
+/** The keys a storage request names: a DeleteObjects batch or one DeleteObject. */
+type DeleteCommand = { input: { Bucket: string; Key?: string; Delete?: { Objects: Array<{ Key: string }> } } };
+const commandKeys = (command: DeleteCommand) => command.input.Delete ? command.input.Delete.Objects.map(object => object.Key) : [command.input.Key!];
+
 const organizationStorage = {
   provider: 'organization_r2' as const,
   account_id: 'a'.repeat(32),
@@ -128,9 +132,9 @@ describe('purgeSiteMedia ordering', () => {
   });
 
   it('removes the record once every object is gone', async () => {
-    const sent: string[] = [];
+    const sent: string[][] = [];
     vi.doMock('../../lib/publishing/media-storage', () => ({
-      storageClient: async () => ({ send: async (command: { input: { Key: string } }) => { sent.push(command.input.Key); } }),
+      storageClient: async () => ({ send: async (command: DeleteCommand) => { sent.push(commandKeys(command)); return {}; } }),
     }));
     const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');
     makeTmpFixtures();
@@ -147,7 +151,8 @@ describe('purgeSiteMedia ordering', () => {
 
     expect(result.objects_deleted).toBe(2);
     expect(result.records_removed).toBe(1);
-    expect(sent).toEqual(['media/ab12cd34ef/hero.jpg', 'media/ab12cd34ef/hero-800.webp']);
+    // One DeleteObjects request for both objects: they live in the same bucket.
+    expect(sent).toEqual([['media/ab12cd34ef/hero.jpg', 'media/ab12cd34ef/hero-800.webp']]);
     expect(await getStore().getDoc(`${paths.media('acme', 's1')}/m1`)).toBeNull();
   });
 });
@@ -178,14 +183,14 @@ describe('legacy platform migration sources', () => {
         if (location.provider === 'organization_r2' && location.bucket !== organizationStorage.bucket) {
           throw new Error('Reconnect the organization’s original R2 storage in Publishing. New uploads cannot fall back to another account.');
         }
-        return { send: async (command: { input: { Bucket: string; Key: string } }) => { organization.push({ provider: location.provider, bucket: command.input.Bucket, key: command.input.Key }); } };
+        return { send: async (command: DeleteCommand) => { for (const key of commandKeys(command)) organization.push({ provider: location.provider, bucket: command.input.Bucket, key }); return {}; } };
       },
     }));
     vi.doMock('../../lib/net/s3', async (importOriginal) => ({
       ...(await importOriginal<typeof import('../../lib/net/s3')>()),
       S3Client: class {
         constructor(readonly config: { endpoint: string }) {}
-        async send(command: { input: { Bucket: string; Key: string } }) { managed.push({ endpoint: this.config.endpoint, bucket: command.input.Bucket, key: command.input.Key }); return {}; }
+        async send(command: DeleteCommand) { for (const key of commandKeys(command)) managed.push({ endpoint: this.config.endpoint, bucket: command.input.Bucket, key }); return {}; }
       },
     }));
     const { makeTmpFixtures, resetDatastore } = await import('../helpers/tmp-fixtures');

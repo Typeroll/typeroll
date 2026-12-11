@@ -14,7 +14,7 @@ vi.mock('../../lib/access', async importOriginal => ({
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { paths } from '@typeroll/shared';
-import { S3Client, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '../../lib/net/s3';
+import { S3Client, GetObjectCommand, CopyObjectCommand, DeleteObjectsCommand } from '../../lib/net/s3';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { createApiKey } from '../../lib/api-keys';
@@ -160,8 +160,8 @@ describe('platform storage refusals of files that are not image data', () => {
       await expect(storeMediaBytes({ orgId: 'org', siteId: 'site', site: { publishing_mode: 'hosted' } as never, bytes: TEXT, contentType: 'image/png', filename: 'broken.png', actor: 'test' }))
         .rejects.toMatchObject({ status: 422, code: 'media_not_an_image' });
       expect(await getStore().listDocs(paths.media('org', 'site'))).toHaveLength(0);
-      const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectCommand) as DeleteObjectCommand[];
-      expect(deleted.map(command => [command.input.Bucket, command.input.Key])).toEqual([['legacy-public', expect.stringMatching(/^media\/.+-broken\.png$/)]]);
+      const deleted = send.mock.calls.map(([command]) => command).filter(command => command instanceof DeleteObjectsCommand) as DeleteObjectsCommand[];
+      expect(deleted.flatMap(command => command.input.Delete.Objects.map(object => [command.input.Bucket, object.Key]))).toEqual([['legacy-public', expect.stringMatching(/^media\/.+-broken\.png$/)]]);
       expect(send.mock.calls.some(([command]) => command instanceof CopyObjectCommand)).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   });
