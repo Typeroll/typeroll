@@ -3,9 +3,10 @@ title: GitHub connection troubleshooting
 description: Every reason Connect GitHub can stop and how to fix it, for the Publishing page, the API and MCP.
 ---
 
-**Connect GitHub** opens GitHub's page for choosing an account: your personal
-account or an organization you own. When you come back, Typeroll checks that
-you own the account you chose and connects it.
+**Connect GitHub** first asks how Typeroll should reach your repositories, then
+opens GitHub's page for choosing an account: your personal account or an
+organization you own. When you come back, Typeroll checks that you own the
+account you chose and connects it.
 
 When that does not work, the **GitHub account** card on the **Publishing** page
 says why in one sentence and offers one button that fixes it, usually **Choose
@@ -40,6 +41,31 @@ publishing enabled. In Typeroll Cloud, the _publisher_ is Typeroll. On a
 self-hosted installation, it is the operator who configured the GitHub App. See
 [Publishing with your own accounts](../customer-publishing/) for the normal
 setup.
+
+## Repository access
+
+GitHub asks which repositories the App may use. Both answers work:
+
+- **Only select repositories** is supported. Every repository Typeroll creates,
+  for a site or for the build engine, is added to the selection automatically.
+  Existing repositories Typeroll must use, such as a site's repository after you
+  reconnect the same account, have to be selected.
+- **All repositories** is simplest: Typeroll can reach every repository in the
+  account.
+
+GitHub requires at least one selected repository. Before you have any, Typeroll
+offers three choices before it opens GitHub:
+
+1. **Create a placeholder repository** (recommended). **Create placeholder on
+   GitHub** opens GitHub's new-repository page with the name `typeroll` and
+   **Private** filled in; choose the account as owner and create it. It can stay
+   empty. Then **Install Typeroll** and select only `typeroll`. You can remove
+   it from the selection once Typeroll has created its first repository.
+2. **Choose existing repositories**: select the repositories Typeroll may use.
+3. **All repositories**.
+
+The choice only selects what the card tells you to do on GitHub. Typeroll
+accepts the selection you actually make there.
 
 ## Changing the account
 
@@ -161,10 +187,15 @@ GitHub sent your installation request to the organization's owners. An owner
 approves it under the organization's **Settings → GitHub Apps**. The card checks
 again when you return.
 
-### `repository_selection_limited`
+### `repository_not_selected`
 
-Typeroll creates a repository for each site, so it needs **All repositories**.
-Select **Allow all repositories** and change repository access.
+The installation uses **Only select repositories**, and an existing repository
+that Typeroll already uses is not selected: a site's repository, a repository a
+site transfer still has to delete, or the build engine's runner repository. The
+card names them. Select **Select on GitHub**, add them under **Repository
+access** and save; the card checks again when you return. **All repositories**
+is not needed. A publication or build setup that reaches such a repository stops
+with the same code and names it.
 
 ### `permissions_update_pending`
 
@@ -248,10 +279,15 @@ An organization API key can read the same explanation:
 
 The response contains `diagnosis` and `connect_url`. `diagnosis` has `outcome`,
 `blockers`, `primary_action` and, for a saved connection, its installation with
-`usable` and `blockers`. A person's unfinished attempt stays in their own card.
+`usable` and `blockers`, and `repository_access`: the three ways to give
+repository access (`placeholder`, `existing`, `all`), each with a `label`, a
+one-line `summary` and the `instruction` for GitHub's installation page. The
+placeholder also has `create_url` and `create_instruction`. A person's
+unfinished attempt stays in their own card.
 Each blocker has `code`, `who` (`you`, `github_owner`, `publisher` or
 `typeroll_admin`), a one-sentence `message`, an optional `detail` and one
-`action`. An account change adds `previous_account`, `dependent_sites` and,
+`action`. `repository_not_selected` adds `repositories`, the repository names
+to select. An account change adds `previous_account`, `dependent_sites` and,
 when the build engine runs in the previous account, `build_engine`. Link
 actions point to `https://github.com/` or this documentation. Sign-in,
 installation and account changes happen in a browser at `connect_url`; an API

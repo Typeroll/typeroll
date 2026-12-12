@@ -330,7 +330,15 @@ async function removeRepository(run: UpkeepRun, entry: SiteTransferCleanupItem):
       return { status: 'remaining', message: `This Organization's GitHub connection now names ${github.owner}, not ${plan.owner}.`, instruction: `Delete the repository ${where} in GitHub (Settings › Danger Zone › Delete this repository), or connect ${plan.owner} again.` };
     }
     const repository = await github.client(`/repos/${encodeURIComponent(plan.owner)}/${encodeURIComponent(plan.name)}`, { missing: true });
-    if (!repository) return { status: 'removed', message: `The repository ${where} no longer exists.` };
+    if (!repository) {
+      // With "Only select repositories" GitHub answers 404 for a repository outside the selection too.
+      const access = await github.client('/installation/repositories?per_page=1', { missing: true });
+      if (access?.repository_selection === 'selected') {
+        return { status: 'remaining', message: `Typeroll cannot reach ${where}: it was deleted, or it is not among the repositories Typeroll can access in ${plan.owner}.`,
+          instruction: `Delete ${where} in GitHub if it still exists, or add it to the repositories Typeroll can access so Typeroll can delete it.` };
+      }
+      return { status: 'removed', message: `The repository ${where} no longer exists.` };
+    }
     if (repository.description !== generatedRepositoryDescription(run.ids.fromOrg, run.ids.fromSite)) {
       return { status: 'remaining', message: `${where} does not carry the description Typeroll gives the repository it generates for this site, so Typeroll does not delete it.`, instruction: `Delete ${where} in GitHub yourself if it only held this site's generated source.` };
     }

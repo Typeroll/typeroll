@@ -107,7 +107,6 @@ describe('GitHub organization authorization', () => {
 
   it.each([
     { '/user/installations?per_page=100&page=1': { installations: [] } },
-    { '/user/installations?per_page=100&page=1': { installations: [{ ...installation, repository_selection: 'selected' }] } },
     { '/user/installations?per_page=100&page=1': { installations: [{ ...installation, permissions: { contents: 'write', administration: 'write' } }] } },
     { '/orgs/synthetic-agency/memberships/synthetic-owner': { state: 'active', role: 'member', user: { id: 78 }, organization: { id: 56 } } },
     { '/orgs/synthetic-agency/memberships/synthetic-owner': { state: 'active', role: 'admin', user: { id: 999 }, organization: { id: 56 } } },
@@ -116,6 +115,14 @@ describe('GitHub organization authorization', () => {
   ])('rejects unproven or changed installation authority', async (overrides) => {
     await expect(finishGithubConnection(session, await authorization(), providerFetch(overrides))).rejects.toThrow();
     expect((await getConnection('default', 'github')).status).toBe('disconnected');
+  });
+
+  it('connects an installation limited to selected repositories', async () => {
+    // GitHub adds every repository the App creates to the selection, so nothing asks for All repositories.
+    const selected = { ...installation, repository_selection: 'selected' };
+    await expect(finishGithubConnection(session, await authorization(), providerFetch({ '/user/installations?per_page=100&page=1': { installations: [selected] },
+      '/app/installations/34': selected }))).resolves.toBe('connected');
+    expect((await getConnection('default', 'github')).status).toBe('connected');
   });
 
   it('paginates installations and allows only one callback to finish', async () => {

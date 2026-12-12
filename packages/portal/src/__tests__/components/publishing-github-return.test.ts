@@ -203,9 +203,55 @@ describe('GitHub card', () => {
     await click([...container.querySelectorAll('[role="menuitem"]')].find(node => node.textContent === 'Disconnect GitHub…'));
     await click([...container.querySelector('[role="alertdialog"]')!.querySelectorAll('button')].find(node => node.textContent === 'Disconnect'));
     expect(disconnected).toBe(1);
-    // Change is one of the two starts that may switch accounts without a question.
+    // Change is one of the two starts that may switch accounts without a question. It first asks how to give access.
     await click(container.querySelector('.github-connection__link'));
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('How should Typeroll reach your repositories?');
+    await click(container.querySelector('input[value="all"]'));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue'));
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('On GitHub, choose All repositories.');
+    await click(container.querySelector('[data-github-install]'));
     expect(posts).toContainEqual({ url: '/api/orgs/publishing/github', body: { action: 'install', intent: 'change' } });
+  });
+
+  it('asks how to give repository access before GitHub, then guides the placeholder in two steps', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container, posts } = await render(data(empty, { github_attempt: undefined }), empty);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { posts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) }); return Response.json({ authorization_url: '#github' }); }));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Connect GitHub'));
+    // One question; nothing is opened yet.
+    expect(posts).toEqual([]);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('How should Typeroll reach your repositories?');
+    const options = [...container.querySelectorAll<HTMLInputElement>('[data-github-access] input')];
+    expect(options.map(option => [option.value, option.checked])).toEqual([['placeholder', true], ['existing', false], ['all', false]]);
+    expect(container.querySelector('[data-github-access]')?.textContent).toContain('Create a placeholder repository (recommended)');
+    expect(container.querySelector('[data-github-access]')?.textContent).toContain('Typeroll can reach every repository in the account.');
+    expect(visibleButtons(container)).toEqual(['Continue', 'Cancel']);
+    expect(container.querySelector('[data-github-details]')).toBeNull();
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue'));
+    // Step one: GitHub's new-repository page, with what it fills in and what the person chooses there.
+    const placeholder = container.querySelector<HTMLAnchorElement>('[data-github-placeholder]')!;
+    expect(new URL(placeholder.href).pathname).toBe('/new');
+    expect(new URL(placeholder.href).searchParams.get('name')).toBe('typeroll');
+    expect(placeholder.target).toBe('_blank');
+    expect(container.querySelector('[data-github-summary]')?.textContent).toContain('Choose the account that will store your sites as owner');
+    await act(async () => { placeholder.addEventListener('click', event => event.preventDefault(), { once: true }); placeholder.click(); });
+    // Step two: install, selecting only the placeholder.
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('On GitHub, choose Only select repositories and select only typeroll.');
+    expect(visibleButtons(container)).toEqual(['Install Typeroll', 'Back']);
+    await click(container.querySelector('[data-github-install]'));
+    expect(posts).toEqual([{ url: '/api/orgs/publishing/github', body: { action: 'install', intent: 'connect' } }]);
+  });
+
+  it('existing repositories: one instruction, then GitHub', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container } = await render(data(empty, { github_attempt: undefined }), empty);
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Connect GitHub'));
+    await click(container.querySelector('input[value="existing"]'));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Continue'));
+    expect(container.querySelector('[data-github-summary]')?.textContent).toMatch(/^On GitHub, choose Only select repositories and select the repositories Typeroll may use/);
+    expect(visibleButtons(container)).toEqual(['Continue to GitHub', 'Back']);
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Back'));
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('How should Typeroll reach your repositories?');
   });
 
   it('checks again after a setup return that carried no state, instead of showing the stale result', async () => {

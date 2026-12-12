@@ -60,7 +60,6 @@ it('connects only the signed-in personal owner, encrypts the grant and exposes n
 });
 it.each([
   { '/user': { ...user, id: 999 } },
-  { '/user/installations?per_page=100&page=1': { installations: [{ ...installation, repository_selection: 'selected' }] } },
   { '/app/installations/34': { ...installation, suspended_at: '2026-09-11' } },
   { '/users/synthetic-person': { ...user, id: 999 } },
   { '/app/installations/34': { ...installation, account: { ...user, id: 999 } } },
@@ -69,6 +68,11 @@ it.each([
 ])('rejects unproven personal authority or a nonrenewable grant', async overrides => {
   await expect(connect(provider(overrides))).rejects.toThrow();
   expect((await getConnection(session.orgId, 'github')).status).toBe('disconnected');
+});
+it('connects a personal account limited to selected repositories', async () => {
+  const selected = { ...installation, repository_selection: 'selected' };
+  expect(await connect(provider({ '/user/installations?per_page=100&page=1': { installations: [selected] }, '/app/installations/34': selected }))).toBe('connected');
+  expect((await getConnection(session.orgId, 'github')).status).toBe('connected');
 });
 it('offers the personal account alongside owned organizations and clears pending tokens after selection', async () => {
   const orgInstall = { ...installation, id: 35, account: { id: 56, login: 'synthetic-company', type: 'Organization' }, permissions: { ...installation.permissions, members: 'read' } };

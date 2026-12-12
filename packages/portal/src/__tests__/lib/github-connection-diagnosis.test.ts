@@ -178,7 +178,6 @@ describe('GitHub connection diagnosis', () => {
   });
 
   it.each([
-    ['limited repositories', { ...owned, repository_selection: 'selected' }, 'repository_selection_limited', 'https://github.com/organizations/owned-org/settings/installations/34', 'you'],
     ['suspension', { ...owned, suspended_at: '2026-09-01' }, 'installation_suspended', 'https://github.com/organizations/owned-org/settings/installations/34', 'you'],
     ['missing Members access', { ...owned, permissions: { contents: 'write', administration: 'write' } }, 'membership_unverifiable', 'https://github.com/organizations/owned-org/settings/installations/34/permissions/update', 'github_owner'],
     ['pending permissions', { ...owned, permissions: { ...permissions, administration: 'read' } }, 'permissions_update_pending', 'https://github.com/organizations/owned-org/settings/installations/34/permissions/update', 'you'],
@@ -584,11 +583,17 @@ describe('GitHub connection diagnosis', () => {
     const notOwner = githubBlocker('not_org_owner', { account: organization, user: { login: 'bootingbots' } });
     expect(notOwner.message).toBe('Only an owner of Moveria-AB can connect it.');
     expect(notOwner.detail).toMatch(/^@bootingbots is not an owner of Moveria-AB\. Only an organization owner can connect it to Typeroll\./);
-    expect(githubBlocker('repository_selection_limited', { account: organization, installationId: '35' }).detail)
-      .toContain('so an owner of Moveria-AB must change repository access');
+    expect(githubBlocker('repository_not_selected', { account: organization, installationId: '35', repositories: ['typeroll-shop'] }))
+      .toMatchObject({ message: 'Select typeroll-shop for Typeroll on GitHub.', repositories: ['typeroll-shop'],
+        action: { kind: 'link', label: 'Select on GitHub', url: 'https://github.com/organizations/Moveria-AB/settings/installations/35' } });
+    expect(githubBlocker('repository_not_selected', { account: organization, installationId: '35', repositories: ['a', 'b'] }).detail)
+      .toContain('An owner of Moveria-AB must add them under Repository access');
+    expect(githubBlocker('repository_not_selected', { account: organization, installationId: '35', repositories: ['a', 'b', 'c', 'd'] }).message)
+      .toBe('Select 4 repositories for Typeroll on GitHub.');
     expect(githubBlocker('permissions_missing', { account: organization, notRequested: true }).detail).toContain('Then an owner of Moveria-AB must accept the update.');
-    expect(githubBlocker('repository_selection_limited', { account: { ...organization, type: 'User', login: 'BootingBots' }, installationId: '36' }).detail)
-      .toContain('so only @BootingBots can change');
+    expect(githubBlocker('repository_not_selected', { account: { ...organization, type: 'User', login: 'BootingBots' }, installationId: '36', repositories: ['a'] }).detail)
+      .toContain('Only @BootingBots can add it');
+    expect(GITHUB_BLOCKER_CODES).not.toContain('repository_selection_limited');
     for (const code of GITHUB_BLOCKER_CODES) {
       const blocker = githubBlocker(code, { account: organization, installationId: '35', user: { login: 'bootingbots' }, previous: { login: 'old', id: '1', type: 'Organization', connected: false }, sites: 2 });
       // One sentence, without internal concepts; the technical text is kept under detail.
@@ -671,7 +676,7 @@ describe('Check again without a new sign-in', () => {
       expect(diagnosis.installations.map(item => item.installation_id)).toEqual(['35']);
       expect(diagnosis.blockers.map(item => item.code)).toEqual(['not_org_owner', 'no_installation']);
       expect(diagnosis.blockers[0]).toEqual(answers[0].blockers[0]);
-      expect(JSON.stringify(diagnosis)).not.toMatch(/installation_suspended|repository_selection_limited|permissions|claimed_by_other_organization|"40"/);
+      expect(JSON.stringify(diagnosis)).not.toMatch(/installation_suspended|repository_not_selected|permissions|claimed_by_other_organization|"40"/);
     }
     expect(answers[0].blockers[0].detail).toContain('Either the App is not installed on foreign-org or you are not an owner of it');
     expect((await getStore().getDoc<any>(diagnosisPath)).accounts).toEqual([{ login: 'member-org', type: 'Organization', origin: 'oauth' }]);
@@ -1293,5 +1298,76 @@ describe('A GitHub connection is saved only in the organization the person chose
     await expect(selectGithubOrganization(session, '191829604', github())).rejects.toMatchObject({ blocker: expect.objectContaining({ code: 'state_expired' }) });
     expect((await getConnection('default', 'github')).status).toBe('disconnected');
     expect(await githubChoices(pulselloOrg)).toEqual([expect.objectContaining({ owner: 'Pulsello' })]);
+  });
+});
+
+describe('Only select repositories', () => {
+  const selected = { ...owned, repository_selection: 'selected' };
+  const listing = (...names: string[]) => ({ '/installation/repositories?per_page=100&page=1': { total_count: names.length, repository_selection: 'selected', repositories: names.map(name => ({ name })) } });
+  /** A site that has published, so its repository exists in owned-org. */
+  async function publishedSite(id: string, repository: string) {
+    await getStore().setDoc(`organizations/default/sites/${id}`, { name: id, git_repository: repository });
+    await getStore().setDoc(`organizations/default/sites/${id}/deploys/d1`, { status: 'succeeded' });
+  }
+  /** owned-org was connected before and then disconnected: reconnecting it keeps its repositories. */
+  async function previouslyConnected() {
+    expect((await attempt()).result).toBe('connected');
+    await disconnect('default', 'github', (await getConnection('default', 'github')).revision);
+  }
+
+  it('connects a selected installation when nothing depends on existing repositories', async () => {
+    expect((await attempt({ ...installations(selected), '/app/installations/34': selected })).result).toBe('connected');
+    expect(await getConnection('default', 'github')).toMatchObject({ status: 'connected', github: { owner: 'owned-org', installation_id: '34' } });
+    expect(await stored()).toMatchObject({ outcome: 'connected', blockers: [] });
+  });
+
+  it('names the existing repositories a reconnected account must select, and connects once they are', async () => {
+    await previouslyConnected();
+    await publishedSite('shop', 'typeroll-shop');
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'ready', owner: 'owned-org', installation_id: '34', github: { repo: 'typeroll-github-builder-abc' } });
+    const provider = { ...installations(selected), '/app/installations/34': selected };
+    const { error } = await attempt({ ...provider, ...listing('typeroll', 'typeroll-shop') });
+    expect(error).toMatchObject({ code: 'repository_not_selected' });
+    const diagnosis = await stored();
+    expect(diagnosis.installations[0].blockers).toEqual([expect.objectContaining({ code: 'repository_not_selected', who: 'you',
+      message: 'Select typeroll-github-builder-abc for Typeroll on GitHub.', repositories: ['typeroll-github-builder-abc'],
+      action: { kind: 'link', label: 'Select on GitHub', url: 'https://github.com/organizations/owned-org/settings/installations/34' } })]);
+    expect(diagnosis.primary_action).toMatchObject({ label: 'Select on GitHub' });
+    expect(JSON.stringify([diagnosis.blockers, diagnosis.installations])).not.toMatch(/Allow all|access to all repositories/);
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    // Selected on GitHub: the same account connects.
+    expect((await attempt({ ...provider, ...listing('typeroll', 'typeroll-shop', 'typeroll-github-builder-abc') })).result).toBe('connected');
+  });
+
+  it('checks the selection again when the account is saved', async () => {
+    await previouslyConnected();
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const provider = { ...installations(selected, second), '/app/installations/34': selected, ...listing('typeroll'),
+      '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    expect((await attempt(provider)).result).toBe('select');
+    // A site published meanwhile: its repository is not selected.
+    await publishedSite('shop', 'typeroll-shop');
+    await expect(selectGithubOrganization(session, '34', providerFetch(provider))).rejects.toMatchObject({ code: 'repository_not_selected',
+      blocker: { repositories: ['typeroll-shop'] } });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+  });
+
+  it('does not ask a new account for the previous account’s repositories', async () => {
+    await previouslyConnected();
+    await publishedSite('shop', 'typeroll-shop');
+    const second = { ...selected, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const provider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    expect((await attempt(provider, { intent: 'change' })).result).toBe('select');
+    expect(blockers(await stored(), '35')).toEqual(['locked_to_account']);
+  });
+
+  it('Check again finds a repository removed from the selection of a working connection', async () => {
+    expect((await attempt()).result).toBe('connected');
+    await publishedSite('shop', 'typeroll-shop');
+    const fetcher = providerFetch({ '/app/installations/34': selected, ...listing('typeroll') });
+    const diagnosis = await recheckGithubDiagnosis({ orgId: 'default', userId: 'dev-user' }, { person: true }, fetcher);
+    expect(diagnosis.outcome).toBe('needs_attention');
+    expect(diagnosis.installations[0].blockers).toEqual([expect.objectContaining({ code: 'repository_not_selected', repositories: ['typeroll-shop'] })]);
+    expect(diagnosis.repository_access?.map(option => option.mode)).toEqual(['placeholder', 'existing', 'all']);
   });
 });

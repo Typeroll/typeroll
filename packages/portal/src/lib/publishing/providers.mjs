@@ -179,9 +179,9 @@ export function assertInstallation(installation, { appId, installationId, owner,
       (accountId !== undefined && String(installation.account?.id) !== String(accountId)) ||
       (accountType !== undefined && installation.account?.type !== accountType) ||
       !['Organization', 'User'].includes(installation.account?.type) || installation.suspended_at ||
-      installation.repository_selection !== 'all' ||
+      !['all', 'selected'].includes(installation.repository_selection) ||
       installation.permissions?.administration !== 'write' || installation.permissions?.contents !== 'write') {
-    throw new Error('GitHub App must be active on the selected account with all-repository access and Administration/Contents write permissions');
+    throw new Error('GitHub App must be active on the selected account with repository access and Administration/Contents write permissions');
   }
 }
 

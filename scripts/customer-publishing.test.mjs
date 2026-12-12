@@ -40,8 +40,10 @@ test('installation preflight requires reusable organization access, not a person
   };
   const expected = { appId: '12', installationId: '34', owner: 'synthetic-agency' };
   assert.doesNotThrow(() => assertInstallation(installation, expected));
+  // "Only select repositories" is usable: GitHub adds the repositories the App creates to the selection.
+  assert.doesNotThrow(() => assertInstallation({ ...installation, repository_selection: 'selected' }, expected));
   for (const mutation of [
-    { repository_selection: 'selected' }, { suspended_at: '2026-01-01' }, { app_id: 99 },
+    { repository_selection: undefined }, { repository_selection: 'none' }, { suspended_at: '2026-01-01' }, { app_id: 99 },
     { account: { login: 'other-agency', type: 'Organization' } }, { permissions: { contents: 'read' } },
   ]) assert.throws(() => assertInstallation({ ...installation, ...mutation }, expected), /GitHub App/);
 });
