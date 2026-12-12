@@ -19,7 +19,8 @@ export async function customerBuildStatus(orgId: string, siteId: string, jobId: 
   const provider = await cloudflareClient(orgId, fetch, undefined, publication.hosting_group_id ?? 'default');
   const root = `/accounts/${publication.account_id}/pages/projects/${publication.project}`;
   const [project, match] = await Promise.all([provider(root), findPublicationDeployment(provider, root, publication)]);
-  const deployment = match ? await provider(`${root}/deployments/${encodeURIComponent(match.id)}`) : null;
+  // A deployment listed moments after it was created may not be readable yet (404); report it as not found yet.
+  const deployment = match ? await provider(`${root}/deployments/${encodeURIComponent(match.id)}`, { missing: true }) : null;
   const serving = publication.deployment_id ? await observePublicationServing(paths.deploy(orgId, siteId, jobId), publication, job.status === 'succeeded') : null;
   const observation = serving ? (await getStore().getDoc<any>(paths.deploy(orgId, siteId, jobId)))?.public_probe : job.public_probe;
   return {
