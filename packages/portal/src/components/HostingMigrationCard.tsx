@@ -10,11 +10,11 @@ type Migration = {
   id: string; state: string; mode: 'dns_switch' | 'zone_moves'; error: { code: string; message: string } | null;
   source: { website_host: string }; target: { hosting_group_id: string; project: string };
   copy: { unique: number; cursor: number };
-  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; warnings: string[] } | null } | null;
-  proof: Proof | null; warnings: string[]; leftovers: string[];
+  zone: { name: string; target_name_servers: string[]; plan: { digest: string; items: Array<{ action: string; record: { type: string; name: string; content: string; proxied?: boolean } }>; manual?: Array<{ item: string; reason: string }>; warnings: string[] } | null } | null;
+  proof: Proof | null; warnings: string[]; leftovers: string[]; after_activation: string[];
 };
 type View = {
-  migration: Migration | null; next_action: string; next_step: string; rollback_available?: boolean; cancel_available?: boolean;
+  migration: Migration | null; next_action: string; next_step: string; rollback_available?: boolean; cancel_available?: boolean; finish_available?: boolean;
   check?: { ready: boolean; mode: string | null; suggested_mode: string | null; blockers: Item[]; warnings: Item[]; steps: string[] };
 };
 
@@ -26,7 +26,7 @@ async function call(url: string, body?: Record<string, unknown>): Promise<View> 
   return data;
 }
 
-const LIVE_STEP = new Set(['approve', 'rollback', 'cleanup']);
+const LIVE_STEP = new Set(['approve', 'rollback', 'cleanup', 'finish']);
 const STATE_LABEL: Record<string, string> = {
   copying: 'Copying the live site', preparing: 'Preparing the new project', ready: 'Ready for your approval', armed: 'Waiting for the nameserver change',
   switching: 'Switching', validating: 'Proving who serves the site', live: 'Served by the new account', cleaning: 'Removing the old project',
@@ -40,6 +40,9 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
   const [approved, setApproved] = useState(false);
   const [rollbackApproved, setRollbackApproved] = useState(false);
   const [acceptWindow, setAcceptWindow] = useState(false);
+  const [acceptGap, setAcceptGap] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [finishApproved, setFinishApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const query = targetGroupId ? `?hosting_group_id=${encodeURIComponent(targetGroupId)}${mode ? `&mode=${mode}` : ''}` : '';
@@ -56,10 +59,14 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
   const act = async (action: string, extra: Record<string, unknown> = {}) => {
     setBusy(true); setMessage(null);
     try {
-      const confirmed = action === 'rollback' && view?.next_action !== 'rollback' ? rollbackApproved : approved;
+      const confirmed = action === 'finish' ? finishApproved : action === 'rollback' && view?.next_action !== 'rollback' ? rollbackApproved : approved;
       const next = await call(url, { action, ...extra, ...(LIVE_STEP.has(action) ? { confirm_live_domains: confirmed } : {}) });
-      setView(next); setApproved(false); setRollbackApproved(false); setAcceptWindow(false);
-    } catch (error) { setMessage({ text: error instanceof Error ? error.message : 'The step failed.', error: true }); }
+      setView(next); setApproved(false); setRollbackApproved(false); setFinishApproved(false); setAcceptWindow(false); setAcceptGap(false); setAcknowledged(false);
+    } catch (error) {
+      setMessage({ text: error instanceof Error ? error.message : 'The step failed.', error: true });
+      // A refused step can still have recorded something to show (for example the steps left for after activation).
+      void call(`${url}${query}`).then(setView).catch(() => {});
+    }
     finally { setBusy(false); }
   };
 
@@ -94,15 +101,22 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
           <td>{item.action === 'switch' ? 'Moves to the new project' : 'Copied'}</td><td>{item.record.type} {item.record.name} → {item.record.content}</td><td>{item.record.proxied ? 'Proxied' : 'DNS only'}</td></tr>)}
       </tbody></table>
       {migration.zone.plan.warnings.map(warning => <p key={warning} className="muted">{warning}</p>)}
-      <button className="btn" disabled={busy} onClick={() => act('apply_dns', { plan_digest: migration.zone!.plan!.digest })}>Copy these records to the new zone</button>
+      {!!migration.zone.plan.manual?.length && <div className="stack">
+        <p><strong>Not moved with the zone</strong>: set these up in the new account yourself.</p>
+        <ul>{migration.zone.plan.manual.map(item => <li key={item.item}>{item.item}: {item.reason}</li>)}</ul>
+        <label><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.currentTarget.checked)} /> I will handle these myself in the new account.</label>
+      </div>}
+      <button className="btn" disabled={busy || (!!migration.zone.plan.manual?.length && !acknowledged)} onClick={() => act('apply_dns', { plan_digest: migration.zone!.plan!.digest, ...(acknowledged ? { acknowledge_manual_items: true } : {}) })}>Copy these records to the new zone</button>
     </div>}
     {open && next === 'expect_activation' && <div className="stack">
       <button className="btn" disabled={busy} onClick={() => act('expect_activation')}>I changed the nameservers</button>
     </div>}
     {open && LIVE_STEP.has(next) && <div className="stack">
       {next === 'approve' && migration?.mode === 'dns_switch' && <label><input type="checkbox" checked={acceptWindow} onChange={event => setAcceptWindow(event.currentTarget.checked)} /> I accept that {migration.source.website_host} may not answer for a short time while Cloudflare validates it for the new project.</label>}
+      {next === 'approve' && migration?.mode === 'zone_moves' && migration.after_activation.length > 0 && <label><input type="checkbox" checked={acceptGap} onChange={event => setAcceptGap(event.currentTarget.checked)} /> I accept that {migration.source.website_host} may not answer between the zone’s activation and the steps Cloudflare refuses until then.</label>}
       <label><input type="checkbox" checked={approved} onChange={event => setApproved(event.currentTarget.checked)} /> I approve this change to the published site.</label>
-      <button className="btn" disabled={busy || !approved} onClick={() => act(next, next === 'approve' && acceptWindow ? { accept_validation_window: true } : {})}>
+      <button className="btn" disabled={busy || !approved || (next === 'approve' && migration?.mode === 'dns_switch' && !acceptWindow)}
+        onClick={() => act(next, next === 'approve' ? { ...(acceptWindow ? { accept_validation_window: true } : {}), ...(acceptGap ? { accept_activation_gap: true } : {}) } : {})}>
         {next === 'approve' ? 'Approve the move' : next === 'cleanup' ? 'Remove the old project' : 'Roll back'}</button>
     </div>}
     {open && ['wait', 'check_activation', 'expect_activation'].includes(next) && migration?.mode === 'zone_moves' && ['armed', 'validating', 'attention'].includes(migration.state) &&
@@ -118,6 +132,9 @@ export function HostingMigrationCard({ siteId, targetGroupId, onClose }: { siteI
         <label><input type="checkbox" checked={rollbackApproved} onChange={event => setRollbackApproved(event.currentTarget.checked)} /> Approve rollback</label>
         <button className="btn btn-secondary" disabled={busy || !rollbackApproved} onClick={() => act('rollback')}>Roll back</button></>}
       {open && migration!.state === 'armed' && <button className="btn btn-secondary" disabled={busy} onClick={() => act('rollback')}>Withdraw approval</button>}
+      {open && view.finish_available && <>
+        <label><input type="checkbox" checked={finishApproved} onChange={event => setFinishApproved(event.currentTarget.checked)} /> Keep the new account and end the migration without removing the old project</label>
+        <button className="btn btn-secondary" disabled={busy || !finishApproved} onClick={() => act('finish')}>Finish</button></>}
       {open && view.cancel_available && <button className="btn btn-secondary" disabled={busy} onClick={() => act('cancel')}>Cancel migration</button>}
       {!open && onClose && <button className="btn btn-secondary" onClick={onClose}>Close</button>}
     </div>

@@ -12,6 +12,7 @@ import { findZone, type ZoneSummary } from './domain-provider';
 import { REDIRECT_PHASE } from './redirect-hosts';
 import { TRANSPORT_PHASE } from './transport-compression';
 import { ProviderError, type ProviderClient } from './providers.mjs';
+import { withoutRedirects } from '../net/no-redirect.mjs';
 
 export interface DnsPlanItem {
   action: 'copy' | 'switch' | 'skip';
@@ -20,7 +21,9 @@ export interface DnsPlanItem {
   replaces?: { type: string; content: string; proxied?: boolean }[];
   reason?: string;
 }
-export interface DnsPlan { digest: string; zone_name: string; source_zone_id: string; target_zone_id: string; items: DnsPlanItem[]; warnings: string[]; reviewed_at: string; expires_at: number }
+/** Something in the zone that does not move with it; the owner acknowledges each and handles it in the new account. */
+export interface ManualItem { kind: 'record' | 'rule' | 'page_rule' | 'setting' | 'email_routing' | 'workers_route' | 'unreadable'; item: string; reason: string }
+export interface DnsPlan { digest: string; zone_name: string; source_zone_id: string; target_zone_id: string; items: DnsPlanItem[]; manual: ManualItem[]; warnings: string[]; reviewed_at: string; expires_at: number }
 
 /** Phases whose Typeroll-owned rules (ref `typeroll_…`) move with the zone. */
 export const COPIED_RULE_PHASES = [REDIRECT_PHASE, TRANSPORT_PHASE] as const;
@@ -31,7 +34,7 @@ const pointsAt = (record: { type?: string; content?: string }, project: string) 
   record.type === 'CNAME' && (normal(record.content) === pagesDev(project) || normal(record.content).endsWith(`.${pagesDev(project)}`));
 const stable = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().filter(key => item[key] !== undefined).map(key => [key, item[key]])) : item);
-export const planDigest = (items: DnsPlanItem[]) => createHash('sha256').update(stable(items)).digest('hex');
+export const planDigest = (items: DnsPlanItem[], manual: ManualItem[] = []) => createHash('sha256').update(stable(manual.length ? { items, manual } : items)).digest('hex');
 
 /** Every record of a zone; refuses inventories larger than guided migration supports. */
 export async function zoneRecords(provider: ProviderClient, zoneId: string): Promise<any[]> {
@@ -55,7 +58,7 @@ export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteH
     if (record.type === 'NS' && name === normal(input.zoneName)) { items.push({ action: 'skip', record: body, reason: 'Cloudflare assigns the zone nameservers.' }); continue; }
     if (record.type === 'SOA') { items.push({ action: 'skip', record: body, reason: 'Cloudflare manages the SOA record.' }); continue; }
     if (record.meta?.read_only === true) {
-      items.push({ action: 'skip', record: body, reason: 'Cloudflare created this record itself and does not let it be copied.' }); continue;
+      items.push({ action: 'skip', record: body, reason: 'Cloudflare manages this record for a product in the current account; it is listed for you to set up again.' }); continue;
     }
     if (!copiedTypes.has(record.type)) { items.push({ action: 'skip', record: body, reason: `Record type ${record.type} is not copied; add it in the new account yourself.` }); continue; }
     if (name === website && ['A', 'AAAA', 'CNAME'].includes(record.type)) continue;
@@ -169,3 +172,82 @@ export async function publicNameServers(zoneName: string): Promise<string[] | nu
 
 export const sameNameServers = (actual: string[] | null, expected: string[] | undefined) =>
   !!actual?.length && !!expected?.length && JSON.stringify([...actual].map(normal).sort()) === JSON.stringify([...expected].map(normal).sort());
+
+/** Rule phases whose rules stay in the old zone unless they are Typeroll's own (copied). */
+const INVENTORIED_PHASES = ['http_request_firewall_custom', 'http_request_firewall_managed', 'http_ratelimit', 'http_request_cache_settings', 'http_request_origin',
+  'http_request_transform', 'http_request_late_transform', 'http_response_headers_transform', 'http_response_compression', 'http_config_settings', 'http_request_dynamic_redirect', 'http_request_redirect'];
+
+/**
+ * Everything in the current zone that the reviewed copy does not carry over:
+ * records Cloudflare manages itself (R2 and Workers custom domains, Email
+ * Routing), rules that are not Typeroll's, page rules, Workers routes, Email
+ * Routing and zone settings that differ from a new zone's defaults. The owner
+ * acknowledges the list before anything is written; what cannot be read is
+ * listed too, never assumed empty.
+ */
+export async function zoneInventory(provider: ProviderClient, zoneId: string, records: any[]): Promise<ManualItem[]> {
+  const items: ManualItem[] = [];
+  const unreadable = (what: string, error: unknown) => items.push({ kind: 'unreadable', item: what, reason: `Typeroll could not read it (${error instanceof ProviderError ? `HTTP ${error.status}` : 'unavailable'}); check it in the current zone and recreate it in the new account if needed.` });
+  for (const record of records) {
+    if (record.meta?.read_only === true) items.push({ kind: 'record', item: `${record.type} ${record.name} → ${record.content}`, reason: 'Cloudflare manages this record for a product in the current account (for example an R2 or Workers custom domain, or Email Routing); it is not copied. Set the product up again in the new account.' });
+  }
+  for (const phase of INVENTORIED_PHASES) {
+    try {
+      const set = await provider(`/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`, { missing: true });
+      for (const rule of Array.isArray(set?.rules) ? set.rules : []) {
+        if (typeof rule?.ref === 'string' && rule.ref.startsWith('typeroll_') && (COPIED_RULE_PHASES as readonly string[]).includes(phase)) continue;
+        items.push({ kind: 'rule', item: `${phase}: ${rule.description || rule.ref || rule.id}`, reason: 'Not copied: it is not Typeroll\'s. Recreate it in the new zone if you still need it.' });
+      }
+    } catch (error) { if (!(error instanceof ProviderError) || error.status >= 500) throw error; unreadable(`${phase} rules`, error); }
+  }
+  const read = async (what: string, route: string) => {
+    try { return await provider(route, { missing: true }); }
+    catch (error) { if (!(error instanceof ProviderError) || error.status >= 500) throw error; unreadable(what, error); return undefined; }
+  };
+  const pageRules = await read('page rules', `/zones/${zoneId}/pagerules`);
+  for (const rule of Array.isArray(pageRules) ? pageRules : []) items.push({ kind: 'page_rule', item: `Page rule ${rule.targets?.[0]?.constraint?.value ?? rule.id}`, reason: 'Page rules are not copied. Recreate it in the new zone.' });
+  const routes = await read('Workers routes', `/zones/${zoneId}/workers/routes`);
+  for (const route of Array.isArray(routes) ? routes : []) items.push({ kind: 'workers_route', item: `Workers route ${route.pattern} → ${route.script ?? 'no script'}`, reason: 'Workers routes belong to the current account. Set the Worker up in the new account.' });
+  const email = await read('Email Routing', `/zones/${zoneId}/email/routing`);
+  if (email?.enabled === true) items.push({ kind: 'email_routing', item: 'Email Routing', reason: 'Email Routing is enabled. Enable it in the new zone and recreate its rules and addresses; mail may bounce until then.' });
+  const setting = async (id: string) => (await read(`setting ${id}`, `/zones/${zoneId}/settings/${id}`))?.value;
+  const ssl = await setting('ssl');
+  if (ssl !== undefined && ssl !== 'full') items.push({ kind: 'setting', item: `SSL/TLS mode ${ssl}`, reason: 'Set the same SSL/TLS encryption mode in the new zone.' });
+  const hsts = (await setting('security_header'))?.strict_transport_security;
+  if (hsts?.enabled === true) items.push({ kind: 'setting', item: `HSTS (max-age ${hsts.max_age ?? '?'}${hsts.include_subdomains ? ', include subdomains' : ''}${hsts.preload ? ', preload' : ''})`, reason: 'Enable HSTS with the same values in the new zone.' });
+  if (await setting('always_use_https') === 'on') items.push({ kind: 'setting', item: 'Always Use HTTPS', reason: 'Turn it on in the new zone.' });
+  const tls = await setting('min_tls_version');
+  if (tls !== undefined && tls !== '1.0') items.push({ kind: 'setting', item: `Minimum TLS version ${tls}`, reason: 'Set the same minimum TLS version in the new zone.' });
+  return items;
+}
+
+/**
+ * A zone signed with DNSSEC cannot change account without taking the domain
+ * down: resolvers reject the new zone's answers while the registrar still
+ * publishes the old DS record. The move waits until DNSSEC is off in the
+ * current zone and the parent publishes no DS record; anything unreadable
+ * blocks too.
+ */
+export async function dnssecBlockers(provider: ProviderClient, zoneId: string, zoneName: string, dsRecords: (zone: string) => Promise<string[] | null>): Promise<Array<{ code: string; message: string }>> {
+  const blockers: Array<{ code: string; message: string }> = [];
+  let status: string | null = null;
+  try { status = String((await provider(`/zones/${zoneId}/dnssec`))?.status ?? '') || null; }
+  catch (error) { if (!(error instanceof ProviderError) || error.status >= 500) throw error; }
+  if (status === null) blockers.push({ code: 'dnssec_unverified', message: `Typeroll could not read whether DNSSEC is on for ${zoneName}. A signed zone cannot move without downtime; check DNS → Settings → DNSSEC in the current account, then check again.` });
+  else if (status !== 'disabled') blockers.push({ code: 'dnssec_enabled', message: `DNSSEC is ${status} for ${zoneName}. Moving a signed zone takes the domain down. Disable DNSSEC in the current zone, remove the DS record at the registrar, wait until it has expired (at least a day), then check again.` });
+  const ds = await dsRecords(zoneName);
+  if (ds === null) blockers.push({ code: 'dnssec_unverified', message: `Typeroll could not read whether the registrar publishes a DS record for ${zoneName}. Check again in a moment.` });
+  else if (ds.length) blockers.push({ code: 'ds_record_present', message: `The registrar still publishes a DS record for ${zoneName}. Remove it at the registrar and wait until it has expired (at least a day), then check again.` });
+  return blockers;
+}
+
+/** DS records the parent zone publishes, read over DNS over HTTPS. Null when that cannot be read. */
+export async function publicDsRecords(zoneName: string, fetchImpl: typeof fetch = fetch): Promise<string[] | null> {
+  try {
+    const response = await withoutRedirects(fetchImpl)(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(zoneName)}&type=DS`, { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return null;
+    const body = await response.json() as { Status?: number; Answer?: Array<{ type?: number; data?: string }> };
+    if (body.Status !== 0 && body.Status !== 3) return null;
+    return (body.Answer ?? []).filter(answer => answer.type === 43).map(answer => String(answer.data ?? ''));
+  } catch { return null; }
+}
