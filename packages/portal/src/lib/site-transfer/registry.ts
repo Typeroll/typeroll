@@ -85,6 +85,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   previous_host_repairs: 'source',
   live_files: 'source',
   media_public_paths: 'source',
+  // Import and storage-copy leases keyed by the source's storage location.
+  media_transfers: 'source',
 };
 
 /** The handling of a document path relative to its site (`versions/main/pages/home` → `versions`). */

@@ -670,6 +670,15 @@ describe('path coverage', () => {
     const unknown = [...found].filter(([name]) => !(name in SITE_COLLECTIONS)).map(([name, file]) => `${name} (${file})`);
     expect(unknown).toEqual([]);
   });
+
+  it('knows the collections built by path helpers', async () => {
+    const { collectionHandling } = await import('../../lib/site-transfer/registry');
+    const { transferPath } = await import('../../lib/media/transfer');
+    const site = 'organizations/org/sites/site';
+    for (const full of [transferPath(site, 'storage:acct:bucket:media')]) {
+      expect(collectionHandling(full.slice(site.length + 1), 'follow'), full).not.toBe('unknown');
+    }
+  });
 });
 
 describe('backup, verification and removal from the source', () => {
