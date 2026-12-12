@@ -14,8 +14,11 @@ proves that the copy passes the live publication's own checks before anything
 switches. Media stays in the organization's storage.
 
 Open **Site settings → Publishing → Hosting Group** and select the new group.
-For a published site the portal opens the migration card, which shows one next
-step at a time. An agent uses `guide_site_hosting_migration` (site admin); the
+For a published site the portal opens the migration card. Like the other
+publishing cards it says one sentence about the next step and offers one
+button; **Roll back**, **Finish** and **Cancel migration** are under **Other
+options**, and the technical step, codes, DNS plan and proofs under
+**Details**. An agent uses `guide_site_hosting_migration` (site admin); the
 REST API uses `GET` and `POST /api/v1/sites/{siteId}/publishing/hosting-migration`
 with the same actions.
 
