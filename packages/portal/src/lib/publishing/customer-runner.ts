@@ -30,7 +30,7 @@ import { getStore } from '../datastore';
 import { getConnection, ConnectionError } from './connections';
 import { githubConfiguration } from './github-connection';
 import { cloudflareClient } from './cloudflare-oauth';
-import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError } from './providers.mjs';
+import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeployment, findPublicationDeployment, setPagesBuildMediaAccess, clearPagesBuildMediaAccess, setPagesNodeVersion, setPagesBuildCommand, isPagesBuildCommand, LEGACY_PAGES_BUILD_COMMAND, assertSuccessfulStaticDeployment, digest, ProviderError, githubFailureHint, ProviderTransportError, type ProviderClient } from './providers.mjs';
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
@@ -99,6 +99,8 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
   destination?: { hosts: import('./domain-config').PublicationHosts; dns_mode: 'automatic' | 'external' };
   source_publication_id?: string;
   domain_revision: string; website_host: string; commit?: string | null; deployment_id?: string | null;
+  /** When deployment_id was first saved: Cloudflare may not find a deployment it created moments ago. Absent on older jobs. */
+  deployment_recorded_at?: string | null;
   release_branch?: 'main' | null; snapshot_job_id?: string; cache_purged_deployment?: string; cache_purged_hosts?: string[];
   /** Hosts frozen with this publication that must answer 301 to website_host before it is live. */
   redirect_hosts?: string[]; redirect_preparations?: RedirectPreparation[] | null;
@@ -138,6 +140,23 @@ const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
   measurePublicationStep('build_wait', () => continueAfterBuild(...args));
 const waitForPublicationCondition = (...args: Parameters<typeof continueAfterCondition>) =>
   measurePublicationStep('condition_wait', () => continueAfterCondition(...args));
+
+/** How long after its id was saved a deployment Cloudflare does not find yet is waited for (read-after-write lag). */
+export const DEPLOYMENT_READ_GRACE_MS = 5 * 60_000;
+
+/**
+ * The recorded deployment, or null while Cloudflare may still be catching up with its creation: right after
+ * finalization, a read of the new id can answer 404 (code 8000009). Never finalize again in its place, which could
+ * create a second deployment. After the grace period, or for a job that did not record when it saved the id, a
+ * missing deployment is an error that says so.
+ */
+async function readRecordedDeployment(cloudflare: ProviderClient, projectRoot: string, publication: Pick<GitPublication, 'deployment_id' | 'deployment_recorded_at'>): Promise<any | null> {
+  const deployment = await cloudflare(`${projectRoot}/deployments/${encodeURIComponent(publication.deployment_id!)}`, { missing: true });
+  if (deployment) return deployment;
+  const recorded = publication.deployment_recorded_at ? Date.parse(publication.deployment_recorded_at) : Number.NaN;
+  if (Number.isFinite(recorded) && Date.now() - recorded < DEPLOYMENT_READ_GRACE_MS) return null;
+  throw new ConnectionError('Cloudflare cannot find the deployment created for this publication. Publish again.', 502, 'deployment_not_found');
+}
 
 /** One bounded queue attempt. Build waiting is durable queue backoff, never a sleeping Astro process. */
 export async function executeCustomerPublication(args: EnqueueArgs): Promise<DeployRunOutcome> {
@@ -875,8 +894,10 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // must recover even when the completed build receipt is no longer ready.
     if (!deployment && (!publication.build_engine_revision || publication.deployment_id || publication.static_checks_key)) {
       deployment = await measurePublicationStep('deployment_lookup', () => publication!.deployment_id
-        ? cloudflare(`${projectRoot}/deployments/${encodeURIComponent(publication!.deployment_id)}`)
+        ? readRecordedDeployment(cloudflare, projectRoot, publication!)
         : findPublicationDeployment(cloudflare, projectRoot, { project: publication!.project, commit: publication!.commit!, branch: publication!.branch, ignoreSkipped: Boolean(publication!.build_engine_revision) }));
+      // Created moments ago and not readable yet: wait for it, never finalize again.
+      if (!deployment && publication.deployment_id) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'distributing static files on Cloudflare');
     }
     if (publication.build_engine_revision) {
       if (!publication.build_task_key) {
@@ -987,7 +1008,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     if (deployment?.id && publication.deployment_id !== deployment.id) {
       // Media hosts are prepared before an engine deployment; a Pages Git build prepares them below.
-      publication = { ...publication, deployment_id: deployment.id };
+      publication = { ...publication, deployment_id: deployment.id, deployment_recorded_at: new Date().toISOString() };
       await store.updateDoc(jobPath, { git_publication: publication });
     }
     if (!deployment || deployment.latest_stage?.name !== 'deploy' || deployment.latest_stage?.status !== 'success') {
@@ -998,7 +1019,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (!job.serving) await measurePublicationStep('serving_observation', () => observePublicationServing(jobPath, { ...publication!, website_host: preparingDomain ? savedDomains.active?.website_host ?? fallback : publication!.website_host }));
     const candidate = new URL(deployment.url);
     if (publication.candidate_verified_id !== deployment.id) {
-      if (deployment.uses_functions == null) deployment = await cloudflare(`${projectRoot}/deployments/${encodeURIComponent(deployment.id)}`);
+      if (deployment.uses_functions == null) {
+        const read = await readRecordedDeployment(cloudflare, projectRoot, publication);
+        if (!read) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'distributing static files on Cloudflare');
+        deployment = read;
+      }
       if (!matchingDeployment([deployment], { project: publication.project, commit: publication.commit!, branch: publication.branch })) throw new ConnectionError('Cloudflare returned a different deployment. Retry verification of the generated Git commit.', 409, 'deployment_identity_mismatch');
       // Only a deployment that omits uses_functions needs the project's own static flag and identity.
       if (deployment.uses_functions == null && project === undefined) project = await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
