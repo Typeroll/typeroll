@@ -31,6 +31,15 @@ export async function rememberOrganization(userId: string, orgId: string): Promi
   }
 }
 
+/**
+ * The organizations recorded for this person, without checking their membership or role. Only for finding the
+ * person's own records; the member document still decides access.
+ */
+export async function indexedOrganizationIds(userId: string): Promise<string[]> {
+  if (!validSegment(userId)) return [];
+  return (await getStore().listDocs(indexPath(userId))).map(entry => entry.id).filter(validSegment);
+}
+
 export async function listOrganizations(session: Session): Promise<OrganizationChoice[]> {
   // Existing accounts discover their original claim-based organization lazily.
   if (session.orgId) await rememberOrganization(session.userId, session.orgId);

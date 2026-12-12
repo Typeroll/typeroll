@@ -167,10 +167,13 @@ describe('GitHub connection diagnosis', () => {
     expect(response.status).toBe(303);
     const location = new URL(response.headers.get('location')!, 'http://localhost');
     expect(location.pathname).toBe('/login');
-    expect(location.searchParams.get('next')).toBe('/app/settings/publishing?github=session_expired#github');
+    // Back to this callback after sign-in, without the OAuth code; the browser binding is kept for the checks there.
+    expect(location.searchParams.get('next')).toBe('/api/orgs/publishing/github/callback?state=x&signed_out=1');
     expect(response.headers.get('location')).not.toContain('synthetic-code');
-    expect(context.cookies.delete).toHaveBeenCalled();
-    expect(safeReturnPath(location.searchParams.get('next'))).toBe('/app/settings/publishing?github=session_expired#github');
+    expect(context.cookies.delete).not.toHaveBeenCalled();
+    expect(safeReturnPath(location.searchParams.get('next'))).toBe('/api/orgs/publishing/github/callback?state=x&signed_out=1');
+    // Only that one API path is a return address.
+    for (const unsafe of ['/api/orgs/publishing/github', '/api/orgs/publishing/github/callback/../permissions', '/api/orgs/switch']) expect(safeReturnPath(unsafe)).toBeNull();
     for (const unsafe of ['//evil.example/app/', 'https://evil.example/app/', '/app/\\evil', '/login', '/app/../api/x']) expect(safeReturnPath(unsafe)).toBeNull();
   });
 
@@ -487,7 +490,7 @@ describe('GitHub connection diagnosis', () => {
     expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'second-org' });
     expect((await getConnection('default', 'github')).first_connected_at).not.toBe(connectedAt);
     // Saving enforces it too: a stored choice from a start without intent never switches unconfirmed.
-    await getStore().setDoc('organizations/default/publishing_authorizations/github_selection', { user_id: 'dev-user', github_user: { id: 78, login: 'synthetic-owner' },
+    await getStore().setDoc('organizations/default/publishing_authorizations/github_selection', { user_id: 'dev-user', org_id: 'default', github_user: { id: 78, login: 'synthetic-owner' },
       revision: (await getConnection('default', 'github')).revision, identity_verified_at: Date.now(), expires_at: Date.now() + 60_000, consumed: false,
       choices: [{ owner: 'owned-org', installation_id: '34', account_id: '56', account_type: 'Organization' }], encrypted_tokens: null });
     await expect(selectGithubOrganization(session, '34', providerFetch())).rejects.toMatchObject({ code: 'locked_to_account' });
@@ -563,7 +566,7 @@ describe('GitHub connection diagnosis', () => {
     const before = await getConnection('default', 'github');
     expect(before.revision).not.toBe(revision);
     await getStore().setDoc('organizations/default/publishing_authorizations/github_selection', {
-      user_id: session.userId, github_user: { id: 78, login: 'synthetic-owner' }, revision, identity_verified_at: Date.now(), expires_at: Date.now() + 60_000, consumed: false,
+      user_id: session.userId, org_id: 'default', github_user: { id: 78, login: 'synthetic-owner' }, revision, identity_verified_at: Date.now(), expires_at: Date.now() + 60_000, consumed: false,
       choices: [{ owner: 'owned-org', installation_id: '34', account_id: '56', account_type: 'Organization' }] });
     await expect(selectGithubOrganization(session, '34', providerFetch())).resolves.toBeUndefined();
     expect(await getConnection('default', 'github')).toEqual(before);
@@ -943,7 +946,11 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     expect(new URL(url).pathname).toBe('/login/oauth/authorize');
     expect(await getStore().getDoc('organizations/default/publishing_authorizations/github')).toMatchObject({ installation_id: '191829604' });
     const browser = context.cookies.set.mock.calls[0][1];
-    expect(await finishGithubConnection(session, { state: new URL(url).searchParams.get('state')!, browser, code: 'synthetic-code' }, github())).toBe('connected');
+    // Nothing tied the installation to this organization: the sign-in offers it, and only an explicit choice connects it.
+    expect(await finishGithubConnection(session, { state: new URL(url).searchParams.get('state')!, browser, code: 'synthetic-code' }, github())).toBe('select');
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    expect((await stored()).outcome).toBe('choose');
+    await selectGithubOrganization(session, '191829604', github());
     expect((await getConnection('default', 'github')).github?.owner).toBe('Pulsello');
     // An installation the person cannot see is never connected in its place.
     await disconnect('default', 'github', (await getConnection('default', 'github')).revision);
@@ -1094,5 +1101,197 @@ describe('GitHub accounts saved before claims existed', () => {
     expect(await signIn()).toBe('connected');
     expect((await getConnection('default', 'github')).github).toMatchObject({ account_id: '60662805', owner: 'bootingbots' });
     expect(await githubAccountHolder('60662805')).toBe('default');
+  });
+});
+
+// Incident 2026-12-12: a person started connecting GitHub in Pulsello and installed the App on GitHub. GitHub
+// returned without Typeroll's state (or after their Typeroll session ended); they signed in, landed in their default
+// organization, and the card's next step connected the installation there without asking. A flow now completes only
+// in the organization where it started; any other organization asks one question that names both sides.
+describe('A GitHub connection is saved only in the organization the person chose', () => {
+  const user = { id: 78, login: 'bootingbots' };
+  const pulselloInstallation = { id: 191829604, app_id: 12, account: { id: 203, login: 'Pulsello', type: 'Organization' }, repository_selection: 'all', suspended_at: null, permissions };
+  const pulselloOrg = { ...session, orgId: 'pulsello' };
+  const github = (overrides: Record<string, unknown> = {}) => providerFetch({
+    '/user': user, '/user/installations?per_page=100&page=1': { installations: [pulselloInstallation] },
+    '/orgs/Pulsello/memberships/bootingbots': admin(203), '/orgs/Pulsello': { id: 203 },
+    '/app/installations/191829604': pulselloInstallation, '/app/installations/191829604/access_tokens': { token: 'synthetic-installation-token' },
+    '/users/bootingbots/installation': new Response('{}', { status: 404 }), ...overrides });
+  const grant = (orgId: string) => getStore().getDoc<Record<string, unknown>>(`organizations/${orgId}/publishing_authorizations/github`);
+  const activeOrganization = (context: ReturnType<typeof routeContext>) => {
+    const call = context.cookies.set.mock.calls.find(([name]) => name === 'typeroll_organization');
+    return call ? JSON.parse(call[1] as string).orgId : null;
+  };
+  const location = (response: Response) => new URL(response.headers.get('location')!, 'http://localhost');
+  beforeEach(async () => {
+    await getStore().setDoc('organizations/default', { name: 'Autopilot Sverige AB' });
+    await getStore().setDoc('organizations/pulsello', { name: 'Pulsello AB' });
+    await getStore().setDoc('organizations/pulsello/members/dev-user', { role: 'owner' });
+  });
+
+  it('reproduces the incident: a return without Typeroll’s state connects nothing in the active organization until the person confirms it there', async () => {
+    // Connect GitHub in Pulsello opens GitHub's installation page: a pending intent in Pulsello.
+    await startGithubInstallation(pulselloOrg, { intent: 'connect' });
+    // An earlier GitHub sign-in by the same person in Autopilot, the default organization, within the hour.
+    const earlier = await startGithubConnection(session);
+    await finishGithubConnection(session, { state: new URL(earlier.url).searchParams.get('state')!, browser: earlier.browser, code: 'synthetic-code' },
+      github({ '/user/installations?per_page=100&page=1': { installations: [] } })).catch(() => undefined);
+    // GitHub returns to the Setup URL without Typeroll's state while Autopilot is active.
+    const returned = routeContext('?setup_action=install&installation_id=191829604');
+    expect((await call(CALLBACK, returned)).headers.get('location')).toBe('/app/settings/publishing?github=installation_returned&installation_id=191829604#github');
+    expect(activeOrganization(returned)).toBeNull();
+    // The card checks again by itself: a choice, nothing saved.
+    expect(await recheckGithubDiagnosis(session, { person: true, installationId: '191829604' }, github({ '/orgs/Pulsello/installation': pulselloInstallation })))
+      .toMatchObject({ outcome: 'choose' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    // Continue on GitHub from the card: the sign-in proves who the person is and still connects nothing.
+    vi.stubGlobal('fetch', github());
+    const context = routeContext();
+    context.request = new Request('http://localhost/api/orgs/publishing/github', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
+      body: JSON.stringify({ chosen_installation_id: '191829604' }) });
+    const { authorization_url: url } = await (await call(PROVIDER, context)).json();
+    expect(await grant('default')).toMatchObject({ org_id: 'default', installation_id: '191829604', confirm_choice: true });
+    expect(await finishGithubConnection(session, { state: new URL(url).searchParams.get('state')!, browser: context.cookies.set.mock.calls[0][1], code: 'synthetic-code' }, github()))
+      .toBe('select');
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    expect(await stored()).toMatchObject({ outcome: 'choose', installations: [expect.objectContaining({ installation_id: '191829604', usable: true })] });
+    expect(await githubChoices(session)).toEqual([expect.objectContaining({ owner: 'Pulsello', installation_id: '191829604' })]);
+    // Pulsello's own flow is untouched, and nothing was saved there either.
+    expect(await grant('pulsello')).toMatchObject({ kind: 'install', org_id: 'pulsello', consumed: false, intent: 'connect' });
+    expect((await getConnection('pulsello', 'github')).status).toBe('disconnected');
+    // Only the explicit Connect for Autopilot connects it to Autopilot.
+    await selectGithubOrganization(session, '191829604', github());
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'Pulsello', installation_id: '191829604' });
+  });
+
+  it('continues an installation return with valid state in the organization where it started, and makes it active again', async () => {
+    const started = await startGithubInstallation(pulselloOrg, { intent: 'connect' });
+    const state = new URL(started.url).searchParams.get('state')!;
+    // Autopilot is active when GitHub returns (another tab, or a new Typeroll sign-in).
+    const returned = routeContext(`?state=${state}&setup_action=install&installation_id=191829604`, started.browser);
+    const next = location(await call(CALLBACK, returned));
+    expect(next.origin + next.pathname).toBe('https://github.com/login/oauth/authorize');
+    expect(activeOrganization(returned)).toBe('pulsello');
+    expect(await grant('pulsello')).toMatchObject({ org_id: 'pulsello', installation_id: '191829604', intent: 'connect', consumed: false });
+    expect(await grant('default')).toBeNull();
+    const browser = returned.cookies.set.mock.calls.find(([name]) => name === 'typeroll_publishing_github')![1];
+    expect(await finishGithubConnection(pulselloOrg, { state: next.searchParams.get('state')!, browser, code: 'synthetic-code' }, github())).toBe('connected');
+    expect((await getConnection('pulsello', 'github')).github).toMatchObject({ owner: 'Pulsello', installation_id: '191829604' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+  });
+
+  it('finishes a sign-in started in another organization there, never in the active one', async () => {
+    const started = await startGithubConnection(pulselloOrg, '', { intent: 'connect' });
+    vi.stubGlobal('fetch', github());
+    const returned = routeContext(`?code=synthetic-code&state=${new URL(started.url).searchParams.get('state')}`, started.browser);
+    expect((await call(CALLBACK, returned)).headers.get('location')).toBe('/app/settings/publishing?github=connected#github');
+    expect(activeOrganization(returned)).toBe('pulsello');
+    expect((await getConnection('pulsello', 'github')).github).toMatchObject({ owner: 'Pulsello' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    expect(await getStore().getDoc(diagnosisPath)).toBeNull();
+  });
+
+  it('connects nothing anywhere when the person is no longer an owner or admin where the flow started', async () => {
+    vi.stubGlobal('fetch', github());
+    for (const kind of ['install', 'sign_in'] as const) {
+      await getStore().setDoc('organizations/pulsello/members/dev-user', { role: 'owner' });
+      const started = kind === 'install' ? await startGithubInstallation(pulselloOrg, { intent: 'connect' }) : await startGithubConnection(pulselloOrg, '', { intent: 'connect' });
+      await getStore().setDoc('organizations/pulsello/members/dev-user', { role: 'editor' });
+      const state = new URL(started.url).searchParams.get('state');
+      const returned = routeContext(kind === 'install' ? `?state=${state}&setup_action=install&installation_id=191829604` : `?code=synthetic-code&state=${state}`, started.browser);
+      expect((await call(CALLBACK, returned)).headers.get('location')).toBe('/app/settings/publishing?github=state_expired#github');
+      expect(activeOrganization(returned)).toBeNull();
+      expect(returned.cookies.delete).toHaveBeenCalled();
+    }
+    expect(await grant('default')).toBeNull();
+    for (const orgId of ['default', 'pulsello']) expect((await getConnection(orgId, 'github')).status).toBe('disconnected');
+    expect(await getStore().getDoc(diagnosisPath)).toBeNull();
+  });
+
+  it('asks in the active organization, connecting nothing, when the organization where the flow started removed the person', async () => {
+    const installing = await startGithubInstallation(pulselloOrg, { intent: 'connect' });
+    // Removing a member also removes the organization from their list, so the flow cannot be found any more.
+    await getStore().deleteDoc('organizations/pulsello/members/dev-user');
+    await getStore().deleteDoc('user_organizations/dev-user/organizations/pulsello');
+    const returned = routeContext(`?state=${new URL(installing.url).searchParams.get('state')}&setup_action=install&installation_id=191829604`, installing.browser);
+    // The card then asks whether to connect the account to Autopilot, naming both; nothing is connected by itself.
+    expect((await call(CALLBACK, returned)).headers.get('location')).toBe('/app/settings/publishing?github=installation_returned&installation_id=191829604#github');
+    expect(activeOrganization(returned)).toBeNull();
+    for (const orgId of ['default', 'pulsello']) expect((await getConnection(orgId, 'github')).status).toBe('disconnected');
+  });
+
+  it('after the Typeroll session ended on GitHub, signs in and continues the installation in the organization where it started', async () => {
+    const started = await startGithubInstallation(pulselloOrg, { intent: 'connect' });
+    const state = new URL(started.url).searchParams.get('state')!;
+    vi.stubEnv('NODE_ENV', 'production');
+    const signedOut = routeContext(`?state=${state}&setup_action=install&installation_id=191829604&code=synthetic-installation-code`, started.browser);
+    const login = location(await call(CALLBACK, signedOut));
+    expect(login.pathname).toBe('/login');
+    const next = login.searchParams.get('next')!;
+    // The original callback, without GitHub's installation-time code; the browser binding stays.
+    expect(next).toBe(`/api/orgs/publishing/github/callback?state=${state}&setup_action=install&installation_id=191829604`);
+    expect(safeReturnPath(next)).toBe(next);
+    expect(signedOut.cookies.delete).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    for (const [name, value] of Object.entries({ INTEGRATIONS_SECRET_KEY: 'synthetic-encryption-key-for-tests-only-32chars', PORTAL_PUBLIC_URL: 'http://localhost',
+      TYPEROLL_PUBLISH_GITHUB_APP_ID: '12', TYPEROLL_PUBLISH_GITHUB_CLIENT_ID: 'synthetic-client', TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET: 'synthetic-client-secret',
+      TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY: privateKey, TYPEROLL_PUBLISH_GITHUB_APP_SLUG: 'synthetic-publisher' })) vi.stubEnv(name, value);
+    // Signed in again, the default organization is active; the flow continues in Pulsello.
+    const resumed = routeContext(next.slice('/api/orgs/publishing/github/callback'.length), started.browser);
+    const authorize = location(await call(CALLBACK, resumed));
+    expect(authorize.origin + authorize.pathname).toBe('https://github.com/login/oauth/authorize');
+    expect(activeOrganization(resumed)).toBe('pulsello');
+    expect(await grant('pulsello')).toMatchObject({ org_id: 'pulsello', installation_id: '191829604', intent: 'connect' });
+  });
+
+  it('after the Typeroll session ended during a sign-in, returns to the organization where it started without carrying the OAuth code', async () => {
+    const started = await startGithubConnection(pulselloOrg, '', { intent: 'connect' });
+    const state = new URL(started.url).searchParams.get('state')!;
+    vi.stubEnv('NODE_ENV', 'production');
+    const signedOut = routeContext(`?code=synthetic-code&state=${state}`, started.browser);
+    const response = await call(CALLBACK, signedOut);
+    expect(response.headers.get('location')).not.toContain('synthetic-code');
+    const next = location(response).searchParams.get('next')!;
+    expect(next).toBe(`/api/orgs/publishing/github/callback?state=${state}&signed_out=1`);
+    vi.unstubAllEnvs();
+    vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
+    const resumed = routeContext(next.slice('/api/orgs/publishing/github/callback'.length), started.browser);
+    expect((await call(CALLBACK, resumed)).headers.get('location')).toBe('/app/settings/publishing?github=session_expired#github');
+    expect(activeOrganization(resumed)).toBe('pulsello');
+    // Single use: the sign-in is closed and nothing was connected or recorded anywhere.
+    expect(await grant('pulsello')).toMatchObject({ consumed: true, encrypted_verifier: null });
+    for (const orgId of ['default', 'pulsello']) expect((await getConnection(orgId, 'github')).status).toBe('disconnected');
+    const again = routeContext(next.slice('/api/orgs/publishing/github/callback'.length), started.browser);
+    expect((await call(CALLBACK, again)).headers.get('location')).toBe('/app/settings/publishing?github=state_expired#github');
+    // Another browser cannot use the state to switch organizations.
+    const elsewhere = routeContext(next.slice('/api/orgs/publishing/github/callback'.length), 'z'.repeat(43));
+    expect((await call(CALLBACK, elsewhere)).headers.get('location')).toBe('/app/settings/publishing?github=state_expired#github');
+    expect(activeOrganization(elsewhere)).toBeNull();
+  });
+
+  it('binds every pending flow and account choice to the organization it was started in', async () => {
+    // A Pulsello flow copied to Autopilot, as if keyed only by the person, matches nothing there.
+    const installing = await startGithubInstallation(pulselloOrg, { intent: 'connect' });
+    await getStore().setDoc('organizations/default/publishing_authorizations/github', (await grant('pulsello'))!);
+    await expect(resumeGithubInstallation(session, { state: new URL(installing.url).searchParams.get('state')!, browser: installing.browser, setupAction: 'install', installationId: '191829604' }))
+      .rejects.toMatchObject({ unrecorded: true, blocker: expect.objectContaining({ code: 'state_expired' }) });
+    expect(await (await import('../../lib/publishing/github-connection')).pendingGithubInstallation(session)).toBeNull();
+    // A sign-in stored before flows named their organization matches nothing either.
+    const signingIn = await startGithubConnection(session);
+    const { org_id: _ignored, ...legacy } = (await grant('default'))!;
+    await getStore().setDoc('organizations/default/publishing_authorizations/github', legacy);
+    await expect(finishGithubConnection(session, { state: new URL(signingIn.url).searchParams.get('state')!, browser: signingIn.browser, code: 'synthetic-code' }, github()))
+      .rejects.toMatchObject({ unrecorded: true });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    // Account choices made for Pulsello are offered and selectable only in Pulsello.
+    const { storeGithubSelection } = await import('../../lib/publishing/github-connection');
+    await storeGithubSelection(pulselloOrg, { user: { id: '78', login: 'bootingbots' }, verifiedAt: Date.now() }, (await getConnection('pulsello', 'github')).revision,
+      [{ owner: 'Pulsello', installation_id: '191829604', account_id: '203', account_type: 'Organization' }]);
+    await getStore().setDoc('organizations/default/publishing_authorizations/github_selection',
+      (await getStore().getDoc('organizations/pulsello/publishing_authorizations/github_selection'))!);
+    expect(await githubChoices(session)).toEqual([]);
+    await expect(selectGithubOrganization(session, '191829604', github())).rejects.toMatchObject({ blocker: expect.objectContaining({ code: 'state_expired' }) });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    expect(await githubChoices(pulselloOrg)).toEqual([expect.objectContaining({ owner: 'Pulsello' })]);
   });
 });

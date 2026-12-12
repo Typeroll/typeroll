@@ -452,7 +452,7 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: {
     github: phase === 'connected' ? { ...empty, status: 'connected', github: { owner: 'member-org', account_type: 'Organization', repository_creation_state: 'ready' } } : empty,
     cloudflare: empty, encryption_available: true, cloudflare_setup: { available: false }, github_setup: githubSetup,
-    github_attempt: { recheck_available: true, installation_started_at: null },
+    github_attempt: { recheck_available: true, installation_started_at: null }, github_organization: { id: 'e2e-core', name: 'Synthetic Organization' },
     github_choices: phase === 'choose' ? [{ owner: 'member-org', installation_id: '35', account_type: 'Organization' }] : [],
     github_diagnosis: phase === 'incident' ? incident() : phase === 'choose' ? diagnosis('choose', { github_user: githubUser, installations: [memberOrg(true)] })
       : diagnosis('connected', { github_user: githubUser, installations: [memberOrg(true)] }),
@@ -491,9 +491,10 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   await expect(card.getByRole('button', { name: 'Choose another account', exact: true })).toBeFocused();
   // Coming back to the tab (after an owner fixed it on GitHub) checks again without a button.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(result.locator('[data-github-summary]')).toHaveText('member-org is ready to connect.');
+  // One question that names the account and the organization it would connect to.
+  await expect(result.locator('[data-github-summary]')).toHaveText('Connect member-org to Synthetic Organization?');
   await expect(card.locator('.publishing-card__status')).toHaveText('Not connected');
-  await card.getByRole('button', { name: 'Connect member-org', exact: true }).click();
+  await card.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(card.locator('.publishing-card__status')).toHaveText('Connected to member-org ✓');
   await expect(card.locator('[data-github-change]')).toHaveText('Change');
   await expect(card).toHaveAttribute('data-state', 'ready');

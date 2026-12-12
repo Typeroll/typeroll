@@ -17,6 +17,8 @@ export type GithubPublishingData = {
   github_choices?: Array<{ owner: string; installation_id: string; account_type?: 'Organization' | 'User'; account_change?: { from_account_id: string; from_owner: string; dependent_sites?: number } }>;
   github_diagnosis?: GithubConnectionDiagnosis;
   github_attempt?: GithubAttempt;
+  /** The active organization, which an account would connect to. Absent on older servers. */
+  github_organization?: { id: string; name: string | null };
 };
 
 const API = '/api/orgs/publishing/github';
@@ -37,6 +39,28 @@ const SESSION_EXPIRED: GithubBlocker = { code: 'session_expired', who: 'you',
 /** ?github=state_expired: the return matched no sign-in started in this browser, so nothing was recorded. */
 const UNMATCHED_RETURN: GithubBlocker = { code: 'state_expired', who: 'you',
   message: 'This GitHub sign-in expired, so nothing changed.', detail: 'The return from GitHub matched no sign-in started in this browser in the last 10 minutes.', action: TRY_AGAIN };
+
+type OrganizationOption = { id: string; name: string };
+/**
+ * The person's other organizations where they may connect GitHub (owner or admin), loaded only while the card asks
+ * which organization an account belongs to.
+ */
+function useOtherOrganizations(asking: boolean, currentOrgId: string | undefined) {
+  const [organizations, setOrganizations] = useState<OrganizationOption[] | null>(null);
+  useEffect(() => {
+    if (!asking || organizations !== null) return;
+    let cancelled = false;
+    fetch('/api/orgs', { cache: 'no-store' }).then(response => response.ok ? response.json() : null).then((data: {
+      organizations?: Array<{ id: string; name: string; role: string }>; active_org_id?: string | null } | null) => {
+      if (cancelled) return;
+      const active = data?.active_org_id ?? currentOrgId;
+      setOrganizations((data?.organizations ?? []).filter(org => org.id !== active && (org.role === 'owner' || org.role === 'admin'))
+        .map(({ id, name }) => ({ id, name })));
+    }).catch(() => { if (!cancelled) setOrganizations([]); });
+    return () => { cancelled = true; };
+  }, [asking]);
+  return organizations ?? [];
+}
 
 class GithubRequestError extends Error {}
 async function request(path: string, body: unknown) {
@@ -80,10 +104,12 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   returnedInstallation?: string | null;
   onRefresh: () => Promise<void>; onDisconnect: () => void; feedback?: ReactNode;
 }) {
-  const [busy, setBusy] = useState<'' | 'sign_in' | 'install' | 'recheck' | 'select' | 'dismiss'>('');
+  const [busy, setBusy] = useState<'' | 'sign_in' | 'install' | 'recheck' | 'select' | 'dismiss' | 'switch'>('');
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [selected, setSelected] = useState('');
+  const [choosingOrganization, setChoosingOrganization] = useState(false);
+  const [switchingTo, setSwitchingTo] = useState('');
   // The result of a re-check, shown even if it could not be stored (for example after a concurrent change).
   const [checked, setChecked] = useState<GithubConnectionDiagnosis | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -110,7 +136,8 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     : stalledChoice ? diagnosis.primary_action ?? TRY_AGAIN : diagnosis.primary_action;
   if (connected && action?.kind === 'install' && action.label === CONNECT.label) action = null;
   // Back from GitHub's installation page without Typeroll's state and without a recent sign-in: Connect GitHub would
-  // only open that page again. Signing in, bound to the installation the person chose, connects it instead.
+  // only open that page again. Signing in, bound to the installation the person chose, proves who they are; nothing
+  // tied that installation to this organization, so it is connected only after the person confirms it here.
   const continueChosen = !connected && Boolean(returnedInstallation) && !data.github_attempt?.recheck_available
     && (!action || (action.kind === 'install' && action.label === CONNECT.label));
   // Name the account only when this page already showed it: the setup return's installation id alone proves nothing.
@@ -132,8 +159,16 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   const lastCheck = useRef<number | null>(null);
   const autoCheck = (now = Date.now()) => shouldAutoRecheck({ available: data.github_setup.available, connected: data.github.status === 'connected',
     outcome: diagnosis.outcome, attempt: data.github_attempt, returned, working: Boolean(busy) || disconnecting, lastCheck: lastCheck.current, now });
+  // The organization an account would connect to: every question that connects names it.
+  const organizationName = data.github_organization?.name ?? '';
+  const accountLabel = (choice: { owner: string; account_type?: 'Organization' | 'User' }) => choice.account_type === 'User' ? `@${choice.owner}` : choice.owner;
+  const onlyChoice = choosing && choices.length === 1 ? choices[0] : null;
+  const chooseSentence = onlyChoice ? `Connect ${accountLabel(onlyChoice)}${organizationName ? ` to ${organizationName}` : ''}?`
+    : `Choose the account to connect${organizationName ? ` to ${organizationName}` : ''}.`;
   const summary = connected ? (problem && reason ? reason.message : `Connected to ${owner}.`) : question ? question.question
-    : choosing ? 'Choose the account to connect.' : reason?.message ?? 'GitHub is not connected.';
+    : choosing ? chooseSentence : reason?.message ?? 'GitHub is not connected.';
+  // Which organization an account belongs to is the person's choice: offer the others where they may connect GitHub.
+  const otherOrganizations = useOtherOrganizations(!connected && (choosing || continueChosen), data.github_organization?.id);
 
   // Coming back from GitHub: move focus to the result in this card and announce it once.
   useEffect(() => {
@@ -206,6 +241,27 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not keep the current account.'); }
     finally { setBusy(''); }
   }
+  async function switchOrganization(organization: OrganizationOption) {
+    setBusy('switch'); setSwitchingTo(organization.id); setError('');
+    try {
+      const response = await fetch('/api/orgs/switch', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId: organization.id }) });
+      if (!response.ok) throw new Error('Could not switch organization. Reload and try again.');
+      // The same question, now for the chosen organization. Nothing is connected until the person answers it there.
+      window.location.assign(`/app/settings/publishing${returnedInstallation ? `?github=installation_returned&installation_id=${encodeURIComponent(returnedInstallation)}` : ''}#github`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not switch organization.');
+      setBusy(''); setSwitchingTo('');
+    }
+  }
+  const organizationChoice = otherOrganizations.length > 0 && <button type="button" className="btn btn--secondary" disabled={working}
+    aria-expanded={choosingOrganization} onClick={() => setChoosingOrganization(value => !value)}>Choose another organization</button>;
+  const organizationList = choosingOrganization && otherOrganizations.length > 0
+    && <ul className="github-connection__organizations" aria-label="Organizations where you can connect GitHub">
+      {otherOrganizations.map(organization => <li key={organization.id}><button type="button" className="btn btn--secondary" disabled={working}
+        onClick={() => void switchOrganization(organization)}>{switchingTo === organization.id ? 'Switching…' : organization.name}</button></li>)}
+    </ul>;
+
   function run(next: GithubDiagnosisAction) {
     if (next.kind === 'sign_in' || next.kind === 'switch_account') return void navigate('sign_in');
     if (next.kind === 'install') return void navigate('install', next.label === CONNECT.label ? 'connect' : undefined);
@@ -239,19 +295,20 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
       </div>
     </>;
   } else if (choosing) {
-    const only = choices.length === 1 ? choices[0] : null;
-    const chosen = only?.installation_id ?? (choices.some(choice => choice.installation_id === selected) ? selected : '');
-    const label = (choice: typeof choices[number]) => choice.account_type === 'User' ? `@${choice.owner}` : choice.owner;
+    // One explicit question naming the account and the organization; only Connect connects.
+    const chosen = onlyChoice?.installation_id ?? (choices.some(choice => choice.installation_id === selected) ? selected : '');
     body = <>
-      <p data-github-summary>{only ? `${label(only)} is ready to connect.` : 'Choose the account to connect.'}</p>
-      {!only && <fieldset className="github-connection__choices"><legend className="github-connection__visually-hidden">GitHub account</legend>
+      <p data-github-summary>{chooseSentence}</p>
+      {!onlyChoice && <fieldset className="github-connection__choices"><legend className="github-connection__visually-hidden">GitHub account</legend>
         {choices.map(choice => <label key={choice.installation_id}><input type="radio" name="github-account" value={choice.installation_id}
-          checked={chosen === choice.installation_id} disabled={working} onChange={() => setSelected(choice.installation_id)} /> {label(choice)}</label>)}
+          checked={chosen === choice.installation_id} disabled={working} onChange={() => setSelected(choice.installation_id)} /> {accountLabel(choice)}</label>)}
       </fieldset>}
       <div className="github-connection__actions">
         <button type="button" className="btn" disabled={working || !chosen} onClick={() => void select(chosen)}>
-          {busy === 'select' ? 'Connecting…' : only ? `Connect ${label(only)}` : 'Connect'}</button>
+          {busy === 'select' ? 'Connecting…' : 'Connect'}</button>
+        {organizationChoice}
       </div>
+      {organizationList}
     </>;
   } else if (connected) {
     body = <>
@@ -267,9 +324,10 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     </>;
   } else {
     body = <>
-      <p data-github-summary>{continueChosen ? 'One more step on GitHub connects the account you chose.'
+      <p data-github-summary>{continueChosen ? `Confirm the account you chose on GitHub. Nothing is connected${organizationName ? ` to ${organizationName}` : ''} until you select Connect.`
         : readyAccount ? `${readyAccount} is ready to connect.` : 'GitHub stores the source of each site.'}</p>
-      <div className="github-connection__actions">{actionControl(action ?? CONNECT)}</div>
+      <div className="github-connection__actions">{actionControl(action ?? CONNECT)}{continueChosen && organizationChoice}</div>
+      {continueChosen && organizationList}
     </>;
   }
 

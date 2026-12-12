@@ -44,12 +44,14 @@ export const POST: APIRoute = async (context) => {
         { confirmAccountChange: typeof body.confirm_account_change === 'string' ? body.confirm_account_change : undefined });
       return privateJson({ connected: true });
     }
-    // chosen_installation_id: the account the person picked on GitHub's installation page, from the setup return.
-    // The sign-in then considers only that installation; it proves nothing by itself.
+    // chosen_installation_id: the account the person picked on GitHub's installation page, from a setup return
+    // without Typeroll's state. The sign-in then considers only that installation; it proves nothing by itself.
+    // Nothing tied that installation to this organization, so the sign-in never connects it: the person confirms
+    // the account for this organization afterwards.
     const chosen = installationIdHint(body.chosen_installation_id);
     // intent: the person selected Connect GitHub or Change, so another account may replace the previous one without a question.
     const result = body.action === 'install' ? await startGithubInstallation(guard.value, { intent: githubConnectIntent(body.intent) })
-      : await startGithubConnection(guard.value, typeof body?.owner === 'string' ? body.owner.trim() : '', chosen ? { installationId: chosen } : {});
+      : await startGithubConnection(guard.value, typeof body?.owner === 'string' ? body.owner.trim() : '', chosen ? { installationId: chosen, confirmChoice: true } : {});
     context.cookies.set(GITHUB_COOKIE, result.browser, { path: '/api/orgs/publishing/github', httpOnly: true,
       secure: portalCookiesSecure() || context.url.protocol === 'https:', sameSite: 'lax', maxAge: result.maxAge });
     return privateJson({ authorization_url: result.url });
