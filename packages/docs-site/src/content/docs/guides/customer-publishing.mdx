@@ -134,8 +134,8 @@ later, once your hosting operator deploys that release. Earlier versions require
 you to install the publisher App and then select **Connect GitHub** again.
 Cloud production and staging use separate publisher Apps: approving one does not
 install the other. The required installation step survives reloading Publishing.
-If your GitHub organization requires an owner's approval, return after approval
-and select **Check again** to verify access without signing in again.
+If your GitHub organization requires an owner's approval, return to Publishing
+after the approval: the card checks again by itself.
 
 Starting with Core 0.1.79, **Finish build setup** checks Cloudflare build access
 before creating the build project or changing build storage. A connected
@@ -160,19 +160,12 @@ On older versions, if setup shows HTTP 403, select **Refresh status** first to
 show the permission action. If setup fails, it has stopped: the card should show
 the failed step and next action, rather than a continuing preparation message.
 
-In Core releases after 0.2.60, the GitHub card shows five steps, each with its
-own status symbol and text: **1. Publisher ready**, **2. Sign in to GitHub**
-(with the GitHub account you signed in as), **3. Account with the GitHub App**
-(the account you chose, or the accounts a sign-in found, with each reason and
-fix), **4. Access & permissions** and **5. Connected**. From Core 0.3.110 the
-card no longer offers **Use a different GitHub account**: Typeroll cannot change
-the account your browser is signed in to on GitHub. Sign in as the other account
-on github.com first, then select **Connect GitHub**. One
-**Next step** box at the top names who must act and offers the one button that
-fixes the current blocker. If a personal account needs renewed authorization,
-the sign-in step identifies it without asking you to reinstall the App. Earlier
-releases show two steps, **1. Sign in to GitHub** and **2. Install the GitHub
-App**, and report problems in a banner at the top of the page.
+From the Core release after 0.3.111, the GitHub card says one thing and offers
+one button. Not connected, it shows **Connect GitHub**. Connected, it shows
+**Connected to _account_ ✓** with a **Change** link, and **Disconnect GitHub**
+in its **…** menu. When something stops the connection, it says why in one
+sentence, with the one button that fixes it and the code under **Details**.
+Earlier releases show numbered steps and a **Next step** box.
 
 Cloudflare sign-in and R2 upload access are separate. The current OAuth connection
 can prepare storage but cannot create the S3 upload key pair. Create the keys
@@ -266,40 +259,20 @@ manages these connections once per Typeroll Organization.
 Typeroll securely stores your authorization to create new repositories and renews
 it when needed. Publishing to existing repositories and version branches uses
 the App installation. If you revoke authorization or leave it unused for six
-months, open **Publishing → GitHub account → Personal account authorization**
-and select **Reconnect GitHub**. Existing repositories are kept. No personal
+months, the **GitHub account** card asks you to reconnect: select **Reconnect
+@_your-login_**. Existing repositories are kept. No personal
 access token needs to be copied into Typeroll.
 
 ### When Connect GitHub does not finish
 
-Typeroll keeps the result of your latest GitHub attempt for 24 hours and shows
-it in the GitHub card, even after you reload. Each reason starts with **Who
-acts**, naming who can fix it:
-
-- **You** — for example choose another account you own, authorize single
-  sign-on for an organization, allow **All repositories**, or install the App.
-- **GitHub organization owner** — you are a member but not an owner, or an
-  owner must approve the installation or a permission request.
-- **Typeroll publisher** — the operator of this Typeroll installation must
-  finish its GitHub App or encrypted credential storage settings.
-- **Typeroll administrator** — the GitHub account is already used by another
-  Typeroll Organization. If you are a member of it, the card names it.
-
-The button beside each reason opens the exact GitHub page or starts the right
-step. After fixing something on GitHub, return to Typeroll: the card checks
-again automatically when the page opens or you return to its tab, or select
-**Check again**. Checking again uses the
-publisher App's own access and the GitHub account you signed in with during the
-last hour, so you do not need to sign in again; after an hour the card asks you
-to sign in. Connecting a personal account still needs a sign-in. When nothing
-can be connected, the next step is always one you can take: choose or install on
-another account you own. An organization where you are only a member is never
-the next step.
-
-A common case: the App is installed on an organization where you are only a
-member. Select **Connect GitHub** and choose the organization you own on
-GitHub's page instead, or ask an owner of the other organization to connect
-GitHub.
+The GitHub card says why in one sentence, for the account you chose only, and
+offers one button that fixes it, usually **Choose another account**. Typeroll
+keeps the result of your latest attempt for 24 hours, so a reload shows the same
+explanation. After fixing something on GitHub, return to Typeroll: the card
+checks again by itself when the page opens or you return to its tab. A common
+case: the App is installed on an organization where you are only a member.
+Choose the organization you own on GitHub's page instead, or ask an owner of the
+other organization to connect GitHub.
 
 Every reason, with its fix, is listed in
 [GitHub connection troubleshooting](../github-troubleshooting/).
@@ -307,21 +280,14 @@ Every reason, with its fix, is listed in
 ### When Connect Cloudflare does not finish
 
 The **Cloudflare account** card, and each Hosting Group card for its own
-account, explains every result inside the card and keeps it for 24 hours, so a
-reload shows the same explanation. Its steps are **Publisher ready**, **Sign in
-to Cloudflare**, **Choose account**, **Access verified** and **Connected**, and
-the box at the top names the one next step. Each reason starts with **Who
-acts**: **You**, a **Cloudflare account administrator** (a Super Administrator
-who can change your role, for example to allow Cloudflare Pages), an **owner or
-admin of the Organization that uses the account**, the **Typeroll publisher** or
-a **Typeroll administrator**.
-
-If you authorized several accounts, the card lists them and you choose one
-within 10 minutes; Typeroll never chooses for you, because sites and media are
-created in the connected account. Within an hour of signing in, **Check again**
-offers an expired choice again, or finds a fixed role, without another
-sign-in. On a connected account, **Check again** re-verifies the authorization
-and Pages access. Every reason is listed in
+account, works the same way: one sentence, one button, and the code and full
+explanation under **Details**. It keeps the result for 24 hours. If you
+authorized several accounts, the card lists them and you choose one within 10
+minutes; Typeroll never chooses for you, because sites and media are created in
+the connected account. After a Cloudflare administrator fixed your access,
+return to the card's tab and it checks again by itself. **Reconnect
+Cloudflare** and **Disconnect Cloudflare** are in the card's **…** menu. Every
+reason is listed in
 [Cloudflare connection troubleshooting](../cloudflare-troubleshooting/).
 
 ### Several Organizations in one Cloudflare account
@@ -330,7 +296,7 @@ Several Organizations may use the same Cloudflare account, for example when one
 owner keeps each company in its own Organization so that a site can be
 transferred later. Connect the account in each Organization while signed in as
 a person who is an owner or admin of an Organization that already uses it. The
-card then shows **This Cloudflare account is also used by: …**, naming the
+card then shows **Also used by …**, naming the
 Organizations you administer, and asks you to confirm. Sites stay separate:
 each Organization keeps its own Pages projects, media buckets, media hostname,
 build engine and settings, and Typeroll refuses to change a resource another
@@ -342,13 +308,14 @@ a GitHub account still belongs to one Organization. See
 
 ### Connect a different GitHub account
 
-While GitHub is connected, Typeroll keeps using the same GitHub account. To move
-new sites to another account, select **Disconnect GitHub**, then
-**Connect GitHub** and choose the other account on GitHub. The card shows the previously connected account
-and asks you to confirm the change with **Use … instead of …**. Existing
-repositories stay in the previous account and are not moved. Sites that already
-publish from the previous account may need to be set up again. An account
-connected to another Typeroll Organization cannot be connected here.
+Select **Change** in the GitHub card and choose the other account on GitHub. If
+no published site uses the current account, Typeroll switches. If sites do, the
+card asks one question, such as _Switch to moveria-ab? 3 sites keep their
+repositories in Pulsello._ **Switch** creates new repositories in the new
+account; existing repositories stay in the previous account and are not moved,
+and sites that publish from them may need to be set up again. **Keep _account_**
+changes nothing. An account another Typeroll Organization uses is never
+offered, also when it was connected there before this rule existed.
 
 ### Approve a GitHub permission update
 
@@ -356,8 +323,8 @@ An existing connection does not need to be disconnected or connected again.
 In **Publishing → GitHub account**, select **Approve GitHub update** when it
 appears. This opens the existing installation in your personal account or GitHub organization.
 Review and accept the requested permissions as the personal account holder or a GitHub organization owner,
-then return to Typeroll. Typeroll checks automatically and confirms when the
-permissions are up to date. **Check GitHub permissions** repeats the check.
+then return to Typeroll. Typeroll checks automatically, and the message goes
+away once the permissions are up to date.
 
 If Typeroll says it needs to enable GitHub build access first, your hosting
 operator must update the publisher App registration before an approval is
