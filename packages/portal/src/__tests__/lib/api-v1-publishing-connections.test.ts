@@ -138,12 +138,20 @@ describe('GitHub connection diagnosis through the public API', () => {
       status: 'connected', github: { app_id: '12', installation_id: '34', account_id: '56', owner: 'synthetic-org' } });
     const installation = { id: 34, app_id: 12, account: { id: 56, login: 'synthetic-org', type: 'Organization' }, repository_selection: 'selected', suspended_at: null,
       permissions: { contents: 'write', administration: 'write', members: 'read' } };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => new URL(url).pathname === '/app/installations/34' ? Response.json(installation) : new Response('{}', { status: 404 })));
+    // A published site's repository is outside the installation's selected repositories.
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(`organizations/${ORG}/sites/shop`, { name: 'Shop', git_repository: 'typeroll-shop' });
+    await getStore().setDoc(`organizations/${ORG}/sites/shop/deploys/d1`, { status: 'succeeded' });
+    const routes: Record<string, unknown> = { '/app/installations/34': installation, '/app/installations/34/access_tokens': { token: 'synthetic-installation-token' },
+      '/installation/repositories': { total_count: 1, repository_selection: 'selected', repositories: [{ name: 'typeroll' }] } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => { const path = new URL(url).pathname; return path in routes ? Response.json(routes[path]) : new Response('{}', { status: 404 }); }));
     const res = await diagnose(await key(null), '?recheck=true');
     expect(res.status).toBe(200);
     expect(res.json.diagnosis).toMatchObject({ outcome: 'needs_attention', attempted_by: null, github_user: null,
-      installations: [expect.objectContaining({ installation_id: '34', blockers: [expect.objectContaining({ code: 'repository_selection_limited',
-        action: expect.objectContaining({ url: 'https://github.com/organizations/synthetic-org/settings/installations/34' }) })] })] });
+      installations: [expect.objectContaining({ installation_id: '34', blockers: [expect.objectContaining({ code: 'repository_not_selected', repositories: ['typeroll-shop'],
+        action: expect.objectContaining({ label: 'Select on GitHub', url: 'https://github.com/organizations/synthetic-org/settings/installations/34' }) })] })] });
+    expect(res.json.diagnosis.repository_access.map((option: { mode: string }) => option.mode)).toEqual(['placeholder', 'existing', 'all']);
+    expect(JSON.stringify(res.json)).not.toContain('synthetic-installation-token');
     expect(JSON.stringify(res.json)).not.toMatch(/synthetic-client-secret|PRIVATE KEY/);
     vi.unstubAllGlobals();
   });

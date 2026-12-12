@@ -1277,6 +1277,55 @@ it('refuses a deployment without uses_functions when its shared engine project i
   expect((await getStore().getDoc<any>(jobPath)).deploy_url).toBeUndefined();
 });
 
+// Staging qualification 48918014776: Cloudflare answered 404 (8000009) for a deployment it had just created.
+describe('a deployment Cloudflare does not find right after creating it', () => {
+  async function finalizedInProgress() {
+    const root = await engineBuildFinished();
+    const deploymentRoute = `${root}/deployments/deployment`;
+    const provider = mocks.cloudflare.getMockImplementation()!;
+    let readable = false;
+    // The real client answers a 404 with null only when asked to (missing: true); otherwise it throws.
+    mocks.cloudflare.mockImplementation(async (route, options) => {
+      if (route !== deploymentRoute) return provider(route, options);
+      if (readable) return mocks.deployment;
+      if (options?.missing) return null;
+      throw new ProviderError('Cloudflare', 404, [8000009]);
+    });
+    mocks.direct.mockImplementation(async () => { complete(); mocks.deployment = { ...mocks.deployment, latest_stage: { name: 'deploy', status: 'active' } }; return mocks.deployment; });
+    mocks.candidateVerification.mockResolvedValue(true);
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+    const saved = await getStore().getDoc<any>(jobPath);
+    expect(saved.git_publication).toMatchObject({ deployment_id: 'deployment', deployment_recorded_at: expect.any(String) });
+    return { saved, readable: () => { readable = true; complete(); } };
+  }
+
+  it('keeps waiting within the grace period and never finalizes again', async () => {
+    const { saved, readable } = await finalizedInProgress();
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'running', phase: saved.phase, git_publication: { deployment_recorded_at: saved.git_publication.deployment_recorded_at } });
+    // Found: the publication continues unchanged.
+    readable();
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', git_publication: { deployment_id: 'deployment' } });
+  });
+
+  it('fails clearly after the grace period, or at once for a job that recorded no time', async () => {
+    const { saved } = await finalizedInProgress();
+    await getStore().updateDoc(jobPath, { git_publication: { ...saved.git_publication, deployment_recorded_at: new Date(Date.now() - 6 * 60_000).toISOString() } });
+    await executeCustomerPublication(args).catch(() => undefined);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'deployment_not_found' } });
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+    await getStore().updateDoc(jobPath, { status: 'running', failure: null, git_publication: { ...saved.git_publication, deployment_recorded_at: null } });
+    await executeCustomerPublication(args).catch(() => undefined);
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'deployment_not_found' }, error: expect.stringContaining('Cloudflare cannot find the deployment created for this publication') });
+    expect(mocks.direct).toHaveBeenCalledTimes(1);
+  });
+});
+
 it('searches for an accepted deployment before finalizing again once an earlier attempt saved its checks', async () => {
   await engineBuildFinished();
   const saved = (await getStore().getDoc<any>(jobPath)).git_publication;
@@ -2367,5 +2416,57 @@ describe('compressed HTML on the website host', () => {
     await executeCustomerPublication(args);
     expect(pushed()).not.toHaveProperty('transport_compression');
     expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'not_applicable', code: 'domain_not_active' });
+  });
+});
+
+describe('repositories with "Only select repositories"', () => {
+  const repository = { private: true, owner: { id: 123 }, id: 789, default_branch: 'main', description: `Generated Typeroll site ${prefix}` };
+  let delays: readonly number[];
+  beforeEach(async () => {
+    const { githubRepositoryTiming } = await import('../../lib/publishing/github-repositories');
+    delays = githubRepositoryTiming.delays; githubRepositoryTiming.delays = [1, 1, 1];
+  });
+  afterEach(async () => { (await import('../../lib/publishing/github-repositories')).githubRepositoryTiming.delays = delays; });
+
+  it('creates the site repository once and waits while GitHub does not show it yet', async () => {
+    // The name was settled by an earlier attempt; the repository does not exist yet.
+    await getStore().updateDoc(paths.site('org', 'site'), { git_repository: project });
+    let created = 0, visible = false;
+    mocks.github.mockImplementation(async (route: string, options?: { method?: string; missing?: boolean }) => {
+      if (route === '/orgs/Synthetic/repos' && options?.method === 'POST') { created++; return { ...repository, name: project }; }
+      if (route.startsWith('/repos/Synthetic/') && !options?.method && !route.includes('/branches/')) {
+        // Before creation nothing exists; right after it, the new repository is not in the selection yet (404, then 403).
+        if (!created || !visible) { if (options?.missing && !created) return null; throw new ProviderError('GitHub', created % 2 ? 404 : 403); }
+      }
+      return repository;
+    });
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    let job = await getStore().getDoc<any>(jobPath);
+    expect(created).toBe(1);
+    expect(job.git_publication).toMatchObject({ repo: project, repository_created_at: expect.any(String) });
+    expect(job.git_publication.commit).toBeFalsy();
+    expect(job.status).toBe('running');
+    expect(mocks.push).not.toHaveBeenCalled();
+    // The next attempt mints a new token and reads it: no second repository.
+    visible = true;
+    await executeCustomerPublication(args);
+    job = await getStore().getDoc<any>(jobPath);
+    expect(created).toBe(1);
+    expect(job.git_publication.commit).toBe('b'.repeat(40));
+    expect(mocks.push).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ owner: 'Synthetic', repo: project }));
+    expect(job.status).not.toBe('failed');
+  });
+
+  it('names an existing repository outside the selection and never creates another', async () => {
+    await getStore().updateDoc(paths.site('org', 'site'), { git_repository: project });
+    mocks.github.mockImplementation(async (route: string, options?: { method?: string; missing?: boolean }) => {
+      if (route === '/orgs/Synthetic/repos') throw new ProviderError('GitHub', 422, [], { reason: 'validation_failed', errorTypes: [{ resource: 'Repository', code: 'custom', field: 'name' }] });
+      if (route.startsWith(`/repos/Synthetic/${project}`)) { if (options?.missing) return null; throw new ProviderError('GitHub', 404); }
+      return repository;
+    });
+    await executeCustomerPublication(args);
+    const job = await getStore().getDoc<any>(jobPath);
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringContaining(`Typeroll cannot reach Synthetic/${project}. Add it to the repositories Typeroll can access on GitHub`) });
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 });

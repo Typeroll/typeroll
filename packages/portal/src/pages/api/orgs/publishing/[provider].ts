@@ -3,7 +3,7 @@ import type { APIRoute } from 'astro';
 import { ConnectionError } from '../../../../lib/publishing/connections';
 import { disconnectOrganizationProvider, isPublishingProvider } from '../../../../lib/publishing/organization-connections';
 import { connectCloudflare, prepareCloudflareMedia, connectCloudflareMedia } from '../../../../lib/publishing/cloudflare-connection';
-import { GITHUB_COOKIE, installationIdHint, startGithubConnection, startGithubInstallation, selectGithubOrganization } from '../../../../lib/publishing/github-connection';
+import { dismissGithubChoice, GITHUB_COOKIE, githubConnectIntent, installationIdHint, startGithubConnection, startGithubInstallation, selectGithubOrganization } from '../../../../lib/publishing/github-connection';
 import { connectionBody, connectionFailure, privateJson, publishingAdmin } from '../../../../lib/publishing/http';
 import { CLOUDFLARE_COOKIE, startCloudflareConnection, startCloudflarePermissionUpdate, selectCloudflareAccount } from '../../../../lib/publishing/cloudflare-oauth';
 import { portalCookiesSecure } from '../../../../lib/local-e2e';
@@ -37,16 +37,21 @@ export const POST: APIRoute = async (context) => {
       return privateJson({ connected: true });
     }
     if (context.params.provider !== 'github') throw new ConnectionError('Unknown publishing provider', 404);
+    // Keep the previous account: close an offered account change without connecting anything.
+    if (body.action === 'dismiss_choice') return privateJson({ diagnosis: await dismissGithubChoice(guard.value) });
     if (typeof body.installation_id === 'string') {
       await selectGithubOrganization(guard.value, body.installation_id, fetch,
         { confirmAccountChange: typeof body.confirm_account_change === 'string' ? body.confirm_account_change : undefined });
       return privateJson({ connected: true });
     }
-    // chosen_installation_id: the account the person picked on GitHub's installation page, from the setup return.
-    // The sign-in then considers only that installation; it proves nothing by itself.
+    // chosen_installation_id: the account the person picked on GitHub's installation page, from a setup return
+    // without Typeroll's state. The sign-in then considers only that installation; it proves nothing by itself.
+    // Nothing tied that installation to this organization, so the sign-in never connects it: the person confirms
+    // the account for this organization afterwards.
     const chosen = installationIdHint(body.chosen_installation_id);
-    const result = body.action === 'install' ? await startGithubInstallation(guard.value)
-      : await startGithubConnection(guard.value, typeof body?.owner === 'string' ? body.owner.trim() : '', chosen ? { installationId: chosen } : {});
+    // intent: the person selected Connect GitHub or Change, so another account may replace the previous one without a question.
+    const result = body.action === 'install' ? await startGithubInstallation(guard.value, { intent: githubConnectIntent(body.intent) })
+      : await startGithubConnection(guard.value, typeof body?.owner === 'string' ? body.owner.trim() : '', chosen ? { installationId: chosen, confirmChoice: true } : {});
     context.cookies.set(GITHUB_COOKIE, result.browser, { path: '/api/orgs/publishing/github', httpOnly: true,
       secure: portalCookiesSecure() || context.url.protocol === 'https:', sameSite: 'lax', maxAge: result.maxAge });
     return privateJson({ authorization_url: result.url });

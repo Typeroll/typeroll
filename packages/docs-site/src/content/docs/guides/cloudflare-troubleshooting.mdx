@@ -4,11 +4,11 @@ description: Every reason Connect Cloudflare can stop, who can fix it and how, f
 ---
 
 When **Connect Cloudflare** does not finish, the **Cloudflare account** card on
-the **Publishing** page explains why, inside the card. Each Hosting Group card
-does the same for its own hosting account. The card shows the Cloudflare
-accounts you authorized, whether each can be used, and for each reason who can
-fix it and one button for the fix. This page lists every reason by its code.
-The same codes are returned by the [API and MCP](#api-and-mcp).
+the **Publishing** page says why in one sentence and offers one button that
+fixes it. Each Hosting Group card does the same for its own hosting account.
+The code and the full explanation are under **Details** in the card; this page
+lists every reason by its code, with who can fix it. The same codes are
+returned by the [API and MCP](#api-and-mcp).
 
 This applies to Typeroll Cloud and self-hosted installations with customer
 publishing enabled. In Typeroll Cloud, the _publisher_ is Typeroll. On a
@@ -16,36 +16,31 @@ self-hosted installation, the publisher is the operator who configured its
 Cloudflare OAuth client. See [Publishing with your own
 accounts](../customer-publishing/) for the normal setup.
 
-## The steps in the card
+## What the card shows
 
-1. **Publisher ready**: the publisher has configured Cloudflare sign-in.
-2. **Sign in to Cloudflare**: you approve Typeroll's access on Cloudflare's
-   consent page and select the accounts it may use.
-3. **Choose account**: if you authorized one account, it is used. If you
-   authorized several, you choose one in the card.
-4. **Access verified**: Typeroll checks Cloudflare Pages access in the account,
-   because it creates each site's Pages project there.
-5. **Connected**: the account is saved for this Organization or Hosting Group.
+Not connected, the card shows **Connect Cloudflare**. You approve Typeroll's
+access on Cloudflare's consent page; Typeroll checks Cloudflare Pages access in
+the account you chose and saves it for this Organization or Hosting Group.
+Connected, its status line shows **Connected to _account_ ✓**, with **Reconnect
+Cloudflare** and **Disconnect Cloudflare** in its **…** menu. Disconnecting asks
+for confirmation first.
 
-Typeroll keeps the latest result for 24 hours, so a reload shows the same
-explanation. Only you see the result of your own sign-in and the accounts you
-authorized; other owners and admins see the connection once it is saved.
+After someone fixed something in Cloudflare, return to the card's tab: it
+checks again by itself. Typeroll keeps the latest result for 24 hours, so a
+reload shows the same explanation. Only you see the result of your own sign-in
+and the accounts you authorized; other owners and admins see the connection
+once it is saved.
 
-## Who can fix it
-
-Each reason starts with a **Who acts** label, followed by the reason itself.
-
-| Who acts                                                 | Who that is                                                                                   |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| You                                                      | The Typeroll organization owner or admin connecting Cloudflare                                |
-| Cloudflare account administrator                         | A Super Administrator of the Cloudflare account, who can change members' roles                |
-| Typeroll publisher                                       | The operator of this Typeroll installation (Typeroll in Cloud)                                |
-| Owner or admin of the Organization that uses the account | An owner or admin of the other Typeroll Organization that already uses the Cloudflare account |
+In the reasons below, **You** is the Typeroll owner or admin connecting
+Cloudflare, a **Cloudflare account administrator** is a Super Administrator of
+the account, the **Typeroll publisher** is the operator of this installation
+(Typeroll in Cloud), and an **owner or admin of the Organization that uses the
+account** belongs to the other Typeroll Organization that already uses it.
 
 ## Choosing between several accounts
 
 If you select more than one account on Cloudflare's consent page, the card
-lists them with their status and asks you to choose. Typeroll does not choose
+lists them and asks you to choose. Typeroll does not choose
 for you, even when only one of them has Pages access: the account you connect
 hosts this Organization's sites, is reserved for this Organization, and a later
 reconnect must use the same account. An account that cannot be used shows its
@@ -128,8 +123,8 @@ sites to it with a hosting migration (see
 Pages in the account. Typeroll creates each site's Pages project there, so your
 role in the account must include Cloudflare Pages, for example **Administrator**
 or **Cloudflare Pages Admin**. The card links to the account's members page,
-where a Super Administrator changes your role. Then select **Check again**
-within an hour of signing in, or connect again. Projects that Wrangler deployed
+where a Super Administrator changes your role. Then return to the card: it
+checks again by itself within an hour of signing in. Later, connect again. Projects that Wrangler deployed
 as Workers with static assets do not matter: Typeroll only needs Pages access.
 
 ### `claimed_by_other_organization`

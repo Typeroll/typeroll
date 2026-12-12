@@ -20,7 +20,7 @@
 import { ConnectionError, getConnection, type Connection } from './connections';
 import { githubConfiguration } from './github-config';
 import {
-  evaluateInstallations, installationConfigurationBlockers, installationIdHint, pendingGithubInstallation, storeGithubSelection, unusableBlocker,
+  dependentRepositoryCheck, evaluateInstallations, installationConfigurationBlockers, installationIdHint, pendingGithubInstallation, storeGithubSelection, unusableBlocker,
   type GithubChoice,
 } from './github-connection';
 import {
@@ -76,7 +76,7 @@ export async function recheckGithubDiagnosis(actor: GithubRecheckActor, options:
   if (!user) {
     // Without a sign-in within the hour the person's role cannot be checked. Keep the explanation and ask for a sign-in.
     const current = await currentGithubDiagnosis(actor.orgId, viewer);
-    const next = { ...current, checked_at: new Date(now).toISOString(), primary_action: { kind: 'sign_in', label: 'Sign in to GitHub to check again' } } satisfies GithubConnectionDiagnosis;
+    const next = { ...current, checked_at: new Date(now).toISOString(), primary_action: { kind: 'sign_in', label: 'Continue on GitHub' } } satisfies GithubConnectionDiagnosis;
     if (stored?.user_id === actor.userId && stored.revision === connection.revision) {
       await recordGithubDiagnosis(actor.orgId, next, { userId: actor.userId, recheckedAt: now, expectedSequence: sequence });
     }
@@ -102,7 +102,13 @@ async function checkConnected(actor: GithubRecheckActor, connection: Connection,
     const installation = await app(`/app/installations/${encodeURIComponent(saved.installation_id)}`, { missing: true });
     if (!installation) blockers.push(githubBlocker('no_installation'));
     else if (String(installation.account?.id) !== saved.account_id) blockers.push(githubBlocker('revision_conflict', { retry: 'recheck' }));
-    else row.blockers.push(...await installationConfigurationBlockers(installation, context, async () => (await app('/app'))?.permissions ?? null));
+    else {
+      // A selected installation must still reach every existing repository the organization's sites use.
+      const client = async () => createProviderClient('GitHub', (await app(`/app/installations/${encodeURIComponent(saved.installation_id)}/access_tokens`,
+        { method: 'POST', body: {} })).token, fetchImpl);
+      row.blockers.push(...await installationConfigurationBlockers(installation, context, async () => (await app('/app'))?.permissions ?? null,
+        dependentRepositoryCheck(actor.orgId, connection, account, installation, client)));
+    }
   } catch (error) {
     blockers.push((error as { status?: number }).status === 401 ? githubBlocker('publisher_app_misconfigured', { detail: 'GitHub rejected the App credentials' }) : blockerFromError(error, context));
   }
@@ -159,6 +165,7 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
     membership: async installation => (await installationClient(String(installation.id)))(
       `/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
     appPermissions: async () => (await app('/app'))?.permissions ?? null,
+    installationClient: installation => installationClient(String(installation.id)),
   });
   // A named account is explained only when the person proves they own it. Otherwise it gets one answer,
   // whether or not the App is installed there, so the check reveals nothing about another organization.
@@ -179,7 +186,7 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   const shown = new Set(evaluated.map(row => row.installation_id));
   const choices = evaluation.choices.filter(choice => shown.has(choice.installation_id));
   // Nothing can be connected: the person's own next step is to choose or install on an account they own.
-  if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ ownsAny: evaluated.some(row => evaluation.owned.includes(row.installation_id)) }, Boolean(chosenId)));
+  if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ installations: evaluated, owned: evaluation.owned }, Boolean(chosenId)));
   // The person installed the App on an account they own, but GitHub never returned to the callback for the
   // installation they started here: the publisher's App probably has no Setup URL. The person can still continue.
   const installStartedAt = evaluation.ownsAny ? await pendingGithubInstallation(actor) : null;

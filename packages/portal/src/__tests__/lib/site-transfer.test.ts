@@ -670,6 +670,15 @@ describe('path coverage', () => {
     const unknown = [...found].filter(([name]) => !(name in SITE_COLLECTIONS)).map(([name, file]) => `${name} (${file})`);
     expect(unknown).toEqual([]);
   });
+
+  it('knows the collections built by path helpers', async () => {
+    const { collectionHandling } = await import('../../lib/site-transfer/registry');
+    const { transferPath } = await import('../../lib/media/transfer');
+    const site = 'organizations/org/sites/site';
+    for (const full of [transferPath(site, 'storage:acct:bucket:media')]) {
+      expect(collectionHandling(full.slice(site.length + 1), 'follow'), full).not.toBe('unknown');
+    }
+  });
 });
 
 describe('backup, verification and removal from the source', () => {
@@ -955,6 +964,41 @@ describe('backup, verification and removal from the source', () => {
     expect(byKind(transfer)).toMatchObject({ bulk_redirects: { status: 'removed' }, pages_project: { status: 'remaining' } });
     expect(transfer.cleanup!.status).toBe('remaining');
     expect(transfer.cleanup!.next_run_at).not.toBeNull();
+  });
+
+  it('does not take a repository outside the selected repositories for deleted', async () => {
+    await publishedSource();
+    await upkeepSeams({ settled: true });
+    const { siteTransferCleanupRuntime } = await import('../../lib/site-transfer/upkeep');
+    const { generatedRepositoryDescription } = await import('../../lib/publishing/site-repository');
+    let selected = false;
+    const calls: string[] = [];
+    vi.spyOn(siteTransferCleanupRuntime, 'github').mockImplementation(async () => ({ owner: 'agency-gh', client: (async (route: string, options: { method?: string } = {}) => {
+      calls.push(`${options.method ?? 'GET'} ${route}`);
+      if (route.startsWith('/installation/repositories')) return { total_count: 1, repository_selection: 'selected', repositories: [] };
+      if (options.method === 'DELETE') return null;
+      return selected ? { description: generatedRepositoryDescription(SOURCE, SITE) } : null;
+    }) as never }));
+    const t = await tokens();
+    const id = (await propose(t.owner)).json.transfer.id;
+    expect((await acceptAndFinish(t.towner, id)).status).toBe(200);
+    const s = await store();
+    const { runSiteTransferUpkeep } = await import('../../lib/site-transfer/upkeep');
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    const now = Date.now();
+    const published = new Date(now + 60_000).toISOString();
+    await s.setDoc(`${paths.deploys(TARGET, SITE)}/d1`, { status: 'succeeded', environment: 'production', started_at: published, finished_at: published });
+    await s.setDoc(siteDomainConfigPath(TARGET, SITE), { active: { website_host: 'shop.example.test' } });
+    const item = (transfer: any) => transfer.cleanup.items.find((entry: any) => entry.kind === 'git_repository');
+    let transfer = await runSiteTransferUpkeep(id, { now: now + 120_000 });
+    expect(item(transfer)).toMatchObject({ status: 'remaining', message: expect.stringContaining('not among the repositories Typeroll can access in agency-gh'),
+      instruction: expect.stringContaining('add it to the repositories Typeroll can access') });
+    expect(calls).not.toContain('DELETE /repos/agency-gh/shop-site');
+    // Selected on GitHub: the next run deletes it.
+    selected = true;
+    transfer = await runSiteTransferUpkeep(id, { now: now + 240_000 });
+    expect(item(transfer)).toMatchObject({ status: 'removed' });
+    expect(calls).toContain('DELETE /repos/agency-gh/shop-site');
   });
 
   it('releases serving resources once the target serves the custom domain, then retires forwarding and the backup', async () => {

@@ -35,6 +35,10 @@ const DOCUMENTS = [
   doc('user_organizations/S/organizations/S', 'read', 'write'),
   doc('api_key_lookup/S', 'read', 'write', 'delete'),
   doc('org_share_index/S/shares/S', 'read', 'delete'),
+  // GitHub account claims, the progress of their backfill, and accounts several Organizations hold. Read-only:
+  // moving an account between Organizations is a decision for a person, never a document write.
+  doc('publishing_account_claims/S', 'read'),
+  doc('publishing_account_claim_conflicts/S', 'read'),
   // The operator's own Better Auth tables (its database lives here).
   doc('operator_auth_[a-z][a-z0-9_]*/S', 'read', 'write', 'delete'),
 ];
@@ -47,6 +51,7 @@ const COLLECTIONS = [
   'organizations/S/extensions/S/versions',
   'extension_catalog',
   'extension_admin_approvals',
+  'publishing_account_claim_conflicts',
   'operator_auth_[a-z][a-z0-9_]*',
 ].map(rx);
 

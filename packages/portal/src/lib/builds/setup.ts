@@ -10,6 +10,7 @@ import pagesRedirectLimits from '../../../../shared/src/pages-redirect-limits.mj
 import staticVerifier from './static-verifier.mjs?raw';
 import { ensureGithubMainBranch } from '../publishing/providers.mjs';
 import { createGithubRepository } from '../publishing/github-user';
+import { githubRepositoryPending, prepareGithubRepository } from '../publishing/github-repositories';
 import { randomBytes, randomUUID } from 'node:crypto';
 import uploaderPackage from './uploader-package.json?raw';
 import uploaderLock from './uploader-lock.json?raw';
@@ -121,8 +122,9 @@ export async function configureBuildEngine(org: string, input: Record<string, un
     const github = await githubInstallationClient({ ...ghConfig, installationId: config.installation_id, owner: config.owner });
     const repoPath = `/repos/${config.owner}/${current.runner_repo}`;
     const description = `Generated Typeroll organization build engine ${sha256(org).slice(0, 16)}`;
-    let repo = await github(repoPath, { missing: true });
-    if (!repo) repo = await createGithubRepository(org, github, git.github, { name: current.runner_repo, private: true, auto_init: true, description, has_issues: false, has_projects: false, has_wiki: false });
+    let repo = await prepareGithubRepository(github, { owner: config.owner, name: current.runner_repo,
+      create: () => createGithubRepository(org, github, git.github!, { name: current.runner_repo, private: true, auto_init: true, description, has_issues: false, has_projects: false, has_wiki: false }) });
+    if (!repo) throw githubRepositoryPending();
     const pilot = repo.description === 'Typeroll staging organization build qualification. Generated source only; not an active site publisher.' && worker.tags?.includes('typeroll-staging-build-qualification');
     if (!repo.private || repo.owner?.login !== config.owner || repo.archived || (repo.description !== description && !pilot)) throw new ConnectionError('The generated build repository belongs to another integration.', 409);
     repo = await ensureGithubMainBranch(github, { owner: config.owner, repo: current.runner_repo, repository: repo });
