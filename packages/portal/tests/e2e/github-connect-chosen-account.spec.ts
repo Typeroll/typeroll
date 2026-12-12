@@ -53,7 +53,7 @@ test('not connected: one sentence and one Connect GitHub button', async ({ page 
   const reloaded = page.waitForURL(/from=github/);
   await card.getByRole('button', { name: 'Connect GitHub', exact: true }).tap();
   await reloaded;
-  expect(submitted).toEqual({ action: 'install' });
+  expect(submitted).toEqual({ action: 'install', intent: 'connect' });
 });
 
 test('chosen account unusable: one sentence, one fixing button, technical details collapsed', async ({ page }) => {
@@ -134,7 +134,7 @@ test('back from GitHub without Typeroll’s state: the card checks by itself and
     ['diagnosis', 'POST', { action: 'recheck', installation_id: '191829604' }],
     ['github', 'POST', { installation_id: '191829604' }],
     ['github', 'DELETE', { revision: 'synthetic-revision' }],
-    ['github', 'POST', { action: 'install' }],
+    ['github', 'POST', { action: 'install', intent: 'change' }],
   ]);
   expect(errors).toEqual([]);
 });
@@ -155,6 +155,47 @@ test('back from GitHub without a recent sign-in: Continue on GitHub signs in bou
   await card.getByRole('button', { name: 'Continue on GitHub', exact: true }).tap();
   await expect.poll(() => submitted).toEqual({ chosen_installation_id: '191829604' });
   expect(checks).toBe(0);
+});
+
+test('back from GitHub to an account the page already showed: Continue names it', async ({ page }) => {
+  await authenticatePersona(page, 'owner');
+  // A crafted or stale setup return: the installation id alone names nothing, but this person's last check showed Pulsello.
+  await mockPublishing(page, { attempt: { recheck_available: false, installation_started_at: null },
+    current: () => ({ github_choices: [], github_diagnosis: diagnosis('sign_in_required', { github_user: null, installations: [pulsello], primary_action: { kind: 'install', label: 'Connect GitHub' } }) }) });
+  await page.route('**/api/orgs/publishing/github/diagnosis', route => route.fulfill({ json: {} }));
+  let submitted: unknown;
+  await page.route('**/api/orgs/publishing/github', route => { submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { authorization_url: '/app/settings/publishing?from=github' } }); });
+  await page.goto('/app/settings/publishing?github=installation_returned&installation_id=191829604');
+  const card = cardOf(page);
+  await expect(card.locator('[data-github-summary]')).toHaveText('One more step on GitHub connects the account you chose.');
+  expect(await visibleButtons(card)).toEqual(['Continue with Pulsello on GitHub']);
+  await card.getByRole('button', { name: 'Continue with Pulsello on GitHub', exact: true }).tap();
+  await expect.poll(() => submitted).toEqual({ chosen_installation_id: '191829604' });
+});
+
+test('account change outside Connect GitHub or Change: asked by name with Use and Keep', async ({ page }) => {
+  await authenticatePersona(page, 'owner');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const useAction = { kind: 'confirm_account_change', label: 'Use moveria-ab', installation_id: '555' };
+  const question = () => diagnosis('connected', { primary_action: useAction, installations: [pulsello,
+    { installation_id: '555', account: { login: 'moveria-ab', type: 'Organization', id: '777' }, usable: false,
+      blockers: [{ code: 'locked_to_account', who: 'you', message: 'Use moveria-ab instead of Pulsello?', action: useAction,
+        previous_account: { login: 'Pulsello', id: '203', type: 'Organization' }, dependent_sites: 0 }] }] });
+  let asked = true;
+  await mockPublishing(page, { current: () => ({ ...connectedPulsello, github_diagnosis: asked ? question() : connectedPulsello.github_diagnosis,
+    github_choices: asked ? [{ owner: 'moveria-ab', installation_id: '555', account_type: 'Organization', account_change: { from_account_id: '203', from_owner: 'Pulsello', dependent_sites: 0 } }] : [] }) });
+  const posts: unknown[] = [];
+  await page.route('**/api/orgs/publishing/github', route => { posts.push(route.request().postDataJSON()); asked = false;
+    return route.fulfill({ json: { connected: true } }); });
+  await page.goto('/app/settings/publishing#github');
+  const card = cardOf(page);
+  await expect(card.locator('[data-github-summary]')).toHaveText('Use moveria-ab instead of Pulsello?');
+  expect(await visibleButtons(card)).toEqual(['More GitHub options', 'Use moveria-ab', 'Keep Pulsello']);
+  await card.getByRole('button', { name: 'Use moveria-ab', exact: true }).tap();
+  await expect.poll(() => posts).toEqual([{ installation_id: '555', confirm_account_change: '203' }]);
+  expect(errors).toEqual([]);
 });
 
 test('account change with dependent sites: one question with Switch and Keep', async ({ page }) => {

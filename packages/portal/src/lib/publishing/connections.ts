@@ -12,6 +12,8 @@ export interface Connection {
   revision: string;
   status: 'connected' | 'disconnected';
   connected_at?: string;
+  /** When this Organization first connected its current GitHub account; kept across reconnects of the same account. */
+  first_connected_at?: string;
   connected_by?: string;
   github?: { app_id: string; installation_id: string; account_id: string; owner: string; account_type?: 'Organization' | 'User' };
   cloudflare?: { account_id: string; account_name: string; bucket: string; endpoint: string; public_base_url?: string; public_bucket?: string };
@@ -87,63 +89,183 @@ export function openCredentials<T>(orgId: string, provider: Provider, encrypted:
  */
 export async function claimAccount(orgId: string, provider: Provider, accountId: string): Promise<void> {
   const path = `publishing_account_claims/${provider}-${segment(accountId)}`;
-  // A connection saved before claims existed still holds its account.
-  if (provider === 'github') await backfillGithubClaims();
-  await getStore().createDocIfMissing(path, { org_id: orgId });
+  const claimed = () => new ConnectionError('This account is already connected to another Typeroll organization', 409, 'claimed_by_other_organization');
+  // A connection saved before claims existed still holds its account. Until every such connection has a claim,
+  // an unclaimed account is not claimed here: githubAccountHolder names its holder or asks to try again.
+  if (provider === 'github') {
+    const holder = await githubAccountHolder(accountId, orgId);
+    if (holder && holder !== orgId) throw claimed();
+  }
+  await getStore().createDocIfMissing(path, { org_id: orgId, claimed_at: new Date().toISOString() });
   const claim = await getStore().getDoc<{ org_id: string }>(path);
-  if (claim?.org_id !== orgId) throw new ConnectionError('This account is already connected to another Typeroll organization', 409, 'claimed_by_other_organization');
+  if (claim?.org_id !== orgId) throw claimed();
 }
 
 export const githubClaimPath = (accountId: string) => `publishing_account_claims/github-${segment(accountId)}`;
-/** Written once every Organization's GitHub connection has a claim. Never removed. */
+/**
+ * Progress of giving every GitHub connection saved before claims existed a claim: `scan`, then `decide`, then
+ * `complete`. Never removed. A document with `completed_at` and no `phase` is a completed run of an earlier release.
+ */
 export const GITHUB_CLAIMS_BACKFILL_PATH = 'publishing_account_claims/_github_connections_backfill_v1';
-const BACKFILL_PAGE = 200;
+/** Per account: one document per Organization whose saved connection names it, found by the scan. */
+export const GITHUB_CLAIM_CANDIDATES = 'publishing_account_claim_candidates';
+/**
+ * Accounts that more than one Organization holds: saved connections in several Organizations, or a claim held by
+ * another Organization than the one whose connection names the account. Read-only evidence for an operator; nothing
+ * is moved automatically. Readable through the operator API.
+ */
+export const GITHUB_CLAIM_CONFLICTS = 'publishing_account_claim_conflicts';
+export const githubClaimConflictPath = (accountId: string) => `${GITHUB_CLAIM_CONFLICTS}/github-${segment(accountId)}`;
+const candidatePath = (accountId: string) => `${GITHUB_CLAIM_CANDIDATES}/github-${segment(accountId)}`;
+const candidateOrganizations = (accountId: string) => `${candidatePath(accountId)}/organizations`;
+const SCAN_PAGE = 200;
+const DECIDE_PAGE = 100;
+const BACKFILL_LEASE_MS = 60_000;
+/** Steps a request runs when it finds the backfill unfinished; the scheduled sweep runs more. */
+export const GITHUB_BACKFILL_REQUEST_STEPS = 2;
+export const GITHUB_BACKFILL_SCHEDULED_STEPS = 50;
+
+export interface GithubClaimsBackfill {
+  phase?: 'scan' | 'decide' | 'complete';
+  /** The last Organization (scan) or account (decide) handled. */
+  cursor?: string;
+  /** Only the request holding an unexpired lease advances the backfill. */
+  lease?: { id: string; expires_at: number } | null;
+  started_at?: string;
+  completed_at?: string;
+  organizations?: number;
+  accounts?: number;
+  conflicts?: number;
+}
+interface ClaimCandidate { org_id: string; status: 'connected' | 'disconnected'; connected_at: string | null; first_connected_at: string | null }
+export interface GithubClaimConflict {
+  provider: 'github';
+  account_id: string;
+  /** The Organization the claim names now. It keeps the account until an operator moves it. */
+  claim_holder: string | null;
+  organizations: ClaimCandidate[];
+  detected_at: string;
+}
+
+const backfillComplete = (state: GithubClaimsBackfill | null) => Boolean(state && (state.phase === 'complete' || (!state.phase && state.completed_at)));
+const validOrgId = (id: string) => { try { segment(id); return true; } catch { return false; } };
+const numericAccount = (value: unknown): value is string => typeof value === 'string' && /^\d{1,20}$/.test(value);
+
+/**
+ * Which of several Organizations that saved the same account before claims existed keeps it: a connected one,
+ * then the earliest known connection (`first_connected_at`, written since this release; older connections only
+ * know their latest `connected_at`), then the lower Organization id.
+ */
+function byClaimPrecedence(a: ClaimCandidate, b: ClaimCandidate): number {
+  if ((a.status === 'connected') !== (b.status === 'connected')) return a.status === 'connected' ? -1 : 1;
+  const at = (candidate: ClaimCandidate) => candidate.first_connected_at ?? candidate.connected_at ?? '￿';
+  if (at(a) !== at(b)) return at(a) < at(b) ? -1 : 1;
+  return a.org_id < b.org_id ? -1 : a.org_id > b.org_id ? 1 : 0;
+}
 
 /**
  * The Typeroll Organization that holds a GitHub account, or null. Any Organization's saved GitHub connection,
  * connected or disconnected, holds its account, including connections saved before claims were written.
+ *
+ * While the backfill of those older connections is unfinished, an account without a claim is held by any other
+ * Organization the scan has found so far. Otherwise its holder is not known yet, and this throws
+ * `account_check_pending` (retry shortly) instead of guessing; claimed accounts and other providers are unaffected.
+ * `orgId` is the Organization asking: its own saved connection does not make the account held by someone else.
  */
-export async function githubAccountHolder(accountId: string): Promise<string | null> {
+export async function githubAccountHolder(accountId: string, orgId?: string): Promise<string | null> {
+  const store = getStore();
   const path = githubClaimPath(accountId);
-  const claim = await getStore().getDoc<{ org_id?: unknown }>(path);
-  if (typeof claim?.org_id === 'string') return claim.org_id;
-  await backfillGithubClaims();
-  const backfilled = await getStore().getDoc<{ org_id?: unknown }>(path);
-  return typeof backfilled?.org_id === 'string' ? backfilled.org_id : null;
+  const claimHolder = async () => { const claim = await store.getDoc<{ org_id?: unknown }>(path); return typeof claim?.org_id === 'string' ? claim.org_id : null; };
+  const claimed = await claimHolder();
+  if (claimed) return claimed;
+  const complete = await advanceGithubClaimsBackfill(GITHUB_BACKFILL_REQUEST_STEPS);
+  const after = await claimHolder();
+  if (after || complete) return after;
+  const found = (await store.listDocs<ClaimCandidate>(candidateOrganizations(accountId), { limit: 1000 }))
+    .filter(candidate => candidate.org_id !== orgId).sort(byClaimPrecedence);
+  if (found.length) return found[0].org_id;
+  throw new ConnectionError('Typeroll is still checking which organization uses this GitHub account. Try again in a minute.', 503, 'account_check_pending');
 }
 
 /**
- * Claims exist only for GitHub connections saved after claims were introduced. Before a GitHub claim is read or
- * written, give every Organization's saved GitHub connection a claim, once. Idempotent: an existing claim is never
- * replaced, and the marker is written only after a complete scan, so an interrupted run starts again. When several
- * Organizations saved the same account before claims existed, a connected one wins, then the earliest connection.
- * Concurrent runs are harmless; no promise is shared between requests (Workers forbid cross-request I/O).
+ * Claims exist only for GitHub connections saved after claims were introduced. This gives every Organization's
+ * saved GitHub connection a claim, in bounded steps that resume where the last one stopped: `scan` pages through
+ * the Organizations and records which ones name each account, then `decide` writes one claim per account by
+ * byClaimPrecedence and records conflicts. An existing claim is never replaced and nothing is transferred.
+ * A lease lets one request at a time advance it; requests and the scheduled sweep both do. Returns whether the
+ * backfill is complete. No promise is shared between requests (Workers forbid cross-request I/O).
  */
-export async function backfillGithubClaims(): Promise<void> {
+export async function advanceGithubClaimsBackfill(steps = GITHUB_BACKFILL_REQUEST_STEPS): Promise<boolean> {
   const store = getStore();
-  if (await store.getDoc(GITHUB_CLAIMS_BACKFILL_PATH)) return;
-  const holders = new Map<string, { orgId: string; connected: boolean; at: string }>();
-  let after = '';
-  for (;;) {
-    const page = await store.listDocs<{ id: string }>('organizations', { startAfterId: after, limit: BACKFILL_PAGE });
-    const ids = page.map(org => org.id).filter(id => { try { segment(id); return true; } catch { return false; } });
-    const connections = await getDocuments<Connection>(ids.map(id => connectionPath(id, 'github')));
-    connections.forEach((connection, index) => {
-      const accountId = connection?.github?.account_id;
-      if (typeof accountId !== 'string' || !/^\d{1,20}$/.test(accountId)) return;
-      const candidate = { orgId: ids[index], connected: connection!.status === 'connected', at: connection!.connected_at ?? '\uffff' };
-      const current = holders.get(accountId);
-      const better = !current || (candidate.connected !== current.connected ? candidate.connected
-        : candidate.at !== current.at ? candidate.at < current.at : candidate.orgId < current.orgId);
-      if (better) holders.set(accountId, candidate);
-    });
-    if (page.length < BACKFILL_PAGE) break;
-    after = page[page.length - 1].id;
+  const initial = await store.getDoc<GithubClaimsBackfill>(GITHUB_CLAIMS_BACKFILL_PATH);
+  if (backfillComplete(initial)) return true;
+  if (!initial) {
+    await store.createDocIfMissing(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: null, started_at: new Date().toISOString(),
+      organizations: 0, accounts: 0, conflicts: 0 } satisfies GithubClaimsBackfill);
   }
-  for (const [accountId, holder] of holders) {
-    await store.createDocIfMissing(githubClaimPath(accountId), { org_id: holder.orgId, backfilled_at: new Date().toISOString() });
+  const id = randomUUID();
+  const lease = () => ({ id, expires_at: Date.now() + BACKFILL_LEASE_MS });
+  const held = await store.compareAndUpdateDoc<GithubClaimsBackfill>(GITHUB_CLAIMS_BACKFILL_PATH,
+    state => !backfillComplete(state) && (!state.lease || state.lease.expires_at <= Date.now()), { lease: lease() });
+  // Another request is advancing it, or it just completed.
+  if (!held) return backfillComplete(await store.getDoc<GithubClaimsBackfill>(GITHUB_CLAIMS_BACKFILL_PATH));
+  let state: GithubClaimsBackfill = { ...held, phase: held.phase ?? 'scan' };
+  try {
+    for (let step = 0; step < steps && state.phase !== 'complete'; step++) {
+      const next = state.phase === 'decide' ? await decideGithubClaims(state) : await scanGithubConnections(state);
+      // Only the lease holder records progress; a run whose lease expired stops, and the next one repeats its step.
+      if (!await store.compareAndUpdateDoc<GithubClaimsBackfill>(GITHUB_CLAIMS_BACKFILL_PATH, value => value.lease?.id === id, { ...next, lease: lease() })) return false;
+      state = { ...state, ...next };
+    }
+  } finally {
+    await store.compareAndUpdateDoc<GithubClaimsBackfill>(GITHUB_CLAIMS_BACKFILL_PATH, value => value.lease?.id === id, { lease: null });
   }
-  await store.createDocIfMissing(GITHUB_CLAIMS_BACKFILL_PATH, { completed_at: new Date().toISOString(), accounts: holders.size });
+  return state.phase === 'complete';
+}
+
+/** One page of Organizations: record each saved GitHub connection as a candidate for its account. Idempotent. */
+async function scanGithubConnections(state: GithubClaimsBackfill): Promise<Partial<GithubClaimsBackfill>> {
+  const store = getStore();
+  const page = await store.listDocs<{ id: string }>('organizations', { startAfterId: state.cursor ?? '', limit: SCAN_PAGE });
+  const ids = page.map(org => org.id).filter(validOrgId);
+  const connections = await getDocuments<Connection>(ids.map(id => connectionPath(id, 'github')));
+  for (const [index, connection] of connections.entries()) {
+    const accountId = connection?.github?.account_id;
+    if (!numericAccount(accountId)) continue;
+    await store.createDocIfMissing(candidatePath(accountId), { provider: 'github', account_id: accountId });
+    await store.setDoc(`${candidateOrganizations(accountId)}/${ids[index]}`, { org_id: ids[index], status: connection!.status === 'connected' ? 'connected' : 'disconnected',
+      connected_at: connection!.connected_at ?? null, first_connected_at: connection!.first_connected_at ?? null } satisfies ClaimCandidate);
+  }
+  const organizations = (state.organizations ?? 0) + page.length;
+  return page.length < SCAN_PAGE ? { phase: 'decide', cursor: '', organizations } : { cursor: page[page.length - 1].id, organizations };
+}
+
+/** One page of accounts: claim each for its first candidate unless claimed already, and record conflicts. Idempotent. */
+async function decideGithubClaims(state: GithubClaimsBackfill): Promise<Partial<GithubClaimsBackfill>> {
+  const store = getStore();
+  const page = await store.listDocs<{ account_id?: unknown }>(GITHUB_CLAIM_CANDIDATES, { startAfterId: state.cursor ?? '', limit: DECIDE_PAGE });
+  let accounts = state.accounts ?? 0, conflicts = state.conflicts ?? 0;
+  const now = new Date().toISOString();
+  for (const entry of page) {
+    if (!numericAccount(entry.account_id)) continue;
+    const accountId = entry.account_id;
+    const candidates = (await store.listDocs<ClaimCandidate>(candidateOrganizations(accountId), { limit: 1000 })).sort(byClaimPrecedence);
+    if (!candidates.length) continue;
+    accounts++;
+    const path = githubClaimPath(accountId);
+    await store.createDocIfMissing(path, { org_id: candidates[0].org_id, backfilled_at: now });
+    const holder = (await store.getDoc<{ org_id?: unknown }>(path))?.org_id;
+    const claimHolder = typeof holder === 'string' ? holder : null;
+    const holders = new Set([...candidates.map(candidate => candidate.org_id), ...(claimHolder ? [claimHolder] : [])]);
+    if (holders.size > 1) {
+      conflicts++;
+      await store.setDoc(githubClaimConflictPath(accountId), { provider: 'github', account_id: accountId, claim_holder: claimHolder,
+        organizations: candidates.map(({ org_id, status, connected_at, first_connected_at }) => ({ org_id, status, connected_at, first_connected_at })),
+        detected_at: now } satisfies GithubClaimConflict);
+    }
+  }
+  return page.length < DECIDE_PAGE ? { phase: 'complete', cursor: '', completed_at: now, accounts, conflicts }
+    : { cursor: page[page.length - 1].id, accounts, conflicts };
 }
 
 export async function saveConnection(orgId: string, provider: Provider, revision: string, data: Partial<Connection>, groupId = 'default'): Promise<void> {

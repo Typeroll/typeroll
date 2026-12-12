@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import type { APIRoute } from 'astro';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { backfillGithubClaims, claimAccount, disconnect, getConnection, GITHUB_CLAIMS_BACKFILL_PATH, githubAccountHolder, openCredentials, saveConnection } from '../../lib/publishing/connections';
+import { advanceGithubClaimsBackfill, claimAccount, disconnect, getConnection, GITHUB_CLAIMS_BACKFILL_PATH, githubAccountHolder, githubClaimConflictPath, openCredentials, saveConnection } from '../../lib/publishing/connections';
 import {
   dismissGithubChoice, finishGithubConnection, githubChoices, githubSetup, resumeGithubInstallation, selectGithubOrganization,
   startGithubConnection, startGithubInstallation,
@@ -64,8 +64,8 @@ function providerFetch(overrides: Record<string, unknown> = {}) {
 }
 const installations = (...items: unknown[]) => ({ '/user/installations?per_page=100&page=1': { installations: items } });
 
-async function attempt(overrides: Record<string, unknown> = {}) {
-  const started = await startGithubConnection(session);
+async function attempt(overrides: Record<string, unknown> = {}, options: { intent?: 'connect' | 'change' } = {}) {
+  const started = await startGithubConnection(session, '', options);
   const input = { browser: started.browser, state: new URL(started.url).searchParams.get('state')!, code: 'synthetic-code' };
   try { return { result: await finishGithubConnection(session, input, providerFetch(overrides)), error: null }; }
   catch (error) { return { result: null, error: error as Error & { code?: string; diagnosis?: GithubConnectionDiagnosis } }; }
@@ -434,19 +434,80 @@ describe('GitHub connection diagnosis', () => {
     expect(openCredentials<{ access_token: string }>('default', 'github', connection.encrypted_credentials!).access_token).toBe('synthetic-renewed-token');
   });
 
-  it('switches to another account silently while no site depends on the previous one', async () => {
+  it('switches to another account silently after Change while nothing depends on the previous one', async () => {
     expect((await attempt()).result).toBe('connected');
     const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
     const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
     // A site without a repository or a deployment does not depend on the account.
     await getStore().setDoc('organizations/default/sites/draft', { name: 'Draft' });
     await getStore().setDoc('organizations/default/sites/hosted', { name: 'Hosted', publishing_mode: 'hosted', git_repository: 'not-ours' });
-    expect((await attempt(secondProvider)).result).toBe('connected');
+    // A disabled build engine, and a transfer whose repository was already removed, do not either.
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'disabled', installation_id: '34' });
+    await getStore().setDoc('site_transfers/t-done', { source_org_id: 'default', status: 'completed', cleanup: { status: 'clean',
+      plan: { git_repository: { owner: 'owned-org', name: 'old', installation_id: '34' } }, items: [{ kind: 'git_repository', status: 'removed' }] } });
+    expect((await attempt(secondProvider, { intent: 'change' })).result).toBe('connected');
     expect(await getConnection('default', 'github')).toMatchObject({ status: 'connected', github: { owner: 'second-org', account_id: '57' } });
     expect(await stored()).toMatchObject({ outcome: 'connected', blockers: [] });
     // Both claims stay with this organization.
     await expect(claimAccount('another-org', 'github', '56')).rejects.toThrow('another Typeroll organization');
     await expect(claimAccount('another-org', 'github', '57')).rejects.toThrow('another Typeroll organization');
+  });
+
+  it('asks by name before switching accounts in any flow but Connect GitHub or Change', async () => {
+    expect((await attempt()).result).toBe('connected');
+    const connectedAt = (await getConnection('default', 'github')).first_connected_at;
+    expect(connectedAt).toBeTruthy();
+    // Reconnecting the same account keeps its first connection time.
+    expect((await attempt()).result).toBe('connected');
+    expect((await getConnection('default', 'github')).first_connected_at).toBe(connectedAt);
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    // Reconnect, Try again or a crafted link carry no intent: nothing depends on owned-org, but the person is asked.
+    expect((await attempt(secondProvider)).result).toBe('select');
+    const question = (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
+    expect(question).toMatchObject({ code: 'locked_to_account', message: 'Use second-org instead of owned-org?', dependent_sites: 0,
+      action: { kind: 'confirm_account_change', label: 'Use second-org', installation_id: '35' } });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+    const fetcher = providerFetch(secondProvider);
+    await expect(selectGithubOrganization(session, '35', fetcher)).rejects.toMatchObject({ code: 'account_change_confirmation_required' });
+    await selectGithubOrganization(session, '35', fetcher, { confirmAccountChange: '56' });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'second-org' });
+    expect((await getConnection('default', 'github')).first_connected_at).not.toBe(connectedAt);
+    // Saving enforces it too: a stored choice from a start without intent never switches unconfirmed.
+    await getStore().setDoc('organizations/default/publishing_authorizations/github_selection', { user_id: 'dev-user', github_user: { id: 78, login: 'synthetic-owner' },
+      revision: (await getConnection('default', 'github')).revision, identity_verified_at: Date.now(), expires_at: Date.now() + 60_000, consumed: false,
+      choices: [{ owner: 'owned-org', installation_id: '34', account_id: '56', account_type: 'Organization' }], encrypted_tokens: null });
+    await expect(selectGithubOrganization(session, '34', providerFetch())).rejects.toMatchObject({ code: 'locked_to_account' });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'second-org' });
+    // The intent of Connect GitHub survives the installation page: install grant, setup return, sign-in.
+    const installed = await startGithubInstallation(session, { intent: 'connect' });
+    const resumed = await resumeGithubInstallation(session, { state: new URL(installed.url).searchParams.get('state')!, browser: installed.browser, installationId: '34' });
+    expect(resumed).toMatchObject({ intent: 'connect', installationId: '34' });
+    const started = await startGithubConnection(session, '', { installationId: '34', intent: resumed.intent });
+    expect(await finishGithubConnection(session, { state: new URL(started.url).searchParams.get('state')!, browser: started.browser, code: 'synthetic-code' }, providerFetch())).toBe('connected');
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+  });
+
+  it('counts a bound build engine, transfer cleanup and a deletion in progress as depending on the previous account', async () => {
+    expect((await attempt()).result).toBe('connected');
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    const ask = async () => {
+      expect((await attempt(secondProvider, { intent: 'change' })).result).toBe('select');
+      return (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
+    };
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'ready', installation_id: '34' });
+    expect(await ask()).toMatchObject({ message: 'Switch to second-org? The GitHub build engine runs in owned-org.', dependent_sites: 0, build_engine: true,
+      action: { label: 'Switch' } });
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'disabled', installation_id: '34',
+      previous: { status: 'ready', installation_id: '34' } });
+    expect(await ask()).toMatchObject({ build_engine: true });
+    await getStore().deleteDoc('organizations/default/publishing_private/github_build_engine');
+    await getStore().setDoc('site_transfers/t-waiting', { source_org_id: 'default', status: 'completed', cleanup: { status: 'waiting_for_target',
+      plan: { git_repository: { owner: 'owned-org', name: 'left', installation_id: '34' } }, items: [{ kind: 'git_repository', status: 'waiting' }] } });
+    await getStore().setDoc('organizations/default/sites/leaving', { name: 'Leaving', lifecycle: { status: 'archived', deletion: { status: 'in_progress' } } });
+    expect(await ask()).toMatchObject({ message: 'Switch to second-org? 2 sites keep their repositories in owned-org.', dependent_sites: 2 });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
   });
 
   it('asks one question before switching away from an account that sites depend on', async () => {
@@ -921,25 +982,98 @@ describe('GitHub accounts saved before claims existed', () => {
     expect((await getConnection('default', 'github')).status).toBe('disconnected');
   });
 
-  it('backfills idempotently: a claim is never replaced, and a connected organization wins an old tie', async () => {
+  it('backfills idempotently: a claim is never replaced, a connected organization wins an old tie, and conflicts are recorded', async () => {
     await legacy('autopilot-sverige-ab-4', '60662805', 'disconnected', '2026-01-01T00:00:00.000Z');
     await getStore().setDoc('organizations/third', { name: 'Third' });
     await legacy('third', '60662805', 'connected', '2026-10-01T00:00:00.000Z');
     await getStore().setDoc('organizations/default/publishing_connections/github', { status: 'disconnected', revision: 'r',
       github: { app_id: '12', installation_id: '191829604', account_id: '203', owner: 'Pulsello' } });
     await getStore().setDoc('publishing_account_claims/github-999', { org_id: 'someone-else' });
-    await backfillGithubClaims();
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
     expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toMatchObject({ org_id: 'third' });
     expect(await getStore().getDoc('publishing_account_claims/github-203')).toMatchObject({ org_id: 'default' });
-    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ accounts: 2 });
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'complete', accounts: 2, conflicts: 1, organizations: 3, lease: null });
+    // Both Organizations that saved bootingbots are reported with the claim holder; nothing is moved.
+    expect(await getStore().getDoc(githubClaimConflictPath('60662805'))).toMatchObject({ account_id: '60662805', claim_holder: 'third',
+      organizations: [{ org_id: 'third', status: 'connected' }, { org_id: 'autopilot-sverige-ab-4', status: 'disconnected' }] });
+    expect(await getStore().getDoc(githubClaimConflictPath('203'))).toBeNull();
     const before = await getStore().getDoc('publishing_account_claims/github-60662805');
     // Later changes never move a claim, and the scan runs once.
     await legacy('autopilot-sverige-ab-4', '60662805', 'connected');
-    await backfillGithubClaims();
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
     expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toEqual(before);
     expect(await getStore().getDoc('publishing_account_claims/github-999')).toMatchObject({ org_id: 'someone-else' });
     expect(await githubAccountHolder('60662805')).toBe('third');
     expect(await githubAccountHolder('424242')).toBeNull();
+  });
+
+  it('prefers the earliest known first connection, and reports a claim held by an Organization without the connection', async () => {
+    await getStore().setDoc('organizations/third', { name: 'Third' });
+    await getStore().setDoc('organizations/autopilot-sverige-ab-4/publishing_connections/github', { status: 'connected', revision: 'a', connected_at: '2026-01-05T00:00:00.000Z',
+      github: { app_id: '12', installation_id: '160961505', account_id: '60662805', owner: 'bootingbots', account_type: 'User' } });
+    // Reconnected later, but first connected earlier.
+    await getStore().setDoc('organizations/third/publishing_connections/github', { status: 'connected', revision: 't', connected_at: '2026-11-01T00:00:00.000Z',
+      first_connected_at: '2026-01-01T00:00:00.000Z', github: { app_id: '12', installation_id: '160961505', account_id: '60662805', owner: 'bootingbots', account_type: 'User' } });
+    await getStore().setDoc('organizations/default/publishing_connections/github', { status: 'connected', revision: 'd', connected_at: '2026-02-01T00:00:00.000Z',
+      github: { app_id: '12', installation_id: '7', account_id: '700', owner: 'Seven' } });
+    await getStore().setDoc('publishing_account_claims/github-700', { org_id: 'someone-else' });
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
+    expect(await githubAccountHolder('60662805')).toBe('third');
+    expect(await getStore().getDoc(githubClaimConflictPath('700'))).toMatchObject({ claim_holder: 'someone-else', organizations: [{ org_id: 'default' }] });
+  });
+
+  it('runs in bounded, resumable steps over many organizations under a lease, never guessing an unclaimed account', async () => {
+    const ids = Array.from({ length: 1205 }, (_, index) => `org-${String(index).padStart(4, '0')}`);
+    for (const id of ids) await getStore().setDoc(`organizations/${id}`, { name: id });
+    // Two more Organizations (default, autopilot-sverige-ab-4) sort first. Early in the order: account 1001 in org-0003. Late in the order: bootingbots in org-1200 and account 1002 in org-1204.
+    await legacy('org-0003', '1001', 'connected');
+    await legacy('org-1200', '60662805', 'disconnected');
+    await legacy('org-1204', '1002', 'connected');
+    await getStore().setDoc('publishing_account_claims/github-5005', { org_id: 'default' });
+    // Another request holds the lease: this one does nothing and waits for it.
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: { id: 'other', expires_at: Date.now() + 60_000 }, organizations: 0, accounts: 0, conflicts: 0 });
+    expect(await advanceGithubClaimsBackfill(1)).toBe(false);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ cursor: '', lease: { id: 'other' } });
+    // A partial backfill: a claimed account is unaffected, an account another Organization saved is held, an account
+    // nobody has scanned yet is neither offered nor claimed.
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: null, organizations: 0, accounts: 0, conflicts: 0 });
+    expect(await advanceGithubClaimsBackfill(1)).toBe(false);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'scan', cursor: 'org-0197', organizations: 200, lease: null });
+    await getStore().updateDoc(GITHUB_CLAIMS_BACKFILL_PATH, { lease: { id: 'other', expires_at: Date.now() + 60_000 } }); // held elsewhere again
+    expect(await githubAccountHolder('5005', 'default')).toBe('default');
+    expect(await githubAccountHolder('1001', 'default')).toBe('org-0003');
+    await expect(claimAccount('default', 'github', '1001')).rejects.toMatchObject({ code: 'claimed_by_other_organization' });
+    await expect(githubAccountHolder('60662805', 'default')).rejects.toMatchObject({ code: 'account_check_pending' });
+    await expect(claimAccount('default', 'github', '60662805')).rejects.toMatchObject({ code: 'account_check_pending' });
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toBeNull();
+    // The Organization that saved an account is not answered by its own record either, until the scan is complete.
+    await expect(githubAccountHolder('1001', 'org-0003')).rejects.toMatchObject({ code: 'account_check_pending' });
+    // An expired lease is taken over. Each request does a bounded amount of work, resuming from the cursor.
+    await getStore().updateDoc(GITHUB_CLAIMS_BACKFILL_PATH, { lease: { id: 'other', expires_at: Date.now() - 1 } });
+    const listed = vi.spyOn(getStore(), 'listDocs');
+    expect(await advanceGithubClaimsBackfill()).toBe(false);
+    expect(listed.mock.calls.filter(([collection]) => collection === 'organizations')).toHaveLength(2);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'scan', cursor: 'org-0597', organizations: 600 });
+    listed.mockRestore();
+    let requests = 0;
+    while (!await advanceGithubClaimsBackfill()) requests++;
+    expect(requests).toBeGreaterThanOrEqual(2);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'complete', organizations: 1207, accounts: 3, conflicts: 0, lease: null });
+    expect(await githubAccountHolder('60662805', 'default')).toBe('org-1200');
+    expect(await githubAccountHolder('1002', 'default')).toBe('org-1204');
+    expect(await githubAccountHolder('1001', 'org-0003')).toBe('org-0003');
+    expect(await githubAccountHolder('424242', 'default')).toBeNull();
+  }, 60_000);
+
+  it('asks to try again, without connecting, while the account cannot be checked yet', async () => {
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: { id: 'other', expires_at: Date.now() + 60_000 } });
+    const error = await signIn();
+    expect(error).toMatchObject({ code: 'account_check_pending' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    const diagnosis = await stored();
+    expect(diagnosis.installations[0].blockers.map(item => item.code)).toEqual(['account_check_pending']);
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'sign_in', label: 'Try again' });
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toBeNull();
   });
 
   it('still connects an account nobody holds', async () => {

@@ -27,12 +27,19 @@ setup.
 ## Changing the account
 
 A connected card shows **Connected to _account_ ✓** and a **Change** link,
-which opens GitHub's page for choosing an account. If no published site uses
-the current account, Typeroll switches to the account you choose. If sites do,
-the card asks one question, for example _Switch to moveria-ab? 3 sites keep
-their repositories in Pulsello._ **Switch** creates new repositories in the new
+which opens GitHub's page for choosing an account. If nothing uses the current
+account, Typeroll switches to the account you choose. Something uses it when a
+site has a repository or a deployment in it, a site transfer or deletion is
+still working on such a site, or the GitHub build engine runs there. Then the
+card asks one question, for example _Switch to moveria-ab? 3 sites keep their
+repositories in Pulsello._ **Switch** creates new repositories in the new
 account; existing repositories stay where they are. **Keep Pulsello** changes
 nothing.
+
+Only **Connect GitHub** and **Change** switch without a question. Any other way
+back from GitHub, such as **Try again**, **Reconnect** or **Continue on
+GitHub**, asks by name first, for example _Use moveria-ab instead of Pulsello?_
+with **Use moveria-ab** and **Keep Pulsello**.
 
 **Disconnect GitHub** is in the card's **…** menu and asks for confirmation
 first. Sites can then no longer publish or get new repositories until GitHub is
@@ -92,9 +99,11 @@ authorized for it. Select **Sign in with single sign-on**.
 ### `locked_to_account`
 
 You chose another account than the one this Typeroll organization publishes
-with, and published sites depend on the current account. The card asks
-whether to switch; see [Changing the account](#changing-the-account). When no
-published site depends on it, Typeroll switches without asking.
+with. The card asks whether to switch when something uses the current account,
+or when you did not start with **Connect GitHub** or **Change**; see
+[Changing the account](#changing-the-account). In the API, `dependent_sites`
+counts the sites and `build_engine` is `true` when the GitHub build engine runs
+in the current account.
 
 ### `claimed_by_other_organization`
 
@@ -105,6 +114,18 @@ organization holds an account. If you are a member of that organization, the
 card names it: publish those sites from there. Otherwise select **Choose another
 account**. To move the account, ask the publisher (Typeroll support in Typeroll
 Cloud). Typeroll never offers an account that another organization uses.
+
+When several organizations saved the same account before Typeroll recorded
+holders, the account stays with one of them: a connected one first, then the
+one that connected it earliest. For connections saved before Typeroll recorded
+the first connection time, that is the latest connection time. The publisher
+sees every such account in its operator records; nothing is moved without them.
+
+### `account_check_pending`
+
+Typeroll is still checking which organizations connected this account before it
+recorded holders. This happens briefly after an update and only for an account
+that no organization holds yet. Nothing changed. Try again in a minute.
 
 ## Installation and permissions
 
@@ -210,7 +231,8 @@ The response contains `diagnosis` and `connect_url`. `diagnosis` has `outcome`,
 `usable` and `blockers`. A person's unfinished attempt stays in their own card.
 Each blocker has `code`, `who` (`you`, `github_owner`, `publisher` or
 `typeroll_admin`), a one-sentence `message`, an optional `detail` and one
-`action`. An account change adds `previous_account` and `dependent_sites`. Link
+`action`. An account change adds `previous_account`, `dependent_sites` and,
+when the build engine runs in the previous account, `build_engine`. Link
 actions point to `https://github.com/` or this documentation. Sign-in,
 installation and account changes happen in a browser at `connect_url`; an API
 key cannot act as a person on GitHub. No tokens or GitHub responses are

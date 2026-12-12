@@ -309,13 +309,16 @@ a GitHub account still belongs to one Organization. See
 ### Connect a different GitHub account
 
 Select **Change** in the GitHub card and choose the other account on GitHub. If
-no published site uses the current account, Typeroll switches. If sites do, the
-card asks one question, such as _Switch to moveria-ab? 3 sites keep their
+nothing uses the current account, Typeroll switches. If sites, a site transfer
+or deletion still in progress, or the GitHub build engine do, the card asks one
+question, such as _Switch to moveria-ab? 3 sites keep their
 repositories in Pulsello._ **Switch** creates new repositories in the new
 account; existing repositories stay in the previous account and are not moved,
 and sites that publish from them may need to be set up again. **Keep _account_**
-changes nothing. An account another Typeroll Organization uses is never
-offered, also when it was connected there before this rule existed.
+changes nothing. Only **Connect GitHub** and **Change** switch without a
+question; any other way back from GitHub asks by name first, such as _Use
+moveria-ab instead of Pulsello?_ An account another Typeroll Organization uses
+is never offered, also when it was connected there before this rule existed.
 
 ### Approve a GitHub permission update
 

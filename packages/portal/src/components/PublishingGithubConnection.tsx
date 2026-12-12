@@ -24,6 +24,14 @@ const HELP = 'https://typeroll.com/docs/guides/github-troubleshooting/';
 const CONNECT: GithubDiagnosisAction = { kind: 'install', label: 'Connect GitHub' };
 const TRY_AGAIN: GithubDiagnosisAction = { kind: 'install', label: 'Try again' };
 const CONTINUE: GithubDiagnosisAction = { kind: 'sign_in', label: 'Continue on GitHub' };
+/** The account of an installation this page already showed: the saved connection, or an account in this person's diagnosis. */
+function knownInstallationName(installationId: string, diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>,
+  saved: { github?: { installation_id?: string; owner: string; account_type?: 'Organization' | 'User' } | null }) {
+  const row = diagnosis.installations.find(item => item.installation_id === installationId);
+  if (row) return row.account.type === 'User' ? `@${row.account.login}` : row.account.login;
+  const github = saved.github;
+  return github && github.installation_id === installationId ? (github.account_type === 'User' ? `@${github.owner}` : github.owner) : '';
+}
 const SESSION_EXPIRED: GithubBlocker = { code: 'session_expired', who: 'you',
   message: 'You were signed out of Typeroll while on GitHub, so nothing changed.', action: TRY_AGAIN };
 /** ?github=state_expired: the return matched no sign-in started in this browser, so nothing was recorded. */
@@ -105,7 +113,9 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   // only open that page again. Signing in, bound to the installation the person chose, connects it instead.
   const continueChosen = !connected && Boolean(returnedInstallation) && !data.github_attempt?.recheck_available
     && (!action || (action.kind === 'install' && action.label === CONNECT.label));
-  if (continueChosen) action = CONTINUE;
+  // Name the account only when this page already showed it: the setup return's installation id alone proves nothing.
+  const continueName = continueChosen ? knownInstallationName(returnedInstallation!, diagnosis, data.github) : '';
+  if (continueChosen) action = continueName ? { ...CONTINUE, label: `Continue with ${continueName} on GitHub` } : CONTINUE;
   // Signing in connects the one account that can be connected: say so instead of a general line.
   const usableRows = action?.kind === 'sign_in' && !connected ? diagnosis.installations.filter(row => row.usable) : [];
   const readyAccount = usableRows.length === 1 ? (usableRows[0].account.type === 'User' ? `@${usableRows[0].account.login}` : usableRows[0].account.login) : '';
@@ -166,10 +176,11 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     return () => { window.removeEventListener('focus', returnedToTab); document.removeEventListener('visibilitychange', returnedToTab); };
   });
 
-  async function navigate(kind: 'sign_in' | 'install') {
+  /** intent: Connect GitHub or Change, the only starts that may replace the previous account without a question. */
+  async function navigate(kind: 'sign_in' | 'install', intent?: 'connect' | 'change') {
     setBusy(kind); setError(''); setChecked(null);
     try {
-      const result = await request('', kind === 'install' ? { action: 'install' }
+      const result = await request('', kind === 'install' ? { action: 'install', ...(intent ? { intent } : {}) }
         : returnedInstallation ? { chosen_installation_id: returnedInstallation } : {});
       if (result.authorization_url) { window.location.assign(result.authorization_url); return; }
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not open GitHub.'); }
@@ -197,7 +208,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   }
   function run(next: GithubDiagnosisAction) {
     if (next.kind === 'sign_in' || next.kind === 'switch_account') return void navigate('sign_in');
-    if (next.kind === 'install') return void navigate('install');
+    if (next.kind === 'install') return void navigate('install', next.label === CONNECT.label ? 'connect' : undefined);
     if (next.kind === 'retry') return void recheck();
   }
   function actionControl(next: GithubDiagnosisAction) {
@@ -216,14 +227,14 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     ? (problem ? `Connected to ${owner} · Needs attention` : <>Connected to <strong>{owner}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>)
     : !available ? 'Unavailable' : 'Not connected';
   const change = connected && !disconnecting && !question ? <button type="button" className="github-connection__link" data-github-change disabled={working}
-    onClick={() => void navigate('install')}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button> : null;
+    onClick={() => void navigate('install', 'change')}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button> : null;
 
   let body: ReactNode;
   if (question) {
     body = <>
       <p data-github-summary>{question.question}</p>
       <div className="github-connection__actions">
-        <button type="button" className="btn" disabled={working} onClick={() => void select(question.installationId, question.previous.id)}>{busy === 'select' ? 'Switching…' : 'Switch'}</button>
+        <button type="button" className="btn" disabled={working} onClick={() => void select(question.installationId, question.previous.id)}>{busy === 'select' ? 'Switching…' : question.label}</button>
         <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void keepPrevious()}>{`Keep ${question.previous.name}`}</button>
       </div>
     </>;

@@ -33,7 +33,7 @@ export type GithubBlockerCode =
   | 'permissions_update_pending' | 'permissions_missing' | 'installation_suspended' | 'other_users_personal_account'
   | 'locked_to_account' | 'claimed_by_other_organization' | 'no_installation' | 'install_request_pending'
   | 'oauth_cancelled' | 'state_expired' | 'session_expired' | 'wrong_browser' | 'github_unavailable'
-  | 'github_rate_limited' | 'revision_conflict' | 'expiring_tokens_disabled' | 'publisher_app_misconfigured'
+  | 'github_rate_limited' | 'revision_conflict' | 'expiring_tokens_disabled' | 'publisher_app_misconfigured' | 'account_check_pending'
   | 'encryption_unavailable' | 'setup_url_missing';
 export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
   'not_org_owner', 'membership_unverifiable', 'sso_authorization_required', 'repository_selection_limited',
@@ -41,7 +41,7 @@ export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
   'locked_to_account', 'claimed_by_other_organization', 'no_installation', 'install_request_pending',
   'oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser', 'github_unavailable',
   'github_rate_limited', 'revision_conflict', 'expiring_tokens_disabled', 'publisher_app_misconfigured',
-  'encryption_unavailable', 'setup_url_missing',
+  'encryption_unavailable', 'setup_url_missing', 'account_check_pending',
 ];
 
 export interface GithubDiagnosisAction {
@@ -70,6 +70,8 @@ export interface GithubBlocker {
   previous_account?: { login: string; id: string; type: 'Organization' | 'User' };
   /** locked_to_account: sites of this organization whose repositories are in previous_account. */
   dependent_sites?: number;
+  /** locked_to_account: the organization's GitHub build engine runs in previous_account. */
+  build_engine?: boolean;
 }
 export interface GithubDiagnosisInstallation {
   installation_id: string;
@@ -136,6 +138,8 @@ export interface BlockerContext {
   previous?: { login: string; id: string; type: 'Organization' | 'User'; connected: boolean };
   /** Sites whose repositories are in `previous`. */
   sites?: number;
+  /** The GitHub build engine runs in `previous`. */
+  buildEngine?: boolean;
   permissions?: string[];
   /** How a retry happens: through a fresh sign-in or a re-check that consumes nothing. */
   retry?: 'sign_in' | 'recheck';
@@ -228,13 +232,22 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
     case 'locked_to_account': {
       const previous = context.previous;
       const previousName = previous ? accountName(previous) : 'the previous account';
-      const sites = typeof context.sites === 'number' && context.sites > 0 ? sitesText(context.sites) : 'Published sites keep their repositories';
-      return make('you', `Switch to ${name}? ${sites} in ${previousName}.`,
-        `This organization ${previous?.connected ? 'is connected to' : 'previously published with'} ${previousName}. After switching, new repositories are created in ${name}. Existing repositories stay in ${previousName} and are not moved; sites that publish from them may need to be set up again.`,
-        { kind: 'confirm_account_change', label: 'Switch', ...(context.installationId ? { installation_id: context.installationId } : {}) },
+      const sites = typeof context.sites === 'number' && context.sites > 0 ? context.sites : 0;
+      // Nothing depends on the previous account, but the person did not select Connect GitHub or Change: ask by name.
+      const question = sites && context.buildEngine ? `Switch to ${name}? ${sitesText(sites)} in ${previousName}, and the GitHub build engine runs there.`
+        : sites ? `Switch to ${name}? ${sitesText(sites)} in ${previousName}.`
+        : context.buildEngine ? `Switch to ${name}? The GitHub build engine runs in ${previousName}.`
+        : `Use ${name} instead of ${previousName}?`;
+      const label = sites || context.buildEngine ? 'Switch' : `Use ${name}`;
+      return make('you', question,
+        `This organization ${previous?.connected ? 'is connected to' : 'previously published with'} ${previousName}. After switching, new repositories are created in ${name}. Existing repositories stay in ${previousName} and are not moved; sites that publish from them may need to be set up again.${context.buildEngine ? ` The GitHub build engine must be set up again in ${name}.` : ''}`,
+        { kind: 'confirm_account_change', label, ...(context.installationId ? { installation_id: context.installationId } : {}) },
         { ...(previous ? { previous_account: { login: previous.login, id: previous.id, type: previous.type } } : {}),
-          ...(typeof context.sites === 'number' ? { dependent_sites: context.sites } : {}) });
+          ...(typeof context.sites === 'number' ? { dependent_sites: context.sites } : {}), ...(context.buildEngine ? { build_engine: true } : {}) });
     }
+    case 'account_check_pending':
+      return make('you', 'Typeroll is still checking this account; try again in a minute.',
+        `Typeroll is still checking which organizations connected ${name} before account claims existed. Nothing was changed. Try again in a minute.`, retryAction(context), { retry_after: 60 });
     case 'claimed_by_other_organization':
       // A GitHub account publishes for one Typeroll organization; a disconnect there does not release it.
       return make('typeroll_admin', context.claimedBy ? `${name} already publishes for ${context.claimedBy.name}.` : `${name} is already used by another Typeroll organization.`,
@@ -291,12 +304,12 @@ const CONNECTED: GithubDiagnosisOutcome[] = ['connected', 'needs_attention'];
 /** GitHub's installation page, where the person picks the account. That choice is what gets connected. */
 const CONNECT: GithubDiagnosisAction = { kind: 'install', label: 'Connect GitHub' };
 const FLOW_SIGN_IN: GithubBlockerCode[] = ['oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser'];
-const FLOW_RETRY: GithubBlockerCode[] = ['github_unavailable', 'github_rate_limited', 'revision_conflict'];
+const FLOW_RETRY: GithubBlockerCode[] = ['github_unavailable', 'github_rate_limited', 'revision_conflict', 'account_check_pending'];
 const PUBLISHER: GithubBlockerCode[] = ['publisher_app_misconfigured', 'encryption_unavailable'];
 /** Order in which a blocker's action becomes the card's one primary button. */
 const PRECEDENCE: GithubBlockerCode[] = [
   'encryption_unavailable', 'publisher_app_misconfigured', 'session_expired', 'wrong_browser', 'state_expired', 'oauth_cancelled',
-  'revision_conflict', 'github_rate_limited', 'github_unavailable', 'sso_authorization_required', 'locked_to_account',
+  'revision_conflict', 'github_rate_limited', 'github_unavailable', 'account_check_pending', 'sso_authorization_required', 'locked_to_account',
   'permissions_update_pending', 'permissions_missing', 'repository_selection_limited', 'installation_suspended',
   'membership_unverifiable', 'install_request_pending', 'no_installation', 'other_users_personal_account',
   'expiring_tokens_disabled', 'not_org_owner', 'claimed_by_other_organization', 'setup_url_missing',

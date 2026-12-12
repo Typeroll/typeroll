@@ -80,7 +80,7 @@ describe('the one sentence', () => {
 
   it('turns an account change into one question', () => {
     expect(switchQuestion(switching, switching.primary_action)).toEqual({ installationId: '555', question: 'Switch to moveria-ab? 3 sites keep their repositories in Pulsello.',
-      account: 'moveria-ab', previous: { id: '203', name: 'Pulsello' } });
+      account: 'moveria-ab', label: 'Switch', previous: { id: '203', name: 'Pulsello' } });
     expect(switchQuestion(unusable, unusable.primary_action)).toBeNull();
   });
 });
@@ -203,8 +203,9 @@ describe('GitHub card', () => {
     await click([...container.querySelectorAll('[role="menuitem"]')].find(node => node.textContent === 'Disconnect GitHub…'));
     await click([...container.querySelector('[role="alertdialog"]')!.querySelectorAll('button')].find(node => node.textContent === 'Disconnect'));
     expect(disconnected).toBe(1);
+    // Change is one of the two starts that may switch accounts without a question.
     await click(container.querySelector('.github-connection__link'));
-    expect(posts).toContainEqual({ url: '/api/orgs/publishing/github', body: { action: 'install' } });
+    expect(posts).toContainEqual({ url: '/api/orgs/publishing/github', body: { action: 'install', intent: 'change' } });
   });
 
   it('checks again after a setup return that carried no state, instead of showing the stale result', async () => {

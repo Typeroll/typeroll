@@ -141,7 +141,7 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await expect(card.locator('[data-github-summary]')).toHaveText('Choose the account to connect.');
   await expect(card.locator('.github-connection')).toBeFocused();
   // Connect GitHub opens GitHub's installation page, where the person picks the account.
-  expect(submitted).toEqual({ action: 'install' });
+  expect(submitted).toEqual({ action: 'install', intent: 'connect' });
   await page.screenshot({ path: testInfo.outputPath('github-account-choice-mobile.png') });
   await card.getByRole('radio', { name: accountType === 'User' ? '@synthetic-selected' : 'synthetic-selected' }).check();
   await card.getByRole('button', { name: 'Connect', exact: true }).click();
