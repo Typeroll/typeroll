@@ -76,7 +76,7 @@ export async function recheckGithubDiagnosis(actor: GithubRecheckActor, options:
   if (!user) {
     // Without a sign-in within the hour the person's role cannot be checked. Keep the explanation and ask for a sign-in.
     const current = await currentGithubDiagnosis(actor.orgId, viewer);
-    const next = { ...current, checked_at: new Date(now).toISOString(), primary_action: { kind: 'sign_in', label: 'Sign in to GitHub to check again' } } satisfies GithubConnectionDiagnosis;
+    const next = { ...current, checked_at: new Date(now).toISOString(), primary_action: { kind: 'sign_in', label: 'Continue on GitHub' } } satisfies GithubConnectionDiagnosis;
     if (stored?.user_id === actor.userId && stored.revision === connection.revision) {
       await recordGithubDiagnosis(actor.orgId, next, { userId: actor.userId, recheckedAt: now, expectedSequence: sequence });
     }

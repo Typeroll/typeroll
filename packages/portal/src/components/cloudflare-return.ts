@@ -1,34 +1,14 @@
-// Pure decisions of a Cloudflare card: what the next-step box says, whether an
+// Pure decisions of a Cloudflare card: which reason it states, whether an
 // account choice is still open, and what the person just came back with.
 import type {
-  CloudflareBlocker, CloudflareBlockerWho, CloudflareConnectionDiagnosis, CloudflareDiagnosisAction, CloudflareDiagnosisOutcome,
+  CloudflareBlocker, CloudflareConnectionDiagnosis, CloudflareDiagnosisAction, CloudflareDiagnosisOutcome,
 } from '../lib/publishing/cloudflare-diagnosis';
 import type { PublishingState } from './PublishingCard';
 
-/** Who must act. Shown as its own label above the reason, never as the start of the sentence. */
-export const CLOUDFLARE_WHO: Record<CloudflareBlockerWho, string> = {
-  you: 'You', cloudflare_account_admin: 'Cloudflare account administrator', organization_admin: 'Owner or admin of the Organization that uses the account',
-  publisher: 'Typeroll publisher', typeroll_admin: 'Typeroll administrator',
-};
-const MUST_ACT: Record<Exclude<CloudflareBlockerWho, 'you'>, string> = {
-  cloudflare_account_admin: 'An administrator of the Cloudflare account must act first.', publisher: 'The Typeroll publisher must act first.',
-  organization_admin: 'An owner or admin of the Organization that already uses the account must act first.',
-  typeroll_admin: 'A Typeroll administrator must act first.',
-};
-export const CLOUDFLARE_SUMMARY: Record<CloudflareDiagnosisOutcome, string> = {
-  unavailable: 'Cloudflare cannot be connected until the publisher finishes setup.',
-  sign_in_required: 'Sign in to Cloudflare and approve access to connect the account that hosts this organization’s sites.',
-  sign_in_pending: 'Waiting for Cloudflare. Finish signing in on Cloudflare’s page; you come straight back here.',
-  action_required: 'Cloudflare is not connected yet. See the reason below.',
-  choose: 'You authorized several Cloudflare accounts. Choose the one that hosts this organization’s sites.',
-  connected: 'Cloudflare is connected.',
-  needs_attention: 'Cloudflare is connected but needs attention.',
-  retryable_error: 'Cloudflare did not respond. Nothing was changed.',
-};
+/** The card's status word. The sentence inside the card says the rest. */
 export const CLOUDFLARE_STATUS: Record<CloudflareDiagnosisOutcome, string> = {
-  unavailable: 'Unavailable · Publisher setup required', sign_in_required: 'Not connected', sign_in_pending: 'Not connected · Waiting for Cloudflare',
-  action_required: 'Not connected · Action required', choose: 'Setup incomplete · Choose an account', connected: 'Connected',
-  needs_attention: 'Connected · Needs attention', retryable_error: 'Not connected · Try again',
+  unavailable: 'Unavailable', sign_in_required: 'Not connected', sign_in_pending: 'Waiting for Cloudflare', action_required: 'Not connected',
+  choose: 'Choose an account', connected: 'Connected', needs_attention: 'Needs attention', retryable_error: 'Not connected',
 };
 export const CHOICE_EXPIRED = 'Your Cloudflare account choice expired after 10 minutes, so nothing was connected. Choose again to continue.';
 /** Shown for ?cloudflare=state_expired: the return matched no sign-in started in this browser, so nothing was recorded. */
@@ -41,17 +21,6 @@ export const SESSION_EXPIRED: CloudflareBlocker = { code: 'session_expired', who
 export function cloudflarePrimaryReason(diagnosis: Pick<CloudflareConnectionDiagnosis, 'blockers' | 'accounts'>, action: CloudflareDiagnosisAction | null): CloudflareBlocker | undefined {
   return [...diagnosis.blockers, ...diagnosis.accounts.flatMap(item => item.blockers)].find(blocker => blocker.action && action
     && blocker.action.kind === action.kind && blocker.action.url === action.url && blocker.action.label === action.label) ?? diagnosis.blockers[0];
-}
-
-/** The summary line names the next step, or who must take it. */
-export function cloudflareNextStep(diagnosis: CloudflareConnectionDiagnosis, action: CloudflareDiagnosisAction | null, blocker: CloudflareBlocker | undefined): string {
-  if (diagnosis.outcome === 'sign_in_required' && blocker && action) return `Cloudflare is not connected. Next: ${action.label}.`;
-  // A single account is offered as a choice only to confirm sharing it with other Organizations.
-  if (diagnosis.outcome === 'choose' && diagnosis.accounts.length === 1 && diagnosis.accounts[0].shared_with?.length) return 'Confirm that this organization shares the Cloudflare account you authorized.';
-  if (diagnosis.outcome !== 'action_required') return CLOUDFLARE_SUMMARY[diagnosis.outcome];
-  if (blocker && blocker.who !== 'you') return `Cloudflare is not connected yet. ${MUST_ACT[blocker.who]}`;
-  if (action) return `Cloudflare is not connected yet. Next: ${action.label}.`;
-  return CLOUDFLARE_SUMMARY.action_required;
 }
 
 /**

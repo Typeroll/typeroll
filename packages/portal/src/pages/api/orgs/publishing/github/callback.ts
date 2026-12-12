@@ -61,7 +61,7 @@ export const GET: APIRoute = async (context) => {
         // challenge. The sign-in proves who the person is and is bound to the installation they chose; GitHub
         // skips its account picker, because the person is signed in as the account that just installed.
         const next = await startGithubConnection(guard.value, resumed.owner,
-          resumed.installationId ? { installationId: resumed.installationId, selectAccount: false } : {});
+          { ...(resumed.installationId ? { installationId: resumed.installationId, selectAccount: false } : {}), intent: resumed.intent });
         context.cookies.set(GITHUB_COOKIE, next.browser, { path: '/api/orgs/publishing/github', httpOnly: true,
           secure: portalCookiesSecure() || context.url.protocol === 'https:', sameSite: 'lax', maxAge: next.maxAge });
         continuing = true;

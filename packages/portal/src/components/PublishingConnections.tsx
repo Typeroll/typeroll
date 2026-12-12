@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import PublishingCard from './PublishingCard';
+import ConnectionMenu from './ConnectionMenu';
 import PublishingGithubConnection, { type GithubPublishingData } from './PublishingGithubConnection';
 import PublishingCloudflareConnection, { useCloudflareClock } from './PublishingCloudflareConnection';
 import { CLOUDFLARE_STATUS, cloudflareCardState, cloudflareDiagnosisAt, fallbackCloudflareDiagnosis, readCloudflareReturn } from './cloudflare-return';
@@ -133,6 +134,16 @@ export default function PublishingConnections() {
     finally { setBusy(false); }
   }
 
+  /** Renew the Cloudflare authorization from the card's menu, with the optional domain permissions. */
+  async function reconnectCloudflare() {
+    setBusy(true); setError(''); setConnectionFeedback(null);
+    try {
+      const result = await request('/cloudflare', 'POST', { action: 'start', revision: data?.cloudflare.revision });
+      if (result.authorization_url) { window.location.assign(result.authorization_url); return; }
+    } catch (error) { setConnectionFeedback({ provider: 'cloudflare', error: true, message: error instanceof Error ? error.message : 'Could not open Cloudflare.' }); }
+    setBusy(false);
+  }
+
   async function disconnect(provider: 'github' | 'cloudflare') {
     const displayed = data?.[provider];
     if (!displayed) return;
@@ -212,24 +223,21 @@ export default function PublishingConnections() {
         returnedInstallation={githubInstallation}
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
-      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Connection needs attention' : cloudflareView.outcome === 'connected' ? `Connected · ${cloudflareAccount?.account_name ?? 'Cloudflare'}` : cloudflareView.outcome === 'needs_attention' ? `Connected · ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}>
-        <p>Builds and hosts your sites. One account is shared by this organization’s sites. Organizations you administer may use the same account; their sites stay separate.</p>
-        {data.cloudflare.status === 'connected' && <details><summary>Allow Cloudflare to build from GitHub — once per organization</summary><ol>
-          <li>Open Cloudflare → Workers &amp; Pages → Create application → Pages → Connect to Git.</li>
-          <li>Select + Add account, choose the same GitHub account as above, and authorize Cloudflare’s GitHub App with All repositories.</li>
-          <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
-        </ol><p>This authorization is separate from installing the Typeroll GitHub App. Future sites reuse it.</p></details>}
-
+      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
+          : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : CLOUDFLARE_STATUS[cloudflareView.outcome]}
+        actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
+          items={data.cloudflare_setup?.available ? [{ label: 'Reconnect Cloudflare', onSelect: () => void reconnectCloudflare() }] : []}
+          consequence="Sites can no longer publish and media uploads stop until Cloudflare is connected again. Deployments, media and other Organizations using the account are kept."
+          onDisconnect={() => void disconnect('cloudflare')} /> : undefined}>
         <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={data.cloudflare_permissions}
           available={Boolean(data.cloudflare_setup?.available)} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
           onRefresh={async () => { await refresh(); window.dispatchEvent(new Event('typeroll:publishing-connection-changed')); }} />
-        {data.cloudflare_setup?.available && data.cloudflare.status === 'connected' && <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" />
-          <details><summary>Reconnect Cloudflare</summary>
-            <p>Use this if your account authorization needs to be renewed. Include the optional domain, DNS, Cache Purge and URL rewrite permissions if you want Typeroll to configure your domains automatically.</p><button type="submit" className="btn" disabled={busy || checkingMedia}>Sign in to Cloudflare again</button>
-          </details>
-        </form>}
-        {data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' && <p>API and R2 credentials are saved and hidden. To rotate them, open the advanced connection settings below.</p>}
-        <details><summary>Advanced: connect with existing API and R2 keys</summary><div className="stack">
+        {data.cloudflare.status === 'connected' && <details><summary>Let Cloudflare build from GitHub (once)</summary><ol>
+          <li>Open Cloudflare → Workers &amp; Pages → Create application → Pages → Connect to Git.</li>
+          <li>Select + Add account, choose the same GitHub account as above, and authorize Cloudflare’s GitHub App with All repositories.</li>
+          <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
+        </ol></details>}
+        <details><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : 'Connect with API keys instead'}</summary><div className="stack">
         <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
         <details><summary>Set up Cloudflare access</summary>
           <ol>
@@ -256,9 +264,7 @@ export default function PublishingConnections() {
             <button className="btn" disabled={busy || checkingMedia} type="submit">{busy ? 'Checking connection…' : 'Verify and save Cloudflare'}</button>
           </form>}
         </div></details>
-        {data.cloudflare.status === 'connected' && <button className="btn btn--secondary" disabled={busy || checkingMedia} onClick={() => void disconnect('cloudflare')}>{disconnecting === 'cloudflare' ? 'Disconnecting…' : 'Disconnect Cloudflare'}</button>}
         {connectionFeedback?.provider === 'cloudflare' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>}
-        <details><summary>About this connection</summary><p>Disconnecting removes saved Cloudflare credentials. Your repositories, deployments and media remain in your accounts. Other Organizations that use the same Cloudflare account stay connected. Media storage uses standard R2 buckets on the account’s global S3 endpoint.</p></details>
       </PublishingCard>
       <PublishingCard id="media" title="Media storage"
         state={checkingMedia ? 'waiting' : mediaError || !mediaReady || ['failed', 'complete_with_failures'].includes(data.media_migration?.state ?? '') ? 'error' : ['queued', 'running'].includes(data.media_migration?.state ?? '') ? 'waiting' : 'ready'}

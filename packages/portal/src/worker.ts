@@ -18,6 +18,7 @@ import { setSiteHostingRuntime, type SiteHostingMethods } from './lib/publishing
 import { setLoopbackDispatch } from './lib/runtime/loopback';
 import { isPreviewHost, previewHostAllows } from './lib/preview-origin';
 import { withBackgroundTasks } from './lib/runtime/background-tasks';
+import { advanceGithubClaimsBackfill, GITHUB_BACKFILL_SCHEDULED_STEPS } from './lib/publishing/connections';
 
 setRuntimeStore(() => cloudflareStore(env as unknown as StoreEnv));
 // Sites in the `hosted` mode exist only on a deployment that binds a hosting service.
@@ -154,8 +155,10 @@ export default {
     if (isPreviewHost(new URL(request.url)) && !previewHostAllows(request)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } });
     return withBackgroundTasks(task => ctx.waitUntil(task), () => handle(request, workerEnv as never, ctx as never));
   },
-  /** Safety net every 5 minutes: wake objects whose alarm is overdue. */
+  /** Safety net every 5 minutes: wake objects whose alarm is overdue, and finish the GitHub claim backfill. */
   async scheduled(_controller, workerEnv, ctx) {
     ctx.waitUntil(sweepScheduledObjects(object => (storeObject(workerEnv as unknown as StoreEnv, object) as unknown as { wake(): Promise<unknown> }).wake()));
+    // One read once it is complete. Bounded steps; requests that need an unclaimed account advance it too.
+    ctx.waitUntil(advanceGithubClaimsBackfill(GITHUB_BACKFILL_SCHEDULED_STEPS).catch(error => console.error('GitHub claim backfill step failed', error instanceof Error ? error.message : error)));
   },
 } satisfies ExportedHandler<PortalEnv>;

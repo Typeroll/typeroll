@@ -33,7 +33,7 @@ export type GithubBlockerCode =
   | 'permissions_update_pending' | 'permissions_missing' | 'installation_suspended' | 'other_users_personal_account'
   | 'locked_to_account' | 'claimed_by_other_organization' | 'no_installation' | 'install_request_pending'
   | 'oauth_cancelled' | 'state_expired' | 'session_expired' | 'wrong_browser' | 'github_unavailable'
-  | 'github_rate_limited' | 'revision_conflict' | 'expiring_tokens_disabled' | 'publisher_app_misconfigured'
+  | 'github_rate_limited' | 'revision_conflict' | 'expiring_tokens_disabled' | 'publisher_app_misconfigured' | 'account_check_pending'
   | 'encryption_unavailable' | 'setup_url_missing';
 export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
   'not_org_owner', 'membership_unverifiable', 'sso_authorization_required', 'repository_selection_limited',
@@ -41,7 +41,7 @@ export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
   'locked_to_account', 'claimed_by_other_organization', 'no_installation', 'install_request_pending',
   'oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser', 'github_unavailable',
   'github_rate_limited', 'revision_conflict', 'expiring_tokens_disabled', 'publisher_app_misconfigured',
-  'encryption_unavailable', 'setup_url_missing',
+  'encryption_unavailable', 'setup_url_missing', 'account_check_pending',
 ];
 
 export interface GithubDiagnosisAction {
@@ -61,10 +61,17 @@ export interface GithubDiagnosisAction {
 export interface GithubBlocker {
   code: GithubBlockerCode;
   who: GithubBlockerWho;
+  /** One plain sentence for the person. */
   message: string;
+  /** The technical explanation, for support and agents. The portal shows it under Details. */
+  detail?: string;
   action?: GithubDiagnosisAction;
   retry_after?: number;
   previous_account?: { login: string; id: string; type: 'Organization' | 'User' };
+  /** locked_to_account: sites of this organization whose repositories are in previous_account. */
+  dependent_sites?: number;
+  /** locked_to_account: the organization's GitHub build engine runs in previous_account. */
+  build_engine?: boolean;
 }
 export interface GithubDiagnosisInstallation {
   installation_id: string;
@@ -129,6 +136,10 @@ export interface BlockerContext {
   ssoUrl?: string | null;
   retryAfter?: number | null;
   previous?: { login: string; id: string; type: 'Organization' | 'User'; connected: boolean };
+  /** Sites whose repositories are in `previous`. */
+  sites?: number;
+  /** The GitHub build engine runs in `previous`. */
+  buildEngine?: boolean;
   permissions?: string[];
   /** How a retry happens: through a fresh sign-in or a re-check that consumes nothing. */
   retry?: 'sign_in' | 'recheck';
@@ -161,107 +172,131 @@ const lowerFirst = (text: string) => `${text[0].toLowerCase()}${text.slice(1)}`;
 const retryAction = (context: BlockerContext, label = 'Try again'): GithubDiagnosisAction =>
   context.retry === 'recheck' ? { kind: 'retry', label } : { kind: 'sign_in', label };
 
-/** Fixed, user-facing explanation and fix for each blocker. No provider text is included. */
+const sitesText = (count: number) => `${count} ${count === 1 ? 'site keeps its repository' : 'sites keep their repositories'}`;
+
+/**
+ * Fixed explanation and fix for each blocker: one plain sentence (`message`), the technical explanation
+ * (`detail`, shown under Details) and one action. No provider text is included.
+ */
 export function githubBlocker(code: GithubBlockerCode, context: BlockerContext = {}): GithubBlocker {
   const name = accountName(context.account);
   const settings = context.account && context.installationId ? installationSettingsUrl(context.account, context.installationId) : undefined;
   const fixer: GithubBlockerWho = context.owner ? 'you' : 'github_owner';
   const ownerText = context.owner ? 'You can' : context.account?.type === 'User' ? `Only ${name} can` : `An owner of ${name} must`;
-  const make = (who: GithubBlockerWho, message: string, action?: GithubDiagnosisAction, extra: Partial<GithubBlocker> = {}): GithubBlocker =>
-    plain({ code, who, message, ...(action ? { action } : {}), ...extra });
+  const make = (who: GithubBlockerWho, message: string, detail: string, action?: GithubDiagnosisAction, extra: Partial<GithubBlocker> = {}): GithubBlocker =>
+    plain({ code, who, message, detail, ...(action ? { action } : {}), ...extra });
   const permissionList = (context.permissions ?? []).join(', ') || 'the requested permissions';
+  const choose: GithubDiagnosisAction = { kind: 'install', label: 'Choose another account', ...(installUrl() ? { url: installUrl() } : {}) };
+  const again: GithubDiagnosisAction = { kind: 'install', label: 'Try again', ...(installUrl() ? { url: installUrl() } : {}) };
+  const support: GithubDiagnosisAction = { kind: 'contact_publisher', label: 'How to fix this', url: help(code) };
   switch (code) {
     case 'not_org_owner':
       if (context.unverified) {
-        return make('github_owner', `Typeroll could not confirm that ${context.user ? `@${context.user.login}` : 'your GitHub account'} owns ${name}. Either the App is not installed on ${name} or you are not an owner of it. If you own ${name}, install the App there with All repositories access and Members (read) permission, then select Check again. Otherwise ask an owner of ${name} to select Connect GitHub here.`,
-          context.account ? { kind: 'link', label: `See who owns ${name}`, url: `https://github.com/orgs/${encodeURIComponent(context.account.login)}/people?query=role%3Aowner` } : undefined);
+        return make('github_owner', `Typeroll could not confirm that you own ${name}.`,
+          `Typeroll could not confirm that ${context.user ? `@${context.user.login}` : 'your GitHub account'} owns ${name}. Either the App is not installed on ${name} or you are not an owner of it. If you own ${name}, install the App there with All repositories access and Members (read) permission. Otherwise ask an owner of ${name} to select Connect GitHub here.`, choose);
       }
-      return make('github_owner', `${context.user ? `@${context.user.login}` : 'Your GitHub account'} is not an owner of ${name}. Only an organization owner can connect it to Typeroll. Ask an owner of ${name} to select Connect GitHub here, or connect your personal account or an organization you own.`,
-        context.account ? { kind: 'link', label: `See who owns ${name}`, url: `https://github.com/orgs/${encodeURIComponent(context.account.login)}/people?query=role%3Aowner` } : undefined);
+      return make('github_owner', `Only an owner of ${name} can connect it.`,
+        `${context.user ? `@${context.user.login}` : 'Your GitHub account'} is not an owner of ${name}. Only an organization owner can connect it to Typeroll. Ask an owner of ${name} to select Connect GitHub here, or connect your personal account or an organization you own.`, choose);
     case 'membership_unverifiable':
-      return make('github_owner', `GitHub did not confirm whether you own ${name}, because the App installation there has not been granted Members (read) access. An owner of ${name} must approve that permission, then select Check again.`,
-        settings ? { kind: 'link', label: `Open ${name} installation settings`, url: `${settings}/permissions/update` } : undefined);
+      return make('github_owner', `GitHub has not confirmed that you own ${name}.`,
+        `GitHub did not confirm whether you own ${name}, because the App installation there has not been granted Members (read) access. An owner of ${name} must approve that permission.`,
+        settings ? { kind: 'link', label: 'Approve on GitHub', url: `${settings}/permissions/update` } : choose);
     case 'sso_authorization_required':
-      return make('you', `${name} requires SAML single sign-on. Authorize your GitHub session for ${name}, then select Check again.`,
-        { kind: 'link', label: `Authorize single sign-on for ${name}`, url: context.ssoUrl ?? (context.account ? `https://github.com/orgs/${encodeURIComponent(context.account.login)}/sso` : undefined) });
+      return make('you', `${name} asks you to sign in with single sign-on first.`,
+        `${name} requires SAML single sign-on. Authorize your GitHub session for ${name}.`,
+        { kind: 'link', label: 'Sign in with single sign-on', url: context.ssoUrl ?? (context.account ? `https://github.com/orgs/${encodeURIComponent(context.account.login)}/sso` : undefined) });
     case 'repository_selection_limited':
-      return make(fixer, `The App can only access selected repositories in ${name}. Typeroll creates a new repository for each site, so ${lowerFirst(ownerText)} change repository access to All repositories.`,
-        settings ? { kind: 'link', label: `Allow all repositories in ${name}`, url: settings } : undefined);
+      return make(fixer, `Typeroll needs access to all repositories in ${name}.`,
+        `The App can only access selected repositories in ${name}. Typeroll creates a new repository for each site, so ${lowerFirst(ownerText)} change repository access to All repositories.`,
+        settings ? { kind: 'link', label: 'Allow all repositories', url: settings } : choose);
     case 'permissions_update_pending':
-      return make(fixer, `The App installation on ${name} has not approved the requested permissions (${permissionList}). ${ownerText} review and accept the request on GitHub.`,
-        settings ? { kind: 'link', label: `Review permissions for ${name}`, url: `${settings}/permissions/update` } : undefined);
+      return make(fixer, `${name} has not approved the access Typeroll needs.`,
+        `The App installation on ${name} has not approved the requested permissions (${permissionList}). ${ownerText} review and accept the request on GitHub.`,
+        settings ? { kind: 'link', label: 'Approve on GitHub', url: `${settings}/permissions/update` } : choose);
     case 'permissions_missing':
       if (context.notRequested) {
-        return make('publisher', `${AppName()} does not request permissions Typeroll needs (${permissionList}). The operator of this Typeroll installation must add them to the App. Then ${lowerFirst(ownerText)} accept the update.`,
-          { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
+        return make('publisher', 'Typeroll’s GitHub App needs an update before it can connect.',
+          `${AppName()} does not request permissions Typeroll needs (${permissionList}). The operator of this Typeroll installation must add them to the App. Then ${lowerFirst(ownerText)} accept the update.`, support);
       }
-      return make(fixer, `The App installation on ${name} is missing required permissions (${permissionList}). ${ownerText} accept them in the installation settings. If GitHub shows nothing to accept, the publisher must request them in its App.`,
-        settings ? { kind: 'link', label: `Review permissions for ${name}`, url: `${settings}/permissions/update` } : undefined);
+      return make(fixer, `${name} has not approved the access Typeroll needs.`,
+        `The App installation on ${name} is missing required permissions (${permissionList}). ${ownerText} accept them in the installation settings. If GitHub shows nothing to accept, the publisher must request them in its App.`,
+        settings ? { kind: 'link', label: 'Approve on GitHub', url: `${settings}/permissions/update` } : choose);
     case 'installation_suspended':
-      return make(fixer, `The App installation on ${name} is suspended. ${ownerText} unsuspend it in the installation settings.`,
-        settings ? { kind: 'link', label: `Open ${name} installation settings`, url: settings } : undefined);
+      return make(fixer, `Typeroll is paused on ${name}.`,
+        `The App installation on ${name} is suspended. ${ownerText} unsuspend it in the installation settings.`,
+        settings ? { kind: 'link', label: 'Resume on GitHub', url: settings } : choose);
     case 'other_users_personal_account':
       // Typeroll cannot switch the GitHub account a browser is signed in to; only github.com can.
-      return make('you', `${name} is another person’s personal account. Only ${name} can connect it, signed in to GitHub as ${name}. Choose your own account or an organization you own instead.`,
-        { kind: 'install', label: 'Choose another account', ...(installUrl() ? { url: installUrl() } : {}) });
+      return make('you', `${name} belongs to someone else.`,
+        `${name} is another person’s personal account. Only ${name} can connect it, signed in to GitHub as ${name}.`, choose);
     case 'locked_to_account': {
       const previous = context.previous;
-      const previousName = previous ? accountName(previous) : 'another account';
-      const previousAccount = previous ? { previous_account: { login: previous.login, id: previous.id, type: previous.type } } : {};
-      return previous?.connected
-        ? make('you', `This organization is connected to ${previousName}. Disconnect ${previousName} first if you want to publish new sites with ${name}.`, undefined, previousAccount)
-        : make('you', `This organization previously published with ${previousName}. You can connect ${name} instead after confirming. Existing repositories stay in ${previousName} and are not moved.`,
-          { kind: 'confirm_account_change', label: `Use ${name} instead of ${previousName}`, ...(context.installationId ? { installation_id: context.installationId } : {}) }, previousAccount);
+      const previousName = previous ? accountName(previous) : 'the previous account';
+      const sites = typeof context.sites === 'number' && context.sites > 0 ? context.sites : 0;
+      // Nothing depends on the previous account, but the person did not select Connect GitHub or Change: ask by name.
+      const question = sites && context.buildEngine ? `Switch to ${name}? ${sitesText(sites)} in ${previousName}, and the GitHub build engine runs there.`
+        : sites ? `Switch to ${name}? ${sitesText(sites)} in ${previousName}.`
+        : context.buildEngine ? `Switch to ${name}? The GitHub build engine runs in ${previousName}.`
+        : `Use ${name} instead of ${previousName}?`;
+      const label = sites || context.buildEngine ? 'Switch' : `Use ${name}`;
+      return make('you', question,
+        `This organization ${previous?.connected ? 'is connected to' : 'previously published with'} ${previousName}. After switching, new repositories are created in ${name}. Existing repositories stay in ${previousName} and are not moved; sites that publish from them may need to be set up again.${context.buildEngine ? ` The GitHub build engine must be set up again in ${name}.` : ''}`,
+        { kind: 'confirm_account_change', label, ...(context.installationId ? { installation_id: context.installationId } : {}) },
+        { ...(previous ? { previous_account: { login: previous.login, id: previous.id, type: previous.type } } : {}),
+          ...(typeof context.sites === 'number' ? { dependent_sites: context.sites } : {}), ...(context.buildEngine ? { build_engine: true } : {}) });
     }
+    case 'account_check_pending':
+      return make('you', 'Typeroll is still checking this account; try again in a minute.',
+        `Typeroll is still checking which organizations connected ${name} before account claims existed. Nothing was changed. Try again in a minute.`, retryAction(context), { retry_after: 60 });
     case 'claimed_by_other_organization':
       // A GitHub account publishes for one Typeroll organization; a disconnect there does not release it.
-      return make('typeroll_admin', context.claimedBy
-        ? `${name} is already used by your Typeroll organization ${context.claimedBy.name}. A GitHub account publishes for one Typeroll organization, also after a disconnect, so it cannot be connected here too. Publish these sites from ${context.claimedBy.name}, choose another account you own here, or ask the Typeroll publisher to move ${name} to this organization.`
-        : `${name} is already used by another Typeroll organization. A GitHub account publishes for one Typeroll organization, also after a disconnect. Choose another account you own, or ask the Typeroll publisher to move ${name} to this organization.`,
-        { kind: 'link', label: 'How account transfers work', url: help(code) });
+      return make('typeroll_admin', context.claimedBy ? `${name} already publishes for ${context.claimedBy.name}.` : `${name} is already used by another Typeroll organization.`,
+        `A GitHub account publishes for one Typeroll organization, also after a disconnect, so it cannot be connected here too.${context.claimedBy ? ` Publish these sites from ${context.claimedBy.name}, or choose` : ' Choose'} another account you own, or ask the Typeroll publisher to move ${name} to this organization.`, choose);
     case 'no_installation': {
-      const choose = { kind: 'install' as const, label: 'Choose another account', ...(installUrl() ? { url: installUrl() } : {}) };
       if (context.fallback === 'chosen') {
-        return make('you', `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there with All repositories access.`, choose);
+        return make('you', 'The account you chose cannot be connected.',
+          `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there with All repositories access.`, choose);
       }
       if (context.fallback === 'owned_blocked') {
-        return make('you', `None of your accounts with ${appName()} can be connected yet. Fix the reason shown for the account, or choose another account you own.`, choose);
+        return make('you', 'This account cannot be connected yet.', `None of your accounts with ${appName()} can be connected yet. Fix the reason shown for the account, or choose another account you own.`, choose);
       }
-      return make('you', `${AppName()} is not installed on your personal account or on an organization you own. Install it with All repositories access.`,
-        { kind: 'install', label: 'Install the GitHub App', ...(installUrl() ? { url: installUrl() } : {}) });
+      return make('you', 'Choose the GitHub account that stores your sites.',
+        `${AppName()} is not installed on your personal account or on an organization you own. Install it with All repositories access.`,
+        { kind: 'install', label: 'Connect GitHub', ...(installUrl() ? { url: installUrl() } : {}) });
     }
     case 'install_request_pending':
-      return make('github_owner', `Your request to install ${appName()} was sent to the organization’s owners. An owner must approve it on GitHub. Then select Check again.`,
-        { kind: 'retry', label: 'Check again' });
+      return make('github_owner', 'Waiting for an owner of the GitHub organization to approve.',
+        `Your request to install ${appName()} was sent to the organization’s owners. An owner must approve it on GitHub. Typeroll checks again when you return to this page.`, choose);
     case 'oauth_cancelled':
-      return make('you', 'GitHub sign-in was cancelled, so nothing was connected. Sign in again and select Authorize.', { kind: 'sign_in', label: 'Sign in to GitHub' });
+      return make('you', 'GitHub sign-in was cancelled, so nothing changed.', 'GitHub sign-in was cancelled before Authorize, so nothing was connected.', again);
     case 'state_expired':
-      return make('you', 'This GitHub sign-in expired or was already used. Sign-ins are valid once, for 10 minutes, in the tab and organization that started them. Start again.', { kind: 'sign_in', label: 'Sign in to GitHub again' });
+      return make('you', 'This GitHub sign-in expired, so nothing changed.', 'Sign-ins are valid once, for 10 minutes, in the tab and organization that started them.', again);
     case 'session_expired':
-      return make('you', 'Your Typeroll session ended while you were on GitHub. Sign in to Typeroll, then connect GitHub again.', { kind: 'sign_in', label: 'Sign in to GitHub again' });
+      return make('you', 'You were signed out of Typeroll while on GitHub, so nothing changed.', 'Your Typeroll session ended while you were on GitHub.', again);
     case 'wrong_browser':
-      return make('you', `GitHub returned to a different browser, profile or address than the one that started sign-in. Start again in this browser${portalHost() ? ` at ${portalHost()}` : ''}.`,
-        { kind: 'sign_in', label: 'Sign in to GitHub again' });
+      return make('you', 'GitHub returned to a different browser, so nothing changed.',
+        `GitHub returned to a different browser, profile or address than the one that started sign-in. Start again in this browser${portalHost() ? ` at ${portalHost()}` : ''}.`, again);
     case 'github_unavailable':
-      return make('you', 'GitHub did not respond as expected. Nothing was changed. Try again in a moment.', retryAction(context), context.retryAfter ? { retry_after: context.retryAfter } : {});
+      return make('you', 'GitHub did not respond, so nothing changed.', 'GitHub did not respond as expected. Nothing was changed.', retryAction(context), context.retryAfter ? { retry_after: context.retryAfter } : {});
     case 'github_rate_limited': {
       const seconds = context.retryAfter ?? 60;
-      return make('you', `GitHub is limiting requests right now. Nothing was changed. Try again in ${seconds < 120 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`}.`, retryAction(context), { retry_after: seconds });
+      const wait = seconds < 120 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
+      return make('you', `GitHub is busy right now; try again in ${wait}.`, `GitHub is limiting requests. Nothing was changed. Retry after ${seconds} seconds.`, retryAction(context), { retry_after: seconds });
     }
     case 'revision_conflict':
-      return make('you', 'The GitHub connection changed in another tab or session. Nothing was overwritten. Review the current state and try again.', retryAction(context, 'Check again'));
+      return make('you', 'The connection changed in another tab, so nothing was overwritten.', 'The GitHub connection changed in another tab or session. Review the current state and try again.', retryAction(context));
     case 'expiring_tokens_disabled':
-      return make('publisher', `Personal accounts need expiring user authorization, which ${appName()} does not use yet. The publisher must enable “Expire user authorization tokens” in the App settings. You can connect an organization you own instead.`,
-        { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
+      return make('publisher', 'Personal accounts cannot be connected here yet.',
+        `Personal accounts need expiring user authorization, which ${appName()} does not use yet. The publisher must enable “Expire user authorization tokens” in the App settings. An organization you own can be connected instead.`, choose);
     case 'publisher_app_misconfigured':
-      return make('publisher', `${AppName()} is not configured correctly${context.detail ? ` (${context.detail})` : ''}. The operator of this Typeroll installation must fix it. Nothing on your GitHub account needs to change.`,
-        { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
+      return make('publisher', 'GitHub cannot be connected right now.',
+        `${AppName()} is not configured correctly${context.detail ? ` (${context.detail})` : ''}. The operator of this Typeroll installation must fix it. Nothing on your GitHub account needs to change.`, support);
     case 'encryption_unavailable':
-      return make('publisher', `The publisher has not configured encrypted credential storage, so GitHub cannot be connected yet${githubAppSlug() ? ` (App: ${githubAppSlug()})` : ''}. The operator of this Typeroll installation must set it up.`,
-        { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
+      return make('publisher', 'GitHub cannot be connected right now.',
+        `The publisher has not configured encrypted credential storage, so GitHub cannot be connected yet${githubAppSlug() ? ` (App: ${githubAppSlug()})` : ''}. The operator of this Typeroll installation must set it up.`, support);
     case 'setup_url_missing':
-      return make('publisher', `GitHub did not send you back to Typeroll after the App installation you started here. ${AppName()} may be missing its Setup URL (${setupUrl()}, with “Redirect on update”). The operator of this Typeroll installation should set it. You can continue: Typeroll checks GitHub again when you return to this page.`,
-        { kind: 'contact_publisher', label: 'What the publisher must change', url: help(code) });
+      return make('publisher', 'GitHub did not bring you back to Typeroll by itself.',
+        `GitHub did not send you back to Typeroll after the App installation you started here. ${AppName()} may be missing its Setup URL (${setupUrl()}, with “Redirect on update”). The operator of this Typeroll installation should set it. Typeroll checks GitHub again when you return to this page.`, support);
   }
 }
 
@@ -269,12 +304,12 @@ const CONNECTED: GithubDiagnosisOutcome[] = ['connected', 'needs_attention'];
 /** GitHub's installation page, where the person picks the account. That choice is what gets connected. */
 const CONNECT: GithubDiagnosisAction = { kind: 'install', label: 'Connect GitHub' };
 const FLOW_SIGN_IN: GithubBlockerCode[] = ['oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser'];
-const FLOW_RETRY: GithubBlockerCode[] = ['github_unavailable', 'github_rate_limited', 'revision_conflict'];
+const FLOW_RETRY: GithubBlockerCode[] = ['github_unavailable', 'github_rate_limited', 'revision_conflict', 'account_check_pending'];
 const PUBLISHER: GithubBlockerCode[] = ['publisher_app_misconfigured', 'encryption_unavailable'];
 /** Order in which a blocker's action becomes the card's one primary button. */
 const PRECEDENCE: GithubBlockerCode[] = [
   'encryption_unavailable', 'publisher_app_misconfigured', 'session_expired', 'wrong_browser', 'state_expired', 'oauth_cancelled',
-  'revision_conflict', 'github_rate_limited', 'github_unavailable', 'sso_authorization_required', 'locked_to_account',
+  'revision_conflict', 'github_rate_limited', 'github_unavailable', 'account_check_pending', 'sso_authorization_required', 'locked_to_account',
   'permissions_update_pending', 'permissions_missing', 'repository_selection_limited', 'installation_suspended',
   'membership_unverifiable', 'install_request_pending', 'no_installation', 'other_users_personal_account',
   'expiring_tokens_disabled', 'not_org_owner', 'claimed_by_other_organization', 'setup_url_missing',
@@ -315,7 +350,7 @@ export function composeDiagnosis(input: {
     outcome,
     primary_action: outcome === 'choose' ? null
       // On a working connection only the person's own failed step has an action.
-      : outcome === 'connected' ? primaryAction(blockers)
+      : outcome === 'connected' ? primaryAction(blockers) ?? primaryAction(installationBlockers.filter(blocker => blocker.code === 'locked_to_account'))
       : outcome === 'sign_in_required' && !all.length ? CONNECT : primaryAction(all),
     blockers, installations, app: { slug, install_url: setup.install_url },
   };
@@ -446,18 +481,18 @@ function personalView(stored: StoredDiagnosis, organization: GithubConnectionDia
   }
   const identity = trustedGithubIdentity(stored, stored.user_id ?? '');
   if (stored.selection_expires_at && stored.selection_expires_at <= Date.now()) {
-    // A choice is valid for 10 minutes. Afterwards it is made again: by Check again while the
-    // proven identity is trusted, otherwise by signing in again.
-    const action: GithubDiagnosisAction = identity ? { kind: 'retry', label: 'Check again' } : { kind: 'sign_in', label: 'Sign in to GitHub again' };
+    // A choice is valid for 10 minutes. Afterwards it is made again: by a re-check while the
+    // proven identity is trusted, otherwise on GitHub's installation page.
+    const action: GithubDiagnosisAction = identity ? { kind: 'retry', label: 'Try again' } : { kind: 'install', label: 'Try again', ...(installUrl() ? { url: installUrl() } : {}) };
     const expired: GithubBlocker = { ...githubBlocker('state_expired'), action,
-      message: 'Your GitHub account choice expired after 10 minutes, so nothing was connected. Choose again to continue.' };
+      message: 'Your choice expired after 10 minutes, so nothing was connected.' };
     const installations = own.installations.map(row => ({ ...row, blockers: row.blockers.map(({ action: fix, ...blocker }) =>
       fix && fix.kind !== 'confirm_account_change' ? { ...blocker, action: fix } : blocker) }));
     return { ...composeDiagnosis({ revision: own.revision, attemptedBy: own.attempted_by, githubUser: own.github_user, blockers: [expired], installations }),
       checked_at: own.checked_at, primary_action: action };
   }
   // Check again needs the identity OAuth proved within the hour; after that only a sign-in helps.
-  if (own.primary_action?.kind === 'retry' && !identity) own.primary_action = { kind: 'sign_in', label: 'Sign in to GitHub to check again' };
+  if (own.primary_action?.kind === 'retry' && !identity) own.primary_action = { kind: 'sign_in', label: 'Continue on GitHub' };
   const personal = readyPersonalAccount(own);
   if (personal && own.primary_action?.kind === 'sign_in') own.primary_action = connectPersonalAction(personal, Boolean(identity));
   return own;

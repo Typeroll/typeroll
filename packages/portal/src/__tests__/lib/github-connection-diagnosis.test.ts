@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import type { APIRoute } from 'astro';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
-import { claimAccount, disconnect, getConnection, openCredentials, saveConnection } from '../../lib/publishing/connections';
+import { advanceGithubClaimsBackfill, claimAccount, disconnect, getConnection, GITHUB_CLAIMS_BACKFILL_PATH, githubAccountHolder, githubClaimConflictPath, openCredentials, saveConnection } from '../../lib/publishing/connections';
 import {
-  finishGithubConnection, githubChoices, githubSetup, resumeGithubInstallation, selectGithubOrganization,
+  dismissGithubChoice, finishGithubConnection, githubChoices, githubSetup, resumeGithubInstallation, selectGithubOrganization,
   startGithubConnection, startGithubInstallation,
 } from '../../lib/publishing/github-connection';
 import { currentGithubDiagnosis, GITHUB_BLOCKER_CODES, githubBlocker, storedGithubDiagnosis, type GithubConnectionDiagnosis } from '../../lib/publishing/github-diagnosis';
@@ -64,8 +64,8 @@ function providerFetch(overrides: Record<string, unknown> = {}) {
 }
 const installations = (...items: unknown[]) => ({ '/user/installations?per_page=100&page=1': { installations: items } });
 
-async function attempt(overrides: Record<string, unknown> = {}) {
-  const started = await startGithubConnection(session);
+async function attempt(overrides: Record<string, unknown> = {}, options: { intent?: 'connect' | 'change' } = {}) {
+  const started = await startGithubConnection(session, '', options);
   const input = { browser: started.browser, state: new URL(started.url).searchParams.get('state')!, code: 'synthetic-code' };
   try { return { result: await finishGithubConnection(session, input, providerFetch(overrides)), error: null }; }
   catch (error) { return { result: null, error: error as Error & { code?: string; diagnosis?: GithubConnectionDiagnosis } }; }
@@ -91,8 +91,10 @@ describe('GitHub connection diagnosis', () => {
     const row = diagnosis.installations[0];
     expect(row).toMatchObject({ installation_id: '35', account: { login: 'member-org', type: 'Organization', id: '57' }, usable: false });
     expect(row.blockers).toEqual([expect.objectContaining({ code: 'not_org_owner', who: 'github_owner',
-      action: { kind: 'link', label: 'See who owns member-org', url: 'https://github.com/orgs/member-org/people?query=role%3Aowner' } })]);
-    expect(row.blockers[0].message).toContain('@synthetic-owner is not an owner of member-org');
+      action: { kind: 'install', label: 'Choose another account', url: 'https://github.com/apps/synthetic-publisher/installations/new' } })]);
+    // One plain sentence for the person; the technical explanation stays for support.
+    expect(row.blockers[0].message).toBe('Only an owner of member-org can connect it.');
+    expect(row.blockers[0].detail).toContain('@synthetic-owner is not an owner of member-org');
     // The card reads it from the status endpoint; nothing secret is stored or returned.
     const status = await (await call(STATUS, routeContext())).json();
     expect(status.github_diagnosis).toEqual(diagnosis);
@@ -145,7 +147,7 @@ describe('GitHub connection diagnosis', () => {
     const cancelling = await startGithubConnection(session);
     const cancelled = await call(CALLBACK, routeContext(`?error=access_denied&error_description=synthetic-provider-text&state=${new URL(cancelling.url).searchParams.get('state')}`, cancelling.browser));
     expect(cancelled.headers.get('location')).toBe('/app/settings/publishing?github=sign_in_required#github');
-    expect((await stored()).blockers).toEqual([expect.objectContaining({ code: 'oauth_cancelled', action: { kind: 'sign_in', label: 'Sign in to GitHub' } })]);
+    expect((await stored()).blockers).toEqual([expect.objectContaining({ code: 'oauth_cancelled', action: { kind: 'install', label: 'Try again', url: 'https://github.com/apps/synthetic-publisher/installations/new' } })]);
     expect(JSON.stringify(await stored())).not.toContain('synthetic-provider-text');
     const started = await startGithubConnection(session);
     const state = new URL(started.url).searchParams.get('state')!;
@@ -155,7 +157,7 @@ describe('GitHub connection diagnosis', () => {
     expect((await stored()).blockers[0].code).toBe('wrong_browser');
     await getStore().updateDoc('organizations/default/publishing_authorizations/github', { expires_at: Date.now() - 1 });
     await call(CALLBACK, routeContext(`?code=synthetic-code&state=${state}`, started.browser));
-    expect((await stored()).blockers[0]).toMatchObject({ code: 'state_expired', who: 'you', action: { kind: 'sign_in' } });
+    expect((await stored()).blockers[0]).toMatchObject({ code: 'state_expired', who: 'you', action: { kind: 'install', label: 'Try again' } });
   });
 
   it('sends a callback without a Typeroll session to sign-in with a safe return address', async () => {
@@ -303,7 +305,8 @@ describe('GitHub connection diagnosis', () => {
     expect(githubSetup()).toMatchObject({ available: false, app_configured: true, encryption_available: false, app_slug: 'synthetic-publisher' });
     const diagnosis = await currentGithubDiagnosis('default', session);
     expect(diagnosis).toMatchObject({ outcome: 'unavailable', blockers: [expect.objectContaining({ code: 'encryption_unavailable', who: 'publisher' })] });
-    expect(diagnosis.blockers[0].message).toContain('synthetic-publisher');
+    expect(diagnosis.blockers[0].message).toBe('GitHub cannot be connected right now.');
+    expect(diagnosis.blockers[0].detail).toContain('synthetic-publisher');
     vi.stubEnv('INTEGRATIONS_SECRET_KEY', 'synthetic-encryption-key-for-tests-only-32chars');
     vi.stubEnv('TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY', '');
     expect(githubSetup()).toMatchObject({ available: false, app_configured: false, encryption_available: true });
@@ -356,10 +359,11 @@ describe('GitHub connection diagnosis', () => {
     await call(CALLBACK, routeContext(`?state=${new URL(started.url).searchParams.get('state')}&setup_action=request`, started.browser));
     expect(await getStore().getDoc<any>(diagnosisPath)).toMatchObject({ outcome: 'waiting_on_owner', github_user: null,
       verified_user: { id: '78', login: 'synthetic-owner' }, identity_verified_at: proven });
-    // Waiting for an owner offers Check again while the identity is trusted, and a sign-in after that.
-    expect((await stored()).primary_action).toEqual({ kind: 'retry', label: 'Check again' });
+    // Waiting for an owner: the card checks again by itself; the one button chooses another account.
+    const choose = { kind: 'install', label: 'Choose another account', url: 'https://github.com/apps/synthetic-publisher/installations/new' };
+    expect((await stored()).primary_action).toEqual(choose);
     await getStore().updateDoc(diagnosisPath, { identity_verified_at: Date.now() - 61 * 60 * 1000 });
-    expect((await stored()).primary_action).toEqual({ kind: 'sign_in', label: 'Sign in to GitHub to check again' });
+    expect((await stored()).primary_action).toEqual(choose);
   });
 
   it('replaces an expired account choice with an action that still works', async () => {
@@ -369,11 +373,11 @@ describe('GitHub connection diagnosis', () => {
     await getStore().updateDoc(diagnosisPath, { selection_expires_at: Date.now() - 1 });
     await getStore().updateDoc('organizations/default/publishing_authorizations/github_selection', { expires_at: Date.now() - 1 });
     const expired = await stored();
-    expect(expired).toMatchObject({ outcome: 'sign_in_required', primary_action: { kind: 'retry', label: 'Check again' },
+    expect(expired).toMatchObject({ outcome: 'sign_in_required', primary_action: { kind: 'retry', label: 'Try again' },
       blockers: [expect.objectContaining({ code: 'state_expired', message: expect.stringContaining('choice expired') })] });
     expect(await githubChoices(session)).toEqual([]);
     await getStore().updateDoc(diagnosisPath, { identity_verified_at: Date.now() - 61 * 60 * 1000 });
-    expect((await stored()).primary_action).toEqual({ kind: 'sign_in', label: 'Sign in to GitHub again' });
+    expect((await stored()).primary_action).toEqual({ kind: 'install', label: 'Try again', url: 'https://github.com/apps/synthetic-publisher/installations/new' });
   });
 
   it('never marks a working connection as needing attention because of one person’s sign-in', async () => {
@@ -381,12 +385,13 @@ describe('GitHub connection diagnosis', () => {
     const started = await startGithubConnection(session);
     await call(CALLBACK, routeContext(`?error=access_denied&state=${new URL(started.url).searchParams.get('state')}`, started.browser));
     // The person sees why their own sign-in stopped, with a way to try again.
-    expect(await stored()).toMatchObject({ outcome: 'connected', primary_action: { kind: 'sign_in' }, blockers: [expect.objectContaining({ code: 'oauth_cancelled' })] });
+    expect(await stored()).toMatchObject({ outcome: 'connected', primary_action: { kind: 'install', label: 'Try again' }, blockers: [expect.objectContaining({ code: 'oauth_cancelled' })] });
     for (const view of [await currentGithubDiagnosis('default', { userId: 'other-admin' }), await currentGithubDiagnosis('default')]) {
       expect(view).toMatchObject({ outcome: 'connected', blockers: [], github_user: null, attempted_by: null,
         installations: [expect.objectContaining({ installation_id: '34', usable: true })] });
     }
-    // Neither does a different account that cannot replace the connected one.
+    // Neither does a different account that a published site keeps the connected one from replacing silently.
+    await getStore().setDoc('organizations/default/sites/published', { name: 'Published', git_repository: 'typeroll-published' });
     const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
     await attempt({ ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57) });
     expect(blockers(await stored(), '35')).toEqual(['locked_to_account']);
@@ -429,27 +434,107 @@ describe('GitHub connection diagnosis', () => {
     expect(openCredentials<{ access_token: string }>('default', 'github', connection.encrypted_credentials!).access_token).toBe('synthetic-renewed-token');
   });
 
-  it('allows a different account after disconnect only with a confirmation naming the previous account', async () => {
+  it('switches to another account silently after Change while nothing depends on the previous one', async () => {
     expect((await attempt()).result).toBe('connected');
     const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
     const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
-    // While connected, another account is refused without an offer to replace it.
-    await attempt(secondProvider);
-    const refused = (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
-    expect(refused).toMatchObject({ code: 'locked_to_account', previous_account: { login: 'owned-org', id: '56' } });
-    expect(refused.action).toBeUndefined();
-    await disconnect('default', 'github', (await getConnection('default', 'github')).revision);
+    // A site without a repository or a deployment does not depend on the account.
+    await getStore().setDoc('organizations/default/sites/draft', { name: 'Draft' });
+    await getStore().setDoc('organizations/default/sites/hosted', { name: 'Hosted', publishing_mode: 'hosted', git_repository: 'not-ours' });
+    // A disabled build engine, and a transfer whose repository was already removed, do not either.
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'disabled', installation_id: '34' });
+    await getStore().setDoc('site_transfers/t-done', { source_org_id: 'default', status: 'completed', cleanup: { status: 'clean',
+      plan: { git_repository: { owner: 'owned-org', name: 'old', installation_id: '34' } }, items: [{ kind: 'git_repository', status: 'removed' }] } });
+    expect((await attempt(secondProvider, { intent: 'change' })).result).toBe('connected');
+    expect(await getConnection('default', 'github')).toMatchObject({ status: 'connected', github: { owner: 'second-org', account_id: '57' } });
+    expect(await stored()).toMatchObject({ outcome: 'connected', blockers: [] });
+    // Both claims stay with this organization.
+    await expect(claimAccount('another-org', 'github', '56')).rejects.toThrow('another Typeroll organization');
+    await expect(claimAccount('another-org', 'github', '57')).rejects.toThrow('another Typeroll organization');
+  });
+
+  it('asks by name before switching accounts in any flow but Connect GitHub or Change', async () => {
+    expect((await attempt()).result).toBe('connected');
+    const connectedAt = (await getConnection('default', 'github')).first_connected_at;
+    expect(connectedAt).toBeTruthy();
+    // Reconnecting the same account keeps its first connection time.
+    expect((await attempt()).result).toBe('connected');
+    expect((await getConnection('default', 'github')).first_connected_at).toBe(connectedAt);
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    // Reconnect, Try again or a crafted link carry no intent: nothing depends on owned-org, but the person is asked.
     expect((await attempt(secondProvider)).result).toBe('select');
-    const diagnosis = await stored();
-    expect(diagnosis.outcome).toBe('action_required');
-    expect(diagnosis.primary_action).toEqual({ kind: 'confirm_account_change', label: 'Use second-org instead of owned-org', installation_id: '35' });
-    expect(diagnosis.installations[0].blockers[0].previous_account).toEqual({ login: 'owned-org', id: '56', type: 'Organization' });
-    expect(diagnosis.installations[0].blockers[0].message).toContain('not moved');
-    expect(await githubChoices(session)).toEqual([expect.objectContaining({ installation_id: '35', account_change: { from_account_id: '56', from_owner: 'owned-org' } })]);
+    const question = (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
+    expect(question).toMatchObject({ code: 'locked_to_account', message: 'Use second-org instead of owned-org?', dependent_sites: 0,
+      action: { kind: 'confirm_account_change', label: 'Use second-org', installation_id: '35' } });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+    const fetcher = providerFetch(secondProvider);
+    await expect(selectGithubOrganization(session, '35', fetcher)).rejects.toMatchObject({ code: 'account_change_confirmation_required' });
+    await selectGithubOrganization(session, '35', fetcher, { confirmAccountChange: '56' });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'second-org' });
+    expect((await getConnection('default', 'github')).first_connected_at).not.toBe(connectedAt);
+    // Saving enforces it too: a stored choice from a start without intent never switches unconfirmed.
+    await getStore().setDoc('organizations/default/publishing_authorizations/github_selection', { user_id: 'dev-user', github_user: { id: 78, login: 'synthetic-owner' },
+      revision: (await getConnection('default', 'github')).revision, identity_verified_at: Date.now(), expires_at: Date.now() + 60_000, consumed: false,
+      choices: [{ owner: 'owned-org', installation_id: '34', account_id: '56', account_type: 'Organization' }], encrypted_tokens: null });
+    await expect(selectGithubOrganization(session, '34', providerFetch())).rejects.toMatchObject({ code: 'locked_to_account' });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'second-org' });
+    // The intent of Connect GitHub survives the installation page: install grant, setup return, sign-in.
+    const installed = await startGithubInstallation(session, { intent: 'connect' });
+    const resumed = await resumeGithubInstallation(session, { state: new URL(installed.url).searchParams.get('state')!, browser: installed.browser, installationId: '34' });
+    expect(resumed).toMatchObject({ intent: 'connect', installationId: '34' });
+    const started = await startGithubConnection(session, '', { installationId: '34', intent: resumed.intent });
+    expect(await finishGithubConnection(session, { state: new URL(started.url).searchParams.get('state')!, browser: started.browser, code: 'synthetic-code' }, providerFetch())).toBe('connected');
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+  });
+
+  it('counts a bound build engine, transfer cleanup and a deletion in progress as depending on the previous account', async () => {
+    expect((await attempt()).result).toBe('connected');
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    const ask = async () => {
+      expect((await attempt(secondProvider, { intent: 'change' })).result).toBe('select');
+      return (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
+    };
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'ready', installation_id: '34' });
+    expect(await ask()).toMatchObject({ message: 'Switch to second-org? The GitHub build engine runs in owned-org.', dependent_sites: 0, build_engine: true,
+      action: { label: 'Switch' } });
+    await getStore().setDoc('organizations/default/publishing_private/github_build_engine', { status: 'disabled', installation_id: '34',
+      previous: { status: 'ready', installation_id: '34' } });
+    expect(await ask()).toMatchObject({ build_engine: true });
+    await getStore().deleteDoc('organizations/default/publishing_private/github_build_engine');
+    await getStore().setDoc('site_transfers/t-waiting', { source_org_id: 'default', status: 'completed', cleanup: { status: 'waiting_for_target',
+      plan: { git_repository: { owner: 'owned-org', name: 'left', installation_id: '34' } }, items: [{ kind: 'git_repository', status: 'waiting' }] } });
+    await getStore().setDoc('organizations/default/sites/leaving', { name: 'Leaving', lifecycle: { status: 'archived', deletion: { status: 'in_progress' } } });
+    expect(await ask()).toMatchObject({ message: 'Switch to second-org? 2 sites keep their repositories in owned-org.', dependent_sites: 2 });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+  });
+
+  it('asks one question before switching away from an account that sites depend on', async () => {
+    expect((await attempt()).result).toBe('connected');
+    await getStore().setDoc('organizations/default/sites/one', { name: 'One', git_repository: 'typeroll-one' });
+    await getStore().setDoc('organizations/default/sites/two', { name: 'Two' });
+    await getStore().setDoc('organizations/default/sites/two/deploys/d1', { status: 'success' });
+    const second = { ...owned, id: 35, account: { id: 57, login: 'second-org', type: 'Organization' } };
+    const secondProvider = { ...installations(second), '/orgs/second-org/memberships/synthetic-owner': admin(57), '/app/installations/35': second, '/orgs/second-org': { id: 57 } };
+    expect((await attempt(secondProvider)).result).toBe('select');
+    const question = (await stored()).installations.find(item => item.installation_id === '35')!.blockers[0];
+    expect(question).toMatchObject({ code: 'locked_to_account', who: 'you', message: 'Switch to second-org? 2 sites keep their repositories in owned-org.',
+      previous_account: { login: 'owned-org', id: '56', type: 'Organization' }, dependent_sites: 2,
+      action: { kind: 'confirm_account_change', label: 'Switch', installation_id: '35' } });
+    expect((await stored()).primary_action).toEqual({ kind: 'confirm_account_change', label: 'Switch', installation_id: '35' });
+    expect(await githubChoices(session)).toEqual([expect.objectContaining({ installation_id: '35', account_change: { from_account_id: '56', from_owner: 'owned-org', dependent_sites: 2 } })]);
     const fetcher = providerFetch(secondProvider);
     await expect(selectGithubOrganization(session, '35', fetcher)).rejects.toMatchObject({ code: 'account_change_confirmation_required' });
     await expect(selectGithubOrganization(session, '35', fetcher, { confirmAccountChange: '57' })).rejects.toMatchObject({ code: 'account_change_confirmation_required' });
     expect(await githubChoices(session)).toHaveLength(1);
+    // Keep owned-org: the question closes and nothing changes.
+    await dismissGithubChoice(session);
+    expect(await githubChoices(session)).toEqual([]);
+    expect(await stored()).toMatchObject({ outcome: 'connected', blockers: [] });
+    expect((await getConnection('default', 'github')).github).toMatchObject({ owner: 'owned-org' });
+    // Switch: asked again, confirmed with the previous account.
+    expect((await attempt(secondProvider)).result).toBe('select');
     await selectGithubOrganization(session, '35', fetcher, { confirmAccountChange: '56' });
     expect((await getConnection('default', 'github'))).toMatchObject({ status: 'connected', github: { owner: 'second-org', account_id: '57' } });
     expect((await stored()).outcome).toBe('connected');
@@ -478,19 +563,22 @@ describe('GitHub connection diagnosis', () => {
     expect(githubBlocker('publisher_app_misconfigured').action?.url).toBe('https://typeroll.com/docs/guides/github-troubleshooting/#publisher_app_misconfigured');
   });
 
-  it('writes reasons as sentences that keep account names as GitHub spells them', () => {
+  it('writes one plain sentence per reason and keeps account names as GitHub spells them', () => {
     const organization = { login: 'Moveria-AB', type: 'Organization' as const, id: '57' };
-    expect(githubBlocker('not_org_owner', { account: organization, user: { login: 'bootingbots' } }).message)
-      .toMatch(/^@bootingbots is not an owner of Moveria-AB\. Only an organization owner can connect it to Typeroll\./);
-    expect(githubBlocker('repository_selection_limited', { account: organization, installationId: '35' }).message)
+    const notOwner = githubBlocker('not_org_owner', { account: organization, user: { login: 'bootingbots' } });
+    expect(notOwner.message).toBe('Only an owner of Moveria-AB can connect it.');
+    expect(notOwner.detail).toMatch(/^@bootingbots is not an owner of Moveria-AB\. Only an organization owner can connect it to Typeroll\./);
+    expect(githubBlocker('repository_selection_limited', { account: organization, installationId: '35' }).detail)
       .toContain('so an owner of Moveria-AB must change repository access');
-    expect(githubBlocker('permissions_missing', { account: organization, notRequested: true }).message).toContain('Then an owner of Moveria-AB must accept the update.');
-    expect(githubBlocker('repository_selection_limited', { account: { ...organization, type: 'User', login: 'BootingBots' }, installationId: '36' }).message)
+    expect(githubBlocker('permissions_missing', { account: organization, notRequested: true }).detail).toContain('Then an owner of Moveria-AB must accept the update.');
+    expect(githubBlocker('repository_selection_limited', { account: { ...organization, type: 'User', login: 'BootingBots' }, installationId: '36' }).detail)
       .toContain('so only @BootingBots can change');
     for (const code of GITHUB_BLOCKER_CODES) {
-      // No message starts with a name of who acts; the card shows that as its own label.
-      const message = githubBlocker(code, { account: organization, installationId: '35', user: { login: 'bootingbots' } }).message;
-      expect(message, code).not.toMatch(/^(You|GitHub organization owner|Typeroll publisher|Typeroll administrator) [a-z@]/);
+      const blocker = githubBlocker(code, { account: organization, installationId: '35', user: { login: 'bootingbots' }, previous: { login: 'old', id: '1', type: 'Organization', connected: false }, sites: 2 });
+      // One sentence, without internal concepts; the technical text is kept under detail.
+      expect(blocker.message.split(/(?<=[.?!])\s+(?=[A-Z@0-9])/).length, `${code}: ${blocker.message}`).toBeLessThanOrEqual(code === 'locked_to_account' ? 2 : 1);
+      expect(blocker.message, code).not.toMatch(/\b(claim|claimed|installation|installations|membership|publisher|Who acts)\b/i);
+      expect(blocker.detail, code).toBeTruthy();
     }
   });
 
@@ -569,7 +657,7 @@ describe('Check again without a new sign-in', () => {
       expect(diagnosis.blockers[0]).toEqual(answers[0].blockers[0]);
       expect(JSON.stringify(diagnosis)).not.toMatch(/installation_suspended|repository_selection_limited|permissions|claimed_by_other_organization|"40"/);
     }
-    expect(answers[0].blockers[0].message).toContain('Either the App is not installed on foreign-org or you are not an owner of it');
+    expect(answers[0].blockers[0].detail).toContain('Either the App is not installed on foreign-org or you are not an owner of it');
     expect((await getStore().getDoc<any>(diagnosisPath)).accounts).toEqual([{ login: 'member-org', type: 'Organization', origin: 'oauth' }]);
   });
 
@@ -595,11 +683,11 @@ describe('Check again without a new sign-in', () => {
       .toMatchObject({ outcome: 'action_required', github_user: null, attempted_by: null, installations: [] });
     await getStore().updateDoc(diagnosisPath, { identity_verified_at: Date.now() - 61 * 60 * 1000 });
     const expired = await recheckGithubDiagnosis(session, { person: true }, fetcher);
-    expect(expired.primary_action).toEqual({ kind: 'sign_in', label: 'Sign in to GitHub to check again' });
+    expect(expired.primary_action).toEqual({ kind: 'sign_in', label: 'Continue on GitHub' });
     expect(blockers(expired, '35')).toEqual(['not_org_owner']);
     expect(fetcher).not.toHaveBeenCalled();
     // The sign-in is what the card shows after reloading, too.
-    expect((await stored()).primary_action).toEqual({ kind: 'sign_in', label: 'Sign in to GitHub to check again' });
+    expect((await stored()).primary_action).toEqual({ kind: 'sign_in', label: 'Continue on GitHub' });
   });
 
   it('checks again after an owner approves an installation request, within the hour of the sign-in', async () => {
@@ -675,8 +763,8 @@ describe('Check again without a new sign-in', () => {
     const diagnosis = await recheckGithubDiagnosis(session, { person: true }, ready);
     expect(diagnosis).toMatchObject({ outcome: 'action_required', primary_action: { kind: 'sign_in', label: 'Connect @synthetic-owner' } });
     expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'setup_url_missing', who: 'publisher',
-      action: { kind: 'contact_publisher', label: 'What the publisher must change', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#setup_url_missing' } })]);
-    expect(diagnosis.blockers[0].message).toContain('Setup URL (http://localhost/api/orgs/publishing/github/callback, with “Redirect on update”)');
+      action: { kind: 'contact_publisher', label: 'How to fix this', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#setup_url_missing' } })]);
+    expect(diagnosis.blockers[0].detail).toContain('Setup URL (http://localhost/api/orgs/publishing/github/callback, with “Redirect on update”)');
     // Other admins and API keys see the publisher note too.
     expect((await currentGithubDiagnosis('default')).blockers.map(item => item.code)).toEqual(['setup_url_missing']);
     // Nothing installed on an account the person owns: no note, only the installation step.
@@ -778,8 +866,8 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     expect(diagnosis.installations.map(item => item.account.login)).toEqual(['bootingbots']);
     const claim = diagnosis.installations[0].blockers[0];
     expect(claim.code).toBe('claimed_by_other_organization');
-    expect(claim.message).toContain('already used by your Typeroll organization Autopilot Sverige AB');
-    expect(claim.message).toContain('Publish these sites from Autopilot Sverige AB, choose another account you own here');
+    expect(claim.message).toBe('@bootingbots already publishes for Autopilot Sverige AB.');
+    expect(claim.detail).toContain('Publish these sites from Autopilot Sverige AB, or choose another account you own');
     // The next step is the person's own: choose another account they own.
     expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
     // Other publishing admins and API keys see neither the account nor the other organization.
@@ -795,7 +883,7 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you' })]);
     expect(diagnosis.blockers[0].message).not.toMatch(/Moveria|bootingbots|Typeroll /);
     const claims = Object.fromEntries(diagnosis.installations.map(item => [item.account.login, item.blockers.map(blocker => blocker.message).join(' ')]));
-    expect(claims.bootingbots).toContain('your Typeroll organization Autopilot Sverige AB');
+    expect(claims.bootingbots).toContain('already publishes for Autopilot Sverige AB');
     // Not a member of the organization that holds the Typeroll account: it is not named.
     expect(claims.Typeroll).toContain('already used by another Typeroll organization');
     expect(claims.Typeroll).not.toContain('Typeroll internal');
@@ -847,6 +935,150 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     await disconnect('default', 'github', (await getConnection('default', 'github')).revision);
     const error = await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria] } }), { installationId: '191829604' });
     expect(error).toMatchObject({ code: 'no_installation' });
-    expect((await stored()).blockers[0].message).toContain('The account you chose on GitHub cannot be connected');
+    expect((await stored()).blockers[0].message).toBe('The account you chose cannot be connected.');
+  });
+});
+
+// Incident 2026-12-12: claims were written only for connections saved after claims existed. The personal account
+// bootingbots had been connected to another organization since 2026-09-11 without a claim, so the portal offered
+// it to this organization too. Every saved connection, connected or disconnected, now holds its account.
+describe('GitHub accounts saved before claims existed', () => {
+  const user = { id: 60662805, login: 'bootingbots' };
+  const own = { id: 160961505, app_id: 12, account: { id: 60662805, login: 'bootingbots', type: 'User' }, repository_selection: 'all', suspended_at: null,
+    permissions: { contents: 'write', administration: 'write' } };
+  const github = () => providerFetch({ '/user': user, '/user/installations?per_page=100&page=1': { installations: [own] },
+    '/app/installations/160961505': own, '/app/installations/160961505/access_tokens': { token: 'synthetic-installation-token' }, '/users/bootingbots': { id: 60662805, type: 'User' } });
+  const legacy = (orgId: string, accountId: string, status: 'connected' | 'disconnected', connectedAt = '2026-09-11T10:00:00.000Z') =>
+    getStore().setDoc(`organizations/${orgId}/publishing_connections/github`, { status, revision: `${orgId}-revision`, connected_at: connectedAt, connected_by: 'someone',
+      github: { app_id: '12', installation_id: '160961505', account_id: accountId, owner: 'bootingbots', account_type: 'User' }, encrypted_credentials: null });
+  const signIn = async () => {
+    const started = await startGithubConnection(session, '', { installationId: '160961505' });
+    const input = { browser: started.browser, state: new URL(started.url).searchParams.get('state')!, code: 'synthetic-code' };
+    try { return await finishGithubConnection(session, input, github()); } catch (error) { return error as Error & { code?: string }; }
+  };
+  beforeEach(async () => {
+    for (const [id, name] of [['default', 'Pulsello'], ['autopilot-sverige-ab-4', 'Autopilot Sverige AB']]) await getStore().setDoc(`organizations/${id}`, { name });
+  });
+
+  it('refuses an account another organization connected before claims existed, and backfills its claim', async () => {
+    await legacy('autopilot-sverige-ab-4', '60662805', 'connected');
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toBeNull();
+    const error = await signIn();
+    expect(error).toMatchObject({ code: 'claimed_by_other_organization' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    const diagnosis = await stored();
+    expect(diagnosis.installations[0].blockers.map(item => item.code)).toEqual(['claimed_by_other_organization']);
+    // Not a member of the other organization: it is not named.
+    expect(diagnosis.installations[0].blockers[0].message).toBe('@bootingbots is already used by another Typeroll organization.');
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toMatchObject({ org_id: 'autopilot-sverige-ab-4' });
+    // Saving it directly is refused too.
+    await expect(claimAccount('default', 'github', '60662805')).rejects.toMatchObject({ code: 'claimed_by_other_organization' });
+  });
+
+  it('treats a disconnected connection saved before claims as holding its account', async () => {
+    await legacy('autopilot-sverige-ab-4', '60662805', 'disconnected');
+    expect(await signIn()).toMatchObject({ code: 'claimed_by_other_organization' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+  });
+
+  it('backfills idempotently: a claim is never replaced, a connected organization wins an old tie, and conflicts are recorded', async () => {
+    await legacy('autopilot-sverige-ab-4', '60662805', 'disconnected', '2026-01-01T00:00:00.000Z');
+    await getStore().setDoc('organizations/third', { name: 'Third' });
+    await legacy('third', '60662805', 'connected', '2026-10-01T00:00:00.000Z');
+    await getStore().setDoc('organizations/default/publishing_connections/github', { status: 'disconnected', revision: 'r',
+      github: { app_id: '12', installation_id: '191829604', account_id: '203', owner: 'Pulsello' } });
+    await getStore().setDoc('publishing_account_claims/github-999', { org_id: 'someone-else' });
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toMatchObject({ org_id: 'third' });
+    expect(await getStore().getDoc('publishing_account_claims/github-203')).toMatchObject({ org_id: 'default' });
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'complete', accounts: 2, conflicts: 1, organizations: 3, lease: null });
+    // Both Organizations that saved bootingbots are reported with the claim holder; nothing is moved.
+    expect(await getStore().getDoc(githubClaimConflictPath('60662805'))).toMatchObject({ account_id: '60662805', claim_holder: 'third',
+      organizations: [{ org_id: 'third', status: 'connected' }, { org_id: 'autopilot-sverige-ab-4', status: 'disconnected' }] });
+    expect(await getStore().getDoc(githubClaimConflictPath('203'))).toBeNull();
+    const before = await getStore().getDoc('publishing_account_claims/github-60662805');
+    // Later changes never move a claim, and the scan runs once.
+    await legacy('autopilot-sverige-ab-4', '60662805', 'connected');
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toEqual(before);
+    expect(await getStore().getDoc('publishing_account_claims/github-999')).toMatchObject({ org_id: 'someone-else' });
+    expect(await githubAccountHolder('60662805')).toBe('third');
+    expect(await githubAccountHolder('424242')).toBeNull();
+  });
+
+  it('prefers the earliest known first connection, and reports a claim held by an Organization without the connection', async () => {
+    await getStore().setDoc('organizations/third', { name: 'Third' });
+    await getStore().setDoc('organizations/autopilot-sverige-ab-4/publishing_connections/github', { status: 'connected', revision: 'a', connected_at: '2026-01-05T00:00:00.000Z',
+      github: { app_id: '12', installation_id: '160961505', account_id: '60662805', owner: 'bootingbots', account_type: 'User' } });
+    // Reconnected later, but first connected earlier.
+    await getStore().setDoc('organizations/third/publishing_connections/github', { status: 'connected', revision: 't', connected_at: '2026-11-01T00:00:00.000Z',
+      first_connected_at: '2026-01-01T00:00:00.000Z', github: { app_id: '12', installation_id: '160961505', account_id: '60662805', owner: 'bootingbots', account_type: 'User' } });
+    await getStore().setDoc('organizations/default/publishing_connections/github', { status: 'connected', revision: 'd', connected_at: '2026-02-01T00:00:00.000Z',
+      github: { app_id: '12', installation_id: '7', account_id: '700', owner: 'Seven' } });
+    await getStore().setDoc('publishing_account_claims/github-700', { org_id: 'someone-else' });
+    expect(await advanceGithubClaimsBackfill()).toBe(true);
+    expect(await githubAccountHolder('60662805')).toBe('third');
+    expect(await getStore().getDoc(githubClaimConflictPath('700'))).toMatchObject({ claim_holder: 'someone-else', organizations: [{ org_id: 'default' }] });
+  });
+
+  it('runs in bounded, resumable steps over many organizations under a lease, never guessing an unclaimed account', async () => {
+    const ids = Array.from({ length: 1205 }, (_, index) => `org-${String(index).padStart(4, '0')}`);
+    for (const id of ids) await getStore().setDoc(`organizations/${id}`, { name: id });
+    // Two more Organizations (default, autopilot-sverige-ab-4) sort first. Early in the order: account 1001 in org-0003. Late in the order: bootingbots in org-1200 and account 1002 in org-1204.
+    await legacy('org-0003', '1001', 'connected');
+    await legacy('org-1200', '60662805', 'disconnected');
+    await legacy('org-1204', '1002', 'connected');
+    await getStore().setDoc('publishing_account_claims/github-5005', { org_id: 'default' });
+    // Another request holds the lease: this one does nothing and waits for it.
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: { id: 'other', expires_at: Date.now() + 60_000 }, organizations: 0, accounts: 0, conflicts: 0 });
+    expect(await advanceGithubClaimsBackfill(1)).toBe(false);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ cursor: '', lease: { id: 'other' } });
+    // A partial backfill: a claimed account is unaffected, an account another Organization saved is held, an account
+    // nobody has scanned yet is neither offered nor claimed.
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: null, organizations: 0, accounts: 0, conflicts: 0 });
+    expect(await advanceGithubClaimsBackfill(1)).toBe(false);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'scan', cursor: 'org-0197', organizations: 200, lease: null });
+    await getStore().updateDoc(GITHUB_CLAIMS_BACKFILL_PATH, { lease: { id: 'other', expires_at: Date.now() + 60_000 } }); // held elsewhere again
+    expect(await githubAccountHolder('5005', 'default')).toBe('default');
+    expect(await githubAccountHolder('1001', 'default')).toBe('org-0003');
+    await expect(claimAccount('default', 'github', '1001')).rejects.toMatchObject({ code: 'claimed_by_other_organization' });
+    await expect(githubAccountHolder('60662805', 'default')).rejects.toMatchObject({ code: 'account_check_pending' });
+    await expect(claimAccount('default', 'github', '60662805')).rejects.toMatchObject({ code: 'account_check_pending' });
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toBeNull();
+    // The Organization that saved an account is not answered by its own record either, until the scan is complete.
+    await expect(githubAccountHolder('1001', 'org-0003')).rejects.toMatchObject({ code: 'account_check_pending' });
+    // An expired lease is taken over. Each request does a bounded amount of work, resuming from the cursor.
+    await getStore().updateDoc(GITHUB_CLAIMS_BACKFILL_PATH, { lease: { id: 'other', expires_at: Date.now() - 1 } });
+    const listed = vi.spyOn(getStore(), 'listDocs');
+    expect(await advanceGithubClaimsBackfill()).toBe(false);
+    expect(listed.mock.calls.filter(([collection]) => collection === 'organizations')).toHaveLength(2);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'scan', cursor: 'org-0597', organizations: 600 });
+    listed.mockRestore();
+    let requests = 0;
+    while (!await advanceGithubClaimsBackfill()) requests++;
+    expect(requests).toBeGreaterThanOrEqual(2);
+    expect(await getStore().getDoc(GITHUB_CLAIMS_BACKFILL_PATH)).toMatchObject({ phase: 'complete', organizations: 1207, accounts: 3, conflicts: 0, lease: null });
+    expect(await githubAccountHolder('60662805', 'default')).toBe('org-1200');
+    expect(await githubAccountHolder('1002', 'default')).toBe('org-1204');
+    expect(await githubAccountHolder('1001', 'org-0003')).toBe('org-0003');
+    expect(await githubAccountHolder('424242', 'default')).toBeNull();
+  }, 60_000);
+
+  it('asks to try again, without connecting, while the account cannot be checked yet', async () => {
+    await getStore().setDoc(GITHUB_CLAIMS_BACKFILL_PATH, { phase: 'scan', cursor: '', lease: { id: 'other', expires_at: Date.now() + 60_000 } });
+    const error = await signIn();
+    expect(error).toMatchObject({ code: 'account_check_pending' });
+    expect((await getConnection('default', 'github')).status).toBe('disconnected');
+    const diagnosis = await stored();
+    expect(diagnosis.installations[0].blockers.map(item => item.code)).toEqual(['account_check_pending']);
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'sign_in', label: 'Try again' });
+    expect(await getStore().getDoc('publishing_account_claims/github-60662805')).toBeNull();
+  });
+
+  it('still connects an account nobody holds', async () => {
+    expect(await signIn()).toBe('connected');
+    expect((await getConnection('default', 'github')).github).toMatchObject({ account_id: '60662805', owner: 'bootingbots' });
+    expect(await githubAccountHolder('60662805')).toBe('default');
   });
 });

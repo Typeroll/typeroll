@@ -48,7 +48,7 @@ export const domainTools: ToolDef[] = [
   },
   {
     name: 'disconnect_organization_publishing_provider', noSite: true,
-    description: 'Disconnect the Organization\'s GitHub or Cloudflare publishing connection at the revision from read_organization_publishing_connections. Erases stored credentials; does not delete repositories, buckets, media, DNS or published sites, but publishing through that provider stops until reconnected. After a GitHub disconnect, an owner or admin may connect a different GitHub account in the browser only after confirming which account it replaces; existing repositories are not moved. Requires an organization API key and the user\'s explicit go-ahead.',
+    description: 'Disconnect the Organization\'s GitHub or Cloudflare publishing connection at the revision from read_organization_publishing_connections. Erases stored credentials; does not delete repositories, buckets, media, DNS or published sites, but publishing through that provider stops until reconnected. To use a different GitHub account, no disconnect is needed: an owner or admin selects Change in the browser, and confirms the switch when published sites use the current account; existing repositories are not moved. A GitHub account another Organization uses is never offered. Requires an organization API key and the user\'s explicit go-ahead.',
     inputSchema: { provider: z.enum(['github', 'cloudflare']), revision: z.string(), hosting_group_id: z.string().optional().describe('Omit for the organization (Default) connection.') },
     handler: withErrorBoundary(async ({ provider, ...body }, { client }) => ok(await client.rootDelete(`publishing/connections/${provider}`, body))),
   },

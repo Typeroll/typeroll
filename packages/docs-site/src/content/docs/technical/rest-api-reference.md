@@ -503,7 +503,7 @@ Read the Organization's GitHub and Cloudflare publishing connections: status, re
 
 Permission: `admin`
 
-Disconnect the Organization's GitHub or Cloudflare publishing connection at the revision from read_organization_publishing_connections. Erases stored credentials; does not delete repositories, buckets, media, DNS or published sites, but publishing through that provider stops until reconnected. After a GitHub disconnect, an owner or admin may connect a different GitHub account in the browser only after confirming which account it replaces; existing repositories are not moved. Requires an organization API key and the user's explicit go-ahead.
+Disconnect the Organization's GitHub or Cloudflare publishing connection at the revision from read_organization_publishing_connections. Erases stored credentials; does not delete repositories, buckets, media, DNS or published sites, but publishing through that provider stops until reconnected. To use a different GitHub account, no disconnect is needed: an owner or admin selects Change in the browser, and confirms the switch when published sites use the current account; existing repositories are not moved. A GitHub account another Organization uses is never offered. Requires an organization API key and the user's explicit go-ahead.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
