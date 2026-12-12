@@ -297,7 +297,9 @@ itself; `continue_site_transfer` runs the next part sooner. A 409 or 503 with
 of the Site runs, or `form_post_in_progress` while a form post that started
 before the freeze is stored) loses nothing. `domain_cutover_pending` means a
 publication waits for the approval of a domain change: the Site is not frozen
-and the sender approves or cancels the change first. While it moves,
+and the sender approves or cancels the change first; `hosting_migration_in_progress`
+means the Site is moving to another hosting account, and the transfer waits
+unfrozen until that is completed or cancelled. While it moves,
 `execution` shows the step, `committed_at` once access was revoked,
 `cancellable`, `cancel_requested` and `held_posts` (form posts kept during the
 move, delivered and refused). `attention` counts runs that failed in a row

@@ -818,7 +818,8 @@ is revoked.
   `site_archived`, `deletion_in_progress`, `domain_release_unfinished`,
   `source_media_storage_unavailable`, `domain_cutover_pending` (a publication
   waits for the approval of a domain change: approve or cancel it first),
-  `unknown_collection`, `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
+  `hosting_migration_in_progress` (the site is moving to another hosting
+  account: complete, roll back or cancel that first), `unknown_collection`, `store_cannot_enumerate`), a `digest` and `confirm`, the exact proposal to
   send.
 - `create_site_transfer` takes `target_organization_id`, `submissions`,
   `confirm_digest` and an optional `reason`. It answers 201 `pending`, and

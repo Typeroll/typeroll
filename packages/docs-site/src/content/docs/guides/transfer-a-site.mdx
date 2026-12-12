@@ -246,6 +246,13 @@ for it, Typeroll unfreezes the site again before anything moved
 Approve or cancel the domain change under **Publishing › Domain**; an accepted
 transfer then continues by itself.
 
+A site that is moving to another hosting account
+([Move a site to another hosting account](../move-a-site-to-another-hosting-account/))
+cannot be proposed or accepted either (`hosting_migration_in_progress`), and an
+accepted transfer does not freeze it while the migration is open. Complete,
+roll back or cancel the migration first; the transfer then continues by itself.
+A migration cannot start while a transfer freezes the site.
+
 If the transfer keeps failing after access was revoked (five runs in a row,
 counting runs that stopped on an unexpected error or made no progress, or a
 failure a retry cannot fix), it shows `attention` with `needs_operator`:
@@ -335,6 +342,7 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 | 409 `site_transfer_expired`             | The 14 days passed. The sender proposes again.                                                                            |
 | 409 `publication_in_progress`           | The move waits for a running or waiting publication of the site. Continue later.                                          |
 | 409 `domain_cutover_pending`            | A publication waits for the approval of a domain change. Approve or cancel it; the site is not frozen meanwhile.          |
+| 409 `hosting_migration_in_progress`     | The site is moving to another hosting account. Complete or cancel that first; the site is not frozen meanwhile.           |
 | 409 `form_post_in_progress`             | The move waits a few minutes for a form post that started before the freeze. Typeroll continues by itself.                |
 | 409 `site_transfer_not_frozen`          | The site is no longer frozen by the transfer before access was revoked. Nothing moved; cancel and propose again.          |
 | 409 `site_transfer_committed`           | Too late to cancel: access was revoked after the verification. The transfer finishes.                                     |

@@ -88,6 +88,7 @@ import { scanSourceStoragesPage, sameLocation, type BucketLocation } from './med
 import { siteMediaWorkBusy } from '../media/site-media-work';
 import { siteDomainConfigPath } from '../publishing/domain-config';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
+import { hostingMigrationRefusal, isOpenMigration } from '../publishing/hosting-migration-guard';
 import { deleteKeys, storageDeletesHeld } from '../net/s3-batch';
 
 /** Store operations one call may spend before answering 202. */
@@ -236,9 +237,16 @@ async function freeze(run: Run): Promise<boolean> {
     await deliverHeldPosts(run, { orgId: run.ids.fromOrg, siteId: run.ids.fromSite });
     throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
   }
+  // A hosting migration that started after the acceptance: nothing has moved, the transfer waits until it is completed or cancelled.
+  const migrating = hostingMigrationRefusal(site, 'transfer');
+  if (migrating) {
+    await deliverHeldPosts(run, { orgId: run.ids.fromOrg, siteId: run.ids.fromSite });
+    throw new SiteTransferError(migrating.message, 409, migrating.code, { ...migrating.details, retryable: true });
+  }
   const marker = { id: run.transfer.id, status: 'executing' as const, started_at: new Date(run.now()).toISOString() };
-  const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
-  if (!won) throw new SiteTransferError('The site changed (archived, deleted or frozen) while the transfer started. Nothing was moved.', 409, 'site_changed');
+  // The migration's start sets its marker only on a site without a transfer, so the two never both hold the site.
+  const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && !isOpenMigration(current.hosting_migration) && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
+  if (!won) throw new SiteTransferError('The site changed (archived, deleted, frozen or moving to another hosting account) while the transfer started. Nothing was moved.', 409, 'site_changed');
   run.ops += 2;
   return true;
 }

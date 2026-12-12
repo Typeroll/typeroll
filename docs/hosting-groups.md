@@ -110,7 +110,10 @@ again when the job runs (after it takes the target lease; `start` sets its
 marker and then re-checks publications and domain settings, so either side sees
 the other). Provider outages are retried with backoff a bounded number of
 times. State lives in `sites/{site}/hosting_migrations/{id}` with a marker on
-the site, brought up to date on every read.
+the site, brought up to date on every read. A site transfer to another
+Organization refuses to be proposed, accepted or to freeze the site while a
+migration is open (`hosting_migration_in_progress`, also in the freeze's
+compare-and-set), and a migration refuses to start on a frozen site.
 
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated
