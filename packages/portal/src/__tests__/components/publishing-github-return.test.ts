@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
-// Coming back from GitHub without a callback must never leave a stale or
-// confusing card: it checks again by itself and names the one step left.
+// The GitHub card says one thing and offers one button. Coming back from GitHub
+// without a callback it checks again by itself; it never shows who acts,
+// a Check again button or accounts the person did not choose.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import PublishingGithubConnection, { type GithubPublishingData } from '../../components/PublishingGithubConnection';
-import {
-  AUTO_RECHECK_INTERVAL_MS, nextStepSummary, personalConnection, primaryReason, returnHint, shouldAutoRecheck,
-} from '../../components/github-return';
+import { AUTO_RECHECK_INTERVAL_MS, headlineReason, shouldAutoRecheck, switchQuestion } from '../../components/github-return';
 import type { GithubBlocker, GithubConnectionDiagnosis } from '../../lib/publishing/github-diagnosis';
 
 const githubUser = { id: '78', login: 'bootingbots' };
@@ -45,46 +44,48 @@ describe('automatic Check again', () => {
     expect(shouldAutoRecheck({ ...base, outcome: 'sign_in_required' })).toBe(true);
     expect(shouldAutoRecheck({ ...base, outcome: 'retryable_error', attempt: { ...attempt, installation_started_at: null }, returned: 'installation_returned' })).toBe(true);
   });
+});
 
-  it('shows the return hint only while an installation may be waiting to be found', () => {
-    expect(returnHint({ connected: false, diagnosis: notInstalled, attempt })).toBe('Back from GitHub? We check automatically — or select Check again.');
-    expect(returnHint({ connected: false, diagnosis: notInstalled, attempt: { ...attempt, recheck_available: false } })).toContain('Sign in to GitHub');
-    expect(returnHint({ connected: false, diagnosis: notInstalled, attempt: { recheck_available: true, installation_started_at: null }, returned: 'installation_returned' })).toContain('We check automatically');
-    expect(returnHint({ connected: false, diagnosis: notInstalled, attempt: { recheck_available: true, installation_started_at: null } })).toBeNull();
-    expect(returnHint({ connected: false, diagnosis: ready, attempt })).toBeNull();
-    expect(returnHint({ connected: true, diagnosis: notInstalled, attempt })).toBeNull();
-    expect(returnHint({ connected: false, diagnosis: notInstalled, attempt, returned: 'install_requested' })).toContain('sent to the organization’s owners');
+const claimed: GithubBlocker = { code: 'claimed_by_other_organization', who: 'typeroll_admin', message: '@bootingbots is already used by another Typeroll organization.',
+  detail: 'A GitHub account publishes for one Typeroll organization, also after a disconnect.', action: install.action && { kind: 'install', label: 'Choose another account', url: install.action.url } };
+const chosenTop: GithubBlocker = { code: 'no_installation', who: 'you', message: 'The account you chose cannot be connected.', action: claimed.action };
+const chosenRow = { installation_id: '160961505', account: { login: 'bootingbots', type: 'User' as const, id: '78' }, usable: false, blockers: [claimed] };
+const unusable = diagnosis({ primary_action: claimed.action!, blockers: [chosenTop], installations: [chosenRow] });
+const switchRow = { installation_id: '555', account: { login: 'moveria-ab', type: 'Organization' as const, id: '777' }, usable: false, blockers: [{ code: 'locked_to_account' as const, who: 'you' as const,
+  message: 'Switch to moveria-ab? 3 sites keep their repositories in Pulsello.', action: { kind: 'confirm_account_change' as const, label: 'Switch', installation_id: '555' },
+  previous_account: { login: 'Pulsello', id: '203', type: 'Organization' as const }, dependent_sites: 3 }] };
+const switching = diagnosis({ primary_action: switchRow.blockers[0].action, blockers: [], installations: [switchRow] });
+
+describe('the one sentence', () => {
+  it('states the reason of the account the person chose, not the general one', () => {
+    expect(headlineReason(unusable, unusable.primary_action)).toBe(claimed);
+  });
+
+  it('never names accounts from a sign-in that listed several', () => {
+    const several = diagnosis({ primary_action: chosenTop.action!, blockers: [chosenTop], installations: [chosenRow, moveria] });
+    expect(headlineReason(several, several.primary_action)).toBe(chosenTop);
+  });
+
+  it('states no problem when the next step is progress, and never a publisher note', () => {
+    expect(headlineReason(ready, ready.primary_action)).toBeUndefined();
+    expect(headlineReason(diagnosis({ blockers: [setupNote], installations: [personal], primary_action: null }), null)).toBeUndefined();
+    expect(headlineReason(diagnosis({ blockers: [setupNote, install], installations: [] }), install.action!)).toBe(install);
+  });
+
+  it('prefers the person’s own failed step and skips the connected account', () => {
+    const cancelled: GithubBlocker = { code: 'oauth_cancelled', who: 'you', message: 'GitHub sign-in was cancelled, so nothing changed.', action: { kind: 'install', label: 'Try again' } };
+    expect(headlineReason(diagnosis({ blockers: [cancelled], installations: [chosenRow], primary_action: cancelled.action! }), cancelled.action!)).toBe(cancelled);
+    expect(headlineReason(diagnosis({ blockers: [], installations: [personal], primary_action: null }), null, '36')).toBeUndefined();
+  });
+
+  it('turns an account change into one question', () => {
+    expect(switchQuestion(switching, switching.primary_action)).toEqual({ installationId: '555', question: 'Switch to moveria-ab? 3 sites keep their repositories in Pulsello.',
+      account: 'moveria-ab', previous: { id: '203', name: 'Pulsello' } });
+    expect(switchQuestion(unusable, unusable.primary_action)).toBeNull();
   });
 });
 
-describe('next-step copy', () => {
-  it('names the one step left for a ready personal account', () => {
-    expect(personalConnection(ready, ready.primary_action)).toBe('bootingbots');
-    expect(nextStepSummary('action_required', ready, ready.primary_action, primaryReason(ready.blockers, ready.installations, ready.primary_action)))
-      .toBe('GitHub is not connected yet. Connect @bootingbots to finish.');
-    // Without a trusted identity the sign-in is named instead.
-    const untrusted = { kind: 'sign_in' as const, label: 'Sign in to GitHub to connect @bootingbots' };
-    expect(personalConnection(ready, untrusted)).toBeNull();
-    expect(nextStepSummary('action_required', ready, untrusted, undefined)).toBe('GitHub is not connected yet. Next: Sign in to GitHub to connect @bootingbots.');
-    // Someone else's account is never "ready" for this person.
-    expect(personalConnection({ ...ready, github_user: { id: '1', login: 'someone-else' } }, ready.primary_action)).toBeNull();
-  });
-
-  it('names the step or who must take it for other reasons', () => {
-    expect(nextStepSummary('action_required', notInstalled, install.action!, install)).toBe('GitHub is not connected yet. Next: Install the GitHub App.');
-    const member = diagnosis({ primary_action: notOwner.action!, blockers: [] });
-    expect(nextStepSummary('action_required', member, notOwner.action!, primaryReason(member.blockers, member.installations, notOwner.action!)))
-      .toBe('GitHub is not connected yet. A GitHub organization owner must act first.');
-    expect(nextStepSummary('waiting_on_owner', diagnosis({ outcome: 'waiting_on_owner' }), null, undefined)).toBe('Waiting for a GitHub organization owner.');
-  });
-
-  it('never makes a publisher note the reason for the next step', () => {
-    expect(primaryReason([setupNote], [personal], ready.primary_action)).toBeUndefined();
-    expect(primaryReason([setupNote, install], [], install.action!)).toBe(install);
-  });
-});
-
-describe('GitHub card after returning from GitHub', () => {
+describe('GitHub card', () => {
   let root: Root | undefined;
   afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 
@@ -93,7 +94,7 @@ describe('GitHub card after returning from GitHub', () => {
     return { github: { status: 'disconnected', revision: 'one', github: null }, github_choices: [], github_diagnosis: value, github_attempt: attempt,
       github_setup: { available: true, app_configured: true, encryption_available: true, app_slug: 'synthetic-publisher', install_url: install.action!.url! }, ...extra };
   }
-  async function render(initial: GithubPublishingData, recheckResult: GithubConnectionDiagnosis, returned: string | null = null) {
+  async function render(initial: GithubPublishingData, recheckResult: GithubConnectionDiagnosis, returned: string | null = null, onDisconnect = () => undefined) {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let current = initial;
     const posts: unknown[] = [];
@@ -104,22 +105,30 @@ describe('GitHub card after returning from GitHub', () => {
     }));
     const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
     const draw = () => root!.render(createElement(PublishingGithubConnection, { data: current, disabled: false, disconnecting: false, returned,
-      onRefresh: async () => draw(), onDisconnect: () => undefined }));
+      onRefresh: async () => draw(), onDisconnect }));
     await act(async () => draw());
     await settle();
     return { container, posts, rerender: async () => act(async () => draw()) };
   }
+  const visibleButtons = (container: HTMLElement) => [...container.querySelectorAll('button')].map(node => node.textContent?.trim() || node.getAttribute('aria-label'));
+  const clutter = /Who acts|Check again|Back from GitHub|installation|claim|membership|publisher/i;
+  const click = async (node: Element | null | undefined) => { await act(async () => { (node as HTMLElement).click(); }); await settle(); };
 
-  it('re-checks once on load and shows Connect @login with its one-line explanation', async () => {
+  it('not connected: one sentence and one Connect GitHub button', async () => {
+    const empty = diagnosis({ outcome: 'sign_in_required', github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' }, blockers: [], installations: [] });
+    const { container, posts } = await render(data(empty, { github_attempt: undefined }), empty);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('GitHub stores the source of each site.');
+    expect(visibleButtons(container)).toEqual(['Connect GitHub']);
+    expect(container.textContent).not.toMatch(clutter);
+    expect(container.querySelector('[data-github-details]')).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it('re-checks once on load and offers the next step as the one button', async () => {
     const { container, posts, rerender } = await render(data(notInstalled), ready);
     expect(posts).toEqual([{ url: '/api/orgs/publishing/github/diagnosis', body: { action: 'recheck' } }]);
-    const next = container.querySelector('.github-connection__next')!;
-    expect(next.querySelector('[data-github-summary]')?.textContent).toBe('GitHub is not connected yet. Connect @bootingbots to finish.');
-    expect([...next.querySelectorAll('button')].map(node => node.textContent)).toContain('Connect @bootingbots');
-    expect(next.textContent).not.toContain('Sign in to GitHub to connect');
-    expect(next.querySelector('[data-github-primary-hint]')?.textContent).toBe('GitHub asks you to confirm once; you come straight back here.');
-    expect(next.querySelector('[data-github-announcement]')?.textContent).toBe('Checked again. GitHub is not connected yet. Connect @bootingbots to finish.');
-    expect(container.querySelector('[data-github-step="sign-in"]')?.textContent).toContain('Signed in as @bootingbots');
+    expect(visibleButtons(container)).toEqual(['Connect @bootingbots']);
+    expect(container.textContent).not.toMatch(/Moveria|Who acts|Check again|Back from GitHub/);
     // Re-rendering with new data never starts another check by itself.
     await rerender();
     expect(posts).toHaveLength(1);
@@ -140,36 +149,67 @@ describe('GitHub card after returning from GitHub', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('does not check by itself without a trusted identity, and says what to do instead', async () => {
-    const { container, posts } = await render(data(notInstalled, { github_attempt: { recheck_available: false, installation_started_at: attempt.installation_started_at } }), ready);
+  it('does not check by itself without a trusted identity', async () => {
+    const { posts } = await render(data(notInstalled, { github_attempt: { recheck_available: false, installation_started_at: attempt.installation_started_at } }), ready);
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(posts).toEqual([]);
-    expect(container.querySelector('[data-github-return-hint]')?.textContent).toBe('Back from GitHub? Sign in to GitHub so Typeroll can find the installation.');
   });
 
-  it('shows the return hint while the installation started here is pending', async () => {
-    const { container } = await render(data(notInstalled), notInstalled);
-    expect(container.querySelector('[data-github-return-hint]')?.textContent).toBe('Back from GitHub? We check automatically — or select Check again.');
+  it('chosen account unusable: one sentence, one button, technical details collapsed', async () => {
+    const { container } = await render(data(unusable, { github_attempt: undefined }), unusable);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('@bootingbots is already used by another Typeroll organization.');
+    expect(visibleButtons(container)).toEqual(['Choose another account']);
+    const details = container.querySelector('details[data-github-details]') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect([...details.querySelectorAll('[data-code]')].map(node => node.getAttribute('data-code'))).toEqual(['claimed_by_other_organization', 'no_installation']);
+    expect(details.textContent).toContain(claimed.detail);
+    // Outside Details nothing internal is shown.
+    const visible = [...container.querySelector('.github-connection')!.children].filter(node => node !== details).map(node => node.textContent).join(' ');
+    expect(visible).not.toMatch(clutter);
+    expect(container.textContent).not.toMatch(/Who acts|Check again|Back from GitHub/);
   });
 
-  it('labels who acts apart from the reason, so it never reads as part of the sentence', async () => {
-    const { container } = await render(data(diagnosis({ blockers: [install, setupNote] }), { github_attempt: undefined }), notInstalled);
-    const row = container.querySelector('[data-installation="35"]')!;
-    const reason = row.querySelector('.github-connection__reason')!;
-    expect(reason.querySelector('.github-connection__who')?.textContent).toBe('Who acts: GitHub organization owner');
-    expect([...reason.querySelectorAll('p')].map(node => node.textContent)).toEqual(['Who acts: GitHub organization owner', notOwner.message]);
-    expect(row.textContent).not.toContain('GitHub organization owner @bootingbots');
-    // The publisher note is shown on its own, with its link, and does not replace the next step.
-    const note = container.querySelector('[data-github-note="setup_url_missing"]')!;
-    expect(note.textContent).toContain('Who acts: Typeroll publisher');
-    expect(note.querySelector('a')?.getAttribute('href')).toBe(setupNote.action!.url);
-    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('GitHub is not connected yet. Next: Install the GitHub App.');
+  it('account change: asks one question with Switch and Keep', async () => {
+    const choices = [{ owner: 'moveria-ab', installation_id: '555', account_type: 'Organization' as const, account_change: { from_account_id: '203', from_owner: 'Pulsello', dependent_sites: 3 } }];
+    const { container, posts } = await render(data(switching, { github_attempt: undefined, github_choices: choices }), switching);
+    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('Switch to moveria-ab? 3 sites keep their repositories in Pulsello.');
+    expect(visibleButtons(container)).toEqual(['Switch', 'Keep Pulsello']);
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Keep Pulsello'));
+    await click([...container.querySelectorAll('button')].find(node => node.textContent === 'Switch'));
+    expect(posts).toEqual([{ url: '/api/orgs/publishing/github', body: { action: 'dismiss_choice' } },
+      { url: '/api/orgs/publishing/github', body: { installation_id: '555', confirm_account_change: '203' } }]);
+  });
+
+  it('connected: one line, a quiet Change, and Disconnect only behind the menu with a confirmation', async () => {
+    const connected = diagnosis({ outcome: 'connected', primary_action: null, blockers: [], installations: [{ ...personal, installation_id: '191829604', account: { login: 'Pulsello', type: 'Organization', id: '203' } }] });
+    let disconnected = 0;
+    const { container, posts } = await render(data(connected, { github_attempt: undefined, github: { status: 'connected', revision: 'one', github: { owner: 'Pulsello', account_type: 'Organization', repository_creation_state: 'ready' } } }),
+      connected, null, () => { disconnected++; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { posts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
+      return Response.json(String(url).endsWith('/permissions') ? { state: 'up_to_date', revision: 'one', message: 'Up to date.' } : { authorization_url: '#github' }); }));
+    expect(container.querySelector('[data-github-summary]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Connected to Pulsello ✓ Change');
+    expect(visibleButtons(container)).toEqual(['More GitHub options', 'Change']);
+    expect(container.textContent).not.toMatch(/Disconnect/);
+    // Disconnect sits behind the menu and asks first, saying what stops working.
+    await click(container.querySelector('[aria-label="More GitHub options"]'));
+    await click([...container.querySelectorAll('[role="menuitem"]')].find(node => node.textContent === 'Disconnect GitHub…'));
+    const dialog = container.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain('Sites can no longer publish or get new repositories');
+    await click([...dialog.querySelectorAll('button')].find(node => node.textContent === 'Cancel'));
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(disconnected).toBe(0);
+    await click(container.querySelector('[aria-label="More GitHub options"]'));
+    await click([...container.querySelectorAll('[role="menuitem"]')].find(node => node.textContent === 'Disconnect GitHub…'));
+    await click([...container.querySelector('[role="alertdialog"]')!.querySelectorAll('button')].find(node => node.textContent === 'Disconnect'));
+    expect(disconnected).toBe(1);
+    await click(container.querySelector('.github-connection__link'));
+    expect(posts).toContainEqual({ url: '/api/orgs/publishing/github', body: { action: 'install' } });
   });
 
   it('checks again after a setup return that carried no state, instead of showing the stale result', async () => {
     const { container, posts } = await render(data(notInstalled, { github_attempt: { recheck_available: true, installation_started_at: null } }), ready, 'installation_returned');
     expect(posts).toHaveLength(1);
-    expect(container.querySelector('[data-github-summary]')?.textContent).toBe('GitHub is not connected yet. Connect @bootingbots to finish.');
+    expect(visibleButtons(container)).toEqual(['Connect @bootingbots']);
   });
 
   it('does not check again right after a callback that already produced a result', async () => {

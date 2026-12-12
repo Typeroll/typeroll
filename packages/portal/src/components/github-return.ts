@@ -1,64 +1,65 @@
-// Pure decisions of the GitHub card: what the next-step box says and when the
-// card checks GitHub again by itself after the person comes back.
-import type {
-  GithubBlocker, GithubBlockerWho, GithubConnectionDiagnosis, GithubDiagnosisAction, GithubDiagnosisOutcome,
-} from '../lib/publishing/github-diagnosis';
-import { connectPersonalAction, readyPersonalAccount } from '../lib/publishing/github-personal';
+// Pure decisions of the GitHub card: which one sentence and button it shows,
+// and when it checks GitHub again by itself after the person comes back.
+import type { GithubBlocker, GithubConnectionDiagnosis, GithubDiagnosisAction, GithubDiagnosisOutcome } from '../lib/publishing/github-diagnosis';
 
 /** The person's own GitHub flow, from GET /api/orgs/publishing. Absent on older servers. */
 export type GithubAttempt = {
-  /** Check again can use the GitHub identity this person proved by sign-in within the hour. */
+  /** A re-check can use the GitHub identity this person proved by sign-in within the hour. */
   recheck_available: boolean;
   /** An App installation this person opened from Typeroll, with no return from GitHub since. */
   installation_started_at: string | null;
 };
 
-/** Who must act. Shown as its own label above the reason, never as the start of the sentence. */
-export const WHO: Record<GithubBlockerWho, string> = {
-  you: 'You', github_owner: 'GitHub organization owner', publisher: 'Typeroll publisher', typeroll_admin: 'Typeroll administrator',
-};
-const MUST_ACT: Record<Exclude<GithubBlockerWho, 'you'>, string> = {
-  github_owner: 'A GitHub organization owner must act first.', publisher: 'The Typeroll publisher must act first.',
-  typeroll_admin: 'A Typeroll administrator must act first.',
-};
-export const SUMMARY: Record<GithubDiagnosisOutcome, string> = {
-  unavailable: 'GitHub cannot be connected until the publisher finishes setup.',
-  sign_in_required: 'Sign in to GitHub to connect this organization’s repositories.',
-  action_required: 'GitHub is not connected yet. See the reason below.',
-  waiting_on_owner: 'Waiting for a GitHub organization owner.',
-  choose: 'Choose which GitHub account publishes this organization’s sites.',
-  connected: 'GitHub is connected.',
-  needs_attention: 'GitHub is connected but needs attention.',
-  retryable_error: 'GitHub did not respond. Nothing was changed.',
-};
-/** Codes that explain without blocking the next step (GITHUB_NOTE_CODES on the server). Shown apart from the reason. */
+/** Codes that explain without blocking the next step (GITHUB_NOTE_CODES on the server). Shown only under Details. */
 export const NOTE_CODES: readonly string[] = ['setup_url_missing'];
 export const isNote = (blocker: Pick<GithubBlocker, 'code'>) => NOTE_CODES.includes(blocker.code);
 
-/** The reason whose fix is the primary action, else the first top-level reason. */
-export function primaryReason(blockers: GithubBlocker[], installations: GithubConnectionDiagnosis['installations'], action: GithubDiagnosisAction | null): GithubBlocker | undefined {
-  const reasons = blockers.filter(blocker => !isNote(blocker));
-  return [...reasons, ...installations.flatMap(item => item.blockers)].find(blocker => blocker.action && action && blocker.action.kind === action.kind
-    && blocker.action.url === action.url && blocker.action.installation_id === action.installation_id) ?? reasons[0];
+const sameAction = (a: GithubDiagnosisAction | undefined, b: GithubDiagnosisAction | null) => Boolean(a && b && a.kind === b.kind
+  && a.url === b.url && a.installation_id === b.installation_id);
+
+/**
+ * The one reason the card states, and whose own fix is its button:
+ * 1. a failed step of the person's own (sign-in cancelled or expired, GitHub unavailable) when it is the next step;
+ * 2. otherwise the reason of the one account the person chose on GitHub, which is more specific than
+ *    "The account you chose cannot be connected";
+ * 3. otherwise the top-level reason the next step fixes. Accounts the person did not choose (an older sign-in that
+ *    listed several) are never named.
+ * A next step that fixes no reason (such as Connect @login) is progress, not a problem: there is no reason then.
+ * `connectedInstallation` is skipped: on a working connection only the person's own failed step is a reason.
+ */
+export function headlineReason(diagnosis: Pick<GithubConnectionDiagnosis, 'blockers' | 'installations'>, action: GithubDiagnosisAction | null,
+  connectedInstallation: string | null = null): GithubBlocker | undefined {
+  const others = diagnosis.installations.filter(row => row.installation_id !== connectedInstallation);
+  const chosen = others.length === 1 ? others[0].blockers.filter(blocker => !isNote(blocker)) : [];
+  const top = diagnosis.blockers.filter(blocker => !isNote(blocker));
+  const own = top.find(blocker => blocker.code !== 'no_installation' && sameAction(blocker.action, action));
+  if (own) return own;
+  if (chosen.length) return chosen[0];
+  return top.find(blocker => sameAction(blocker.action, action)) ?? (action ? undefined : top[0]);
 }
 
-export const CONFIRM_ONCE = 'GitHub asks you to confirm once; you come straight back here.';
-
-/** The person's own personal account, when one GitHub confirmation is all that is left. */
-export function personalConnection(diagnosis: GithubConnectionDiagnosis, action: GithubDiagnosisAction | null): string | null {
-  const login = readyPersonalAccount(diagnosis);
-  return login && action?.kind === 'sign_in' && action.label === connectPersonalAction(login, true).label ? login : null;
+/**
+ * Every reason, notes included, for the collapsed Details. Reasons of an account are listed only when it is the one
+ * account the person chose: an older sign-in that listed several never names the others, not even here.
+ */
+export function detailReasons(diagnosis: Pick<GithubConnectionDiagnosis, 'blockers' | 'installations'>, connectedInstallation: string | null = null) {
+  const others = diagnosis.installations.filter(row => row.installation_id !== connectedInstallation);
+  return [
+    ...(others.length === 1 ? others : [])
+      .flatMap(row => row.blockers.map(blocker => ({ blocker, account: row.account.login, installation: row.installation_id }))),
+    ...diagnosis.blockers.map(blocker => ({ blocker, account: null as string | null, installation: null as string | null })),
+  ];
 }
 
-/** The summary line names the next step, or who must take it. */
-export function nextStepSummary(outcome: GithubDiagnosisOutcome, diagnosis: GithubConnectionDiagnosis,
-  action: GithubDiagnosisAction | null, blocker: GithubBlocker | undefined): string {
-  if (outcome !== 'action_required' || diagnosis.outcome !== 'action_required') return SUMMARY[outcome];
-  const personal = personalConnection(diagnosis, action);
-  if (personal) return `GitHub is not connected yet. Connect @${personal} to finish.`;
-  if (action && (!blocker || blocker.who === 'you')) return `GitHub is not connected yet. Next: ${action.label}.`;
-  if (blocker && blocker.who !== 'you') return `GitHub is not connected yet. ${MUST_ACT[blocker.who]}`;
-  return SUMMARY.action_required;
+/** The account switch the button asks about: "Switch to X? N sites keep their repositories in Y." */
+export function switchQuestion(diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>, action: GithubDiagnosisAction | null) {
+  if (action?.kind !== 'confirm_account_change') return null;
+  const row = diagnosis.installations.find(item => item.installation_id === action.installation_id);
+  const blocker = row?.blockers.find(item => item.code === 'locked_to_account' && item.previous_account);
+  if (!row || !blocker?.previous_account) return null;
+  const name = (account: { login: string; type?: string }) => account.type === 'User' ? `@${account.login}` : account.login;
+  return { installationId: row.installation_id, question: blocker.message, account: name(row.account),
+    previous: { id: blocker.previous_account.id, name: name(blocker.previous_account) } };
 }
 
 /** Outcomes a check after returning from GitHub can change. Choices, a saved connection and publisher setup cannot. */
@@ -69,7 +70,7 @@ export const AUTO_RECHECK_INTERVAL_MS = 10_000;
 
 /**
  * Whether the card checks GitHub again by itself, on page load or when the tab regains focus. Only with an
- * identity Check again can use; a check never triggers another one.
+ * identity a re-check can use; a check never triggers another one.
  */
 export function shouldAutoRecheck(input: {
   available: boolean; connected: boolean; outcome: GithubDiagnosisOutcome; attempt?: GithubAttempt | null;
@@ -83,14 +84,3 @@ export function shouldAutoRecheck(input: {
 
 /** The callback values after which the page load itself already shows a fresh result. */
 export const freshReturn = (returned: string | null) => Boolean(returned) && !['installation_returned', 'install_requested'].includes(returned!);
-
-/** Shown while the person may be back from GitHub's installation page without a return to Typeroll. */
-export function returnHint(input: { connected: boolean; diagnosis: GithubConnectionDiagnosis; attempt?: GithubAttempt | null; returned?: string | null }): string | null {
-  if (input.connected) return null;
-  if (input.returned === 'install_requested') return 'Your installation request was sent to the organization’s owners. After an owner approves it on GitHub, select Check again.';
-  if (!input.attempt?.installation_started_at && input.returned !== 'installation_returned') return null;
-  // A check already found an account that can be connected: its next step is shown instead.
-  if (SETTLED.includes(input.diagnosis.outcome) || input.diagnosis.installations.some(row => row.usable)) return null;
-  return input.attempt?.recheck_available ? 'Back from GitHub? We check automatically — or select Check again.'
-    : 'Back from GitHub? Sign in to GitHub so Typeroll can find the installation.';
-}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getStore } from '../datastore';
+import { getDocuments, getStore } from '../datastore';
 import { decryptSecret, encryptSecret } from '../secret-crypto';
 
 export class ConnectionError extends Error {
@@ -87,9 +87,63 @@ export function openCredentials<T>(orgId: string, provider: Provider, encrypted:
  */
 export async function claimAccount(orgId: string, provider: Provider, accountId: string): Promise<void> {
   const path = `publishing_account_claims/${provider}-${segment(accountId)}`;
+  // A connection saved before claims existed still holds its account.
+  if (provider === 'github') await backfillGithubClaims();
   await getStore().createDocIfMissing(path, { org_id: orgId });
   const claim = await getStore().getDoc<{ org_id: string }>(path);
   if (claim?.org_id !== orgId) throw new ConnectionError('This account is already connected to another Typeroll organization', 409, 'claimed_by_other_organization');
+}
+
+export const githubClaimPath = (accountId: string) => `publishing_account_claims/github-${segment(accountId)}`;
+/** Written once every Organization's GitHub connection has a claim. Never removed. */
+export const GITHUB_CLAIMS_BACKFILL_PATH = 'publishing_account_claims/_github_connections_backfill_v1';
+const BACKFILL_PAGE = 200;
+
+/**
+ * The Typeroll Organization that holds a GitHub account, or null. Any Organization's saved GitHub connection,
+ * connected or disconnected, holds its account, including connections saved before claims were written.
+ */
+export async function githubAccountHolder(accountId: string): Promise<string | null> {
+  const path = githubClaimPath(accountId);
+  const claim = await getStore().getDoc<{ org_id?: unknown }>(path);
+  if (typeof claim?.org_id === 'string') return claim.org_id;
+  await backfillGithubClaims();
+  const backfilled = await getStore().getDoc<{ org_id?: unknown }>(path);
+  return typeof backfilled?.org_id === 'string' ? backfilled.org_id : null;
+}
+
+/**
+ * Claims exist only for GitHub connections saved after claims were introduced. Before a GitHub claim is read or
+ * written, give every Organization's saved GitHub connection a claim, once. Idempotent: an existing claim is never
+ * replaced, and the marker is written only after a complete scan, so an interrupted run starts again. When several
+ * Organizations saved the same account before claims existed, a connected one wins, then the earliest connection.
+ * Concurrent runs are harmless; no promise is shared between requests (Workers forbid cross-request I/O).
+ */
+export async function backfillGithubClaims(): Promise<void> {
+  const store = getStore();
+  if (await store.getDoc(GITHUB_CLAIMS_BACKFILL_PATH)) return;
+  const holders = new Map<string, { orgId: string; connected: boolean; at: string }>();
+  let after = '';
+  for (;;) {
+    const page = await store.listDocs<{ id: string }>('organizations', { startAfterId: after, limit: BACKFILL_PAGE });
+    const ids = page.map(org => org.id).filter(id => { try { segment(id); return true; } catch { return false; } });
+    const connections = await getDocuments<Connection>(ids.map(id => connectionPath(id, 'github')));
+    connections.forEach((connection, index) => {
+      const accountId = connection?.github?.account_id;
+      if (typeof accountId !== 'string' || !/^\d{1,20}$/.test(accountId)) return;
+      const candidate = { orgId: ids[index], connected: connection!.status === 'connected', at: connection!.connected_at ?? '\uffff' };
+      const current = holders.get(accountId);
+      const better = !current || (candidate.connected !== current.connected ? candidate.connected
+        : candidate.at !== current.at ? candidate.at < current.at : candidate.orgId < current.orgId);
+      if (better) holders.set(accountId, candidate);
+    });
+    if (page.length < BACKFILL_PAGE) break;
+    after = page[page.length - 1].id;
+  }
+  for (const [accountId, holder] of holders) {
+    await store.createDocIfMissing(githubClaimPath(accountId), { org_id: holder.orgId, backfilled_at: new Date().toISOString() });
+  }
+  await store.createDocIfMissing(GITHUB_CLAIMS_BACKFILL_PATH, { completed_at: new Date().toISOString(), accounts: holders.size });
 }
 
 export async function saveConnection(orgId: string, provider: Provider, revision: string, data: Partial<Connection>, groupId = 'default'): Promise<void> {

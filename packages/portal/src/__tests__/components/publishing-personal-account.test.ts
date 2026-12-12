@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import PublishingConnections from '../../components/PublishingConnections';
 let root: Root;
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
-it('distinguishes personal choices and exposes reconnect when repository authorization is missing', async () => {
+it('asks a personal account to reconnect when repository authorization is missing, with one button', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const data = { github: { status: 'connected', revision: 'one', github: { owner: 'synthetic-person', account_type: 'User', repository_creation_state: 'reconnect_required' } },
     cloudflare: { status: 'disconnected' }, github_setup: { available: true, install_url: 'https://github.com/apps/synthetic/installations/new' },
@@ -14,16 +14,13 @@ it('distinguishes personal choices and exposes reconnect when repository authori
   vi.stubGlobal('fetch', request);
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(createElement(PublishingConnections)));
-  expect(container.querySelector('label[for="github-organization"]')?.textContent).toBe('Choose a GitHub account');
-  expect(container.textContent).toContain('synthetic-person — Personal account');
-  expect(container.textContent).toContain('synthetic-company — Organization');
-  // Renewal is explained in the sign-in step of the card, not in a page-level alert.
-  const signIn = container.querySelector('[data-github-step="sign-in"]')!;
-  expect(signIn.getAttribute('data-state')).toBe('error');
-  expect(signIn.textContent).toContain('Renew authorization');
-  expect(signIn.querySelector('details')?.open).toBe(true);
+  const card = container.querySelector('[aria-labelledby="github-title"]')!;
+  expect(card.querySelector('[data-github-summary]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Connected to @synthetic-person ✓ Change');
+  // Renewal is explained in the card, not in a page-level alert, and other accounts are not offered while connected.
+  expect(card.querySelector('[data-github-reason]')?.textContent).toBe('Reconnect @synthetic-person so Typeroll can keep creating repositories.');
+  expect(card.textContent).not.toContain('synthetic-company');
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  const button = [...signIn.querySelectorAll('button')].find(node => node.textContent === 'Reconnect GitHub')!;
+  const button = [...card.querySelectorAll('button')].find(node => node.textContent === 'Reconnect @synthetic-person')!;
   expect(button).toBeDefined();
   await act(async () => button.click());
   expect(request.mock.calls.some(([url, init]) => url === '/api/orgs/publishing/github' && init?.method === 'POST')).toBe(true);

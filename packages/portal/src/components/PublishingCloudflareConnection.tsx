@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
-import PublishingSetupStep from './PublishingSetupStep';
 import CloudflarePermissionUpdate from './CloudflarePermissionUpdate';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
-import type { PublishingState } from './PublishingCard';
 import type {
   CloudflareBlocker, CloudflareConnectionDiagnosis, CloudflareDiagnosisAccount, CloudflareDiagnosisAction,
 } from '../lib/publishing/cloudflare-diagnosis';
 import {
-  CLOUDFLARE_WHO, cloudflareDiagnosisAt, cloudflareNextStep, cloudflarePrimaryReason, fallbackCloudflareDiagnosis, formatTime, SESSION_EXPIRED, UNMATCHED_RETURN,
+  cloudflareDiagnosisAt, cloudflarePrimaryReason, fallbackCloudflareDiagnosis, formatTime, SESSION_EXPIRED, UNMATCHED_RETURN,
 } from './cloudflare-return';
+import { AUTO_RECHECK_INTERVAL_MS } from './github-return';
 import './PublishingCloudflareConnection.css';
 
 export type CloudflareConnectionStatus = {
@@ -31,12 +30,23 @@ async function request(path: string, body: unknown) {
 }
 type Choice = { id: string; name: string; shared_with?: string[] };
 
-/** Who acts, as a label of its own, then the reason as a separate sentence. */
-function Reason({ blocker }: { blocker: Pick<CloudflareBlocker, 'who' | 'message' | 'code'> }) {
-  return <div className="cloudflare-connection__reason" data-cloudflare-reason={blocker.code}>
-    <p><span className="cloudflare-connection__who">Who acts: {CLOUDFLARE_WHO[blocker.who]}</span></p>
-    <p>{blocker.message}</p>
-  </div>;
+/** The first sentence of a reason: the card states one sentence; the full text is under Details. */
+export function firstSentence(message: string): string {
+  return message.split(/(?<=[.!?])\s+(?=[A-Z@“"])/)[0];
+}
+
+/** Every reason in full, collapsed, for support. Never the first thing a person reads. */
+function Details({ blockers }: { blockers: Array<{ blocker: CloudflareBlocker; account: string | null }> }) {
+  if (!blockers.length) return null;
+  return <details className="cloudflare-connection__details" data-cloudflare-details>
+    <summary>Details</summary>
+    <ul>{blockers.map(({ blocker, account }, index) => <li key={`${index}-${blocker.code}`} data-cloudflare-reason={blocker.code}>
+      <code>{blocker.code}</code>{account ? ` · ${account}` : ''}
+      <p>{blocker.message}</p>
+      {blocker.action && blocker.action.url && blocker.action.kind === 'link' && <a href={blocker.action.url} target="_blank" rel="noopener noreferrer">{blocker.action.label}</a>}
+      <a href={`https://typeroll.com/docs/guides/cloudflare-troubleshooting/#${blocker.code}`} target="_blank" rel="noopener noreferrer">Troubleshooting guide</a>
+    </li>)}</ul>
+  </details>;
 }
 
 /** The current time, renewed when an offered account choice closes, so every view of it changes together. */
@@ -91,11 +101,15 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
   const outcome = sessionExpired ? 'sign_in_required' : diagnosis.outcome;
   const primaryAction: CloudflareDiagnosisAction | null = sessionExpired ? SESSION_EXPIRED.action! : diagnosis.primary_action;
   const primaryBlocker = sessionExpired ? SESSION_EXPIRED : cloudflarePrimaryReason(diagnosis, primaryAction);
-  const summary = sessionExpired ? 'Cloudflare is not connected. Sign in again to continue.' : cloudflareNextStep(diagnosis, primaryAction, primaryBlocker);
+  const unmatched = returned === 'state_expired' && !connected;
   const working = Boolean(disabled) || Boolean(busy);
   const offered: CloudflareDiagnosisAccount[] = diagnosis.accounts.length ? diagnosis.accounts : choices.map(choice => ({ ...choice, usable: true, blockers: [] }));
   const choosing = outcome === 'choose' && offered.some(account => account.usable && selectable.has(account.id));
   const usableChoices = offered.filter(account => account.usable && selectable.has(account.id));
+  const summary = unmatched ? firstSentence(UNMATCHED_RETURN) : primaryBlocker && (!connected || outcome === 'needs_attention' || diagnosis.blockers.includes(primaryBlocker)) ? firstSentence(primaryBlocker.message)
+    : connected ? `Connected to ${connection.cloudflare?.account_name ?? 'Cloudflare'}.` : outcome === 'sign_in_pending' ? 'Waiting for Cloudflare. Finish signing in there.'
+    : choosing ? (usableChoices.length === 1 ? `${usableChoices[0].name} is ready to connect.` : 'Choose the Cloudflare account to connect.')
+    : outcome === 'unavailable' ? 'Cloudflare cannot be connected right now.' : 'Cloudflare builds and hosts your sites.';
   const chosen = selected && usableChoices.some(account => account.id === selected) ? selected : usableChoices.length === 1 ? usableChoices[0].id : '';
   const expiresAt = formatTime(diagnosis.selection_expires_at);
   const chosenAccount = offered.find(account => account.id === chosen);
@@ -107,9 +121,22 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
   useEffect(() => {
     if (!returned || focused.current) return;
     focused.current = true;
-    setAnnouncement(`${summary}${primaryBlocker ? ` ${primaryBlocker.message}` : ''}`);
+    setAnnouncement(summary);
     requestAnimationFrame(() => { summaryRef.current?.focus({ preventScroll: true }); summaryRef.current?.scrollIntoView({ block: 'center', behavior: 'instant' }); });
   }, [returned]);
+
+  // After a fix made in Cloudflare (or by its administrator), check again when the person returns to this tab.
+  const lastCheck = useRef<number | null>(null);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== 'visible' || busy || !available || !diagnosis.recheck_available) return;
+      if (outcome !== 'action_required' && outcome !== 'needs_attention') return;
+      if (lastCheck.current !== null && Date.now() - lastCheck.current < AUTO_RECHECK_INTERVAL_MS) return;
+      void recheck();
+    };
+    window.addEventListener('focus', back); document.addEventListener('visibilitychange', back);
+    return () => { window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+  });
 
   async function signIn() {
     setBusy('sign_in'); setError(''); setChecked(null);
@@ -120,13 +147,15 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
     setBusy('');
   }
   async function recheck() {
+    lastCheck.current = Date.now();
     setBusy('recheck'); setError('');
     try {
       const result = await request('/diagnosis', { action: 'recheck', hosting_group_id: groupId });
       const next: CloudflareConnectionDiagnosis | undefined = result.diagnosis;
       // Refresh first, so a new choice and its accounts appear together.
       try { await onRefresh(); } finally { setChecked(next ?? null); setNow(Date.now()); }
-      setAnnouncement(next ? `Checked again. ${cloudflareNextStep(next, next.primary_action, cloudflarePrimaryReason(next, next.primary_action))}` : 'Checked again.');
+      const nextReason = next ? cloudflarePrimaryReason(next, next.primary_action) : undefined;
+      setAnnouncement(nextReason ? firstSentence(nextReason.message) : 'Checked Cloudflare.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not check Cloudflare again.'); }
     finally { setBusy(''); }
   }
@@ -160,33 +189,19 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
       {pending ? (action.kind === 'retry' ? 'Checking Cloudflare…' : 'Opening Cloudflare…') : action.label}</button>;
   }
 
-  const allBlockers = [...diagnosis.blockers, ...diagnosis.accounts.flatMap(item => item.blockers)];
-  const signInFailed = !sessionExpired && diagnosis.blockers.find(blocker => FLOW_SIGN_IN.includes(blocker.code));
-  const consented = !connected && diagnosis.accounts.length > 0;
-  const savedName = connection.cloudflare?.account_name ?? 'Cloudflare';
-  const accessBlocked = allBlockers.some(blocker => ['pages_access_denied', 'permissions_missing', 'authorization_revoked', 'claimed_by_other_organization'].includes(blocker.code));
-  const choiceExpired = allBlockers.some(blocker => blocker.code === 'account_choice_expired');
-  const showRows = !choosing && diagnosis.accounts.length > 0 && !(connected && diagnosis.accounts.length === 1 && diagnosis.accounts[0].usable);
-  // While choosing, connecting the chosen account is the one action.
-  const secondarySignIn = available && !connected && !choosing && primaryAction?.kind !== 'sign_in' && outcome !== 'unavailable';
-  const showRecheck = available && diagnosis.recheck_available && !choosing && primaryAction?.kind !== 'retry' && !sessionExpired;
-  const step = (id: string, title: string, state: PublishingState, status: string, children?: ReactNode) =>
-    <PublishingSetupStep provider="cloudflare" id={groupId === 'default' ? id : `${groupId}-${id}`} title={title} state={state} status={status}>{children}</PublishingSetupStep>;
+  const details = [...(unmatched ? [{ blocker: { code: 'state_expired', who: 'you', message: UNMATCHED_RETURN } as CloudflareBlocker, account: null }] : []),
+    ...diagnosis.blockers.map(blocker => ({ blocker, account: null as string | null })),
+    ...diagnosis.accounts.flatMap(account => connected && account.usable ? [] : account.blockers.map(blocker => ({ blocker, account: account.name as string | null })))];
+  const action = unmatched && !primaryAction ? { kind: 'sign_in' as const, label: 'Connect Cloudflare' } : primaryAction;
 
   return <div className="cloudflare-connection" data-hosting-group={groupId}>
-    <div ref={summaryRef} tabIndex={-1} className="cloudflare-connection__next" data-outcome={outcome} aria-labelledby={`cloudflare-next-${groupId}`}>
-      <h3 id={`cloudflare-next-${groupId}`}>{outcome === 'connected' ? 'Cloudflare is ready' : choosing ? 'Next: choose an account'
-        : outcome === 'sign_in_pending' ? 'Waiting for Cloudflare' : 'Next step'}</h3>
+    <div ref={summaryRef} tabIndex={-1} className="cloudflare-connection__next" data-outcome={outcome} aria-label="Cloudflare connection">
       <p data-cloudflare-summary>{summary}</p>
-      {returned === 'state_expired' && !connected && <Reason blocker={{ code: 'state_expired', who: 'you', message: UNMATCHED_RETURN }} />}
-      {outcome === 'sign_in_pending' && diagnosis.sign_in_started_at && <p className="muted">You started signing in at {formatTime(diagnosis.sign_in_started_at)}. If you closed Cloudflare’s page or it showed an error, start again.</p>}
-      {/* On a working connection only the person's own failed step or a re-check finding is explained here. */}
-      {primaryBlocker && !choosing && (outcome !== 'connected' || diagnosis.blockers.includes(primaryBlocker)) && <Reason blocker={primaryBlocker} />}
+      {outcome === 'sign_in_pending' && diagnosis.sign_in_started_at && <p className="muted">Started at {formatTime(diagnosis.sign_in_started_at)}.</p>}
       {choosing && <form className="cloudflare-connection__choice" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if (chosen && !needsConfirmation) void select(chosen); }}>
         <fieldset>
           <legend>Choose a Cloudflare account</legend>
-          <p className="muted">You authorized {offered.length} {offered.length === 1 ? 'account' : 'accounts'} on Cloudflare. Typeroll does not pick one for you: the account you choose hosts this organization’s sites, and reconnecting later must use the same account. Organizations you administer may share one account; their sites stay separate.</p>
-          {expiresAt && <p data-cloudflare-expiry>Choose by {expiresAt}. After that, check again or connect Cloudflare again.</p>}
+          {expiresAt && <p className="muted" data-cloudflare-expiry>Choose by {expiresAt}.</p>}
           <ul className="cloudflare-connection__accounts" aria-label="Authorized Cloudflare accounts">
             {offered.map(account => {
               const enabled = account.usable && selectable.has(account.id);
@@ -194,19 +209,14 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
                 <label className="cloudflare-connection__account">
                   <input type="radio" name={`cloudflare-account-${groupId}`} value={account.id} disabled={!enabled || working} checked={chosen === account.id} onChange={() => setSelected(account.id)} />
                   <strong>{account.name}</strong>
-                  <span className={`cloudflare-connection__badge cloudflare-connection__badge--${enabled ? 'ready' : 'blocked'}`}>{enabled ? 'Pages access verified' : 'Cannot be connected'}</span>
-                  {enabled && Boolean(account.shared_with?.length) && <span className="cloudflare-connection__badge cloudflare-connection__badge--shared">Shared</span>}
+                  {!enabled && <span className="muted">{account.blockers[0] ? firstSentence(account.blockers[0].message) : 'Cannot be connected'}</span>}
                 </label>
-                {account.blockers.length > 0 && <ul className="cloudflare-connection__reasons">{account.blockers.map(blocker => <li key={blocker.code}>
-                  <Reason blocker={blocker} />
-                  {blocker.action && <div className="cloudflare-connection__actions">{actionControl(blocker.action)}</div>}
-                </li>)}</ul>}
               </li>;
             })}
           </ul>
         </fieldset>
         {sharedWith.length > 0 && <div className="cloudflare-connection__shared" data-cloudflare-shared role="group" aria-labelledby={`cloudflare-shared-${groupId}`}>
-          <p id={`cloudflare-shared-${groupId}`}><strong>This Cloudflare account is also used by: {sharedWith.join(', ')}.</strong> Sites stay separate: each Organization keeps its own sites, Pages projects, media storage and settings in the account. Disconnecting later removes only this Organization.</p>
+          <p id={`cloudflare-shared-${groupId}`}><strong>Also used by {sharedWith.join(', ')}.</strong> Each Organization keeps its own sites and media.</p>
           <label className="cloudflare-connection__confirm">
             <input type="checkbox" checked={sharedConfirmed === chosen} disabled={working} onChange={event => setSharedConfirmed(event.currentTarget.checked ? chosen : '')} />
             Use {chosenAccount?.name ?? 'this account'} for this Organization as well
@@ -217,50 +227,13 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
             : chosen ? `Connect ${offered.find(account => account.id === chosen)?.name ?? 'selected account'}` : 'Select an account to connect'}</button>
         </div>
       </form>}
-      <div className="cloudflare-connection__actions">
-        {primaryAction && !choosing && actionControl(primaryAction, true)}
-        {showRecheck && <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void recheck()}>{busy === 'recheck' ? 'Checking Cloudflare…' : 'Check again'}</button>}
-        {secondarySignIn && <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void signIn()}>{busy === 'sign_in' ? 'Opening Cloudflare…' : 'Connect Cloudflare again'}</button>}
-      </div>
+      {action && !choosing && <div className="cloudflare-connection__actions">{actionControl(action, true)}</div>}
+      {busy === 'recheck' && <p className="muted" role="status">Checking Cloudflare…</p>}
       <p className="cloudflare-connection__visually-hidden" data-cloudflare-announcement aria-live="polite" aria-atomic="true">{announcement}</p>
       {error && <p role="alert" className="cloudflare-connection__error">{error}</p>}
+      <Details blockers={details} />
     </div>
 
     {connected && available && permissions && <CloudflarePermissionUpdate groupId={groupId} report={permissions} disabled={working} />}
-
-    <ol className="publishing-setup-steps" aria-label="Cloudflare connection steps">
-      {step('publisher', '1. Publisher ready', available ? 'ready' : 'error', available ? 'Ready · Cloudflare sign-in is configured' : 'Publisher must configure Cloudflare sign-in')}
-      {step('sign-in', '2. Sign in to Cloudflare',
-        connected || consented ? 'ready' : outcome === 'sign_in_pending' ? 'waiting' : available ? 'error' : 'waiting',
-        connected ? 'Verified when Cloudflare was connected' : consented ? `Signed in · ${diagnosis.accounts.length} ${diagnosis.accounts.length === 1 ? 'account' : 'accounts'} authorized`
-          : outcome === 'sign_in_pending' ? `Waiting for Cloudflare since ${formatTime(diagnosis.sign_in_started_at)}` : signInFailed ? 'Not completed · See the reason above'
-          : available ? 'Required · Sign in and approve access' : 'Waiting for the publisher')}
-      {step('account', '3. Choose account',
-        connected ? 'ready' : choosing ? 'waiting' : choiceExpired || allBlockers.some(blocker => ['locked_to_account', 'no_eligible_account', 'too_many_accounts'].includes(blocker.code)) ? 'error'
-          : diagnosis.accounts.length === 1 ? 'ready' : 'waiting',
-        connected ? `Connected · ${savedName}` : choosing ? `${offered.length === 1 ? `Confirm ${offered[0].name}` : `Choose one of ${offered.length} accounts`}${expiresAt ? ` by ${expiresAt}` : ''}`
-          : choiceExpired ? `Choice expired${diagnosis.selection_expires_at ? ` at ${formatTime(diagnosis.selection_expires_at)}` : ''}`
-          : allBlockers.some(blocker => blocker.code === 'locked_to_account') ? 'Action required · Use the original account'
-          : allBlockers.some(blocker => ['no_eligible_account', 'too_many_accounts'].includes(blocker.code)) ? 'Action required · See the reason above'
-          : diagnosis.accounts.length === 1 ? `Only ${diagnosis.accounts[0].name} was authorized` : 'Waiting for sign-in',
-        showRows && <ul className="cloudflare-connection__accounts" aria-label="Authorized Cloudflare accounts">
-          {diagnosis.accounts.map(account => <li key={account.id} data-account={account.id} data-usable={account.usable}>
-            <div className="cloudflare-connection__account">
-              <strong>{account.name}</strong>
-              <span className={`cloudflare-connection__badge cloudflare-connection__badge--${account.usable ? 'ready' : 'blocked'}`}>{account.usable ? (connected && account.id === connection.cloudflare?.account_id ? 'Connected' : 'Can be connected') : 'Cannot be connected yet'}</span>
-            </div>
-            {account.blockers.length > 0 && <ul className="cloudflare-connection__reasons">{account.blockers.map(blocker => <li key={blocker.code}>
-              <Reason blocker={blocker} />
-              {blocker.action && <div className="cloudflare-connection__actions">{actionControl(blocker.action)}</div>}
-            </li>)}</ul>}
-          </li>)}
-        </ul>)}
-      {step('access', '4. Access verified',
-        accessBlocked ? 'error' : connected || diagnosis.accounts.some(account => account.usable) ? 'ready' : 'waiting',
-        accessBlocked ? 'Action required · See the reason above' : connected ? `Cloudflare Pages access verified for ${savedName}`
-          : diagnosis.accounts.some(account => account.usable) ? 'Cloudflare Pages access verified' : 'Checked after you sign in')}
-      {step('connected', '5. Connected', connected ? (outcome === 'needs_attention' ? 'error' : 'ready') : 'waiting',
-        connected ? (outcome === 'needs_attention' ? `Connected · ${savedName} · Needs attention` : `Connected · ${savedName}`) : 'Not connected yet')}
-    </ol>
   </div>;
 }

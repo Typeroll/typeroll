@@ -9,6 +9,12 @@ const connections = 'organizations/e2e-core/publishing_connections';
 // Domain discovery has its own API and browser coverage, so keep that boundary
 // consistent with the synthetic account instead of calling Cloudflare here.
 const openTab = (page: Page, name: string) => page.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
+/** Disconnect sits behind the card's "…" menu and asks for a confirmation that says what stops working. */
+async function disconnectFrom(scope: Page | import('@playwright/test').Locator, label: 'GitHub' | 'Cloudflare') {
+  await scope.getByRole('button', { name: `More ${label} options` }).click();
+  await scope.getByRole('menuitem', { name: `Disconnect ${label}…` }).click();
+  await scope.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/orgs/publishing/zones', route => route.fulfill({ json: { account_name: 'Example', zones: [] } }));
@@ -25,7 +31,7 @@ test('organization owner sees masked account metadata and can disconnect without
     const response = await page.goto('/app/settings/publishing#cloudflare');
     expect(response?.status()).toBe(200);
     await expect(page.getByRole('heading', { name: 'Publishing' })).toBeVisible();
-    await expect(page.getByText('API and R2 credentials are saved and hidden.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Rotate API and R2 keys', { exact: true })).toBeVisible();
     expect(await page.content()).not.toContain('synthetic-encrypted-secret');
     const summary = await page.request.get('/api/orgs/publishing');
     expect(summary.headers()['cache-control']).toBe('no-store');
@@ -34,9 +40,9 @@ test('organization owner sees masked account metadata and can disconnect without
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
-    await page.getByRole('button', { name: 'Disconnect Cloudflare' }).click();
+    await disconnectFrom(page, 'Cloudflare');
     await expect(page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cloudflare account', exact: true }) }).getByRole('status')).toContainText('Disconnected');
-    await expect(page.getByRole('button', { name: 'Disconnect Cloudflare' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'More Cloudflare options' })).toHaveCount(0);
     const stored = await e2eStore.read(doc);
     expect(stored.status).toBe('disconnected');
     expect(stored.encrypted_credentials).toBeNull();
@@ -70,7 +76,7 @@ test('Cloudflare connection form clears credentials after success and retains th
     await route.fulfill({ json: { connected: true } });
   });
   await page.goto('/app/settings/publishing#cloudflare');
-  await page.getByText('Advanced: connect with existing API and R2 keys', { exact: true }).click();
+  await page.getByText('Connect with API keys instead', { exact: true }).click();
   await page.getByLabel('Cloudflare Account ID').fill('a'.repeat(32));
   await page.getByLabel('R2 bucket name').fill('agency-media');
   for (const [label, value] of [['Cloudflare API token', 'synthetic-token'], ['R2 Access Key ID', 'synthetic-access'], ['R2 Secret Access Key', 'synthetic-secret']]) {
@@ -93,14 +99,16 @@ function diagnosis(outcome: string, extra: Record<string, unknown> = {}) {
   return { version: 1, checked_at: '2026-10-02T00:00:00.000Z', revision: 'synthetic-revision', attempted_by: 'e2e-owner', github_user: null, outcome,
     primary_action: null, blockers: [], installations: [], app: { slug: 'synthetic-publisher', install_url: githubSetup.install_url }, ...extra };
 }
-const notOwner = { code: 'not_org_owner', who: 'github_owner', message: '@synthetic-owner is not an owner of member-org. Only an organization owner can connect it to Typeroll.',
-  action: { kind: 'link', label: 'See who owns member-org', url: 'https://github.com/orgs/member-org/people?query=role%3Aowner' } };
-const install = { code: 'no_installation', who: 'you', message: 'The synthetic-publisher GitHub App is not installed on your personal account or on an organization you own. Install it with All repositories access.',
-  action: { kind: 'install', label: 'Install the GitHub App', url: githubSetup.install_url } };
+const chooseAnother = { kind: 'install', label: 'Choose another account', url: githubSetup.install_url };
+const notOwner = { code: 'not_org_owner', who: 'github_owner', message: 'Only an owner of member-org can connect it.',
+  detail: '@synthetic-owner is not an owner of member-org. Only an organization owner can connect it to Typeroll.', action: chooseAnother };
+const install = { code: 'no_installation', who: 'you', message: 'The account you chose cannot be connected.', action: chooseAnother };
 const memberOrg = (usable: boolean, blockers: unknown[] = usable ? [] : [notOwner]) => ({ installation_id: '35', account: { login: 'member-org', type: 'Organization', id: '57' }, usable, blockers });
 const incident = () => diagnosis('action_required', { github_user: githubUser, primary_action: install.action, blockers: [install], installations: [memberOrg(false)] });
 const empty = { status: 'disconnected', revision: 'synthetic-revision', credentials_saved: false, github: null, cloudflare: null };
 const noHorizontalScroll = (page: import('@playwright/test').Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+const visibleButtons = (scope: import('@playwright/test').Locator) => scope.getByRole('button').evaluateAll(nodes => nodes
+  .filter(node => (node as HTMLElement).offsetParent !== null).map(node => node.textContent?.trim() || node.getAttribute('aria-label') || ''));
 
 for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts at the installation page and connects a verified ${accountType} account without a text field`, async ({ page }, testInfo) => {
   await authenticatePersona(page, 'owner');
@@ -129,22 +137,23 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await page.goto('/app/settings/publishing');
   await expect(page.getByLabel('GitHub organization name')).not.toBeVisible();
   await page.getByRole('button', { name: 'Connect GitHub', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Choose a GitHub account' })).toBeVisible();
-  await expect(page.locator('.github-connection__next')).toBeFocused();
+  const card = page.getByRole('region', { name: 'GitHub account', exact: true });
+  await expect(card.locator('[data-github-summary]')).toHaveText('Choose the account to connect.');
+  await expect(card.locator('.github-connection')).toBeFocused();
   // Connect GitHub opens GitHub's installation page, where the person picks the account.
   expect(submitted).toEqual({ action: 'install' });
   await page.screenshot({ path: testInfo.outputPath('github-account-choice-mobile.png') });
-  await page.getByRole('combobox', { name: 'Choose a GitHub account' }).selectOption('35');
-  await page.getByRole('button', { name: 'Connect selected account' }).click();
+  await card.getByRole('radio', { name: accountType === 'User' ? '@synthetic-selected' : 'synthetic-selected' }).check();
+  await card.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.locator('[data-github-announcement]')).toContainText('GitHub connected');
   await expect(page.getByRole('region', { name: 'GitHub account', exact: true })).toHaveAttribute('data-state', 'ready');
   expect(submitted).toMatchObject({ installation_id: '35' });
-  if (accountType === 'User') await expect(page.getByText('Personal account authorization', { exact: true })).toBeVisible();
+  await expect(card.locator('[data-github-summary]')).toHaveText(new RegExp(`^Connected to ${accountType === 'User' ? '@' : ''}synthetic-selected ✓\\s*Change$`));
   await page.screenshot({ path: testInfo.outputPath('github-account-connected-mobile.png') });
-  await expect(page.getByRole('combobox', { name: 'Choose a GitHub account' })).toHaveCount(0);
+  await expect(card.getByRole('radio')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await openTab(page, 'Cloudflare');
-  await page.getByText('Advanced: connect with existing API and R2 keys', { exact: true }).click();
+  await page.getByText('Connect with API keys instead', { exact: true }).click();
   await page.getByLabel('Cloudflare Account ID').scrollIntoViewIfNeeded();
   await expect(page.locator('#cf-account-help')).toContainText('Search → Copy account ID');
   expect(await noHorizontalScroll(page)).toBe(true);
@@ -232,8 +241,8 @@ test('Cloudflare sign-in discovers accounts and prepares reusable media access o
   await page.screenshot({ path: testInfo.outputPath('r2-activation-error-mobile.png'), animations: 'disabled' });
   expect(submitted.filter(body => body.action === 'prepare_media')).toHaveLength(1);
   await openTab(page, 'GitHub');
-  await page.getByRole('button', { name: 'Disconnect GitHub' }).click();
-  await expect(page.getByRole('button', { name: 'Disconnect GitHub' })).toHaveCount(0);
+  await disconnectFrom(page, 'GitHub');
+  await expect(page.getByRole('button', { name: 'More GitHub options' })).toHaveCount(0);
   await openTab(page, 'Cloudflare');
   await expect(alert).toContainText('R2 is not activated');
   await expect(page.getByText('R2 storage prepared', { exact: true })).toHaveCount(0);
@@ -389,23 +398,23 @@ test('disconnect uses fresh metadata after token rotation and reports success or
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/app/settings/publishing#cloudflare');
   const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Cloudflare account', exact: true }) });
-  await expect(section.getByRole('button', { name: 'Disconnect Cloudflare' })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'More Cloudflare options' })).toBeVisible();
   revision = 'rotated';
-  await section.getByRole('button', { name: 'Disconnect Cloudflare' }).click();
+  await disconnectFrom(section, 'Cloudflare');
   await expect(section.getByRole('alert')).toHaveText('Could not disconnect. Please try again.');
   await expect(section.getByRole('alert')).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('disconnect-error-mobile.png'), animations: 'disabled' });
   expect(deletes).toEqual(['rotated']);
   connectedAt = '2026-09-08T01:00:00Z';
-  await section.getByRole('button', { name: 'Disconnect Cloudflare' }).click();
+  await disconnectFrom(section, 'Cloudflare');
   await expect(section.getByRole('alert')).toContainText('changed in another session');
   expect(deletes).toEqual(['rotated']);
   fail = false;
-  await section.getByRole('button', { name: 'Disconnect Cloudflare' }).click();
+  await disconnectFrom(section, 'Cloudflare');
   await expect(section.getByRole('status')).toContainText('Disconnected.');
   await expect(section.getByRole('status')).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('disconnect-success-mobile.png'), animations: 'disabled' });
-  await expect(section.getByRole('button', { name: 'Disconnect Cloudflare' })).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'More Cloudflare options' })).toHaveCount(0);
 });
 
 test('a delayed migration poll cannot restore a disconnected account in the browser', async ({ page }) => {
@@ -425,15 +434,15 @@ test('a delayed migration poll cannot restore a disconnected account in the brow
   await authenticatePersona(page, 'owner');
   await page.goto('/app/settings/publishing#cloudflare');
   await expect.poll(() => Boolean(releasePoll), { timeout: 10000 }).toBe(true);
-  await page.getByRole('button', { name: 'Disconnect Cloudflare' }).click();
+  await disconnectFrom(page, 'Cloudflare');
   await expect(page.getByText('Disconnected.', { exact: false })).toBeVisible();
   const response = page.waitForResponse(result => result.url().endsWith('/api/orgs/publishing'));
   await releasePoll!(); await response;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(page.getByRole('button', { name: 'Disconnect Cloudflare' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More Cloudflare options' })).toHaveCount(0);
 });
 
-for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organization inside the card and re-checks without signing in again at ${width}px`, async ({ page }, testInfo) => {
+for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organization in one sentence and re-checks by itself at ${width}px`, async ({ page }, testInfo) => {
   await authenticatePersona(page, 'owner');
   await page.setViewportSize({ width, height: 900 });
   let phase: 'incident' | 'choose' | 'connected' = 'incident';
@@ -443,6 +452,7 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: {
     github: phase === 'connected' ? { ...empty, status: 'connected', github: { owner: 'member-org', account_type: 'Organization', repository_creation_state: 'ready' } } : empty,
     cloudflare: empty, encryption_available: true, cloudflare_setup: { available: false }, github_setup: githubSetup,
+    github_attempt: { recheck_available: true, installation_started_at: null },
     github_choices: phase === 'choose' ? [{ owner: 'member-org', installation_id: '35', account_type: 'Organization' }] : [],
     github_diagnosis: phase === 'incident' ? incident() : phase === 'choose' ? diagnosis('choose', { github_user: githubUser, installations: [memberOrg(true)] })
       : diagnosis('connected', { github_user: githubUser, installations: [memberOrg(true)] }),
@@ -461,38 +471,32 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   // The person returns from GitHub after approving sign-in.
   await page.goto('/app/settings/publishing?github=action_required');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  const next = card.locator('.github-connection__next');
-  await expect(next).toBeFocused();
+  const result = card.locator('.github-connection');
+  await expect(result).toBeFocused();
   await expect(page).toHaveURL(/\/app\/settings\/publishing$/);
   await expect(card).toHaveAttribute('data-state', 'error');
-  await expect(card.getByText('Not connected · Action required', { exact: true })).toBeVisible();
-  await expect(next.locator('[data-github-announcement]')).toContainText('GitHub is not connected yet.');
-  await expect(card.locator('[data-github-step="sign-in"]')).toContainText('Signed in as @synthetic-owner');
-  // Typeroll cannot change the account the browser is signed in to on GitHub, so no button claims to.
-  await expect(card.getByRole('button', { name: 'Use a different GitHub account' })).toHaveCount(0);
-  const row = card.getByRole('list', { name: 'Accounts with the GitHub App' }).getByRole('listitem').filter({ hasText: 'member-org' }).first();
-  await expect(row.locator('.github-connection__who')).toHaveText('Who acts: GitHub organization owner');
-  await expect(row).toContainText('is not an owner of member-org');
-  await expect(row.getByRole('link', { name: /See who owns member-org/ })).toHaveAttribute('href', 'https://github.com/orgs/member-org/people?query=role%3Aowner');
-  await expect(next.getByRole('button', { name: 'Install the GitHub App', exact: true })).toBeVisible();
-  await expect(next.getByRole('button', { name: 'Check again', exact: true })).toBeVisible();
-  // The old page-level banner and the old two-step "Waiting for sign-in" state are gone.
+  await expect(card.locator('.publishing-card__status')).toHaveText('Not connected');
+  await expect(result.locator('[data-github-summary]')).toHaveText('Only an owner of member-org can connect it.');
+  await expect(result.locator('[data-github-announcement]')).toHaveText('Only an owner of member-org can connect it.');
+  expect(await visibleButtons(card)).toEqual(['Choose another account']);
+  await expect(card).not.toContainText(/Who acts|Check again|Back from GitHub|Signed in as/);
+  // The technical reason is collapsed under Details.
+  await expect(card.locator('details[data-github-details]')).not.toHaveAttribute('open', '');
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(card).not.toContainText('Waiting for sign-in');
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.evaluate(() => document.fonts.ready);
   await card.screenshot({ path: testInfo.outputPath(`github-incident-${width}.png`) });
-  // Keyboard: the primary action is reachable from the focused result.
+  // Keyboard: the one button is reachable from the focused result.
   await page.keyboard.press('Tab');
-  await expect(next.getByRole('button', { name: 'Install the GitHub App', exact: true })).toBeFocused();
-  await next.getByRole('button', { name: 'Check again', exact: true }).click();
-  await expect(next.locator('[data-github-announcement]')).toContainText('Checked again.');
-  await expect(card.getByText('Setup incomplete · Choose an account', { exact: true })).toBeVisible();
-  await expect(card.getByRole('combobox', { name: 'Choose a GitHub account' })).toHaveValue('35');
-  await card.getByRole('button', { name: 'Connect selected account' }).click();
-  await expect(card.getByText('Connected · member-org', { exact: true }).first()).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Choose another account', exact: true })).toBeFocused();
+  // Coming back to the tab (after an owner fixed it on GitHub) checks again without a button.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(result.locator('[data-github-summary]')).toHaveText('member-org is ready to connect.');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Not connected');
+  await card.getByRole('button', { name: 'Connect member-org', exact: true }).click();
+  await expect(result.locator('[data-github-summary]')).toHaveText(/^Connected to member-org ✓\s*Change$/);
   await expect(card).toHaveAttribute('data-state', 'ready');
-  await expect(card.locator('[data-github-step="connected"]')).toHaveAttribute('data-state', 'ready');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
   expect(posts).toEqual([{ path: 'diagnosis', body: { action: 'recheck' } }, { path: 'github', body: { installation_id: '35' } }]);
   expect(await noHorizontalScroll(page)).toBe(true);
   expect(errors).toEqual([]);
@@ -506,8 +510,7 @@ for (const width of [390, 1440]) test(`GitHub card re-checks by itself after ret
   page.on('pageerror', error => errors.push(error.message));
   const person = { id: '78', login: 'bootingbots' };
   const moveria = { installation_id: '35', account: { login: 'Moveria-AB', type: 'Organization', id: '57' }, usable: false,
-    blockers: [{ ...notOwner, message: '@bootingbots is not an owner of Moveria-AB. Only an organization owner can connect it to Typeroll.',
-      action: { kind: 'link', label: 'See who owns Moveria-AB', url: 'https://github.com/orgs/Moveria-AB/people?query=role%3Aowner' } }] };
+    blockers: [{ ...notOwner, message: 'Only an owner of Moveria-AB can connect it.' }] };
   const personal = { installation_id: '36', account: { login: 'bootingbots', type: 'User', id: '78' }, usable: true, blockers: [] };
   // The stored result from before the installation: nothing installed on an account the person owns.
   let current = diagnosis('action_required', { github_user: person, primary_action: install.action, blockers: [install], installations: [moveria] });
@@ -528,65 +531,52 @@ for (const width of [390, 1440]) test(`GitHub card re-checks by itself after ret
   // GitHub left the person on its installation settings page; they open Publishing again (no ?github=).
   await page.goto('/app/settings/publishing');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  const next = card.locator('.github-connection__next');
-  await expect(next.locator('[data-github-announcement]')).toHaveText('Checked again. GitHub is not connected yet. Connect @bootingbots to finish.');
+  await expect(card.locator('[data-github-summary]')).toHaveText('@bootingbots is ready to connect.');
   expect(posts).toEqual([{ path: 'diagnosis', body: { action: 'recheck' } }]);
-  await expect(next.locator('[data-github-summary]')).toHaveText('GitHub is not connected yet. Connect @bootingbots to finish.');
-  await expect(next).not.toContainText('One step below');
-  await expect(next).not.toContainText('Sign in to GitHub to connect');
-  await expect(next.locator('[data-github-primary-hint]')).toHaveText('GitHub asks you to confirm once; you come straight back here.');
-  await expect(card.locator('[data-github-step="sign-in"]')).toContainText('Signed in as @bootingbots');
-  const own = card.getByRole('list', { name: 'Accounts with the GitHub App' }).getByRole('listitem').filter({ hasText: 'Personal account' }).first();
-  await expect(own).toContainText('Can be connected');
-  await expect(card.locator('[data-github-step="access"]')).toContainText('All repositories, Administration and Contents access granted');
-  // Who acts is a label of its own, not the start of the reason.
-  const other = card.locator('[data-installation="35"]');
-  await expect(other.locator('.github-connection__who')).toHaveText('Who acts: GitHub organization owner');
-  await expect(other).toContainText('@bootingbots is not an owner of Moveria-AB. Only an organization owner can connect it to Typeroll.');
-  await expect(other).not.toContainText('GitHub organization owner @bootingbots');
+  expect(await visibleButtons(card)).toEqual(['Connect @bootingbots']);
+  // Accounts the person did not choose are never named, not even under Details.
+  await expect(card).not.toContainText(/Moveria|Who acts|Check again|Back from GitHub/);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.evaluate(() => document.fonts.ready);
   await card.screenshot({ path: testInfo.outputPath(`github-return-connect-${width}.png`) });
-  await next.getByRole('button', { name: 'Connect @bootingbots', exact: true }).click();
+  await card.getByRole('button', { name: 'Connect @bootingbots', exact: true }).click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1]).toEqual({ path: 'github', body: {} });
   expect(errors).toEqual([]);
 });
 
 const blockerCases = [
-  { name: 'SSO', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Authorize single sign-on for owned-org', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' },
-    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'sso_authorization_required', who: 'you', message: 'owned-org requires SAML single sign-on. Authorize your GitHub session for owned-org, then select Check again.', action: { kind: 'link', label: 'Authorize single sign-on for owned-org', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' } }] }] }),
-    status: 'Not connected · Action required', text: 'requires SAML single sign-on', link: ['Authorize single sign-on for owned-org', 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic'] },
-  { name: 'repository selection', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Allow all repositories in owned-org', url: 'https://github.com/organizations/owned-org/settings/installations/34' },
-    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'repository_selection_limited', who: 'you', message: 'The App can only access selected repositories in owned-org.', action: { kind: 'link', label: 'Allow all repositories in owned-org', url: 'https://github.com/organizations/owned-org/settings/installations/34' } }] }] }),
-    status: 'Not connected · Action required', text: 'only access selected repositories', link: ['Allow all repositories in owned-org', 'https://github.com/organizations/owned-org/settings/installations/34'] },
-  { name: 'owner approval', diagnosis: diagnosis('waiting_on_owner', { github_user: githubUser, primary_action: { kind: 'retry', label: 'Check again' },
-    blockers: [{ code: 'install_request_pending', who: 'github_owner', message: 'Your request to install the synthetic-publisher GitHub App was sent to the organization’s owners.', action: { kind: 'retry', label: 'Check again' } }] }),
-    status: 'Not connected · Waiting for an owner', text: 'was sent to the organization’s owners', link: null },
-  { name: 'rate limit', diagnosis: diagnosis('retryable_error', { github_user: githubUser, primary_action: { kind: 'sign_in', label: 'Try again' },
-    blockers: [{ code: 'github_rate_limited', who: 'you', message: 'GitHub is limiting requests right now. Nothing was changed. Try again in 42 seconds.', retry_after: 42, action: { kind: 'sign_in', label: 'Try again' } }] }),
-    status: 'Not connected · Try again', text: 'Try again in 42 seconds', link: null },
+  { name: 'SSO', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Sign in with single sign-on', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' },
+    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'sso_authorization_required', who: 'you', message: 'owned-org asks you to sign in with single sign-on first.', action: { kind: 'link', label: 'Sign in with single sign-on', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' } }] }] }),
+    status: 'Not connected', text: 'owned-org asks you to sign in with single sign-on first.', link: ['Sign in with single sign-on', 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic'] },
+  { name: 'repository selection', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Allow all repositories', url: 'https://github.com/organizations/owned-org/settings/installations/34' },
+    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'repository_selection_limited', who: 'you', message: 'Typeroll needs access to all repositories in owned-org.', action: { kind: 'link', label: 'Allow all repositories', url: 'https://github.com/organizations/owned-org/settings/installations/34' } }] }] }),
+    status: 'Not connected', text: 'Typeroll needs access to all repositories in owned-org.', link: ['Allow all repositories', 'https://github.com/organizations/owned-org/settings/installations/34'] },
+  { name: 'owner approval', diagnosis: diagnosis('waiting_on_owner', { github_user: githubUser, primary_action: chooseAnother,
+    blockers: [{ code: 'install_request_pending', who: 'github_owner', message: 'Waiting for an owner of the GitHub organization to approve.', action: chooseAnother }] }),
+    status: 'Not connected', text: 'Waiting for an owner of the GitHub organization to approve.', button: 'Choose another account', link: null },
+  { name: 'rate limit', diagnosis: diagnosis('retryable_error', { github_user: githubUser, primary_action: { kind: 'retry', label: 'Try again' },
+    blockers: [{ code: 'github_rate_limited', who: 'you', message: 'GitHub is busy right now; try again in 42 seconds.', retry_after: 42, action: { kind: 'retry', label: 'Try again' } }] }),
+    status: 'Not connected', text: 'GitHub is busy right now; try again in 42 seconds.', button: 'Try again', link: null },
   { name: 'missing encryption', setup: { ...githubSetup, available: false, encryption_available: false, install_url: null },
-    diagnosis: diagnosis('unavailable', { blockers: [{ code: 'encryption_unavailable', who: 'publisher', message: 'The publisher has not configured encrypted credential storage, so GitHub cannot be connected yet (App: synthetic-publisher).', action: { kind: 'contact_publisher', label: 'What the publisher must change', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable' } }],
-      primary_action: { kind: 'contact_publisher', label: 'What the publisher must change', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable' } }),
-    status: 'Unavailable · Publisher setup required', text: 'encrypted credential storage', link: ['What the publisher must change', 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable'] },
+    diagnosis: diagnosis('unavailable', { blockers: [{ code: 'encryption_unavailable', who: 'publisher', message: 'GitHub cannot be connected right now.', action: { kind: 'contact_publisher', label: 'How to fix this', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable' } }],
+      primary_action: { kind: 'contact_publisher', label: 'How to fix this', url: 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable' } }),
+    status: 'Unavailable', text: 'GitHub cannot be connected right now.', link: ['How to fix this', 'https://typeroll.com/docs/guides/github-troubleshooting/#encryption_unavailable'] },
 ];
-for (const item of blockerCases) test(`GitHub card names who fixes ${item.name} and links the fix`, async ({ page }) => {
+for (const item of blockerCases) test(`GitHub card states ${item.name} in one sentence with its one fix`, async ({ page }) => {
   await authenticatePersona(page, 'owner');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: { github: empty, cloudflare: empty, encryption_available: true,
     github_setup: item.setup ?? githubSetup, github_choices: [], github_diagnosis: item.diagnosis } }));
   await page.goto(`/app/settings/publishing?github=${item.diagnosis.outcome}`);
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  await expect(card.getByText(item.status, { exact: true })).toBeVisible();
-  await expect(card.locator('.github-connection__next')).toBeFocused();
-  await expect(card).toContainText(item.text);
-  if (item.link) await expect(card.getByRole('link', { name: new RegExp(item.link[0]) }).first()).toHaveAttribute('href', item.link[1]);
-  if (item.name === 'missing encryption') {
-    await expect(card.locator('[data-github-step="publisher"]')).toHaveAttribute('data-state', 'error');
-    await expect(card.getByRole('button', { name: 'Check again' })).toHaveCount(0);
-  }
+  await expect(card.locator('.publishing-card__status')).toHaveText(item.status);
+  await expect(card.locator('.github-connection')).toBeFocused();
+  await expect(card.locator('[data-github-summary]')).toHaveText(item.text);
+  if (item.link) await expect(card.locator('.github-connection__actions').getByRole('link', { name: new RegExp(item.link[0]) })).toHaveAttribute('href', item.link[1]);
+  expect(await visibleButtons(card)).toEqual(item.button ? [item.button] : []);
+  await expect(card).not.toContainText(/Who acts|Check again/);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await noHorizontalScroll(page)).toBe(true);
 });
@@ -595,76 +585,69 @@ test('GitHub card explains an expired Typeroll session after returning from sign
   await authenticatePersona(page, 'owner');
   let started = false;
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: { github: empty, cloudflare: empty, encryption_available: true,
-    github_setup: githubSetup, github_choices: [], github_diagnosis: diagnosis('sign_in_required', { primary_action: { kind: 'sign_in', label: 'Connect GitHub' } }) } }));
+    github_setup: githubSetup, github_choices: [], github_diagnosis: diagnosis('sign_in_required', { primary_action: { kind: 'install', label: 'Connect GitHub' } }) } }));
   await page.route('**/api/orgs/publishing/github', route => { started = true; return route.fulfill({ json: { authorization_url: '/app/settings/publishing' } }); });
   await page.goto('/app/settings/publishing?github=session_expired');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  await expect(card).toContainText('Your Typeroll session ended while you were on GitHub');
-  await card.getByRole('button', { name: 'Sign in to GitHub again' }).click();
+  await expect(card.locator('[data-github-summary]')).toHaveText('You were signed out of Typeroll while on GitHub, so nothing changed.');
+  await card.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect.poll(() => started).toBe(true);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('every GitHub state keeps a working next step, also when Check again needs a new sign-in', async ({ page }) => {
+test('every GitHub state keeps a working next step, also after an expired choice and an unmatched return', async ({ page }) => {
   await authenticatePersona(page, 'owner');
   let phase: 'waiting' | 'expired_choice' = 'waiting';
-  let started = 0;
-  const waiting = diagnosis('waiting_on_owner', { primary_action: { kind: 'retry', label: 'Check again' },
-    blockers: [{ code: 'install_request_pending', who: 'github_owner', message: 'Your request to install the synthetic-publisher GitHub App was sent to the organization’s owners.', action: { kind: 'retry', label: 'Check again' } }] });
+  const started: unknown[] = [];
+  const waiting = diagnosis('waiting_on_owner', { primary_action: chooseAnother,
+    blockers: [{ code: 'install_request_pending', who: 'github_owner', message: 'Waiting for an owner of the GitHub organization to approve.', action: chooseAnother }] });
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: { github: empty, cloudflare: empty, encryption_available: true, github_setup: githubSetup, github_choices: [],
     github_diagnosis: phase === 'waiting' ? waiting : diagnosis('choose', { github_user: githubUser, installations: [memberOrg(true)] }) } }));
-  // The re-check could not use a proven identity; its answer is shown even though the stored diagnosis did not change.
-  await page.route('**/api/orgs/publishing/github/diagnosis', route => route.fulfill({ json: { diagnosis: { ...waiting, checked_at: '2026-10-02T00:01:00.000Z',
-    primary_action: { kind: 'sign_in', label: 'Sign in to GitHub to check again' } } } }));
-  // The second sign-in returns without a sign-in that this browser started (state_expired).
-  await page.route('**/api/orgs/publishing/github', route => { started++;
-    return route.fulfill({ json: { authorization_url: started === 2 ? '/app/settings/publishing?github=state_expired' : '/app/settings/publishing' } }); });
+  // The return from GitHub matches no sign-in that this browser started (state_expired).
+  await page.route('**/api/orgs/publishing/github', route => { started.push(route.request().postDataJSON());
+    return route.fulfill({ json: { authorization_url: started.length === 2 ? '/app/settings/publishing?github=state_expired' : '/app/settings/publishing' } }); });
   await page.goto('/app/settings/publishing');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  const next = card.locator('.github-connection__next');
-  await expect(card.getByText('Not connected · Waiting for an owner', { exact: true })).toBeVisible();
-  await expect(next).toContainText('was sent to the organization’s owners');
-  // Signing in is available without a previous sign-in on record.
-  await expect(card.locator('[data-github-step="sign-in"]').getByRole('button', { name: 'Sign in to GitHub', exact: true })).toBeVisible();
-  await next.getByRole('button', { name: 'Check again', exact: true }).click();
-  // Wait for the sign-in redirect to land before reloading, or the reload races it.
+  await expect(card.locator('[data-github-summary]')).toHaveText('Waiting for an owner of the GitHub organization to approve.');
+  expect(await visibleButtons(card)).toEqual(['Choose another account']);
   const returned = page.waitForEvent('load');
-  await next.getByRole('button', { name: 'Sign in to GitHub to check again', exact: true }).click();
-  await expect.poll(() => started).toBe(1);
+  await card.getByRole('button', { name: 'Choose another account', exact: true }).click();
+  await expect.poll(() => started.length).toBe(1);
   await returned;
   // A choice that is no longer offered still has a way forward.
   phase = 'expired_choice';
   await page.reload();
-  await expect(card.getByRole('combobox', { name: 'Choose a GitHub account' })).toHaveCount(0);
-  await next.getByRole('button', { name: 'Sign in to GitHub again', exact: true }).click();
-  await expect.poll(() => started).toBe(2);
+  await expect(card.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  await expect(card.getByRole('radio')).toHaveCount(0);
+  expect(await visibleButtons(card)).toEqual(['Try again']);
+  await card.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => started.length).toBe(2);
   // A return that matched no sign-in from this browser changed nothing and says so.
-  await expect(next).toContainText('was not started in this browser or has expired, so nothing was changed');
+  await expect(card.locator('[data-github-summary]')).toHaveText('This GitHub sign-in expired, so nothing changed.');
+  expect(await visibleButtons(card)).toEqual(['Try again']);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('connecting a different GitHub account after a disconnect needs a confirmation naming the previous account', async ({ page }) => {
+test('switching to another GitHub account that sites depend on asks one question', async ({ page }) => {
   await authenticatePersona(page, 'owner');
-  let submitted: Record<string, unknown> | undefined;
-  const locked = { code: 'locked_to_account', who: 'you', previous_account: { login: 'owned-org', id: '56', type: 'Organization' },
-    message: 'This organization previously published with owned-org. You can connect second-org instead after confirming. Existing repositories stay in owned-org and are not moved.',
-    action: { kind: 'confirm_account_change', label: 'Use second-org instead of owned-org', installation_id: '35' } };
+  const submitted: unknown[] = [];
+  const locked = { code: 'locked_to_account', who: 'you', previous_account: { login: 'owned-org', id: '56', type: 'Organization' }, dependent_sites: 2,
+    message: 'Switch to second-org? 2 sites keep their repositories in owned-org.',
+    action: { kind: 'confirm_account_change', label: 'Switch', installation_id: '35' } };
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: { github: empty, cloudflare: empty, encryption_available: true, github_setup: githubSetup,
-    github_choices: [{ owner: 'second-org', installation_id: '35', account_type: 'Organization', account_change: { from_account_id: '56', from_owner: 'owned-org' } }],
+    github_choices: [{ owner: 'second-org', installation_id: '35', account_type: 'Organization', account_change: { from_account_id: '56', from_owner: 'owned-org', dependent_sites: 2 } }],
     github_diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: locked.action,
       installations: [{ installation_id: '35', account: { login: 'second-org', type: 'Organization', id: '57' }, usable: false, blockers: [locked] }] }) } }));
-  await page.route('**/api/orgs/publishing/github', route => { submitted = route.request().postDataJSON(); return route.fulfill({ json: { connected: true } }); });
+  await page.route('**/api/orgs/publishing/github', route => { submitted.push(route.request().postDataJSON()); return route.fulfill({ json: { connected: true } }); });
   await page.goto('/app/settings/publishing');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  await card.locator('.github-connection__next').getByRole('button', { name: 'Use second-org instead of owned-org' }).click();
-  const confirm = card.getByRole('group', { name: 'Connect second-org instead of owned-org?' });
-  await expect(confirm).toContainText('are not moved');
-  expect(submitted).toBeUndefined();
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect(confirm).toHaveCount(0);
-  await card.locator('.github-connection__next').getByRole('button', { name: 'Use second-org instead of owned-org' }).click();
-  await card.getByRole('group', { name: 'Connect second-org instead of owned-org?' }).getByRole('button', { name: 'Connect second-org' }).click();
-  await expect.poll(() => submitted).toEqual({ installation_id: '35', confirm_account_change: '56' });
+  await expect(card.locator('[data-github-summary]')).toHaveText('Switch to second-org? 2 sites keep their repositories in owned-org.');
+  expect(await visibleButtons(card)).toEqual(['Switch', 'Keep owned-org']);
+  await expect(card.locator('[data-github-details]')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Keep owned-org', exact: true }).click();
+  await expect.poll(() => submitted).toEqual([{ action: 'dismiss_choice' }]);
+  await card.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect.poll(() => submitted).toEqual([{ action: 'dismiss_choice' }, { installation_id: '35', confirm_account_change: '56' }]);
 });
 
 for (const width of [320, 1440]) test(`GitHub connected state and personal reauthorization stay in the card across reload at ${width}px`, async ({ page }, testInfo) => {
@@ -682,21 +665,19 @@ for (const width of [320, 1440]) test(`GitHub connected state and personal reaut
   await page.route('**/api/orgs/publishing/github/permissions', route => route.fulfill({ json: { state: 'up_to_date', revision: 'synthetic-revision', message: 'GitHub permissions are up to date.', approval_url: null, missing_permissions: [] } }));
   await page.goto('/app/settings/publishing');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  const steps = card.getByRole('list', { name: 'GitHub connection steps', exact: true });
-  await expect(steps.locator(':scope > li')).toHaveCount(5);
-  for (const step of ['publisher', 'sign-in', 'installation', 'access', 'connected']) await expect(steps.locator(`[data-github-step="${step}"]`)).toHaveAttribute('data-state', 'ready');
-  await expect(card.getByText('Connected · Example', { exact: true }).first()).toBeVisible();
-  await expect(card.getByText('GitHub permissions are up to date.', { exact: true })).toBeVisible();
+  await expect(card.locator('[data-github-summary]')).toHaveText(/^Connected to @Example ✓\s*Change$/);
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
+  await expect(card).toHaveAttribute('data-state', 'ready');
+  expect(await visibleButtons(card)).toEqual(['More GitHub options', 'Change']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath(`github-connected-${width}.png`), fullPage: true });
   phase = 'renew';
   await page.reload();
-  const signIn = steps.locator('[data-github-step="sign-in"]');
-  await expect(signIn).toHaveAttribute('data-state', 'error');
-  await expect(signIn).toContainText('Renew authorization');
+  await expect(card.locator('[data-github-reason]')).toHaveText('Reconnect @Example so Typeroll can keep creating repositories.');
   await expect(card).toHaveAttribute('data-state', 'waiting');
-  await signIn.getByRole('button', { name: 'Reconnect GitHub', exact: true }).click();
+  await expect(card.locator('.publishing-card__status')).toHaveText('Needs attention');
+  await card.getByRole('button', { name: 'Reconnect @Example', exact: true }).click();
   await expect.poll(() => actions).toEqual([{}]);
 });
 
@@ -797,20 +778,21 @@ for (const width of [320, 1440]) test(`Cloudflare offers two authorized accounts
   });
   await page.goto('/app/settings/publishing#cloudflare');
   const card = page.getByRole('region', { name: 'Cloudflare account', exact: true });
-  await expect(card.locator('[data-cloudflare-summary]')).toContainText('Sign in to Cloudflare');
+  await expect(card.locator('[data-cloudflare-summary]')).toHaveText('Cloudflare builds and hosts your sites.');
+  expect(await visibleButtons(card)).toEqual(['Connect Cloudflare']);
   await card.locator('.cloudflare-connection__next').getByRole('button', { name: 'Connect Cloudflare', exact: true }).click();
-  // Back from Cloudflare: the chooser is in the card, focused, with why and until when.
+  // Back from Cloudflare: the chooser is in the card, focused, with until when.
   const next = card.locator('.cloudflare-connection__next');
   await expect(next).toBeFocused();
   await expect(page).toHaveURL(/\/app\/settings\/publishing#cloudflare$/);
   await expect(card).toHaveAttribute('data-state', 'waiting');
-  await expect(card.locator('.publishing-card__status')).toHaveText('Setup incomplete · Choose an account');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Choose an account');
+  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Choose the Cloudflare account to connect.');
   const choice = next.getByRole('group', { name: 'Choose a Cloudflare account' });
-  await expect(choice).toContainText('You authorized 2 accounts on Cloudflare. Typeroll does not pick one for you');
   await expect(choice.locator('[data-cloudflare-expiry]')).toContainText('Choose by');
   await expect(next.getByRole('button', { name: 'Select an account to connect' })).toBeDisabled();
   await choice.getByRole('radio', { name: /Staging Account/ }).check();
-  await expect(card.locator('[data-cloudflare-step="account"]')).toContainText('Choose one of 2 accounts');
+  await expect(card).not.toContainText(/Who acts|Check again/);
   // No page-level Cloudflare banner (other cards, such as Builds, have their own alerts).
   await expect(page.getByRole('alert').filter({ hasText: /Cloudflare/ })).toHaveCount(0);
   await expect(card.getByRole('alert')).toHaveCount(0);
@@ -818,8 +800,8 @@ for (const width of [320, 1440]) test(`Cloudflare offers two authorized accounts
   await card.screenshot({ path: testInfo.outputPath(`cloudflare-choice-${width}.png`) });
   await next.getByRole('button', { name: 'Connect Staging Account', exact: true }).click();
   await expect(card).toHaveAttribute('data-state', 'ready');
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected · Staging Account');
-  await expect(next.locator('h3')).toHaveText('Cloudflare is ready');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
+  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Connected to Staging Account.');
   await expect(next.locator('[data-cloudflare-announcement]')).toContainText('Cloudflare connected');
   await expect(next.getByRole('group', { name: 'Choose a Cloudflare account' })).toHaveCount(0);
   expect(submitted.map(body => body.action)).toEqual(['start', 'select']);
@@ -843,9 +825,9 @@ test('Cloudflare explains a cancelled consent inside the card, also after a relo
   await expect(next).toBeFocused();
   await expect(page).toHaveURL(/\/app\/settings\/publishing#cloudflare$/);
   await expect(card).toHaveAttribute('data-state', 'error');
-  await expect(next.locator('.cloudflare-connection__who')).toHaveText('Who acts: You');
-  await expect(next).toContainText('Cloudflare sign-in was cancelled, so nothing was connected.');
-  await expect(card.locator('[data-cloudflare-step="sign-in"]')).toContainText('Not completed');
+  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Cloudflare sign-in was cancelled, so nothing was connected.');
+  expect(await visibleButtons(card)).toEqual(['Connect Cloudflare again']);
+  await expect(card).not.toContainText(/Who acts|Check again/);
   // No page-level Cloudflare banner (other cards, such as Builds, have their own alerts).
   await expect(page.getByRole('alert').filter({ hasText: /Cloudflare/ })).toHaveCount(0);
   await expect(card.getByRole('alert')).toHaveCount(0);
@@ -873,8 +855,8 @@ test('Cloudflare explains an expired account choice and starts again', async ({ 
   await expect(next.getByRole('group', { name: 'Choose a Cloudflare account' })).toBeVisible();
   await expect(next).toContainText('Your Cloudflare account choice expired after 10 minutes, so nothing was connected.', { timeout: 10_000 });
   await expect(next.getByRole('group', { name: 'Choose a Cloudflare account' })).toHaveCount(0);
-  await expect(card.locator('[data-cloudflare-step="account"]')).toContainText('Choice expired');
   await expect(card).toHaveAttribute('data-state', 'error');
+  expect(await visibleButtons(card)).toEqual(['Connect Cloudflare again']);
   await next.getByRole('button', { name: 'Connect Cloudflare again', exact: true }).click();
   await expect.poll(() => submitted).toEqual([{ action: 'start' }]);
   // No page-level Cloudflare banner (other cards, such as Builds, have their own alerts).
@@ -904,20 +886,18 @@ for (const width of [320, 1440]) test(`joining a Cloudflare account another Orga
   const card = page.getByRole('region', { name: 'Cloudflare account', exact: true });
   const next = card.locator('.cloudflare-connection__next');
   const choice = next.getByRole('group', { name: 'Choose a Cloudflare account' });
-  await expect(choice).toContainText('You authorized 1 account on Cloudflare.');
-  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Confirm that this organization shares the Cloudflare account you authorized.');
-  await expect(card.locator('[data-cloudflare-step="account"]')).toContainText('Confirm Staging Account');
-  await expect(choice.locator(`[data-account="${staging.id}"]`)).toContainText('Shared');
+  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Staging Account is ready to connect.');
+  await expect(choice.locator(`[data-account="${staging.id}"]`)).toContainText('Staging Account');
   const confirmation = next.locator('[data-cloudflare-shared]');
-  await expect(confirmation).toContainText('This Cloudflare account is also used by: Company A.');
-  await expect(confirmation).toContainText('Sites stay separate');
+  await expect(confirmation).toContainText('Also used by Company A.');
+  await expect(confirmation).toContainText('Each Organization keeps its own sites and media.');
   const connect = next.getByRole('button', { name: 'Connect Staging Account', exact: true });
   await expect(connect).toBeDisabled();
   expect(await noHorizontalScroll(page)).toBe(true);
   await card.screenshot({ path: testInfo.outputPath(`cloudflare-shared-account-${width}.png`) });
   await confirmation.getByRole('checkbox', { name: 'Use Staging Account for this Organization as well' }).check();
   await connect.click();
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected · Staging Account');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
   expect(submitted).toEqual([{ action: 'select', account_id: staging.id, confirm_shared_account: true }]);
   expect(errors).toEqual([]);
 });
@@ -931,11 +911,14 @@ test('Cloudflare explains an account another Organization uses without naming it
     diagnosis: cloudflareDiagnosis('action_required', { primary_action: blocker.action, recheck_available: true, accounts: [{ ...staging, usable: false, blockers: [blocker] }] }) }) }));
   await page.goto('/app/settings/publishing#cloudflare');
   const card = page.getByRole('region', { name: 'Cloudflare account', exact: true });
+  // One sentence and the guide as the one action; the full reason is collapsed under Details.
+  await expect(card.locator('[data-cloudflare-summary]')).toHaveText('Staging Account is already used by another Typeroll Organization.');
+  await expect(card.locator('.cloudflare-connection__actions').getByRole('link', { name: /How shared Cloudflare accounts work/ })).toHaveAttribute('href', blocker.action.url);
+  await expect(card).not.toContainText('Who acts');
   const reason = card.locator('[data-cloudflare-reason="claimed_by_other_organization"]').first();
-  await expect(reason).toContainText('Who acts: Owner or admin of the Organization that uses the account');
+  await expect(reason).toBeHidden();
+  await card.locator('details[data-cloudflare-details] > summary').click();
   await expect(reason).toContainText('Typeroll support');
-  await expect(card.getByRole('link', { name: /How shared Cloudflare accounts work/ }).first()).toHaveAttribute('href', blocker.action.url);
-  await expect(card.locator('[data-cloudflare-step="access"]')).toContainText('Action required');
 });
 
 test('connecting with API keys asks to confirm an account another Organization uses before saving', async ({ page }) => {
@@ -955,7 +938,7 @@ test('connecting with API keys asks to confirm an account another Organization u
     return route.fulfill({ json: { connected: true } });
   });
   await page.goto('/app/settings/publishing#cloudflare');
-  await page.getByText('Advanced: connect with existing API and R2 keys', { exact: true }).click();
+  await page.getByText('Connect with API keys instead', { exact: true }).click();
   await page.getByLabel('Cloudflare Account ID').fill(staging.id);
   await page.getByLabel('R2 bucket name').fill('company-b-media');
   for (const [label, value] of [['Cloudflare API token', 'synthetic-token'], ['R2 Access Key ID', 'synthetic-access'], ['R2 Secret Access Key', 'synthetic-secret']]) await page.getByLabel(label).fill(value);

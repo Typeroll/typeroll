@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 // The Cloudflare card must never stop without saying why and what to do next:
-// every result is explained inside the card, with one primary action.
+// one sentence inside the card, one primary action, technical details collapsed.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import PublishingCloudflareConnection from '../../components/PublishingCloudflareConnection';
 import {
-  CHOICE_EXPIRED, cloudflareDiagnosisAt, cloudflareNextStep, cloudflarePrimaryReason, readCloudflareReturn, resetCloudflareReturn,
+  CHOICE_EXPIRED, cloudflareDiagnosisAt, cloudflarePrimaryReason, readCloudflareReturn, resetCloudflareReturn,
 } from '../../components/cloudflare-return';
 import type { CloudflareBlocker, CloudflareConnectionDiagnosis } from '../../lib/publishing/cloudflare-diagnosis';
 
@@ -51,12 +51,11 @@ async function render(props: { diagnosis?: CloudflareConnectionDiagnosis; choice
 }
 
 describe('Cloudflare card', () => {
-  it('offers several authorized accounts in a chooser inside the card, with why and until when', async () => {
+  it('offers several authorized accounts in a chooser inside the card, with until when', async () => {
     const { container, next, posts } = await render({ diagnosis: choose(), choices: [staging, autopilot], returned: 'choose' });
     const fieldset = next.querySelector('fieldset')!;
     expect(fieldset.querySelector('legend')?.textContent).toBe('Choose a Cloudflare account');
-    expect(fieldset.textContent).toContain('You authorized 2 accounts on Cloudflare. Typeroll does not pick one for you');
-    expect(fieldset.querySelector('[data-cloudflare-expiry]')?.textContent).toMatch(/^Choose by .+\. After that, check again or connect Cloudflare again\.$/);
+    expect(fieldset.querySelector('[data-cloudflare-expiry]')?.textContent).toMatch(/^Choose by .+\.$/);
     const submit = next.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(true);
     await act(async () => { fieldset.querySelector<HTMLInputElement>(`input[value="${autopilot.id}"]`)!.click(); });
@@ -64,17 +63,20 @@ describe('Cloudflare card', () => {
     await act(async () => { submit.click(); });
     await settle();
     expect(posts).toEqual([{ url: '/api/orgs/publishing/cloudflare', body: { action: 'select', account_id: autopilot.id } }]);
-    expect(container.querySelector('[data-cloudflare-step="account"]')?.textContent).toContain('Choose one of 2 accounts');
+    expect(container.querySelector('[data-cloudflare-step]')).toBeNull();
     expect(next.querySelector('[data-cloudflare-announcement]')?.textContent).toContain('Cloudflare connected');
   });
 
-  it('shows why an account cannot be chosen and preselects the only one that can', async () => {
+  it('says in one sentence why an account cannot be chosen and preselects the only one that can', async () => {
     const { next } = await render({ diagnosis: { ...choose(), accounts: [{ ...staging, usable: false, blockers: [pagesDenied] }, { ...autopilot, usable: true, blockers: [] }] },
       choices: [autopilot] });
     const blocked = next.querySelector(`[data-account="${staging.id}"]`)!;
     expect(blocked.querySelector('input')?.disabled).toBe(true);
-    expect(blocked.textContent).toContain('Who acts: Cloudflare account administrator');
-    expect(blocked.querySelector('a')?.getAttribute('href')).toBe(pagesDenied.action!.url);
+    expect(blocked.textContent).toContain(pagesDenied.message);
+    expect(next.textContent).not.toContain('Who acts');
+    // The administrator's page is under Details, not beside the choice.
+    expect(blocked.querySelector('a')).toBeNull();
+    expect(next.querySelector(`details[data-cloudflare-details] a[href="${pagesDenied.action!.url}"]`)).not.toBeNull();
     expect(next.querySelector<HTMLButtonElement>('button[type="submit"]')?.textContent).toBe('Connect Autopilot');
   });
 
@@ -96,25 +98,26 @@ describe('Cloudflare card', () => {
   });
 
   it('explains a cancelled consent inside the card with one primary action', async () => {
-    const { container, next, posts } = await render({ diagnosis: diagnosis({ blockers: [cancelled], primary_action: cancelled.action! }), returned: 'sign_in_required' });
-    expect(next.querySelector('.cloudflare-connection__who')?.textContent).toBe('Who acts: You');
-    expect(next.textContent).toContain(cancelled.message);
-    expect([...next.querySelectorAll('.cloudflare-connection__actions > button')].map(node => node.textContent)).toEqual(['Connect Cloudflare again']);
-    expect(container.querySelector('[data-cloudflare-step="sign-in"]')?.textContent).toContain('Not completed');
+    const { container, next, posts, buttons } = await render({ diagnosis: diagnosis({ blockers: [cancelled], primary_action: cancelled.action! }), returned: 'sign_in_required' });
+    expect(next.querySelector('[data-cloudflare-summary]')?.textContent).toBe(cancelled.message);
+    expect(container.textContent).not.toMatch(/Who acts|Check again/);
+    expect(buttons()).toEqual(['Connect Cloudflare again']);
     expect(next.querySelector('[data-cloudflare-announcement]')?.textContent).toContain(cancelled.message);
     expect(document.activeElement).toBe(next);
     await act(async () => { next.querySelector<HTMLButtonElement>('.cloudflare-connection__actions > button')!.click(); });
     expect(posts[0]).toEqual({ url: '/api/orgs/publishing/cloudflare', body: { action: 'start' } });
   });
 
-  it('names the account administrator when Pages access is missing and still lets the person check again or start over', async () => {
-    const { container, next, buttons } = await render({ diagnosis: diagnosis({ outcome: 'action_required', primary_action: pagesDenied.action!, recheck_available: true,
+  it('states missing Pages access in one sentence, links to the administrators, and checks again when the person returns', async () => {
+    const { next, buttons, posts } = await render({ diagnosis: diagnosis({ outcome: 'action_required', primary_action: pagesDenied.action!, recheck_available: true,
       accounts: [{ ...staging, usable: false, blockers: [pagesDenied] }] }) });
-    expect(next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Cloudflare is not connected yet. An administrator of the Cloudflare account must act first.');
+    expect(next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Cloudflare refused access to Cloudflare Pages in Staging Account.');
     expect(next.querySelector('a.btn')?.getAttribute('href')).toBe(pagesDenied.action!.url);
-    expect(buttons()).toEqual(expect.arrayContaining(['Check again', 'Connect Cloudflare again']));
-    expect(container.querySelector('[data-cloudflare-step="access"]')?.getAttribute('data-state')).toBe('error');
-    expect(container.querySelector('[data-cloudflare-step="account"]')?.textContent).toContain('Only Staging Account was authorized');
+    expect(buttons()).toEqual([]);
+    expect(next.querySelector('details[data-cloudflare-details]')?.hasAttribute('open')).toBe(false);
+    await act(async () => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(posts).toEqual([{ url: '/api/orgs/publishing/cloudflare/diagnosis', body: { action: 'recheck', hosting_group_id: 'default' } }]);
   });
 
   it('explains a return that matched no sign-in from this browser, and an ended Typeroll session', async () => {
@@ -126,18 +129,16 @@ describe('Cloudflare card', () => {
     expect(ended.buttons()).toContain('Connect Cloudflare again');
   });
 
-  it('shows a sign-in in progress and a connected account with Check again', async () => {
+  it('shows a sign-in in progress and a connected account in one line', async () => {
     const pending = await render({ diagnosis: diagnosis({ outcome: 'sign_in_pending', sign_in_started_at: '2026-10-05T10:00:00.000Z', primary_action: { kind: 'sign_in', label: 'Start Cloudflare sign-in again' } }) });
-    expect(pending.next.querySelector('h3')?.textContent).toBe('Waiting for Cloudflare');
-    expect(pending.container.querySelector('[data-cloudflare-step="sign-in"]')?.getAttribute('data-state')).toBe('waiting');
+    expect(pending.next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Waiting for Cloudflare. Finish signing in there.');
+    expect(pending.buttons()).toEqual(['Start Cloudflare sign-in again']);
     await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = '';
     const connected = await render({ connection: { status: 'connected', revision: 'two', cloudflare: { account_id: staging.id, account_name: staging.name } },
       diagnosis: diagnosis({ revision: 'two', outcome: 'connected', primary_action: null, recheck_available: true, accounts: [{ ...staging, usable: true, blockers: [] }] }) });
-    expect(connected.next.querySelector('h3')?.textContent).toBe('Cloudflare is ready');
-    expect(connected.buttons()).toEqual(['Check again']);
-    for (const step of ['publisher', 'sign-in', 'account', 'access', 'connected']) {
-      expect(connected.container.querySelector(`[data-cloudflare-step="${step}"]`)?.getAttribute('data-state'), step).toBe('ready');
-    }
+    expect(connected.next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Connected to Staging Account.');
+    expect(connected.buttons()).toEqual([]);
+    expect(connected.container.querySelector('[data-cloudflare-details]')).toBeNull();
   });
 });
 
@@ -149,10 +150,11 @@ describe('Cloudflare card decisions', () => {
     expect(cloudflareDiagnosisAt({ ...open, recheck_available: false }, Date.now(), true)).toMatchObject({ primary_action: { kind: 'sign_in', label: 'Connect Cloudflare again' } });
   });
 
-  it('names the next step or who must take it', () => {
+  it('states the reason whose fix is the primary action', () => {
     const cancelledView = diagnosis({ outcome: 'action_required', blockers: [cancelled], primary_action: cancelled.action! });
-    expect(cloudflareNextStep(cancelledView, cancelled.action!, cloudflarePrimaryReason(cancelledView, cancelled.action!))).toBe('Cloudflare is not connected yet. Next: Connect Cloudflare again.');
-    expect(cloudflareNextStep(diagnosis(), null, undefined)).toContain('Sign in to Cloudflare');
+    expect(cloudflarePrimaryReason(cancelledView, cancelled.action!)).toBe(cancelled);
+    const denied = diagnosis({ outcome: 'action_required', primary_action: pagesDenied.action!, accounts: [{ ...staging, usable: false, blockers: [pagesDenied] }] });
+    expect(cloudflarePrimaryReason(denied, pagesDenied.action!)).toBe(pagesDenied);
   });
 
   it('reads the return once for every card and removes it from the address', () => {
