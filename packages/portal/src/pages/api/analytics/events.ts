@@ -6,6 +6,7 @@
 import { analyticsEventRules } from "../../../lib/apps/analytics-event-policy";
 import type { APIRoute } from "astro";
 import { paths, siteTransferFrozen } from "@typeroll/shared";
+import { closeFormWriteFence, openFormWriteFence } from "../../../lib/forms/write-fence";
 import { siteForToken } from "../../../lib/site-transfer/forwarding";
 import type { AnalyticsEvent, Site, SiteApps } from "@typeroll/shared";
 import { getStore } from "../../../lib/datastore";
@@ -192,6 +193,10 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       now.getTime() + RETENTION_DAYS * 86_400_000,
     ).toISOString(),
   };
-  await store.addDoc(paths.analyticsEvents(token.orgId, token.siteId), stored);
+  // Under a write fence, so a transfer that froze the site after the check above either waits for this write or refuses it.
+  const fence = await openFormWriteFence(token.orgId, token.siteId).catch(() => null);
+  if (!fence || !fence.open) return response(503);
+  try { await store.addDoc(paths.analyticsEvents(token.orgId, token.siteId), stored); }
+  finally { await closeFormWriteFence(fence.path); }
   return response(202);
 };

@@ -10,6 +10,12 @@
 // closed or expired), or the freeze came first and the post is held by the
 // transfer instead (lib/site-transfer/held-posts.ts). A fence expires after
 // FORM_WRITE_FENCE_TTL_MS, so a request that died never holds a transfer.
+//
+// Every public write beneath a site uses it: the steps of a form post (ticket
+// claim, submission, actions, deliveries, conversion), the Turnstile
+// enforcement a post records for its form, and first-party analytics events
+// (pages/api/analytics/events.ts). When the fence cannot be opened (the site
+// document keeps changing), the request is answered 503 and nothing is stored.
 
 import { randomUUID } from 'node:crypto';
 import { paths, siteTransferFrozen, type Site } from '@typeroll/shared';
@@ -21,6 +27,11 @@ const COLLECTION = 'form_write_fences';
 interface FormWriteFence { expires_at: number; created_at: string; delete_at: Date }
 
 const fences = (orgId: string, siteId: string) => `${paths.site(orgId, siteId)}/${COLLECTION}`;
+
+/** The site document kept changing while a post tried to open its fence: the post is answered 503, try again. */
+export class FormWriteFenceBusy extends Error {
+  constructor(siteId: string) { super(`The site ${siteId} changed while a form post was being stored.`); this.name = 'FormWriteFenceBusy'; }
+}
 
 export type FenceOutcome = { open: true; path: string | null } | { open: false; site: Site & { id: string } };
 
@@ -43,7 +54,7 @@ export async function openFormWriteFence(orgId: string, siteId: string, now = Da
       return { open: true, path };
     }
   }
-  throw new Error(`The site ${siteId} changed while a form post was being stored.`);
+  throw new FormWriteFenceBusy(siteId);
 }
 
 export async function closeFormWriteFence(path: string | null): Promise<void> {

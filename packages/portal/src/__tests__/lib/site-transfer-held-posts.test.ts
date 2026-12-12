@@ -329,3 +329,92 @@ describe('the write fence of a form post', () => {
     expect(await replayHeldFormPosts(TRANSFER, { orgId: TARGET, siteId: SITE })).toEqual({ done: true, delivered: 1, failed: 0 });
   });
 });
+
+describe('a write fence that cannot be opened', () => {
+  it('answers 503 with Retry-After and a message to try again, and stores nothing', async () => {
+    await seed();
+    const s = await store();
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    const original = s.compareAndReplaceDoc.bind(s);
+    vi.spyOn(s, 'compareAndReplaceDoc').mockImplementation((async (path: string, ...rest: unknown[]) =>
+      path.includes('/form_write_fences/') ? false : (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest)) as never);
+    const answer = await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' });
+    expect(answer.status).toBe(503);
+    expect(answer.headers.get('retry-after')).toBe('5');
+    expect(answer.json).toMatchObject({ ok: false, errors: [{ field: null, code: 'form_write_busy', message: formMessage('fail', 'en') }] });
+    vi.restoreAllMocks();
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toEqual([]);
+    expect(await heldPosts()).toEqual([]);
+  });
+});
+
+describe('a replay whose write fence cannot be opened', () => {
+  it('gives the claim back and keeps the post for the next replay', async () => {
+    await seed();
+    await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' });
+    const s = await store();
+    const original = s.compareAndReplaceDoc.bind(s);
+    vi.spyOn(s, 'compareAndReplaceDoc').mockImplementation((async (path: string, ...rest: unknown[]) =>
+      path.includes('/form_write_fences/') ? false : (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest)) as never);
+    const { replayHeldFormPosts } = await import('../../lib/site-transfer/held-posts');
+    expect(await replayHeldFormPosts(TRANSFER, { orgId: TARGET, siteId: SITE })).toEqual({ done: false, delivered: 0, failed: 0 });
+    expect((await heldPosts())[0]).toMatchObject({ status: 'held', claimed_at: null });
+  });
+});
+
+describe('the write fence on the production store (sharded, with the site document mirrored)', () => {
+  async function sharded() {
+    const { SqlDocumentEngine } = await import('../../lib/store/sql-engine');
+    const { nodeSqliteDriver } = await import('../../lib/store/node-sqlite');
+    const { localTransport } = await import('../../lib/store/sql-store');
+    const { ShardedStore } = await import('../../lib/store/sharded-store');
+    const { setRuntimeStore } = await import('../../lib/datastore');
+    const engines = new Map<string, InstanceType<typeof SqlDocumentEngine>>();
+    let n = 0;
+    const store = new ShardedStore({ transport: name => {
+      if (!engines.has(name)) engines.set(name, new SqlDocumentEngine(nodeSqliteDriver(':memory:')));
+      return localTransport(engines.get(name)!);
+    } }, () => `id${n++}`);
+    setRuntimeStore(() => store);
+    return store;
+  }
+  afterEach(async () => { (await import('../../lib/datastore')).setRuntimeStore(null); });
+
+  it('opens beneath the site, is seen while open, and fails against a site document that changed', async () => {
+    const s = await sharded();
+    await s.setDoc(paths.site(SOURCE, SITE), { name: 'Shop', language: 'en', created_at: '2026-01-01T00:00:00Z' });
+    const { formWritesInFlight, openFormWriteFence } = await import('../../lib/forms/write-fence');
+    const fence = await openFormWriteFence(SOURCE, SITE);
+    expect(fence).toMatchObject({ open: true });
+    expect(await formWritesInFlight(SOURCE, SITE)).toBe(true);
+    // The same guarded write as the fence, against the site document as read before a freeze.
+    const read = await s.getDoc<Record<string, unknown>>(paths.site(SOURCE, SITE));
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: frozen });
+    const stale = await s.compareAndReplaceDoc(`${paths.site(SOURCE, SITE)}/form_write_fences/late`, null, { expires_at: Date.now() + 60_000 },
+      [{ path: paths.site(SOURCE, SITE), data: {}, expected: read, guardOnly: true }]);
+    expect(stale).toBe(false);
+    expect(await s.getDoc(`${paths.site(SOURCE, SITE)}/form_write_fences/late`)).toBeNull();
+    expect(await openFormWriteFence(SOURCE, SITE)).toMatchObject({ open: false });
+  });
+
+  it('holds a post when the site froze after the post read it', async () => {
+    const s = await sharded();
+    await s.setDoc(paths.site(SOURCE, SITE), { name: 'Shop', language: 'en', created_at: '2026-01-01T00:00:00Z' });
+    await s.setDoc(paths.site(TARGET, SITE), { name: 'Shop', language: 'en', created_at: '2026-01-01T00:00:00Z' });
+    await s.setDoc(`${paths.forms(SOURCE, SITE)}/contact`, CONTACT);
+    const original = s.compareAndReplaceDoc.bind(s);
+    let frozenOnce = false;
+    vi.spyOn(s, 'compareAndReplaceDoc').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (!frozenOnce && path.startsWith(`${paths.site(SOURCE, SITE)}/form_write_fences/`)) {
+        frozenOnce = true;
+        await s.updateDoc(paths.site(SOURCE, SITE), { transfer: frozen });
+      }
+      return (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+    }) as never);
+    const answer = await post({ _token: await token(), _protocol: '1', _ticket: await ticket(), name: 'Grace' });
+    expect(frozenOnce).toBe(true);
+    expect(answer.json).toMatchObject({ ok: true, held: true });
+    expect(await s.listDocs(paths.submissions(SOURCE, SITE))).toEqual([]);
+    expect(await heldPosts()).toHaveLength(1);
+  });
+});

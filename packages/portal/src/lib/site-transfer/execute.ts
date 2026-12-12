@@ -58,7 +58,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_CONTINUE_SECONDS, SITE_TRANSFER_STEPS, paths, siteMemberIndexKey, siteTransferPaths,
+  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_CONTINUE_SECONDS, SITE_TRANSFER_STEPS, canonicalJson, paths, siteMemberIndexKey, siteTransferPaths,
   type DeployJob, type ExtensionInstallation, type Member, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
   type SiteTransferActor, type SiteTransferBackup, type SiteTransferCleanup, type SiteTransferExecution, type SiteTransferHold, type SiteTransferMediaSources,
   type SiteTransferStep, type SiteTransferVerification,
@@ -231,12 +231,32 @@ async function freeze(run: Run): Promise<boolean> {
   if (!site) throw new SiteTransferError('The site no longer exists in the source Organization.', 409, 'site_not_found');
   if (site.transfer?.id === run.transfer.id) return true;
   if (site.transfer) throw new SiteTransferError('Another transfer of this site is executing.', 409, 'transfer_in_progress');
-  if (await domainCutoverPending(run.ids.fromOrg, run.ids.fromSite)) throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
+  if (await domainCutoverPending(run.ids.fromOrg, run.ids.fromSite)) {
+    // Posts held while the site was frozen before (a drain that stepped back) reach it now.
+    await deliverHeldPosts(run, { orgId: run.ids.fromOrg, siteId: run.ids.fromSite });
+    throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
+  }
   const marker = { id: run.transfer.id, status: 'executing' as const, started_at: new Date(run.now()).toISOString() };
   const won = await store.compareAndUpdateDoc<Site>(sitePath, current => !current.transfer && current.lifecycle?.status !== 'archived' && !current.lifecycle?.deletion, { transfer: marker });
   if (!won) throw new SiteTransferError('The site changed (archived, deleted or frozen) while the transfer started. Nothing was moved.', 409, 'site_changed');
   run.ops += 2;
   return true;
+}
+
+/**
+ * Before commit, the steps that read the source as the truth (the backup, the
+ * copy, the verification) and the commit itself run only on a site this
+ * transfer still freezes. A site that is no longer frozen (a step back from
+ * the drain that was interrupted, or a marker removed by hand) is never
+ * copied or committed: nothing has moved from it, so the transfer stops for
+ * a person to cancel it.
+ */
+async function assertFrozen(run: Run): Promise<void> {
+  if (run.execution.committed_at) return;
+  const site = await getStore().getDoc<Site>(paths.site(run.ids.fromOrg, run.ids.fromSite));
+  run.ops++;
+  if (site?.transfer?.id === run.transfer.id && site.transfer.status === 'executing') return;
+  throw new SiteTransferError('The site is no longer frozen by this transfer, so nothing more is copied or removed. Cancel the transfer (nothing moved from the site) and propose it again.', 409, 'site_transfer_not_frozen', { retryable: false });
 }
 
 /** Nothing publishes and no media work runs for the site. */
@@ -256,10 +276,16 @@ async function drain(run: Run): Promise<boolean> {
     // change's approval would wait for ever (a frozen site refuses the
     // approval): nothing has moved yet, so unfreeze and freeze again later.
     if (await domainCutoverPending(run.ids.fromOrg, run.ids.fromSite)) {
-      await getStore().compareAndUpdateDoc<Site>(paths.site(run.ids.fromOrg, run.ids.fromSite), current => current.transfer?.id === run.transfer.id, { transfer: null });
+      // The step back is recorded before the site is unfrozen: a run that
+      // stops in between finds the freeze step, which sees the site still
+      // frozen by this transfer and comes back here.
       run.execution.step = 'freeze';
       run.execution.done = run.execution.done.filter(step => step !== 'freeze');
       run.execution.cursor = null;
+      await save(run);
+      await getStore().compareAndUpdateDoc<Site>(paths.site(run.ids.fromOrg, run.ids.fromSite), current => current.transfer?.id === run.transfer.id, { transfer: null });
+      // Posts held while it was frozen reach the site now (the rest at the next refusal of the freeze).
+      await deliverHeldPosts(run, { orgId: run.ids.fromOrg, siteId: run.ids.fromSite });
       throw new SiteTransferError(DOMAIN_CUTOVER_PENDING_MESSAGE, 409, 'domain_cutover_pending', { retryable: true });
     }
     await assertIdle(run);
@@ -774,6 +800,9 @@ async function unfreeze(run: Run): Promise<boolean> {
   return true;
 }
 
+/** Steps that run only while this transfer freezes the source (until the commit; see assertFrozen). */
+const FROZEN_STEPS = new Set<string>(['backup', 'export_submissions', 'copy_documents', 'copy_media', 'write_site', 'write_indexes', 'verify', 'revoke_access']);
+
 const STEPS: Record<SiteTransferStep, (run: Run) => Promise<boolean>> = {
   freeze, drain, backup, export_submissions: exportSubmissions, copy_documents: copyDocuments, copy_media: copyMedia,
   write_site: writeSite, write_indexes: writeIndexes, verify, revoke_access: revokeAccess, remove_source: removeSource, finalize, unfreeze, hooks,
@@ -960,17 +989,20 @@ const ATTENTION_ATTEMPTS = 5;
  * progress clears it. Committed and failing persistently (or in a way a retry
  * cannot fix): `needs_operator`, audited once, and visible to the operator API.
  */
-async function recordAttention(transferId: string, outcome: SiteTransferOutcome, now: number): Promise<void> {
+export async function recordAttention(transferId: string, outcome: SiteTransferOutcome, now: number, progressed: boolean): Promise<void> {
   const store = getStore();
   const path = siteTransferPaths.transfer(transferId);
-  const code = String(outcome.body.code ?? '');
   const transfer = await readTransfer(transferId);
-  if (outcome.status === 200 || outcome.status === 202) {
+  if (outcome.status === 200 || (outcome.status === 202 && progressed)) {
     if (transfer.attention) await store.compareAndUpdateDoc<StoredTransfer>(path, current => Boolean(current.attention), { attention: null });
     return;
   }
+  // A run that answered 202 without changing anything counts as a failed one.
+  if (outcome.status === 202) outcome = { status: 202, body: { error: 'A run of the transfer made no progress.', code: 'site_transfer_no_progress', details: { retryable: true } } };
+  const code = String(outcome.body.code ?? '');
   if (code === 'site_transfer_running' || transfer.status !== 'executing') return;
-  const previous = transfer.attention?.code === code ? transfer.attention : null;
+  // Failed runs in a row, whatever each one's reason (the latest is shown).
+  const previous = transfer.attention ?? null;
   const attempts = (previous?.attempts ?? 0) + 1;
   const retryable = (outcome.body.details as { retryable?: boolean } | undefined)?.retryable !== false;
   const needsOperator = Boolean(transfer.execution?.committed_at) && (attempts >= ATTENTION_ATTEMPTS || !retryable);
@@ -980,6 +1012,14 @@ async function recordAttention(transferId: string, outcome: SiteTransferOutcome,
     console.error(`[site-transfer] transfer ${transferId} needs an operator: ${code} after ${attempts} run(s).`);
     await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transferId, event: 'needs_operator', detail: `Past the point of no return, the transfer keeps failing (${code}, ${attempts} run(s)): ${attention.message} Typeroll keeps retrying; an operator should look at it.` }, now);
   }
+}
+
+/** What a run changes when it makes progress: the transfer without its lease, run count, timestamps and attention. */
+function progressMark(transfer: StoredTransfer | null): string {
+  if (!transfer) return '';
+  const { attention: _attention, updated_at: _updated, execution, ...rest } = transfer as StoredTransfer & { updated_at?: string };
+  const { lease_id: _lease, lease_until: _until, runs: _runs, updated_at: _at, waiting: _waiting, ...progress } = execution ?? {} as NonNullable<StoredTransfer['execution']>;
+  return canonicalJson([rest, progress]);
 }
 
 /** One scheduled run (scheduled work `site_transfer_run`); it schedules the next itself. */
@@ -999,15 +1039,21 @@ export async function runScheduledSiteTransfer(transferId: string, now = Date.no
  */
 export async function runSiteTransfer(transferId: string, options: RunOptions = {}): Promise<SiteTransferOutcome> {
   const now = options.now ?? Date.now;
+  const before = progressMark(await readTransfer(transferId).catch(() => null));
   let outcome: SiteTransferOutcome;
   try { outcome = await runSlice(transferId, options); }
   catch (error) {
-    // An unexpected error must not leave the frozen site without a next run.
+    // An unexpected error must not leave the frozen site without a next run, and counts as a failed run.
     const transfer = await readTransfer(transferId).catch(() => null);
-    if (transfer?.status === 'executing') await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(() => {});
+    if (transfer?.status === 'executing') {
+      const crashed: SiteTransferOutcome = { status: 500, body: { error: `A run of the transfer stopped on an unexpected error (${error instanceof Error ? error.message : 'unknown error'}).`, code: 'site_transfer_run_failed', details: { retryable: true } } };
+      await recordAttention(transferId, crashed, now(), false).catch(failure => console.error(`[site-transfer] recording the state of ${transferId} failed:`, failure));
+      await scheduleSiteTransferRun(transfer, now() + 2 * 60_000).catch(() => {});
+    }
     throw error;
   }
-  await recordAttention(transferId, outcome, now()).catch(error => console.error(`[site-transfer] recording the state of ${transferId} failed:`, error));
+  const after = progressMark(await readTransfer(transferId).catch(() => null));
+  await recordAttention(transferId, outcome, now(), after !== before).catch(error => console.error(`[site-transfer] recording the state of ${transferId} failed:`, error));
   const due = nextRunAfter(outcome, now());
   if (due !== null) {
     const transfer = await readTransfer(transferId).catch(() => null);
@@ -1068,6 +1114,7 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       if (run.execution.step === 'rollback') throw new SiteTransferError('The transfer was being rolled back without a cancellation on record. Contact support with the transfer id.', 409, 'site_transfer_rollback_unexpected');
       const step = run.execution.step;
       assertGuarantees(run);
+      if (FROZEN_STEPS.has(step)) await assertFrozen(run);
       const finished = await STEPS[step](run);
       if (finished) await finishStep(run, step);
       if ((run.execution.step as SiteTransferExecution['step']) === 'done') break;

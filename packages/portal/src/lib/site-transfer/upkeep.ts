@@ -367,9 +367,18 @@ async function retireForwarding(run: UpkeepRun, entry: SiteTransferCleanupItem):
   if (published === null) { update(run, entry, 'waiting', `Forwarding continues until the target first publishes the site, for ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after, and while this Organization's deployment still serves it.`); return; }
   // The hold also keeps what the source's deployment serves owned; forwarding lasts while it serves.
   if (!run.cleanup.serving_released) { update(run, entry, 'waiting', 'Forwarding continues while this Organization\'s deployment still serves the site, and for a while after it stops.'); return; }
-  const ends = forwardingEnds(hold, published)!;
+  let current = hold;
+  if (hold.serving && !hold.serving_released_at) {
+    // The release was not written to the forwarding record (a write that failed): write it now.
+    await store.compareAndUpdateDoc<SiteTransferHold>(path, value => value.transfer_id === run.transfer.id && !value.serving_released_at, { serving_released_at: run.cleanup.serving_released.at })
+      .catch(error => console.error(`[site-transfer] recording the serving release of ${run.transfer.id} failed:`, error));
+    current = await store.getDoc<SiteTransferHold>(path) ?? hold;
+  }
+  // No end yet (the release is still not recorded) is "not yet", never "ended".
+  const ends = forwardingEnds(current, published);
+  if (ends === null) { update(run, entry, 'waiting', 'Forwarding continues while this Organization\'s deployment still serves the site, and for a while after it stops.'); return; }
   if (ends > run.now) { update(run, entry, 'waiting', `Forwarding ends on ${new Date(ends).toISOString().slice(0, 10)}: ${SITE_TRANSFER_FORWARDING_GRACE_DAYS} days after the target first published, and at least ${SITE_TRANSFER_FORWARDING_RELEASE_MARGIN_DAYS} days after this Organization's deployment stopped serving the site.`); return; }
-  const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString(), serving_released_at: hold.serving_released_at ?? new Date(run.now).toISOString() };
+  const retired: SiteTransferHold = { kind: 'retired', transfer_id: hold.transfer_id, org_id: hold.org_id, site_id: hold.site_id, created_at: hold.created_at, completed_at: hold.completed_at, retire_after: new Date(ends).toISOString(), serving_released_at: current.serving_released_at ?? new Date(run.now).toISOString() };
   // Replaced whole: the reservation keeps no forwarding fields.
   await store.setDoc(path, retired as unknown as Record<string, unknown>);
   update(run, entry, 'removed', 'The forwarding alias was removed. The site id stays reserved in this Organization, holding no data.');
@@ -396,10 +405,26 @@ async function deliverLateHeldPosts(run: UpkeepRun): Promise<void> {
   }
 }
 
-/** Form posts of the transfer that still wait for delivery. */
-async function heldPostsLeft(transferId: string): Promise<number> {
+/**
+ * Form posts of the transfer that still wait for delivery to `destination`.
+ * When that site no longer exists they can never be delivered: the transfer
+ * records `attention` (needs an operator, audited once) and they no longer
+ * bring the upkeep back every few minutes. They stay with the transfer.
+ */
+async function heldPostsLeft(transfer: StoredTransfer, destination: { orgId: string; siteId: string }, now: number): Promise<number> {
   const { countHeldFormPosts } = await import('./held-posts');
-  return countHeldFormPosts(transferId);
+  const left = await countHeldFormPosts(transfer.id);
+  if (!left) return 0;
+  const store = getStore();
+  if (await store.getDoc(paths.site(destination.orgId, destination.siteId))) return left;
+  const message = `${left} form post(s) received while the site was frozen cannot be delivered: ${destination.orgId}/${destination.siteId} no longer exists. They are kept with the transfer.`;
+  const attention = { code: 'held_posts_undeliverable', message, since: new Date(now).toISOString(), attempts: 1, needs_operator: true };
+  const won = await store.compareAndUpdateDoc<StoredTransfer>(siteTransferPaths.transfer(transfer.id), current => current.attention?.code !== 'held_posts_undeliverable', { attention });
+  if (won) {
+    console.error(`[site-transfer] transfer ${transfer.id} needs an operator: ${message}`);
+    await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transfer.id, event: 'needs_operator', detail: message }, now);
+  }
+  return 0;
 }
 
 /**
@@ -415,12 +440,13 @@ async function cancelledUpkeep(transfer: StoredTransfer, now: number, schedule: 
     await store.updateDoc(siteTransferPaths.transfer(transfer.id), { held_posts: { ...counts, delivered: counts.delivered + replayed.delivered, failed: counts.failed + replayed.failed } });
   }
   // Until no post waits, the upkeep comes back soon, whether or not there is a backup.
-  if (schedule && (!replayed || !replayed.done)) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
+  const waiting = replayed?.done ? 0 : await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(() => 1);
+  if (schedule && waiting) await scheduleSiteTransferUpkeep(transfer, now + SOON).catch(() => {});
   const backup = transfer.backup;
   if (!backup || backup.status === 'deleted') return transfer;
   const expiry = Date.parse(backup.expires_at);
   if (expiry > now || storageDeletesHeld()) {
-    if (schedule && replayed?.done) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
+    if (schedule && !waiting) await scheduleSiteTransferUpkeep(transfer, Math.max(expiry, now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR)).catch(() => {});
     return transfer;
   }
   const done = await deleteBackupParts(transfer.source_org_id, transfer.id).catch(() => false);
@@ -498,7 +524,9 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
         run.cleanup.serving_released = released;
         // From now on the source no longer owns what its deployment served.
         const holdPath = siteTransferPaths.hold(run.ids.fromOrg, run.ids.fromSite);
-        await store.compareAndUpdateDoc<SiteTransferHold>(holdPath, current => current.transfer_id === run.transfer.id && !current.serving_released_at, { serving_released_at: released.at });
+        // A failed write is written again by retireForwarding, which ends nothing before it is.
+        await store.compareAndUpdateDoc<SiteTransferHold>(holdPath, current => current.transfer_id === run.transfer.id && !current.serving_released_at, { serving_released_at: released.at })
+          .catch(error => console.error(`[site-transfer] recording the serving release of ${run.transfer.id} failed:`, error));
         run.audit.push({ event: 'serving_released', detail: released.detail ?? 'The target serves the site.', actor: released.actor ?? null });
         for (const entry of run.cleanup.items) if (entry.phase === 'after_target_serves' && entry.status === 'waiting') update(run, entry, 'pending', entry.message, entry.instruction ?? null);
       }
@@ -545,7 +573,7 @@ export async function runSiteTransferUpkeep(transferId: string, options: { now?:
     const open = run.cleanup.items.some(entry => entry.status !== 'removed' && entry.status !== 'not_applicable');
     const expiry = transfer.backup && transfer.backup.status !== 'deleted' ? Date.parse(transfer.backup.expires_at) : Infinity;
     // Form posts still held (one a request held after the unfreeze, or one whose claim was busy) are delivered soon.
-    const heldLeft = await heldPostsLeft(transfer.id).catch(() => 0);
+    const heldLeft = await heldPostsLeft(transfer, { orgId: run.ids.toOrg, siteId: run.ids.toSite }, now).catch(() => 0);
     let next: number | null = !open ? null : Math.min(busy ? now + SOON : now + SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR, backupItem?.status === 'waiting' && Number.isFinite(expiry) ? Math.max(expiry, now + 60_000) : Infinity);
     if (heldLeft) next = Math.min(next ?? Infinity, now + SOON);
     run.cleanup.updated_at = new Date(now).toISOString();
@@ -580,7 +608,7 @@ export async function runScheduledSiteTransferUpkeep(transferId: string, now = D
   const held = (transfer as StoredTransfer & { upkeep_lease?: { until: number } | null }).upkeep_lease;
   if (held && held.until > now) return held.until + 1000;
   if (transfer.status === 'cancelled') {
-    if (await heldPostsLeft(transfer.id).catch(() => 0)) return now + SOON;
+    if (await heldPostsLeft(transfer, { orgId: transfer.source_org_id, siteId: transfer.source_site_id }, now).catch(() => 0)) return now + SOON;
     if (!transfer.backup || transfer.backup.status === 'deleted') return null;
     return Math.max(Date.parse(transfer.backup.expires_at), now + (storageDeletesHeld() ? SITE_TRANSFER_UPKEEP_INTERVAL_HOURS * HOUR : 60_000));
   }

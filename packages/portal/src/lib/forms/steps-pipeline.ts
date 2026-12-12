@@ -9,7 +9,8 @@ import {completeRequiredActions,hasRequiredActions,pendingCompletion} from './re
 import {liveOptions} from '../extensions/form-contract';
 import { recordFormConversion } from './conversions';
 import { getStore } from '../datastore';
-import { closeFormWriteFence, openFormWriteFence } from './write-fence';
+import { FormWriteFenceBusy, closeFormWriteFence, openFormWriteFence, type FenceOutcome } from './write-fence';
+import { enforceTurnstileForForm } from './turnstile';
 import { paths, safeFormRedirectUrl, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution, siteTransferPaths } from '@typeroll/shared';
 import type { Form, Site } from '@typeroll/shared';
 import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays, spamRetentionFields } from '../form-submissions';
@@ -265,6 +266,8 @@ export interface StepsCtx {
    * finished (lib/site-transfer/held-posts.ts).
    */
   held?: { transferId: string; identity: { orgId: string; siteId: string } } | null;
+  /** A Turnstile site key to start enforcing for this form, written under the post's write fence. */
+  enforceTurnstile?: string | null;
   /** The Organization and site the form token named: a post that finds the site frozen when it is about to write is held under it. */
   identity?: { orgId: string; siteId: string } | null;
   /**
@@ -339,7 +342,13 @@ export async function latestHeldPost(transferId: string, submissionId: string): 
  */
 export async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
   if (ctx.held) return stepsMode(ctx);
-  const fence = await openFormWriteFence(ctx.orgId, ctx.siteId);
+  let fence: FenceOutcome;
+  try { fence = await openFormWriteFence(ctx.orgId, ctx.siteId); }
+  catch (error) {
+    if (!(error instanceof FormWriteFenceBusy)) throw error;
+    // Nothing was stored: the visitor (or the replay) tries again shortly.
+    return jsonCors({ v: 1, ok: false, code: 'form_write_busy', errors: [{ field: null, code: 'form_write_busy', message: formMessage('fail', ctx.lang) }] }, 503, { 'Retry-After': '5' });
+  }
   if (!fence.open) {
     const transferId = fence.site.transfer?.id;
     if (ctx.replay || !ctx.identity || !transferId) {
@@ -347,7 +356,10 @@ export async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
     }
     return stepsMode({ ...ctx, held: { transferId, identity: ctx.identity } });
   }
-  try { return await stepsMode(ctx); }
+  try {
+    if (ctx.enforceTurnstile) await enforceTurnstileForForm(ctx.orgId, ctx.siteId, ctx.formId, ctx.enforceTurnstile);
+    return await stepsMode(ctx);
+  }
   finally { await closeFormWriteFence(fence.path); }
 }
 

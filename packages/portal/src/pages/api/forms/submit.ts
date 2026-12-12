@@ -67,7 +67,7 @@ import {
 } from '../../../lib/forms-signing';
 import { rateLimit, clientAddress, rateLimitAddress } from '../../../lib/rate-limit';
 import { BodyTooLargeError, parseFormBody, parseJsonBody, readBoundedBody } from '../../../lib/forms/request-body';
-import { contentFilterEnabled, enforceTurnstileForForm, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTicketTurnstile, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
+import { contentFilterEnabled, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTicketTurnstile, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
 import { honeypotFilled, type SpamReason } from '@typeroll/shared';
 import type { Form, SiteVersion } from '@typeroll/shared';
 import { TICKET_MAX_AGE_MS, TICKET_MIN_AGE_MS, verifyFormTicket, type FormTicketParts } from '../../../lib/forms-signing';
@@ -280,6 +280,7 @@ export const POST: APIRoute = async (context) => {
   const continuing = (typeof data._state === 'string' && data._state !== '') || typeof data._retry === 'string';
   const protocol: SpamReason[] = [];
   let ticket: FormTicketParts | null = null;
+  let enforceTurnstile: string | null = null;
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!continuing) {
     const refuse = (key: 'spam_check_required' | 'spam_check_failed' | 'bad_state' | 'too_fast', code: string = key, status = 403) => {
@@ -317,8 +318,8 @@ export const POST: APIRoute = async (context) => {
           const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, address);
           if (check.result === 'invalid') return refuse('spam_check_failed');
           if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
-          // Enforcing writes beneath the site, which waits while it is frozen.
-          else if (!turnstile.enforced && !frozen) await enforceTurnstileForForm(orgId, siteId, formId, turnstile.siteKey);
+          // Enforcing writes beneath the site: under the post's write fence, and not while it is frozen.
+          else if (!turnstile.enforced && !frozen) enforceTurnstile = turnstile.siteKey;
         } else if (turnstile.enforced) protocol.push('turnstile_missing');
       }
     }
@@ -328,7 +329,7 @@ export const POST: APIRoute = async (context) => {
   if (honeypotFilled(data, allFieldNames)) protocol.push('honeypot');
   return handleStepsMode({ request, form, orgId, siteId, sameSite, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
     protocol, ticket, contentFilter: contentFilterEnabled(site),
-    identity: { orgId: parts.orgId, siteId: parts.siteId },
+    identity: { orgId: parts.orgId, siteId: parts.siteId }, enforceTurnstile,
     held: frozen ? { transferId: frozen.id, identity: { orgId: parts.orgId, siteId: parts.siteId } } : null });
 };
 

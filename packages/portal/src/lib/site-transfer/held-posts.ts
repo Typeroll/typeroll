@@ -74,8 +74,8 @@ export async function replayHeldFormPosts(
     if (!claimed) continue;
     processed++;
     const outcome = await deliver(post, destination);
-    if (!outcome.ok && outcome.code === 'site_transfer_in_progress') {
-      // The destination froze meanwhile: the post waits for the next replay.
+    if (!outcome.ok && (outcome.code === 'site_transfer_in_progress' || outcome.code === 'form_write_busy')) {
+      // The destination froze meanwhile, or was busy: the post waits for the next replay.
       await store.updateDoc(`${collection}/${post.id}`, { claimed_at: null });
       break;
     }

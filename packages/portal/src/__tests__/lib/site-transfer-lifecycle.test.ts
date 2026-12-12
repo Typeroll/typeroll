@@ -774,16 +774,27 @@ describe('a site whose publication waits for a domain change approval', () => {
     const s = await store();
     const id = await start();
     expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer).toMatchObject({ id });
+    // Two visitors post while the site is frozen; another replay holds the second post's claim.
+    expect((await postForm('Ada')).status).toBe(200);
+    expect((await postForm('Grace')).status).toBe(200);
+    const grace = (await s.listDocs<{ id: string; data: { name: string } }>(siteTransferPaths.heldPosts(id))).find(item => item.data.name === 'Grace')!;
+    await s.updateDoc(`${siteTransferPaths.heldPosts(id)}/${grace.id}`, { claimed_at: new Date().toISOString() });
+    const names = async () => (await s.listDocs<{ data: { name: string } }>(paths.submissions(SOURCE, SITE))).map(item => item.data.name);
     const settle = await pendingCutover();
     const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
     const stepped = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
     expect(stepped.body.code).toBe('domain_cutover_pending');
     expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
     expect((await stored(id)).execution).toMatchObject({ step: 'freeze' });
-    // The freeze waits while the approval is pending.
-    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1 } });
+    // The posts held meanwhile reach the unfrozen site at once.
+    expect(await names()).toContain('Ada');
+    expect(await names()).not.toContain('Grace');
+    // The freeze waits while the approval is pending, and delivers what is still held.
+    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1, now: () => Date.now() + 6 * 60_000 } });
     expect(refused.body).toMatchObject({ code: 'domain_cutover_pending', details: { retryable: true } });
     expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    expect(await names()).toContain('Grace');
+    expect(await s.listDocs(siteTransferPaths.heldPosts(id))).toEqual([]);
     await settle();
     expect((await finish(id)).status).toBe(200);
   });
@@ -879,5 +890,147 @@ describe('a committed transfer that keeps failing', () => {
     expect((await finish(id)).status).toBe(200);
     expect((await stored(id)).attention ?? null).toBeNull();
     expect(await createOperatorApi().listSiteTransfers({ operator, needsOperator: true })).toMatchObject({ ok: true, value: { transfers: [] } });
+  });
+});
+
+describe('a site that is no longer frozen by its transfer', () => {
+  it('is not backed up, copied or committed', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    await runUntil(id, transfer => transfer.execution.step === 'copy_documents');
+    await s.updateDoc(paths.site(SOURCE, SITE), { transfer: null });
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor });
+    expect(refused.body).toMatchObject({ code: 'site_transfer_not_frozen', details: { retryable: false } });
+    expect((await stored(id)).execution).toMatchObject({ step: 'copy_documents' });
+    expect((await stored(id)).execution!.committed_at ?? null).toBeNull();
+    expect(await s.getDoc(paths.page(TARGET, SITE, 'page-0'))).toBeNull();
+  });
+
+  it('is frozen again when a step back from the drain stopped right after the unfreeze', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await s.setDoc(siteDomainConfigPath(SOURCE, SITE), { state: 'ready_to_switch', candidate: { id: 'pub-1', job_id: 'job-c' }, active: null, media_aliases: [] });
+    await s.setDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'running', environment: 'production', started_at: new Date().toISOString() });
+    // The run stops (the process ends) right after it unfroze the site: nothing it would write afterwards is written.
+    const original = s.compareAndUpdateDoc.bind(s);
+    let crashed = false;
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (crashed && path === siteTransferPaths.transfer(id)) throw new Error('process ended');
+      const won = await (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+      if (!crashed && path === paths.site(SOURCE, SITE)) { crashed = true; throw new Error('process ended'); }
+      return won;
+    }) as never);
+    const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    await expect(runSiteTransfer(id)).rejects.toThrow('process ended');
+    vi.restoreAllMocks();
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    expect((await stored(id)).execution!.step).toBe('freeze');
+    // The approval is settled before the next run: the site is frozen again before anything is copied.
+    await s.deleteDoc(siteDomainConfigPath(SOURCE, SITE));
+    await s.updateDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'succeeded' });
+    // The ended run's lease runs out.
+    const leased = await stored(id);
+    await s.updateDoc(siteTransferPaths.transfer(id), { execution: { ...leased.execution!, lease_id: null, lease_until: 0 } });
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    expect((await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1 } })).status).toBe(202);
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer).toMatchObject({ id });
+    expect((await finish(id)).status).toBe(200);
+  });
+});
+
+describe('runs that fail without an answer', () => {
+  it('count unexpected errors and runs without progress toward needing an operator', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    await runUntil(id, transfer => transfer.execution.step === 'remove_source');
+    const original = s.listDocs.bind(s);
+    vi.spyOn(s, 'listDocs').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (path === `${paths.site(SOURCE, SITE)}/publishing_targets`) throw new Error('store unavailable');
+      return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    }) as never);
+    const { recordAttention, runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    for (let i = 0; i < 4; i++) await expect(runSiteTransfer(id)).rejects.toThrow('store unavailable');
+    expect((await stored(id)).attention).toMatchObject({ code: 'site_transfer_run_failed', attempts: 4, needs_operator: false });
+    // A run that answers 202 without changing anything is a failed run too.
+    await recordAttention(id, { status: 202, body: { status: 'executing' } }, Date.now(), false);
+    expect((await stored(id)).attention).toMatchObject({ code: 'site_transfer_no_progress', attempts: 5, needs_operator: true });
+    expect(await events(id)).toContain('needs_operator');
+    vi.restoreAllMocks();
+    await recordAttention(id, { status: 202, body: { status: 'executing' } }, Date.now(), true);
+    expect((await stored(id)).attention ?? null).toBeNull();
+    expect((await finish(id)).status).toBe(200);
+  });
+});
+
+describe('forwarding whose release was not recorded', () => {
+  it('goes on, records the release again and ends only after its margin', async () => {
+    await publishedSource({ domain_alias: 'www.shop.example.test' });
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const id = created.json.transfer.id;
+    expect((await acceptAndFinish(t.towner, id)).status).toBe(200);
+    const s = await store();
+    const { runSiteTransferUpkeep } = await import('../../lib/site-transfer/upkeep');
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    const now = Date.now();
+    const published = new Date(now + 60_000).toISOString();
+    await s.setDoc(`${paths.deploys(TARGET, SITE)}/d1`, { status: 'succeeded', environment: 'production', started_at: published, finished_at: published });
+    await s.setDoc(siteDomainConfigPath(TARGET, SITE), { active: { website_host: 'shop.example.test', redirect_hosts: ['www.shop.example.test'] }, media_aliases: [] });
+    // Writing the release to the forwarding record fails throughout one run.
+    const original = s.compareAndUpdateDoc.bind(s);
+    let failed = 0;
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (path === siteTransferPaths.hold(SOURCE, SITE)) { failed++; throw new Error('store unavailable'); }
+      return (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+    }) as never);
+    let transfer = await runSiteTransferUpkeep(id, { now: now + 120_000 });
+    vi.restoreAllMocks();
+    expect(failed).toBeGreaterThanOrEqual(2);
+    expect(transfer.cleanup!.serving_released).toBeTruthy();
+    // Without a recorded release forwarding has no end yet: it goes on.
+    let hold = await s.getDoc<any>(siteTransferPaths.hold(SOURCE, SITE));
+    expect(hold.kind).toBe('forwarding');
+    expect(hold.serving_released_at ?? null).toBeNull();
+    // The next run writes the release to the record again.
+    transfer = await runSiteTransferUpkeep(id, { now: now + 180_000 });
+    hold = await s.getDoc<any>(siteTransferPaths.hold(SOURCE, SITE));
+    expect(hold.kind).toBe('forwarding');
+    expect(hold.serving_released_at).toBeTruthy();
+    expect(transfer.cleanup!.items.find(item => item.kind === 'forwarding_alias')!.status).toBe('waiting');
+    // It ends 30 days after the target published, never with an end in the past.
+    transfer = await runSiteTransferUpkeep(id, { now: now + 31 * DAY });
+    hold = await s.getDoc<any>(siteTransferPaths.hold(SOURCE, SITE));
+    expect(hold.kind).toBe('retired');
+    expect(Date.parse(hold.retire_after)).toBeGreaterThanOrEqual(Date.parse(published) + 30 * DAY);
+  });
+});
+
+describe('form posts held for a site that no longer exists', () => {
+  it('stop the upkeep coming back and need an operator', async () => {
+    await seed();
+    const t = await tokens();
+    const s = await store();
+    const id = await start();
+    expect((await postForm('Grace')).status).toBe(200);
+    const [held] = await s.listDocs<{ id: string }>(siteTransferPaths.heldPosts(id));
+    await s.updateDoc(`${siteTransferPaths.heldPosts(id)}/${held!.id}`, { claimed_at: new Date().toISOString() });
+    await action('cancel', t.towner, id, { reason: 'Wrong site' });
+    const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+    for (let i = 0; i < 20 && (await stored(id)).status === 'executing'; i++) await runSiteTransfer(id);
+    expect((await stored(id)).status).toBe('cancelled');
+    // The site is deleted before the post could be delivered.
+    await s.deleteDoc(paths.site(SOURCE, SITE));
+    const before = Date.now();
+    await runScheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep', before + 11 * 60_000);
+    const next = await scheduled(siteTransferPaths.upkeep(SOURCE, id), 'site_transfer_upkeep');
+    expect(next!.due_at).toBeGreaterThan(before + 24 * 60 * 60_000);
+    expect((await stored(id)).attention).toMatchObject({ code: 'held_posts_undeliverable', needs_operator: true });
+    expect(await s.listDocs(siteTransferPaths.heldPosts(id))).toHaveLength(1);
+    expect((await events(id)).filter(event => event === 'needs_operator')).toHaveLength(1);
   });
 });
