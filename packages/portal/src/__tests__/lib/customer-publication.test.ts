@@ -2418,3 +2418,55 @@ describe('compressed HTML on the website host', () => {
     expect((await getStore().getDoc<any>(jobPath)).transport_compression).toMatchObject({ state: 'not_applicable', code: 'domain_not_active' });
   });
 });
+
+describe('repositories with "Only select repositories"', () => {
+  const repository = { private: true, owner: { id: 123 }, id: 789, default_branch: 'main', description: `Generated Typeroll site ${prefix}` };
+  let delays: readonly number[];
+  beforeEach(async () => {
+    const { githubRepositoryTiming } = await import('../../lib/publishing/github-repositories');
+    delays = githubRepositoryTiming.delays; githubRepositoryTiming.delays = [1, 1, 1];
+  });
+  afterEach(async () => { (await import('../../lib/publishing/github-repositories')).githubRepositoryTiming.delays = delays; });
+
+  it('creates the site repository once and waits while GitHub does not show it yet', async () => {
+    // The name was settled by an earlier attempt; the repository does not exist yet.
+    await getStore().updateDoc(paths.site('org', 'site'), { git_repository: project });
+    let created = 0, visible = false;
+    mocks.github.mockImplementation(async (route: string, options?: { method?: string; missing?: boolean }) => {
+      if (route === '/orgs/Synthetic/repos' && options?.method === 'POST') { created++; return { ...repository, name: project }; }
+      if (route.startsWith('/repos/Synthetic/') && !options?.method && !route.includes('/branches/')) {
+        // Before creation nothing exists; right after it, the new repository is not in the selection yet (404, then 403).
+        if (!created || !visible) { if (options?.missing && !created) return null; throw new ProviderError('GitHub', created % 2 ? 404 : 403); }
+      }
+      return repository;
+    });
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    let job = await getStore().getDoc<any>(jobPath);
+    expect(created).toBe(1);
+    expect(job.git_publication).toMatchObject({ repo: project, repository_created_at: expect.any(String) });
+    expect(job.git_publication.commit).toBeFalsy();
+    expect(job.status).toBe('running');
+    expect(mocks.push).not.toHaveBeenCalled();
+    // The next attempt mints a new token and reads it: no second repository.
+    visible = true;
+    await executeCustomerPublication(args);
+    job = await getStore().getDoc<any>(jobPath);
+    expect(created).toBe(1);
+    expect(job.git_publication.commit).toBe('b'.repeat(40));
+    expect(mocks.push).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ owner: 'Synthetic', repo: project }));
+    expect(job.status).not.toBe('failed');
+  });
+
+  it('names an existing repository outside the selection and never creates another', async () => {
+    await getStore().updateDoc(paths.site('org', 'site'), { git_repository: project });
+    mocks.github.mockImplementation(async (route: string, options?: { method?: string; missing?: boolean }) => {
+      if (route === '/orgs/Synthetic/repos') throw new ProviderError('GitHub', 422, [], { reason: 'validation_failed', errorTypes: [{ resource: 'Repository', code: 'custom', field: 'name' }] });
+      if (route.startsWith(`/repos/Synthetic/${project}`)) { if (options?.missing) return null; throw new ProviderError('GitHub', 404); }
+      return repository;
+    });
+    await executeCustomerPublication(args);
+    const job = await getStore().getDoc<any>(jobPath);
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringContaining(`Typeroll cannot reach Synthetic/${project}. Add it to the repositories Typeroll can access on GitHub`) });
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+});

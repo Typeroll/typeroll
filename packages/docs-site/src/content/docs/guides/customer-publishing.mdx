@@ -88,9 +88,17 @@ Open the sidebar, select the correct **Organization**, then select **Publishing*
 under **Account**. On mobile, open the menu first. Organization owners and admins
 manage these connections.
 
-1. Select **Connect GitHub**. GitHub asks where to install the Typeroll GitHub
-   App: choose your personal account or an organization you own, the account
-   that will own your repositories, select **All repositories** and install. If
+1. Select **Connect GitHub**. The card first asks how Typeroll should reach
+   your repositories. **Only select repositories** is supported: every
+   repository Typeroll creates is added to the selection automatically, and
+   existing repositories Typeroll must use have to be selected. GitHub needs at
+   least one selected repository, so the recommended choice creates an empty
+   private placeholder named `typeroll` first and selects only that one.
+   **All repositories** also works. See
+   [Repository access](../github-troubleshooting/#repository-access). GitHub
+   then asks where to install the Typeroll GitHub App: choose your personal
+   account or an organization you own, the account that will own your
+   repositories, select the repository access you chose and install. If
    the App is already installed on that account, GitHub opens its settings
    instead; select **Save** there. GitHub returns you to Typeroll, which checks
    that you own the account you chose and connects it. The account you choose on

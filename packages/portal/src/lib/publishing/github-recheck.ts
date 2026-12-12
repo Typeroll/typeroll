@@ -20,7 +20,7 @@
 import { ConnectionError, getConnection, type Connection } from './connections';
 import { githubConfiguration } from './github-config';
 import {
-  evaluateInstallations, installationConfigurationBlockers, installationIdHint, pendingGithubInstallation, storeGithubSelection, unusableBlocker,
+  dependentRepositoryCheck, evaluateInstallations, installationConfigurationBlockers, installationIdHint, pendingGithubInstallation, storeGithubSelection, unusableBlocker,
   type GithubChoice,
 } from './github-connection';
 import {
@@ -102,7 +102,13 @@ async function checkConnected(actor: GithubRecheckActor, connection: Connection,
     const installation = await app(`/app/installations/${encodeURIComponent(saved.installation_id)}`, { missing: true });
     if (!installation) blockers.push(githubBlocker('no_installation'));
     else if (String(installation.account?.id) !== saved.account_id) blockers.push(githubBlocker('revision_conflict', { retry: 'recheck' }));
-    else row.blockers.push(...await installationConfigurationBlockers(installation, context, async () => (await app('/app'))?.permissions ?? null));
+    else {
+      // A selected installation must still reach every existing repository the organization's sites use.
+      const client = async () => createProviderClient('GitHub', (await app(`/app/installations/${encodeURIComponent(saved.installation_id)}/access_tokens`,
+        { method: 'POST', body: {} })).token, fetchImpl);
+      row.blockers.push(...await installationConfigurationBlockers(installation, context, async () => (await app('/app'))?.permissions ?? null,
+        dependentRepositoryCheck(actor.orgId, connection, account, installation, client)));
+    }
   } catch (error) {
     blockers.push((error as { status?: number }).status === 401 ? githubBlocker('publisher_app_misconfigured', { detail: 'GitHub rejected the App credentials' }) : blockerFromError(error, context));
   }
@@ -159,6 +165,7 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
     membership: async installation => (await installationClient(String(installation.id)))(
       `/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
     appPermissions: async () => (await app('/app'))?.permissions ?? null,
+    installationClient: installation => installationClient(String(installation.id)),
   });
   // A named account is explained only when the person proves they own it. Otherwise it gets one answer,
   // whether or not the App is installed there, so the check reveals nothing about another organization.

@@ -1,5 +1,6 @@
 import { ensureGithubMainBranch } from '../publishing/providers.mjs';
 import { createGithubRepository } from '../publishing/github-user';
+import { githubRepositoryPending, prepareGithubRepository } from '../publishing/github-repositories';
 import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
 import { ConnectionError, getConnection } from '../publishing/connections';
@@ -149,8 +150,9 @@ export async function configureGithubEngine(org: string, input: Record<string, u
     if (!/^[a-z0-9-]+$/.test(app.slug)) throw new ConnectionError('The publisher App identity is invalid.', 409);
     const client = await githubBuildClient(config), root = `/repos/${config.owner}/${current.runner_repo}`;
     const description = `Generated Typeroll GitHub build engine ${digest(org).slice(0, 16)}`;
-    let repo = await client(root, { missing: true });
-    if (!repo) repo = await createGithubRepository(org, client, connection.github, { name: current.runner_repo, private: true, auto_init: true, description, has_issues: false, has_projects: false, has_wiki: false });
+    let repo = await prepareGithubRepository(client, { owner: config.owner, name: current.runner_repo,
+      create: () => createGithubRepository(org, client, connection.github!, { name: current.runner_repo, private: true, auto_init: true, description, has_issues: false, has_projects: false, has_wiki: false }) });
+    if (!repo) throw githubRepositoryPending();
     if (!repo.private || repo.archived || String(repo.owner?.id) !== connection.github.account_id || repo.description !== description) throw new ConnectionError('The generated GitHub build repository belongs to another integration.', 409);
     repo = await ensureGithubMainBranch(client, { owner: config.owner, repo: current.runner_repo, repository: repo });
     const published = await publishTree(client, { owner: config.owner, repo: current.runner_repo, files: githubBuildFiles(origin.origin, org, revision), message: 'Update the organization GitHub build executor' });

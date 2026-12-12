@@ -138,6 +138,21 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await expect(page.getByLabel('GitHub organization name')).not.toBeVisible();
   await page.getByRole('button', { name: 'Connect GitHub', exact: true }).click();
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
+  // How Typeroll reaches the repositories: the recommended placeholder first creates an empty repository on GitHub.
+  await expect(card.locator('[data-github-summary]')).toHaveText('How should Typeroll reach your repositories?');
+  await page.screenshot({ path: testInfo.outputPath('github-repository-access-mobile.png') });
+  expect(await noHorizontalScroll(page)).toBe(true);
+  await card.getByRole('button', { name: 'Continue', exact: true }).click();
+  const placeholder = card.getByRole('link', { name: /Create placeholder on GitHub/ });
+  const created = new URL(await placeholder.getAttribute('href') ?? '');
+  expect([created.origin + created.pathname, created.searchParams.get('name'), created.searchParams.get('visibility')]).toEqual(['https://github.com/new', 'typeroll', 'private']);
+  await page.context().route('https://github.com/**', route => route.fulfill({ contentType: 'text/html', body: '<title>GitHub</title>' }));
+  const opened = page.waitForEvent('popup');
+  await placeholder.click();
+  await (await opened).close();
+  await expect(card.locator('[data-github-summary]')).toHaveText('On GitHub, choose Only select repositories and select only typeroll.');
+  expect(submitted).toBeUndefined();
+  await card.getByRole('button', { name: 'Install Typeroll', exact: true }).click();
   await expect(card.locator('[data-github-summary]')).toHaveText('Choose the account to connect.');
   await expect(card.locator('.github-connection')).toBeFocused();
   // Connect GitHub opens GitHub's installation page, where the person picks the account.
@@ -551,9 +566,9 @@ const blockerCases = [
   { name: 'SSO', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Sign in with single sign-on', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' },
     installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'sso_authorization_required', who: 'you', message: 'owned-org asks you to sign in with single sign-on first.', action: { kind: 'link', label: 'Sign in with single sign-on', url: 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic' } }] }] }),
     status: 'Not connected', text: 'owned-org asks you to sign in with single sign-on first.', link: ['Sign in with single sign-on', 'https://github.com/orgs/owned-org/sso?authorization_request=synthetic'] },
-  { name: 'repository selection', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Allow all repositories', url: 'https://github.com/organizations/owned-org/settings/installations/34' },
-    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'repository_selection_limited', who: 'you', message: 'Typeroll needs access to all repositories in owned-org.', action: { kind: 'link', label: 'Allow all repositories', url: 'https://github.com/organizations/owned-org/settings/installations/34' } }] }] }),
-    status: 'Not connected', text: 'Typeroll needs access to all repositories in owned-org.', link: ['Allow all repositories', 'https://github.com/organizations/owned-org/settings/installations/34'] },
+  { name: 'an existing repository outside the selection', diagnosis: diagnosis('action_required', { github_user: githubUser, primary_action: { kind: 'link', label: 'Select on GitHub', url: 'https://github.com/organizations/owned-org/settings/installations/34' },
+    installations: [{ installation_id: '34', account: { login: 'owned-org', type: 'Organization', id: '56' }, usable: false, blockers: [{ code: 'repository_not_selected', who: 'you', message: 'Select typeroll-shop for Typeroll on GitHub.', repositories: ['typeroll-shop'], action: { kind: 'link', label: 'Select on GitHub', url: 'https://github.com/organizations/owned-org/settings/installations/34' } }] }] }),
+    status: 'Not connected', text: 'Select typeroll-shop for Typeroll on GitHub.', link: ['Select on GitHub', 'https://github.com/organizations/owned-org/settings/installations/34'] },
   { name: 'owner approval', diagnosis: diagnosis('waiting_on_owner', { github_user: githubUser, primary_action: chooseAnother,
     blockers: [{ code: 'install_request_pending', who: 'github_owner', message: 'Waiting for an owner of the GitHub organization to approve.', action: chooseAnother }] }),
     status: 'Not connected', text: 'Waiting for an owner of the GitHub organization to approve.', button: 'Choose another account', link: null },

@@ -4,6 +4,7 @@ import PublishingCard, { type PublishingState } from './PublishingCard';
 import PublishingGithubPermissions from './PublishingGithubPermissions';
 import ConnectionMenu from './ConnectionMenu';
 import type { GithubBlocker, GithubConnectionDiagnosis, GithubDiagnosisAction } from '../lib/publishing/github-diagnosis';
+import { githubRepositoryAccessOptions, type GithubRepositoryAccessMode } from '../lib/publishing/github-access-guide';
 import { detailReasons, freshReturn, headlineReason, shouldAutoRecheck, switchQuestion, type GithubAttempt } from './github-return';
 import './PublishingGithubConnection.css';
 
@@ -110,6 +111,9 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   const [selected, setSelected] = useState('');
   const [choosingOrganization, setChoosingOrganization] = useState(false);
   const [switchingTo, setSwitchingTo] = useState('');
+  // Before GitHub's installation page: how the person will give repository access. Guidance only; the selection
+  // made on GitHub is what counts. `created`: the placeholder page was opened, so Install Typeroll comes next.
+  const [access, setAccess] = useState<{ intent: 'connect' | 'change'; step: 'choose' | 'guide'; mode: GithubRepositoryAccessMode; created?: boolean } | null>(null);
   // The result of a re-check, shown even if it could not be stored (for example after a concurrent change).
   const [checked, setChecked] = useState<GithubConnectionDiagnosis | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -264,7 +268,8 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
 
   function run(next: GithubDiagnosisAction) {
     if (next.kind === 'sign_in' || next.kind === 'switch_account') return void navigate('sign_in');
-    if (next.kind === 'install') return void navigate('install', next.label === CONNECT.label ? 'connect' : undefined);
+    if (next.kind === 'install' && next.label === CONNECT.label) return setAccess({ intent: 'connect', step: 'choose', mode: 'placeholder' });
+    if (next.kind === 'install') return void navigate('install');
     if (next.kind === 'retry') return void recheck();
   }
   function actionControl(next: GithubDiagnosisAction) {
@@ -282,11 +287,49 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   const status: ReactNode = disconnecting ? 'Disconnecting…' : connected
     ? (problem ? `Connected to ${owner} · Needs attention` : <>Connected to <strong>{owner}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>)
     : !available ? 'Unavailable' : 'Not connected';
-  const change = connected && !disconnecting && !question ? <button type="button" className="github-connection__link" data-github-change disabled={working}
-    onClick={() => void navigate('install', 'change')}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button> : null;
+  const change = connected && !disconnecting && !question && !access ? <button type="button" className="github-connection__link" data-github-change disabled={working}
+    onClick={() => setAccess({ intent: 'change', step: 'choose', mode: 'placeholder' })}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button> : null;
+  const accessOptions = diagnosis.repository_access?.length ? diagnosis.repository_access : githubRepositoryAccessOptions();
+  const accessOption = access ? accessOptions.find(option => option.mode === access.mode) ?? accessOptions[0] : null;
+  const back = <button type="button" className="github-connection__link" disabled={working}
+    onClick={() => setAccess(access && access.step === 'guide' ? { ...access, step: 'choose', created: false } : null)}>{access?.step === 'guide' ? 'Back' : 'Cancel'}</button>;
+  const toGithub = (label: string) => <button type="button" className="btn" disabled={working} data-github-install
+    onClick={() => void navigate('install', access!.intent)}>{busy === 'install' ? 'Opening GitHub…' : label}</button>;
 
   let body: ReactNode;
-  if (question) {
+  if (access && accessOption && !question) {
+    if (access.step === 'choose') {
+      // One question; each answer has one line. Continue shows what to do on GitHub's page.
+      body = <>
+        <p data-github-summary>How should Typeroll reach your repositories?</p>
+        <fieldset className="github-connection__choices github-connection__access" data-github-access>
+          <legend className="github-connection__visually-hidden">Repository access</legend>
+          {accessOptions.map(option => <label key={option.mode}><input type="radio" name="github-access" value={option.mode}
+            checked={access.mode === option.mode} disabled={working} onChange={() => setAccess({ ...access, mode: option.mode })} />
+            <span>{option.label}{option.recommended ? ' (recommended)' : ''}<small>{option.summary}</small></span></label>)}
+        </fieldset>
+        <div className="github-connection__actions">
+          <button type="button" className="btn" disabled={working} onClick={() => setAccess({ ...access, step: 'guide' })}>Continue</button>
+          {back}
+        </div>
+      </>;
+    } else if (accessOption.mode === 'placeholder' && accessOption.create_url && !access.created) {
+      body = <>
+        <p data-github-summary>{accessOption.create_instruction ?? accessOption.summary}</p>
+        <div className="github-connection__actions">
+          <a className="btn" href={accessOption.create_url} target="_blank" rel="noopener noreferrer" data-github-placeholder
+            onClick={() => setAccess({ ...access, created: true })}>Create placeholder on GitHub <ExternalLink size={16} aria-hidden="true" />
+            <span className="github-connection__visually-hidden"> (opens in a new tab)</span></a>
+          {back}
+        </div>
+      </>;
+    } else {
+      body = <>
+        <p data-github-summary>{accessOption.instruction}</p>
+        <div className="github-connection__actions">{toGithub(accessOption.mode === 'placeholder' ? 'Install Typeroll' : 'Continue to GitHub')}{back}</div>
+      </>;
+    }
+  } else if (question) {
     body = <>
       <p data-github-summary>{question.question}</p>
       <div className="github-connection__actions">

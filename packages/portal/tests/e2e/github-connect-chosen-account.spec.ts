@@ -55,8 +55,16 @@ test('not connected: one sentence and one Connect GitHub button', async ({ page 
   await expect(card.locator('[data-github-summary]')).toHaveText('GitHub stores the source of each site.');
   expect(await visibleButtons(card)).toEqual(['Connect GitHub']);
   await expect(card).not.toContainText(CLUTTER);
-  const reloaded = page.waitForURL(/from=github/);
+  // First one question: how Typeroll reaches the repositories. Nothing is opened yet.
   await card.getByRole('button', { name: 'Connect GitHub', exact: true }).tap();
+  await expect(card.locator('[data-github-summary]')).toHaveText('How should Typeroll reach your repositories?');
+  await expect(card.getByRole('radio', { name: /Create a placeholder repository \(recommended\)/ })).toBeChecked();
+  expect(submitted).toBeUndefined();
+  await card.getByRole('radio', { name: /^All repositories/ }).check();
+  await card.getByRole('button', { name: 'Continue', exact: true }).tap();
+  await expect(card.locator('[data-github-summary]')).toHaveText('On GitHub, choose All repositories.');
+  const reloaded = page.waitForURL(/from=github/);
+  await card.getByRole('button', { name: 'Continue to GitHub', exact: true }).tap();
   await reloaded;
   expect(submitted).toEqual({ action: 'install', intent: 'connect' });
 });
@@ -137,6 +145,9 @@ test('back from GitHub without Typeroll’s state: the card checks by itself, as
   await page.reload();
   const reloaded = page.waitForURL(/from=github/);
   await cardOf(page).getByRole('button', { name: 'Change', exact: true }).tap();
+  await cardOf(page).getByRole('radio', { name: /^Choose existing repositories/ }).check();
+  await cardOf(page).getByRole('button', { name: 'Continue', exact: true }).tap();
+  await cardOf(page).getByRole('button', { name: 'Continue to GitHub', exact: true }).tap();
   await reloaded;
   expect(posts.map(post => [post.path, post.method, post.body])).toEqual([
     ['diagnosis', 'POST', { action: 'recheck', installation_id: '191829604' }],

@@ -16,6 +16,7 @@ import { ConnectionError, getConnection, type Connection } from './connections';
 import { CALLBACK_PATH, githubAppSlug, githubSetup } from './github-config';
 import { ProviderError, ProviderTransportError } from './providers.mjs';
 import { connectPersonalAction, readyPersonalAccount } from './github-personal';
+import { githubRepositoryAccessOptions, type GithubRepositoryAccessOption } from './github-access-guide';
 
 export { connectPersonalAction, readyPersonalAccount };
 
@@ -29,14 +30,14 @@ export type GithubDiagnosisOutcome = 'unavailable' | 'sign_in_required' | 'actio
   | 'choose' | 'connected' | 'needs_attention' | 'retryable_error';
 export type GithubBlockerWho = 'you' | 'github_owner' | 'publisher' | 'typeroll_admin';
 export type GithubBlockerCode =
-  | 'not_org_owner' | 'membership_unverifiable' | 'sso_authorization_required' | 'repository_selection_limited'
+  | 'not_org_owner' | 'membership_unverifiable' | 'sso_authorization_required' | 'repository_not_selected'
   | 'permissions_update_pending' | 'permissions_missing' | 'installation_suspended' | 'other_users_personal_account'
   | 'locked_to_account' | 'claimed_by_other_organization' | 'no_installation' | 'install_request_pending'
   | 'oauth_cancelled' | 'state_expired' | 'session_expired' | 'wrong_browser' | 'github_unavailable'
   | 'github_rate_limited' | 'revision_conflict' | 'expiring_tokens_disabled' | 'publisher_app_misconfigured' | 'account_check_pending'
   | 'encryption_unavailable' | 'setup_url_missing';
 export const GITHUB_BLOCKER_CODES: readonly GithubBlockerCode[] = [
-  'not_org_owner', 'membership_unverifiable', 'sso_authorization_required', 'repository_selection_limited',
+  'not_org_owner', 'membership_unverifiable', 'sso_authorization_required', 'repository_not_selected',
   'permissions_update_pending', 'permissions_missing', 'installation_suspended', 'other_users_personal_account',
   'locked_to_account', 'claimed_by_other_organization', 'no_installation', 'install_request_pending',
   'oauth_cancelled', 'state_expired', 'session_expired', 'wrong_browser', 'github_unavailable',
@@ -72,6 +73,8 @@ export interface GithubBlocker {
   dependent_sites?: number;
   /** locked_to_account: the organization's GitHub build engine runs in previous_account. */
   build_engine?: boolean;
+  /** repository_not_selected: existing repositories Typeroll uses that the installation cannot reach. */
+  repositories?: string[];
 }
 export interface GithubDiagnosisInstallation {
   installation_id: string;
@@ -92,6 +95,11 @@ export interface GithubConnectionDiagnosis {
   blockers: GithubBlocker[];
   installations: GithubDiagnosisInstallation[];
   app: { slug: string | null; install_url: string | null };
+  /**
+   * The ways to give Typeroll repository access on GitHub's installation page, each with one line and the
+   * instruction for that page. Guidance only: Typeroll accepts whatever selection the person makes.
+   */
+  repository_access?: GithubRepositoryAccessOption[];
 }
 type DiagnosisScope = 'attempt' | 'connection';
 /**
@@ -146,6 +154,8 @@ export interface BlockerContext {
   /** The App itself does not request a required permission, so no owner can grant it. */
   notRequested?: boolean;
   detail?: string;
+  /** repository_not_selected: the existing repositories, by name, that are not selected. */
+  repositories?: string[];
   /** The other Typeroll organization that holds the account, named only when the person is a member of it. */
   claimedBy?: { name: string } | null;
   /**
@@ -193,7 +203,7 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
     case 'not_org_owner':
       if (context.unverified) {
         return make('github_owner', `Typeroll could not confirm that you own ${name}.`,
-          `Typeroll could not confirm that ${context.user ? `@${context.user.login}` : 'your GitHub account'} owns ${name}. Either the App is not installed on ${name} or you are not an owner of it. If you own ${name}, install the App there with All repositories access and Members (read) permission. Otherwise ask an owner of ${name} to select Connect GitHub here.`, choose);
+          `Typeroll could not confirm that ${context.user ? `@${context.user.login}` : 'your GitHub account'} owns ${name}. Either the App is not installed on ${name} or you are not an owner of it. If you own ${name}, install the App there with Members (read) permission. Otherwise ask an owner of ${name} to select Connect GitHub here.`, choose);
       }
       return make('github_owner', `Only an owner of ${name} can connect it.`,
         `${context.user ? `@${context.user.login}` : 'Your GitHub account'} is not an owner of ${name}. Only an organization owner can connect it to Typeroll. Ask an owner of ${name} to select Connect GitHub here, or connect your personal account or an organization you own.`, choose);
@@ -205,10 +215,15 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
       return make('you', `${name} asks you to sign in with single sign-on first.`,
         `${name} requires SAML single sign-on. Authorize your GitHub session for ${name}.`,
         { kind: 'link', label: 'Sign in with single sign-on', url: context.ssoUrl ?? (context.account ? `https://github.com/orgs/${encodeURIComponent(context.account.login)}/sso` : undefined) });
-    case 'repository_selection_limited':
-      return make(fixer, `Typeroll needs access to all repositories in ${name}.`,
-        `The App can only access selected repositories in ${name}. Typeroll creates a new repository for each site, so ${lowerFirst(ownerText)} change repository access to All repositories.`,
-        settings ? { kind: 'link', label: 'Allow all repositories', url: settings } : choose);
+    case 'repository_not_selected': {
+      const names = context.repositories ?? [];
+      const joined = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+      const short = !names.length ? 'the repositories your sites use' : names.length > 3 ? `${names.length} repositories` : joined;
+      const them = names.length === 1 ? 'it' : 'them';
+      return make(fixer, `Select ${short} for Typeroll on GitHub.`,
+        `The App on ${name} can access only selected repositories, and ${joined || 'repositories Typeroll uses'} ${names.length === 1 ? 'is' : 'are'} not among them. Typeroll already uses ${them} for this organization's sites or build engine. ${ownerText} add ${them} under Repository access in the installation settings. Typeroll's own new repositories are added automatically; All repositories is not needed.`,
+        settings ? { kind: 'link', label: 'Select on GitHub', url: settings } : choose, names.length ? { repositories: names } : {});
+    }
     case 'permissions_update_pending':
       return make(fixer, `${name} has not approved the access Typeroll needs.`,
         `The App installation on ${name} has not approved the requested permissions (${permissionList}). ${ownerText} review and accept the request on GitHub.`,
@@ -255,20 +270,20 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
     case 'no_installation': {
       if (context.fallback === 'chosen') {
         return make('you', 'The account you chose cannot be connected.',
-          `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there with All repositories access.`, choose);
+          `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there.`, choose);
       }
       if (context.fallback === 'owned_taken') {
         // Every owned account already publishes for another organization: nothing to fix there, so the one
         // next step is installing on the account for this organization.
         return make('you', 'Choose the GitHub account that stores your sites.',
-          `Your GitHub accounts with ${appName()} already publish for other Typeroll organizations. Install it on the account for this organization with All repositories access.`,
+          `Your GitHub accounts with ${appName()} already publish for other Typeroll organizations. Install it on the account for this organization.`,
           { kind: 'install', label: 'Connect GitHub', ...(installUrl() ? { url: installUrl() } : {}) });
       }
       if (context.fallback === 'owned_blocked') {
         return make('you', 'This account cannot be connected yet.', `None of your accounts with ${appName()} can be connected yet. Fix the reason shown for the account, or choose another account you own.`, choose);
       }
       return make('you', 'Choose the GitHub account that stores your sites.',
-        `${AppName()} is not installed on your personal account or on an organization you own. Install it with All repositories access.`,
+        `${AppName()} is not installed on your personal account or on an organization you own. Install it there.`,
         { kind: 'install', label: 'Connect GitHub', ...(installUrl() ? { url: installUrl() } : {}) });
     }
     case 'install_request_pending':
@@ -317,7 +332,7 @@ const PUBLISHER: GithubBlockerCode[] = ['publisher_app_misconfigured', 'encrypti
 const PRECEDENCE: GithubBlockerCode[] = [
   'encryption_unavailable', 'publisher_app_misconfigured', 'session_expired', 'wrong_browser', 'state_expired', 'oauth_cancelled',
   'revision_conflict', 'github_rate_limited', 'github_unavailable', 'account_check_pending', 'sso_authorization_required', 'locked_to_account',
-  'permissions_update_pending', 'permissions_missing', 'repository_selection_limited', 'installation_suspended',
+  'permissions_update_pending', 'permissions_missing', 'repository_not_selected', 'installation_suspended',
   'membership_unverifiable', 'install_request_pending', 'no_installation', 'other_users_personal_account',
   'expiring_tokens_disabled', 'not_org_owner', 'claimed_by_other_organization', 'setup_url_missing',
 ];
@@ -359,7 +374,7 @@ export function composeDiagnosis(input: {
       // On a working connection only the person's own failed step has an action.
       : outcome === 'connected' ? primaryAction(blockers) ?? primaryAction(installationBlockers.filter(blocker => blocker.code === 'locked_to_account'))
       : outcome === 'sign_in_required' && !all.length ? CONNECT : primaryAction(all),
-    blockers, installations, app: { slug, install_url: setup.install_url },
+    blockers, installations, app: { slug, install_url: setup.install_url }, repository_access: githubRepositoryAccessOptions(),
   };
 }
 
@@ -422,7 +437,9 @@ export function trustedGithubIdentity(stored: StoredDiagnosis | null, userId: st
 /** The only projection of a stored diagnosis that may leave the server. */
 export function publicDiagnosis(value: GithubConnectionDiagnosis): GithubConnectionDiagnosis {
   const { version, checked_at, revision, attempted_by, github_user, outcome, primary_action, blockers, installations, app } = value;
-  return plain({ version, checked_at, revision, attempted_by, github_user, outcome, primary_action, blockers, installations, app });
+  // Diagnoses stored before Core 0.3.117 have no access guidance; it never depends on the stored attempt.
+  return plain({ version, checked_at, revision, attempted_by, github_user, outcome, primary_action, blockers, installations, app,
+    repository_access: githubRepositoryAccessOptions() });
 }
 
 /**

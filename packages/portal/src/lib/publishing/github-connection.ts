@@ -15,6 +15,7 @@ import {
 } from './github-diagnosis';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 import { indexedOrganizationIds, organizationMembership, rememberOrganization } from '../organization-session';
+import { missingDependentRepositories } from './github-repositories';
 
 export { CALLBACK_PATH, githubConfiguration, githubSetup, GithubFlowError };
 /** The buttons that ask for an account: Connect GitHub (connect) and Change (change). Any other start asks before switching accounts. */
@@ -315,12 +316,22 @@ export interface InstallationEvaluation {
 const REQUIRED: Array<[string, string[]]> = [['administration', ['write']], ['contents', ['write']]];
 const grants = (value: unknown, accepted: string[]) => typeof value === 'string' && (accepted.includes(value) || (accepted.includes('read') && value === 'write'));
 
-/** Suspension, repository selection and permission problems of one installation, in a fixed order. */
+/**
+ * Suspension, repository and permission problems of one installation, in a fixed order. "Only select repositories"
+ * is usable: GitHub adds the repositories the App creates to the selection. `missingRepositories` names existing
+ * repositories this organization depends on that the selection does not include; it is not asked for a suspended
+ * installation, which cannot be read.
+ */
 export async function installationConfigurationBlockers(installation: any, context: BlockerContext,
-  appPermissions: () => Promise<Record<string, string> | null>): Promise<GithubBlocker[]> {
+  appPermissions: () => Promise<Record<string, string> | null>, missingRepositories?: () => Promise<string[]>): Promise<GithubBlocker[]> {
   const blockers: GithubBlocker[] = [];
   if (installation.suspended_at) blockers.push(githubBlocker('installation_suspended', context));
-  if (installation.repository_selection !== 'all') blockers.push(githubBlocker('repository_selection_limited', context));
+  else if (missingRepositories && installation.repository_selection !== 'all') {
+    try {
+      const missing = await missingRepositories();
+      if (missing.length) blockers.push(githubBlocker('repository_not_selected', { ...context, repositories: missing }));
+    } catch (error) { blockers.push(blockerFromError(error, context)); }
+  }
   const missing = REQUIRED.filter(([name, accepted]) => !grants(installation.permissions?.[name], accepted)).map(([name]) => name);
   if (missing.length) {
     const app = await appPermissions();
@@ -329,6 +340,16 @@ export async function installationConfigurationBlockers(installation: any, conte
       { ...context, permissions: missing.map(name => `${name[0].toUpperCase()}${name.slice(1)} (write)`), notRequested }));
   }
   return blockers;
+}
+
+/**
+ * The existing repositories of this organization that a selected installation on `account` does not reach. Only
+ * the account the organization already publishes with holds such repositories; another account gets new ones.
+ */
+export function dependentRepositoryCheck(orgId: string, current: Connection, account: { login: string; id: string },
+  installation: any, client: () => Promise<ProviderClient>): (() => Promise<string[]>) | undefined {
+  if (current.github && current.github.account_id !== account.id) return undefined;
+  return () => missingDependentRepositories(installation, orgId, account, client);
 }
 
 /**
@@ -346,6 +367,8 @@ export async function evaluateInstallations(input: {
   membership: (installation: any) => Promise<any | null>;
   /** Permissions the publisher App requests, or null when unknown. */
   appPermissions: () => Promise<Record<string, string> | null>;
+  /** A client with the installation's own token, to read which repositories a selected installation reaches. */
+  installationClient?: (installation: any) => Promise<ProviderClient>;
   personalGrant: 'available' | 'expiring_tokens_disabled' | 'sign_in_required';
   retry: 'sign_in' | 'recheck';
   /** The person selected Connect GitHub or Change: another account may replace the previous one without a question. */
@@ -387,7 +410,9 @@ export async function evaluateInstallations(input: {
       result.ownsAny = true;
       result.owned.push(installationId);
       try {
-        blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(() => null)));
+        const client = input.installationClient;
+        blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(() => null),
+          client && dependentRepositoryCheck(input.orgId, input.current, account, installation, () => client(installation))));
         // Any Organization's saved connection holds its account, also one saved before claims existed.
         const holder = await githubAccountHolder(account.id, input.orgId);
         if (holder && holder !== input.orgId) {
@@ -511,6 +536,8 @@ export async function finishGithubConnection(session: FullSession, input: { stat
       switchAllowed: Boolean(githubConnectIntent(grant.intent)),
       membership: installation => userClient(`/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
       appPermissions: async () => (await githubAppClient(config, fetchImpl)('/app'))?.permissions ?? null,
+      installationClient: async installation => createProviderClient('GitHub', (await githubAppClient(config, fetchImpl)(
+        `/app/installations/${encodeURIComponent(String(installation.id))}/access_tokens`, { method: 'POST', body: {} })).token, fetchImpl),
     });
     attempt.installations = evaluation.installations;
     // "Check again" may re-read exactly the accounts GitHub showed this person.
@@ -650,7 +677,7 @@ export async function selectGithubOrganization(session: FullSession, installatio
       if (String(user.id) !== choice.account_id || user.login?.toLowerCase() !== choice.owner.toLowerCase()) throw new GithubFlowError(githubBlocker('other_users_personal_account', { account: { login: choice.owner, type: 'User', id: choice.account_id } }), 403);
     } else {
       // Ownership is re-verified with App authority: the person's GitHub identity was proven by OAuth, the role is checked now.
-      const github = await installationClient(config, choice, fetchImpl);
+      const { github } = await installationClient(config, choice, fetchImpl);
       const organization = { login: choice.owner, type: 'Organization' as const, id: choice.account_id };
       let membership: any;
       try { membership = await github(`/orgs/${encodeURIComponent(choice.owner)}/memberships/${encodeURIComponent(selection.github_user.login)}`, { missing: true }); }
@@ -669,7 +696,7 @@ export async function selectGithubOrganization(session: FullSession, installatio
 }
 
 /** App-authority client for an installation, explaining configuration problems as blockers. */
-async function installationClient(config: ReturnType<typeof githubConfiguration>, choice: GithubChoice, fetchImpl: typeof fetch): Promise<ProviderClient> {
+async function installationClient(config: ReturnType<typeof githubConfiguration>, choice: GithubChoice, fetchImpl: typeof fetch): Promise<{ github: ProviderClient; installation: any }> {
   const app = githubAppClient(config, fetchImpl);
   let installation: any;
   try { installation = await app(`/app/installations/${encodeURIComponent(choice.installation_id)}`); }
@@ -684,13 +711,12 @@ async function installationClient(config: ReturnType<typeof githubConfiguration>
     throw new ConnectionError('GitHub account identity changed', 409, 'revision_conflict');
   }
   if (installation.suspended_at) throw new GithubFlowError(githubBlocker('installation_suspended', context));
-  if (installation.repository_selection !== 'all') throw new GithubFlowError(githubBlocker('repository_selection_limited', context));
   const missing = REQUIRED.filter(([name, accepted]) => !grants(installation.permissions?.[name], accepted)).map(([name]) => `${name[0].toUpperCase()}${name.slice(1)} (write)`);
   if (missing.length) throw new GithubFlowError(githubBlocker('permissions_missing', { ...context, permissions: missing }));
   // Defense in depth: the shared assertion used by every publishing path.
   assertInstallation(installation, { appId: config.appId, installationId: choice.installation_id, owner: choice.owner, accountId: choice.account_id, accountType: account.type });
   const access = await app(`/app/installations/${encodeURIComponent(choice.installation_id)}/access_tokens`, { method: 'POST', body: {} });
-  return createProviderClient('GitHub', access.token, fetchImpl);
+  return { github: createProviderClient('GitHub', access.token, fetchImpl), installation };
 }
 
 async function saveGithubChoice(session: FullSession, choice: GithubChoice, revision: string, fetchImpl: typeof fetch,
@@ -699,10 +725,18 @@ async function saveGithubChoice(session: FullSession, choice: GithubChoice, revi
   const config = githubConfiguration();
   const { owner, installation_id: installationId, account_id: accountId } = choice;
   // Revalidate with app authority before accepting the installation for publishing.
-  const github = await installationClient(config, choice, fetchImpl);
+  const { github, installation } = await installationClient(config, choice, fetchImpl);
   const account = await github(`/${choice.account_type === 'User' ? 'users' : 'orgs'}/${encodeURIComponent(owner)}`);
   if (String(account.id) !== accountId || (choice.account_type === 'User' && (account.type !== 'User' || tokens?.user_id !== accountId))) throw new ConnectionError('GitHub account identity changed', 409, 'revision_conflict');
   const current = await getConnection(session.orgId, 'github');
+  // With "Only select repositories", every existing repository this organization relies on must be selected.
+  // Checked again here: a site may have published, or the selection changed, since the choice was offered.
+  const check = dependentRepositoryCheck(session.orgId, current, { login: owner, id: accountId }, installation, async () => github);
+  const missing = check ? await check() : [];
+  if (missing.length) {
+    throw new GithubFlowError(githubBlocker('repository_not_selected', { account: { login: owner, type: choice.account_type ?? 'Organization', id: accountId },
+      installationId, owner: true, repositories: missing }));
+  }
   const same = current.github?.account_id === accountId && current.github.installation_id === installationId && current.github.app_id === config.appId;
   // Saving the connection that already exists is not a conflict. A personal account's renewed
   // authorization is still saved: it belongs to the same, already connected account.

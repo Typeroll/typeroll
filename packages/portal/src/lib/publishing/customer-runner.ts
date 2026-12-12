@@ -14,6 +14,7 @@ import { schedulePublication, waitForBuild as continueAfterBuild, waitForPublica
 import { recordPublishedMedia } from './published-media';
 import { ensureGithubMainBranch } from './providers.mjs';
 import { createGithubRepository } from './github-user';
+import { prepareGithubRepository, readGithubRepository } from './github-repositories';
 import { siteRepositoryName, generatedRepositoryDescription } from './site-repository';
 import { verifyManagedProject } from './migrated-project';
 import { capturePublicationImpact, domainChangeImpact } from './impact-preview';
@@ -101,6 +102,11 @@ interface GitPublication extends CustomerVerification, PublicationFormProtection
   domain_revision: string; website_host: string; commit?: string | null; deployment_id?: string | null;
   /** When deployment_id was first saved: Cloudflare may not find a deployment it created moments ago. Absent on older jobs. */
   deployment_recorded_at?: string | null;
+  /**
+   * When this publication created its repository: GitHub may not show a repository it created moments ago yet,
+   * notably while it joins an installation's selected repositories. Absent when the repository already existed.
+   */
+  repository_created_at?: string | null;
   release_branch?: 'main' | null; snapshot_job_id?: string; cache_purged_deployment?: string; cache_purged_hosts?: string[];
   /** Hosts frozen with this publication that must answer 301 to website_host before it is live. */
   redirect_hosts?: string[]; redirect_preparations?: RedirectPreparation[] | null;
@@ -807,14 +813,23 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
         await assertLease();
         await store.updateDoc(jobPath, { git_publication: publication });
       }
-      const repoRoot = `/repos/${publication.owner}/${publication.repo}`;
-      let repository = await measurePublicationStep('repository_prepare', () => github(repoRoot, { missing: true }));
-      if (!repository) {
-        await measurePublicationStep('repository_prepare', () => createGithubRepository(args.orgId, github, identity, {
+      // A repository outside an installation's selected repositories stops with repository_not_selected; one
+      // created moments ago that GitHub does not show yet is waited for, never created twice.
+      let repository = await measurePublicationStep('repository_prepare', () => prepareGithubRepository(github, {
+        owner: publication!.owner, name: publication!.repo, createdAt: publication!.repository_created_at,
+        create: () => createGithubRepository(args.orgId, github, identity, {
           name: publication!.repo, private: true, auto_init: true, has_issues: false, has_projects: false, has_wiki: false,
           description: generatedRepositoryDescription(args.orgId, args.siteId),
-        }));
-        repository = await measurePublicationStep('repository_prepare', () => github(repoRoot));
+        }),
+        onCreated: async createdAt => {
+          publication = { ...publication!, repository_created_at: createdAt };
+          await assertLease();
+          await store.updateDoc(jobPath, { git_publication: publication });
+        },
+      }));
+      if (!repository) {
+        await store.updateDoc(jobPath, { phase: 'waiting for GitHub to show the new repository' });
+        return await waitForPublicationCondition(jobPath, 'waiting for GitHub to show the new repository');
       }
       if (repository.private !== true || String(repository.owner?.id) !== identity.account_id || repository.archived || repository.description !== generatedRepositoryDescription(args.orgId, args.siteId)) {
         throw new ConnectionError('The generated repository does not match this organization. Check GitHub publishing access.', 409);
@@ -867,13 +882,15 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // uses_functions, which reads it at that point (undefined = not read yet).
     let project: any;
     if (publication.build_engine_revision && !publication.project_prepared) {
-      const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
+      const repository = await readGithubRepository(github, publication.owner, publication.repo, publication.repository_created_at);
+      if (!repository) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'preparing static build');
       project = await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration) });
     } else if (publication.deployment_receipt) project = { uses_functions: false, latest_deployment: publication.deployment_receipt };
     else if (!publication.build_engine_revision) {
       project = await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));
       if (!project) {
-        const repository = await github(`/repos/${publication.owner}/${publication.repo}`);
+        const repository = await readGithubRepository(github, publication.owner, publication.repo, publication.repository_created_at);
+        if (!repository) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'connecting Cloudflare build');
         await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
         await cloudflare(`/accounts/${publication.account_id}/pages/projects`, { method: 'POST', body: pagesProjectBody({ owner: publication.owner, repo: publication.repo, repository, project: publication.project }) });
         project = await cloudflare(projectRoot);
