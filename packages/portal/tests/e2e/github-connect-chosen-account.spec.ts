@@ -28,10 +28,15 @@ const pulsello = { installation_id: '191829604', account: { login: 'Pulsello', t
 const connectedPulsello = { github: { ...empty, status: 'connected', github: { owner: 'Pulsello', account_type: 'Organization', installation_id: '191829604', repository_creation_state: 'ready' } },
   github_choices: [], github_diagnosis: diagnosis('connected', { installations: [pulsello] }) };
 
+// The person's organizations: the active one, one more where they may connect GitHub, and one where they may not.
+const organizations = [{ id: 'e2e-core', name: 'Autopilot Sverige AB', role: 'owner' }, { id: 'pulsello', name: 'Pulsello AB', role: 'admin' },
+  { id: 'elsewhere', name: 'Editor only', role: 'editor' }];
 async function mockPublishing(page: Page, state: { current: () => Record<string, unknown>; attempt?: Record<string, unknown> }) {
   await page.route('**/api/orgs/publishing/zones', route => route.fulfill({ json: { account_name: 'Example', zones: [] } }));
   await page.route('**/api/orgs/publishing', route => route.fulfill({ json: { github: empty, cloudflare: empty, encryption_available: true,
-    cloudflare_setup: { available: false }, github_setup: githubSetup, ...state.current(), ...(state.attempt ? { github_attempt: state.attempt } : {}) } }));
+    cloudflare_setup: { available: false }, github_setup: githubSetup, github_organization: { id: 'e2e-core', name: 'Autopilot Sverige AB' },
+    ...state.current(), ...(state.attempt ? { github_attempt: state.attempt } : {}) } }));
+  await page.route('**/api/orgs', route => route.fulfill({ json: { organizations, active_org_id: 'e2e-core' } }));
   await page.route('**/api/orgs/publishing/github/permissions', route => route.fulfill({ json: { state: 'up_to_date', revision: 'synthetic-revision',
     message: 'GitHub permissions are up to date.', approval_url: null, missing_permissions: [] } }));
 }
@@ -84,7 +89,7 @@ test('chosen account unusable: one sentence, one fixing button, technical detail
   expect(errors).toEqual([]);
 });
 
-test('back from GitHub without Typeroll’s state: the card checks by itself and connects the account the person chose', async ({ page }) => {
+test('back from GitHub without Typeroll’s state: the card checks by itself, asks naming both sides, and only Connect connects', async ({ page }) => {
   await authenticatePersona(page, 'owner');
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -104,10 +109,13 @@ test('back from GitHub without Typeroll’s state: the card checks by itself and
     return route.fulfill({ json: { connected: true } }); });
   await page.goto('/app/settings/publishing?github=installation_returned&installation_id=191829604#github');
   const card = cardOf(page);
-  await expect(card.locator('[data-github-summary]')).toHaveText('Pulsello is ready to connect.');
+  // Incident 2026-12-12: nothing tied this installation to the active organization, so the card asks first.
+  await expect(card.locator('[data-github-summary]')).toHaveText('Connect Pulsello to Autopilot Sverige AB?');
   await expect(page).toHaveURL(/\/app\/settings\/publishing#github$/);
-  expect(await visibleButtons(card)).toEqual(['Connect Pulsello']);
-  await card.getByRole('button', { name: 'Connect Pulsello', exact: true }).tap();
+  await expect(card.getByRole('button', { name: 'Choose another organization', exact: true })).toBeVisible();
+  expect(await visibleButtons(card)).toEqual(['Connect', 'Choose another organization']);
+  expect(posts.map(post => post.path)).toEqual(['diagnosis']);
+  await card.getByRole('button', { name: 'Connect', exact: true }).tap();
   await expect(card.locator('.publishing-card__status')).toHaveText('Connected to Pulsello ✓');
   await expect(card.locator('.publishing-card__body')).not.toContainText('Connected');
   expect(await visibleButtons(card)).toEqual(['Change', 'More GitHub options']);
@@ -150,8 +158,9 @@ test('back from GitHub without a recent sign-in: Continue on GitHub signs in bou
     return route.fulfill({ json: { authorization_url: '/app/settings/publishing?from=github' } }); });
   await page.goto('/app/settings/publishing?github=installation_returned&installation_id=191829604');
   const card = cardOf(page);
-  await expect(card.locator('[data-github-summary]')).toHaveText('One more step on GitHub connects the account you chose.');
-  expect(await visibleButtons(card)).toEqual(['Continue on GitHub']);
+  await expect(card.locator('[data-github-summary]')).toHaveText('Confirm the account you chose on GitHub. Nothing is connected to Autopilot Sverige AB until you select Connect.');
+  await expect(card.getByRole('button', { name: 'Choose another organization', exact: true })).toBeVisible();
+  expect(await visibleButtons(card)).toEqual(['Continue on GitHub', 'Choose another organization']);
   await card.getByRole('button', { name: 'Continue on GitHub', exact: true }).tap();
   await expect.poll(() => submitted).toEqual({ chosen_installation_id: '191829604' });
   expect(checks).toBe(0);
@@ -168,10 +177,37 @@ test('back from GitHub to an account the page already showed: Continue names it'
     return route.fulfill({ json: { authorization_url: '/app/settings/publishing?from=github' } }); });
   await page.goto('/app/settings/publishing?github=installation_returned&installation_id=191829604');
   const card = cardOf(page);
-  await expect(card.locator('[data-github-summary]')).toHaveText('One more step on GitHub connects the account you chose.');
-  expect(await visibleButtons(card)).toEqual(['Continue with Pulsello on GitHub']);
+  await expect(card.locator('[data-github-summary]')).toHaveText('Confirm the account you chose on GitHub. Nothing is connected to Autopilot Sverige AB until you select Connect.');
+  await expect(card.getByRole('button', { name: 'Choose another organization', exact: true })).toBeVisible();
+  expect(await visibleButtons(card)).toEqual(['Continue with Pulsello on GitHub', 'Choose another organization']);
   await card.getByRole('button', { name: 'Continue with Pulsello on GitHub', exact: true }).tap();
   await expect.poll(() => submitted).toEqual({ chosen_installation_id: '191829604' });
+});
+
+test('back from GitHub in the wrong organization: Choose another organization switches and asks there, connecting nothing', async ({ page }) => {
+  await authenticatePersona(page, 'owner');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await mockPublishing(page, { attempt: { recheck_available: false, installation_started_at: null },
+    current: () => ({ github_choices: [{ owner: 'Pulsello', installation_id: '191829604', account_type: 'Organization' }],
+      github_diagnosis: diagnosis('choose', { installations: [pulsello] }) }) });
+  const posts: Array<{ path: string; body: unknown }> = [];
+  await page.route('**/api/orgs/publishing/github', route => { posts.push({ path: 'github', body: route.request().postDataJSON() });
+    return route.fulfill({ json: { connected: true } }); });
+  await page.route('**/api/orgs/switch', route => { posts.push({ path: 'switch', body: route.request().postDataJSON() });
+    return route.fulfill({ json: { ok: true, orgId: 'pulsello' } }); });
+  await page.goto('/app/settings/publishing?github=installation_returned&installation_id=191829604#github');
+  const card = cardOf(page);
+  await expect(card.locator('[data-github-summary]')).toHaveText('Connect Pulsello to Autopilot Sverige AB?');
+  await card.getByRole('button', { name: 'Choose another organization', exact: true }).tap();
+  // Only the other organizations where the person may connect GitHub.
+  const list = card.getByRole('list', { name: 'Organizations where you can connect GitHub' });
+  expect(await list.getByRole('button').allTextContents()).toEqual(['Pulsello AB']);
+  const switched = page.waitForURL(/github=installation_returned&installation_id=191829604#github$/);
+  await list.getByRole('button', { name: 'Pulsello AB', exact: true }).tap();
+  await switched;
+  expect(posts).toEqual([{ path: 'switch', body: { orgId: 'pulsello' } }]);
+  expect(errors).toEqual([]);
 });
 
 test('account change outside Connect GitHub or Change: asked by name with Use and Keep', async ({ page }) => {

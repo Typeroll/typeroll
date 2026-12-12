@@ -224,15 +224,26 @@ export async function requireOrganizationOwnerOrAdmin(
 ): Promise<GuardResult<FullSession>> {
   const session = await requireFullSession(cookies);
   if (!session.ok) return session;
-  const admin = await requireOrgAdmin(session.value);
-  if (!admin.ok) return admin;
-  const member = await getStore().getDoc<{ role: string }>(`${paths.members(session.value.orgId)}/${session.value.userId}`);
-  if (member?.role !== 'owner' && member?.role !== 'admin') {
+  return organizationOwnerOrAdmin(session.value, session.value.orgId, refusal);
+}
+
+/**
+ * The same check for an organization other than the active one, such as the organization where a person started
+ * a flow that returns while another organization is active.
+ */
+export async function organizationOwnerOrAdmin(session: Session, orgId: string, refusal: string): Promise<GuardResult<FullSession>> {
+  const scoped: FullSession = { ...session, orgId };
+  const forbidden = () => {
     const response = json({ error: refusal }, 403);
     response.headers.set('Cache-Control', 'no-store');
-    return { ok: false, response };
-  }
-  return session;
+    return { ok: false as const, response };
+  };
+  if (!orgId) return forbidden();
+  const admin = await requireOrgAdmin(scoped);
+  if (!admin.ok) return admin;
+  const member = await getStore().getDoc<{ role: string }>(`${paths.members(orgId)}/${session.userId}`);
+  if (member?.role !== 'owner' && member?.role !== 'admin') return forbidden();
+  return { ok: true, value: scoped };
 }
 
 /**

@@ -1,14 +1,21 @@
 import { OrganizationAccessError } from '../organization-access';
 import type { APIContext } from 'astro';
-import { json, requireOrganizationOwnerOrAdmin } from '../access';
+import { json, organizationOwnerOrAdmin, requireOrganizationOwnerOrAdmin } from '../access';
+import type { Session } from '../auth';
 import { R2VerificationError } from './r2-verification-error';
 import { ConnectionError } from './connections';
 import { ProviderError } from './providers.mjs';
 
+const PUBLISHING_ADMIN_REFUSAL = 'An organization owner or admin must manage publishing accounts';
 export async function publishingAdmin(context: Pick<APIContext, 'cookies'>) {
   // New account credentials never inherit the legacy roles_enforced=false
   // compatibility behavior, which treats every organization member as admin.
-  return requireOrganizationOwnerOrAdmin(context.cookies, 'An organization owner or admin must manage publishing accounts');
+  return requireOrganizationOwnerOrAdmin(context.cookies, PUBLISHING_ADMIN_REFUSAL);
+}
+
+/** The same check in a named organization, such as the one where a person started a GitHub connection. */
+export async function publishingAdminIn(session: Session, orgId: string) {
+  return organizationOwnerOrAdmin(session, orgId, PUBLISHING_ADMIN_REFUSAL);
 }
 
 export function privateJson(data: unknown, status = 200): Response {

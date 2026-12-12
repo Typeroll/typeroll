@@ -1,14 +1,19 @@
 /**
  * A portal path to return to after signing in, or null. Only application
  * pages on this origin are accepted, so a crafted link cannot send a person
- * to another site after authentication.
+ * to another site after authentication. The GitHub publishing callback is the
+ * one API path: a GitHub return that found the Typeroll session ended
+ * continues there after sign-in. It completes nothing without the person's own
+ * flow in this browser, so a crafted link to it can only show a result.
  */
+const GITHUB_PUBLISHING_CALLBACK = '/api/orgs/publishing/github/callback';
 export function safeReturnPath(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 8192 || !value.startsWith('/') || /[\\\x00-\x1f]/.test(value)) return null;
   try {
     const base = 'https://portal.invalid';
     const url = new URL(value, base);
-    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/join/site' || url.pathname === '/mcp/consent')) return null;
+    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/join/site'
+      || url.pathname === '/mcp/consent' || url.pathname === GITHUB_PUBLISHING_CALLBACK)) return null;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }

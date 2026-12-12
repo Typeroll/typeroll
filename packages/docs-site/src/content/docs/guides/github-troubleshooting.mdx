@@ -18,6 +18,23 @@ back to Typeroll and when you return to its tab after fixing something on
 GitHub. Only you see the result of your own attempt; other owners and admins
 see the connection once it is saved.
 
+## The organization it connects to
+
+A GitHub account connects only to the Typeroll organization where you started,
+with **Connect GitHub**, **Change** or **Try again**. If another organization is
+active when you come back from GitHub, for example because you signed in to
+Typeroll again in between, Typeroll continues in the organization where you
+started and opens it, as long as you are still an owner or admin there.
+Otherwise nothing is connected anywhere (`state_expired`).
+
+If you installed the App on GitHub directly, nothing ties the installation to an
+organization. The card then asks one question that names both, for example
+_Connect Pulsello to Autopilot Sverige AB?_. Only **Connect** connects it.
+**Choose another organization** lists the other organizations where you are an
+owner or admin and asks the same question there. Without a GitHub sign-in in
+the last hour, **Continue on GitHub** first confirms who you are; it connects
+nothing by itself.
+
 This applies to Typeroll Cloud and self-hosted installations with customer
 publishing enabled. In Typeroll Cloud, the _publisher_ is Typeroll. On a
 self-hosted installation, it is the operator who configured the GitHub App. See
@@ -69,8 +86,11 @@ address.
 
 ### `session_expired`
 
-You were signed out of Typeroll while on GitHub, so nothing changed. Sign in to
-Typeroll and select **Try again**.
+You were signed out of Typeroll while on GitHub. After you sign in again, an
+installation continues in the organization where you started it. A GitHub
+sign-in cannot continue, because its one-time code is not passed through the
+Typeroll sign-in, so nothing changed: the card of the organization where you
+started says so. Select **Try again** there.
 
 ## Accounts and ownership
 

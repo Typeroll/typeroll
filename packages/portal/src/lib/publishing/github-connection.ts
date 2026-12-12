@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { githubUserGrant, type GithubUserGrant } from './github-user';
 import type { FullSession } from '../access';
+import type { Session } from '../auth';
 import { getStore } from '../datastore';
 import { createProviderClient, githubAppClient, assertInstallation, ProviderError, type ProviderClient, PROVIDER_USER_AGENT } from './providers.mjs';
 import { claimAccount, ConnectionError, getConnection, githubAccountHolder, openCredentials, saveConnection, sealCredentials, type Connection } from './connections';
@@ -13,7 +14,7 @@ import {
   type BlockerContext, type GithubBlocker, type GithubConnectionDiagnosis, type GithubDiagnosisInstallation, type GithubIdentity,
 } from './github-diagnosis';
 import { withoutRedirects } from '../net/no-redirect.mjs';
-import { organizationMembership } from '../organization-session';
+import { indexedOrganizationIds, organizationMembership, rememberOrganization } from '../organization-session';
 
 export { CALLBACK_PATH, githubConfiguration, githubSetup, GithubFlowError };
 /** The buttons that ask for an account: Connect GitHub (connect) and Change (change). Any other start asks before switching accounts. */
@@ -29,6 +30,11 @@ interface Authorization {
   state_hash: string;
   browser_hash: string;
   user_id: string;
+  /**
+   * The organization where the person started this flow. Only that organization can complete it: a return while
+   * another organization is active continues there, or connects nothing.
+   */
+  org_id: string;
   expires_at: number;
   consumed: boolean;
   owner: string;
@@ -36,6 +42,12 @@ interface Authorization {
   installation_id?: string;
   /** Set when the person selected Connect GitHub or Change: only then may another account replace the previous one without a question. */
   intent?: GithubConnectIntent;
+  /**
+   * Started from a return without Typeroll's state (installed on GitHub directly): nothing tied that installation to
+   * this organization, so the sign-in only proves who the person is and the account is connected after they confirm
+   * it for this organization.
+   */
+  confirm_choice?: true;
   revision: string;
   encrypted_verifier: string | null;
 }
@@ -43,6 +55,9 @@ const INSTALLATION_ID = /^\d{1,20}$/;
 /** A GitHub installation id from a query or body, or undefined. Never trusted as proof of anything. */
 export const installationIdHint = (value: unknown) => typeof value === 'string' && INSTALLATION_ID.test(value) ? value : undefined;
 const grantPath = (orgId: string) => `organizations/${orgId}/publishing_authorizations/github`;
+/** The pending flow of this person in this organization. A grant without the organization it was started in matches nothing. */
+const ownGrant = (grant: Pick<Authorization, 'org_id' | 'user_id'>, session: Pick<FullSession, 'orgId' | 'userId'>) =>
+  grant.org_id === session.orgId && grant.user_id === session.userId;
 
 /**
  * Open the App installation page. Installation callbacks are navigation only
@@ -58,7 +73,7 @@ export async function startGithubInstallation(session: FullSession, options: { i
   if (previous && !replaceable(previous)) throw othersSignIn(previous);
   const state = `install_${nonce()}`;
   const browser = nonce();
-  const grant = { kind: 'install', state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId,
+  const grant = { kind: 'install', state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId, org_id: session.orgId,
     expires_at: Date.now() + TTL_MS, consumed: false, owner: '', ...(options.intent ? { intent: options.intent } : {}),
     revision: connection.revision, encrypted_verifier: null } satisfies Authorization;
   if (previous) {
@@ -68,6 +83,8 @@ export async function startGithubInstallation(session: FullSession, options: { i
   } else if (!await getStore().createDocIfMissing(grantPath(session.orgId), grant)) {
     throw new ConnectionError('The GitHub connection changed. Reload the page and continue.', 409, 'revision_conflict');
   }
+  // The return from GitHub finds this organization among the person's organizations, also while another one is active.
+  await rememberOrganization(session.userId, session.orgId);
   const url = new URL(`https://github.com/apps/${config.slug}/installations/new`);
   url.searchParams.set('state', state);
   return { url: url.toString(), browser, maxAge: TTL_MS / 1000 };
@@ -79,7 +96,7 @@ export async function startGithubInstallation(session: FullSession, options: { i
  */
 export async function pendingGithubInstallation(session: Pick<FullSession, 'orgId' | 'userId'>, now = Date.now()): Promise<number | null> {
   const grant = await getStore().getDoc<Authorization>(grantPath(session.orgId));
-  if (!grant || grant.kind !== 'install' || grant.consumed || grant.user_id !== session.userId) return null;
+  if (!grant || grant.kind !== 'install' || grant.consumed || !ownGrant(grant, session)) return null;
   if (grant.revision !== (await getConnection(session.orgId, 'github')).revision) return null;
   const startedAt = grant.expires_at - TTL_MS;
   return now - startedAt < GITHUB_IDENTITY_TRUST_MS ? startedAt : null;
@@ -115,7 +132,7 @@ export async function resumeGithubInstallation(session: FullSession, input: { st
     const revision = (await getConnection(session.orgId, 'github')).revision;
     const grant = /^[\w-]{43}$/.test(input.browser) ? await getStore().compareAndUpdateDoc<Authorization>(grantPath(session.orgId),
       current => current.kind === 'install' && !current.consumed && current.expires_at > Date.now()
-        && current.user_id === session.userId && current.revision === revision
+        && ownGrant(current, session) && current.revision === revision
         && current.state_hash === hash(input.state) && current.browser_hash === hash(input.browser),
       { consumed: true }) : null;
     if (!grant) throw await expiredOrWrongBrowser(session, input.state, input.browser);
@@ -129,11 +146,42 @@ export async function resumeGithubInstallation(session: FullSession, input: { st
 }
 
 /**
+ * The organization where this person started the GitHub flow that `state` belongs to, in this browser, or null.
+ * Reads nothing but the person's own flows and consumes nothing. A return from GitHub continues there while another
+ * organization is active, for example after signing in to Typeroll again. Expired and finished flows are found
+ * too, so their result is shown where they started.
+ */
+export async function githubFlowOrganization(session: Pick<Session, 'userId' | 'orgId'>, input: { state: string; browser: string }): Promise<string | null> {
+  if (!/^(install_)?[\w-]{43}$/.test(input.state) || !/^[\w-]{43}$/.test(input.browser)) return null;
+  // Membership is not checked here: a flow in an organization where the person is no longer an owner or admin is
+  // found, and then refused, instead of continuing in the active organization.
+  const candidates = new Set([...(session.orgId ? [session.orgId] : []), ...await indexedOrganizationIds(session.userId)]);
+  for (const orgId of candidates) {
+    const grant = await getStore().getDoc<Authorization>(grantPath(orgId));
+    if (grant && ownGrant(grant, { orgId, userId: session.userId }) && grant.state_hash === hash(input.state) && grant.browser_hash === hash(input.browser)) return orgId;
+  }
+  return null;
+}
+
+/**
+ * A sign-in whose return reached Typeroll after the person's session ended. The OAuth code is not carried through
+ * the Typeroll sign-in, so the sign-in cannot finish: close it (single use) without recording or connecting anything.
+ */
+export async function closeGithubSignIn(session: FullSession, input: { state: string; browser: string }): Promise<boolean> {
+  if (!/^[\w-]{43}$/.test(input.state) || !/^[\w-]{43}$/.test(input.browser)) return false;
+  return Boolean(await getStore().compareAndUpdateDoc<Authorization>(grantPath(session.orgId),
+    current => current.kind !== 'install' && !current.consumed && ownGrant(current, session)
+      && current.state_hash === hash(input.state) && current.browser_hash === hash(input.browser),
+    { consumed: true, encrypted_verifier: null }));
+}
+
+/**
  * Start a PKCE sign-in. `installationId` binds it to the account the person chose on GitHub: only that
  * installation is evaluated and, when usable, connected. Right after an installation the person is
  * signed in to GitHub as the account that installed, so GitHub's account picker is skipped.
  */
-export async function startGithubConnection(session: FullSession, owner = '', options: { installationId?: string; selectAccount?: boolean; intent?: GithubConnectIntent } = {}) {
+export async function startGithubConnection(session: FullSession, owner = '',
+  options: { installationId?: string; selectAccount?: boolean; intent?: GithubConnectIntent; confirmChoice?: boolean } = {}) {
   const config = githubConfiguration();
   if (owner && !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)) throw new ConnectionError('Use the organization’s GitHub address name, such as moveria-ab, without spaces. You can also leave it blank and choose after signing in.');
   if (options.installationId !== undefined && !installationIdHint(options.installationId)) throw new ConnectionError('installation_id must be a GitHub installation id.', 400);
@@ -143,10 +191,12 @@ export async function startGithubConnection(session: FullSession, owner = '', op
   const browser = nonce();
   const verifier = nonce();
   await getStore().setDoc(grantPath(session.orgId), {
-    state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId,
+    state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId, org_id: session.orgId,
     expires_at: Date.now() + TTL_MS, consumed: false, owner, ...(options.installationId ? { installation_id: options.installationId } : {}),
-    ...(options.intent ? { intent: options.intent } : {}), revision: connection.revision, encrypted_verifier: sealCredentials(session.orgId, 'github', { verifier }),
+    ...(options.intent ? { intent: options.intent } : {}), ...(options.confirmChoice ? { confirm_choice: true as const } : {}),
+    revision: connection.revision, encrypted_verifier: sealCredentials(session.orgId, 'github', { verifier }),
   } satisfies Authorization);
+  await rememberOrganization(session.userId, session.orgId);
   const url = new URL('https://github.com/login/oauth/authorize');
   url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.callback,
     state, code_challenge: createHash('sha256').update(verifier).digest('base64url'),
@@ -213,7 +263,7 @@ async function failed(session: FullSession, attempt: Attempt, error: unknown): P
  */
 async function expiredOrWrongBrowser(session: FullSession, state: string, browser: string) {
   const grant = await getStore().getDoc<Authorization>(grantPath(session.orgId));
-  if (!grant || grant.user_id !== session.userId || grant.state_hash !== hash(state)) return unrecorded(githubBlocker('state_expired'));
+  if (!grant || !ownGrant(grant, session) || grant.state_hash !== hash(state)) return unrecorded(githubBlocker('state_expired'));
   const pending = !grant.consumed && grant.expires_at > Date.now();
   return new GithubFlowError(githubBlocker(pending && grant.browser_hash !== hash(browser) ? 'wrong_browser' : 'state_expired'));
 }
@@ -227,7 +277,7 @@ export async function recordGithubCallbackError(session: FullSession, input: { e
   const attempt = await newAttempt(session);
   const grant = /^(install_)?[\w-]{43}$/.test(input.state) && /^[\w-]{43}$/.test(input.browser)
     ? await getStore().compareAndUpdateDoc<Authorization>(grantPath(session.orgId),
-      current => !current.consumed && current.expires_at > Date.now() && current.user_id === session.userId
+      current => !current.consumed && current.expires_at > Date.now() && ownGrant(current, session)
         && current.state_hash === hash(input.state) && current.browser_hash === hash(input.browser),
       { consumed: true, encrypted_verifier: null }) : null;
   if (!grant) return null;
@@ -423,7 +473,7 @@ export async function finishGithubConnection(session: FullSession, input: { stat
     if (!/^[\w-]{43}$/.test(input.state) || !input.code || input.code.length > 1024) throw unrecorded(githubBlocker('state_expired'));
     // Consume before exchanging the code. Single-use even on provider failure.
     const grant = /^[\w-]{43}$/.test(input.browser) ? await getStore().compareAndUpdateDoc<Authorization>(grantPath(session.orgId),
-      (value) => !value.consumed && value.expires_at > Date.now() && value.user_id === session.userId &&
+      (value) => !value.consumed && value.expires_at > Date.now() && ownGrant(value, session) &&
         value.state_hash === hash(input.state) && value.browser_hash === hash(input.browser),
       { consumed: true, encrypted_verifier: null }) : null;
     if (!grant?.encrypted_verifier) throw await expiredOrWrongBrowser(session, input.state, input.browser);
@@ -465,7 +515,7 @@ export async function finishGithubConnection(session: FullSession, input: { stat
     attempt.installations = evaluation.installations;
     // "Check again" may re-read exactly the accounts GitHub showed this person.
     attempt.identity.accounts = evaluation.installations.map(item => ({ login: item.account.login, type: item.account.type, origin: 'oauth' as const }));
-    return await concludeEvaluation(session, attempt, evaluation, grant.revision, fetchImpl, personal, chosen);
+    return await concludeEvaluation(session, attempt, evaluation, grant.revision, fetchImpl, personal, chosen, grant.confirm_choice === true);
   } catch (error) { return failed(session, attempt, error); }
 }
 
@@ -489,9 +539,13 @@ async function exchangeCode(config: ReturnType<typeof githubConfiguration>, code
   throw new GithubFlowError(githubBlocker(response.status === 429 ? 'github_rate_limited' : 'github_unavailable'), 502);
 }
 
-/** Connect a single usable installation, or keep proven choices for an explicit selection. */
+/**
+ * Connect a single usable installation, or keep proven choices for an explicit selection. `confirm`: nothing tied
+ * the installation to this organization (a return without Typeroll's state), so even a single usable account waits
+ * for the person to confirm it here.
+ */
 async function concludeEvaluation(session: FullSession, attempt: Attempt, evaluation: InstallationEvaluation, revision: string,
-  fetchImpl: typeof fetch, personal?: GithubUserGrant, chosen = false): Promise<'connected' | 'select'> {
+  fetchImpl: typeof fetch, personal?: GithubUserGrant, chosen = false, confirm = false): Promise<'connected' | 'select'> {
   const { choices } = evaluation;
   if (!choices.length) {
     const blockers = [unusableBlocker(evaluation, chosen)];
@@ -502,7 +556,7 @@ async function concludeEvaluation(session: FullSession, attempt: Attempt, evalua
     error.diagnosis = await recordAttempt(session, attempt, { blockers });
     throw error;
   }
-  if (choices.length === 1 && !choices[0].account_change) {
+  if (!confirm && choices.length === 1 && !choices[0].account_change) {
     const choice = choices[0];
     await saveGithubChoice(session, choice, revision, fetchImpl, { tokens: choice.account_type === 'User' ? personal : undefined, switchAllowed: evaluation.switchAllowed });
     await recordConnected(session, attempt);
@@ -511,7 +565,7 @@ async function concludeEvaluation(session: FullSession, attempt: Attempt, evalua
   // Store proven choices and an encrypted grant only when a personal account is offered.
   const expiresAt = await storeGithubSelection(session, attempt.identity!, revision, choices,
     personal && choices.some(choice => choice.account_type === 'User') ? sealCredentials(session.orgId, 'github', personal) : null, evaluation.switchAllowed);
-  await recordAttempt(session, attempt, { choose: choices.length > 1, selectionExpiresAt: expiresAt });
+  await recordAttempt(session, attempt, { choose: choices.length > 1 || (confirm && choices.some(choice => !choice.account_change)), selectionExpiresAt: expiresAt });
   return 'select';
 }
 
@@ -527,6 +581,8 @@ async function recordConnected(session: FullSession, attempt: Attempt) {
 
 interface GithubSelection {
   user_id: string; github_user: { id: number; login: string }; revision: string;
+  /** The organization the choices were made for. A selection without it offers nothing. */
+  org_id: string;
   /** When OAuth proved github_user. Organization ownership is re-verified for that identity at most an hour later. */
   identity_verified_at: number;
   /** The choices followed Connect GitHub or Change: one may replace the previous account without a question. */
@@ -536,7 +592,7 @@ interface GithubSelection {
 const choicePath = (orgId: string) => `organizations/${orgId}/publishing_authorizations/github_selection`;
 export async function githubChoices(session: FullSession): Promise<GithubChoice[]> {
   const selection = await getStore().getDoc<GithubSelection>(choicePath(session.orgId));
-  if (!selection || selection.consumed || selection.user_id !== session.userId || selection.expires_at <= Date.now()) return [];
+  if (!selection || selection.consumed || !ownGrant(selection, session) || selection.expires_at <= Date.now()) return [];
   if ((await getConnection(session.orgId, 'github')).revision !== selection.revision) return [];
   return selection.choices;
 }
@@ -548,7 +604,7 @@ export async function githubChoices(session: FullSession): Promise<GithubChoice[
 export async function storeGithubSelection(session: Pick<FullSession, 'orgId' | 'userId'>, identity: GithubIdentity, revision: string,
   choices: GithubChoice[], encryptedTokens: string | null = null, switchAllowed = false): Promise<number> {
   const expiresAt = Math.min(Date.now() + TTL_MS, identity.verifiedAt + GITHUB_IDENTITY_TRUST_MS);
-  await getStore().setDoc(choicePath(session.orgId), { user_id: session.userId, github_user: { id: Number(identity.user.id), login: identity.user.login },
+  await getStore().setDoc(choicePath(session.orgId), { user_id: session.userId, org_id: session.orgId, github_user: { id: Number(identity.user.id), login: identity.user.login },
     revision, identity_verified_at: identity.verifiedAt, expires_at: expiresAt, consumed: false, choices, encrypted_tokens: encryptedTokens, switch_allowed: switchAllowed } satisfies GithubSelection);
   return expiresAt;
 }
@@ -558,7 +614,7 @@ export async function storeGithubSelection(session: Pick<FullSession, 'orgId' | 
  * and other people's attempts are untouched; the person's card shows the saved connection again.
  */
 export async function dismissGithubChoice(session: FullSession): Promise<GithubConnectionDiagnosis> {
-  await getStore().compareAndUpdateDoc<GithubSelection>(choicePath(session.orgId), value => value.user_id === session.userId,
+  await getStore().compareAndUpdateDoc<GithubSelection>(choicePath(session.orgId), value => ownGrant(value, session),
     { consumed: true, encrypted_tokens: null });
   const connection = await getConnection(session.orgId, 'github');
   const diagnosis = synthesizedDiagnosis(connection, session.userId);
@@ -569,7 +625,7 @@ export async function dismissGithubChoice(session: FullSession): Promise<GithubC
 export async function selectGithubOrganization(session: FullSession, installationId: string, fetchImpl: typeof fetch = fetch,
   options: { confirmAccountChange?: string } = {}) {
   const peek = await getStore().getDoc<GithubSelection>(choicePath(session.orgId));
-  const wanted = peek?.user_id === session.userId ? peek.choices?.find(value => value.installation_id === installationId) : undefined;
+  const wanted = peek && ownGrant(peek, session) ? peek.choices?.find(value => value.installation_id === installationId) : undefined;
   // A replacement of a previous account must name that account. A missing confirmation consumes and records nothing.
   if (wanted?.account_change && options.confirmAccountChange !== wanted.account_change.from_account_id) {
     throw new ConnectionError(`Confirm that ${wanted.owner} replaces the previously connected GitHub account ${wanted.account_change.from_owner}.`, 409, 'account_change_confirmation_required');
@@ -577,7 +633,7 @@ export async function selectGithubOrganization(session: FullSession, installatio
   const attempt = await newAttempt(session);
   try {
     const selection = await getStore().compareAndUpdateDoc<GithubSelection>(choicePath(session.orgId),
-      value => !value.consumed && value.user_id === session.userId && value.expires_at > Date.now()
+      value => !value.consumed && ownGrant(value, session) && value.expires_at > Date.now()
         && Date.now() - value.identity_verified_at < GITHUB_IDENTITY_TRUST_MS
         && value.choices.some(choice => choice.installation_id === installationId), { consumed: true, encrypted_tokens: null });
     if (!selection) throw new GithubFlowError({ ...githubBlocker('state_expired'), message: 'Your GitHub selection expired. Connect GitHub again or select Check again.' });
