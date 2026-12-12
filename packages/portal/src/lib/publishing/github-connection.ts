@@ -374,9 +374,13 @@ export async function evaluateInstallations(input: {
  * next step of their own (choose or install on an account they own), and an unrelated installation never becomes
  * the next step. A fix for an account the person owns still ranks first.
  */
-export function unusableBlocker(evaluation: Pick<InstallationEvaluation, 'ownsAny'>, chosen = false): GithubBlocker {
-  return githubBlocker('no_installation', { fallback: evaluation.ownsAny ? 'owned_blocked' : chosen ? 'chosen' : 'none_owned' });
+export function unusableBlocker(evaluation: Pick<InstallationEvaluation, 'installations' | 'owned'>, chosen = false): GithubBlocker {
+  const owned = evaluation.installations.filter(item => evaluation.owned.includes(item.installation_id));
+  // An account that already publishes for another organization is not something to fix here.
+  const fixable = owned.some(item => item.blockers.some(blocker => !TAKEN_ACCOUNT_CODES.has(blocker.code)));
+  return githubBlocker('no_installation', { fallback: fixable ? 'owned_blocked' : chosen ? 'chosen' : owned.length ? 'owned_taken' : 'none_owned' });
 }
+const TAKEN_ACCOUNT_CODES = new Set<string>(['claimed_by_other_organization']);
 
 export interface GithubDependents {
   /** Sites whose repositories are in the previous account, including sites a transfer or deletion is still working on. */
@@ -444,7 +448,7 @@ export async function finishGithubConnection(session: FullSession, input: { stat
       if (result.installations.length < 100) break;
     }
     const chosen = Boolean(grant.installation_id);
-    if (!listed.length) throw new GithubFlowError(unusableBlocker({ ownsAny: false }, chosen));
+    if (!listed.length) throw new GithubFlowError(unusableBlocker({ installations: [], owned: [] }, chosen));
     let personal: GithubUserGrant | undefined;
     let personalGrant: 'available' | 'expiring_tokens_disabled' = 'available';
     if (listed.some(item => item.account?.type === 'User')) {

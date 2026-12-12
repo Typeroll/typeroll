@@ -208,8 +208,21 @@ describe('GitHub connection diagnosis', () => {
     // The person is not a member of the organization that holds the account, so it is not named.
     expect(claimed.message).toContain('already used by another Typeroll organization');
     expect(claimed.message).not.toContain('another-org');
-    // Nothing is usable: the person's own next step, never another person's account or a Typeroll administrator.
-    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
+    // Nothing is usable and the only owned account already publishes elsewhere: nothing to fix, so the one next
+    // step is installing on the account for this organization, never another person's account or an administrator.
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Connect GitHub', url: 'https://github.com/apps/synthetic-publisher/installations/new' });
+    const top = diagnosis.blockers.find(item => item.code === 'no_installation')!;
+    expect(top.message).toBe('Choose the GitHub account that stores your sites.');
+    expect(top.message).not.toMatch(/cannot be connected/);
+  });
+
+  it('asks to fix an owned account only when it has something to fix', async () => {
+    const suspended = { ...owned, suspended_at: '2026-01-01T00:00:00Z' };
+    await attempt(installations(suspended));
+    const diagnosis = await stored();
+    expect(diagnosis.blockers.find(item => item.code === 'no_installation')!.message).toBe('This account cannot be connected yet.');
+    // The fix for the owned account ranks first.
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'link', url: 'https://github.com/organizations/owned-org/settings/installations/34' });
   });
 
   it('asks for an installation when none is visible and waits for an owner after an installation request', async () => {
@@ -879,8 +892,9 @@ describe('The account chosen on GitHub is the one that is connected', () => {
     expect(await signIn(github({ '/user/installations?per_page=100&page=1': { installations: [moveria, typeroll, own] } }))).toBeInstanceOf(Error);
     const diagnosis = await stored();
     expect(diagnosis.outcome).toBe('action_required');
-    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Choose another account' });
-    expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you' })]);
+    // Every account the person owns already publishes elsewhere: one step, installing on the account for this organization.
+    expect(diagnosis.primary_action).toMatchObject({ kind: 'install', label: 'Connect GitHub' });
+    expect(diagnosis.blockers).toEqual([expect.objectContaining({ code: 'no_installation', who: 'you', message: 'Choose the GitHub account that stores your sites.' })]);
     expect(diagnosis.blockers[0].message).not.toMatch(/Moveria|bootingbots|Typeroll /);
     const claims = Object.fromEntries(diagnosis.installations.map(item => [item.account.login, item.blockers.map(blocker => blocker.message).join(' ')]));
     expect(claims.bootingbots).toContain('already publishes for Autopilot Sverige AB');

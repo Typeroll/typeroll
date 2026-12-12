@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.115
+
+- GitHub: when every GitHub account the person owns with the App already publishes for another Typeroll organization, the card no longer says “This account cannot be connected yet”. There is nothing to fix on those accounts, so it says “Choose the GitHub account that stores your sites.” with one **Connect GitHub** button, which opens GitHub's installation page to install the App on the account for this organization. `no_installation` keeps its code; its action label is now **Connect GitHub** in this case. An owned account with something to fix (suspended, limited repository access, missing permissions) still gets the fix first.
+
 ## 0.3.114
 
 - A publication no longer fails when Cloudflare does not find a deployment it has just created. Right after finalizing a direct upload, Cloudflare Pages can answer 404 (code 8000009) when the new deployment is read; the job then failed although the deployment went live, so the live site changed while the job said it had not. The publication now records when it saved the deployment id (`deployment_recorded_at`) and waits for up to 5 minutes for the deployment to become readable, without finalizing again (which could create a second deployment). After that, or for a job saved before this release, it fails with `deployment_not_found` and says so. The build status no longer fails on such a read either: it shows no deployment yet.
