@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import PublishingCard from './PublishingCard';
 import PublishingCloudflareConnection from './PublishingCloudflareConnection';
 import ConnectionMenu from './ConnectionMenu';
+import { HostingMigrationCard } from './HostingMigrationCard';
 import { CLOUDFLARE_STATUS, cloudflareCardState, readCloudflareReturn } from './cloudflare-return';
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
@@ -13,7 +14,7 @@ async function request(path: string, method = 'GET', body?: unknown) {
   const response = await fetch(path, { method, cache: 'no-store', headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Could not update Hosting Groups.');
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Could not update Hosting Groups.'), { code: data.code });
   return data;
 }
 const root = '/api/orgs/publishing';
@@ -92,13 +93,22 @@ export function SiteHostingGroup({ siteId }: { siteId: string }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A published site moves through the guided hosting migration instead.
+  const [migrationTarget, setMigrationTarget] = useState<string | null>(null);
+  const [openMigration, setOpenMigration] = useState(false);
   const url = `/api/sites/${encodeURIComponent(siteId)}/publishing/hosting-group`;
+  const migrationUrl = `/api/sites/${encodeURIComponent(siteId)}/publishing/hosting-migration`;
   useEffect(() => { void request(url).then(setData).catch(error => { setError(true); setMessage(error.message); }); }, [url]);
+  useEffect(() => { void request(migrationUrl).then(view => setOpenMigration(!!view.migration && !['completed', 'cancelled'].includes(view.migration.state))).catch(() => {}); }, [migrationUrl]);
+  if (openMigration || migrationTarget) return <HostingMigrationCard siteId={siteId} targetGroupId={migrationTarget ?? undefined} onClose={() => { setMigrationTarget(null); setOpenMigration(false); void request(url).then(setData); }} />;
   return <div className="stack">
     {data && data.groups.length > 1 && <form className="stack" onSubmit={async event => {
       event.preventDefault(); const groupId = new FormData(event.currentTarget).get('hosting_group_id'); setBusy(true); setMessage('');
       try { await request(url, 'PUT', { hosting_group_id: groupId, previous_group_id: data.selected.id }); setData(await request(url)); setError(false); setMessage('Hosting Group saved.'); }
-      catch (error) { setError(true); setMessage(error instanceof Error ? error.message : 'Could not save Hosting Group.'); }
+      catch (error) {
+        if (error instanceof Error && (error as Error & { code?: string }).code === 'hosting_migration_required' && typeof groupId === 'string') { setMigrationTarget(groupId); return; }
+        setError(true); setMessage(error instanceof Error ? error.message : 'Could not save Hosting Group.');
+      }
       finally { setBusy(false); }
     }}><label className="field">Hosting Group<select name="hosting_group_id" key={data.selected.id} defaultValue={data.selected.id}>{data.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label><button className="btn" disabled={busy}>Change Hosting Group</button></form>}
     {message && <p role={error ? 'alert' : 'status'}>{message}</p>}

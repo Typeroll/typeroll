@@ -800,6 +800,78 @@ describe('a site whose publication waits for a domain change approval', () => {
   });
 });
 
+describe('a site that is moving to another hosting account', () => {
+  const migrating = { id: 'hm-1', state: 'armed', updated_at: '2026-12-12T00:00:00.000Z' };
+
+  it('cannot be proposed or accepted for a transfer', async () => {
+    await seed();
+    const s = await store();
+    const t = await tokens();
+    const created = await propose(t.owner);
+    await s.updateDoc(paths.site(SOURCE, SITE), { hosting_migration: migrating });
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET, submissions: 'follow' } });
+    expect(inventory.json.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'hosting_migration_in_progress', details: expect.objectContaining({ migration_id: 'hm-1' }) })]));
+    const accepted = await action('accept', t.towner, created.json.transfer.id, { confirm_digest: created.json.transfer.digest });
+    expect(accepted.status).toBe(409);
+    expect(JSON.stringify(accepted.json)).toContain('hosting_migration_in_progress');
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    // A migration that ended no longer stops the transfer.
+    await s.updateDoc(paths.site(SOURCE, SITE), { hosting_migration: { ...migrating, state: 'completed' } });
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+  });
+
+  it('is not frozen while a migration that started after the acceptance is open', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    // Step back to the freeze through a pending domain approval, then let a migration start in the gap.
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await s.setDoc(siteDomainConfigPath(SOURCE, SITE), { state: 'ready_to_switch', candidate: { id: 'pub-1', job_id: 'job-c' }, active: null, media_aliases: [] });
+    await s.setDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'running', environment: 'production', started_at: new Date().toISOString() });
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    expect((await continueSiteTransfer({ transferId: id, orgId: TARGET, actor })).body.code).toBe('domain_cutover_pending');
+    await s.deleteDoc(siteDomainConfigPath(SOURCE, SITE));
+    await s.updateDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'succeeded', finished_at: new Date().toISOString() });
+    await s.updateDoc(paths.site(SOURCE, SITE), { hosting_migration: migrating });
+    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1, now: () => Date.now() + 6 * 60_000 } });
+    expect(refused.body).toMatchObject({ code: 'hosting_migration_in_progress', details: { retryable: true, migration_id: 'hm-1' } });
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+    expect((await stored(id)).execution).toMatchObject({ step: 'freeze' });
+    await s.updateDoc(paths.site(SOURCE, SITE), { hosting_migration: { ...migrating, state: 'cancelled' } });
+    expect((await finish(id)).status).toBe(200);
+  });
+
+  it('does not freeze a site whose migration started after the freeze read it', async () => {
+    await seed();
+    const s = await store();
+    const id = await start();
+    const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    await s.setDoc(siteDomainConfigPath(SOURCE, SITE), { state: 'ready_to_switch', candidate: { id: 'pub-1', job_id: 'job-c' }, active: null, media_aliases: [] });
+    await s.setDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'running', environment: 'production', started_at: new Date().toISOString() });
+    const { continueSiteTransfer } = await import('../../lib/site-transfer/service');
+    expect((await continueSiteTransfer({ transferId: id, orgId: TARGET, actor })).body.code).toBe('domain_cutover_pending');
+    await s.deleteDoc(siteDomainConfigPath(SOURCE, SITE));
+    await s.updateDoc(paths.deploy(SOURCE, SITE, 'job-c'), { status: 'succeeded', finished_at: new Date().toISOString() });
+    await s.updateDoc(paths.site(SOURCE, SITE), { hosting_migration: migrating });
+    // Every plain read still sees the site without the migration, as if it started right after the read; only the compare-and-set sees it.
+    const read = s.getDoc.bind(s);
+    const cas = s.compareAndUpdateDoc.bind(s);
+    let inCas = false;
+    vi.spyOn(s, 'getDoc').mockImplementation((async (path: string) => {
+      const doc = await read(path);
+      return !inCas && path === paths.site(SOURCE, SITE) && doc ? { ...doc, hosting_migration: null } : doc;
+    }) as typeof s.getDoc);
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation((async (...args: Parameters<typeof cas>) => {
+      inCas = true;
+      try { return await cas(...args); } finally { inCas = false; }
+    }) as typeof s.compareAndUpdateDoc);
+    const refused = await continueSiteTransfer({ transferId: id, orgId: TARGET, actor, run: { budget: 1, now: () => Date.now() + 6 * 60_000 } });
+    expect(refused.body).toMatchObject({ code: 'site_changed' });
+    vi.restoreAllMocks();
+    expect((await s.getDoc<Site>(paths.site(SOURCE, SITE)))!.transfer ?? null).toBeNull();
+  });
+});
+
 describe('form posts left held after a rollback', () => {
   it('are delivered by the upkeep even without a backup', async () => {
     await seed();

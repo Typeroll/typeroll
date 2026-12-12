@@ -136,6 +136,16 @@ export async function executeScheduledWork(id: string, generation?: string, now 
         await postpone(work, path, current.generation, next);
         return result;
       }
+    } else if (current.kind === 'hosting_migration_run') {
+      // Written by lib/publishing/hosting-migration.ts: one bounded step of a
+      // hosting migration. The record's lease and revision make stale and
+      // duplicate deliveries harmless.
+      const { runScheduledHostingMigration } = await import('../publishing/hosting-migration');
+      const next = await runScheduledHostingMigration(current.source, current.payload, now.valueOf());
+      if (next !== null) {
+        await postpone(work, path, current.generation, next);
+        return result;
+      }
     } else if (current.kind === 'workflow_chunk') {
       // Written by lib/workflows/queue.ts: one chunk of a workflow run. The
       // run's own chunk id and lease make stale and duplicate deliveries

@@ -4,6 +4,7 @@ import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from './connections';
 import { retainedServing, retainedServingHolds } from '../site-transfer/forwarding';
+import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 export interface PublicationHosts {
   website_host: string | null;
@@ -443,6 +444,8 @@ async function assertHostsUnusedByOtherSites(orgId: string, siteId: string, adde
  * the host claims make that check atomic across concurrent saves.
  */
 export async function saveSiteDomains(orgId: string, siteId: string, input: Record<string, unknown>) {
+  // An open hosting migration owns the site's domains, whichever route or tool reached here.
+  await assertSiteNotMigrating(orgId, siteId, 'domain');
   const previous = await getSiteDomains(orgId, siteId);
   const desired = parsePublicationHosts(input);
   if (!['automatic', 'external'].includes(String(input.dns_mode))) throw new ConnectionError('Select automatic or external DNS management.', 400);
@@ -505,6 +508,7 @@ async function writeSiteDomains(orgId: string, siteId: string, input: Record<str
 }
 
 export async function approveDomainCutover(orgId: string, siteId: string, input: Record<string, unknown>) {
+  await assertSiteNotMigrating(orgId, siteId, 'domain');
   const current = await getSiteDomains(orgId, siteId);
   if (!input || input.revision !== current.revision || input.candidate_id !== current.candidate?.id || !current.candidate || current.candidate.revision !== domainPublicationRevision(current)) {
     throw new ConnectionError('The prepared deployment changed. Verify the current candidate before switching traffic.', 409, 'domain_revision_conflict');

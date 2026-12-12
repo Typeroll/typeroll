@@ -4,6 +4,7 @@ import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { assertPrivateOriginalBucket } from '../publishing/cloudflare-connection';
 import type { CloudflareCredentials } from '../publishing/cloudflare-connection';
 import { MAX_ARTIFACT_BYTES, sha256 } from './contract.mjs';
+import { deleteKeys, type BatchDeleteResult } from '../net/s3-batch';
 
 async function privateStorageConnection(org: string) {
   const connection = await getConnection(org, 'cloudflare');
@@ -31,6 +32,8 @@ export async function buildStorage<T>(org: string, work: (storage: {
   /** The object as chunks, size-checked while reading; consume it inside `work`. */
   stream: (key: string, limit?: number) => AsyncIterable<Uint8Array>;
   grant: (key: string, write?: boolean, contentType?: 'application/json' | 'application/octet-stream') => Promise<string>;
+  /** Delete exact private objects in DeleteObjects batches; never throws for storage answers. */
+  remove: (keys: string[]) => Promise<BatchDeleteResult>;
 }) => Promise<T>): Promise<T> {
   const connection = await privateStorageConnection(org);
   const provider = await cloudflareClient(org);
@@ -77,6 +80,7 @@ export async function buildStorage<T>(org: string, work: (storage: {
       catch (error) { if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error;
         if (sha256(await read(key)) !== sha256(bytes)) throw new ConnectionError('Frozen build object changed.', 409); }
     },
+    remove: keys => deleteKeys(client, bucket, keys.map(keyFor)),
     grant: (key, write = false, contentType = 'application/json') => getSignedUrl(client, write
       ? new PutObjectCommand({ Bucket: bucket, Key: keyFor(key), ContentType: contentType })
       : new GetObjectCommand({ Bucket: bucket, Key: keyFor(key) }), { expiresIn: 900 }),

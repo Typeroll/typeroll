@@ -15,6 +15,7 @@
 import { getStore } from '../datastore';
 import { SITE_TRANSFER_FROZEN_MESSAGE, paths, siteTransferFrozen, type Site } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
+import { assertNoOpenHostingMigration } from '../publishing/hosting-migration-guard';
 import { assertPublishingReady } from '../publishing/readiness';
 import { putScheduledWork } from '../scheduling/index';
 
@@ -57,9 +58,11 @@ export class ScheduledDeployQueue implements DeployQueue {
   async enqueue(args: EnqueueArgs): Promise<void> {
     const identity = deployTaskIdentity(args);
     // A new publication waits while the site is being transferred; a continuation of an accepted one drains.
+    // A hosting migration copies the live publication byte for byte; a new publication waits until it is live in the new account.
     if (!args.dispatchKey) {
       const site = await getStore().getDoc<Site>(paths.site(args.orgId, args.siteId));
       if (siteTransferFrozen(site)) throw new ConnectionError(SITE_TRANSFER_FROZEN_MESSAGE, 409, 'site_transfer_in_progress');
+      if (!args.dryRun) assertNoOpenHostingMigration(site, 'publish');
     }
     if (!args.dryRun) await assertPublishingReady(args.orgId, args.siteId, args.versionId, { checkBuild: !args.dispatchKey });
     await putScheduledWork({

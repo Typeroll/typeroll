@@ -23,6 +23,7 @@ import { readSnapshot, saveSnapshot } from './publication-snapshot';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
 import { hostingDns } from './hosting-dns';
+import { holdsPublishing } from './hosting-migration-guard';
 import { purgePublicationHost } from './publication-cache';
 import { recoverPublicationCache, type CacheRecovery } from './cache-recovery';
 import { randomUUID } from 'node:crypto';
@@ -198,6 +199,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const owner = await store.getDoc<Target>(targetPath);
     if (owner?.job_id && owner.job_id !== args.jobId) await store.updateDoc(jobPath, { waiting_for_job_id: owner.job_id, phase: 'waiting for the previous publication' });
     return 'deferred';
+  }
+  // A hosting migration sets its marker before it re-checks this lease, and this
+  // attempt re-checks the marker after taking the lease: one of them always sees
+  // the other. Queued jobs, approved cutovers (dispatched without the enqueue
+  // check) and retries all stop here while the migration holds publishing.
+  if (!args.dryRun && holdsPublishing((await store.getDoc<Site>(paths.site(args.orgId, args.siteId)))?.hosting_migration)) {
+    await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { job_id: null, lease_id: null, lease_until: 0 });
+    await store.updateDoc(jobPath, { status: 'failed', phase: 'held by hosting migration', finished_at: new Date().toISOString(),
+      error: 'This site is moving to another hosting account, so publishing waits until the migration is live or ended (guide_site_hosting_migration). Publish again afterwards.' });
+    return 'ran';
   }
   if (job.waiting_for_job_id) await store.updateDoc(jobPath, { waiting_for_job_id: null });
   let leaseLost = false;
@@ -700,14 +711,14 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       // Any Worker release may run the next step; store the renderer it will need first.
       await measurePublicationStep('renderer_freeze', () => freezePublicationRenderer(frozen.core_commit));
-      publication = { hosting_group_id: group.id, hosting_group_revision: group.revision, owner: identity.owner, repo: site?.git_repository ?? generated.pages_project!, project: site?.publishing_migration?.project ?? generated.pages_project!, account_id: cfConnection.cloudflare!.account_id,
+      publication = { hosting_group_id: group.id, hosting_group_revision: group.revision, owner: identity.owner, repo: site?.git_repository ?? generated.pages_project!, project: site?.publishing_migration?.project ?? (site?.hosting_project?.hosting_group_id === group.id ? site.hosting_project.project : generated.pages_project!), account_id: cfConnection.cloudflare!.account_id,
         branch: frozen.git_branch, publication_id: frozen.publication_id, content_cutoff: contentCutoff,
         domain_revision: domainPublicationRevision(domains), destination: {hosts: domains.desired, dns_mode: domains.dns_mode},
         ...(job.source_publication ? {source_publication_id: job.source_publication.publication_id} : {}), website_host: host, snapshot_job_id: args.jobId, ...(redirectHosts.length ? { redirect_hosts: redirectHosts } : {}),
         // A domain-only candidate is cloned from the live snapshot, so it keeps the app versions live pages already call.
         extension_versions: publicationExtensionVersions(frozen), ...publicationFormProtection(frozen), ...await measurePublicationStep('snapshot_save', () => saveSnapshot(args, frozen)) };
       // An engine update in progress (by another publication or an admin) is awaited before the build, not refused.
-      if (site?.publishing_migration && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
+      if ((site?.publishing_migration || site?.hosting_project?.hosting_group_id === group.id) && !usable) throw new ConnectionError('Restore the shared build engine before publishing this migrated site.', 409, 'shared_build_setup_required');
       if (selectedProvider === 'github' && !engine) throw new ConnectionError('Finish build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
       if (engine && !usable) throw new ConnectionError('Finish shared build setup in Publishing → Builds before deploying.', 409, 'shared_build_setup_required');
       if (engine && usable) { publication.build_engine_revision = engine.revision; publication.build_provider = engine.provider ?? 'cloudflare'; }
@@ -836,7 +847,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
       repository = await measurePublicationStep('repository_prepare', () => ensureGithubMainBranch(github, { owner: publication!.owner, repo: publication!.repo, repository }));
       let connectedProject = await measurePublicationStep('project_prepare', () => publication!.build_engine_revision
-        ? prepareStaticProject(cloudflare, projectRoot, { project: publication!.project, owner: publication!.owner, repo: publication!.repo, repository, requireExisting: Boolean(site?.publishing_migration) })
+        ? prepareStaticProject(cloudflare, projectRoot, { project: publication!.project, owner: publication!.owner, repo: publication!.repo, repository, requireExisting: Boolean(site?.publishing_migration || site?.hosting_project?.hosting_group_id === group.id) })
         : cloudflare(projectRoot, { missing: true }));
       if (!connectedProject) {
         await store.updateDoc(jobPath, { phase: 'creating Cloudflare Pages project' });
@@ -884,7 +895,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     if (publication.build_engine_revision && !publication.project_prepared) {
       const repository = await readGithubRepository(github, publication.owner, publication.repo, publication.repository_created_at);
       if (!repository) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'preparing static build');
-      project = await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration) });
+      project = await prepareStaticProject(cloudflare, projectRoot, { project: publication.project, owner: publication.owner, repo: publication.repo, repository, requireExisting: Boolean(site?.publishing_migration || site?.hosting_project?.hosting_group_id === group.id) });
     } else if (publication.deployment_receipt) project = { uses_functions: false, latest_deployment: publication.deployment_receipt };
     else if (!publication.build_engine_revision) {
       project = await measurePublicationStep('project_read', () => cloudflare(projectRoot, { missing: true }));

@@ -8,7 +8,8 @@
 // is safe only for a project Core can prove it created for this site:
 //
 //   - its name is the one Core generates from the Organization and Site
-//     identity (never the existing project of a migrated site);
+//     identity, or the project a hosting migration created for the site in
+//     its current account (never the existing project of a migrated site);
 //   - Core's ownership record for it in this Cloudflare account names this
 //     Organization AND this site (claimCloudflareResource writes it before the
 //     first publication creates the project; see cloudflare-account-claims.ts);
@@ -98,11 +99,13 @@ export function isGeneratedSiteHost(labels: string[], host: string): boolean {
  */
 export async function sitePagesProject(orgId: string, site: Site & { id: string }): Promise<SitePagesProjectDecision | null> {
   if (isHostedSite(site)) return null;
-  const generated = generatedCloudflareNames(orgId, site.id).pages_project!;
+  // A hosting migration publishes the site from its own project in the new account.
+  const migrated = site.hosting_project && site.hosting_project.hosting_group_id === (site.hosting_group_id ?? 'default') ? site.hosting_project.project : null;
+  const generated = migrated ?? generatedCloudflareNames(orgId, site.id).pages_project!;
   if (site.publishing_migration) {
     return { removable: false, project: site.publishing_migration.project, reason: 'migrated' };
   }
-  if (typeof site.hosting_config?.pages_project === 'string' && site.hosting_config.pages_project !== generated) {
+  if (!migrated && typeof site.hosting_config?.pages_project === 'string' && site.hosting_config.pages_project !== generated) {
     return { removable: false, project: site.hosting_config.pages_project, reason: 'not_generated' };
   }
   // Read failures are thrown, never read as "nothing to remove": the caller

@@ -84,11 +84,12 @@ export async function assignHostingGroup(orgId: string, siteId: string, input: R
   if (!site) throw new ConnectionError('Site not found.', 404);
   const previous = site.hosting_group_id ?? 'default';
   if (previous === group.id) return group;
-  if (site.hosting_assignment_locked) throw new ConnectionError('Publishing has started for this site. Moving it to another Hosting Group requires a verified hosting migration.', 409, 'hosting_migration_required');
+  const migration = { next_tool: 'guide_site_hosting_migration', next_action: 'check' };
+  if (site.hosting_assignment_locked) throw new ConnectionError('Publishing has started for this site. Moving it to another Hosting Group requires a verified hosting migration (guide_site_hosting_migration).', 409, 'hosting_migration_required', migration);
   if (input.previous_group_id !== previous) throw new ConnectionError('The site Hosting Group changed. Reload before saving.', 409);
   const jobs = await store.listDocs<any>(paths.deploys(orgId, siteId));
   if (jobs.some(job => ['queued', 'running', 'pending'].includes(job.status) || job.git_publication?.commit) || site.domain_status === 'live') {
-    throw new ConnectionError('This site already has a publication or a build in progress. Moving it to another Hosting Group requires a verified hosting migration.', 409, 'hosting_migration_required');
+    throw new ConnectionError('This site already has a publication or a build in progress. Moving it to another Hosting Group requires a verified hosting migration (guide_site_hosting_migration).', 409, 'hosting_migration_required', migration);
   }
   if (!await store.compareAndUpdateDoc<Site>(paths.site(orgId, siteId), current => !current.hosting_assignment_locked && (current.hosting_group_id ?? 'default') === previous,
     { hosting_group_id: group.id })) throw new ConnectionError('The site changed. Reload before saving.', 409);

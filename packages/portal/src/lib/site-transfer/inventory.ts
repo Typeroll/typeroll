@@ -22,6 +22,7 @@ import { connectionSummary, getConnection } from '../publishing/connections';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { collectionHandling } from './registry';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
+import { hostingMigrationRefusal } from '../publishing/hosting-migration-guard';
 import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
 
 export interface TransferInventoryFacts {
@@ -103,6 +104,9 @@ export async function buildTransferInventory(input: {
   if (site.lifecycle?.deletion) blockers.push({ code: 'deletion_in_progress', message: 'A deletion of this site has started; it cannot be transferred.' });
   if (siteTransferFrozen(site) && site.transfer?.id !== input.transferId) blockers.push({ code: 'transfer_in_progress', message: 'Another transfer of this site is executing.' });
   if (!siteTransferFrozen(site) && await domainCutoverPending(orgId, site.id)) blockers.push({ code: 'domain_cutover_pending', message: DOMAIN_CUTOVER_PENDING_MESSAGE });
+  // The migration copies the site's live output to another hosting account and journals its domain; moving the site meanwhile would strand both.
+  const migrating = hostingMigrationRefusal(site, 'transfer');
+  if (migrating) blockers.push(migrating);
   if (activeTransfer?.transfer_id && activeTransfer.transfer_id !== input.transferId) {
     const open = await store.getDoc<{ status?: string; expires_at?: string }>(siteTransferPaths.transfer(activeTransfer.transfer_id));
     if (open && (open.status === 'executing' || (open.status === 'pending' && Date.parse(open.expires_at ?? '') > now))) {

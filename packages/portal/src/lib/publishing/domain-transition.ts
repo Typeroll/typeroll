@@ -15,6 +15,7 @@ import { readDomainCutover } from './domain-cutover-journal';
 import { assertHostChecks, siteHostChecks } from './host-checks';
 import { assertIndexableLaunch, indexableSettings } from './launch-robots';
 import { vstore } from '../version-store';
+import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 /**
  * Whether a "distributing" switch has already ended: its job finished and no traffic journal is
@@ -38,6 +39,7 @@ async function releaseEndedDistribution(orgId: string, siteId: string, domains: 
 
 /** A domain-only build always reuses the last public snapshot, never saved CMS changes. */
 export async function prepareDomainTransition(orgId: string, siteId: string, input: Record<string, unknown>) {
+  await assertSiteNotMigrating(orgId, siteId, 'domain');
   const store = getStore();
   const stored = await getSiteDomains(orgId, siteId);
   if (stored.revision === input.revision) await releaseEndedDistribution(orgId, siteId, stored);

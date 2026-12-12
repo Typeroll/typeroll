@@ -1,0 +1,13 @@
+.hosting-migration { min-width: 0; }
+.hosting-migration p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.hosting-migration__header h3 { margin: 0; font-size: 1rem; line-height: 1.4; }
+.hosting-migration__status { margin-top: 4px; color: var(--color-text-muted); font-size: 0.9375rem; }
+.hosting-migration__action, .hosting-migration__option { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+.hosting-migration__confirm { display: flex; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
+.hosting-migration__confirm input[type='checkbox'] { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
+.hosting-migration__details { color: var(--color-text-muted); font-size: 0.9375rem; }
+.hosting-migration__details > .stack { margin-top: 8px; }
+.hosting-migration__details code { font-size: 0.8125rem; }
+.hosting-migration__details ul, .hosting-migration__details ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; }
+.hosting-migration__details table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.hosting-migration__details th, .hosting-migration__details td { padding: 4px 8px; text-align: start; overflow-wrap: anywhere; }

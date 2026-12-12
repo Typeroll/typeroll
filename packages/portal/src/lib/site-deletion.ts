@@ -54,6 +54,7 @@
 // Every attempt by an owner writes an audit record on the organization
 // (`organizations/{org}/site_deletions/{id}`), which outlives the site.
 
+import { isOpenMigration } from './publishing/hosting-migration-guard';
 import { forgetSiteMembers } from './site-members';
 import { createHash, randomUUID } from 'node:crypto';
 import { isArchivedSite, paths, siteTransferFrozen } from '@typeroll/shared';
@@ -80,7 +81,8 @@ export type SiteDeletionBlockerCode =
   | 'shared_with_other_orgs'
   | 'media_present'
   | 'hosting_service_unavailable'
-  | 'store_cannot_enumerate';
+  | 'store_cannot_enumerate'
+  | 'hosting_migration_in_progress';
 
 export interface SiteDeletionBlocker {
   code: SiteDeletionBlockerCode;
@@ -417,6 +419,9 @@ async function readInventory(orgId: string, site: Site & { id: string }, confirm
   }
   if (media > 0) {
     blockers.push({ code: 'media_present', message: `The site still has ${media} media record${media === 1 ? '' : 's'}. Run purge_site_media (POST /api/v1/sites/{siteId}/media/purge) first.`, details: { media_records: media } });
+  }
+  if (isOpenMigration(site.hosting_migration)) {
+    blockers.push({ code: 'hosting_migration_in_progress', message: `The site's hosting migration is ${site.hosting_migration!.state}. Finish, roll back or cancel it first (guide_site_hosting_migration).`, details: { migration_id: site.hosting_migration!.id, state: site.hosting_migration!.state } });
   }
   if (isHostedSite(site) && !siteHostingAvailable()) {
     blockers.push({ code: 'hosting_service_unavailable', message: 'The site is served by a hosting service this installation cannot reach, so it cannot be taken off that service. Nothing was deleted.' });

@@ -11,6 +11,7 @@ import { journaledDomainProvider, recordDomainCutover } from './domain-cutover-j
 import { publicationHostname, getSiteDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { createSafeFetch } from '../net/safe-fetch';
 import { getStore } from '../datastore';
+import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 // A previous website address (the temporary sites.<domain> host, an older apex) answers 301 to the
 // new website host through a Single Redirect rule in the previous host's zone. Several sites usually
@@ -335,6 +336,7 @@ export async function readPreviousHosts(config: DomainConfiguration, fetchImpl?:
  * created the same way (`implicit_redirects`); `repaired` and `remaining` list previous hosts only.
  */
 export async function repairPreviousHostRedirects(org: string, site: string, fetchImpl?: typeof fetch) {
+  await assertSiteNotMigrating(org, site, 'domain');
   const store = getStore();
   const config = await getSiteDomains(org, site);
   const targetDoc = await store.getDoc<any>(`${paths.site(org, site)}/publishing_targets/main`);

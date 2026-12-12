@@ -75,8 +75,45 @@ source and required media are available.
 Use idempotent Default initialization and backwards-compatible reads. Freeze the
 group, hosting account, domain revision, and media source in each publication.
 Changing settings must not redirect an in-flight job to another account. Moving
-an already published site between groups is an explicit migration requiring a
-verified candidate, not an ordinary metadata edit.
+an already published site between groups is an explicit hosting migration, not
+an ordinary metadata edit.
+
+The hosting migration (`guide_site_hosting_migration`,
+`/api/v1/sites/{siteId}/publishing/hosting-migration`, the Hosting Group card in
+site settings) copies the exact direct-upload output of the live publication to
+a new Pages project in the target account; it never rebuilds. Every file is read
+from the live immutable deployment URL and checked against the publication
+receipt's SHA-256 and size before upload, and the new deployment must pass the
+live publication's static checks. Without the build artifact (kept 7 days) the
+owner publishes once with current Core, after reviewing its impact, and starts
+again. Nothing is registered on the new project before approval. The website
+host then moves by switching its one reviewed DNS record (`dns_switch`,
+registration at the switch, automatic restore and deregistration after a
+deadline) or by moving the zone (`zone_moves`: pending zone, reviewed DNS copy
+with proxy status plus an acknowledged list of what does not move, refused for
+DNSSEC-signed zones or a DS record at the registrar, approval refused until the
+Pages domain and Typeroll rules are in place unless the owner accepts the gap
+until activation, owner changes nameservers, `expect_activation` starts checks
+at 2/10/30 minutes and then hourly for a day, no monitor).
+The site's group, `hosting_project` and main publication are rewritten only
+after the new project is proven to serve (active Pages domain, DNS to the new
+project, same publication served). Rollback restores the journaled state until
+`cleanup`, which re-proves, detaches the old domain, proves again by traffic and
+only then removes the old project and the stored receipt copy (batch delete); a
+failed re-attach stops in `attention`. Proofs after the commit follow the
+site's current publication; `finish` ends a committed migration and keeps the
+old project. Rollback after the commit takes the publishing target's lease. An
+open migration holds domain changes (in every write path: settings, prepare,
+cutover approval and rollback, validation retry, release, previous-host repair)
+and deletion; publishing waits until live and during cleanup, at enqueue and
+again when the job runs (after it takes the target lease; `start` sets its
+marker and then re-checks publications and domain settings, so either side sees
+the other). Provider outages are retried with backoff a bounded number of
+times. State lives in `sites/{site}/hosting_migrations/{id}` with a marker on
+the site, brought up to date on every read. A site transfer to another
+Organization refuses to be proposed, accepted or to freeze the site while a
+migration is open (`hosting_migration_in_progress`, also in the freeze's
+compare-and-set), and a migration refuses to start on a frozen site.
 
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated

@@ -196,6 +196,14 @@ export interface Site {
   git_repository?: string;
   /** First publication serializes assignment; moving hosting then requires migration. */
   hosting_assignment_locked?: boolean;
+  /**
+   * The Pages project a hosting migration created for this site in another
+   * hosting account (Pages project names are global, so it differs from the
+   * generated name). Used only while `hosting_group_id` equals its group.
+   */
+  hosting_project?: { hosting_group_id: string; account_id: string; project: string; migration_id: string } | null;
+  /** The open or last hosting migration of this site; server-managed. */
+  hosting_migration?: { id: string; state: string; updated_at: string } | null;
   /** Preview links minted under another value are refused. Replaced when a
    *  share of the site is revoked or lowered, or an API key that reaches it
    *  is revoked, so those links end with the access. */

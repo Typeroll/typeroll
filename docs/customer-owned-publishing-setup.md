@@ -466,8 +466,10 @@ also authorize the generated repositories in each hosting account.
 
 Use **Site settings → Publishing → Hosting Group** to select a group before the
 site's first publication. With only Default, no group selector is shown. Moving
-an already published site requires an explicit hosting migration; changing this
-selection never silently moves media or replaces a working deployment.
+an already published site requires an explicit hosting migration, which the
+same card then guides step by step (see the docs guide "Move a site to another
+hosting account"); changing this selection never silently moves media or
+replaces a working deployment.
 
 Choose **Use organization DNS connection** when Typeroll may manage DNS. It
 looks for the hostname's zone in the organization connection, then the Hosting

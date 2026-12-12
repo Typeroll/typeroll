@@ -119,6 +119,7 @@ export function effectFor(name: string): ToolEffect {
   if (name === 'page_completeness' || name === 'resolve_page_url') return 'read';
   if (
     name === 'guide_publishing_domain_change'
+    || name === 'guide_site_hosting_migration'
     || name === 'onboard_publishing_domain_zone'
     || name === 'retry_deploy_verification'
     || name === 'list_apps'

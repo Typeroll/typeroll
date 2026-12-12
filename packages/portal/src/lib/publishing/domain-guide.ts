@@ -158,6 +158,7 @@ export async function readDomainGuide(org: string, site: string) {
 }
 
 export async function domainGuideAction(org: string, site: string, input: Record<string, unknown>) {
+  // Every write below refuses while a hosting migration is open (assertSiteNotMigrating).
   switch (input.action) {
     case 'check': return readDomainGuide(org, site);
     case 'preview': return domainChangeImpact(org, site, input);
