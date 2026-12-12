@@ -4,6 +4,7 @@ import { putScheduledWork } from '../scheduling/index';
 import { siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { observeRedirectHost, observeWebsiteHost, servingIssue, type ServingIssue, type ServingObservation } from './serving-host';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
+import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 /**
  * Live-serving verification after a website host goes live. A traffic switch
@@ -230,6 +231,7 @@ async function ensureServingChecks(org: string, site: string, config: DomainConf
  * project. Repeated calls within a minute do not repeat the retry.
  */
 export async function retryPagesValidation(org: string, site: string): Promise<ServingCheck | null> {
+  await assertSiteNotMigrating(org, site, 'domain');
   const store = getStore(), source = siteDomainConfigPath(org, site);
   let config: DomainConfiguration | null = await store.getDoc<DomainConfiguration>(source);
   if (config?.state === 'live' && !config.serving_check) config = await ensureServingChecks(org, site, config);

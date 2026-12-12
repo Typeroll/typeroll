@@ -6,6 +6,7 @@ import { hostingDns } from './hosting-dns';
 import { trafficFingerprint, type DomainPreparation } from './domain-provider';
 import { REDIRECT_PHASE, type RedirectPreparation } from './redirect-hosts';
 import { siteDomainConfigPath, type DomainConfiguration } from './domain-config';
+import { assertSiteNotMigrating } from './hosting-migration-guard';
 
 type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
 type Entry = { hostname: string; group_id: string; account_id: string; zone_id: string; before: any[]; after: any[] | null; dns_intent?: Record<string, any>; rule_intent?: Record<string, any>; redirect?: RedirectPreparation; rules_before?: any; rules_after?: any };
@@ -188,6 +189,7 @@ export async function rollbackDomainCutover(org: string, site: string, candidate
 
 /** Manual rollback uses the same serialized publication chain, including after success. */
 export async function requestDomainRollback(org: string, site: string, config: DomainConfiguration, input: Record<string, unknown>) {
+  await assertSiteNotMigrating(org, site, 'domain');
   if (input.revision !== config.revision || input.candidate_id !== config.candidate?.id || !config.candidate?.job_id) throw new ConnectionError('Read the current candidate before requesting rollback.', 409, 'domain_revision_conflict');
   const journal = await readDomainCutover(org, site, config.candidate.id);
   if (!journal) throw new ConnectionError('No automatic traffic switch was recorded. Apply external DNS rollback with your DNS administrator.', 409, 'cutover_journal_missing');

@@ -22,6 +22,7 @@ import { readSnapshot, saveSnapshot } from './publication-snapshot';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
 import { hostingDns } from './hosting-dns';
+import { holdsPublishing } from './hosting-migration-guard';
 import { purgePublicationHost } from './publication-cache';
 import { recoverPublicationCache, type CacheRecovery } from './cache-recovery';
 import { randomUUID } from 'node:crypto';
@@ -173,6 +174,16 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const owner = await store.getDoc<Target>(targetPath);
     if (owner?.job_id && owner.job_id !== args.jobId) await store.updateDoc(jobPath, { waiting_for_job_id: owner.job_id, phase: 'waiting for the previous publication' });
     return 'deferred';
+  }
+  // A hosting migration sets its marker before it re-checks this lease, and this
+  // attempt re-checks the marker after taking the lease: one of them always sees
+  // the other. Queued jobs, approved cutovers (dispatched without the enqueue
+  // check) and retries all stop here while the migration holds publishing.
+  if (!args.dryRun && holdsPublishing((await store.getDoc<Site>(paths.site(args.orgId, args.siteId)))?.hosting_migration)) {
+    await store.compareAndUpdateDoc<Target>(targetPath, target => target.lease_id === lease, { job_id: null, lease_id: null, lease_until: 0 });
+    await store.updateDoc(jobPath, { status: 'failed', phase: 'held by hosting migration', finished_at: new Date().toISOString(),
+      error: 'This site is moving to another hosting account, so publishing waits until the migration is live or ended (guide_site_hosting_migration). Publish again afterwards.' });
+    return 'ran';
   }
   if (job.waiting_for_job_id) await store.updateDoc(jobPath, { waiting_for_job_id: null });
   let leaseLost = false;

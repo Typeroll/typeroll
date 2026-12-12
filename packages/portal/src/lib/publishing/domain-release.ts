@@ -9,6 +9,7 @@ import { observeRedirectHost, observeWebsiteHost, type ServingObservation } from
 import { pagesDomainRoute } from './pages-domain-status';
 import { ProviderError, ProviderTransportError } from './providers.mjs';
 import { cloudflareClient } from './cloudflare-oauth';
+import { assertNoOpenHostingMigration } from './hosting-migration-guard';
 
 /**
  * Release a custom domain that a customer-publishing site no longer serves.
@@ -516,6 +517,7 @@ export async function releaseSiteDomain(orgId: string, siteId: string, input: Do
   const store = getStore();
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!site) throw new ConnectionError(`Site ${siteId} not found`, 404);
+  if (input.dry_run !== true) assertNoOpenHostingMigration(site, 'domain');
   if (site.publishing_mode !== HOSTED_MODE) {
     const unfinished = await unfinishedReleases(orgId, siteId);
     if (unfinished.length && input.dry_run === true) {
