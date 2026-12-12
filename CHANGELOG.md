@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.112
+
+- Site transfers no longer refuse a site that has media import or storage-copy records (`media_transfers`) with `unknown_collection`; those records stay with the sender and are removed with it.
+
 ## 0.3.111
 
 - Site transfers: a site moves from one Organization to another when both agree. An owner of the Organization that owns it proposes the transfer against an inventory of what moves, stays with the sender, is revoked and must be connected again, and chooses whether existing form submissions follow the site or are exported for the sender and then deleted. An owner or administrator of the receiving Organization accepts the same inventory, confirmed by its digest; nothing moves before that. A proposal expires after 14 days, the receiver declines it, and either side cancels it, also while it moves until access is revoked after the verification: the receiver's copy is then removed, the site unfrozen with the sender and the form posts held meanwhile delivered there (202 `cancelling`, then `cancelled`); later, cancelling answers `site_transfer_committed`. A changed site (people, keys, shares, apps, domain or the lists) refuses the acceptance (`site_transfer_inventory_changed`); an id the receiver has or had needs a new one (`site_id_taken`, with a suggestion).
