@@ -73,6 +73,8 @@ function world(options: { apex?: boolean } = {}) {
     /** What the website answers as its publication. */
     served: PUBLICATION,
     dnssec: 'disabled', ds: [] as string[] | null, emailRouting: false, deployStage: 'success',
+    /** Reads of a deployment that Cloudflare answers 404 for after creating it (read-after-write lag). */
+    hiddenDeploymentReads: 0,
     settings: {} as Record<string, unknown>, pageRules: [] as any[],
     client(account: string) {
       return async (route: string, opts: any = {}) => {
@@ -154,6 +156,7 @@ function world(options: { apex?: boolean } = {}) {
             project.deployments.push(deployment); return deployment;
           }
           const dep = /^\/deployments\/([^/?]+)$/.exec(rest);
+          if (dep && state.hiddenDeploymentReads > 0) { state.hiddenDeploymentReads--; return missing(); }
           if (dep) return project.deployments.find(item => item.id === decodeURIComponent(dep[1])) ?? missing();
         }
         throw new Error(`Unexpected Cloudflare call ${method} ${route} for ${account}`);
@@ -773,6 +776,30 @@ describe('review fixes', () => {
     const stopped = await toReady(w).then(() => drain(200));
     expect(stopped.state).toBe('failed');
     expect(stopped.error.code).toBe('artifact_deploy_timeout');
+  });
+
+  it('waits for a copied deployment Cloudflare does not find right after creating it, and never deploys twice', async () => {
+    const w = world(); w.hiddenDeploymentReads = 3;
+    const ready = await toReady(w);
+    expect(ready.state).toBe('ready');
+    expect(ready.target.deployment_recorded_at).toEqual(expect.any(String));
+    expect(w.calls.filter(call => /^POST \/accounts\/[^/]+\/pages\/projects\/[^/]+\/deployments$/.test(call))).toHaveLength(1);
+    expect(w.hiddenDeploymentReads).toBe(0);
+  });
+
+  it('stops with deployment_not_found when the copied deployment stays missing past the grace period', async () => {
+    const w = world(); w.hiddenDeploymentReads = Number.POSITIVE_INFINITY;
+    let now = Date.parse('2026-12-12T10:00:00Z');
+    await runtime(w, { now: () => now }); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    const waiting = await drain(8);
+    expect(waiting.state).toBe('copying');
+    expect(waiting.step).toBe('wait_deploy');
+    now += 6 * 60_000;
+    const stopped = await drain();
+    expect(stopped.state).toBe('failed');
+    expect(stopped.error.code).toBe('deployment_not_found');
+    expect(w.calls.filter(call => /^POST \/accounts\/[^/]+\/pages\/projects\/[^/]+\/deployments$/.test(call))).toHaveLength(1);
   });
 
   it('brings a stale site marker up to date', async () => {

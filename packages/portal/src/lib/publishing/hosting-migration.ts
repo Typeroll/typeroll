@@ -59,6 +59,7 @@ import { artifactEntries, copyArtifactBatch, retainCopiedAssets, uniqueByHash, u
 import { applyDnsPlan, buildDnsPlan, copyTyperollRules, dnssecBlockers, ensureTargetZone, planDigest, publicDsRecords, publicNameServers, sameNameServers, zoneInventory, zoneRecords, type DnsPlan } from './hosting-migration-zone';
 import { assertSuccessfulStaticDeployment, ProviderError, type ProviderClient } from './providers.mjs';
 import { CLOSED_STATES, isOpenMigration, type HostingMigrationState } from './hosting-migration-guard';
+import { DEPLOYMENT_READ_GRACE_MS } from './customer-runner';
 
 export type HostingMigrationMode = 'zone_moves' | 'dns_switch';
 export type { HostingMigrationState } from './hosting-migration-guard';
@@ -122,6 +123,8 @@ export interface HostingMigration {
   target: {
     hosting_group_id: string; hosting_group_revision: string; account_id: string; project: string;
     project_created: boolean; deployment_id: string | null; deployment_url: string | null; deployment?: Record<string, unknown> | null;
+    /** When deployment_id was saved: Cloudflare may not find a deployment it created moments ago. Absent on older migrations. */
+    deployment_recorded_at?: string | null;
     /** The website host was registered on the new project by this migration (only from approval on). */
     domain_attached?: boolean;
   };
@@ -827,10 +830,18 @@ async function copyStep(record: HostingMigration): Promise<HostingMigration> {
     await retainCopiedAssets(receipt, jwt, runtime.assetsFetch);
     const deployment = await finalizeDirectUpload(target, { account: record.target.account_id, project: record.target.project, branch: 'main', commit: record.source.commit }, receipt);
     if (!deployment?.id) throw new ConnectionError('Cloudflare did not return the new deployment.', 502);
-    return save(record, { step: 'wait_deploy', copy: { ...record.copy, deploy_waits: 0 }, target: { ...record.target, deployment_id: String(deployment.id), deployment_url: deployment.url ?? null } }, 'Deployed the copied output.');
+    return save(record, { step: 'wait_deploy', copy: { ...record.copy, deploy_waits: 0 }, target: { ...record.target, deployment_id: String(deployment.id), deployment_url: deployment.url ?? null, deployment_recorded_at: nowIso() } }, 'Deployed the copied output.');
   }
   if (record.step === 'wait_deploy') {
-    const [project, deployed] = await Promise.all([target(root), target(`${root}/deployments/${encodeURIComponent(record.target.deployment_id!)}`)]);
+    const [project, deployed] = await Promise.all([target(root), target(`${root}/deployments/${encodeURIComponent(record.target.deployment_id!)}`, { missing: true })]);
+    // Right after finalization Cloudflare may not find the new deployment yet (read-after-write lag): wait for it
+    // within the grace period, never finalize again. After it, or without a recorded time, it is missing.
+    if (!deployed) {
+      const recorded = record.target.deployment_recorded_at ? Date.parse(record.target.deployment_recorded_at) : Number.NaN;
+      if (!Number.isFinite(recorded) || runtime.now() - recorded >= DEPLOYMENT_READ_GRACE_MS) {
+        throw new ConnectionError('Cloudflare cannot find the deployment of the copied output. Cancel the migration and start it again; the live site is unchanged.', 409, 'deployment_not_found');
+      }
+    }
     if (deployed?.latest_stage?.status === 'failure' || deployed?.latest_stage?.status === 'canceled') throw new ConnectionError('Cloudflare could not deploy the copied output. Retry; the live site is unchanged.', 409, 'artifact_deploy_failed');
     if (deployed?.latest_stage?.name !== 'deploy' || deployed.latest_stage.status !== 'success') {
       const waits = (record.copy.deploy_waits ?? 0) + 1;
@@ -1012,7 +1023,7 @@ async function commit(record: HostingMigration): Promise<HostingMigration> {
   }
   const deployment = record.target.deployment as any;
   const migrated: Record<string, unknown> = { ...previous, hosting_group_id: record.target.hosting_group_id, hosting_group_revision: record.target.hosting_group_revision,
-    account_id: record.target.account_id, project: record.target.project, deployment_id: record.target.deployment_id, candidate_verified_id: record.target.deployment_id,
+    account_id: record.target.account_id, project: record.target.project, deployment_id: record.target.deployment_id, deployment_recorded_at: record.target.deployment_recorded_at ?? null, candidate_verified_id: record.target.deployment_id,
     deployment_receipt: deployment, deployment_checked: null, project_prepared: true, migrated_from: { hosting_group_id: record.source.hosting_group_id, account_id: record.source.account_id,
       project: record.source.project, deployment_id: record.source.deployment_id, migration_id: record.id } };
   for (const key of ['cache_purged_deployment', 'cache_purged_hosts', 'website_preparation']) delete migrated[key];
