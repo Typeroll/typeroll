@@ -86,17 +86,31 @@ from the live immutable deployment URL and checked against the publication
 receipt's SHA-256 and size before upload, and the new deployment must pass the
 live publication's static checks. Without the build artifact (kept 7 days) the
 owner publishes once with current Core, after reviewing its impact, and starts
-again. The website host then moves by switching its one DNS record
-(`dns_switch`, automatic restore after a deadline) or by moving the zone
-(`zone_moves`: pending zone, reviewed DNS copy with proxy status, owner changes
-nameservers, `expect_activation` starts a few bounded checks, no monitor).
+again. Nothing is registered on the new project before approval. The website
+host then moves by switching its one reviewed DNS record (`dns_switch`,
+registration at the switch, automatic restore and deregistration after a
+deadline) or by moving the zone (`zone_moves`: pending zone, reviewed DNS copy
+with proxy status plus an acknowledged list of what does not move, refused for
+DNSSEC-signed zones or a DS record at the registrar, approval refused until the
+Pages domain and Typeroll rules are in place unless the owner accepts the gap
+until activation, owner changes nameservers, `expect_activation` starts checks
+at 2/10/30 minutes and then hourly for a day, no monitor).
 The site's group, `hosting_project` and main publication are rewritten only
 after the new project is proven to serve (active Pages domain, DNS to the new
 project, same publication served). Rollback restores the journaled state until
-`cleanup`, which re-proves, detaches the old domain, proves again and only then
-removes the old project and the stored receipt copy (batch delete). An open
-migration holds publishing, domain changes and deletion; state lives in
-`sites/{site}/hosting_migrations/{id}` with a marker on the site.
+`cleanup`, which re-proves, detaches the old domain, proves again by traffic and
+only then removes the old project and the stored receipt copy (batch delete); a
+failed re-attach stops in `attention`. Proofs after the commit follow the
+site's current publication; `finish` ends a committed migration and keeps the
+old project. Rollback after the commit takes the publishing target's lease. An
+open migration holds domain changes (in every write path: settings, prepare,
+cutover approval and rollback, validation retry, release, previous-host repair)
+and deletion; publishing waits until live and during cleanup, at enqueue and
+again when the job runs (after it takes the target lease; `start` sets its
+marker and then re-checks publications and domain settings, so either side sees
+the other). Provider outages are retried with backoff a bounded number of
+times. State lives in `sites/{site}/hosting_migrations/{id}` with a marker on
+the site, brought up to date on every read.
 
 Organization admins manage groups/connections; site admins may only select
 eligible organization groups for a site within their scope. UI, authenticated

@@ -38,33 +38,55 @@ changes nothing. The most common reasons:
 | `same_hosting_account`         | The target group uses the same account; assign it directly, nothing has to move.                                                                           |
 | `site_transfer_in_progress`    | Wait until the transfer to another organization finishes.                                                                                                  |
 | `migrated_project_unsupported` | The site still publishes to its originally migrated Pages project; moving it is not supported yet.                                                         |
+| `dnssec_enabled`               | `zone_moves` only. Disable DNSSEC in the current zone, remove the DS record at the registrar and wait until it has expired (at least a day).               |
+| `ds_record_present`            | `zone_moves` only. The registrar still publishes a DS record; remove it and wait until it has expired.                                                     |
+| `dnssec_unverified`            | `zone_moves` only. Typeroll could not read the DNSSEC state; check again.                                                                                  |
 
-While a migration is open, the site cannot be published, its domains cannot be
-changed and it cannot be deleted. Once the new account serves the
-site, publishing works again (to the new account).
+While a migration is open, its domains cannot be changed, through any route,
+and the site cannot be deleted. Publishing waits until the new account serves
+the site, then works again (to the new account), and waits once more while the
+old project is removed. A publication that was queued or approved earlier stops
+when it would run, with the phase `held by hosting migration`; publish it again
+afterwards.
 
 ## Two ways the domain moves
 
 `check` suggests a mode.
 
-- **`dns_switch`**: the zone stays where it is. Typeroll registers the website
-  host on the new project and, after your approval, switches its one DNS record
-  to the new project. Cloudflare can only validate the host once the record
-  points at the new project, so the site may not answer for a short time; you
-  accept that window with `accept_validation_window: true`. If the new project
-  is not proven to serve within the chosen time (5 to 45 minutes, default 15),
-  Typeroll restores the previous record by itself.
+- **`dns_switch`**: the zone stays where it is. Before your approval Typeroll
+  only reviews the website host's one DNS record; the host is not registered on
+  the new project, so the old project's custom domain is not disturbed. At the
+  switch Typeroll registers the host on the new project and changes exactly
+  that record (refused if the record changed since). Cloudflare can only
+  validate the host once the record points at the new project, so the site may
+  not answer for a short time; you accept that window with
+  `accept_validation_window: true`. If the new project is not proven to serve
+  within the chosen time (5 to 45 minutes, default 15), Typeroll restores the
+  previous record and removes the host from the new project again.
 - **`zone_moves`**: the whole zone moves to the new account. This is needed when
   the website is the zone apex (`example.com`), because Pages serves an apex only
   from a project in the zone's own account. Typeroll creates the zone pending in
-  the new account (`create_zone`), shows every record it will copy with its proxy
-  status (`review_dns`) and copies exactly that list (`apply_dns` with the
-  reviewed `plan_digest`). You approve, then change the nameservers at the
-  registrar and say so with `expect_activation`; Typeroll checks a few times
-  after that, and `check_activation` checks once at any time. Typeroll does not
-  watch the zone on its own. A step Cloudflare refuses while the zone is still
-  pending is listed under `after_activation` and runs as soon as the zone is
-  active.
+  the new account (`create_zone`) and shows every record it will copy with its
+  proxy status (`review_dns`), together with everything that does **not** move:
+  rules that are not Typeroll's (firewall, cache, origin, transform and other
+  rules), page rules, Workers routes, Email Routing, records Cloudflare manages
+  for other products (such as R2 or Workers custom domains) and zone settings
+  that differ from a new zone (SSL/TLS mode, HSTS, Always Use HTTPS, minimum TLS
+  version). Anything Typeroll cannot read is listed too. You set those up in the
+  new account yourself and acknowledge the list with
+  `acknowledge_manual_items: true`; `apply_dns` with the reviewed `plan_digest`
+  then copies exactly the reviewed records, and refuses if the current zone
+  changed since. A signed zone cannot move: the check refuses while DNSSEC is on
+  or the registrar publishes a DS record.
+
+  At `approve` Typeroll registers the host on the new project and copies its
+  own rules. If Cloudflare refuses a step while the zone is pending, it is
+  listed under `after_activation` and runs as soon as the zone is active; until
+  then the host may not answer, and you accept that gap with
+  `accept_activation_gap: true`. Then change the nameservers at the registrar
+  and say so with `expect_activation`. Typeroll checks 2, 10 and 30 minutes
+  later and then hourly for a day; `check_activation` checks once at any time.
+  Typeroll does not watch the zone before you say so, and stops after a day.
 
 ## The steps
 
@@ -73,15 +95,22 @@ site, publishing works again (to the new account).
 2. In `zone_moves`: `create_zone`, `review_dns`, `apply_dns`.
 3. `approve` with `confirm_live_domains: true` (and, for `dns_switch`,
    `accept_validation_window: true`). Approval is refused if the site was
-   published after the copy.
+   published after the copy, its domain settings changed, or a publication is
+   running.
 4. Typeroll proves who serves the site: the new project's custom domain is
    active, DNS sends the host to the new project, and the host answers with the
    same publication. Only then does the site belong to the new Hosting Group.
 5. `cleanup` with `confirm_live_domains: true` removes the old project. Typeroll
    proves again that the new account serves, detaches the domain from the old
-   project, proves it once more and only then deletes the old project. If the
-   proof fails, the domain is attached to the old project again and nothing is
-   removed.
+   project, proves it once more and only then deletes the old project. While
+   both projects list the domain they serve the same bytes, so traffic cannot
+   tell them apart and the new project's active custom domain and DNS decide;
+   once the old project no longer lists it, the traffic check proves the new
+   one. If that proof fails, the domain is attached to the old project again
+   and nothing is removed; if even that fails, the migration stops in
+   `attention` and says what to attach by hand. Cleanup and its proof follow the
+   site's current publication, also one published in the new account after the
+   move.
 
 Every response carries `next_action` and `next_step`, so an agent can follow
 the migration without knowing these steps in advance.
@@ -93,11 +122,20 @@ its previous group, project and DNS record. Before the nameservers move in
 `zone_moves`, `rollback` simply withdraws the approval. After the zone moved,
 set the nameservers back at the registrar first (`zone_move_back_required`):
 Cloudflare removes a moved zone from the old account after some days, so roll
-back early. A rollback is refused once the site was published again in the new
-account (`rollback_superseded`).
+back early. A rollback is refused while a publication runs, and once the site
+was published again in the new account (`rollback_superseded`). The new project
+gives the host up again.
+
+`finish` with `confirm_live_domains: true` ends a migration whose site already
+moved without cleanup: the new account keeps the site and the old project stays
+in the old account, listed under `leftovers`. Use it when cleanup cannot be
+proven or the site was published again and you want to keep the old project for
+now. `retry` resumes a migration that stopped in `attention` or `failed`; a
+provider that stays unreachable stops a step after a few attempts instead of
+retrying for ever.
 
 `cancel` ends a migration that has not switched anything and removes the new
-project it created.
+project, when the migration created it.
 
 ## What stays behind
 
@@ -106,5 +144,4 @@ project it created.
   new group. The old Analytics site is never deleted.
 - Anything Typeroll did not create for this site, such as a Pages project with
   other domains or the old zone, is left in place and listed under `leftovers`.
-  Cloudflare rules that are not Typeroll's are not copied to a moved zone; they
-  are listed under `warnings`.
+  What does not move with a zone is listed in the reviewed plan (`manual`).

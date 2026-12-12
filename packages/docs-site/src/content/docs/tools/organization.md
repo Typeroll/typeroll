@@ -530,12 +530,14 @@ See [Connect your accounts](../../guides/customer-publishing/).
 - `guide_site_hosting_migration` moves a published Site to another Hosting
   Group's Cloudflare account without rebuilding it. It takes `action` (`check`,
   `start`, `create_zone`, `review_dns`, `apply_dns`, `approve`,
-  `expect_activation`, `check_activation`, `rollback`, `cleanup`, `cancel`,
-  `retry`), and as the action needs `hosting_group_id`, `mode` (`dns_switch` or
-  `zone_moves`), `migration_id`, `plan_digest`, `confirm_live_domains`,
-  `accept_validation_window` and `validation_timeout_minutes`. Every response
-  names the single `next_action`. Steps that affect the live site need
-  `confirm_live_domains: true` after the owner approved them. See
+  `expect_activation`, `check_activation`, `rollback`, `cleanup`, `finish`,
+  `cancel`, `retry`), and as the action needs `hosting_group_id`, `mode`
+  (`dns_switch` or `zone_moves`), `migration_id`, `plan_digest`,
+  `acknowledge_manual_items`, `confirm_live_domains`,
+  `accept_validation_window`, `accept_activation_gap` and
+  `validation_timeout_minutes`. Every response names the single `next_action`.
+  Steps that affect the live site need `confirm_live_domains: true` after the
+  owner approved them. See
   [Move a site to another hosting account](../../guides/move-a-site-to-another-hosting-account/).
 
 ## Build engines
