@@ -154,3 +154,19 @@ it('parks future page actions after access expires, resumes only after explicit 
     expect(await store.getDoc(page)).toMatchObject({ status: 'published' });
   } finally { vi.unstubAllEnvs(); }
 });
+it('postpones a due publication while the site is moving to another Organization', async () => {
+  const store = getStore();
+  await store.updateDoc(jobPath, {status:'succeeded'});
+  await store.updateDoc(sitePath, {auto_deploy:{enabled:true,debounce_minutes:0},pending_deploy_at:new Date(now-1000).toISOString(),transfer:{id:'t',status:'executing',started_at:new Date(now).toISOString()}});
+  const path = workPath(sitePath,'site_publish');
+  const before = await store.getDoc<any>(path);
+  await executeScheduledWork(id(path), before.generation, new Date(now));
+  expect(mocks.enqueue).not.toHaveBeenCalled();
+  expect(await store.listDocs(paths.deploys('org','site'))).toEqual([expect.objectContaining({id:'job'})]);
+  const after = await store.getDoc<any>(path);
+  expect(after.due_at).toBe(now + 120_000);
+  expect(after.lease_owner).toBeNull();
+  await store.updateDoc(sitePath, {transfer:null});
+  await executeScheduledWork(id(path), after.generation, new Date(now + 120_000));
+  expect(mocks.enqueue).toHaveBeenCalledTimes(1);
+});

@@ -1,7 +1,7 @@
 import { readOrganizationAccess } from '../organization-access';
 import { createHash, randomUUID } from 'node:crypto';
 import { getStore, type ReadWriteStore } from '../datastore';
-import { paths, type DeployJob } from '@typeroll/shared';
+import { paths, siteTransferFrozen, siteTransferPaths, type DeployJob, type Site, type SiteTransferHold } from '@typeroll/shared';
 import { ConnectionError } from '../publishing/connections';
 import { liveListRecordsChanged } from '../live-lists';
 import { findActiveDeploy } from '../deploy/in-flight';
@@ -44,6 +44,22 @@ export async function executeScheduledWork(id: string, generation?: string, now 
     if (['page_schedule', 'site_publish'].includes(current.kind) && !(await readOrganizationAccess(org)).can_publish) {
       await work.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === current.generation && value.lease_owner === owner,
         { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null, blocked_by: 'organization_access' });
+      return result;
+    }
+    // A site moving to another Organization neither publishes, mails nor
+    // runs form work (webhook retries, abandoned-partial actions) until the
+    // move has finished: the work waits (at the source while it is frozen, at
+    // the target before its site document is written).
+    if (['page_schedule', 'site_publish', 'application_email_queue', 'form_webhook_retry', 'form_partial_abandoned'].includes(current.kind) && await siteMoving(store, org, siteId)) {
+      await postpone(work, path, current.generation, now.valueOf() + SITE_MOVING_RETRY_MS);
+      return result;
+    }
+    // A Site's media chain waits too (its migration would write the Site's
+    // media). It keeps its generation: that is the chain's own generation
+    // (scheduling/chain.ts), which a new one would turn into a dropped delivery.
+    // An Organization chain has no site_id; the per-Site guards cover it.
+    if (current.kind === 'media_chain' && current.payload.site_id && await siteMoving(store, String(current.payload.org_id ?? org), String(current.payload.site_id))) {
+      await postpone(work, path, current.generation, now.valueOf() + SITE_MOVING_RETRY_MS, { keepGeneration: true });
       return result;
     }
     if (current.kind === 'organization_access_notice') {
@@ -130,6 +146,20 @@ export async function executeScheduledWork(id: string, generation?: string, now 
         await postpone(work, path, current.generation, retryAt);
         return result;
       }
+    } else if (current.kind === 'site_transfer_upkeep') {
+      // Written by lib/site-transfer/upkeep.ts after a site moved: removes what
+      // is due in the source Organization and keeps the backup's retention.
+      const { runScheduledSiteTransferUpkeep } = await import('../site-transfer/upkeep');
+      const next = await runScheduledSiteTransferUpkeep(String(current.payload.transfer_id ?? ''), now.valueOf());
+      if (next !== null) {
+        await postpone(work, path, current.generation, next);
+        return result;
+      }
+    } else if (current.kind === 'site_transfer_run') {
+      // Written by lib/site-transfer/execute.ts while a transfer executes: the
+      // next bounded slice. The run schedules the one after it itself.
+      const { runScheduledSiteTransfer } = await import('../site-transfer/execute');
+      await runScheduledSiteTransfer(String(current.payload.transfer_id ?? ''), now.valueOf());
     } else if (current.kind === 'media_chain') {
       // One delivery of a media chain (publishing/media-migration-queue.ts); the chain record drops superseded ones.
       const { deliverMediaMigration } = await import('../publishing/media-migration-queue');
@@ -189,9 +219,17 @@ export async function executeScheduledWork(id: string, generation?: string, now 
   }
 }
 
-async function postpone(store: ReadWriteStore, path: string, generation: string, due: number) {
+const SITE_MOVING_RETRY_MS = 120_000;
+
+async function siteMoving(store: ReadWriteStore, org: string, siteId: string): Promise<boolean> {
+  const site = await store.getDoc<Site>(paths.site(org, siteId));
+  if (site) return siteTransferFrozen(site);
+  return (await store.getDoc<SiteTransferHold>(siteTransferPaths.hold(org, siteId)))?.kind === 'incoming';
+}
+
+async function postpone(store: ReadWriteStore, path: string, generation: string, due: number, options: { keepGeneration?: boolean } = {}) {
   const changed = await store.compareAndUpdateDoc<ScheduledWork>(path, value => value.generation === generation,
-    { due_at: due, lease_until: 0, lease_owner: null, generation: randomUUID(), blocked_by: null } as Partial<ScheduledWork>);
+    { due_at: due, lease_until: 0, lease_owner: null, ...(options.keepGeneration ? {} : { generation: randomUUID() }), blocked_by: null } as Partial<ScheduledWork>);
   if (changed) {
     const saved = await store.getDoc<ScheduledWork>(path);
     if (saved) await notifyScheduledWrites([{ path, data: saved }]);

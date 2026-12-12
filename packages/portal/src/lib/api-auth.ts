@@ -18,7 +18,7 @@ import { authorizeRequestTiming, measureRequestStep, measureRequestSync, without
 // Any failure returns a 401/403 Response. Routes call this and short-circuit
 // the same way they do for requireSiteAccess.
 
-import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY, isArchivedSite } from '@typeroll/shared';
+import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
 import type { ExtensionScope, MemberRole, Site, SharePermission, SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { json, resolveRequestedVersion, unknownVersionResponse } from './access';
@@ -307,6 +307,9 @@ async function requireExtensionApiCredential(
   // never succeed should not spend the installation's budget.
   if (isWrite && isArchivedSite(site)) {
     return { ok: false, response: json({ error: ARCHIVED_SITE_MESSAGE }, 409) };
+  }
+  if (isWrite && siteTransferFrozen(site)) {
+    return { ok: false, response: json({ error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' }, 409) };
   }
   const limit = await rateLimit(`${isWrite ? 'ew' : 'er'}:${installationId}`, isWrite ? WRITE_LIMIT : READ_LIMIT, WINDOW_MS, { scope: paths.site(ownerOrgId, urlSiteId) });
   if (!limit.allowed) return { ok: false, response: json({ error: 'Rate limit exceeded' }, 429) };
@@ -631,6 +634,10 @@ async function resolveApiKey(
   // no longer shows anyone.
   if (isWrite && isArchivedSite(site) && !options.allowArchivedWrites) {
     return { ok: false, response: json({ error: ARCHIVED_SITE_MESSAGE }, 409) };
+  }
+  // Frozen while a transfer to another Organization executes; nothing bypasses it.
+  if (isWrite && siteTransferFrozen(site)) {
+    return { ok: false, response: json({ error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' }, 409) };
   }
   // Rate limit per key. Reads and writes share separate buckets so a
   // chatty read agent doesn't starve a deploy-trigger write.

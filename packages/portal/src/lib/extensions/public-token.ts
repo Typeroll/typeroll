@@ -1,5 +1,7 @@
 import {
   paths,
+  SITE_TRANSFER_FROZEN_MESSAGE,
+  siteTransferFrozen,
   usesCustomerPublishing,
   type ExtensionInstallation,
   type Site,
@@ -10,6 +12,7 @@ import { assertSiteAppAccess, OrganizationAccessError } from '../organization-ac
 import { clientIp, rateLimit } from '../rate-limit';
 import { signPublicExtensionToken } from './auth';
 import { resolveExtensionVersion } from './resolution';
+import { siteForToken } from '../site-transfer/forwarding';
 
 export class PublicExtensionTokenError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -43,6 +46,19 @@ export async function extensionSiteOrigins(orgId: string, siteId: string): Promi
   return usesCustomerPublishing(site) ? new Set(await publishingRuntimeOrigins(orgId, siteId)) : siteOrigins(site);
 }
 
+/**
+ * Where the site a runtime token URL names is now. Pages published before a
+ * site transfer keep naming the source Organization until the target
+ * publishes; their hosts stay allowed for the moved site meanwhile
+ * (lib/site-transfer/forwarding.ts).
+ */
+async function locateSite(orgId: string, siteId: string): Promise<{ orgId: string; siteId: string; previousOrigins: string[] }> {
+  const located = await siteForToken<Site>(orgId, siteId);
+  if (!located) return { orgId, siteId, previousOrigins: [] };
+  if (siteTransferFrozen(located.site)) throw new PublicExtensionTokenError(SITE_TRANSFER_FROZEN_MESSAGE, 503);
+  return { orgId: located.orgId, siteId: located.siteId, previousOrigins: located.previousHosts.map(host => `https://${host}`) };
+}
+
 export async function publicExtensionCors(args: {
   request: Request;
   orgId: string;
@@ -50,8 +66,9 @@ export async function publicExtensionCors(args: {
 }): Promise<Record<string, string>> {
   const origin = args.request.headers.get('origin');
   if (!origin) throw new PublicExtensionTokenError('Origin is required', 403);
-  const origins = await extensionSiteOrigins(args.orgId, args.siteId);
-  if (!origins.has(origin)) throw new PublicExtensionTokenError('Origin is not allowed', 403);
+  const site = await locateSite(args.orgId, args.siteId);
+  const origins = await extensionSiteOrigins(site.orgId, site.siteId);
+  if (!origins.has(origin) && !site.previousOrigins.includes(origin)) throw new PublicExtensionTokenError('Origin is not allowed', 403);
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -70,6 +87,8 @@ export async function issuePublicExtensionToken(args: {
   installationId: string;
 }): Promise<{ token: string; expires_in: number; cors: Record<string, string> }> {
   const cors = await publicExtensionCors(args);
+  const located = await locateSite(args.orgId, args.siteId);
+  args = { ...args, orgId: located.orgId, siteId: located.siteId };
   try { await assertSiteAppAccess(args.orgId, args.siteId); }
   catch (error) {
     if (error instanceof OrganizationAccessError) throw new PublicExtensionTokenError('App access is unavailable for this Site', 403);

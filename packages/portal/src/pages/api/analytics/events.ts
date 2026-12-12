@@ -5,7 +5,9 @@
 
 import { analyticsEventRules } from "../../../lib/apps/analytics-event-policy";
 import type { APIRoute } from "astro";
-import { paths } from "@typeroll/shared";
+import { paths, siteTransferFrozen } from "@typeroll/shared";
+import { closeFormWriteFence, openFormWriteFence } from "../../../lib/forms/write-fence";
+import { siteForToken } from "../../../lib/site-transfer/forwarding";
 import type { AnalyticsEvent, Site, SiteApps } from "@typeroll/shared";
 import { getStore } from "../../../lib/datastore";
 import {
@@ -34,7 +36,7 @@ function response(status: number): Response {
   return new Response(null, { status, headers: corsHeaders });
 }
 
-function allowedOrigin(request: Request, site: Site & { id: string }): boolean {
+function allowedOrigin(request: Request, site: Site & { id: string }, previousHosts: string[] = []): boolean {
   const raw = request.headers.get("origin");
   if (!raw) return false;
   let host: string;
@@ -51,7 +53,7 @@ function allowedOrigin(request: Request, site: Site & { id: string }): boolean {
     return false;
   }
   const exact = new Set(
-    [site.domain, site.domain_alias, site.hosting_config?.fallback_subdomain]
+    [site.domain, site.domain_alias, site.hosting_config?.fallback_subdomain, ...previousHosts]
       .filter((value): value is string => Boolean(value))
       .map((value) => value.toLowerCase()),
   );
@@ -109,15 +111,20 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     return response(400);
   }
 
-  const token = verifyAnalyticsEventToken(body.token ?? "");
-  if (!token) return response(403);
+  const verified = verifyAnalyticsEventToken(body.token ?? "");
+  if (!verified) return response(403);
 
   const store = getStore();
-  const [site, appsDoc] = await Promise.all([
-    store.getDoc<Site>(paths.site(token.orgId, token.siteId)),
-    store.getDoc<SiteApps>(paths.apps(token.orgId, token.siteId)),
-  ]);
-  if (!site || !allowedOrigin(request, site)) return response(403);
+  // After a site transfer the token names where the site was; the source's
+  // pages keep sending from its hosts until the target publishes
+  // (lib/site-transfer/forwarding.ts).
+  const located = await siteForToken<Site>(verified.orgId, verified.siteId);
+  if (!located) return response(403);
+  if (siteTransferFrozen(located.site)) return response(503);
+  const token = { ...verified, orgId: located.orgId, siteId: located.siteId };
+  const site = located.site;
+  const appsDoc = await store.getDoc<SiteApps>(paths.apps(token.orgId, token.siteId));
+  if (!allowedOrigin(request, site, located.previousHosts)) return response(403);
   if (!appsDoc?.apps?.analytics?.enabled) return response(404);
   const rules = analyticsEventRules(appsDoc.apps.analytics.config?.event_rules ?? []);
   const event = body.event;
@@ -186,6 +193,10 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       now.getTime() + RETENTION_DAYS * 86_400_000,
     ).toISOString(),
   };
-  await store.addDoc(paths.analyticsEvents(token.orgId, token.siteId), stored);
+  // Under a write fence, so a transfer that froze the site after the check above either waits for this write or refuses it.
+  const fence = await openFormWriteFence(token.orgId, token.siteId).catch(() => null);
+  if (!fence || !fence.open) return response(503);
+  try { await store.addDoc(paths.analyticsEvents(token.orgId, token.siteId), stored); }
+  finally { await closeFormWriteFence(fence.path); }
   return response(202);
 };

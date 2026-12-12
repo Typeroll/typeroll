@@ -56,9 +56,10 @@
 
 import { forgetSiteMembers } from './site-members';
 import { createHash, randomUUID } from 'node:crypto';
-import { isArchivedSite, paths } from '@typeroll/shared';
+import { isArchivedSite, paths, siteTransferFrozen } from '@typeroll/shared';
 import type { DeployJob, ExtensionInstallation, Site, SiteApiKey, SiteShare } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { cancelTransferOfDeletedSite } from './site-transfer/core';
 import { revokeApiKey } from './api-keys';
 import { siteLifecycleState, servedCustomDomain, servedDomainRemedy, isGeneratedSiteAddress } from './site-lifecycle';
 import { generatedCloudflareNames } from './publishing/cloudflare-account-claims';
@@ -176,8 +177,8 @@ interface AuditRecord {
 
 const sitePrefixLength = (orgId: string, siteId: string) => paths.site(orgId, siteId).split('/').length;
 
-/** Every document path beneath the site, in path order. */
-async function siteTree(orgId: string, siteId: string): Promise<string[] | null> {
+/** Every document path beneath the site, in path order; null when the store cannot enumerate a tree. */
+export async function siteTree(orgId: string, siteId: string): Promise<string[] | null> {
   const store = getStore();
   if (typeof store.listTree !== 'function') return null;
   const root = paths.site(orgId, siteId);
@@ -197,7 +198,7 @@ function collectionKey(segments: string[]): string {
   return segments.slice(0, -1).map((segment, index) => (index % 2 === 1 ? '*' : segment)).join('/');
 }
 
-function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionCounts {
+export function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionCounts {
   const depth = sitePrefixLength(orgId, siteId);
   const counts: SiteDeletionCounts = { total: tree.length + 1, collections: {}, versions: {} };
   for (const item of tree) {
@@ -218,7 +219,7 @@ function countTree(orgId: string, siteId: string, tree: string[]): SiteDeletionC
 }
 
 /** Deterministic JSON: object keys sorted, so the digest does not depend on read order. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value && typeof value === 'object') {
     return `{${Object.keys(value as Record<string, unknown>).sort()
@@ -559,7 +560,7 @@ export async function deleteSite(input: {
   if (!marker) {
     const started = { status: 'in_progress' as const, started_at: now, started_by: actor.user_id ?? `api-key:${actor.key_prefix}`, audit_id: randomUUID(), digest: inventory.digest };
     // Conditional, so two concurrent confirmations start one deletion.
-    const won = await store.compareAndUpdateDoc<Site>(sitePath, current => isArchivedSite(current) && !current.lifecycle?.deletion,
+    const won = await store.compareAndUpdateDoc<Site>(sitePath, current => isArchivedSite(current) && !current.lifecycle?.deletion && !siteTransferFrozen(current),
       { lifecycle: { ...site.lifecycle, deletion: started } });
     if (won) {
       marker = started;
@@ -813,8 +814,10 @@ export async function deleteSite(input: {
     };
   }
 
-  // 5. The site document last.
+  // 5. The site document last, and a transfer of it still waiting for the receiver.
   await store.deleteDoc(sitePath);
+  await cancelTransferOfDeletedSite(orgId, site.id, { kind: 'org_member', id: actor.user_id ?? `api-key:${actor.key_prefix}`, via: actor.user_id ? 'portal' : 'api' })
+    .catch(error => console.error(`[site-deletion] closing the pending transfer of ${site.id} failed:`, error));
   // 6. Typeroll's own overflow entries for the site leave the Organization's
   //    managed redirect list. Best effort and bounded: a later publication of
   //    any site in that hosting account finishes what this cannot.

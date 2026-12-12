@@ -264,6 +264,100 @@ async function observePagesProject(orgId: string, ref: { account_id: string; pro
   }
 }
 
+/**
+ * What a release reads from the site's own records, separate from the live
+ * checks, so the checks can run again from a copy after the site is gone (a
+ * site transferred to another Organization: the source confirms its domain
+ * moved elsewhere). JSON-serializable; holds no credentials.
+ */
+export interface DomainReleaseSnapshot {
+  /** Custom website hosts the site held (its domain, live and published website hosts). */
+  website_hosts: string[];
+  /** Every host the site held, website hosts included. */
+  held_hosts: string[];
+  /** Held hosts that are customer domains: not the site's generated address or a pages.dev name. */
+  custom_hosts: string[];
+  /** Redirect and previous hosts, each with the website host it should answer 301 to. */
+  redirect_hosts: Array<{ host: string; target: string }>;
+  /** The publication the website hosts were expected to serve ('' when none is recorded). */
+  expected_publication: string;
+  /** Publication ids the site produced, from its publication history and publishing state. */
+  own_publications: string[];
+  /** Whether the history covers the publications that went to the host. */
+  history_complete: boolean;
+  /** Every Pages project the site published to. */
+  pages_projects: Array<{ account_id: string; project: string; hosting_group_id: string }>;
+}
+
+/** The site's publishing target and deploy history, as a release reads them. */
+async function readPublishingRecords(orgId: string, siteId: string) {
+  const store = getStore();
+  const [target, jobs] = await Promise.all([store.getDoc<PublishingTarget>(targetPath(orgId, siteId)), store.listDocs<DeployRecord>(paths.deploys(orgId, siteId))]);
+  return { target, jobs };
+}
+
+function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>, config: DomainConfiguration, target: PublishingTarget | null, jobs: DeployRecord[]): DomainReleaseSnapshot {
+  const hosts = domainReleaseHosts(orgId, siteId, site, config);
+  const own = ownPublications(jobs, config, target);
+  const primary = hosts.website[0];
+  const others = new Map<string, string>();
+  if (primary) {
+    for (const host of [...config.active?.redirect_hosts ?? [], ...config.published?.hosts.redirect_hosts ?? []]) others.set(host, primary);
+    for (const previous of config.previous_hosts ?? []) if (previous.host && !others.has(previous.host)) others.set(previous.host, previous.target_host || primary);
+    for (const host of hosts.website) others.delete(host);
+  }
+  return {
+    website_hosts: hosts.website, held_hosts: hosts.held, custom_hosts: hosts.custom,
+    redirect_hosts: [...others].map(([host, target]) => ({ host, target })),
+    expected_publication: config.published?.publication_id ?? target?.last_publication?.publication_id ?? '',
+    own_publications: own.ids, history_complete: own.complete,
+    pages_projects: publishedProjects(jobs, target),
+  };
+}
+
+/** Fresh observations of every host and every Pages project the snapshot names. Reads only. */
+async function observeSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, fetchImpl?: typeof fetch): Promise<Pick<DomainReleaseEvidence, 'observations' | 'pages'>> {
+  const observations = await Promise.all([
+    ...snapshot.website_hosts.map(host => observeWebsiteHost(host, snapshot.expected_publication, fetchImpl)),
+    ...snapshot.redirect_hosts.map(({ host, target }) => observeRedirectHost(host, target, snapshot.expected_publication, fetchImpl)),
+  ]);
+  const pages = await Promise.all(snapshot.pages_projects.map(ref => observePagesProject(orgId, ref, snapshot.custom_hosts)));
+  return { observations, pages };
+}
+
+/** Read what a later release check needs from the site's records while the site still exists. Writes nothing. */
+export async function snapshotDomainRelease(orgId: string, siteId: string, site: Site, config: DomainConfiguration): Promise<DomainReleaseSnapshot> {
+  const { target, jobs } = await readPublishingRecords(orgId, siteId);
+  return snapshotFrom(orgId, siteId, site, config, target, jobs);
+}
+
+const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+/**
+ * The release decision from a snapshot, with fresh public and Cloudflare
+ * observations: the same checks as releaseSiteDomain, for a site whose records
+ * are gone. Customer publishing, no traffic switch or publication can be in
+ * progress for a site that no longer exists here. Reads only; fails closed on
+ * a malformed snapshot (no Pages project proves nothing).
+ */
+export async function checkDomainReleaseSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, fetchImpl?: typeof fetch): Promise<DomainReleaseDecision> {
+  const clean: DomainReleaseSnapshot = {
+    website_hosts: strings(snapshot?.website_hosts), held_hosts: strings(snapshot?.held_hosts), custom_hosts: strings(snapshot?.custom_hosts),
+    redirect_hosts: Array.isArray(snapshot?.redirect_hosts) ? snapshot.redirect_hosts.filter(item => typeof item?.host === 'string' && typeof item?.target === 'string') : [],
+    expected_publication: typeof snapshot?.expected_publication === 'string' ? snapshot.expected_publication : '',
+    own_publications: strings(snapshot?.own_publications), history_complete: snapshot?.history_complete === true,
+    pages_projects: Array.isArray(snapshot?.pages_projects) ? snapshot.pages_projects.filter(ref => typeof ref?.account_id === 'string' && typeof ref?.project === 'string')
+      .map(ref => ({ account_id: ref.account_id, project: ref.project, hosting_group_id: typeof ref.hosting_group_id === 'string' ? ref.hosting_group_id : 'default' })) : [],
+  };
+  const evidence: DomainReleaseEvidence = {
+    publishing_mode: 'customer_git', website_hosts: clean.website_hosts, held_hosts: clean.held_hosts, custom_hosts: clean.custom_hosts,
+    traffic_switch_in_progress: false, publications_in_progress: [], observations: [], own_publications: clean.own_publications,
+    history_complete: clean.history_complete, pages: [],
+  };
+  if (clean.website_hosts.length) Object.assign(evidence, await observeSnapshot(orgId, clean, fetchImpl));
+  return decideDomainRelease(evidence);
+}
+
 /** Gather fresh evidence. Reads public responses and Cloudflare; writes nothing. */
 export async function gatherDomainReleaseEvidence(orgId: string, siteId: string, site: Site, config: DomainConfiguration, fetchImpl?: typeof fetch): Promise<DomainReleaseEvidence> {
   const hosts = domainReleaseHosts(orgId, siteId, site, config);
@@ -272,23 +366,12 @@ export async function gatherDomainReleaseEvidence(orgId: string, siteId: string,
     traffic_switch_in_progress: config.state === 'distributing', publications_in_progress: [], observations: [], own_publications: [], history_complete: false, pages: [],
   };
   if (base.publishing_mode === 'hosted' || !hosts.website.length) return base;
-  const store = getStore();
-  const [target, jobs] = await Promise.all([store.getDoc<PublishingTarget>(targetPath(orgId, siteId)), store.listDocs<DeployRecord>(paths.deploys(orgId, siteId))]);
+  const { target, jobs } = await readPublishingRecords(orgId, siteId);
   const owner = await targetOwner(orgId, siteId, target);
   base.publications_in_progress = [...new Set([...owner ? [owner] : [], ...activeMainJobs(jobs)])].sort();
-  const own = ownPublications(jobs, config, target);
-  base.own_publications = own.ids; base.history_complete = own.complete;
-  const expected = config.published?.publication_id ?? target?.last_publication?.publication_id ?? '';
-  const primary = hosts.website[0];
-  const others = new Map<string, string>();
-  for (const host of [...config.active?.redirect_hosts ?? [], ...config.published?.hosts.redirect_hosts ?? []]) others.set(host, primary);
-  for (const previous of config.previous_hosts ?? []) if (previous.host && !others.has(previous.host)) others.set(previous.host, previous.target_host || primary);
-  for (const host of hosts.website) others.delete(host);
-  base.observations = await Promise.all([
-    ...hosts.website.map(host => observeWebsiteHost(host, expected, fetchImpl)),
-    ...[...others].map(([host, target]) => observeRedirectHost(host, target, expected, fetchImpl)),
-  ]);
-  base.pages = await Promise.all(publishedProjects(jobs, target).map(ref => observePagesProject(orgId, ref, hosts.custom)));
+  const snapshot = snapshotFrom(orgId, siteId, site, config, target, jobs);
+  base.own_publications = snapshot.own_publications; base.history_complete = snapshot.history_complete;
+  Object.assign(base, await observeSnapshot(orgId, snapshot, fetchImpl));
   return base;
 }
 

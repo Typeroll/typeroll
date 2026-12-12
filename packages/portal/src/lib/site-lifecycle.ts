@@ -16,7 +16,7 @@
 // organization, admin) is the caller's job and differs only in how the
 // credential is read.
 
-import { ARCHIVED_SITE_MESSAGE, isArchivedSite, paths } from '@typeroll/shared';
+import { ARCHIVED_SITE_MESSAGE, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, paths, siteTransferFrozen } from '@typeroll/shared';
 import type { Site } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { generatedCloudflareNames } from './publishing/cloudflare-account-claims';
@@ -87,6 +87,8 @@ export async function changeSiteLifecycle(input: {
     return { status: 400, body: { error: "action must be 'archive' or 'restore'" } };
   }
 
+  // A site moving to another Organization keeps its state until the move has finished.
+  if (siteTransferFrozen(site)) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
   const archived = isArchivedSite(site);
   if (action === 'archive' && archived) return { status: 200, body: { status: 'archived', site: site.id } };
   if (action === 'restore' && !archived) return { status: 200, body: { status: 'active', site: site.id } };
@@ -117,7 +119,9 @@ export async function changeSiteLifecycle(input: {
       archived_by: actor,
       ...(reason ? { reason } : {}),
     };
-    await getStore().updateDoc(paths.site(ownerOrgId, site.id), { lifecycle });
+    // Conditional: a transfer freezing the site meanwhile wins, and archiving waits for it.
+    const won = await getStore().compareAndUpdateDoc<Site>(paths.site(ownerOrgId, site.id), current => !siteTransferFrozen(current), { lifecycle });
+    if (!won) return { status: 409, body: { error: SITE_TRANSFER_FROZEN_MESSAGE, code: 'site_transfer_in_progress' } };
     return { status: 200, body: { status: 'archived', site: site.id, message: ARCHIVED_SITE_MESSAGE } };
   }
 

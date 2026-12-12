@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paths } from "@typeroll/shared";
 import type { AnalyticsEvent, SiteApps } from "@typeroll/shared";
 import { makeTmpFixtures, resetDatastore } from "../helpers/tmp-fixtures";
@@ -54,6 +54,9 @@ describe("first-party Analytics events", () => {
   beforeEach(async () => {
     await resetDatastore();
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("stores an allowlisted funnel event without visitor identifiers", async () => {
     const token = await setup();
@@ -85,6 +88,25 @@ describe("first-party Analytics events", () => {
     expect(rows[0].attribution).not.toHaveProperty("email");
     expect(rows[0]).not.toHaveProperty("ip");
     expect(Date.parse(rows[0].expires_at)).toBeGreaterThan(Date.now());
+  });
+
+  it("stores nothing when a site transfer froze the site after the event was checked", async () => {
+    const token = await setup();
+    const { getStore } = await import("../../lib/datastore");
+    const store = getStore();
+    const original = store.compareAndReplaceDoc.bind(store);
+    let frozen = false;
+    vi.spyOn(store, "compareAndReplaceDoc").mockImplementation((async (path: string, ...rest: unknown[]) => {
+      if (!frozen && path.startsWith(`${paths.site(ORG, SITE)}/form_write_fences/`)) {
+        frozen = true;
+        await store.updateDoc(paths.site(ORG, SITE), { transfer: { id: "t-1", status: "executing", started_at: new Date().toISOString() } });
+      }
+      return (original as (...args: unknown[]) => Promise<boolean>)(path, ...rest);
+    }) as never);
+    const response = await post(token, { name: "booking_click", funnel_id: "booking", destination: "calendly", path: "/book/", attribution: {} });
+    expect(frozen).toBe(true);
+    expect(response.status).toBe(503);
+    expect(await store.listDocs(paths.analyticsEvents(ORG, SITE))).toEqual([]);
   });
 
   it("refuses an oversized body that declares no Content-Length", async () => {

@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret, isSecretCryptoConfigured } from '../secre
 import { resolveExtensionVersion } from '../extensions/resolution';
 import { callContractApp } from '../extensions/contract-calls';
 import { extensionIssuer } from '../extensions/auth';
-import { DeliveryError, readDelivery, sendApplicationEmail, type MailScope } from './delivery';
+import { DeliveryError, isSuppressedRecipient, readDelivery, sendApplicationEmail, type MailScope } from './delivery';
 import { ApplicationEmailQueues, EmailQueueError, emailQueuePath, type QueueDependencies, type ApplicationEmailQueue } from './queue';
 import { queueOptoutPath, queueRecipientDigest } from './optouts';
 import { readSiteEmailConfiguration } from './configuration';
@@ -56,8 +56,7 @@ export function applicationEmailQueues() {
       if (!configuration.connector) throw new EmailQueueError('Configure an authorized outgoing account in Site email settings before sending', 409);
       if ((await readOrganizationAccess(scope.orgId)).own_smtp && configuration.connector.type !== 'smtp') throw new EmailQueueError('Configure your own SMTP account before sending with free Cloud access', 409);
       if (await store.getDoc(queueOptoutPath(scope, queueRecipientDigest(scope, group, recipient)))) return 'suppressed';
-      const digest = hash(`${scope.orgId}\0${scope.siteId}\0${recipient.trim().toLowerCase()}`);
-      if (await store.getDoc(`${paths.site(scope.orgId, scope.siteId)}/mail_suppressions/${digest}`)) return 'suppressed';
+      if (await isSuppressedRecipient(scope, recipient)) return 'suppressed';
       const quota = await store.getDoc<{ total: number }>(`${paths.site(scope.orgId, scope.siteId)}/mail_bulk_quotas/${new Date().toISOString().slice(0, 10)}`);
       if ((quota?.total ?? 0) >= configuration.policy.daily_limit) return 'quota';
       const pacing = await store.getDoc<{ next_at: number }>(`${paths.site(scope.orgId, scope.siteId)}/mail_bulk_pacing/default`);

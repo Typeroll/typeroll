@@ -2,7 +2,7 @@ import { getSignedUrl, S3Client, GetObjectCommand, CopyObjectCommand, DeleteObje
 import { r2Endpoint } from '../r2-endpoint';
 import { copyWithTransferService } from '../media/remote-transfer';
 import { createHash, randomUUID } from 'node:crypto';
-import { paths, type Media, type Site } from '@typeroll/shared';
+import { paths, siteTransferFrozen, type Media, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { siteMediaPrefix } from '../media-keys';
 import { connectionSummary, getConnection, ConnectionError } from './connections';
@@ -19,6 +19,14 @@ const hash = (input: string | Uint8Array) => createHash('sha256').update(input).
 // pass over every Site, which is how an old queued request is recognized.
 const organizationPath = (orgId: string) => `publishing_media_migrations/${hash(orgId)}`;
 const sitePath = (orgId: string, siteId: string) => `publishing_media_migrations/${hash(`${orgId}\0${siteId}`)}`;
+/** Where the Organization's and each Site's migration job is stored (lib/media/site-media-work.ts reads them). */
+export const mediaMigrationPaths = { organization: organizationPath, site: sitePath };
+/**
+ * A Site moving to another Organization (siteTransferFrozen) keeps its
+ * library as it is: its migration waits this long, then looks again.
+ */
+export const SITE_TRANSFER_MIGRATION_WAIT_MS = 120_000;
+const siteFrozen = async (orgId: string, siteId: string) => siteTransferFrozen(await getStore().getDoc<Site>(paths.site(orgId, siteId)));
 type MigratingMedia = ImportingMedia;
 /** Automatic attempts per stored file before the migration skips it until someone retries. Pending imports follow IMPORT_RETRY_DELAYS_MS instead. */
 const FILE_ATTEMPTS = 3;
@@ -165,6 +173,8 @@ export async function retryMediaMigration(orgId: string) {
   const { enqueueMediaMigration } = await import('./media-migration-queue');
   for (const job of jobs) {
     const siteId = job.scope === 'site' ? job.site_id : undefined;
+    // A Site being transferred keeps its records as they are; retry it once the transfer has finished.
+    if (siteId && await siteFrozen(orgId, siteId)) continue;
     if (job.state === 'failed' || (job.state === 'complete' && siteId && ((job.failed_files ?? 0) > 0 || await hasSetAsideFiles(orgId, siteId)))) {
       if (siteId) {
         if (connection.cloudflare) await releaseFailedFiles(orgId, siteId, connection.cloudflare);
@@ -286,6 +296,8 @@ async function contentDocumentPaths(orgId: string, siteId: string) {
 
 /** Optimistic whole-document comparison preserves an edit made while references were being rewritten. */
 export async function rewriteMediaReferences(orgId: string, siteId: string, replacements: Map<string, string>) {
+  // A Site being transferred is not rewritten: report the rewrite as still pending.
+  if (await siteFrozen(orgId, siteId)) return false;
   const store = getStore(); let pending = false;
   for (const path of await contentDocumentPaths(orgId, siteId)) {
     const current = await store.getDoc<Record<string, unknown>>(path);
@@ -302,14 +314,29 @@ export async function rewriteMediaReferences(orgId: string, siteId: string, repl
 class MediaIntegrityError extends Error {}
 class MigrationLeaseLost extends Error {}
 
-/** A cursor and a lease bound every task; a retry reads only the unfinished part of the Site's library. */
+/**
+ * A cursor and a lease bound every task; a retry reads only the unfinished part of the Site's library.
+ * A Site being transferred is not touched: its job stays queued, with its cursor, until the transfer has finished.
+ */
 export async function runMediaMigrationBatch(orgId: string, siteId: string, maxFiles = 100, budgetMs = 45_000) {
   const store = getStore(); const path = sitePath(orgId, siteId); const lease = randomUUID();
+  const waitForTransfer = (release: (current: Migration) => boolean) => store.compareAndUpdateDoc<Migration>(path, release,
+    { state: 'queued', lease_id: null, lease_until: 0, retry_at: Date.now() + SITE_TRANSFER_MIGRATION_WAIT_MS });
+  if (await siteFrozen(orgId, siteId)) {
+    await waitForTransfer(current => ['queued', 'running'].includes(current.state) && current.lease_until < Date.now() && (current.retry_at ?? 0) <= Date.now());
+    return;
+  }
   await completeEmptySite(orgId, siteId, await store.getDoc<Migration>(path));
   const acquired = await store.compareAndUpdateDoc<Migration>(path,
     current => ['queued', 'running'].includes(current.state) && current.lease_until < Date.now() && (current.retry_at ?? 0) <= Date.now(),
     { state: 'running', lease_id: lease, lease_until: Date.now() + 120_000 });
   if (!acquired) return;
+  // A transfer freezes the Site, then waits while this lease is held (siteMediaWorkBusy).
+  // Looking again after taking the lease closes the gap between the two.
+  if (await siteFrozen(orgId, siteId)) {
+    await waitForTransfer(current => current.lease_id === lease);
+    return;
+  }
   const heartbeat = setInterval(() => { void store.compareAndUpdateDoc<Migration>(path, value => value.lease_id === lease && value.lease_until > Date.now(), { lease_until: Date.now() + 120000 }).catch(() => {}); }, 20000);
   heartbeat.unref();
   const deadline = Date.now() + budgetMs;

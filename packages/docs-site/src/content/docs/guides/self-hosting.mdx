@@ -544,6 +544,123 @@ The DNS log (`dns_audit`) is kept for two years. Like the site members' access
 history, each entry carries `delete_at`, and the store deletes it after that
 time without a TTL policy to configure (see [Site members](#site-members)).
 
+## Site transfers
+
+[Site transfers](../transfer-a-site/) work on a self-hosted installation without
+new variables. They use what you already have:
+
+- **The document store** must list a site's documents (`listTree`). The
+  Cloudflare profile's Durable Object store and the SQLite and fixture stores
+  do; on another store the inventory shows `store_cannot_enumerate` and nothing
+  can be transferred. With Durable Objects the site keeps its store object:
+  the receiving Organization's ownership row names the same object, and the
+  documents are rewritten in place.
+- **Account mail** (`ACCOUNT_EMAIL`) tells the receiving Organization's owners
+  and administrators about a proposal. Without it the proposal is still
+  created and listed under **Account › Site transfers**; the answer's
+  `notification.status` says `not_configured`.
+- **`FORMS_HMAC_SECRET`** signs the form, analytics and invite tokens that the
+  forwarding after a transfer accepts. Keep it (or `FORMS_HMAC_SECRET_PREVIOUS`)
+  stable while sites are being transferred.
+- **Media storage.** Every file a media or font record of the site names in
+  the sending Organization's own R2 storage is copied with the S3 API into the
+  receiving Organization's bucket, so both Organizations need working media
+  connections, and the sender's connection must read every bucket the records
+  name. Each file is hashed (sha256) while it is sent and compared with the
+  backup. Files in the installation's shared bucket are not copied. After the verification, the originals in the
+  sender's bucket are deleted, and the public copies once the receiver serves
+  the site; nothing is deleted from the installation's shared buckets, which
+  the receiver keeps using under the same keys.
+- **The backup** is written where packages are kept: the sending
+  Organization's own R2 storage, else the installation's private bucket
+  (`R2_PRIVATE_BUCKET`), else the document store, under
+  `private/site-transfer-backups/<transfer id>/`. It is deleted 30 days after
+  the transfer completes or is cancelled.
+- **Removing what served the published site** uses the sender's own
+  connections: its Cloudflare hosting connection for the Pages project, its
+  generated addresses, DNS records and Bulk Redirect entries, and its GitHub
+  App installation (Administration: write) for the generated repository.
+  Without them the items are reported as remaining, with what to do.
+
+The transfer's records expire on their own through `delete_at`, like the site
+members' access history ([Site members](#site-members)): the transfer history
+after two years, an export of deleted form submissions after 90 days. The
+forwarding record that keeps old tokens working lasts while the sender's
+deployment serves the site and is retired at the later of 30 days after the
+receiver first publishes and 7 days after that deployment was released; a
+record without data stays, and keeps the site's old id reserved in the sending
+Organization. Each form post (and each first-party analytics event) writes a short-lived marker
+(`form_write_fences`, expiring after two minutes, deleted after an hour through
+`delete_at`) beneath its site while it stores, so a transfer can wait for posts
+that started before the freeze; your store needs no change for it.
+
+A transfer moves in bounded parts (at most a few hundred document operations
+or 20 seconds per request), and each part is recorded, so an interrupted
+transfer continues where it stopped. A scheduled task (`site_transfer_run` in
+the scheduler you already run) continues an accepted or cancelled transfer by
+itself: 30 seconds after a part, two minutes after a wait that clears on its
+own (a running publication, unreachable storage), 30 minutes after a refusal
+that needs someone. The portal and the API run the next part at once on
+request. Past the point of no return, a transfer whose runs fail five times in
+a row (counting runs that stop on an unexpected error or make no progress), or
+once in a way a retry cannot fix, records `attention` with
+`needs_operator: true`, logs it as an error (`[site-transfer] transfer … needs
+an operator`) and keeps retrying; list such transfers with
+`listSiteTransfers({ needsOperator: true })`. After it has completed or been cancelled, a second task
+(`site_transfer_upkeep`) removes what is left in the sender, retries what
+could not be removed every six hours, delivers form posts still held (every five minutes while any is left, also
+after a cancellation), ends the forwarding and deletes the backup when its retention ends. Continuing a
+completed transfer runs the same task at once. With
+`TYPEROLL_SCHEDULED_WORK=hold`, the upkeep deletes no stored files.
+
+### Operator API and deployment hooks
+
+If you run an operator Worker bound to the portal Worker's `OperatorApi` entrypoint
+(`packages/portal/src/lib/operator-api`), `describe()` reports the feature
+`site_transfers` with these methods.
+Each names the acting administrator (`operator: { id, email }`); refusals by the
+transfer rules are results `{ ok: false, status, code, error, details }`, not
+errors:
+
+| Method                           | What it does                                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listSiteTransfers`              | `{ operator, orgId?, status?, needsOperator?, limit? }`: transfers of one Organization (either side) or all, newest first; `needsOperator: true` keeps those that need an operator.       |
+| `getSiteTransfer`                | `{ operator, transferId }`: the transfer, whether the site still matches it, and both Organizations' history.                                                                             |
+| `readSiteTransferInventory`      | `{ operator, orgId, siteId, targetOrgId, submissions? }`: the inventory an owner would read.                                                                                              |
+| `proposeSiteTransfer`            | `{ operator, authority, orgId, siteId, targetOrgId, submissions }`: propose on the sender's behalf; the receiver still accepts.                                                           |
+| `executeSiteTransfer`            | `{ operator, authority, transferId, newSiteId?, hostingGroupId? }`: execute a pending transfer the receiver has not accepted in Typeroll, then `continueSiteTransfer` until done.         |
+| `continueSiteTransfer`           | `{ operator, transferId }`: the next part of a transfer under way; on a completed one, the removal from the sender again.                                                                 |
+| `cancelSiteTransfer`             | `{ operator, transferId, reason }`: cancel a pending transfer, or roll back an executing one until access is revoked after the verification (`site_transfer_committed` later).            |
+| `confirmSiteTransferDomainMoved` | `{ operator, authority, transferId, domain }`: after completion, the sender's custom domains moved elsewhere (checked live); what served them is removed once the receiver has published. |
+
+`authority` is `{ reason, evidence: { kind, reference, note? } }`, where `kind`
+is `both_parties_approval` (both approved outside Typeroll) or
+`authority_decision`, and `reference` says where the evidence is kept. Both
+land in the transfer history of the two Organizations. Executing is refused
+when the site changed since the proposal (`site_transfer_inventory_changed`):
+the parties approved that inventory, not whatever the site holds now. Every
+other rule (the blockers, a free site id, the receiver's media storage, the
+freeze and the wait for running publications and media work) applies as in
+the portal.
+
+A deployment that keeps its own records per Organization and site registers a
+hook from its Worker entry, which runs after the documents have moved and
+before the site is unfrozen:
+
+```ts
+import { registerSiteTransferHook } from "./lib/site-transfer/hooks";
+
+registerSiteTransferHook("my-records", async (event) => {
+  // event: { transfer_id, from: { org_id, site_id }, to: { org_id, site_id },
+  //          uid, installations: [{ id, extension_id, developer_org_id }], completed_steps }
+  // Re-key your records from `from` to `to`. Must be idempotent: a failed or
+  // interrupted transfer calls it again with the same event.
+});
+```
+
+A hook that throws stops the transfer at that step (503
+`site_transfer_hook_failed`, retryable); continuing calls it again.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:

@@ -288,6 +288,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="UserCheck" /></span>
               <span>Site access</span>
             </a>}
+            {canManageOrganizationPeople && <a href="/app/settings/transfers" class:list={["app-sidebar__link", isActive('/app/settings/transfers', true) && "app-sidebar__link--active"]}>
+              <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowLeftRight" /></span>
+              <span>Site transfers</span>
+            </a>}
             {!siteOnly && serviceAccess && serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="ShieldCheck" /></span>
               <span>Organization access</span>

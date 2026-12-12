@@ -4,7 +4,7 @@
 // Cloudflare.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { paths } from '@typeroll/shared';
+import { paths, type Site } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { domainHostClaimPath, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration, type DomainHostClaim } from '../../lib/publishing/domain-config';
@@ -19,7 +19,7 @@ vi.mock('../../lib/net/safe-fetch', async load => ({
 const cloudflare = vi.hoisted(() => ({ provider: vi.fn() }));
 vi.mock('../../lib/publishing/cloudflare-oauth', () => ({ cloudflareClient: async () => cloudflare.provider }));
 
-import { decideDomainRelease, releaseSiteDomain, type DomainReleaseEvidence } from '../../lib/publishing/domain-release';
+import { checkDomainReleaseSnapshot, decideDomainRelease, releaseSiteDomain, snapshotDomainRelease, type DomainReleaseEvidence } from '../../lib/publishing/domain-release';
 import { servedCustomDomain } from '../../lib/site-lifecycle';
 import { ProviderError } from '../../lib/publishing/providers.mjs';
 
@@ -364,5 +364,49 @@ describe('releaseSiteDomain', () => {
     await store().setDoc(`${paths.site(ORG, SITE)}/publishing_origins/o4`, { origin: 'https://preview.other.example', expires_at: null });
     expect(await confirm()).toMatchObject({ released: false, removed_origins: ['https://typeroll.com'] });
     expect((await store().listDocs<{ origin: string }>(`${paths.site(ORG, SITE)}/publishing_origins`)).map(item => item.origin)).toEqual(['https://preview.other.example']);
+  });
+  it('checks a snapshot taken while the site existed, with fresh observations, after the site is gone', async () => {
+    const site = (await store().getDoc<Site>(paths.site(ORG, SITE)))!;
+    const snapshot = await snapshotDomainRelease(ORG, SITE, site, (await store().getDoc<DomainConfiguration>(configPath))!);
+    expect(snapshot).toMatchObject({ website_hosts: ['typeroll.com'], held_hosts: ['media.typeroll.com', 'site-old.sites.example', 'typeroll.com', 'www.typeroll.com'],
+      redirect_hosts: [{ host: 'www.typeroll.com', target: 'typeroll.com' }, { host: 'site-old.sites.example', target: 'typeroll.com' }],
+      expected_publication: own, own_publications: [own], history_complete: true, pages_projects: [{ account_id: 'acc', project: 'tr-org-site', hosting_group_id: 'default' }] });
+    // It is stored as JSON and read back.
+    const stored = JSON.parse(JSON.stringify(snapshot));
+    expect(stored).toEqual(snapshot);
+    // The transfer deletes the site with its settings, publishing target and deploy history.
+    await store().deleteTree(paths.site(ORG, SITE));
+
+    // A host that still serves one of the site's publications is refused.
+    network.respond = url => url.pathname === marker ? Response.json({ id: own }) : new Response(null, { headers: { 'x-typeroll-publication': own } });
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toMatchObject({ allowed: false, code: 'domain_still_serving_site', host: 'typeroll.com' });
+    // So is a redirect host that still answers with one.
+    network.respond = url => url.hostname === 'www.typeroll.com' ? Response.json({ id: own }, { headers: { 'x-typeroll-publication': own } }) : foreignPublication(url);
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toMatchObject({ allowed: false, code: 'domain_still_serving_site', host: 'www.typeroll.com' });
+
+    // Served elsewhere, but still attached to the source's Pages project: refused.
+    network.respond = foreignPublication;
+    const project = (domains: Array<{ name: string; status: string }>) => async (route: string, options?: { method?: string }) => {
+      if (options?.method && options.method !== 'GET') throw new Error(`unexpected Cloudflare write ${options.method} ${route}`);
+      if (route === '/accounts/acc/pages/projects') return [{ name: 'tr-org-site' }];
+      if (route === '/accounts/acc/pages/projects/tr-org-site') return { name: 'tr-org-site' };
+      if (route === '/accounts/acc/pages/projects/tr-org-site/domains') return domains;
+      throw new Error(`unexpected Cloudflare read ${route}`);
+    };
+    cloudflare.provider.mockImplementation(project([{ name: 'tr-org-site.pages.dev', status: 'active' }, { name: 'typeroll.com', status: 'active' }]));
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toMatchObject({ allowed: false, code: 'pages_domain_attached', host: 'typeroll.com' });
+    // Served elsewhere and no longer attached: allowed.
+    cloudflare.provider.mockImplementation(project([{ name: 'tr-org-site.pages.dev', status: 'active' }]));
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toEqual({ allowed: true, nothing_held: false });
+    cloudflare.provider.mockImplementation(projectGone);
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toEqual({ allowed: true, nothing_held: false });
+    // A host that does not answer proves nothing; a snapshot without Pages projects proves nothing either.
+    network.respond = () => { throw new TypeError('fetch failed'); };
+    expect(await checkDomainReleaseSnapshot(ORG, stored)).toMatchObject({ allowed: false, code: 'domain_release_inconclusive' });
+    network.respond = foreignPublication;
+    expect(await checkDomainReleaseSnapshot(ORG, { ...stored, pages_projects: [] })).toMatchObject({ allowed: false, code: 'pages_domain_unreadable' });
+    expect(await checkDomainReleaseSnapshot(ORG, { ...stored, history_complete: false })).toMatchObject({ allowed: false, code: 'domain_release_unproven' });
+    // Only reads reached Cloudflare.
+    for (const [, options] of cloudflare.provider.mock.calls) expect(options?.method ?? 'GET').toBe('GET');
   });
 });

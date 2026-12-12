@@ -173,7 +173,24 @@ maps to one HTTP endpoint; the actual logic runs in the customer's portal
   confirms that inventory for this site — `delete_site` with its
   `confirm.body`. A 202 `in_progress` means call again with the same
   arguments. Tell the owner about the `untouched` resources (Git repository,
-  hosting project that keeps serving, DNS). `get_site` reports `lifecycle.status` and
+  hosting project that keeps serving, DNS). Moving a site to another
+  Organization is also two-party: an owner of the owning organization reads
+  `get_site_transfer_inventory` (moves, stays, revoked, needs_reconnect,
+  blockers, digest; the owner chooses whether form submissions `follow` or
+  are exported then deleted) and, after confirming it, calls
+  `create_site_transfer`; an owner or administrator of the receiving
+  organization reads `get_site_transfer` and, after confirming, calls
+  `accept_site_transfer`, then `continue_site_transfer` while it answers 202.
+  Never accept or propose for a person who has not confirmed. The site is
+  frozen while it moves: Typeroll backs it up (kept 30 days, the sender
+  downloads it; `get_site_transfer_backup`), copies it, verifies the copy and
+  only then removes it from the sender. A failed verification removes
+  nothing; continuing copies and verifies again. What serves the published
+  site stays with the sender until the receiver serves it; when the sender's
+  custom domain moved elsewhere, its owner confirms with
+  `confirm_site_transfer_domain_moved`. Report `cleanup` items with status
+  `remaining` and their instructions to the sender; never call it clean
+  unless `cleanup.status` is `clean`. `get_site` reports `lifecycle.status` and
   `ai_scripts_enabled`; `get_media_upload_status` is the upload pre-flight
   the portal media library shows.
 - **Demo sites.** A demo site is a site built quickly to publish and show a
@@ -1400,7 +1417,7 @@ preview.
 | **Guide + skills (playbook)** | `read_guide` (returns this whole guide — the bridge for hosted clients that can't read it off disk), `list_skills`, `read_skill` — the bundled `tr-*.md` recipes (incl. `tr-responsive` for per-breakpoint layout). Call `list_skills` first when a task looks like "build / migrate / redesign a site", then `read_skill name=…`. No API key or site context needed. |
 | **Discovery** | `get_site`, `create_site`, `create_site_and_migrate`, `create_site_and_plan` (org-scoped key only — see below), `update_site` (incl. `ai_scripts_enabled`, admin), `list_versions`, `read_site_settings` |
 | **Demo sites** | `create_site` with `kind: "demo"`, `list_sites` with `kind` (`site` or `demo`), `promote_demo_site` (turns a demo into an ordinary site; owner-organization admin, irreversible). |
-| **Site lifecycle** | `archive_site`, `restore_site`, `release_publishing_domain` (a custom domain the site provably no longer serves; datastore-only), `purge_site_media` (archived sites only, irreversible). Owner-organization admin, as in the portal. `get_site_deletion_inventory`, `delete_site` (archived sites only, permanent; an organization owner's own connection, after the owner confirms the inventory). |
+| **Site lifecycle** | `archive_site`, `restore_site`, `release_publishing_domain` (a custom domain the site provably no longer serves; datastore-only), `purge_site_media` (archived sites only, irreversible). Owner-organization admin, as in the portal. `get_site_deletion_inventory`, `delete_site` (archived sites only, permanent; an organization owner's own connection, after the owner confirms the inventory). `get_site_transfer_inventory`, `create_site_transfer` (an owner's own connection), `list_site_transfers`, `get_site_transfer`, `accept_site_transfer`, `continue_site_transfer`, `decline_site_transfer`, `cancel_site_transfer`, `get_site_transfer_backup`, `confirm_site_transfer_domain_moved` (owners and administrators, personal connection; each step after the person confirms). |
 | **Workflows** | `list_workflows`, `start_workflow` (write; `rebuild_deploy` admin), `get_workflow`, `approve_workflow` (only `paused_for_review`, with the user's consent), `cancel_workflow` |
 | **Access** | `list_api_keys`, `revoke_api_key` (site admin), `list_organization_api_keys`, `revoke_organization_api_key` (organization key; new keys are created only in the portal), `list_site_shares`, `share_site`, `update_site_share`, `revoke_site_share` (site admin), `create_organization_invite`, `list_organization_invites`, `revoke_organization_invite` (organization key), `read_organization_ai_settings`, `set_organization_ai_key`, `remove_organization_ai_key`, `set_organization_ai_site_access` (the portal AI chat's own key and Sites; organization key) |
 | **Organization publishing** | `read_organization_publishing_connections`, `diagnose_organization_github_connection`, `diagnose_organization_cloudflare_connection`, `disconnect_organization_publishing_provider`, `connect_organization_cloudflare`, `prepare_organization_media_storage`, `save_organization_media_access`, plus builds, Hosting Groups, domains and media migration tools (organization key) |

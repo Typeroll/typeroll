@@ -3,6 +3,7 @@ import { domainToASCII } from 'node:url';
 import { paths } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from './connections';
+import { retainedServing, retainedServingHolds } from '../site-transfer/forwarding';
 
 export interface PublicationHosts {
   website_host: string | null;
@@ -304,6 +305,16 @@ export function domainHostClaimPath(orgId: string, host: string): string {
 
 type ClaimHolder = DomainHostClaim['holders'][number];
 
+/**
+ * The domain settings a site transferred to another Organization held here, while the source deployment still
+ * serves them (its forwarding hold's serving snapshot, until the transfer releases it); null otherwise. Its hosts
+ * stay held: another site of this Organization cannot take a host the source deployment still answers on.
+ */
+async function servingDomainConfig(orgId: string, siteId: string): Promise<DomainConfiguration | null> {
+  const serving = await retainedServing(orgId, siteId);
+  return (serving?.domain_config as unknown as DomainConfiguration | null | undefined) ?? null;
+}
+
 /** Claim every added host for this site, or claim none and throw domain_host_in_use. Returns the claims written. */
 async function claimDomainHosts(orgId: string, siteId: string, added: Array<[HostField, string]>, prefix: string): Promise<Array<{ host: string; claim_id: string }>> {
   const byHost = new Map<string, HostField[]>();
@@ -334,7 +345,7 @@ async function claimDomainHost(orgId: string, siteId: string, host: string, fiel
         holders.push(holder);
         continue;
       }
-      const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, holder.site_id));
+      const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, holder.site_id)) ?? await servingDomainConfig(orgId, holder.site_id);
       const theirs = other ? siteDomainHosts(other) : null;
       if (!theirs || !holdsHost(theirs, host)) continue; // Released: the site no longer holds the host.
       const field = fields.find(item => conflictsWithHeld(theirs, item, host, prefix));
@@ -408,13 +419,22 @@ async function settleDomainHostClaims(orgId: string, siteId: string, claims: Arr
 async function assertHostsUnusedByOtherSites(orgId: string, siteId: string, added: Array<[HostField, string]>, prefix: string) {
   if (!added.length) return;
   const store = getStore();
-  for (const site of await store.listDocs(paths.sites(orgId))) {
-    if (site.id === siteId) continue;
-    const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, site.id));
-    if (!other) continue;
+  const live = new Set<string>();
+  const refuse = (other: DomainConfiguration) => {
     const theirs = siteDomainHosts(other);
     const conflict = added.find(([field, host]) => conflictsWithHeld(theirs, field, host, prefix));
     if (conflict) throw hostInUse(conflict[1], conflict[0]);
+  };
+  for (const site of await store.listDocs(paths.sites(orgId))) {
+    live.add(site.id);
+    if (site.id === siteId) continue;
+    const other = await store.getDoc<DomainConfiguration>(siteDomainConfigPath(orgId, site.id));
+    if (other) refuse(other);
+  }
+  // A transferred site's source deployment still serves the hosts its snapshot holds.
+  for (const hold of await retainedServingHolds(orgId)) {
+    if (hold.site_id === siteId || live.has(hold.site_id) || !hold.serving?.domain_config) continue;
+    refuse(hold.serving.domain_config as unknown as DomainConfiguration);
   }
 }
 

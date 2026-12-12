@@ -1,7 +1,3 @@
-import {completeRequiredActions,hasRequiredActions,pendingCompletion} from '../../../lib/forms/required-completion';
-import {liveOptions} from '../../../lib/extensions/form-contract';
-import { recordFormConversion } from '../../../lib/forms/conversions';
-import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/organization-access';
 // Public form submission endpoint.
 //
 // This is the only unauthenticated write endpoint in the API. Static customer
@@ -31,6 +27,11 @@ import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/
 // Forms in portal previews post nothing (the runtime simulates them); a
 // request carrying their `_preview` marker is refused before any check.
 //
+// While a site transfer runs, the site is frozen: a post passes the same
+// checks and is held by the transfer instead of being stored, then
+// delivered through the same pipeline (lib/forms/steps-pipeline.ts) once the
+// move has finished (lib/site-transfer/held-posts.ts).
+//
 // Visitor-facing messages are in the site's language (sv or en, see
 // formMessage), read from the site settings once the token names the site.
 // Refusals before that (payload size, the per-IP limit, a missing or
@@ -50,38 +51,31 @@ import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/
 //     sanitizer strips inline <script> from customer HTML, so a plain
 //     <form method="POST"> must work without any client-side code.
 
+
 import type { APIRoute } from 'astro';
 import { getStore } from '../../../lib/datastore';
-import { paths, safeFormRedirectUrl, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, languageDirection, buildFormConversion, postedAttribution, sanitizeAttribution } from '@typeroll/shared';
-import type { Form, Site } from '@typeroll/shared';
-import { completedRetentionFields, consentRecords, isExpiredPartial, partialExpiryFields, siteSubmissionRetentionDays, spamRetentionFields } from '../../../lib/form-submissions';
+import { assertOrganizationAccess, OrganizationAccessError } from '../../../lib/organization-access';
+import { paths, FORM_PREVIEW_FIELD, FORM_PREVIEW_UPGRADE_FIELD, formMessage, collectStepFields, MAIN_VERSION_ID } from '@typeroll/shared';
+import type { Site } from '@typeroll/shared';
+import { siteTransferFrozen } from '@typeroll/shared';
+import { siteForToken } from '../../../lib/site-transfer/forwarding';
 import {
   verifyFormToken,
   isFormsSigningConfigured,
   verifyPow,
-  signFormState,
   verifyFormState,
 } from '../../../lib/forms-signing';
 import { rateLimit, clientAddress, rateLimitAddress } from '../../../lib/rate-limit';
-import {
-  collectStepFields,
-  getStep,
-  nextStep,
-  validateFieldValues,
-  normalizeFormAnswers,
-  defaultErrorMessage,
-  buildCoreBlockRegistry,
-  renderBlocks,
-  MAIN_VERSION_ID,
-} from '@typeroll/shared';
-import { formStepBodyHtml, formStepPath, resolveRenderVersion } from '@typeroll/shared';
-import type { BlockType, FormStep } from '@typeroll/shared';
-import { sanitizeBody } from '../../../lib/sanitize';
 import { BodyTooLargeError, parseFormBody, parseJsonBody, readBoundedBody } from '../../../lib/forms/request-body';
-import { contentFilterEnabled, enforceTurnstileForForm, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTicketTurnstile, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
-import { cleanHiddenAnswer, honeypotFilled, rawAnswerError, scoreSubmission, type SpamReason } from '@typeroll/shared';
-import type { FormSubmissionSpam, SiteVersion } from '@typeroll/shared';
+import { contentFilterEnabled, TURNSTILE_RESPONSE_FIELD, turnstileForForm, verifyTicketTurnstile, verifyTurnstileResponse } from '../../../lib/forms/turnstile';
+import { honeypotFilled, type SpamReason } from '@typeroll/shared';
+import type { Form, SiteVersion } from '@typeroll/shared';
 import { TICKET_MAX_AGE_MS, TICKET_MIN_AGE_MS, verifyFormTicket, type FormTicketParts } from '../../../lib/forms-signing';
+import { corsHeaders, handleStepsMode, isAppTargetedForm, jsonCors, respond, siteLanguage } from '../../../lib/forms/steps-pipeline';
+
+// The pipeline lives in lib/forms/steps-pipeline.ts so held form posts can be
+// replayed after a site transfer; these stay importable from the route.
+export { answerShapeError, isAppTargetedForm, postedStep, runFormGate } from '../../../lib/forms/steps-pipeline';
 
 const RATE_LIMIT_PER_IP = 30;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
@@ -91,33 +85,6 @@ const RATE_LIMIT_NO_POW = 5;
 // Per-form ceiling protects the shared service from one hot/abused form.
 const RATE_LIMIT_PER_FORM = 120;
 const MAX_BODY_BYTES = 64 * 1024;
-const MIN_STEP_INTERVAL_MS = 1500;
-// One answer's ceiling when its field declares no `max`; a checkbox group's
-// list is capped separately. Only primitives (and lists of them for
-// repeated keys) are answers; objects never reach validation or storage.
-const MAX_ANSWER_CHARS = 10_000;
-const MAX_ANSWER_ITEMS = 200;
-
-// The confirmation and error pages show customer-authored rich text
-// (success_message) on whichever origin received the POST, which may be the
-// portal itself. Sandbox them as an opaque origin without scripts, so even
-// markup that slips past the sanitizer can neither run nor reach cookies or
-// same-origin APIs. User-activated top-level navigation keeps the back link
-// working.
-const HTML_PAGE_HEADERS = {
-  'Content-Security-Policy':
-    "sandbox allow-top-navigation-by-user-activation allow-popups; default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'Cache-Control': 'no-store',
-};
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Max-Age': '86400',
-};
 
 export const OPTIONS: APIRoute = () => new Response(null, { status: 204, headers: corsHeaders });
 
@@ -228,9 +195,23 @@ export const POST: APIRoute = async (context) => {
   if (!parts) {
     return respond(wantsHtml, { error: formMessage('invalid_token', lang) }, 403, backUrl, lang);
   }
-  const { orgId, siteId, formId } = parts;
+  const { formId } = parts;
+  // A transferred site's source keeps serving its pages until the target
+  // publishes; their tokens still name the old Organization and site, and
+  // forwarding continues with the site where it is now (lib/site-transfer).
+  const located = await siteForToken<Site>(parts.orgId, parts.siteId);
+  const orgId = located?.orgId ?? parts.orgId;
+  const siteId = located?.siteId ?? parts.siteId;
+  /** True when a signed ticket or continuation names this site, by its token's identity or its current one. */
+  const sameSite = (signed: { orgId: string; siteId: string }) =>
+    (signed.orgId === orgId && signed.siteId === siteId) || (signed.orgId === parts.orgId && signed.siteId === parts.siteId);
   const store = getStore();
   lang = await siteLanguage(store, orgId, siteId);
+  // While a site transfer runs, the site is frozen: a post passes every
+  // check below as usual and is then held by the transfer instead of being
+  // written beneath the site, and delivered once the move has finished
+  // (lib/site-transfer/held-posts.ts).
+  const frozen = located && siteTransferFrozen(located.site) ? located.site.transfer! : null;
   try { await assertOrganizationAccess(orgId, 'forms'); }
   catch (error) {
     if (!(error instanceof OrganizationAccessError)) throw error;
@@ -253,7 +234,7 @@ export const POST: APIRoute = async (context) => {
   // step) or the signed continuation of one of its submissions buys the same
   // budget. Tickets have their own per-address limit (api/forms/ticket.ts).
   const signedFor = (parts: { orgId: string; siteId: string; formId: string } | null) =>
-    parts !== null && parts.orgId === orgId && parts.siteId === siteId && parts.formId === formId;
+    parts !== null && sameSite(parts) && parts.formId === formId;
   const hasTicketOrState = signedFor(verifyFormTicket(data._ticket))
     || (typeof data._state === 'string' && data._state !== '' && signedFor(verifyFormState(data._state)));
   if (!hasPow && !hasTicketOrState) {
@@ -299,6 +280,7 @@ export const POST: APIRoute = async (context) => {
   const continuing = (typeof data._state === 'string' && data._state !== '') || typeof data._retry === 'string';
   const protocol: SpamReason[] = [];
   let ticket: FormTicketParts | null = null;
+  let enforceTurnstile: string | null = null;
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
   if (!continuing) {
     const refuse = (key: 'spam_check_required' | 'spam_check_failed' | 'bad_state' | 'too_fast', code: string = key, status = 403) => {
@@ -308,7 +290,7 @@ export const POST: APIRoute = async (context) => {
     };
     if (typeof postedTicket === 'string' && postedTicket) {
       ticket = verifyFormTicket(postedTicket);
-      if (!ticket || ticket.orgId !== orgId || ticket.siteId !== siteId || ticket.formId !== formId) return refuse('bad_state', 'ticket_invalid');
+      if (!ticket || !sameSite(ticket) || ticket.formId !== formId) return refuse('bad_state', 'ticket_invalid');
       const age = Date.now() - ticket.iat;
       // Sooner than any person fills a form in. The runtime waits this out itself.
       if (age < TICKET_MIN_AGE_MS) return refuse('too_fast', 'too_fast', 429);
@@ -336,7 +318,8 @@ export const POST: APIRoute = async (context) => {
           const check = await verifyTurnstileResponse(turnstile.secret, turnstileAnswer, address);
           if (check.result === 'invalid') return refuse('spam_check_failed');
           if (check.result === 'unavailable') console.warn(`[forms] Turnstile verification unavailable for site ${siteId} form ${formId} (${check.codes.join(',')}); accepted without it.`);
-          else if (!turnstile.enforced) await enforceTurnstileForForm(orgId, siteId, formId, turnstile.siteKey);
+          // Enforcing writes beneath the site: under the post's write fence, and not while it is frozen.
+          else if (!turnstile.enforced && !frozen) enforceTurnstile = turnstile.siteKey;
         } else if (turnstile.enforced) protocol.push('turnstile_missing');
       }
     }
@@ -344,108 +327,11 @@ export const POST: APIRoute = async (context) => {
   // Any form step's honeypot, named after fields the form does not have.
   const allFieldNames = form.steps.flatMap((step) => collectStepFields(step.blocks).map((field) => field.name));
   if (honeypotFilled(data, allFieldNames)) protocol.push('honeypot');
-  return handleStepsMode({ request, form, orgId, siteId, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
-    protocol, ticket, contentFilter: contentFilterEnabled(site) });
+  return handleStepsMode({ request, form, orgId, siteId, sameSite, formId, data, wantsHtml, wantsProtocol, backUrl, lang, ip: address, userAgent: request.headers.get('user-agent'),
+    protocol, ticket, contentFilter: contentFilterEnabled(site),
+    identity: { orgId: parts.orgId, siteId: parts.siteId }, enforceTurnstile,
+    held: frozen ? { transferId: frozen.id, identity: { orgId: parts.orgId, siteId: parts.siteId } } : null });
 };
-
-/** True for forms that post to an installed app or Extension instead of the submissions collector. */
-export function isAppTargetedForm(form: Pick<Form, 'target'>): boolean {
-  const target = form.target as Record<string, unknown> | undefined | null;
-  return Boolean(target && typeof target === 'object' && (target.installation_id || target.app));
-}
-
-/**
- * Shape check for one posted answer before it is normalized, validated or
- * stored: a primitive, or a list of primitives (repeated keys, checkbox
- * groups), within the length ceilings. Returns a field error code.
- */
-export function answerShapeError(field: { type?: string; max?: number }, value: unknown): 'pattern' | 'max' | null {
-  // A shorter declared `max` is enforced (after trimming) by validateFieldValues.
-  const limit = field.type !== 'number' && typeof field.max === 'number' && Number.isFinite(field.max)
-    ? Math.max(field.max, MAX_ANSWER_CHARS) : MAX_ANSWER_CHARS;
-  const one = (v: unknown): 'pattern' | 'max' | null => {
-    if (v === null || typeof v === 'boolean') return null;
-    if (typeof v === 'number') return Number.isFinite(v) ? null : 'pattern';
-    if (typeof v === 'string') return v.length > limit ? 'max' : null;
-    return 'pattern';
-  };
-  if (Array.isArray(value)) {
-    if (value.length > MAX_ANSWER_ITEMS) return 'max';
-    for (const item of value) { const error = one(item); if (error) return error; }
-    return null;
-  }
-  return one(value);
-}
-
-// Post-submission actions now dispatch through the shared registry in
-// lib/forms/actions.ts, so a form can combine core actions with ones an app
-// contributes. Kept as a thin local wrapper because callers pass orgId/siteId
-// positionally.
-/** Pre-submit veto. Returns a reason when the submission must be refused. */
-export async function runFormGate(
-  orgId: string,
-  siteId: string,
-  form: Form,
-  data: Record<string, unknown>,
-  lang?: string,
-): Promise<string | null> {
-  const { runBeforeActions } = await import('../../../lib/forms/actions');
-  const res = await runBeforeActions(form, { orgId, siteId, data, subject: { kind: 'submission' } }, lang);
-  return res.ok ? null : res.reason;
-}
-
-async function runFormActions(
-  orgId: string,
-  siteId: string,
-  form: Form,
-  data: Record<string, unknown>,
-  submissionId: string,
-) {
-  const { runFormActions: run } = await import('../../../lib/forms/actions');
-  await run(form, { orgId, siteId, formId: form.id, data, subject: { kind: 'submission', id: submissionId } });
-}
-
-function jsonCors(data: unknown, status = 200, extra: Record<string, string> = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      ...corsHeaders,
-      ...extra,
-    },
-  });
-}
-
-interface SubmitOutcome {
-  code?: string;
-  success?: boolean;
-  message?: string;
-  error?: string;
-  errors?: string[];
-}
-
-function respond(
-  wantsHtml: boolean,
-  outcome: SubmitOutcome,
-  status = 200,
-  backUrl: string | null = null,
-  lang = 'en',
-  extra: Record<string, string> = {}
-) {
-  if (!wantsHtml) return jsonCors(outcome, status, extra);
-  return htmlPage(outcome, status, backUrl, lang, extra);
-}
-
-/** The site's language for visitor-facing messages; English when unset. */
-async function siteLanguage(store: ReturnType<typeof getStore>, orgId: string, siteId: string): Promise<string> {
-  try {
-    const settings = await store.getDoc<{ language?: string }>(paths.settings(orgId, siteId));
-    if (typeof settings?.language === 'string' && settings.language) return settings.language;
-    const site = await store.getDoc<{ language?: string }>(paths.site(orgId, siteId));
-    if (typeof site?.language === 'string' && site.language) return site.language;
-  } catch { /* en */ }
-  return 'en';
-}
 
 /**
  * The visitor's preferred language from Accept-Language, for refusals sent
@@ -467,413 +353,4 @@ function safeReferer(referer: string | null): string | null {
     /* malformed — drop */
   }
   return null;
-}
-
-// The submit endpoint is not the site's origin, so a root-relative redirect
-// resolves against the page the visitor came from; without one it is skipped
-// and the confirmation page shows instead.
-function noScriptRedirect(target: string | undefined, backUrl: string | null): string | null {
-  const safe = safeFormRedirectUrl(target);
-  if (!safe) return null;
-  if (!safe.startsWith('/')) return safe;
-  if (!backUrl) return null;
-  try { return new URL(safe, backUrl).href; } catch { return null; }
-}
-
-// Minimal self-contained confirmation/error page for no-JS form posts, in
-// the site's language: the customer's success_message and field labels, our
-// messages and the page title. The back link shows only the site's hostname.
-function htmlPage(
-  outcome: SubmitOutcome,
-  status: number,
-  backUrl: string | null,
-  lang: string,
-  extra: Record<string, string> = {}
-) {
-  const ok = Boolean(outcome.success);
-  const heading = ok ? '&#10003;' : '&#9888;';
-  const lines = ok
-    ? [outcome.message ?? formMessage('thanks', lang)]
-    : (outcome.errors ?? [outcome.error ?? formMessage('failed', lang)]);
-  const back = backUrl
-    ? `<p><a href="${escapeHtml(backUrl)}">${languageDirection(lang) === 'rtl' ? '&rarr;' : '&larr;'} ${escapeHtml(new URL(backUrl).hostname)}</a></p>`
-    : '';
-  const html = `<!doctype html>
-<html lang="${escapeHtml(lang)}"${languageDirection(lang) === 'rtl' ? ' dir="rtl"' : ''}>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${escapeHtml(formMessage(ok ? 'page_ok' : 'page_error', lang))}</title>
-<style>
-  body{font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#f7f7f5;color:#1a1a1a}
-  main{max-width:28rem;padding:2.5rem;background:#fff;border-radius:0.75rem;box-shadow:0 1px 4px rgba(0,0,0,0.08);text-align:center}
-  .mark{font-size:2rem;line-height:1;margin-bottom:0.75rem;color:${ok ? '#15803d' : '#b91c1c'}}
-  p{margin:0.5rem 0}
-  a{color:inherit}
-</style>
-</head>
-<body>
-<main>
-  <div class="mark">${heading}</div>
-  ${ok
-    // success_message is authored rich text, rendered like the scripted path.
-    ? `<div>${sanitizeBody(lines[0])}</div>`
-    : lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('\n  ')}
-  ${back}
-</main>
-</body>
-</html>`;
-  return new Response(html, {
-    status,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', ...corsHeaders, ...extra, ...HTML_PAGE_HEADERS },
-  });
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
-// ─── Forms 2.0 steps-mode pipeline ────────────────────────────────────────
-//
-// One POST per step. The continuation (`_state`, HMAC-signed) carries the
-// submission id + last completed step; values accumulate on one partial
-// submission doc that flips to complete on the last step. The v1 JSON
-// protocol (docs/plans/forms-funnels.md) answers fetch clients; plain
-// no-JS POSTs get the legacy HTML page after step 1 (documented v1 cut:
-// later steps need the runtime).
-
-interface StepsCtx {
-  request: Request;
-  form: Form;
-  orgId: string;
-  siteId: string;
-  formId: string;
-  data: Record<string, unknown>;
-  wantsHtml: boolean;
-  wantsProtocol: boolean;
-  backUrl: string | null;
-  /** The site's language for visitor-facing messages. */
-  lang: string;
-  /** For the optional Conversions API send only; never stored. */
-  ip?: string | null;
-  userAgent?: string | null;
-  /** Spam signals from how this step was sent. */
-  protocol: SpamReason[];
-  /** The first step's ticket, used once its step is stored. */
-  ticket: FormTicketParts | null;
-  /** The site's content filter (form_spam_filter). */
-  contentFilter: boolean;
-}
-
-async function handleStepsMode(ctx: StepsCtx): Promise<Response> {
-  const { form, orgId, siteId, formId, data, lang } = ctx;
-  const store = getStore();
-  const protocolJson = (body: unknown, status = 200) =>
-    jsonCors({ v: 1, ...(body as Record<string, unknown>) }, status);
-
-  if(typeof data._retry==='string') {
-    const retry=verifyFormState(data._retry);
-    if(!retry||retry.step!=='$actions'||retry.orgId!==orgId||retry.siteId!==siteId||retry.formId!==formId||Date.now()-retry.iat>86_400_000)
-      return protocolJson({ok:false,errors:[{field:null,code:'bad_retry',message:formMessage('bad_state',lang)}]},403);
-    try { const results=await completeRequiredActions(orgId,siteId,formId,retry.submissionId);const saved=await store.getDoc<{data?:Record<string,unknown>;attribution?:unknown}>(`${paths.submissions(orgId,siteId)}/${retry.submissionId}`);return protocolJson({ok:true,done:true,form_id:formId,results,...await completionExtras(ctx,retry.submissionId,results,saved?.attribution,saved?.data??{})}); }
-    catch {return protocolJson({ok:false,retry:data._retry,errors:[{field:null,code:'action_incomplete',message:'Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.'}]},409);}
-  }
-  // Continuation: absent → this POST is for the first step.
-  let state = null as ReturnType<typeof verifyFormState>;
-  if (typeof data._state === 'string' && data._state) {
-    state = verifyFormState(data._state);
-    if (!state || state.step==='$actions' || state.orgId !== orgId || state.siteId !== siteId || state.formId !== formId) {
-      return protocolJson({ ok: false, errors: [{ field: null, code: 'bad_state', message: formMessage('bad_state', lang) }] }, 403);
-    }
-    // Faster than any human moves between steps → automated.
-    if (Date.now() - state.iat < MIN_STEP_INTERVAL_MS) {
-      return protocolJson({ ok: false, errors: [{ field: null, code: 'too_fast', message: formMessage('too_fast', lang) }] }, 429);
-    }
-  }
-
-  // The step this POST answers: the one after the continuation's step, or
-  // the first. With Back the runtime names the step (`_step`), and a visitor
-  // may send an earlier step of the same submission again; it updates that
-  // partial submission instead of starting a new one.
-  const current = postedStep(form, state?.step, data._step);
-  if (!current) {
-    return protocolJson({ ok: false, errors: [{ field: null, code: 'bad_state', message: formMessage('bad_state', lang) }] }, 409);
-  }
-
-  // Validate THIS step's fields (derived from its form/* blocks).
-  const fields = collectStepFields(current.blocks);
-  if(form.option_sources?.length) {
-    try {const options=await liveOptions(orgId,siteId,form);for(const field of fields)if(options[field.name])field.options=options[field.name].options.map(o=>o.value);}
-    catch {return protocolJson({ok:false,errors:[{field:null,code:'options_unavailable',message:'Choices could not be checked. Please try again.'}]},503);}
-  }
-  const userData: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) {
-    if (!k.startsWith('_')) userData[k] = v;
-  }
-  const shapeErrors = fields.flatMap((f) => {
-    if (!Object.hasOwn(userData, f.name)) return [];
-    if (f.type === 'hidden') userData[f.name] = cleanHiddenAnswer(userData[f.name]);
-    const code = answerShapeError(f, userData[f.name]) ?? rawAnswerError(f, userData[f.name]);
-    return code ? [{ field: f.name, code }] : [];
-  });
-  if (!shapeErrors.length) Object.assign(userData, normalizeFormAnswers(fields, userData));
-  // An e-mail address is stored as it was validated: without surrounding space.
-  for (const f of fields) if (f.type === 'email' && typeof userData[f.name] === 'string') userData[f.name] = (userData[f.name] as string).trim();
-  const fieldErrors = shapeErrors.length ? shapeErrors : validateFieldValues(fields, userData);
-  if (fieldErrors.length) {
-    const errors = fieldErrors.map((e) => {
-      const label = fields.find((f) => f.name === e.field)?.label ?? e.field;
-      const custom = fields.find((f) => f.name === e.field)?.error_messages?.[e.code];
-      return { field: e.field, code: e.code, message: custom ?? defaultErrorMessage(e.code, label, lang) };
-    });
-    if (ctx.wantsHtml && !ctx.wantsProtocol) {
-      return respond(true, { errors: errors.map((e) => e.message) }, 400, ctx.backUrl, lang);
-    }
-    return protocolJson({ ok: false, errors }, 400);
-  }
-
-  // Upsert the (partial) submission. Only this step's declared fields are
-  // accepted — undeclared keys never reach storage.
-  const accepted: Record<string, unknown> = {};
-  for (const f of fields) if (f.name in userData) accepted[f.name] = userData[f.name];
-  const now = new Date();
-  const subsPath = paths.submissions(orgId, siteId);
-  let submissionId: string;
-  let existing: Record<string, unknown> | null = null;
-  if (state) {
-    submissionId = state.submissionId;
-    existing = await store.getDoc<Record<string, unknown>>(`${subsPath}/${submissionId}`);
-    // A partial past its expiry counts as deleted, even before the store's
-    // TTL has removed it: the visitor starts over.
-    if (!existing || existing.form_id !== formId || existing.status !== 'partial' || existing.step !== state.step
-      || isExpiredPartial(existing, now.getTime())) {
-      return protocolJson({ ok: false, errors: [{ field: null, code: 'bad_state', message: formMessage('bad_state', lang) }] }, 409);
-    }
-  } else {
-    submissionId = '';
-  }
-
-  // Pre-submit actions run after schema projection but before this step has
-  // any effect. For later steps they see the accumulated accepted data, so a
-  // gate can validate a cross-field rule without receiving undeclared keys.
-  const gateData = {
-    ...((existing?.data as Record<string, unknown> | undefined) ?? {}),
-    ...accepted,
-  };
-  const gateReason = await runFormGate(orgId, siteId, form, gateData, lang);
-  if (gateReason) {
-    if (ctx.wantsHtml && !ctx.wantsProtocol) {
-      return respond(true, { errors: [gateReason] }, 422, ctx.backUrl, lang);
-    }
-    return protocolJson({ ok: false, errors: [{ field: null, code: 'action_rejected', message: gateReason }] }, 422);
-  }
-
-  const next = nextStep(form, current);
-  const acceptedData = { ...((existing?.data as Record<string, unknown>) ?? {}), ...accepted };
-  // The spam check, over every answer so far: the first step's protocol
-  // signals stay with the partial submission (`spam_signals`), and a
-  // submission kept as spam stays spam.
-  const protocol = [...new Set([...((existing?.spam_signals as SpamReason[] | undefined) ?? []), ...ctx.protocol])];
-  const verdict = scoreSubmission({
-    fields: (form.steps ?? []).flatMap((step) => collectStepFields(step.blocks)), data: acceptedData,
-    siteLanguage: lang, protocol, contentFilter: ctx.contentFilter,
-  });
-  const previousSpam = existing?.spam as FormSubmissionSpam | null | undefined;
-  const spam: FormSubmissionSpam | null = previousSpam?.status === 'flagged' || previousSpam?.status === 'marked'
-    ? previousSpam
-    : verdict.flagged ? { status: 'flagged', score: verdict.score, reasons: verdict.reasons, at: now.toISOString(), held_actions: true } : null;
-  if (spam && !previousSpam) console.info(`[forms] submission kept as spam for site ${siteId} form ${formId}: ${spam.reasons.join(',')} (${spam.score})`);
-  // A ticket counts once: claimed when its first step is stored.
-  if (!state && ctx.ticket) {
-    const claimed = await store.createDocIfMissing(`${paths.site(orgId, siteId)}/form_tickets/${ctx.ticket.nonce}`, {
-      form_id: formId, delete_at: new Date(ctx.ticket.iat + TICKET_MAX_AGE_MS + 60_000),
-    });
-    if (!claimed) return protocolJson({ ok: false, errors: [{ field: null, code: 'ticket_used', message: formMessage('bad_state', lang) }] }, 409);
-  }
-  // Campaign values the runtime posted (_tr_utm_*): kept with the submission,
-  // the first ones that arrive, and handed to app actions as `attribution`.
-  const posted = postedAttribution(data);
-  const attribution = Object.keys(sanitizeAttribution(existing?.attribution)).length ? null : (Object.keys(posted).length ? posted : null);
-  // The wording of the consent checkboxes ticked on this step, from the form
-  // definition this step was validated against, never from the post
-  // (lib/form-submissions). Earlier steps' records are kept.
-  const stepConsents = consentRecords(current, accepted, now.toISOString());
-  const consents = Object.keys(stepConsents).length
-    ? { ...((existing?.consents as Record<string, unknown> | undefined) ?? {}), ...stepConsents } : null;
-  // A completed submission is kept until deleted unless the site opted into
-  // a retention period (lib/form-submissions).
-  const completion = next ? null : completedRetentionFields(
-    siteSubmissionRetentionDays(await store.getDoc<Site>(paths.site(orgId, siteId))), now);
-  // A partial submission expires the form's partial_ttl_days after its last
-  // step (later if an abandoned-partial follow-up is due after that);
-  // `delete_at` lets the store remove it then. Completing it clears that
-  // TTL unless the site's retention period sets a new one.
-  const expiry = completion ? { delete_at: null, ...completion } : partialExpiryFields(form, now);
-  // Spam is deleted after SPAM_RETENTION_DAYS unless someone releases it
-  // (a partial keeps its own, shorter or longer, expiry).
-  const spamExpiry = spam && !next ? spamRetentionFields(now) : null;
-  const spamFields = { spam, spam_signals: protocol.length ? protocol : null };
-  if (state) {
-    // Only one request may advance a continuation. In particular, completing
-    // the final step and claiming its actions must be one atomic transition.
-    const advanced = await store.compareAndUpdateDoc<Record<string, unknown>>(
-      `${subsPath}/${submissionId}`,
-      (saved) => saved.form_id === formId && saved.status === 'partial' && saved.step === state!.step
-        && !isExpiredPartial(saved, now.getTime()),
-      {
-        data: acceptedData,
-        step: current.id,
-        status: next ? 'partial' : 'complete',
-        ...expiry,
-        ...(spamExpiry ?? {}),
-        ...spamFields,
-        ...(!next?pendingCompletion(form):{}),
-        ...(attribution ? { attribution } : {}),
-        ...(consents ? { consents } : {}),
-        updated_at: now.toISOString(),
-      },
-    );
-    if (!advanced) {
-      return protocolJson({ ok: false, errors: [{ field: null, code: 'bad_state', message: formMessage('step_submitted', lang) }] }, 409);
-    }
-  } else {
-    submissionId = await store.addDoc(subsPath, {
-      form_id: formId,
-      data: acceptedData,
-      status: next ? 'partial' : 'complete',
-      step: current.id,
-      ...(!next?pendingCompletion(form):{}),
-      ...(attribution ? { attribution } : {}),
-      ...(consents ? { consents } : {}),
-      ...(spam ? { spam } : {}),
-      ...(protocol.length ? { spam_signals: protocol } : {}),
-      // No IP address or user agent: abuse limits use them in memory only.
-      created_at: now.toISOString(),
-      updated_at: now.toISOString(),
-      ...(completion ?? expiry),
-      ...(spamExpiry ?? {}),
-    });
-  }
-
-  // Opt-in follow-up for visitors who stop part-way: index when this partial
-  // submission's abandoned-partial actions fall due. A newer step moves it.
-  if (next && !spam && form.actions?.some((action) => action.trigger === 'partial_abandoned')) {
-    try {
-      const { scheduleAbandonedCheck } = await import('../../../lib/forms/abandoned');
-      await scheduleAbandonedCheck(orgId, siteId, submissionId, form, {
-        form_id: formId, status: 'partial', updated_at: now.toISOString(),
-        abandoned_actions_fired: (existing?.abandoned_actions_fired as string[] | undefined) ?? [],
-      });
-    } catch (e) {
-      console.error('Scheduling the abandoned-partial check failed:', e);
-    }
-  }
-
-  if (!next && spam) {
-    // Kept as spam: the visitor sees the usual confirmation, but no action
-    // runs and no conversion is recorded until an administrator releases it.
-    if (ctx.wantsHtml && !ctx.wantsProtocol) {
-      const redirect = noScriptRedirect(form.success_redirect_url, ctx.backUrl);
-      if (redirect) return new Response(null, { status: 303, headers: { Location: redirect, 'Cache-Control': 'no-store', ...corsHeaders } });
-      return respond(true, { success: true, message: form.success_message ?? formMessage('thanks', lang) }, 200, ctx.backUrl, lang);
-    }
-    return protocolJson({ ok: true, done: true, form_id: formId, results: [] });
-  }
-
-  if (!next) {
-    let results: Array<{type:string;result:Record<string,unknown>}> = [];
-    if(hasRequiredActions(form)) {
-      try {results=await completeRequiredActions(orgId,siteId,formId,submissionId);}
-      catch {
-        const message='Your answers are saved, but the connected app has not completed your submission. Try again or contact the organizer.';
-        if(ctx.wantsHtml&&!ctx.wantsProtocol)return respond(true,{error:message},409,ctx.backUrl,lang);
-        return protocolJson({ok:false,retry:signFormState({orgId,siteId,formId,submissionId,step:'$actions'}),errors:[{field:null,code:'action_incomplete',message}]},409);
-      }
-    } else {
-      try { await runFormActions(orgId,siteId,form,acceptedData,submissionId); }
-      catch { console.error('Optional form actions could not complete'); }
-    }
-    if (ctx.wantsHtml && !ctx.wantsProtocol) {
-      const redirect = noScriptRedirect(form.success_redirect_url, ctx.backUrl);
-      if (redirect) return new Response(null, { status: 303, headers: { Location: redirect, 'Cache-Control': 'no-store', ...corsHeaders } });
-      return respond(true, { success: true, message: form.success_message ?? formMessage('thanks', lang) }, 200, ctx.backUrl, lang);
-    }
-    const savedAttribution = attribution ?? existing?.attribution;
-    return protocolJson({ ok: true, done: true, form_id: formId, results, ...await completionExtras(ctx, submissionId, results, savedAttribution, acceptedData) });
-  }
-
-  const newState = signFormState({ orgId, siteId, formId, submissionId, step: current.id });
-  if (ctx.wantsHtml && !ctx.wantsProtocol) {
-    // No-JS visitors can't advance prerendered steps — store what we got
-    // and confirm honestly (documented v1 limitation).
-    return respond(true, { success: true, message: form.success_message ?? formMessage('thanks', lang) }, 200, ctx.backUrl, lang);
-  }
-
-  if (next.render === 'dynamic') {
-    const registry = buildCoreBlockRegistry();
-    try {
-      const custom = await store.listDocs<BlockType>(paths.blockTypes(orgId, siteId, MAIN_VERSION_ID));
-      for (const bt of custom) registry.set(bt.id, bt);
-    } catch { /* core-only */ }
-    // The page's render version arrives with the post (`_rv`): it decides
-    // whether a step starting with a heading also shows its title and, from
-    // 16, the version its blocks render at (a Yes / No answer then speaks
-    // the site's language).
-    const html = sanitizeBody(formStepBodyHtml(next, registry, resolveRenderVersion(Number(data._rv)), lang));
-    // The runtime labels the button: the step's own label, else "Continue"
-    // or the final label, which the page carries.
-    return protocolJson({ ok: true, html, state: newState, step: next.id, submit_label: next.submit_label?.trim() || null, final: !nextStep(form, next) });
-  }
-  return protocolJson({ ok: true, next_step: next.id, state: newState });
-}
-
-/**
- * The conversion and thank-you page that go with a completed submission.
- * The conversion (form-conversions.ts) comes from an action's descriptor or
- * the form's own setting, with the campaign values stored on the submission;
- * the runtime fires it only where the page turned conversions on. A redirect
- * is an action's same-site path. The optional Conversions API send happens
- * here too, once per submission, and never fails the submission.
- */
-async function completionExtras(
-  ctx: StepsCtx,
-  submissionId: string,
-  results: Array<{ type: string; result: Record<string, unknown> }>,
-  attribution: unknown,
-  answers: Record<string, unknown>,
-): Promise<{ conversion?: ReturnType<typeof buildFormConversion>; redirect?: string }> {
-  const conversion = buildFormConversion({ form: ctx.form, results, submissionId, attribution });
-  const redirect = results.map((r) => r.result?.redirect).find((v): v is string =>
-    typeof v === 'string' && v.length <= 300 && /^\/(?![\/\\])[^\s]*$/.test(v));
-  if (conversion) {
-    await recordFormConversion({
-      orgId: ctx.orgId, siteId: ctx.siteId, submissionId, form: ctx.form, conversion,
-      posted: ctx.data, answers, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
-    });
-  }
-  return { ...(conversion ? { conversion } : {}), ...(redirect ? { redirect } : {}) };
-}
-
-/**
- * Resolve the step a POST answers. Without `_step` (no-JS posts, forms
- * without Back): the step after the continuation's, or the first step. With
- * it: that step, which must be the next one or a step the visitor already
- * passed on the form's path (Back, then send again). Anything else is a
- * stale or forged continuation.
- */
-export function postedStep(form: Form, completedStep: string | undefined, requested: unknown): FormStep | undefined {
-  const forward = completedStep
-    ? (() => { const prev = getStep(form, completedStep); return prev ? nextStep(form, prev) : undefined; })()
-    : getStep(form, undefined);
-  if (typeof requested !== 'string' || !requested || requested === forward?.id) return forward;
-  if (!completedStep) return undefined;
-  const path = formStepPath(form);
-  const reached = path.findIndex((step) => step.id === completedStep);
-  const index = path.findIndex((step) => step.id === requested);
-  return index >= 0 && reached >= 0 && index <= reached ? path[index] : undefined;
 }
