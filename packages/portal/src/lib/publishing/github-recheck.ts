@@ -179,7 +179,7 @@ async function checkIdentity(actor: GithubRecheckActor, connection: Connection, 
   const shown = new Set(evaluated.map(row => row.installation_id));
   const choices = evaluation.choices.filter(choice => shown.has(choice.installation_id));
   // Nothing can be connected: the person's own next step is to choose or install on an account they own.
-  if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ ownsAny: evaluated.some(row => evaluation.owned.includes(row.installation_id)) }, Boolean(chosenId)));
+  if (!choices.length && !lookupFailed) blockers.push(unusableBlocker({ installations: evaluated, owned: evaluation.owned }, Boolean(chosenId)));
   // The person installed the App on an account they own, but GitHub never returned to the callback for the
   // installation they started here: the publisher's App probably has no Setup URL. The person can still continue.
   const installStartedAt = evaluation.ownsAny ? await pendingGithubInstallation(actor) : null;

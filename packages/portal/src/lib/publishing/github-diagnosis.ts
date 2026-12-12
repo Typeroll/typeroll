@@ -153,7 +153,7 @@ export interface BlockerContext {
    * accounts that are blocked, or the account the person chose on GitHub is not one they own. Never names an account,
    * because every publishing admin may see this top-level reason.
    */
-  fallback?: 'none_owned' | 'owned_blocked' | 'chosen';
+  fallback?: 'none_owned' | 'owned_blocked' | 'owned_taken' | 'chosen';
 }
 
 const accountName = (account?: BlockerContext['account']) => account ? (account.type === 'User' ? `@${account.login}` : account.login) : 'this account';
@@ -256,6 +256,13 @@ export function githubBlocker(code: GithubBlockerCode, context: BlockerContext =
       if (context.fallback === 'chosen') {
         return make('you', 'The account you chose cannot be connected.',
           `The account you chose on GitHub cannot be connected with the GitHub account you signed in with. Choose your personal account or an organization you own, and install ${appName()} there with All repositories access.`, choose);
+      }
+      if (context.fallback === 'owned_taken') {
+        // Every owned account already publishes for another organization: nothing to fix there, so the one
+        // next step is installing on the account for this organization.
+        return make('you', 'Choose the GitHub account that stores your sites.',
+          `Your GitHub accounts with ${appName()} already publish for other Typeroll organizations. Install it on the account for this organization with All repositories access.`,
+          { kind: 'install', label: 'Connect GitHub', ...(installUrl() ? { url: installUrl() } : {}) });
       }
       if (context.fallback === 'owned_blocked') {
         return make('you', 'This account cannot be connected yet.', `None of your accounts with ${appName()} can be connected yet. Fix the reason shown for the account, or choose another account you own.`, choose);
