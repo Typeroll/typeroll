@@ -187,8 +187,9 @@ describe('GitHub card', () => {
       connected, null, () => { disconnected++; });
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { posts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
       return Response.json(String(url).endsWith('/permissions') ? { state: 'up_to_date', revision: 'one', message: 'Up to date.' } : { authorization_url: '#github' }); }));
-    expect(container.querySelector('[data-github-summary]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Connected to Pulsello ✓ Change');
-    expect(visibleButtons(container)).toEqual(['More GitHub options', 'Change']);
+    expect(container.querySelector('.publishing-card__status')?.textContent?.replace(/\s+/g, ' ')).toBe('Connected to Pulsello ✓');
+    expect(container.querySelector('.publishing-card__body')?.textContent).not.toContain('Connected');
+    expect(visibleButtons(container)).toEqual(['Change', 'More GitHub options']);
     expect(container.textContent).not.toMatch(/Disconnect/);
     // Disconnect sits behind the menu and asks first, saying what stops working.
     await click(container.querySelector('[aria-label="More GitHub options"]'));

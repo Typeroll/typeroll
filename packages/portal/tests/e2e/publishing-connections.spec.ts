@@ -148,7 +148,7 @@ for (const accountType of ['Organization', 'User'] as const) test(`GitHub starts
   await expect(page.locator('[data-github-announcement]')).toContainText('GitHub connected');
   await expect(page.getByRole('region', { name: 'GitHub account', exact: true })).toHaveAttribute('data-state', 'ready');
   expect(submitted).toMatchObject({ installation_id: '35' });
-  await expect(card.locator('[data-github-summary]')).toHaveText(new RegExp(`^Connected to ${accountType === 'User' ? '@' : ''}synthetic-selected ✓\\s*Change$`));
+  await expect(card.locator('.publishing-card__status')).toHaveText(`Connected to ${accountType === 'User' ? '@' : ''}synthetic-selected ✓`);
   await page.screenshot({ path: testInfo.outputPath('github-account-connected-mobile.png') });
   await expect(card.getByRole('radio')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -494,9 +494,9 @@ for (const width of [320, 390, 1440]) test(`GitHub explains a member-only organi
   await expect(result.locator('[data-github-summary]')).toHaveText('member-org is ready to connect.');
   await expect(card.locator('.publishing-card__status')).toHaveText('Not connected');
   await card.getByRole('button', { name: 'Connect member-org', exact: true }).click();
-  await expect(result.locator('[data-github-summary]')).toHaveText(/^Connected to member-org ✓\s*Change$/);
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to member-org ✓');
+  await expect(card.locator('[data-github-change]')).toHaveText('Change');
   await expect(card).toHaveAttribute('data-state', 'ready');
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
   expect(posts).toEqual([{ path: 'diagnosis', body: { action: 'recheck' } }, { path: 'github', body: { installation_id: '35' } }]);
   expect(await noHorizontalScroll(page)).toBe(true);
   expect(errors).toEqual([]);
@@ -665,10 +665,10 @@ for (const width of [320, 1440]) test(`GitHub connected state and personal reaut
   await page.route('**/api/orgs/publishing/github/permissions', route => route.fulfill({ json: { state: 'up_to_date', revision: 'synthetic-revision', message: 'GitHub permissions are up to date.', approval_url: null, missing_permissions: [] } }));
   await page.goto('/app/settings/publishing');
   const card = page.getByRole('region', { name: 'GitHub account', exact: true });
-  await expect(card.locator('[data-github-summary]')).toHaveText(/^Connected to @Example ✓\s*Change$/);
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to @Example ✓');
+  await expect(card.locator('.publishing-card__body')).not.toContainText('Connected');
   await expect(card).toHaveAttribute('data-state', 'ready');
-  expect(await visibleButtons(card)).toEqual(['More GitHub options', 'Change']);
+  expect(await visibleButtons(card)).toEqual(['Change', 'More GitHub options']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath(`github-connected-${width}.png`), fullPage: true });
@@ -676,7 +676,7 @@ for (const width of [320, 1440]) test(`GitHub connected state and personal reaut
   await page.reload();
   await expect(card.locator('[data-github-reason]')).toHaveText('Reconnect @Example so Typeroll can keep creating repositories.');
   await expect(card).toHaveAttribute('data-state', 'waiting');
-  await expect(card.locator('.publishing-card__status')).toHaveText('Needs attention');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to @Example · Needs attention');
   await card.getByRole('button', { name: 'Reconnect @Example', exact: true }).click();
   await expect.poll(() => actions).toEqual([{}]);
 });
@@ -800,8 +800,8 @@ for (const width of [320, 1440]) test(`Cloudflare offers two authorized accounts
   await card.screenshot({ path: testInfo.outputPath(`cloudflare-choice-${width}.png`) });
   await next.getByRole('button', { name: 'Connect Staging Account', exact: true }).click();
   await expect(card).toHaveAttribute('data-state', 'ready');
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
-  await expect(next.locator('[data-cloudflare-summary]')).toHaveText('Connected to Staging Account.');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to Staging Account ✓');
+  await expect(next.locator('[data-cloudflare-summary]')).toHaveCount(0);
   await expect(next.locator('[data-cloudflare-announcement]')).toContainText('Cloudflare connected');
   await expect(next.getByRole('group', { name: 'Choose a Cloudflare account' })).toHaveCount(0);
   expect(submitted.map(body => body.action)).toEqual(['start', 'select']);
@@ -897,7 +897,7 @@ for (const width of [320, 1440]) test(`joining a Cloudflare account another Orga
   await card.screenshot({ path: testInfo.outputPath(`cloudflare-shared-account-${width}.png`) });
   await confirmation.getByRole('checkbox', { name: 'Use Staging Account for this Organization as well' }).check();
   await connect.click();
-  await expect(card.locator('.publishing-card__status')).toHaveText('Connected');
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to Staging Account ✓');
   expect(submitted).toEqual([{ action: 'select', account_id: staging.id, confirm_shared_account: true }]);
   expect(errors).toEqual([]);
 });

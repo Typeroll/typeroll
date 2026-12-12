@@ -211,7 +211,12 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
 
   const cardState: PublishingState = disconnecting ? 'waiting' : connected ? (problem ? 'waiting' : 'ready')
     : !available || (reason && !question) ? 'error' : 'waiting';
-  const status = disconnecting ? 'Disconnecting…' : connected ? (problem ? 'Needs attention' : 'Connected') : !available ? 'Unavailable' : 'Not connected';
+  // Connected, the status line is the summary: the account, its check mark and a quiet Change.
+  const status: ReactNode = disconnecting ? 'Disconnecting…' : connected
+    ? (problem ? `Connected to ${owner} · Needs attention` : <>Connected to <strong>{owner}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>)
+    : !available ? 'Unavailable' : 'Not connected';
+  const change = connected && !disconnecting && !question ? <button type="button" className="github-connection__link" data-github-change disabled={working}
+    onClick={() => void navigate('install')}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button> : null;
 
   let body: ReactNode;
   if (question) {
@@ -239,8 +244,6 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     </>;
   } else if (connected) {
     body = <>
-      <p className="github-connection__connected" data-github-summary>Connected to <strong>{owner}</strong> <span aria-hidden="true">✓</span>
-        {' '}<button type="button" className="github-connection__link" disabled={working} onClick={() => void navigate('install')}>{busy === 'install' ? 'Opening GitHub…' : 'Change'}</button></p>
       {reason && <p data-github-reason>{reason.message}</p>}
       {renew && !reason && <p data-github-reason>Reconnect {owner} so Typeroll can keep creating repositories.</p>}
       {fix && (reason || renew) && <div className="github-connection__actions">{actionControl(fix)}</div>}
@@ -262,7 +265,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   const menu = connected ? <ConnectionMenu label="GitHub" disabled={working} busy={disconnecting}
     consequence="Sites can no longer publish or get new repositories until GitHub is connected again. Repositories stay on GitHub."
     onDisconnect={onDisconnect} /> : null;
-  return <PublishingCard id="github" title="GitHub account" state={cardState} status={status} actions={menu}>
+  return <PublishingCard id="github" title="GitHub account" state={cardState} status={status} statusAction={change} actions={menu}>
     <div ref={summaryRef} tabIndex={-1} className="github-connection" data-outcome={sessionExpired ? 'sign_in_required' : diagnosis.outcome} aria-labelledby="github-title">
       {body}
       {busy === 'recheck' && <p className="muted" role="status">Checking GitHub…</p>}

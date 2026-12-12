@@ -107,7 +107,8 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
   const choosing = outcome === 'choose' && offered.some(account => account.usable && selectable.has(account.id));
   const usableChoices = offered.filter(account => account.usable && selectable.has(account.id));
   const summary = unmatched ? firstSentence(UNMATCHED_RETURN) : primaryBlocker && (!connected || outcome === 'needs_attention' || diagnosis.blockers.includes(primaryBlocker)) ? firstSentence(primaryBlocker.message)
-    : connected ? `Connected to ${connection.cloudflare?.account_name ?? 'Cloudflare'}.` : outcome === 'sign_in_pending' ? 'Waiting for Cloudflare. Finish signing in there.'
+    // Connected, the card's status line names the account; the body adds nothing.
+    : connected ? '' : outcome === 'sign_in_pending' ? 'Waiting for Cloudflare. Finish signing in there.'
     : choosing ? (usableChoices.length === 1 ? `${usableChoices[0].name} is ready to connect.` : 'Choose the Cloudflare account to connect.')
     : outcome === 'unavailable' ? 'Cloudflare cannot be connected right now.' : 'Cloudflare builds and hosts your sites.';
   const chosen = selected && usableChoices.some(account => account.id === selected) ? selected : usableChoices.length === 1 ? usableChoices[0].id : '';
@@ -121,7 +122,7 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
   useEffect(() => {
     if (!returned || focused.current) return;
     focused.current = true;
-    setAnnouncement(summary);
+    setAnnouncement(summary || `Connected to ${connection.cloudflare?.account_name ?? 'Cloudflare'}.`);
     requestAnimationFrame(() => { summaryRef.current?.focus({ preventScroll: true }); summaryRef.current?.scrollIntoView({ block: 'center', behavior: 'instant' }); });
   }, [returned]);
 
@@ -196,7 +197,7 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
 
   return <div className="cloudflare-connection" data-hosting-group={groupId}>
     <div ref={summaryRef} tabIndex={-1} className="cloudflare-connection__next" data-outcome={outcome} aria-label="Cloudflare connection">
-      <p data-cloudflare-summary>{summary}</p>
+      {summary && <p data-cloudflare-summary>{summary}</p>}
       {outcome === 'sign_in_pending' && diagnosis.sign_in_started_at && <p className="muted">Started at {formatTime(diagnosis.sign_in_started_at)}.</p>}
       {choosing && <form className="cloudflare-connection__choice" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if (chosen && !needsConfirmation) void select(chosen); }}>
         <fieldset>

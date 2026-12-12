@@ -108,8 +108,9 @@ test('back from GitHub without Typeroll’s state: the card checks by itself and
   await expect(page).toHaveURL(/\/app\/settings\/publishing#github$/);
   expect(await visibleButtons(card)).toEqual(['Connect Pulsello']);
   await card.getByRole('button', { name: 'Connect Pulsello', exact: true }).tap();
-  await expect(card.locator('[data-github-summary]')).toHaveText(/^Connected to Pulsello ✓\s*Change$/);
-  expect(await visibleButtons(card)).toEqual(['More GitHub options', 'Change']);
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to Pulsello ✓');
+  await expect(card.locator('.publishing-card__body')).not.toContainText('Connected');
+  expect(await visibleButtons(card)).toEqual(['Change', 'More GitHub options']);
   await expect(card).not.toContainText(/Disconnect/);
   // Disconnect sits behind the menu and asks first, saying what stops working. Cancel keeps the connection.
   await card.getByRole('button', { name: 'More GitHub options' }).tap();
@@ -177,7 +178,7 @@ test('account change with dependent sites: one question with Switch and Keep', a
   expect(await visibleButtons(card)).toEqual(['More GitHub options', 'Switch', 'Keep Pulsello']);
   await expect(card).not.toContainText(CLUTTER);
   await card.getByRole('button', { name: 'Keep Pulsello', exact: true }).tap();
-  await expect(card.locator('[data-github-summary]')).toHaveText(/^Connected to Pulsello ✓/);
+  await expect(card.locator('.publishing-card__status')).toHaveText('Connected to Pulsello ✓');
   // Asked again (for example after choosing moveria-ab once more), Switch confirms the account it replaces.
   asked = true;
   await page.reload();

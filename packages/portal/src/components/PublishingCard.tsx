@@ -27,8 +27,10 @@ export const PublishingStateIcon = ({ state, size }: { state: PublishingState; s
   return <Icon size={size} strokeWidth={2} />;
 };
 
-export default function PublishingCard({ id, title, state, status, actions, children }: {
-  id: string; title: string; state: PublishingState; status: string;
+export default function PublishingCard({ id, title, state, status, statusAction, actions, children }: {
+  id: string; title: string; state: PublishingState; status: ReactNode;
+  /** A quiet control on the status line, such as a connected account's "Change". */
+  statusAction?: ReactNode;
   /** Quiet controls at the end of the header, such as a connection's "…" menu. */
   actions?: ReactNode;
   children: ReactNode;
@@ -45,7 +47,8 @@ export default function PublishingCard({ id, title, state, status, actions, chil
       <span className={`publishing-card__symbol publishing-card__symbol--${state}`} aria-hidden="true"><PublishingStateIcon state={state} size={34} /></span>
       <div>
         <h2 id={`${id}-title`}>{title}</h2>
-        <p className="publishing-card__status" aria-live="polite">{status}</p>
+        {statusAction ? <div className="publishing-card__status-line"><p className="publishing-card__status" aria-live="polite">{status}</p>{statusAction}</div>
+          : <p className="publishing-card__status" aria-live="polite">{status}</p>}
       </div>
       {actions && <div className="publishing-card__actions">{actions}</div>}
     </header>

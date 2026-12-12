@@ -1,11 +1,9 @@
 .github-connection { display: grid; gap: 12px; min-width: 0; scroll-margin-top: 72px; }
 .github-connection:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 4px; border-radius: 6px; }
 .github-connection p { margin: 0; line-height: 1.5; }
-.github-connection__connected strong { font-weight: 600; }
-.github-connection__connected [aria-hidden='true'] { color: #15803d; font-weight: 700; }
 .github-connection__link {
   min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--color-text-muted);
-  font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+  font: inherit; font-size: 0.9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
 .github-connection__link:hover { color: var(--color-text); }
 .github-connection__error { color: #b91c1c; font-weight: 500; }

@@ -15,7 +15,10 @@ it('asks a personal account to reconnect when repository authorization is missin
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => root.render(createElement(PublishingConnections)));
   const card = container.querySelector('[aria-labelledby="github-title"]')!;
-  expect(card.querySelector('[data-github-summary]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Connected to @synthetic-person ✓ Change');
+  // Connected, the status line names the account once; the body adds no second "Connected" line.
+  expect(card.querySelector('.publishing-card__status')?.textContent).toBe('Connected to @synthetic-person · Needs attention');
+  expect(card.querySelector('[data-github-change]')?.textContent).toBe('Change');
+  expect(card.querySelector('.publishing-card__body')?.textContent).not.toContain('Connected');
   // Renewal is explained in the card, not in a page-level alert, and other accounts are not offered while connected.
   expect(card.querySelector('[data-github-reason]')?.textContent).toBe('Reconnect @synthetic-person so Typeroll can keep creating repositories.');
   expect(card.textContent).not.toContain('synthetic-company');

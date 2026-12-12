@@ -136,7 +136,8 @@ describe('Cloudflare card', () => {
     await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = '';
     const connected = await render({ connection: { status: 'connected', revision: 'two', cloudflare: { account_id: staging.id, account_name: staging.name } },
       diagnosis: diagnosis({ revision: 'two', outcome: 'connected', primary_action: null, recheck_available: true, accounts: [{ ...staging, usable: true, blockers: [] }] }) });
-    expect(connected.next.querySelector('[data-cloudflare-summary]')?.textContent).toBe('Connected to Staging Account.');
+    // The card's status line names the account; the body does not repeat it.
+    expect(connected.next.querySelector('[data-cloudflare-summary]')).toBeNull();
     expect(connected.buttons()).toEqual([]);
     expect(connected.container.querySelector('[data-cloudflare-details]')).toBeNull();
   });
