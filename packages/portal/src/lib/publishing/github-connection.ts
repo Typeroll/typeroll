@@ -3,7 +3,9 @@ import { githubUserGrant, type GithubUserGrant } from './github-user';
 import type { FullSession } from '../access';
 import { getStore } from '../datastore';
 import { createProviderClient, githubAppClient, assertInstallation, ProviderError, type ProviderClient, PROVIDER_USER_AGENT } from './providers.mjs';
-import { claimAccount, ConnectionError, getConnection, openCredentials, saveConnection, sealCredentials, type Connection } from './connections';
+import { claimAccount, ConnectionError, getConnection, githubAccountHolder, openCredentials, saveConnection, sealCredentials, type Connection } from './connections';
+import { paths, siteTransferPaths, usesCustomerPublishing, type Site, type SiteTransfer } from '@typeroll/shared';
+import { engineConfigurationPath, type EngineConfiguration } from '../builds/state';
 import { CALLBACK_PATH, githubConfiguration, githubSetup } from './github-config';
 import {
   blockerFromError, composeDiagnosis, githubBlocker, GithubFlowError, GITHUB_IDENTITY_TRUST_MS, primaryAction, recordGithubDiagnosis, storedGithubDiagnosis,
@@ -14,6 +16,9 @@ import { withoutRedirects } from '../net/no-redirect.mjs';
 import { organizationMembership } from '../organization-session';
 
 export { CALLBACK_PATH, githubConfiguration, githubSetup, GithubFlowError };
+/** The buttons that ask for an account: Connect GitHub (connect) and Change (change). Any other start asks before switching accounts. */
+export type GithubConnectIntent = 'connect' | 'change';
+export const githubConnectIntent = (value: unknown): GithubConnectIntent | undefined => value === 'connect' || value === 'change' ? value : undefined;
 export const GITHUB_COOKIE = 'typeroll_publishing_github';
 const TTL_MS = 10 * 60 * 1000;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -29,6 +34,8 @@ interface Authorization {
   owner: string;
   /** The installation the person chose on GitHub. The sign-in then considers only that installation. */
   installation_id?: string;
+  /** Set when the person selected Connect GitHub or Change: only then may another account replace the previous one without a question. */
+  intent?: GithubConnectIntent;
   revision: string;
   encrypted_verifier: string | null;
 }
@@ -43,7 +50,7 @@ const grantPath = (orgId: string) => `organizations/${orgId}/publishing_authoriz
  * any diagnosis that asks for an installation. Another admin's sign-in that
  * is still in progress is not replaced.
  */
-export async function startGithubInstallation(session: FullSession) {
+export async function startGithubInstallation(session: FullSession, options: { intent?: GithubConnectIntent } = {}) {
   const config = githubConfiguration();
   const connection = await getConnection(session.orgId, 'github');
   const previous = await getStore().getDoc<Authorization>(grantPath(session.orgId));
@@ -52,7 +59,8 @@ export async function startGithubInstallation(session: FullSession) {
   const state = `install_${nonce()}`;
   const browser = nonce();
   const grant = { kind: 'install', state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId,
-    expires_at: Date.now() + TTL_MS, consumed: false, owner: '', revision: connection.revision, encrypted_verifier: null } satisfies Authorization;
+    expires_at: Date.now() + TTL_MS, consumed: false, owner: '', ...(options.intent ? { intent: options.intent } : {}),
+    revision: connection.revision, encrypted_verifier: null } satisfies Authorization;
   if (previous) {
     const changed = await getStore().compareAndUpdateDoc<Authorization>(grantPath(session.orgId),
       current => current.state_hash === previous.state_hash && replaceable(current), grant);
@@ -116,7 +124,7 @@ export async function resumeGithubInstallation(session: FullSession, input: { st
       const diagnosis = await recordAttempt(session, attempt, { blockers: [githubBlocker('install_request_pending')] });
       return { owner: grant.owner, waiting: true as const, diagnosis };
     }
-    return { owner: grant.owner, installationId: installationIdHint(input.installationId), waiting: false as const };
+    return { owner: grant.owner, installationId: installationIdHint(input.installationId), intent: githubConnectIntent(grant.intent), waiting: false as const };
   } catch (error) { return failed(session, attempt, error); }
 }
 
@@ -125,7 +133,7 @@ export async function resumeGithubInstallation(session: FullSession, input: { st
  * installation is evaluated and, when usable, connected. Right after an installation the person is
  * signed in to GitHub as the account that installed, so GitHub's account picker is skipped.
  */
-export async function startGithubConnection(session: FullSession, owner = '', options: { installationId?: string; selectAccount?: boolean } = {}) {
+export async function startGithubConnection(session: FullSession, owner = '', options: { installationId?: string; selectAccount?: boolean; intent?: GithubConnectIntent } = {}) {
   const config = githubConfiguration();
   if (owner && !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(owner)) throw new ConnectionError('Use the organization’s GitHub address name, such as moveria-ab, without spaces. You can also leave it blank and choose after signing in.');
   if (options.installationId !== undefined && !installationIdHint(options.installationId)) throw new ConnectionError('installation_id must be a GitHub installation id.', 400);
@@ -137,7 +145,7 @@ export async function startGithubConnection(session: FullSession, owner = '', op
   await getStore().setDoc(grantPath(session.orgId), {
     state_hash: hash(state), browser_hash: hash(browser), user_id: session.userId,
     expires_at: Date.now() + TTL_MS, consumed: false, owner, ...(options.installationId ? { installation_id: options.installationId } : {}),
-    revision: connection.revision, encrypted_verifier: sealCredentials(session.orgId, 'github', { verifier }),
+    ...(options.intent ? { intent: options.intent } : {}), revision: connection.revision, encrypted_verifier: sealCredentials(session.orgId, 'github', { verifier }),
   } satisfies Authorization);
   const url = new URL('https://github.com/login/oauth/authorize');
   url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.callback,
@@ -240,8 +248,8 @@ export async function recordGithubFlowFailure(session: FullSession, error: unkno
 
 export interface GithubChoice {
   owner: string; installation_id: string; account_id: string; account_type?: 'Organization' | 'User';
-  /** Set when connecting this account replaces a previously connected one and needs explicit confirmation. */
-  account_change?: { from_account_id: string; from_owner: string };
+  /** Set when connecting this account replaces a previous one that sites depend on, and needs explicit confirmation. */
+  account_change?: { from_account_id: string; from_owner: string; dependent_sites?: number };
 }
 export interface InstallationEvaluation {
   installations: GithubDiagnosisInstallation[];
@@ -250,6 +258,8 @@ export interface InstallationEvaluation {
   ownsAny: boolean;
   /** Installations on accounts the signed-in GitHub user was proven to own. */
   owned: string[];
+  /** Whether this evaluation followed Connect GitHub or Change, so a choice may replace the previous account without a question. */
+  switchAllowed: boolean;
 }
 
 const REQUIRED: Array<[string, string[]]> = [['administration', ['write']], ['contents', ['write']]];
@@ -288,11 +298,14 @@ export async function evaluateInstallations(input: {
   appPermissions: () => Promise<Record<string, string> | null>;
   personalGrant: 'available' | 'expiring_tokens_disabled' | 'sign_in_required';
   retry: 'sign_in' | 'recheck';
+  /** The person selected Connect GitHub or Change: another account may replace the previous one without a question. */
+  switchAllowed?: boolean;
 }): Promise<InstallationEvaluation> {
-  const result: InstallationEvaluation = { installations: [], choices: [], ownsAny: false, owned: [] };
+  const result: InstallationEvaluation = { installations: [], choices: [], ownsAny: false, owned: [], switchAllowed: Boolean(input.switchAllowed) };
   const userId = String(input.user.id);
   let requested: Promise<Record<string, string> | null> | undefined;
   const seen = new Set<string>();
+  let dependents: GithubDependents | undefined;
   for (const installation of input.installations) {
     if (String(installation?.app_id) !== input.appId || !['Organization', 'User'].includes(installation.account?.type) ||
         !Number.isSafeInteger(installation.account?.id) || !Number.isSafeInteger(installation.id) ||
@@ -325,9 +338,10 @@ export async function evaluateInstallations(input: {
       result.owned.push(installationId);
       try {
         blockers.push(...await installationConfigurationBlockers(installation, context(), () => requested ??= input.appPermissions().catch(() => null)));
-        const claim = await getStore().getDoc<{ org_id: string }>(`publishing_account_claims/github-${account.id}`);
-        if (claim && claim.org_id !== input.orgId) {
-          const member = input.userId ? await organizationMembership(input.userId, claim.org_id) : null;
+        // Any Organization's saved connection holds its account, also one saved before claims existed.
+        const holder = await githubAccountHolder(account.id, input.orgId);
+        if (holder && holder !== input.orgId) {
+          const member = input.userId ? await organizationMembership(input.userId, holder) : null;
           blockers.push(githubBlocker('claimed_by_other_organization', { ...context(), claimedBy: member ? { name: member.name } : null }));
         }
         if (account.type === 'User' && input.personalGrant === 'expiring_tokens_disabled') blockers.push(githubBlocker('expiring_tokens_disabled', context()));
@@ -335,10 +349,16 @@ export async function evaluateInstallations(input: {
     }
     const previous = input.current.github;
     let accountChange: GithubChoice['account_change'];
-    if (previous && previous.account_id !== account.id) {
-      blockers.push(githubBlocker('locked_to_account', { ...context(), previous: { login: previous.owner, id: previous.account_id,
-        type: previous.account_type ?? 'Organization', connected: input.current.status === 'connected' } }));
-      if (input.current.status !== 'connected') accountChange = { from_account_id: previous.account_id, from_owner: previous.owner };
+    // Another account than the one this organization used: switch without asking only after Connect GitHub or
+    // Change, and only while nothing depends on the previous account. Otherwise ask one question that names both
+    // accounts. Only for an account the person may connect.
+    if (previous && previous.account_id !== account.id && !blockers.length) {
+      dependents ??= await githubDependents(input.orgId, previous);
+      if (dependents.sites > 0 || dependents.build_engine || !input.switchAllowed) {
+        blockers.push(githubBlocker('locked_to_account', { ...context(), sites: dependents.sites, buildEngine: dependents.build_engine,
+          previous: { login: previous.owner, id: previous.account_id, type: previous.account_type ?? 'Organization', connected: input.current.status === 'connected' } }));
+        accountChange = { from_account_id: previous.account_id, from_owner: previous.owner, dependent_sites: dependents.sites };
+      }
     }
     const usable = blockers.length === 0;
     result.installations.push({ installation_id: installationId, account, usable, blockers });
@@ -356,6 +376,38 @@ export async function evaluateInstallations(input: {
  */
 export function unusableBlocker(evaluation: Pick<InstallationEvaluation, 'ownsAny'>, chosen = false): GithubBlocker {
   return githubBlocker('no_installation', { fallback: evaluation.ownsAny ? 'owned_blocked' : chosen ? 'chosen' : 'none_owned' });
+}
+
+export interface GithubDependents {
+  /** Sites whose repositories are in the previous account, including sites a transfer or deletion is still working on. */
+  sites: number;
+  /** The GitHub build engine runs in the previous account's installation. */
+  build_engine: boolean;
+}
+
+/**
+ * What still uses this organization's previous GitHub account, so switching accounts asks first:
+ * customer-publishing sites with a repository or a deployment, or that a transfer or a deletion is working on;
+ * sites that left in a transfer whose generated repository is still to be deleted from that account; and a
+ * GitHub build engine bound to its installation.
+ */
+export async function githubDependents(orgId: string, previous: NonNullable<Connection['github']>): Promise<GithubDependents> {
+  const store = getStore();
+  let sites = 0;
+  for (const site of await store.listDocs<Site>(paths.sites(orgId))) {
+    if (!usesCustomerPublishing(site)) continue;
+    if (site.git_repository || site.transfer || site.lifecycle?.deletion || (await store.listDocs(paths.deploys(orgId, site.id), { limit: 1 })).length) sites++;
+  }
+  const transfers = await store.listDocs<SiteTransfer>(siteTransferPaths.transfers(), { filters: [{ field: 'source_org_id', op: '==', value: orgId }] });
+  for (const transfer of transfers) {
+    const repository = transfer.cleanup?.plan?.git_repository;
+    const item = transfer.cleanup?.items?.find(entry => entry.kind === 'git_repository');
+    if (repository && item && (item.status === 'pending' || item.status === 'waiting') && repository.owner.toLowerCase() === previous.owner.toLowerCase()) sites++;
+  }
+  const engine = await store.getDoc<EngineConfiguration>(engineConfigurationPath(orgId, 'github'));
+  const bound = (config: Pick<EngineConfiguration, 'status' | 'installation_id'> | null | undefined) =>
+    Boolean(config && config.status !== 'disabled' && config.installation_id === previous.installation_id);
+  return { sites, build_engine: bound(engine) || bound(engine?.previous) };
 }
 
 // ─── OAuth callback ──────────────────────────────────────────────────────
@@ -402,6 +454,7 @@ export async function finishGithubConnection(session: FullSession, input: { stat
     const current = await getConnection(session.orgId, 'github');
     const evaluation = await evaluateInstallations({
       orgId: session.orgId, userId: session.userId, appId: config.appId, user, current, installations: listed, personalGrant, retry: 'sign_in',
+      switchAllowed: Boolean(githubConnectIntent(grant.intent)),
       membership: installation => userClient(`/orgs/${encodeURIComponent(installation.account.login)}/memberships/${encodeURIComponent(user.login)}`, { missing: true }),
       appPermissions: async () => (await githubAppClient(config, fetchImpl)('/app'))?.permissions ?? null,
     });
@@ -447,13 +500,13 @@ async function concludeEvaluation(session: FullSession, attempt: Attempt, evalua
   }
   if (choices.length === 1 && !choices[0].account_change) {
     const choice = choices[0];
-    await saveGithubChoice(session, choice, revision, fetchImpl, choice.account_type === 'User' ? personal : undefined);
+    await saveGithubChoice(session, choice, revision, fetchImpl, { tokens: choice.account_type === 'User' ? personal : undefined, switchAllowed: evaluation.switchAllowed });
     await recordConnected(session, attempt);
     return 'connected';
   }
   // Store proven choices and an encrypted grant only when a personal account is offered.
   const expiresAt = await storeGithubSelection(session, attempt.identity!, revision, choices,
-    personal && choices.some(choice => choice.account_type === 'User') ? sealCredentials(session.orgId, 'github', personal) : null);
+    personal && choices.some(choice => choice.account_type === 'User') ? sealCredentials(session.orgId, 'github', personal) : null, evaluation.switchAllowed);
   await recordAttempt(session, attempt, { choose: choices.length > 1, selectionExpiresAt: expiresAt });
   return 'select';
 }
@@ -472,6 +525,8 @@ interface GithubSelection {
   user_id: string; github_user: { id: number; login: string }; revision: string;
   /** When OAuth proved github_user. Organization ownership is re-verified for that identity at most an hour later. */
   identity_verified_at: number;
+  /** The choices followed Connect GitHub or Change: one may replace the previous account without a question. */
+  switch_allowed?: boolean;
   expires_at: number; consumed: boolean; choices: GithubChoice[]; encrypted_tokens?: string | null;
 }
 const choicePath = (orgId: string) => `organizations/${orgId}/publishing_authorizations/github_selection`;
@@ -487,11 +542,24 @@ export async function githubChoices(session: FullSession): Promise<GithubChoice[
  * 10 minutes, and never later than an hour after OAuth proved the identity it was made for. Returns the expiry.
  */
 export async function storeGithubSelection(session: Pick<FullSession, 'orgId' | 'userId'>, identity: GithubIdentity, revision: string,
-  choices: GithubChoice[], encryptedTokens: string | null = null): Promise<number> {
+  choices: GithubChoice[], encryptedTokens: string | null = null, switchAllowed = false): Promise<number> {
   const expiresAt = Math.min(Date.now() + TTL_MS, identity.verifiedAt + GITHUB_IDENTITY_TRUST_MS);
   await getStore().setDoc(choicePath(session.orgId), { user_id: session.userId, github_user: { id: Number(identity.user.id), login: identity.user.login },
-    revision, identity_verified_at: identity.verifiedAt, expires_at: expiresAt, consumed: false, choices, encrypted_tokens: encryptedTokens } satisfies GithubSelection);
+    revision, identity_verified_at: identity.verifiedAt, expires_at: expiresAt, consumed: false, choices, encrypted_tokens: encryptedTokens, switch_allowed: switchAllowed } satisfies GithubSelection);
   return expiresAt;
+}
+
+/**
+ * "Keep <previous account>": close this person's open account choice without connecting anything. The connection
+ * and other people's attempts are untouched; the person's card shows the saved connection again.
+ */
+export async function dismissGithubChoice(session: FullSession): Promise<GithubConnectionDiagnosis> {
+  await getStore().compareAndUpdateDoc<GithubSelection>(choicePath(session.orgId), value => value.user_id === session.userId,
+    { consumed: true, encrypted_tokens: null });
+  const connection = await getConnection(session.orgId, 'github');
+  const diagnosis = synthesizedDiagnosis(connection, session.userId);
+  await recordGithubDiagnosis(session.orgId, diagnosis, { userId: session.userId });
+  return diagnosis;
 }
 
 export async function selectGithubOrganization(session: FullSession, installationId: string, fetchImpl: typeof fetch = fetch,
@@ -534,7 +602,8 @@ export async function selectGithubOrganization(session: FullSession, installatio
         throw new GithubFlowError(githubBlocker('not_org_owner', { account: organization, installationId, user: selection.github_user }), 403);
       }
     }
-    await saveGithubChoice(session, choice, selection.revision, fetchImpl, tokens, choice.account_change ? options.confirmAccountChange : undefined);
+    await saveGithubChoice(session, choice, selection.revision, fetchImpl,
+      { tokens, confirmedReplacement: choice.account_change ? options.confirmAccountChange : undefined, switchAllowed: selection.switch_allowed === true });
     await recordConnected(session, attempt);
   } catch (error) { return failed(session, attempt, error); }
 }
@@ -564,7 +633,9 @@ async function installationClient(config: ReturnType<typeof githubConfiguration>
   return createProviderClient('GitHub', access.token, fetchImpl);
 }
 
-async function saveGithubChoice(session: FullSession, choice: GithubChoice, revision: string, fetchImpl: typeof fetch, tokens?: GithubUserGrant, confirmedReplacement?: string) {
+async function saveGithubChoice(session: FullSession, choice: GithubChoice, revision: string, fetchImpl: typeof fetch,
+  options: { tokens?: GithubUserGrant; confirmedReplacement?: string; switchAllowed?: boolean } = {}) {
+  const { tokens, confirmedReplacement } = options;
   const config = githubConfiguration();
   const { owner, installation_id: installationId, account_id: accountId } = choice;
   // Revalidate with app authority before accepting the installation for publishing.
@@ -579,18 +650,25 @@ async function saveGithubChoice(session: FullSession, choice: GithubChoice, revi
     if (!tokens) return;
     revision = current.revision;
   }
-  if (current.github && current.github.account_id !== accountId) {
-    // After an explicit disconnect the organization may move to another account once the person confirms which account it replaces.
-    const confirmed = current.status === 'disconnected' && confirmedReplacement === current.github.account_id;
-    if (!confirmed) {
+  if (current.github && current.github.account_id !== accountId && confirmedReplacement !== current.github.account_id) {
+    // Another account replaces the previous one without a question only after Connect GitHub or Change, and only
+    // while nothing depends on the previous account; otherwise the person confirms which account it replaces.
+    // Counted again here: a site may have published meanwhile.
+    const dependents = await githubDependents(session.orgId, current.github);
+    if (dependents.sites > 0 || dependents.build_engine || !options.switchAllowed) {
       throw new GithubFlowError(githubBlocker('locked_to_account', { account: { login: owner, type: choice.account_type ?? 'Organization', id: accountId }, installationId,
+        sites: dependents.sites, buildEngine: dependents.build_engine,
         previous: { login: current.github.owner, id: current.github.account_id, type: current.github.account_type ?? 'Organization', connected: current.status === 'connected' } }));
     }
   }
   if (current.revision !== revision) throw new ConnectionError('The connection changed. Reload the page and try again.', 409, 'revision_conflict');
   await claimAccount(session.orgId, 'github', accountId);
+  const now = new Date().toISOString();
   await saveConnection(session.orgId, 'github', revision, {
-    status: 'connected', connected_at: new Date().toISOString(), connected_by: session.userId,
+    status: 'connected', connected_at: now, connected_by: session.userId,
+    // The earliest known connection of this account: kept while the same account reconnects. Older connections only
+    // recorded their latest connected_at, so that stands in for it.
+    first_connected_at: current.github?.account_id === accountId ? current.first_connected_at ?? current.connected_at ?? now : now,
     github: { app_id: config.appId, installation_id: installationId, account_id: accountId, owner, ...(choice.account_type === 'User' ? { account_type: 'User' as const } : {}) },
     encrypted_credentials: tokens ? sealCredentials(session.orgId, 'github', tokens) : null, refresh_lease: null, github_authorization_required: false,
   });

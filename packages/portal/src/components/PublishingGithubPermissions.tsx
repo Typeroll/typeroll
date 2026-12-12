@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { GithubPermissions } from '../lib/publishing/github-permissions';
 
-export default function PublishingGithubPermissions({ revision }: { revision: string }) {
+/** `compact`: show only an update that needs approval, or a failed check; nothing while everything is in order. */
+export default function PublishingGithubPermissions({ revision, compact = false }: { revision: string; compact?: boolean }) {
   const [result, setResult] = useState<GithubPermissions | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const waiting = useRef(false), inFlight = useRef(false), generation = useRef(0);
@@ -34,6 +35,13 @@ export default function PublishingGithubPermissions({ revision }: { revision: st
     window.addEventListener('focus', returned); document.addEventListener('visibilitychange', returned);
     return () => { window.removeEventListener('focus', returned); document.removeEventListener('visibilitychange', returned); };
   }, [revision]);
+  if (compact) {
+    if (result?.state === 'approval_required' && result.approval_url) {
+      return <div className="stack"><p>{result.message}</p>
+        <p><a className="btn" href={result.approval_url} target="_blank" rel="noopener noreferrer" onClick={() => { waiting.current = true; }}>Approve GitHub update <ExternalLink size={16} aria-hidden="true" /></a></p></div>;
+    }
+    return error ? <p role="alert">{error}</p> : null;
+  }
   return <div aria-busy={busy}>
     {result?.state === 'approval_required' && result.approval_url && <p><a className="btn" href={result.approval_url} target="_blank" rel="noopener noreferrer" onClick={() => { waiting.current = true; }}>Approve GitHub update <ExternalLink size={16} aria-hidden="true" /></a></p>}
     <button className="btn btn--secondary" type="button" disabled={busy} onClick={() => void check()}>{busy ? 'Checking GitHub permissions…' : 'Check GitHub permissions'}</button>

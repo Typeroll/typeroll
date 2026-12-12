@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import PublishingCard from './PublishingCard';
 import PublishingCloudflareConnection from './PublishingCloudflareConnection';
+import ConnectionMenu from './ConnectionMenu';
 import { CLOUDFLARE_STATUS, cloudflareCardState, readCloudflareReturn } from './cloudflare-return';
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
@@ -53,6 +54,13 @@ export default function HostingGroups() {
     {groups.map(group => {
       const connected = group.connection.status === 'connected';
       return <PublishingCard key={group.id} id={`hosting-${group.id}`} title={group.name}
+        actions={group.id !== 'default' && connected ? <ConnectionMenu label="Cloudflare" disabled={busy}
+          consequence="Publishing pauses for sites in this group until Cloudflare is connected again. Existing public deployments remain available."
+          items={[{ label: 'Renew Cloudflare authorization', onSelect: () => void action(async () => {
+            const result = await request(`${root}/cloudflare`, 'POST', { action: 'start', hosting_group_id: group.id });
+            window.location.assign(result.authorization_url);
+          }, 'Opening Cloudflare…') }]}
+          onDisconnect={() => void action(() => request(`${root}/cloudflare`, 'DELETE', { revision: group.connection.revision, hosting_group_id: group.id }), 'Hosting account disconnected.')} /> : undefined}
         state={group.id === 'default' ? 'neutral' : !connected ? (group.cloudflare_diagnosis ? cloudflareCardState(group.cloudflare_diagnosis) : 'error') : group.sites_domain ? 'ready' : 'waiting'}
         status={group.id === 'default' ? 'Uses organization settings' : !connected ? (group.cloudflare_diagnosis && group.cloudflare_diagnosis.outcome !== 'sign_in_required' ? CLOUDFLARE_STATUS[group.cloudflare_diagnosis.outcome] : 'Connect a hosting account') : `${group.connection.cloudflare?.account_name ?? 'Cloudflare connected'}${group.sites_domain ? ` · ${group.sites_domain}` : ' · Site address base not set'}`}>
         {group.id === 'default' ? <p>Created automatically. Uses the Cloudflare account and site address base configured for your organization in Publishing. No separate setup is needed here.</p> : <>
@@ -65,11 +73,6 @@ export default function HostingGroups() {
           <details><summary>Setup instructions</summary><p>The site address base may use a domain managed by your organization’s main Cloudflare account. Typeroll creates each site’s DNS record there and builds the site on this group’s account. Media storage remains shared.</p></details>
           <PublishingCloudflareConnection groupId={group.id} connection={group.connection} diagnosis={group.cloudflare_diagnosis} choices={group.account_choices} permissions={group.cloudflare_permissions}
             available={setupAvailable} returned={returned?.groupId === group.id ? returned.result : null} disabled={busy} onRefresh={refresh} />
-          {connected && <button className="btn btn--secondary" disabled={busy} onClick={() => void action(async () => {
-            const result = await request(`${root}/cloudflare`, 'POST', { action: 'start', hosting_group_id: group.id });
-            window.location.assign(result.authorization_url);
-          }, 'Opening Cloudflare…')}>Renew Cloudflare authorization</button>}
-          {connected && <details><summary>Disconnect hosting account</summary><p>Publishing will pause for sites in this group. Existing public deployments remain available.</p><button className="btn" disabled={busy} onClick={() => void action(() => request(`${root}/cloudflare`, 'DELETE', { revision: group.connection.revision, hosting_group_id: group.id }), 'Hosting account disconnected.')}>Disconnect Cloudflare</button></details>}
         </>}
       </PublishingCard>;
     })}
