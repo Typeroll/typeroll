@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.114
+
+- A publication no longer fails when Cloudflare does not find a deployment it has just created. Right after finalizing a direct upload, Cloudflare Pages can answer 404 (code 8000009) when the new deployment is read. The publication now records when it saved the deployment id (`deployment_recorded_at`) and waits for up to 5 minutes for the deployment to become readable, without finalizing again (which could create a second deployment). After that, or for a job saved before this release, it fails with `deployment_not_found` and says so. The build status no longer fails on such a read either: it shows no deployment yet.
+
 ## 0.3.112
 
 - Site transfers no longer refuse a site that has media import or storage-copy records (`media_transfers`) with `unknown_collection`; those records stay with the sender and are removed with it.
