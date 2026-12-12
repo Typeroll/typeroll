@@ -242,12 +242,17 @@ ever on a frozen site, because the approval is a change to the site. Such a
 site cannot be proposed or accepted (`domain_cutover_pending` under **Resolve
 first**). If a running publication reaches that approval while the move waits
 for it, Typeroll unfreezes the site again before anything moved
-(`domain_cutover_pending`). Approve or cancel the domain change under
-**Publishing › Domain**; an accepted transfer then continues by itself.
+(`domain_cutover_pending`), and form posts kept meanwhile are delivered to it.
+Approve or cancel the domain change under **Publishing › Domain**; an accepted
+transfer then continues by itself.
 
-If the transfer keeps failing after access was revoked (five runs in a row, or
-a failure a retry cannot fix), it shows `attention` with `needs_operator`:
+If the transfer keeps failing after access was revoked (five runs in a row,
+counting runs that stopped on an unexpected error or made no progress, or a
+failure a retry cannot fix), it shows `attention` with `needs_operator`:
 Typeroll keeps retrying, and the platform's operators see it in their list.
+The same happens when form posts kept during the move cannot be delivered
+because their site was deleted (`held_posts_undeliverable`); the posts stay
+with the transfer.
 
 ## Cancel a transfer
 
@@ -331,6 +336,7 @@ confirmation before `create_site_transfer` and before `accept_site_transfer`.
 | 409 `publication_in_progress`           | The move waits for a running or waiting publication of the site. Continue later.                                          |
 | 409 `domain_cutover_pending`            | A publication waits for the approval of a domain change. Approve or cancel it; the site is not frozen meanwhile.          |
 | 409 `form_post_in_progress`             | The move waits a few minutes for a form post that started before the freeze. Typeroll continues by itself.                |
+| 409 `site_transfer_not_frozen`          | The site is no longer frozen by the transfer before access was revoked. Nothing moved; cancel and propose again.          |
 | 409 `site_transfer_committed`           | Too late to cancel: access was revoked after the verification. The transfer finishes.                                     |
 | 409 `site_transfer_backup_failed`       | (Download) The backup did not check out and cannot be downloaded.                                                         |
 | 403 `site_transfer_backup_owner_only`   | (Download) The submissions in the backup of a transfer they follow are for the sender's owners only.                      |

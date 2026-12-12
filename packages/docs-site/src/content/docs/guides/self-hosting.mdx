@@ -589,7 +589,7 @@ forwarding record that keeps old tokens working lasts while the sender's
 deployment serves the site and is retired at the later of 30 days after the
 receiver first publishes and 7 days after that deployment was released; a
 record without data stays, and keeps the site's old id reserved in the sending
-Organization. Each form post writes a short-lived marker
+Organization. Each form post (and each first-party analytics event) writes a short-lived marker
 (`form_write_fences`, expiring after two minutes, deleted after an hour through
 `delete_at`) beneath its site while it stores, so a transfer can wait for posts
 that started before the freeze; your store needs no change for it.
@@ -602,7 +602,8 @@ itself: 30 seconds after a part, two minutes after a wait that clears on its
 own (a running publication, unreachable storage), 30 minutes after a refusal
 that needs someone. The portal and the API run the next part at once on
 request. Past the point of no return, a transfer whose runs fail five times in
-a row (or once in a way a retry cannot fix) records `attention` with
+a row (counting runs that stop on an unexpected error or make no progress), or
+once in a way a retry cannot fix, records `attention` with
 `needs_operator: true`, logs it as an error (`[site-transfer] transfer … needs
 an operator`) and keeps retrying; list such transfers with
 `listSiteTransfers({ needsOperator: true })`. After it has completed or been cancelled, a second task
