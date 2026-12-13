@@ -4,7 +4,11 @@
 // cleanup, that each guard refuses (falsified once each), that nothing
 // changes for visitors before an approval with confirm_live_domains, and that
 // rollback restores the previous assignment. Cloudflare, the public web and
-// storage are fakes in memory: no test reaches the network.
+// storage are fakes in memory: no test reaches the network. Scheduling is
+// real: actions write the migration's scheduled-work entry through
+// putScheduledWork, and drain() delivers only what is actually pending
+// through the scheduled-work executor, so a transition that forgets to
+// schedule its run leaves the migration where it stopped.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -66,7 +70,7 @@ function world(options: { apex?: boolean } = {}) {
   };
   const state = {
     A, B, zones, records, projects, rulesets, files, receipt, website,
-    calls: [] as string[], uploaded: new Set<string>(), uploads: [] as any[], storage: new Map<string, Buffer>(), scheduled: [] as any[],
+    calls: [] as string[], uploaded: new Set<string>(), uploads: [] as any[], storage: new Map<string, Buffer>(),
     publicNs: { 'example.com': NS_A } as Record<string, string[]>,
     tamper: null as null | string, serving: 'ok' as 'ok' | 'down', verifyOk: true, receiptAvailable: true,
     refuse: null as null | RegExp,
@@ -104,6 +108,7 @@ function world(options: { apex?: boolean } = {}) {
             const index = list.findIndex(record => record.id === r![1]);
             if (index < 0) return missing();
             if (method === 'PATCH') { list[index] = { ...list[index], ...opts.body }; return list[index]; }
+            if (method === 'PUT') { list[index] = { id: list[index].id, ...opts.body }; return list[index]; }
             if (method === 'DELETE') { list.splice(index, 1); return null; }
           }
           if (rest === '/dnssec') return { status: state.dnssec };
@@ -212,7 +217,6 @@ async function runtime(w: World, overrides: Record<string, unknown> = {}) {
       remove: async keys => { for (const key of keys) w.storage.delete(key); return { failed: [] }; },
     }),
     verifyStatic: async () => w.verifyOk,
-    schedule: async (source, due) => { w.scheduled.push({ source, due }); },
     ...overrides,
   });
 }
@@ -239,15 +243,31 @@ async function seed(w: World, extra: { site?: Partial<Site>; publication?: Recor
 }
 
 async function act(input: Record<string, unknown>) { return (await migration()).hostingMigrationAction(ORG, SITE, input); }
-/** Run scheduled steps until the migration stops making progress or waits for the owner. */
+/** The migration's scheduled-work entry while a run is pending, or null. */
+async function pendingRun(): Promise<{ id: string; due_at: number; generation: string; payload: any } | null> {
+  const { hostingMigrationPath } = await migration();
+  const { workPath } = await import('../../lib/scheduling/index');
+  const path = workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run');
+  const work = await (await store()).getDoc<any>(path);
+  return work && work.due_at < Number.MAX_SAFE_INTEGER ? { ...work, id: path.split('/').pop() } : null;
+}
+/**
+ * Deliver the pending scheduled runs, as the store object's alarm does, until
+ * none is pending (the migration waits for the owner or has ended) or a run
+ * changes nothing. Only what an action or a previous run actually scheduled
+ * runs here.
+ */
 async function drain(limit = 20) {
-  const { runScheduledHostingMigration, hostingMigrationPath } = await migration();
-  const id = (await readSite()).hosting_migration!.id, path = hostingMigrationPath(ORG, SITE, id);
+  const { hostingMigrationPath } = await migration();
+  const { executeScheduledWork } = await import('../../lib/scheduling/worker');
+  const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
   for (let i = 0; i < limit; i++) {
     const before = (await (await store()).getDoc<any>(path))!;
-    const next = await runScheduledHostingMigration(path, { id });
+    const work = await pendingRun();
+    if (!work) return before;
+    await executeScheduledWork(work.id, work.generation, new Date(Math.max(Date.now(), work.due_at)));
     const after = (await (await store()).getDoc<any>(path))!;
-    if (next === null || after.revision === before.revision) return after;
+    if (after.revision === before.revision) return after;
   }
   return (await (await store()).getDoc<any>(path))!;
 }
@@ -817,5 +837,276 @@ describe('review fixes', () => {
     const cancelled: any = await act({ action: 'cancel' });
     expect(cancelled.migration.state).toBe('cancelled');
     expect(w.projects.has(`${B}/${project}`)).toBe(true);
+  });
+});
+
+describe('scheduling', () => {
+  async function toReady(w: World, overrides: Record<string, unknown> = {}) {
+    await runtime(w, overrides); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    return drain();
+  }
+  /** What 0.3.118 left behind: the copy chain's entry delivered, nothing pending for the next state. */
+  async function loseRun() {
+    const { hostingMigrationPath } = await migration();
+    const { workPath } = await import('../../lib/scheduling/index');
+    await (await store()).updateDoc(workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run'), { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null });
+    expect(await pendingRun()).toBeNull();
+  }
+  async function zoneArmed(w: World, overrides: Record<string, unknown> = {}) {
+    await runtime(w, overrides); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    await drain();
+    await act({ action: 'create_zone' });
+    const plan = (await act({ action: 'review_dns' }) as any).migration.zone.plan;
+    await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    return act({ action: 'approve', confirm_live_domains: true }) as Promise<any>;
+  }
+
+  it('start schedules the copy, and the chain ends when the migration waits for the owner', async () => {
+    const w = world(); await runtime(w); await seed(w);
+    const started: any = await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    const work = await pendingRun();
+    expect(work).toMatchObject({ kind: 'hosting_migration_run', payload: { id: started.migration.id } });
+    expect(started.next_run_at).toBe(new Date(work!.due_at).toISOString());
+    expect((await drain()).state).toBe('ready');
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('approve (dns_switch) schedules the proof of who serves', async () => {
+    const w = world(); await toReady(w);
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    const work = await pendingRun();
+    expect(work).not.toBeNull();
+    expect(work!.due_at).toBeLessThanOrEqual(Date.parse(approved.migration.updated_at) + 60_000);
+    expect(approved.next_run_at).toBe(new Date(work!.due_at).toISOString());
+    expect((await drain()).state).toBe('live');
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('a transient failure of the switch inside approve keeps a run scheduled', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // The domain registration answers 503 once.
+    let failures = 1;
+    const original = w.client.bind(w);
+    w.client = (account: string) => { const client = original(account); return async (route: string, opts: any = {}) => {
+      if (failures > 0 && (opts.method ?? 'GET') === 'POST' && route.endsWith(`/pages/projects/${project}/domains`)) { failures--; throw new ProviderError('Cloudflare', 503, [1000]); }
+      return client(route, opts);
+    }; };
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('switching');
+    expect(approved.migration.transient_failures).toBe(1);
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('expect_activation schedules the next activation check, and check_activation hands the switch to the scheduler', async () => {
+    const w = world({ apex: true }); let now = Date.now();
+    const armed = await zoneArmed(w, { now: () => now });
+    expect(armed.migration.state).toBe('armed');
+    // Nothing polls before the owner says the nameservers moved.
+    expect(await pendingRun()).toBeNull();
+    expect(armed.next_run_at).toBeNull();
+    const expecting: any = await act({ action: 'expect_activation' });
+    expect((await pendingRun())!.due_at).toBe(Date.parse(expecting.migration.activation.next_check_at));
+    expect(expecting.next_run_at).toBe(expecting.migration.activation.next_check_at);
+    // The scheduled check runs when due and schedules the following one.
+    now = Date.parse(expecting.migration.activation.next_check_at);
+    const checked = await drain(1);
+    expect(checked.activation.checks).toBe(2);
+    expect((await pendingRun())!.due_at).toBe(Date.parse(checked.activation.next_check_at));
+    // The owner checks once by hand after the zone became active: the switch runs from the scheduler.
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    const switching: any = await act({ action: 'check_activation' });
+    expect(switching.migration.state).toBe('switching');
+    expect((await pendingRun())!.due_at).toBeLessThanOrEqual(now + 1_000);
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('expect_activation on a zone that is already active schedules the switch', async () => {
+    const w = world({ apex: true });
+    await zoneArmed(w);
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    const view: any = await act({ action: 'expect_activation' });
+    expect(view.migration.state).toBe('switching');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('cleanup schedules the detach proof and removal', async () => {
+    const w = world(); await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect((await drain()).state).toBe('live');
+    const { claimCloudflareResource } = await import('../../lib/publishing/cloudflare-account-claims');
+    await claimCloudflareResource(ORG, A, 'pages_project', 'oldproj', { siteId: SITE });
+    const cleaning: any = await act({ action: 'cleanup', confirm_live_domains: true });
+    expect(cleaning.migration.state).toBe('cleaning');
+    expect(cleaning.migration.cleanup.step).toBe('verify');
+    expect(await pendingRun()).not.toBeNull();
+    expect(cleaning.next_run_at).toEqual(expect.any(String));
+    const done = await drain();
+    expect(done.state).toBe('completed');
+    expect(w.projects.has(`${A}/oldproj`)).toBe(false);
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('retry of a failed copy schedules it again', async () => {
+    const w = world(); w.tamper = 'about.html';
+    expect((await toReady(w)).state).toBe('failed');
+    expect(await pendingRun()).toBeNull();
+    w.tamper = null;
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('copying');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('ready');
+  });
+
+  it('a status read schedules nothing and calls no provider while the migration waits for the owner', async () => {
+    const w = world(); await toReady(w);
+    const calls = w.calls.length;
+    const view: any = await act({ action: 'check' });
+    expect(view.migration.state).toBe('ready');
+    expect(view.next_run_at).toBeNull();
+    expect(await pendingRun()).toBeNull();
+    expect(w.calls.length).toBe(calls);
+  });
+
+  it('frequent status reads never postpone a pending run', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const work = (await pendingRun())!;
+    for (const step of [5_000, 20_000, 50_000]) {
+      now += step;
+      const view: any = await act({ action: 'check' });
+      expect(view.next_run_at).toBe(new Date(work.due_at).toISOString());
+      expect(await pendingRun()).toMatchObject({ due_at: work.due_at, generation: work.generation });
+    }
+  });
+
+  it('a status read recovers a validating migration that lost its run, and it commits within the window', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    now += 5 * 60_000;
+    // Overdue: the run is due right away, not one more interval later.
+    const view: any = await act({ action: 'check' });
+    expect(view.migration.state).toBe('validating');
+    expect(view.next_run_at).toBe(new Date(now).toISOString());
+    expect((await pendingRun())!.due_at).toBe(now);
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect((await readSite()).hosting_group_id).toBe('group-b');
+  });
+
+  it('any action on a stranded migration schedules its run as well', async () => {
+    const w = world(); await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    // A refused action still leaves the migration with its run.
+    await expectCode(act({ action: 'cancel' }), 'hosting_migration_state');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('a stranded dns_switch past its deadline restores the previous record on recovery, even if the new project serves by now', async () => {
+    // The staging case: approved, switched, then no run until long after the 15-minute deadline.
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    await loseRun();
+    now += 2 * 3_600_000;
+    const read: any = await act({ action: 'check' });
+    expect(read.migration.state).toBe('validating');
+    expect(read.next_run_at).toBe(new Date(now).toISOString());
+    const back = await drain();
+    expect(back.state).toBe('ready');
+    expect(back.approval).toBeNull();
+    expect(back.committed_at).toBeNull();
+    expect(back.error.code).toBe('validation_timeout');
+    expect(back.error.message).toMatch(/not proven before the deadline/);
+    // The reviewed record is back, the new project gave the host up, the old project serves it.
+    const web = w.records['zone-a'].find(record => record.id === 'r-web')!;
+    expect(web).toMatchObject({ type: 'CNAME', content: 'oldproj.pages.dev', proxied: true });
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(false);
+    expect(w.projects.get(`${A}/oldproj`)!.domains.get(w.website)!.status).toBe('active');
+    expect(back.proof.items.find((item: any) => item.id === `restored:${w.website}`)).toMatchObject({ ok: true });
+    expect(back.hosts[0].switched_at).toBeNull();
+    // Nothing moved: the site and its publication stay with the old account, and nothing runs any more.
+    expect((await readSite()).hosting_group_id).toBeUndefined();
+    expect((await readSite()).hosting_migration).toMatchObject({ state: 'ready' });
+    expect(await lastPublication()).toMatchObject({ account_id: A, project: 'oldproj', deployment_id: 'dep-old' });
+    expect(await pendingRun()).toBeNull();
+    // The owner can approve again.
+    const again: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(again.migration.error).toBeNull();
+    expect(again.migration.state).toBe("validating");
+    expect((await drain()).state).toBe('live');
+  });
+
+  it.each([
+    ['without a comment', undefined],
+    ['with Typeroll\'s own comment', 'Typeroll static publication'],
+  ])('restores a record reviewed by Core 0.3.118 (no comment kept) exactly, %s, so approving again matches', async (_label, comment) => {
+    const w = world(); let now = Date.now();
+    if (comment) w.records['zone-a'].find(record => record.id === 'r-web')!.comment = comment;
+    await toReady(w, { now: () => now });
+    const { hostingMigrationPath } = await migration();
+    const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+    const record: any = await (await store()).getDoc(path);
+    // 0.3.118 kept only these fields of the reviewed record.
+    await (await store()).updateDoc(path, { hosts: record.hosts.map((host: any) => ({ ...host, before: host.before.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl })) })) });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.comment).toBe('Typeroll static publication');
+    await loseRun();
+    now += 3_600_000;
+    await act({ action: 'check' });
+    expect((await drain()).state).toBe('ready');
+    const web = w.records['zone-a'].find(item => item.id === 'r-web')!;
+    expect(web).toMatchObject({ type: 'CNAME', content: 'oldproj.pages.dev', proxied: true });
+    expect(web.comment).toBe(comment);
+    const again: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(again.migration.error).toBeNull();
+    expect(again.migration.state).toBe('validating');
+  });
+
+  it('a check after the deadline restores instead of waiting', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true, validation_timeout_minutes: 5 });
+    now += 6 * 60_000;
+    const view: any = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('ready');
+    expect(view.migration.error.code).toBe('validation_timeout');
+    expect(view.next_run_at).toBeNull();
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+
+  it('a restore that cannot read the zone retries from the scheduler and keeps the switch until it succeeds', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    now += 2 * 3_600_000;
+    let outages = 2;
+    const original = w.client.bind(w);
+    w.client = (account: string) => { const client = original(account); return async (route: string, opts: any = {}) => {
+      if (outages > 0 && /^\/zones\/zone-a\/dns_records\?name=/.test(route)) { outages--; throw new ProviderError('Cloudflare', 503, [1000]); }
+      return client(route, opts);
+    }; };
+    await act({ action: 'check' });
+    const back = await drain();
+    expect(back.state).toBe('ready');
+    expect(back.error.code).toBe('validation_timeout');
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('oldproj.pages.dev');
   });
 });

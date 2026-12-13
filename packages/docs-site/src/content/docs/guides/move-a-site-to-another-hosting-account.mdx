@@ -65,7 +65,11 @@ afterwards.
   not answer for a short time; you accept that window with
   `accept_validation_window: true`. If the new project is not proven to serve
   within the chosen time (5 to 45 minutes, default 15), Typeroll restores the
-  previous record and removes the host from the new project again.
+  previous record and removes the host from the new project again. The
+  migration returns to `ready` with `validation_timeout`, and you can approve
+  again. Only a proof within that time counts: if no check succeeded in time,
+  for example after an outage, the record is restored even if the new project
+  serves by then.
 - **`zone_moves`**: the whole zone moves to the new account. This is needed when
   the website is the zone apex (`example.com`), because Pages serves an apex only
   from a project in the zone's own account. Typeroll creates the zone pending in
@@ -116,7 +120,11 @@ afterwards.
    move.
 
 Every response carries `next_action` and `next_step`, so an agent can follow
-the migration without knowing these steps in advance.
+the migration without knowing these steps in advance. `next_run_at` says when
+Typeroll next advances the migration by itself; it is `null` while the
+migration waits for you or has ended. If a scheduled step ever goes missing,
+reading the status schedules it again; a `dns_switch` past its validation
+deadline then restores the previous record.
 
 ## Roll back
 
