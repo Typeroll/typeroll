@@ -9,6 +9,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { domainHostClaimPath, siteDomainConfigPath, siteDomainHosts, type DomainConfiguration, type DomainHostClaim } from '../../lib/publishing/domain-config';
 import type { ServingObservation } from '../../lib/publishing/serving-host';
+import type { HostDnsProof } from '../../lib/publishing/host-dns-proof';
 
 // Public responses come from a fake network; Cloudflare from a fake provider that records every call.
 const network = vi.hoisted(() => ({ respond: (() => { throw new Error('no network in tests'); }) as (url: URL, init?: RequestInit) => Response }));
@@ -53,6 +54,21 @@ describe('decideDomainRelease', () => {
   it('refuses an inconclusive check of the website host, or no check at all', () => {
     expect(refusal(evidence({ observations: [observation({ status: 'inconclusive', publication: null, error: 'fetch failed' })] }))).toBe('domain_release_inconclusive');
     expect(refusal(evidence({ observations: [] }))).toBe('domain_release_inconclusive');
+  });
+
+  it('treats a host without any HTTP answer as unserved only when DNS conclusively resolves it to nothing', () => {
+    const unanswered = observation({ status: 'inconclusive', http_status: null, publication: null, error: 'Destination host could not be resolved' });
+    const proof = (status: HostDnsProof['status']): HostDnsProof => ({ host: 'typeroll.com', status, sources: [{ source: 'Cloudflare DNS', kind: 'resolver', result: status === 'unresolved' ? 'none' : 'error', detail: 'A NXDOMAIN' }] });
+    expect(decideDomainRelease(evidence({ observations: [unanswered], dns: [proof('unresolved')] }))).toEqual({ allowed: true, nothing_held: false });
+    for (const status of ['unknown', 'resolves'] as const) {
+      const decision = decideDomainRelease(evidence({ observations: [unanswered], dns: [proof(status)] }));
+      expect(decision).toMatchObject({ allowed: false, code: 'domain_release_inconclusive', message: expect.stringContaining('Cloudflare DNS: A NXDOMAIN') });
+    }
+    expect(refusal(evidence({ observations: [unanswered] }))).toBe('domain_release_inconclusive');
+    // An answer of any kind means the host resolves: the proof is not consulted.
+    expect(refusal(evidence({ observations: [observation({ status: 'inconclusive', http_status: 502, publication: null })], dns: [proof('unresolved')] }))).toBe('domain_release_inconclusive');
+    // The same for a custom previous address.
+    expect(decideDomainRelease(evidence({ observations: [observation(), { ...unanswered, host: 'old.example', role: 'redirect' }], dns: [{ ...proof('unresolved'), host: 'old.example' }] }))).toMatchObject({ allowed: true });
   });
 
   it('treats an access refusal or rate limit without a known provider as inconclusive, not as another host', () => {
@@ -206,6 +222,50 @@ describe('releaseSiteDomain', () => {
         { host: 'www.typeroll.com', role: 'redirect', own_publication: false }, { host: 'site-old.sites.example', role: 'redirect', own_publication: false }] } });
     expect(await store().getDoc(configPath)).toEqual(before);
     expect(await store().listDocs(paths.domainReleases(ORG))).toEqual([]);
+  });
+
+  /** The website host's DNS records are gone: nothing answers, and DNS-over-HTTPS says so per resolver. */
+  const noDns = (resolvers: Record<string, () => Response>) => (url: URL) => {
+    const resolver = resolvers[url.hostname];
+    if (resolver) return resolver();
+    if (url.hostname === 'typeroll.com') throw new Error('Destination host could not be resolved');
+    return foreignPublication(url);
+  };
+  const nxdomain = () => Response.json({ Status: 3 });
+
+  it('releases a domain whose host conclusively resolves to nothing', async () => {
+    network.respond = noDns({ 'cloudflare-dns.com': nxdomain, 'dns.google': () => Response.json({ Status: 0, Answer: [] }) });
+    const dry = await releaseSiteDomain(ORG, SITE, { dry_run: true }, 'user-1');
+    expect(dry).toMatchObject({ dry_run: true, would_release: expect.arrayContaining(['typeroll.com']),
+      evidence: { observations: expect.arrayContaining([expect.objectContaining({ host: 'typeroll.com', status: 'inconclusive', release_status: 'unserved' })]),
+        dns: [{ host: 'typeroll.com', status: 'unresolved', sources: [expect.objectContaining({ source: 'Cloudflare DNS', result: 'none' }), expect.objectContaining({ source: 'Google Public DNS', result: 'none' })] }] } });
+    const result = await releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1');
+    expect(result).toMatchObject({ released: true, released_hosts: expect.arrayContaining(['typeroll.com']) });
+    for (const [, options] of cloudflare.provider.mock.calls) expect(options?.method ?? 'GET').toBe('GET');
+  });
+
+  it('stays inconclusive and changes nothing when a resolver fails instead of answering', async () => {
+    const before = await store().getDoc(configPath);
+    for (const failing of [() => { throw new TypeError('fetch failed'); }, () => new Response('busy', { status: 503 }), () => Response.json({ Status: 2 })]) {
+      network.respond = noDns({ 'cloudflare-dns.com': nxdomain, 'dns.google': failing });
+      await expect(releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1')).rejects.toMatchObject({ status: 409, code: 'domain_release_inconclusive',
+        details: { evidence: { dns: [{ host: 'typeroll.com', status: 'unknown' }] } } });
+    }
+    expect(await store().getDoc(configPath)).toEqual(before);
+    expect(await store().getDoc(paths.site(ORG, SITE))).toMatchObject({ domain: 'typeroll.com' });
+  });
+
+  it('does not list or keep a previous address a hosting migration retired', async () => {
+    const retired = 'site-x.hosting-a.example';
+    await store().updateDoc(configPath, { media_aliases: [{ website_host: retired, media_host: null, media_path_prefix: '' }, hosts],
+      retired_previous_hosts: [{ host: retired, retired_at: '2026-12-13T19:00:00.000Z', migration_id: 'm1', project: 'old-project' }] });
+    await store().setDoc(domainHostClaimPath(ORG, retired), { host: retired, holders: [{ site_id: SITE, claim_id: 'c-retired', exclusive: true, media_path_prefix: null, claimed_at: 1, confirmed: true }] } satisfies DomainHostClaim);
+    const dry = await releaseSiteDomain(ORG, SITE, { dry_run: true }, 'user-1') as { would_release: string[]; evidence: { held_hosts: string[] } };
+    expect(dry.evidence.held_hosts).not.toContain(retired);
+    expect(dry.would_release).not.toContain(retired);
+    await releaseSiteDomain(ORG, SITE, { confirm_website_host: 'typeroll.com' }, 'user-1');
+    // Its claim does not outlive the release.
+    expect(await store().getDoc<DomainHostClaim>(domainHostClaimPath(ORG, retired))).toMatchObject({ holders: [] });
   });
 
   it('requires the website host as confirmation', async () => {

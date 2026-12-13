@@ -10,6 +10,7 @@ import { pagesDomainRoute } from './pages-domain-status';
 import { ProviderError, ProviderTransportError } from './providers.mjs';
 import { cloudflareClient } from './cloudflare-oauth';
 import { assertNoOpenHostingMigration } from './hosting-migration-guard';
+import { proveHostUnresolved, type HostDnsProof } from './host-dns-proof';
 
 /**
  * Release a custom domain that a customer-publishing site no longer serves.
@@ -21,8 +22,11 @@ import { assertNoOpenHostingMigration } from './hosting-migration-guard';
  * then blocks archiving and deletion. This lets the site let go of it.
  *
  * Fail closed. Fresh read-only checks at call time must prove:
- * - every website host does not serve this site: another host answers, or a
- *   Typeroll publication that this site's publication history proves foreign;
+ * - every website host does not serve this site: another host answers, a
+ *   Typeroll publication that this site's publication history proves foreign,
+ *   or nothing answers because the host conclusively resolves to nothing
+ *   (host-dns-proof.ts: agreeing public resolvers, or its Cloudflare zone and
+ *   one public resolver; a failed lookup alone stays inconclusive);
  * - no other host the site holds (redirect and previous addresses) serves one
  *   of this site's publications, and each custom one answered conclusively;
  * - no custom host the site holds is a custom domain of any Pages project this
@@ -87,6 +91,8 @@ export interface DomainReleaseEvidence {
   history_complete: boolean;
   /** Every Pages project this site published to. */
   pages: DomainReleasePagesEvidence[];
+  /** For hosts that gave no HTTP answer at all: whether they conclusively resolve to nothing. */
+  dns?: HostDnsProof[];
 }
 
 export type DomainReleaseDecision =
@@ -101,13 +107,25 @@ const HOSTED_MESSAGE = 'This site is hosted by Typeroll. Remove its domain with 
  * them in front of this site too. Only for this decision; the follow-up
  * serving checks keep their own classification.
  */
-function releaseStatus(observation: ServingObservation): ServingObservation['status'] {
+function releaseStatus(observation: ServingObservation, dns: HostDnsProof[] = []): ServingObservation['status'] | 'unserved' {
   if (observation.status === 'other_host' && !observation.provider_hint && [401, 403, 429].includes(observation.http_status ?? 0)) return 'inconclusive';
+  // No HTTP answer at all, and the host conclusively resolves to nothing: nobody serves it.
+  if (observation.status === 'inconclusive' && observation.http_status == null && !observation.publication && unresolved(dns, observation.host)) return 'unserved';
   return observation.status;
 }
 
-const reasonOf = (observation: ServingObservation | undefined) =>
-  observation?.error ?? (observation?.http_status ? `HTTP ${observation.http_status}` : 'no answer');
+const unresolved = (dns: HostDnsProof[], host: string) => dns.some(proof => proof.host === host && proof.status === 'unresolved');
+
+/** Observations that need a DNS proof: no HTTP answer, so the host may not resolve at all. */
+const unanswered = (observation: ServingObservation) => observation.status === 'inconclusive' && observation.http_status == null && !observation.publication;
+
+const reasonOf = (observation: ServingObservation | undefined, dns: HostDnsProof[] = []) => {
+  const base = observation?.error ?? (observation?.http_status ? `HTTP ${observation.http_status}` : 'no answer');
+  const proof = observation && dns.find(item => item.host === observation.host);
+  if (!proof) return base;
+  const sources = proof.sources.map(source => `${source.source}: ${source.detail}`).join('; ');
+  return proof.status === 'resolves' ? `${base}; DNS still resolves it (${sources})` : `${base}; DNS could not prove that it resolves to nothing (${sources})`;
+};
 
 /**
  * The decision, separated from how the evidence was read. Allows a release
@@ -134,9 +152,9 @@ export function decideDomainRelease(evidence: DomainReleaseEvidence): DomainRele
   }
   for (const host of evidence.website_hosts) {
     const observation = evidence.observations.find(item => item.host === host && item.role === 'website');
-    const status = observation ? releaseStatus(observation) : 'inconclusive';
+    const status = observation ? releaseStatus(observation, evidence.dns) : 'inconclusive';
     if (status === 'inconclusive') {
-      return refuse('domain_release_inconclusive', `Typeroll could not tell who serves ${host} (${reasonOf(observation)}). Nothing was released; try again when the host answers.`, host);
+      return refuse('domain_release_inconclusive', `Typeroll could not tell who serves ${host} (${reasonOf(observation, evidence.dns)}). Nothing was released; try again when the host answers.`, host);
     }
     if (status === 'serving') return refuse('domain_still_serving_site', `${host} still serves this site's current publication. The domain is not released while it reaches this site.`, host);
     if (status === 'other_publication') {
@@ -151,8 +169,8 @@ export function decideDomainRelease(evidence: DomainReleaseEvidence): DomainRele
   for (const host of evidence.custom_hosts) {
     if (evidence.website_hosts.includes(host)) continue;
     const observation = evidence.observations.find(item => item.host === host);
-    if (observation && releaseStatus(observation) === 'inconclusive') {
-      return refuse('domain_release_inconclusive', `Typeroll could not tell what ${host} serves (${reasonOf(observation)}). Nothing was released; try again when the host answers.`, host);
+    if (observation && releaseStatus(observation, evidence.dns) === 'inconclusive') {
+      return refuse('domain_release_inconclusive', `Typeroll could not tell what ${host} serves (${reasonOf(observation, evidence.dns)}). Nothing was released; try again when the host answers.`, host);
     }
   }
   if (!evidence.pages.length) return refuse('pages_domain_unreadable', 'No Cloudflare Pages project is recorded for this site, so Typeroll cannot prove its domains are detached. Nothing was released.');
@@ -304,7 +322,8 @@ function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>,
   const others = new Map<string, string>();
   if (primary) {
     for (const host of [...config.active?.redirect_hosts ?? [], ...config.published?.hosts.redirect_hosts ?? []]) others.set(host, primary);
-    for (const previous of config.previous_hosts ?? []) if (previous.host && !others.has(previous.host)) others.set(previous.host, previous.target_host || primary);
+    const retired = new Set((config.retired_previous_hosts ?? []).map(item => item.host));
+    for (const previous of config.previous_hosts ?? []) if (previous.host && !retired.has(previous.host) && !others.has(previous.host)) others.set(previous.host, previous.target_host || primary);
     for (const host of hosts.website) others.delete(host);
   }
   return {
@@ -317,13 +336,17 @@ function snapshotFrom(orgId: string, siteId: string, site: Pick<Site, 'domain'>,
 }
 
 /** Fresh observations of every host and every Pages project the snapshot names. Reads only. */
-async function observeSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, fetchImpl?: typeof fetch): Promise<Pick<DomainReleaseEvidence, 'observations' | 'pages'>> {
+async function observeSnapshot(orgId: string, snapshot: DomainReleaseSnapshot, fetchImpl?: typeof fetch): Promise<Pick<DomainReleaseEvidence, 'observations' | 'pages' | 'dns'>> {
   const observations = await Promise.all([
     ...snapshot.website_hosts.map(host => observeWebsiteHost(host, snapshot.expected_publication, fetchImpl)),
     ...snapshot.redirect_hosts.map(({ host, target }) => observeRedirectHost(host, target, snapshot.expected_publication, fetchImpl)),
   ]);
-  const pages = await Promise.all(snapshot.pages_projects.map(ref => observePagesProject(orgId, ref, snapshot.custom_hosts)));
-  return { observations, pages };
+  const groups = [...new Set(snapshot.pages_projects.map(ref => ref.hosting_group_id))];
+  const [pages, dns] = await Promise.all([
+    Promise.all(snapshot.pages_projects.map(ref => observePagesProject(orgId, ref, snapshot.custom_hosts))),
+    Promise.all([...new Set(observations.filter(unanswered).map(item => item.host))].map(host => proveHostUnresolved(orgId, host, { groups }))),
+  ]);
+  return { observations, pages, dns };
 }
 
 /** Read what a later release check needs from the site's records while the site still exists. Writes nothing. */
@@ -453,7 +476,8 @@ async function finishRelease(orgId: string, siteId: string, record: DomainReleas
   try {
     const current = await getSiteDomains(orgId, siteId);
     const heldNow = new Set(domainReleaseHosts(orgId, siteId, {}, current).held);
-    const released = record.released_hosts.filter(host => !heldNow.has(host));
+    // Retired previous addresses are not held, but a claim or origin they left behind goes with the release too.
+    const released = [...new Set([...record.released_hosts, ...retiredHosts(record.previous.domain_configuration)])].filter(host => !heldNow.has(host));
     if (!steps.site) {
       const previousDomain = record.previous.site.domain;
       await store.compareAndUpdateDoc<Site>(paths.site(orgId, siteId), site => (site.domain ?? null) === previousDomain,
@@ -557,13 +581,14 @@ export async function releaseSiteDomain(orgId: string, siteId: string, input: Do
     const queued = activeMainJobs(await store.listDocs<DeployRecord>(paths.deploys(orgId, siteId)));
     if (queued.length) throw new ConnectionError(`A publication of this site was queued (${queued.join(', ')}). Wait for it to finish or cancel it, then release the domain. Nothing was released.`, 409, 'publication_in_progress', { jobs: queued });
     const released = new Set(evidence.held_hosts);
-    const claims = (await Promise.all([...released].map(async host => {
+    const cleared = new Set([...released, ...retiredHosts(config!)]);
+    const claims = (await Promise.all([...cleared].map(async host => {
       const claim = await store.getDoc<DomainHostClaim>(domainHostClaimPath(orgId, host)).catch(() => null);
       return claim?.holders?.some(holder => holder.site_id === siteId) ? host : null;
     }))).filter((host): host is string => !!host);
     // The generated address is not released with the domain: the next publication goes there.
     const origins = (await store.listDocs<{ id: string; origin: string }>(`${paths.site(orgId, siteId)}/publishing_origins`))
-      .map(item => item.origin).filter(origin => { const host = originHost(origin); return !!host && released.has(host) && isCustomHost(orgId, siteId, host); });
+      .map(item => item.origin).filter(origin => { const host = originHost(origin); return !!host && cleared.has(host) && isCustomHost(orgId, siteId, host); });
     const id = randomUUID();
     const record: DomainReleaseRecord = {
       id, site_id: siteId, status: 'in_progress', actor, reason: typeof input.reason === 'string' && input.reason.trim() ? input.reason.trim().slice(0, 500) : null,
@@ -592,6 +617,10 @@ export async function releaseSiteDomain(orgId: string, siteId: string, input: Do
   }
 }
 
+/** Previous addresses a hosting migration retired: no longer held, nothing serves them. */
+const retiredHosts = (config: Pick<DomainConfiguration, 'retired_previous_hosts'> | null | undefined) =>
+  (config?.retired_previous_hosts ?? []).map(item => item.host).filter((host): host is string => typeof host === 'string' && !!host);
+
 /** Custom hosts this site released before and does not hold now. */
 async function previouslyReleasedHosts(orgId: string, siteId: string): Promise<Set<string>> {
   const records = (await getStore().listDocs<DomainReleaseRecord>(paths.domainReleases(orgId))).filter(record => record.site_id === siteId && record.steps?.configuration);
@@ -606,8 +635,9 @@ function publicEvidence(evidence: DomainReleaseEvidence) {
   return {
     website_hosts: evidence.website_hosts, held_hosts: evidence.held_hosts, history_complete: evidence.history_complete,
     publications_in_progress: evidence.publications_in_progress,
-    observations: evidence.observations.map(item => ({ host: item.host, role: item.role, status: item.status, release_status: releaseStatus(item), http_status: item.http_status, publication: item.publication,
+    observations: evidence.observations.map(item => ({ host: item.host, role: item.role, status: item.status, release_status: releaseStatus(item, evidence.dns), http_status: item.http_status, publication: item.publication,
       own_publication: !!item.publication && evidence.own_publications.includes(item.publication), provider_hint: item.provider_hint?.name ?? null, ...(item.error ? { error: item.error } : {}) })),
     pages: evidence.pages,
+    ...(evidence.dns?.length ? { dns: evidence.dns } : {}),
   };
 }
