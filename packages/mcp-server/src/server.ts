@@ -38,6 +38,7 @@ import { blockTypeTools } from './tools/block-types.js';
 import { pageBlockTools } from './tools/page-blocks.js';
 import { workingCopyTools } from './tools/working-copy.js';
 import { settingsTools } from './tools/settings.js';
+import { handoverTools } from './tools/handover.js';
 import { fontTools } from './tools/fonts.js';
 import { packageTools } from './tools/packages.js';
 import { siteTools } from './tools/sites.js';
@@ -87,6 +88,7 @@ export const ALL_TOOLS: ToolDef[] = [
   ...formTools,
   ...emailTools,
   ...settingsTools,
+  ...handoverTools,
   ...fontTools,
   ...appTools,
   ...extensionTools,
@@ -136,6 +138,9 @@ export function effectFor(name: string): ToolEffect {
     // Same role as the portal: Settings, lifecycle and media purge are
     // admin actions (the v1 routes enforce it as well).
     || name === 'update_site_settings'
+    // The handover needs design rights, like the portal's Handover editor
+    // (administrators, and builders through DESIGN_TOOLS).
+    || name === 'set_site_handover'
     // Fonts are settings; an upload also records a licence confirmation.
     || name === 'set_site_fonts'
     || name === 'upload_font'
@@ -244,10 +249,10 @@ export function effectFor(name: string): ToolEffect {
 
 /**
  * Admin tools a builder may also run: design work (colours, fonts, the Fonts
- * library, site field definitions). A builder's personal connection reports
+ * library, site field definitions) and the site's handover. A builder's personal connection reports
  * `design` on its selected site; the REST routes check the same rule again.
  */
-export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings', 'set_site_fonts', 'upload_font', 'define_site_fields']);
+export const DESIGN_TOOLS: ReadonlySet<string> = new Set(['update_site_settings', 'set_site_handover', 'set_site_fonts', 'upload_font', 'define_site_fields']);
 
 /**
  * Tools that need a site capability (portal lib/site-authority.ts) instead of

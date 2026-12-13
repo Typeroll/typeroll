@@ -4563,7 +4563,39 @@ Patch site settings, including responsive breakpoints for block layouts and visi
 | `social` | body | object | no |  |
 | `cookie_consent` | body | object | no | Native consent banner configuration. Partial updates preserve omitted fields. Script fields execute in visitor browsers and are accepted under the API key authority. |
 | `language_sections` | body | object[] \| null | no | One site, several languages: each section is a language whose pages (Page.language) live under home_path. Pages in a section get its home link in breadcrumbs, a 404 page at &lt;home_path&gt;404.html, and its tagline, fallback description and banner wording. Pages in the site language keep the top-level settings. Replaces the whole list; null or [] clears it. Use template/show_if on page.language in the header and footer for per-language menus. |
-| `handover` | body | object \| null | no | Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder). |
+| `handover` | body | object \| null | no | Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder). Prefer get_site_handover and set_site_handover, which change only the parts you name. |
+
+### `get_site_handover`
+
+`GET /api/v1/sites/{siteId}/settings`
+
+Permission: `read`
+
+Read the site's handover: the checklist (items with id, label, done and an optional portal href), the start page id, whether the structure lock is on and whether and when the site was handed over (handed_over, handed_over_at), with the checklist progress. exists is false when no handover is set. The structure lock applies while lock_structure is true, whether or not the site is marked as handed over: people without design rights (editors, clients with a shared site) then change text and images but cannot add, remove, move or retype blocks or create or delete pages. Anyone with access to the site may read it; its editors see the same checklist on the site overview. Read it before set_site_handover.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
+
+### `set_site_handover`
+
+`GET /api/v1/sites/{siteId}/settings`
+
+`PATCH /api/v1/sites/{siteId}/settings`
+
+Permission: `admin`
+
+Set the site's handover, as the portal's Settings → Access &amp; AI → Manage handover does. Needs design rights: a site administrator or builder; editors and viewers are refused. Only the fields you pass change; the others keep their current value. checklist replaces the whole list (at most 40 items, in display order): send every item you want to keep, with its id and done flag. To tick an item off, read get_site_handover and send the list with that item's done set to true. start_page is the id of a page of this version (list_pages); null clears it. lock_structure true locks the structure at once for people without design rights (editors, clients with a shared site): they keep editing text and images, but adding, removing, moving or retyping blocks, applying a page template and creating or deleting pages answer 403 structure_locked. Administrators and builders are never locked. action: "save" (default) keeps the handed-over date as it is; "hand_over" also marks the site as handed over now (again, if it already was); "reopen" removes the handed-over mark and keeps the rest; "remove" deletes the whole handover, which also unlocks the structure (pass no other fields). Confirm with the user before you turn on lock_structure, hand the site over or remove the handover: these change what the client can do. Returns the stored handover in the same shape as get_site_handover.
+
+The tool reads the settings, applies these arguments to the stored `handover` and sends the whole object back. Over REST, send `{"handover": {…}}` (or `null` to remove it) in the PATCH body, as for `update_site_settings`; the rows below are the MCP arguments.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `action` | query | "save" \| "hand_over" \| "reopen" \| "remove" | no | save (default), hand_over, reopen or remove. See the tool description. |
+| `checklist` | query | object[] | no | The complete checklist, replacing the stored one. [] clears it. |
+| `start_page` | query | string \| null | no | Page id the start view opens first; must be a page of this version. null clears it. |
+| `lock_structure` | query | boolean | no | Lock the structure for people without design rights. Confirm with the user before turning it on. |
+| `version` | query | string | no | Branch id to target. Omit for main. An id that does not name a version of this Site is refused with 404 — it is never answered about main instead. |
 
 ### `set_site_fonts`
 

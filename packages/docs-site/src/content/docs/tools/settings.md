@@ -228,6 +228,47 @@ pages answers `403` with `{ "error": "The site's structure is locked; you can
 edit text and images.", "code": "structure_locked" }` for anyone without
 design rights. Content edits save as usual.
 
+## `get_site_handover`
+
+Reads the site's [handover](../../guides/handover/): `checklist`,
+`start_page`, `lock_structure`, `handed_over` and `handed_over_at`, with
+`progress` (`{ "done": 1, "total": 2 }`). `exists` is `false` when no handover
+is set. Read permission is enough; pass `version` to read a branch.
+
+## `set_site_handover`
+
+Changes the handover with the same rules as the portal's Handover editor:
+it needs design rights (an administrator or builder), and Core validates the
+object as described for the [`handover` object](#handover-object). Unlike
+`update_site_settings`, only the fields you pass change:
+
+| Argument         | Description                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `checklist`      | The complete list, replacing the stored one (at most 40 items, each with `id`, `label`, `done`, `href`) |
+| `start_page`     | A page id of the version; `null` clears it                                                              |
+| `lock_structure` | Turns the structure lock on or off                                                                      |
+| `action`         | `save` (default), `hand_over`, `reopen` or `remove`                                                     |
+| `version`        | The branch to write; omit for main                                                                      |
+
+`hand_over` saves the handover and sets `handed_over_at` to now; `reopen`
+removes `handed_over_at` and keeps the rest; `remove` deletes the handover and
+unlocks the structure, and takes no other fields. The structure lock applies
+as soon as `lock_structure` is saved, whether or not the site is marked as
+handed over. Agents confirm with the user before they lock the structure, hand
+the site over or remove the handover.
+
+```json
+{
+  "action": "hand_over",
+  "lock_structure": true,
+  "start_page": "home",
+  "checklist": [
+    { "id": "photos", "label": "Replace the sample photos", "done": true },
+    { "id": "domain", "label": "Connect the domain" }
+  ]
+}
+```
+
 ### `organization` object
 
 Site-wide Organization structured data, emitted as JSON-LD on every page. The

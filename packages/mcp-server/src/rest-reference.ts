@@ -57,6 +57,11 @@ const EXAMPLE_ARGS: Record<string, Record<string, unknown>> = {
 };
 const SITE = '{siteId}';
 
+/** Tools whose arguments are not what REST takes; said before their parameter tables. */
+const NOTES: Record<string, string> = {
+  set_site_handover: 'The tool reads the settings, applies these arguments to the stored `handover` and sends the whole object back. Over REST, send `{"handover": {…}}` (or `null` to remove it) in the PATCH body, as for `update_site_settings`; the rows below are the MCP arguments.',
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function placeholder(name: string, schema: any): unknown {
   const def = schema?.def ?? schema?._zod?.def;
@@ -215,7 +220,7 @@ export async function restReference(): Promise<RestEntry[]> {
     const calls = variants.flatMap(variant => variant.calls);
     const note = variants.length > 1 && tool.inputSchema && 'target' in tool.inputSchema
       ? 'Over REST the container is part of the path: a page at the first address, a partial or PageTemplate (or a page) at the `containers` address. The MCP `target: { kind, id }` argument chooses that address; it is not a body key.'
-      : undefined;
+      : NOTES[tool.name];
     entries.push({
       tool: tool.name, effect: effectFor(tool.name), description: tool.description,
       site: calls.some(call => call.path.startsWith(`/api/v1/sites/${SITE}/`)), calls, variants, ...(note ? { note } : {}),

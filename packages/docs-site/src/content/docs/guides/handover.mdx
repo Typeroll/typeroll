@@ -137,8 +137,26 @@ Content-Type: application/json
 }
 ```
 
-An agent does the same with `update_site_settings`. The fields are described
-in the [settings reference](../../tools/settings/#handover-object).
+The fields are described in the
+[settings reference](../../tools/settings/#handover-object).
+
+### With an AI agent
+
+An agent connected through [MCP](../../getting-started/agent-workspace/) uses
+two tools:
+
+- `get_site_handover` reads the checklist, the start page, whether the
+  structure is locked and whether and when the site was handed over. Anyone
+  with access to the site can read it.
+- `set_site_handover` changes it, with the same design rights as the portal:
+  administrators and builders. Only the fields the agent passes change.
+  `checklist` replaces the whole list, with each item's `done` flag, so an
+  agency can keep its checklist in a repository and apply it to each site.
+  `action` marks the site as handed over (`hand_over`), removes that mark
+  again (`reopen`) or removes the whole handover (`remove`).
+
+The agent asks you before it locks the structure, hands the site over or
+removes the handover. See the [tool reference](../../tools/settings/#set_site_handover).
 
 An app can offer handover too: with the `site:handover` scope in its
 [manifest](../../extensions/manifest/), its installation reads the site
