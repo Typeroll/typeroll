@@ -948,7 +948,7 @@ async function prepareStep(record: HostingMigration): Promise<HostingMigration> 
     const records = await addressRecords(await runtime.cloudflare(record.org_id, host.zone_group_id), host.zone_id, host.host);
     if (records.length !== 1) throw new ConnectionError(`${host.host} has ${records.length} address records. Typeroll switches exactly one reviewed record; reduce them to one CNAME (or A record) at a quiet time, then retry.`, 409, 'website_records_unsupported');
     // That record would be what a timeout or rollback restores: it must not be the switch itself.
-    if (recordsPointAt(records, record.target.project)) throw new ConnectionError(`${host.host} already points at the new project ${pagesDev(record.target.project)}, so its record cannot be reviewed as the one to restore. Point it back at ${pagesDev(record.source.project)} in Cloudflare, then retry. Do not cancel meanwhile: cancelling removes the new project.`, 409, 'website_record_points_at_target');
+    if (recordsPointAt(records, record.target.project)) throw new ConnectionError(`${host.host} already points at the new project ${pagesDev(record.target.project)}, so its record cannot be reviewed as the one to restore. Point it back at ${pagesDev(record.source.project)} in Cloudflare, then retry.`, 409, 'website_record_points_at_target');
     // Everything the fingerprint covers is kept, so a restore puts back exactly the reviewed record.
     hosts[index] = { ...host, preparation: null, before: records.map(({ id, type, name, content, proxied, ttl, comment, tags, settings }: any) => ({ id, type, name, content, proxied, ttl, comment: comment ?? null, tags: tags ?? [], settings: settings ?? {} })), fingerprint: trafficFingerprint(records) };
   }
@@ -1340,13 +1340,39 @@ async function finish(record: HostingMigration, input: Record<string, unknown>):
   return complete(record, leftovers, 'Finished without cleanup; the old project was kept.');
 }
 
+/**
+ * Cancel removes the new project, so it must not be in use: not served by live
+ * DNS, not the site's publication or Hosting Group. DNS that cannot be read
+ * counts as in use. Refuses before anything is changed.
+ */
+async function assertTargetUnused(record: HostingMigration) {
+  const store = getStore(), target = record.target;
+  const [site, publishing] = await Promise.all([readSite(record.org_id, record.site_id), store.getDoc<any>(targetPath(record.org_id, record.site_id))]);
+  const live = publishing?.last_publication;
+  const uses: string[] = [];
+  if (site.hosting_group_id === target.hosting_group_id || (site.hosting_project?.account_id === target.account_id && site.hosting_project?.project === target.project)) uses.push(`the site is assigned to it (Hosting Group ${target.hosting_group_id})`);
+  if (live && ((live.account_id === target.account_id && live.project === target.project) || (target.deployment_id && live.deployment_id === target.deployment_id))) uses.push('the site\'s live publication is its deployment');
+  let points: boolean | null;
+  try { points = await websitePointsAtTarget(record); } catch { points = null; }
+  if (points !== false) uses.push(points ? `${record.source.website_host} points at it` : `Typeroll could not read the DNS record of ${record.source.website_host}`);
+  if (!uses.length) return;
+  const rollback = ['armed', 'switching', 'validating', 'live', 'attention'].includes(record.state);
+  const next = points === null && uses.length === 1 ? 'Nothing was removed; cancel again when Cloudflare answers.'
+    : rollback ? 'Nothing was removed. Restore the previous assignment first (rollback with confirm_live_domains: true), then cancel.'
+      : `Nothing was removed. Point ${record.source.website_host} back at ${pagesDev(record.source.project)} in Cloudflare${record.hosts.find(host => host.role === 'website')?.before?.length ? ` (the reviewed record: ${record.hosts.find(host => host.role === 'website')!.before!.map(item => `${item.type} ${item.content}`).join(', ')})` : ''}, then cancel again or retry.`;
+  throw new ConnectionError(`The new project ${target.project} is still in use: ${uses.join('; ')}. ${next}`, 409, points === null && uses.length === 1 ? 'target_project_unverified' : 'target_project_in_use',
+    { uses, next_action: rollback && points !== null ? 'rollback' : 'restore_dns' });
+}
+
 async function cancel(record: HostingMigration): Promise<HostingMigration> {
   requireState(record, ['copying', 'preparing', 'ready', 'armed', 'failed'], 'cancel');
   if (record.committed_at) throw new ConnectionError('The site already moved. Roll back instead.', 409, 'hosting_migration_state');
   if (record.mode === 'zone_moves' && record.zone?.target_zone_id) {
     const ns = await runtime.nameServers(record.zone.name);
+    if (!ns) throw new ConnectionError(`Typeroll could not read the public nameservers of ${record.zone.name}, so it cannot tell whether the new zone already serves. Nothing was removed; cancel again in a moment.`, 503, 'nameservers_unreadable');
     if (sameNameServers(ns, record.zone.target_name_servers)) throw new ConnectionError(`${record.zone.name} already uses the new account's nameservers. Set them back to ${record.zone.source_name_servers.join(', ')} first.`, 409, 'zone_move_back_required');
   }
+  await assertTargetUnused(record);
   const leftovers = [...record.leftovers];
   const target = await runtime.cloudflare(record.org_id, record.target.hosting_group_id);
   const root = `/accounts/${record.target.account_id}/pages/projects/${record.target.project}`;

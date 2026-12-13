@@ -1257,6 +1257,66 @@ describe('scheduling', () => {
     expect((await drain()).state).toBe('live');
   });
 
+  describe('cancel never removes a target project in use', () => {
+    async function inState(w: World, state: string) {
+      await toReady(w);
+      const { hostingMigrationPath } = await migration();
+      const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+      await (await store()).updateDoc(path, { state });
+      await (await store()).updateDoc(paths.site(ORG, SITE), { hosting_migration: { ...(await readSite()).hosting_migration!, state } });
+      return (await migration()).targetProjectName(ORG, SITE, B);
+    }
+    const kept = (w: World, project: string) => {
+      expect(w.projects.has(`${B}/${project}`)).toBe(true);
+      expect(w.calls.some(call => call.startsWith('DELETE') && call.includes(project))).toBe(false);
+    };
+
+    it.each(['copying', 'preparing', 'ready', 'armed', 'failed'])('refuses in %s while live DNS points at it', async state => {
+      const w = world();
+      const project = await inState(w, state);
+      w.projects.get(`${B}/${project}`)!.domains.set(w.website, { status: 'active' });
+      w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+      const calls = w.calls.length;
+      await expect(act({ action: 'cancel' })).rejects.toMatchObject({ code: 'target_project_in_use', message: expect.stringMatching(/Nothing was removed/) });
+      kept(w, project);
+      expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+      expect(w.calls.slice(calls).every(call => call.startsWith('GET'))).toBe(true);
+      expect((await act({ action: 'check' }) as any).migration.state).toBe(state);
+    });
+
+    it('refuses when DNS cannot be read, and cancels once it can', async () => {
+      const w = world();
+      const project = await inState(w, 'ready');
+      w.refuse = /^GET \/zones\/zone-a\/dns_records\?name=/;
+      await expectCode(act({ action: 'cancel' }), 'target_project_unverified');
+      kept(w, project);
+      w.refuse = null;
+      expect((await act({ action: 'cancel' }) as any).migration.state).toBe('cancelled');
+      expect(w.projects.has(`${B}/${project}`)).toBe(false);
+    });
+
+    it.each([
+      ['the live publication is its deployment', async (project: string) => { await (await store()).updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...(await lastPublication()), account_id: B, project, deployment_id: `dep-${project}` } }); }],
+      ['the site is assigned to its Hosting Group', async () => { await (await store()).updateDoc(paths.site(ORG, SITE), { hosting_group_id: 'group-b' }); }],
+    ])('refuses when %s', async (_label, arrange) => {
+      const w = world();
+      const project = await inState(w, 'failed');
+      await arrange(project);
+      await expectCode(act({ action: 'cancel' }), 'target_project_in_use');
+      kept(w, project);
+    });
+
+    it('a zone move refuses when the nameservers cannot be read', async () => {
+      const w = world({ apex: true }); await runtime(w); await seed(w);
+      await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+      await drain();
+      await act({ action: 'create_zone' });
+      delete w.publicNs['example.com'];
+      await expectCode(act({ action: 'cancel' }), 'nameservers_unreadable');
+      expect(w.projects.has(`${B}/${(await migration()).targetProjectName(ORG, SITE, B)}`)).toBe(true);
+    });
+  });
+
   it('a check after the deadline restores instead of waiting', async () => {
     const w = world(); let now = Date.now();
     await toReady(w, { now: () => now });

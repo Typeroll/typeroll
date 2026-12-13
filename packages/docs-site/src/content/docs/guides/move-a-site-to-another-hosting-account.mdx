@@ -148,7 +148,11 @@ provider that stays unreachable stops a step after a few attempts instead of
 retrying for ever.
 
 `cancel` ends a migration that has not switched anything and removes the new
-project, when the migration created it.
+project, when the migration created it. It removes nothing while the new
+project is in use: when the website's DNS record points at it, or the site's
+publication or Hosting Group refers to it (`target_project_in_use`), or when
+Typeroll cannot read the record (`target_project_unverified`). Restore first
+with `rollback`, or point the record back at the old project, then cancel.
 
 ## What stays behind
 
