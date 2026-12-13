@@ -217,6 +217,16 @@ describe('GitHub sign-in and an unconfirmed password account', () => {
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'kept@example.test', password: 'correct horse battery' })).status).toBe(200);
   });
 
+  it('creates no account from a GitHub address GitHub has not verified', async () => {
+    auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
+    stubGitHub('unverified-new@example.test', false);
+    const browser = new Browser(auth.handler);
+    const callback = await githubSignIn(browser);
+    expect(callback.headers.get('location')).toContain('error=email_not_verified');
+    expect(await session(browser)).toBeNull();
+    expect(await store.listDocs('auth_user')).toHaveLength(0);
+  });
+
   it('does not take over an account when GitHub has not verified the address', async () => {
     auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store, github: GITHUB });
     await new Browser(auth.handler).post('/api/auth/sign-up/email', { email: 'unverified@example.test', password: 'correct horse battery', name: 'U' });

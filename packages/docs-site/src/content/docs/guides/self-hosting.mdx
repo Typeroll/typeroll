@@ -319,6 +319,10 @@ an Organization connects for publishing and grants no repository access.
    `https://<portal host>/api/auth/callback/github` as the callback URL.
 2. Put its client ID and a new client secret in `.env.self-host` and apply.
 
+From Core 0.3.119, GitHub sign-in creates an account only for an address
+GitHub has verified, and taking over an unconfirmed account follows the same
+rules as [OpenID Connect sign-in](#openid-connect-sign-in-optional).
+
 ### OpenID Connect sign-in (optional)
 
 Available in Core 0.3.119 and later. People can sign in with an external
@@ -345,24 +349,36 @@ client ID and client secret are all set:
 3. Put the issuer, client ID and, if you change them, provider ID and name in
    `vars`, the client secret in `.env.self-host`, and apply.
 
-Typeroll reads the provider's discovery document, verifies every ID token's
-signature against its published JWKS with the algorithms it lists (RS256,
-ES256 and EdDSA/Ed25519 among them), and checks issuer, audience, expiry and
-the nonce of the sign-in. An account belongs to the provider's `sub`, so a
-changed email address at the provider still reaches the same account. The
-provider's access tokens are not used after sign-in.
+Typeroll reads the provider's discovery document. It must name exactly the
+configured `OIDC_SIGNIN_ISSUER` as its `issuer` (a trailing slash makes a
+different issuer), give HTTPS addresses for the authorization, token, userinfo
+and JWKS endpoints, and list the ID token signature algorithms. Otherwise the
+portal logs why and leaves the provider out; it tries again at the next
+sign-in with it. Typeroll verifies every ID token's signature against that
+JWKS with the listed algorithms (RS256, ES256 and EdDSA/Ed25519 among them),
+and checks issuer, audience, expiry and the nonce of the sign-in. Only this
+redirect flow signs in: an ID token posted to Typeroll directly is refused. An
+account belongs to the provider's `sub`, so a changed email address at the
+provider still reaches the same account. The provider's ID, access and
+refresh tokens are not stored.
 
 The provider ID is part of every stored link between a person and the
 provider. Choose it once; changing it later makes existing people new to the
 provider, who are then linked again by verified email address.
 
-**Existing accounts.** A person who already has a Typeroll account with the
-same email address lands in that account only when the provider asserts
-`email_verified: true`. With an unverified address the sign-in is refused and
-the existing account is unchanged. As with GitHub, a password account whose
-address was never confirmed in Typeroll is taken over by the verified owner:
-its password, sessions and delegated credentials are removed. A new address
-creates a new account; an unverified one must then be confirmed by email.
+**Verified addresses only.** The provider must assert `email_verified: true`:
+
+- A person who already has a Typeroll account with the same email address
+  lands in that account. With an unverified address the sign-in is refused
+  (`account_not_linked`) and the existing account is unchanged.
+- A new address creates a new account. With an unverified address no account
+  is created and the person returns to the sign-in page (`email_not_verified`).
+  Otherwise an unverified provider login could reserve someone else's address
+  and wait for its owner to confirm the account.
+- An account whose address was never confirmed in Typeroll is taken over by
+  the verified owner. Everything that led into it before is removed: its
+  password and every other GitHub or OIDC login linked to it, its sessions and
+  its personal API tokens and AI connections.
 
 If the provider cannot be reached, password sign-in and existing sessions keep
 working; the provider is tried again at the next sign-in with it.
@@ -370,7 +386,8 @@ working; the provider is tried again at the next sign-in with it.
 ### Provider-only sign-in
 
 Both switches are optional `vars`; password sign-up and sign-in stay on unless
-set to `off`:
+set to `off`. They accept `on`, `off`, `true`, `false`, `1` and `0`; any other
+value stops sign-in with an error rather than leaving passwords on:
 
 | Variable               | Effect of `off`                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -381,8 +398,9 @@ Existing sessions keep working when you switch password sign-in off. People
 with a password account then sign in through the provider and, with a
 verified address, land in the same account. Approving an MCP or API
 connection after a sign-in older than ten minutes no longer asks for the
-password. Configure a provider before you turn password sign-in off; without
-one, nobody can sign in.
+password. A person cannot unlink their last GitHub or OIDC login, since the
+password left behind no longer signs in. Configure a provider before you turn
+password sign-in off; without one, nobody can sign in.
 
 ## Cloudflare sign-in for customer publishing
 

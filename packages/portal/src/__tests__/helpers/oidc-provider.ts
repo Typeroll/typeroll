@@ -29,6 +29,8 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
     signingKey: keys.privateKey as KeyObject,
     /** Discovery answers this status; 0 never answers. */
     discoveryStatus: 200,
+    /** Fields that replace the discovery document's own (a wrong issuer, an http endpoint). */
+    discoveryOverrides: {} as Record<string, unknown>,
     tokenRequests: [] as Array<{ authorization: string | null; body: URLSearchParams }>,
     discoveryRequests: 0,
   };
@@ -62,6 +64,7 @@ export function fakeOidcProvider(options: { issuer?: string; clientId?: string }
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['client_secret_basic'],
         scopes_supported: ['openid', 'profile', 'email'],
+        ...state.discoveryOverrides,
       });
     }
     if (url === `${issuer}/jwks`) return json({ keys: [jwk] });

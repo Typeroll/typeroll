@@ -25,6 +25,7 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/generic-oauth';
+import { createRemoteJWKSet } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
@@ -89,7 +90,8 @@ export function githubSignInConfigured(env: Record<string, string | undefined> =
  * client secret is missing. Throws on an invalid provider id or issuer.
  */
 export function oidcSignInConfig(env: Record<string, string | undefined> = process.env): OidcSignInConfig | null {
-  const issuer = env.OIDC_SIGNIN_ISSUER?.trim().replace(/\/+$/, '');
+  // Kept exactly as configured: the discovery document must name the same issuer.
+  const issuer = env.OIDC_SIGNIN_ISSUER?.trim();
   const clientId = env.OIDC_SIGNIN_CLIENT_ID?.trim();
   const clientSecret = env.OIDC_SIGNIN_CLIENT_SECRET?.trim();
   if (!issuer || !clientId || !clientSecret) return null;
@@ -97,22 +99,32 @@ export function oidcSignInConfig(env: Record<string, string | undefined> = proce
   if (!OIDC_PROVIDER_ID.test(providerId) || RESERVED_PROVIDER_IDS.has(providerId)) {
     throw new Error('OIDC_SIGNIN_PROVIDER_ID must be lower-case letters, digits and hyphens, and not credential, email or github');
   }
-  const discoveryUrl = env.OIDC_SIGNIN_DISCOVERY_URL?.trim() || `${issuer}/.well-known/openid-configuration`;
+  const discoveryUrl = env.OIDC_SIGNIN_DISCOVERY_URL?.trim() || `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`;
   for (const [name, value] of [['OIDC_SIGNIN_ISSUER', issuer], ['OIDC_SIGNIN_DISCOVERY_URL', discoveryUrl]] as const) {
     if (!isSecureUrl(value)) throw new Error(`${name} must be an https URL`);
   }
   return { providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret };
 }
 
-/** `AUTH_PASSWORD_SIGNIN=off` also turns off password sign-up: such an account could not sign in. */
+/**
+ * `AUTH_PASSWORD_SIGNIN=off` also turns off password sign-up: such an account
+ * could not sign in. Throws on a value that is neither on nor off.
+ */
 export function passwordSignInConfig(env: Record<string, string | undefined> = process.env): PasswordSignInConfig {
-  const signIn = switchedOn(env.AUTH_PASSWORD_SIGNIN);
-  return { signIn, signUp: signIn && switchedOn(env.AUTH_PASSWORD_SIGNUP) };
+  const signIn = switchedOn('AUTH_PASSWORD_SIGNIN', env.AUTH_PASSWORD_SIGNIN);
+  const signUp = switchedOn('AUTH_PASSWORD_SIGNUP', env.AUTH_PASSWORD_SIGNUP);
+  return { signIn, signUp: signIn && signUp };
 }
 
-function switchedOn(value: string | undefined): boolean {
+const SWITCH_ON = new Set(['', 'on', 'true', '1']);
+const SWITCH_OFF = new Set(['off', 'false', '0']);
+
+/** On when unset; a misspelt value fails loudly instead of leaving the switch on. */
+function switchedOn(name: string, value: string | undefined): boolean {
   const normalized = (value ?? '').trim().toLowerCase();
-  return normalized !== 'off' && normalized !== 'false' && normalized !== '0';
+  if (SWITCH_ON.has(normalized)) return true;
+  if (SWITCH_OFF.has(normalized)) return false;
+  throw new Error(`${name} must be on or off`);
 }
 
 /** Default scrypt for new hashes; Firebase's modified scrypt only for imported ones. */
@@ -135,6 +147,15 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     trustedOrigins: [origin],
     database: storeAdapter({ store, prefix: PORTAL_AUTH_PREFIX }),
     user: {
+      // A provider sign-in creates an account only for an address the
+      // provider has verified. An unverified one could reserve someone
+      // else's address, keep its provider login, and wait for the owner to
+      // confirm or claim the account (claimUnconfirmedAccount).
+      validateUserInfo: ({ user, source }) => {
+        if (source.action === 'create-user' && source.method === 'oauth' && user.emailVerified !== true) {
+          return { error: 'email_not_verified', errorDescription: 'The sign-in provider has not verified this email address.' };
+        }
+      },
       additionalFields: {
         // Set by platform operators; a disabled person cannot sign in and
         // existing sessions stop working.
@@ -244,9 +265,14 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       account: {
         create: {
           before: async (account, ctx) => {
-            if (account.providerId === 'credential' || !ctx) return;
-            await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            if (account.providerId === 'credential') return;
+            if (ctx) await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            return { data: withoutProviderTokens(account) };
           },
+        },
+        update: {
+          // Every provider sign-in brings fresh tokens; none is kept.
+          before: async account => ({ data: withoutProviderTokens(account) }),
         },
       },
       session: {
@@ -262,6 +288,15 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       // Changing the password checks the current one: the same budget as
       // confirming it (password-attempts.ts). Storage failure refuses.
       before: createAuthMiddleware(async ctx => {
+        // Only the redirect flow (state, PKCE and nonce) signs in or links a
+        // provider account; an ID token posted on its own proves none of them.
+        if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
+          throw new APIError('BAD_REQUEST', { code: 'ID_TOKEN_SIGN_IN_NOT_SUPPORTED', message: 'Sign in through the provider.' });
+        }
+        if (ctx.path === '/unlink-account' && !passwordSignIn) {
+          await refuseUnlinkingLastProvider(ctx);
+          return;
+        }
         if (ctx.path !== '/change-password') return;
         const current = await getSessionFromCtx(ctx);
         // No session, or one that cannot be read: refused, never checked uncounted.
@@ -301,15 +336,76 @@ export function portalAuthOptions(config: PortalAuthConfig) {
 /** Better Auth routes that take or set a password. */
 const PASSWORD_PATHS = ['/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password'];
 
+/** Provider tokens are not used after sign-in, so none is stored. */
+function withoutProviderTokens<T extends Record<string, unknown>>(account: T): T {
+  const kept: Record<string, unknown> = { ...account };
+  for (const field of ['idToken', 'accessToken', 'refreshToken'] as const) if (field in kept) kept[field] = null;
+  return kept as T;
+}
+
+/**
+ * Without password sign-in a password is no way in: unlinking must leave the
+ * person at least one provider account, or the account is lost to them.
+ */
+async function refuseUnlinkingLastProvider(ctx: Parameters<typeof getSessionFromCtx>[0]): Promise<void> {
+  const current = await getSessionFromCtx(ctx);
+  if (!current) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' });
+  // `accountId` is the account row's id.
+  const { accountId } = (ctx.body ?? {}) as { accountId?: unknown };
+  const accounts = await ctx.context.internalAdapter.findAccounts(current.user.id);
+  const remaining = accounts.filter(account => account.providerId !== 'credential' && account.id !== accountId);
+  if (!remaining.length) throw new APIError('BAD_REQUEST', { code: 'FAILED_TO_UNLINK_LAST_ACCOUNT', message: 'This is your only way to sign in.' });
+}
+
+type OidcDiscovery = {
+  issuer?: unknown;
+  authorization_endpoint?: unknown;
+  token_endpoint?: unknown;
+  userinfo_endpoint?: unknown;
+  jwks_uri?: unknown;
+  id_token_signing_alg_values_supported?: unknown;
+};
+
+type DiscoveredEndpoints = { authorizationUrl: string; tokenUrl: string; userInfoUrl?: string; jwksUrl: string; algorithms: string[] };
+
+/**
+ * The discovery document's endpoints, or the reason it cannot be used: it
+ * must name exactly the configured issuer (OpenID Connect Discovery 4.3),
+ * reach every endpoint over HTTPS and sign ID tokens.
+ */
+export function checkOidcDiscovery(oidc: Pick<OidcSignInConfig, 'issuer'>, document: OidcDiscovery): DiscoveredEndpoints | string {
+  if (document.issuer !== oidc.issuer) return `its issuer ${JSON.stringify(document.issuer)} is not the configured ${JSON.stringify(oidc.issuer)}`;
+  const endpoints = { authorization_endpoint: document.authorization_endpoint, token_endpoint: document.token_endpoint, jwks_uri: document.jwks_uri };
+  for (const [name, value] of Object.entries(endpoints)) {
+    if (typeof value !== 'string' || !isSecureUrl(value)) return `${name} is not an https URL`;
+  }
+  if (document.userinfo_endpoint !== undefined && (typeof document.userinfo_endpoint !== 'string' || !isSecureUrl(document.userinfo_endpoint))) return 'userinfo_endpoint is not an https URL';
+  const algorithms = document.id_token_signing_alg_values_supported;
+  if (!Array.isArray(algorithms) || !algorithms.length || !algorithms.every(alg => typeof alg === 'string' && alg && alg !== 'none')) {
+    return 'id_token_signing_alg_values_supported lists no signature algorithm';
+  }
+  return {
+    authorizationUrl: endpoints.authorization_endpoint as string,
+    tokenUrl: endpoints.token_endpoint as string,
+    userInfoUrl: document.userinfo_endpoint as string | undefined,
+    jwksUrl: endpoints.jwks_uri as string,
+    algorithms: algorithms as string[],
+  };
+}
+
 /**
  * Sign-in with an external OpenID Connect provider through Better Auth's
  * generic OAuth plugin: authorization code with PKCE and a nonce, client
- * secret over HTTP Basic, and an ID token verified against the issuer's
- * discovered JWKS, with the algorithms the discovery document lists (EdDSA
- * included). The account is the token's `sub`. Linking to an existing
- * account by email follows accountLinking above: only when the provider
- * asserts `email_verified`; the provider is deliberately not a trusted one,
- * because Better Auth links trusted providers without that.
+ * secret over HTTP Basic, and an ID token verified against the configured
+ * issuer and the JWKS of a discovery document that names that issuer, with
+ * the algorithms it lists (EdDSA included). The account is the token's
+ * `sub`. Linking to an existing account by email follows accountLinking
+ * above: only when the provider asserts `email_verified`; the provider is
+ * deliberately not a trusted one, because Better Auth links trusted
+ * providers without that.
+ *
+ * Discovery is done here rather than by the plugin, so that every use of the
+ * provider, at startup or at a later retry, passes checkOidcDiscovery.
  */
 function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
   const config: GenericOAuthConfig = {
@@ -325,18 +421,62 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
   };
   const plugin = genericOAuth({ config: [config] });
   const init = plugin.init;
-  // Discovery runs when the instance starts, and every request waits for
-  // that, session lookups included. A slow provider must not hold up the
-  // portal: after the timeout the provider is left out as after a failed
-  // discovery, and the next sign-in with it discovers again.
-  plugin.init = async ctx => {
+  type Context = Parameters<typeof init>[0];
+  type Provider = Context['socialProviders'][number];
+  let pending: Promise<Provider | null> | undefined;
+
+  const withinTimeout = async <T>(work: (signal: AbortSignal) => Promise<T>): Promise<T | null> => {
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), discoveryTimeoutMs); });
-    const started = await Promise.race([init(ctx), timedOut]).finally(() => clearTimeout(timer));
-    if (started) return started;
-    ctx.logger.error(`Discovery for "${config.providerId}" took longer than ${discoveryTimeoutMs} ms; retrying at its next sign-in`);
-    return { context: { socialProviders: ctx.socialProviders, genericOAuthPendingDiscovery: new Map([[config.providerId, { config }]]) } };
+    const timedOut = new Promise<null>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(null); }, discoveryTimeoutMs); });
+    return Promise.race([work(controller.signal), timedOut]).finally(() => clearTimeout(timer));
   };
+
+  // The provider built from a checked discovery document, or null (logged).
+  // Every request waits for startup, session lookups included, so a slow or
+  // broken provider is left out after the timeout and tried again at its
+  // next sign-in; password sign-in and sessions keep working meanwhile.
+  async function discover(ctx: Context): Promise<Provider | null> {
+    try {
+      const provider = await withinTimeout(async signal => {
+        const response = await fetch(oidc.discoveryUrl, { headers: { accept: 'application/json' }, signal, redirect: 'manual' });
+        if (!response.ok) throw new Error(`discovery answered ${response.status}`);
+        const checked = checkOidcDiscovery(oidc, await response.json() as OidcDiscovery);
+        if (typeof checked === 'string') throw new Error(`the discovery document cannot be used: ${checked}`);
+        config.authorizationUrl = checked.authorizationUrl;
+        config.tokenUrl = checked.tokenUrl;
+        config.userInfoUrl = checked.userInfoUrl;
+        const built = (await init(ctx)).context.socialProviders.find(candidate => candidate.id === oidc.providerId);
+        if (!built?.idToken || built.issuer !== oidc.issuer) throw new Error('the provider could not be set up from its discovery document');
+        // Verify ID tokens against what was checked, whatever the plugin read.
+        built.idToken = { ...built.idToken, issuer: oidc.issuer, jwks: createRemoteJWKSet(new URL(checked.jwksUrl)), algorithms: checked.algorithms } as typeof built.idToken;
+        return built;
+      });
+      if (!provider) ctx.logger.error(`OIDC sign-in "${oidc.providerId}": discovery took longer than ${discoveryTimeoutMs} ms; retrying at its next sign-in`);
+      return provider;
+    } catch (error) {
+      ctx.logger.error(`OIDC sign-in "${oidc.providerId}" is unavailable: ${error instanceof Error ? error.message : 'discovery failed'}; retrying at its next sign-in`);
+      return null;
+    }
+  }
+
+  plugin.init = async ctx => {
+    const provider = await discover(ctx);
+    return { context: { socialProviders: provider ? [provider, ...ctx.socialProviders] : ctx.socialProviders, genericOAuthPendingDiscovery: new Map() } };
+  };
+  const requested = (ctx: { body?: unknown; query?: unknown; params?: unknown }) => {
+    const body = (ctx.body ?? {}) as { provider?: unknown; providerId?: unknown };
+    const id = body.provider ?? body.providerId ?? (ctx.query as { provider?: unknown } | undefined)?.provider ?? (ctx.params as { id?: unknown } | undefined)?.id;
+    return id === oidc.providerId;
+  };
+  plugin.hooks.before.push({
+    matcher: ctx => requested(ctx) && !ctx.context.socialProviders.some(provider => provider.id === oidc.providerId),
+    handler: createAuthMiddleware(async ctx => {
+      pending ??= discover(ctx.context).finally(() => { pending = undefined; });
+      const provider = await pending;
+      if (provider && !ctx.context.socialProviders.some(candidate => candidate.id === oidc.providerId)) ctx.context.socialProviders.unshift(provider);
+    }),
+  });
   return plugin;
 }
 
@@ -348,23 +488,24 @@ type AccountAdapter = {
 };
 
 /**
- * A social account is about to be linked to `userId`. Better Auth links only
- * when the provider verified the same address (no trusted providers, equal
- * emails), so the person signing in controls it. If the local account never
- * confirmed its address, whoever chose its password did not prove that
- * control: remove the password, end its sessions and delegated credentials,
- * and let the verified owner take the account over. Better Auth then marks the
- * address confirmed. A confirmed account is left unchanged.
+ * A provider account is about to be linked to `userId`. Better Auth links
+ * only when the provider verified the same address (no trusted providers,
+ * equal emails), so the person signing in controls it. If the local account
+ * never confirmed its address, whoever set up its ways in, a password or
+ * another provider login, did not prove that control: remove every account
+ * already linked, end its sessions and delegated credentials, and let the
+ * verified owner take the account over with the one being linked. Better
+ * Auth then marks the address confirmed. A confirmed account is left
+ * unchanged.
  */
 export async function claimUnconfirmedAccount(adapter: AccountAdapter, store: () => ReadWriteStore, userId: string): Promise<boolean> {
   const user = await adapter.findUserById(userId);
   if (!user || user.emailVerified) return false;
-  const passwords = (await adapter.findAccounts(userId)).filter(account => account.providerId === 'credential');
-  if (!passwords.length) return false;
-  for (const account of passwords) await adapter.deleteAccount(account.id);
+  const accounts = await adapter.findAccounts(userId);
+  for (const account of accounts) await adapter.deleteAccount(account.id);
   await adapter.deleteUserSessions(userId);
-  await revokeDelegatedCredentials(store, userId);
-  return true;
+  if (accounts.length) await revokeDelegatedCredentials(store, userId);
+  return accounts.length > 0;
 }
 
 /**

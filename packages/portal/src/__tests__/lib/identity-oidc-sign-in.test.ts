@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReadWriteStore } from '../../lib/datastore';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
-import { createPortalAuth, oidcSignInConfig, passwordSignInConfig, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
+import { checkOidcDiscovery, createPortalAuth, oidcSignInConfig, passwordSignInConfig, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { _setAccountMailSenderForTests, type AccountMail } from '../../lib/identity/account-mail';
 
 const SECRET = 'test-auth-secret-0123456789abcdef-0123456789';
@@ -132,11 +132,127 @@ describe('external OIDC sign-in', () => {
     expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'owner@example.test', password: PASSWORD })).status).toBe(401);
   });
 
-  it('creates an unconfirmed account for a new unverified address', async () => {
+  it('creates no account for a new address the provider has not verified', async () => {
     const auth = portalAuth();
     const browser = new Browser(auth.handler);
-    await providerSignIn(browser, { sub: 'person-10', email: 'fresh@example.test', email_verified: false });
-    expect((await session(browser))?.user).toMatchObject({ email: 'fresh@example.test', emailVerified: false });
+    const { callback } = await providerSignIn(browser, { sub: 'person-10', email: 'fresh@example.test', email_verified: false });
+    const location = new URL(callback.headers.get('location')!, ORIGIN);
+    expect(location.pathname).toBe('/login');
+    expect(location.searchParams.get('provider')).toBe(PROVIDER_ID);
+    expect(location.searchParams.get('error')).toBe('email_not_verified');
+    expect(await session(browser)).toBeNull();
+    expect(await store.listDocs('auth_user')).toHaveLength(0);
+    expect(await accounts()).toEqual([]);
+  });
+
+  it('cannot reserve an address with an unverified provider login and get into its owner\'s account later', async () => {
+    const auth = portalAuth();
+    // The attacker's provider account claims the victim's address, unverified.
+    const attacker = new Browser(auth.handler, '198.51.100.66');
+    await providerSignIn(attacker, { sub: 'attacker', email: 'victim@example.test', email_verified: false });
+    expect(await session(attacker)).toBeNull();
+    // The victim signs in with their own, verified identity.
+    const victim = new Browser(auth.handler);
+    await providerSignIn(victim, { sub: 'victim', email: 'victim@example.test', email_verified: true });
+    const owner = (await session(victim))!.user;
+    // The attacker's provider login still reaches nothing.
+    const again = new Browser(auth.handler, '198.51.100.66');
+    const { callback } = await providerSignIn(again, { sub: 'attacker', email: 'victim@example.test', email_verified: false });
+    expect(callback.headers.get('location')).toContain('error=');
+    expect(await session(again)).toBeNull();
+    expect(await accounts()).toEqual([{ providerId: PROVIDER_ID, accountId: 'victim', userId: owner.id }]);
+  });
+
+  it('removes every earlier way into an unconfirmed account when its verified owner claims it', async () => {
+    const auth = portalAuth();
+    // An unconfirmed account with a password and someone else's provider login, signed in.
+    const planted = await passwordAccount(auth, 'claimed@example.test', { confirm: false });
+    const internal = (await auth.$context).internalAdapter;
+    await internal.linkAccount({ providerId: PROVIDER_ID, accountId: 'attacker', userId: planted.id });
+    await internal.linkAccount({ providerId: 'github', accountId: '4242', userId: planted.id });
+    const attacker = new Browser(auth.handler, '198.51.100.67');
+    expect((await attacker.post('/api/auth/sign-in/email', { email: 'claimed@example.test', password: PASSWORD })).status).toBe(200);
+    expect(await session(attacker)).not.toBeNull();
+
+    const owner = new Browser(auth.handler);
+    await providerSignIn(owner, { sub: 'owner', email: 'claimed@example.test', email_verified: true });
+    expect((await session(owner))?.user).toMatchObject({ id: planted.id, emailVerified: true });
+    expect(await accounts()).toEqual([{ providerId: PROVIDER_ID, accountId: 'owner', userId: planted.id }]);
+    expect(await session(attacker)).toBeNull();
+    const user = await store.getDoc<{ credentialsValidAfter?: unknown }>(`auth_user/${planted.id}`);
+    expect(user?.credentialsValidAfter).toBeTruthy();
+
+    // The planted provider login now starts a separate, refused sign-up instead of reaching the account.
+    const back = new Browser(auth.handler, '198.51.100.67');
+    await providerSignIn(back, { sub: 'attacker', email: 'claimed@example.test', email_verified: false });
+    expect(await session(back)).toBeNull();
+  });
+
+  it('refuses an ID token posted without the redirect flow', async () => {
+    const auth = portalAuth();
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-11', email: 'direct@example.test', email_verified: true });
+    provider.state.nonce = undefined;
+    const token = (await provider.fetch(`${OIDC_ISSUER}/oauth2/token`, { method: 'POST', body: 'code=x' }).then(r => r.json()) as { id_token: string }).id_token;
+    const browser = new Browser(auth.handler);
+    const direct = await browser.post('/api/auth/sign-in/social', { provider: PROVIDER_ID, idToken: { token } });
+    expect(direct.status).toBe(400);
+    expect((await direct.json() as { code: string }).code).toBe('ID_TOKEN_SIGN_IN_NOT_SUPPORTED');
+    expect(await session(browser)).toBeNull();
+    const linked = await browser.post('/api/auth/link-social', { provider: PROVIDER_ID, idToken: { token } });
+    expect(linked.status).toBe(400);
+  });
+
+  it('stores none of the provider\'s tokens', async () => {
+    const auth = portalAuth();
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-12', email: 'tokens@example.test', email_verified: true });
+    await providerSignIn(new Browser(auth.handler), { sub: 'person-12', email: 'tokens@example.test', email_verified: true });
+    const [account] = await store.listDocs<Record<string, unknown>>('auth_account');
+    expect([account!.idToken ?? null, account!.accessToken ?? null, account!.refreshToken ?? null]).toEqual([null, null, null]);
+  });
+
+  it('leaves the provider out when its discovery document names another issuer', async () => {
+    provider.state.discoveryOverrides = { issuer: 'https://evil.example.test/api/auth' };
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const auth = portalAuth();
+    await passwordAccount(auth, 'issuer@example.test');
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/email', { email: 'issuer@example.test', password: PASSWORD })).status).toBe(200);
+    const started = await new Browser(auth.handler).post('/api/auth/sign-in/social', { provider: PROVIDER_ID, callbackURL: '/app' });
+    expect(started.status).toBeGreaterThanOrEqual(400);
+    expect(error.mock.calls.flat().join(' ')).toContain('is not the configured');
+    // A trailing slash is another issuer too.
+    provider.state.discoveryOverrides = { issuer: `${OIDC_ISSUER}/` };
+    expect((await new Browser(auth.handler).post('/api/auth/sign-in/social', { provider: PROVIDER_ID, callbackURL: '/app' })).status).toBeGreaterThanOrEqual(400);
+    // Once discovery names the configured issuer, the next sign-in works.
+    provider.state.discoveryOverrides = {};
+    const browser = new Browser(auth.handler);
+    await providerSignIn(browser, { sub: 'person-13', email: 'pinned@example.test', email_verified: true });
+    expect((await session(browser))?.user.email).toBe('pinned@example.test');
+  });
+
+  it('checks the discovery document: issuer, https endpoints and signature algorithms', () => {
+    const document = {
+      issuer: OIDC_ISSUER, authorization_endpoint: `${OIDC_ISSUER}/authorize`, token_endpoint: `${OIDC_ISSUER}/token`,
+      userinfo_endpoint: `${OIDC_ISSUER}/userinfo`, jwks_uri: `${OIDC_ISSUER}/jwks`, id_token_signing_alg_values_supported: ['EdDSA'],
+    };
+    expect(checkOidcDiscovery({ issuer: OIDC_ISSUER }, document)).toMatchObject({ tokenUrl: `${OIDC_ISSUER}/token`, algorithms: ['EdDSA'] });
+    expect(checkOidcDiscovery({ issuer: OIDC_ISSUER }, { ...document, issuer: `${OIDC_ISSUER}/` })).toContain('is not the configured');
+    for (const field of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'userinfo_endpoint']) {
+      expect(checkOidcDiscovery({ issuer: OIDC_ISSUER }, { ...document, [field]: 'http://id.example.test/x' })).toBe(`${field} is not an https URL`);
+    }
+    expect(checkOidcDiscovery({ issuer: OIDC_ISSUER }, { ...document, userinfo_endpoint: undefined })).toMatchObject({ userInfoUrl: undefined });
+    expect(checkOidcDiscovery({ issuer: 'http://localhost:3000/api/auth' }, { ...document, issuer: 'http://localhost:3000/api/auth', token_endpoint: 'http://localhost:3000/api/auth/token' })).toMatchObject({ tokenUrl: 'http://localhost:3000/api/auth/token' });
+    for (const algorithms of [[], ['none'], undefined, ['EdDSA', 'none']]) {
+      expect(checkOidcDiscovery({ issuer: OIDC_ISSUER }, { ...document, id_token_signing_alg_values_supported: algorithms })).toContain('signature algorithm');
+    }
+  });
+
+  it('refuses an http endpoint in the discovery document', async () => {
+    provider.state.discoveryOverrides = { token_endpoint: 'http://id.example.test/api/auth/oauth2/token' };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const auth = portalAuth();
+    const started = await new Browser(auth.handler).post('/api/auth/sign-in/social', { provider: PROVIDER_ID, callbackURL: '/app' });
+    expect(started.status).toBeGreaterThanOrEqual(400);
+    expect(provider.state.tokenRequests).toHaveLength(0);
   });
 
   it('refuses an ID token the provider did not sign', async () => {
@@ -222,6 +338,31 @@ describe('password switches', () => {
   });
 });
 
+describe('unlinking without password sign-in', () => {
+  async function linkedPerson(config: Partial<PortalAuthConfig>) {
+    await passwordAccount(portalAuth(), 'both@example.test');
+    const auth = portalAuth(config);
+    const browser = new Browser(auth.handler);
+    await providerSignIn(browser, { sub: 'person-20', email: 'both@example.test', email_verified: true });
+    const row = (await store.listDocs<{ providerId: string }>('auth_account')).find(account => account.providerId === PROVIDER_ID)!;
+    return { browser, accountId: row.id };
+  }
+
+  it('keeps the only provider account when the password cannot sign in', async () => {
+    const { browser, accountId } = await linkedPerson({ password: { signIn: false } });
+    const unlinked = await browser.post('/api/auth/unlink-account', { accountId });
+    expect(unlinked.status).toBe(400);
+    expect((await unlinked.json() as { code: string }).code).toBe('FAILED_TO_UNLINK_LAST_ACCOUNT');
+    expect((await accounts()).map(account => account.providerId).sort()).toEqual(['credential', PROVIDER_ID]);
+  });
+
+  it('lets the provider account go while the password still signs in', async () => {
+    const { browser, accountId } = await linkedPerson({});
+    expect((await browser.post('/api/auth/unlink-account', { accountId })).status).toBe(200);
+    expect((await accounts()).map(account => account.providerId)).toEqual(['credential']);
+  });
+});
+
 describe('without a provider', () => {
   it('offers no provider and makes no request to one', async () => {
     const auth = createPortalAuth({ secret: SECRET, baseURL: ORIGIN, store: () => store });
@@ -240,7 +381,7 @@ describe('configuration from the environment', () => {
     expect(oidcSignInConfig({})).toBeNull();
     expect(oidcSignInConfig({ ...env, OIDC_SIGNIN_CLIENT_SECRET: '' })).toBeNull();
     expect(oidcSignInConfig(env)).toEqual({
-      providerId: 'oidc', name: 'SSO', issuer: 'https://id.example.test/api/auth',
+      providerId: 'oidc', name: 'SSO', issuer: 'https://id.example.test/api/auth/',
       discoveryUrl: 'https://id.example.test/api/auth/.well-known/openid-configuration', clientId: 'client', clientSecret: 'secret',
     });
     expect(oidcSignInConfig({ ...env, OIDC_SIGNIN_PROVIDER_ID: 'example-id', OIDC_SIGNIN_NAME: 'Example ID', OIDC_SIGNIN_DISCOVERY_URL: 'https://id.example.test/.well-known/openid-configuration/api/auth' }))
@@ -257,6 +398,14 @@ describe('configuration from the environment', () => {
     expect(passwordSignInConfig({})).toEqual({ signIn: true, signUp: true });
     expect(passwordSignInConfig({ AUTH_PASSWORD_SIGNUP: 'off' })).toEqual({ signIn: true, signUp: false });
     expect(passwordSignInConfig({ AUTH_PASSWORD_SIGNIN: 'false' })).toEqual({ signIn: false, signUp: false });
-    expect(passwordSignInConfig({ AUTH_PASSWORD_SIGNIN: 'on', AUTH_PASSWORD_SIGNUP: 'yes' })).toEqual({ signIn: true, signUp: true });
+    expect(passwordSignInConfig({ AUTH_PASSWORD_SIGNIN: ' ON ', AUTH_PASSWORD_SIGNUP: 'True' })).toEqual({ signIn: true, signUp: true });
+    expect(passwordSignInConfig({ AUTH_PASSWORD_SIGNIN: '1', AUTH_PASSWORD_SIGNUP: '0' })).toEqual({ signIn: true, signUp: false });
+  });
+
+  it('refuses a switch value that is neither on nor off', () => {
+    for (const value of ['yes', 'no', 'disabled', 'of']) {
+      expect(() => passwordSignInConfig({ AUTH_PASSWORD_SIGNIN: value })).toThrow(/AUTH_PASSWORD_SIGNIN must be on or off/);
+      expect(() => passwordSignInConfig({ AUTH_PASSWORD_SIGNUP: value })).toThrow(/AUTH_PASSWORD_SIGNUP must be on or off/);
+    }
   });
 });

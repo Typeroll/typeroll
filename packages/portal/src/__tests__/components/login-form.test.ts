@@ -145,5 +145,6 @@ it('names the failed provider in error copy', () => {
   expect(oauthErrorMessage('access_denied', { provider: 'Example ID' })).toBe('Example ID sign-in was cancelled.');
   expect(oauthErrorMessage('access_denied')).toBe('GitHub sign-in was cancelled.');
   expect(oauthErrorMessage('server_error', { provider: 'Example ID', passwordSignIn: false })).toBe('Could not sign in with Example ID. Please try again.');
+  expect(oauthErrorMessage('email_not_verified', { provider: 'Example ID' })).toBe('Example ID has not verified your email address, so no account was created. Verify the address with Example ID and try again.');
   expect(oauthErrorMessage('server_error')).toBe('Could not sign in with GitHub. Please try again or use your email and password.');
 });

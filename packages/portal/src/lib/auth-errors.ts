@@ -22,6 +22,7 @@ export function oauthErrorMessage(code: string | null, { provider = 'GitHub', pa
     if (github) return `An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
     return `An account already uses this email address, and ${provider} has not confirmed that the address is verified. Verify it with ${provider}${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
   }
+  if (code === 'email_not_verified') return `${provider} has not verified your email address, so no account was created. Verify the address with ${provider} and try again.`;
   if (code === 'account_already_linked_to_different_user') return `This ${provider} account is already linked to another Typeroll account.`;
   if (code === 'email_not_found') return github ? 'GitHub did not share an email address. Add a verified email address on GitHub and try again.' : `${provider} did not share an email address. Try again, and allow access to your email address.`;
   if (code === 'access_denied') return `${provider} sign-in was cancelled.`;
