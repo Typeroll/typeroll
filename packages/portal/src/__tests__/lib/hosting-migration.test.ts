@@ -108,7 +108,6 @@ function world(options: { apex?: boolean } = {}) {
             const index = list.findIndex(record => record.id === r![1]);
             if (index < 0) return missing();
             if (method === 'PATCH') { list[index] = { ...list[index], ...opts.body }; return list[index]; }
-            if (method === 'PUT') { list[index] = { id: list[index].id, ...opts.body }; return list[index]; }
             if (method === 'DELETE') { list.splice(index, 1); return null; }
           }
           if (rest === '/dnssec') return { status: state.dnssec };
@@ -1105,10 +1104,157 @@ describe('scheduling', () => {
     expect((await drain()).state).toBe('ready');
     const web = w.records['zone-a'].find(item => item.id === 'r-web')!;
     expect(web).toMatchObject({ type: 'CNAME', content: 'oldproj.pages.dev', proxied: true });
-    expect(web.comment).toBe(comment);
+    expect(web.comment || undefined).toBe(comment);
     const again: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
     expect(again.migration.error).toBeNull();
     expect(again.migration.state).toBe('validating');
+  });
+
+  it('restores only what the switch changed and keeps owner edits made during the window', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const web = w.records['zone-a'].find(item => item.id === 'r-web')!;
+    web.tags = ['owner:keep']; web.settings = { flatten_cname: false };
+    now += 3_600_000;
+    await act({ action: 'check' });
+    expect((await drain()).state).toBe('ready');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')).toMatchObject({ content: 'oldproj.pages.dev', proxied: true, ttl: 1, tags: ['owner:keep'], settings: { flatten_cname: false } });
+  });
+
+  it('finishes a commit that stopped part-way instead of restoring it after the deadline', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    // The commit dies after moving the publication, before the site and the state.
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (path: string, ...rest: any[]) => {
+      if (path === paths.site(ORG, SITE) && (rest[1] as any)?.hosting_group_id === 'group-b') throw new Error('worker died');
+      return (original as any)(path, ...rest);
+    });
+    const stopped = await drain(1);
+    spy.mockRestore();
+    expect(stopped.journal).not.toBeNull();
+    expect(stopped.committed_at).toBeNull();
+    expect(await lastPublication()).toMatchObject({ account_id: B, migrated_from: { migration_id: stopped.id } });
+    expect((await readSite()).hosting_group_id).toBeUndefined();
+    // Long past the deadline, and the new project no longer even answers: the started commit is finished, not undone.
+    now += 3_600_000; w.serving = 'down';
+    await act({ action: 'check' });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect((await readSite()).hosting_group_id).toBe('group-b');
+    expect(await lastPublication()).toMatchObject({ account_id: B, deployment_id: live.target.deployment_id });
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${live.target.project}.pages.dev`);
+    expect(w.projects.get(`${B}/${live.target.project}`)!.domains.has(w.website)).toBe(true);
+  });
+
+  it('rolls back a commit that stopped after its journal', async () => {
+    const w = world();
+    await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (path: string, ...rest: any[]) => {
+      if (path === `${paths.site(ORG, SITE)}/publishing_targets/main` && (rest[1] as any)?.last_publication?.migrated_from) throw new Error('worker died');
+      return (original as any)(path, ...rest);
+    });
+    await drain(1);
+    spy.mockRestore();
+    const rolled: any = await act({ action: 'rollback', confirm_live_domains: true });
+    expect(rolled.migration.state).toBe('ready');
+    expect(await lastPublication()).toMatchObject({ account_id: A, deployment_id: 'dep-old' });
+    expect((await readSite()).hosting_group_id).toBe('default');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+
+  it('does not restore automatically when the live publication changed', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await (await store()).updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...(await lastPublication()), deployment_id: 'dep-other' } });
+    now += 3_600_000;
+    const stopped = await drain();
+    expect(stopped.state).toBe('attention');
+    expect(stopped.error.code).toBe('hosting_migration_outdated');
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+  });
+
+  it('treats a record written before switched_at was saved as switched, not as a changed record', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // The run dies right after Cloudflare accepted the record change.
+    const { hostingMigrationPath } = await migration();
+    const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (target: string, ...rest: any[]) => {
+      if (target === path && (rest[1] as any)?.hosts?.some((host: any) => host.switched_at)) throw new Error('worker died');
+      return (original as any)(target, ...rest);
+    });
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    spy.mockRestore();
+    expect(approved.migration.transient_failures).toBe(1);
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    const record: any = await s.getDoc(path);
+    expect(record.state).toBe('switching');
+    expect(record.hosts[0].switched_at ?? null).toBeNull();
+    // The scheduled run picks it up: no dns_revision_conflict, no detach while DNS points at the new project.
+    expect(await pendingRun()).not.toBeNull();
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect(live.hosts[0].switched_at).toEqual(expect.any(String));
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+  });
+
+  it('stops in attention, not "nothing changed", when a refused switch already points at the new project, and retry restores', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // Someone pointed the record at the new project before approval, outside the switch.
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+    const view: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(view.migration.state).toBe('attention');
+    expect(view.migration.error.message).toMatch(/already points at the new project/);
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('ready');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(false);
+  });
+
+  it('a re-review never takes a record that points at the new project as the one to restore', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = 'elsewhere.example.net';
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+    await act({ action: 'retry' });
+    const stopped = await drain();
+    expect(stopped.state).toBe('failed');
+    expect(stopped.error.code).toBe('website_record_points_at_target');
+    expect(stopped.hosts[0].before).toMatchObject([{ content: 'oldproj.pages.dev' }]);
+  });
+
+  it('replaces a run that is being delivered, so its park cannot lose the next one', async () => {
+    const w = world(); await toReady(w);
+    const { workPath } = await import('../../lib/scheduling/index');
+    const { hostingMigrationPath } = await migration();
+    const path = workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run');
+    const s = await store();
+    // The copy chain's last delivery is still leased by the worker (it ended at ready and is about to be parked).
+    await s.updateDoc(path, { due_at: Date.now() - 1_000, lease_until: Date.now() + 300_000, lease_owner: 'worker' });
+    const leased: any = await s.getDoc(path);
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    const replaced: any = await s.getDoc(path);
+    expect(replaced.generation).not.toBe(leased.generation);
+    // The worker's park compares the old generation and changes nothing.
+    expect(await s.compareAndUpdateDoc<any>(path, value => value.generation === leased.generation && value.lease_owner === 'worker', { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null })).toBeFalsy();
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
   });
 
   it('a check after the deadline restores instead of waiting', async () => {

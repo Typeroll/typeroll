@@ -180,7 +180,7 @@ export interface HostingMigrationRuntime {
   storage<T>(org: string, work: (storage: { put(key: string, bytes: Buffer): Promise<void>; read(key: string, limit?: number): Promise<Buffer>; remove(keys: string[]): Promise<{ failed: Array<{ key: string; reason: string }> }> }) => Promise<T>): Promise<T>;
   verifyStatic(org: string, path: string, checksKey: string, origin: string): Promise<boolean>;
   schedule(source: string, dueAt: number, payload: Record<string, unknown>): Promise<void>;
-  /** Due time of the migration's pending scheduled run, or null when none is pending. */
+  /** Due time of the migration's pending scheduled run, or null when none is pending or the one there is being delivered. */
   pendingRun(source: string): Promise<number | null>;
   now(): number;
 }
@@ -205,8 +205,11 @@ const defaultRuntime: HostingMigrationRuntime = {
   async pendingRun(source) {
     const { store } = await workLocation(source);
     const work = await store.getDoc<ScheduledWork>(workPath(source, 'hosting_migration_run'));
-    // A delivered entry is parked at MAX_SAFE_INTEGER; a leased one is running and still counts as pending.
-    return work && Number.isFinite(work.due_at) && work.due_at < Number.MAX_SAFE_INTEGER ? work.due_at : null;
+    // A delivered entry is parked at MAX_SAFE_INTEGER. A leased one is being delivered: its run may end in a
+    // state without a next run, and the worker then parks it. That is not pending; a new generation replaces
+    // it (the park then changes nothing) and the migration's own lease keeps the two runs apart.
+    if (!work || !Number.isFinite(work.due_at) || work.due_at >= Number.MAX_SAFE_INTEGER || (work.lease_until ?? 0) > Date.now()) return null;
+    return work.due_at;
   },
   now: () => Date.now(),
 };
@@ -849,8 +852,14 @@ async function step(record: HostingMigration, opts: { manual?: boolean } = {}): 
     }
     if (['copying', 'preparing'].includes(record.state)) return save(record, { state: 'failed', error: stopped });
     if (record.state === 'switching' && record.mode === 'dns_switch' && !record.hosts.some(host => host.switched_at)) {
-      const detached = await detachTargetDomain(record).catch(() => record);
-      return save(detached, { state: 'ready', step: null, approval: null, error: stopped }, 'The switch was refused; nothing changed for visitors.');
+      // Only when the record demonstrably does not point at the new project did nothing change for visitors.
+      const switched = await websitePointsAtTarget(record).catch(() => null);
+      if (switched === false) {
+        const detached = await detachTargetDomain(record).catch(() => record);
+        return save(detached, { state: 'ready', step: null, approval: null, error: stopped }, 'The switch was refused; nothing changed for visitors.');
+      }
+      const hosts = switched ? record.hosts.map(host => host.role === 'website' ? { ...host, switched_at: host.switched_at ?? nowIso() } : host) : record.hosts;
+      return save(record, { state: 'attention', hosts, error: { code: stopped.code, message: `${stopped.message} ${switched ? `${record.source.website_host} already points at the new project.` : `Typeroll could not tell whether ${record.source.website_host} already points at the new project.`} Retry restores the previous record; nothing is removed from the new project before that.` } });
     }
     return save(record, { state: 'attention', error: stopped });
   }
@@ -917,6 +926,16 @@ async function copyStep(record: HostingMigration): Promise<HostingMigration> {
   return save(record, { step: 'verify_wait', copy: { ...record.copy, verify_attempts: attempts } });
 }
 
+/** Exactly one record, a CNAME to the project: what the switch writes. */
+const recordsPointAt = (records: any[], project: string) => records.length === 1 && records[0].type === 'CNAME' && normal(records[0].content) === pagesDev(project);
+
+/** Whether the website record now points at the new project; throws when DNS cannot be read. */
+async function websitePointsAtTarget(record: HostingMigration): Promise<boolean> {
+  const host = record.hosts.find(item => item.role === 'website');
+  if (!host) return false;
+  return recordsPointAt(await addressRecords(await runtime.cloudflare(record.org_id, host.zone_group_id), host.zone_id, host.host), record.target.project);
+}
+
 const addressRecords = async (dns: ProviderClient, zoneId: string, host: string): Promise<any[]> =>
   (await dns(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(host)}&per_page=100`)).filter((item: any) => ['A', 'AAAA', 'CNAME'].includes(item.type));
 
@@ -928,6 +947,8 @@ async function prepareStep(record: HostingMigration): Promise<HostingMigration> 
     if (host.role !== 'website') continue;
     const records = await addressRecords(await runtime.cloudflare(record.org_id, host.zone_group_id), host.zone_id, host.host);
     if (records.length !== 1) throw new ConnectionError(`${host.host} has ${records.length} address records. Typeroll switches exactly one reviewed record; reduce them to one CNAME (or A record) at a quiet time, then retry.`, 409, 'website_records_unsupported');
+    // That record would be what a timeout or rollback restores: it must not be the switch itself.
+    if (recordsPointAt(records, record.target.project)) throw new ConnectionError(`${host.host} already points at the new project ${pagesDev(record.target.project)}, so its record cannot be reviewed as the one to restore. Point it back at ${pagesDev(record.source.project)} in Cloudflare, then retry. Do not cancel meanwhile: cancelling removes the new project.`, 409, 'website_record_points_at_target');
     // Everything the fingerprint covers is kept, so a restore puts back exactly the reviewed record.
     hosts[index] = { ...host, preparation: null, before: records.map(({ id, type, name, content, proxied, ttl, comment, tags, settings }: any) => ({ id, type, name, content, proxied, ttl, comment: comment ?? null, tags: tags ?? [], settings: settings ?? {} })), fingerprint: trafficFingerprint(records) };
   }
@@ -976,7 +997,15 @@ async function switchStep(record: HostingMigration): Promise<HostingMigration> {
     if (!record.target.domain_attached) record = await save(record, { target: { ...record.target, domain_attached: true } });
     const preparation = await preparePagesDomain(target, { accountId: record.target.account_id, project: record.target.project, branch: 'main', hostname: host.host, dnsMode: 'automatic',
       configureTraffic: false, dnsProvider: dns, dnsAccountId: host.zone_account_id, orgId: record.org_id, deployment: null });
-    if (preparation.dns_fingerprint !== host.fingerprint) throw new ConnectionError(`DNS for ${host.host} changed after it was reviewed. Nothing was switched; retry to review it again.`, 409, 'dns_revision_conflict');
+    if (preparation.dns_fingerprint !== host.fingerprint) {
+      // A run that wrote the record but stopped before saving switched_at left its preparation behind.
+      if (host.preparation && recordsPointAt(await addressRecords(dns, host.zone_id, host.host), record.target.project)) {
+        hosts[index] = { ...host, switched_at: nowIso() };
+        record = await save(record, { hosts }, `${host.host} already points at ${pagesDev(record.target.project)}.`);
+        continue;
+      }
+      throw new ConnectionError(`DNS for ${host.host} changed after it was reviewed. Nothing was switched; retry to review it again.`, 409, 'dns_revision_conflict');
+    }
     // The owner accepted the validation window at approval; Cloudflare may not have reported its reason yet.
     const accepted: DomainPreparation = preparation.certificate_ready || validationWindowAllowed(preparation) || !(preparation.zone_id && preparation.previous_records?.length === 1) ? preparation
       : { ...preparation, validation_blocker: { code: 'domain_prevalidation_unavailable', resolution: 'accept_validation_window', message: 'Accepted when the hosting migration was approved.' } } as DomainPreparation;
@@ -1039,6 +1068,8 @@ async function validateStep(record: HostingMigration, manual: boolean): Promise<
   // dns_switch: the owner accepted the validation window for the chosen minutes only. Once it has
   // passed, the previous record is restored even if the new project serves by now: a run that comes
   // late (an outage, or a migration that lost its run) never commits outside the approved window.
+  // A commit that started (its journal is saved) was proven in time; it is finished, never undone by a restore.
+  if (record.journal && !record.committed_at) return commit(record);
   if (record.mode === 'dns_switch' && expired) return restoreAfterTimeout(record);
   const proof = await whoServes(record);
   const hosts = record.hosts.map(host => host.role === 'website' ? { ...host, pages_domain: proof.pages } : host);
@@ -1056,6 +1087,11 @@ async function validateStep(record: HostingMigration, manual: boolean): Promise<
  */
 async function restoreAfterTimeout(record: HostingMigration): Promise<HostingMigration> {
   const minutes = record.approval?.validation_timeout_minutes ?? DEFAULT_VALIDATION_MINUTES;
+  // Restore only while the site still serves the copied publication from the old assignment.
+  const live = (await getStore().getDoc<any>(targetPath(record.org_id, record.site_id)))?.last_publication;
+  if (live?.publication_id !== record.source.publication_id || live?.deployment_id !== record.source.deployment_id) {
+    return save(record, { state: 'attention', error: { code: 'hosting_migration_outdated', message: `The validation deadline passed, but the site's live publication is no longer the one this migration copied, so Typeroll did not restore the previous record of ${record.source.website_host} automatically. Check which project should serve it, then roll back or finish.` } });
+  }
   const proof = await whoServes(record).catch(() => null);
   const restored = await detachTargetDomain(await restoreDns(record));
   const website = restored.hosts.find(host => host.role === 'website');
@@ -1082,7 +1118,8 @@ async function restoreAfterTimeout(record: HostingMigration): Promise<HostingMig
 /** Restore the journaled record of each switched host. Refuses when someone changed it since. */
 async function restoreDns(record: HostingMigration): Promise<HostingMigration> {
   for (const host of record.hosts) {
-    if (!host.switched_at || !host.before) continue;
+    // A saved preparation means the switch may have written the record without recording it.
+    if ((!host.switched_at && !host.preparation) || !host.before) continue;
     const dns = await runtime.cloudflare(record.org_id, host.zone_group_id);
     const current = await addressRecords(dns, host.zone_id, host.host);
     const ours = current.length === 1 && current[0].type === 'CNAME' && normal(current[0].content) === pagesDev(record.target.project);
@@ -1090,29 +1127,38 @@ async function restoreDns(record: HostingMigration): Promise<HostingMigration> {
     if (original) continue;
     if (!ours || host.before.length > 1) throw new ConnectionError(`DNS for ${host.host} changed after the switch, so Typeroll did not restore it. Restore ${host.before.map(item => `${item.type} ${item.content}`).join(', ')} yourself.`, 409, 'rollback_dns_conflict');
     if (host.before.length === 0) await dns(`/zones/${host.zone_id}/dns_records/${current[0].id}`, { method: 'DELETE', missing: true });
-    // A full overwrite, as the domain cutover's rollback does: the switch also set its own comment.
-    else await dns(`/zones/${host.zone_id}/dns_records/${current[0].id}`, { method: 'PUT', body: restoredRecord(host, current[0]) });
+    else {
+      const body = restoredFields(host, current[0]), route = `/zones/${host.zone_id}/dns_records/${current[0].id}`;
+      try { await dns(route, { method: 'PATCH', body }); }
+      catch (error) {
+        // Clearing a comment is cosmetic; the record must go back even if Cloudflare refuses that part.
+        if (!(error instanceof ProviderError && error.status === 400 && body.comment === '')) throw error;
+        const { comment: _comment, ...rest } = body;
+        await dns(route, { method: 'PATCH', body: rest });
+      }
+    }
   }
   return record;
 }
 
+/** The comment the switch writes on the record. */
+const SWITCH_COMMENT = 'Typeroll static publication';
+
 /**
- * The reviewed record as written back. Reviews before Core 0.3.119 kept no
- * comment, tags or settings. The switch changed only the comment, so tags and
- * settings come from the current record, and the comment is the one (current
- * or none) that reproduces the reviewed fingerprint, so approving again matches.
+ * Only what the switch changed goes back (type, content, proxy status, TTL and
+ * its comment); tags, settings and a comment the owner wrote meanwhile stay.
+ * Reviews before Core 0.3.119 kept no comment: the reviewed fingerprint tells
+ * whether there was none (or Typeroll's own); otherwise the comment is left.
  */
-function restoredRecord(host: HostingMigrationHost, current: any): Record<string, unknown> {
-  const before = { ...host.before![0], name: host.host };
-  if (!('comment' in before)) {
-    const kept = { ...before, tags: current.tags ?? [], settings: current.settings ?? {} };
-    const reviewed = (comment: string | null) => trafficFingerprint([{ ...kept, comment }]) === host.fingerprint;
-    Object.assign(before, kept, { comment: reviewed(current.comment ?? null) || !reviewed(null) ? current.comment ?? null : null });
+function restoredFields(host: HostingMigrationHost, current: any): Record<string, any> {
+  const before = host.before![0];
+  const body: Record<string, any> = dnsRecordBody({ type: before.type, name: host.host, content: before.content, proxied: before.proxied, ttl: before.ttl });
+  if (current.comment !== SWITCH_COMMENT) return body;
+  if ('comment' in before) body.comment = before.comment ?? '';
+  else {
+    const reviewed = (comment: string | null) => trafficFingerprint([{ ...current, ...before, comment }]) === host.fingerprint;
+    if (!reviewed(SWITCH_COMMENT) && reviewed(null)) body.comment = '';
   }
-  const body = dnsRecordBody(before) as Record<string, any>;
-  if (!body.comment) delete body.comment;
-  if (Array.isArray(body.tags) && !body.tags.length) delete body.tags;
-  if (body.settings && typeof body.settings === 'object' && !Object.keys(body.settings).length) delete body.settings;
   return body;
 }
 
@@ -1120,24 +1166,32 @@ function restoredRecord(host: HostingMigrationHost, current: any): Record<string
 async function commit(record: HostingMigration): Promise<HostingMigration> {
   const store = getStore(), org = record.org_id, site = record.site_id, now = runtime.now();
   const targetDoc = await store.getDoc<any>(targetPath(org, site));
-  const previous = targetDoc?.last_publication;
-  if (previous?.publication_id !== record.source.publication_id || previous?.deployment_id !== record.source.deployment_id) {
+  const current = targetDoc?.last_publication;
+  // Idempotent: a commit stopped after any of its writes is finished by the next run.
+  const moved = current?.deployment_id === record.target.deployment_id && current?.migrated_from?.migration_id === record.id;
+  if (!moved && (current?.publication_id !== record.source.publication_id || current?.deployment_id !== record.source.deployment_id)) {
     throw new ConnectionError('The site was published again during the migration. Roll back, then start a new migration.', 409, 'hosting_migration_outdated');
   }
-  const deployment = record.target.deployment as any;
-  const migrated: Record<string, unknown> = { ...previous, hosting_group_id: record.target.hosting_group_id, hosting_group_revision: record.target.hosting_group_revision,
-    account_id: record.target.account_id, project: record.target.project, deployment_id: record.target.deployment_id, deployment_recorded_at: record.target.deployment_recorded_at ?? null, candidate_verified_id: record.target.deployment_id,
-    deployment_receipt: deployment, deployment_checked: null, project_prepared: true, migrated_from: { hosting_group_id: record.source.hosting_group_id, account_id: record.source.account_id,
-      project: record.source.project, deployment_id: record.source.deployment_id, migration_id: record.id } };
-  for (const key of ['cache_purged_deployment', 'cache_purged_hosts', 'website_preparation']) delete migrated[key];
-  const site0 = await readSite(org, site);
-  const journal = { previous_publication: previous, previous_site: { hosting_group_id: site0.hosting_group_id ?? null, hosting_project: site0.hosting_project ?? null } };
-  record = await save(record, { journal }, 'Journaled the previous assignment.');
-  if (!await store.compareAndUpdateDoc<any>(targetPath(org, site), value => (!value.job_id || (value.lease_until ?? 0) < now) &&
-    value.last_publication?.publication_id === record.source.publication_id && value.last_publication?.deployment_id === record.source.deployment_id, { last_publication: migrated })) {
-    throw new ConnectionError('A publication started during the migration. Wait until it finishes, then check again.', 503, 'publication_in_progress');
+  if (!record.journal) {
+    const site0 = await readSite(org, site);
+    record = await save(record, { journal: { previous_publication: current, previous_site: { hosting_group_id: site0.hosting_group_id ?? null, hosting_project: site0.hosting_project ?? null } } }, 'Journaled the previous assignment.');
   }
-  if (!await store.compareAndUpdateDoc<Site>(paths.site(org, site), value => (value.hosting_group_id ?? 'default') === record.source.hosting_group_id && value.hosting_migration?.id === record.id,
+  const previous = record.journal!.previous_publication;
+  if (!moved) {
+    const deployment = record.target.deployment as any;
+    const migrated: Record<string, unknown> = { ...previous, hosting_group_id: record.target.hosting_group_id, hosting_group_revision: record.target.hosting_group_revision,
+      account_id: record.target.account_id, project: record.target.project, deployment_id: record.target.deployment_id, deployment_recorded_at: record.target.deployment_recorded_at ?? null, candidate_verified_id: record.target.deployment_id,
+      deployment_receipt: deployment, deployment_checked: null, project_prepared: true, migrated_from: { hosting_group_id: record.source.hosting_group_id, account_id: record.source.account_id,
+        project: record.source.project, deployment_id: record.source.deployment_id, migration_id: record.id } };
+    for (const key of ['cache_purged_deployment', 'cache_purged_hosts', 'website_preparation']) delete migrated[key];
+    if (!await store.compareAndUpdateDoc<any>(targetPath(org, site), value => (!value.job_id || (value.lease_until ?? 0) < now) &&
+      value.last_publication?.publication_id === record.source.publication_id && value.last_publication?.deployment_id === record.source.deployment_id, { last_publication: migrated })) {
+      throw new ConnectionError('A publication started during the migration. Wait until it finishes, then check again.', 503, 'publication_in_progress');
+    }
+  }
+  const siteDoc = await readSite(org, site);
+  const assigned = siteDoc.hosting_group_id === record.target.hosting_group_id && siteDoc.hosting_project?.migration_id === record.id;
+  if (!assigned && !await store.compareAndUpdateDoc<Site>(paths.site(org, site), value => (value.hosting_group_id ?? 'default') === record.source.hosting_group_id && value.hosting_migration?.id === record.id,
     { hosting_group_id: record.target.hosting_group_id, hosting_project: { hosting_group_id: record.target.hosting_group_id, account_id: record.target.account_id, project: record.target.project, migration_id: record.id } })) {
     await store.compareAndUpdateDoc<any>(targetPath(org, site), value => value.last_publication?.deployment_id === record.target.deployment_id, { last_publication: previous });
     throw new ConnectionError('The site’s Hosting Group changed during the migration. Check the site, then retry.', 409, 'hosting_group_revision_conflict');
@@ -1181,15 +1235,16 @@ async function rollback(record: HostingMigration, input: Record<string, unknown>
     }
   }
   let release: (() => Promise<void>) | null = null;
-  if (record.committed_at && record.journal) {
+  if (record.journal) {
+    // Also a commit that stopped part-way: the publication is the copied one, in the new or (not yet moved) old project.
     const targetDoc = await store.getDoc<any>(targetPath(org, site));
-    if (targetDoc?.last_publication?.deployment_id !== record.target.deployment_id) throw new ConnectionError('The site was published again in the new account after the migration, so rolling back would restore an older site. Keep the new account: clean up, or finish to keep the old project.', 409, 'rollback_superseded');
+    if (![record.target.deployment_id, record.committed_at ? null : record.source.deployment_id].includes(targetDoc?.last_publication?.deployment_id)) throw new ConnectionError('The site was published again in the new account after the migration, so rolling back would restore an older site. Keep the new account: clean up, or finish to keep the old project.', 409, 'rollback_superseded');
     // As a publication would: no publication may run or start while the target is rewritten.
     release = await holdPublishingTarget(record);
   }
   try {
     if (record.mode === 'dns_switch') record = await restoreDns(record);
-    if (record.committed_at && record.journal) {
+    if (record.journal) {
       await store.compareAndUpdateDoc<any>(targetPath(org, site), value => value.last_publication?.deployment_id === record.target.deployment_id, { last_publication: record.journal.previous_publication });
       await store.compareAndUpdateDoc<Site>(paths.site(org, site), value => value.hosting_migration?.id === record.id,
         { hosting_group_id: record.journal.previous_site.hosting_group_id ?? 'default', hosting_project: record.journal.previous_site.hosting_project ?? null });
