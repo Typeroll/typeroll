@@ -49,3 +49,21 @@ export function assertNoOpenHostingMigration(site: Pick<Site, 'hosting_migration
 export async function assertSiteNotMigrating(org: string, site: string, what: Refused) {
   assertNoOpenHostingMigration(await getStore().getDoc<Site>(paths.site(org, site)), what);
 }
+
+/** An old Pages project that a committed hosting migration left in place, and the publication it still serves. */
+export interface RetainedSourceProject { migration_id: string; hosting_group_id: string; account_id: string; project: string; publication_id: string }
+
+/**
+ * A hosting migration moves the website host only. The site's previous
+ * addresses (its old generated address, older custom hosts) stay custom
+ * domains of the old project and keep serving the copied publication, with
+ * that publication's noindex header or a 301 in their zone, until cleanup
+ * removes the project. A rolled-back migration (no commit) and one whose
+ * cleanup removed the project hold nothing.
+ */
+export async function retainedSourceProjects(org: string, site: string): Promise<RetainedSourceProject[]> {
+  const records = await getStore().listDocs<{ id?: string; state?: string; committed_at?: string | null; source_removed_at?: string | null;
+    source?: { hosting_group_id?: string; account_id?: string; project?: string; publication_id?: string } }>(`${paths.site(org, site)}/hosting_migrations`);
+  return records.filter(record => record.committed_at && !record.source_removed_at && record.state !== 'cancelled' && record.id && record.source?.project && record.source.account_id && record.source.publication_id)
+    .map(record => ({ migration_id: record.id!, hosting_group_id: record.source!.hosting_group_id ?? 'default', account_id: record.source!.account_id!, project: record.source!.project!, publication_id: record.source!.publication_id! }));
+}

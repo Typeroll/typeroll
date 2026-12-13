@@ -76,6 +76,8 @@ function world(options: { apex?: boolean } = {}) {
     refuse: null as null | RegExp,
     /** What the website answers as its publication. */
     served: PUBLICATION,
+    /** Hosts that answer differently from the website (previous addresses). */
+    hosts: {} as Record<string, (url: URL) => Response>,
     dnssec: 'disabled', ds: [] as string[] | null, emailRouting: false, deployStage: 'success',
     /** Reads of a deployment that Cloudflare answers 404 for after creating it (read-after-write lag). */
     hiddenDeploymentReads: 0,
@@ -202,6 +204,7 @@ async function runtime(w: World, overrides: Record<string, unknown> = {}) {
     }) as typeof fetch,
     servingFetch: (async (input: string, init: RequestInit) => {
       const url = new URL(input);
+      if (w.hosts[url.hostname]) return w.hosts[url.hostname](url);
       if (w.serving === 'down') return new Response('gone', { status: 404, headers: { server: 'nginx' } });
       const headers = { 'x-typeroll-publication': w.served, server: 'cloudflare', 'cf-ray': 'x' };
       if (url.pathname === '/.well-known/typeroll/publication.json') return new Response(init.method === 'HEAD' ? null : JSON.stringify({ id: w.served }), { status: 200, headers });
@@ -1346,5 +1349,119 @@ describe('scheduling', () => {
     expect(back.state).toBe('ready');
     expect(back.error.code).toBe('validation_timeout');
     expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+});
+
+describe('previous addresses', () => {
+  // The site's old generated address is a custom domain of the old project. The migration moves only
+  // the website host, so that address keeps serving the copied publication until cleanup.
+  async function generatedHost() {
+    const { generatedCloudflareNames } = await import('../../lib/publishing/cloudflare-account-claims');
+    const { publicationAddressLabel } = await import('../../lib/publishing/site-preview');
+    return `${publicationAddressLabel(generatedCloudflareNames(ORG, SITE).site_label!, 'main')}.sites.old-host.com`;
+  }
+  async function withPreviousAddress(w: World) {
+    const host = await generatedHost();
+    w.zones.push({ id: 'zone-old', name: 'old-host.com', status: 'active', account: A, name_servers: NS_A });
+    w.publicNs['old-host.com'] = NS_A;
+    w.records['zone-old'] = [{ id: 'r-gen', type: 'CNAME', name: host, content: 'oldproj.pages.dev', proxied: true, ttl: 1 }];
+    w.projects.get(`${A}/oldproj`)!.domains.set(host, { status: 'active' });
+    // The old project answers with the copied publication, blocked from indexing; without its record nothing answers.
+    w.hosts[host] = () => { if (!w.pointsAt(host)) throw new TypeError('fetch failed'); return new Response(null, { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': PUBLICATION } }); };
+    return host;
+  }
+  const issue = { code: 'redirect_permission_missing', message: 'The connected Cloudflare authorization cannot read or create redirect rules in old-host.com, so the old address answers with noindex instead of a 301.',
+    remedy: 'Give the connection Zone → Single Redirect → Edit (OAuth scopes dynamic-redirect.read and dynamic-redirect.write). Then run repair_previous_host_redirects.' };
+  const previousConfig = (host: string, extra: any[] = []) => ({ media_aliases: [{ website_host: host, media_host: null, media_path_prefix: '' }],
+    previous_hosts: [{ host, target_host: 'www.example.com', mode: 'noindex', status: 'warning', message: issue.message, issue, next_action: 'repair_previous_host_redirects', checked_at: '2026-12-13T20:32:53.707Z' }, ...extra] });
+  const publicFetch = (w: World) => (async (input: string) => w.hosts[new URL(input).hostname]?.(new URL(input)) ?? new Response(null, { status: 200, headers: { 'x-typeroll-publication': w.served } })) as typeof fetch;
+  async function toLive(w: World) {
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    expect((await drain()).state).toBe('ready');
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    return live;
+  }
+  /** The first publication in the new account: the website serves it, the previous address still the copied one. */
+  async function publishAgain(w: World) {
+    const s = await store();
+    await s.updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...await lastPublication(), publication_id: 'pub-later', deployment_id: 'dep-later' } });
+    w.served = 'pub-later';
+  }
+  async function cleanUp() {
+    const { claimCloudflareResource } = await import('../../lib/publishing/cloudflare-account-claims');
+    await claimCloudflareResource(ORG, A, 'pages_project', 'oldproj', { siteId: SITE });
+    expect((await act({ action: 'cleanup', confirm_live_domains: true }) as any).migration.state).toBe('cleaning');
+    return drain(40);
+  }
+
+  it('names the previous address and its missing redirect permission before approval, accepts its protection after the switch and retires it at cleanup', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w); await seed(w, { config: previousConfig(host) });
+    const checked: any = await act({ action: 'check', hosting_group_id: 'group-b' });
+    expect(checked.check.blockers).toEqual([]);
+    expect(checked.check.warnings.map((item: any) => item.code)).toEqual(['previous_hosts_stay_on_old_project', 'previous_host_redirect_permission_missing']);
+    expect(checked.check.warnings[0]).toMatchObject({ message: expect.stringContaining(`${host} (noindex, no 301) stays a custom domain of the old Pages project oldproj`),
+      details: { hosts: [{ host, mode: 'noindex', status: 'warning', issue: 'redirect_permission_missing' }] } });
+    expect(checked.check.warnings[1]).toMatchObject({ details: { hosts: [host], remedy: issue.remedy }, message: expect.stringContaining('Zone → Single Redirect → Edit') });
+    expect(checked.check.warnings[1].message).not.toContain('Then run repair_previous_host_redirects');
+
+    const live = await toLive(w);
+    expect(live.previous_hosts).toEqual([{ host, mode: 'noindex', status: 'warning', issue: 'redirect_permission_missing' }]);
+    expect(live.warnings).toHaveLength(2);
+    const view: any = await act({ action: 'check' });
+    expect(view.next_step).toContain(`${host} stays on the old project oldproj until cleanup, without a 301 (see warnings).`);
+
+    await publishAgain(w);
+    const guard = await import('../../lib/publishing/hosting-migration-guard');
+    const previous = await import('../../lib/publishing/previous-hosts');
+    const retained = await guard.retainedSourceProjects(ORG, SITE);
+    expect(retained).toEqual([{ migration_id: live.id, hosting_group_id: 'default', account_id: A, project: 'oldproj', publication_id: PUBLICATION }]);
+    // The new publication's own noindex can never appear there; the copied one counts until cleanup.
+    await expectCode(previous.checkPreviousHost(host, w.website, 'pub-later', publicFetch(w)), 'previous_host_unprotected');
+    expect(await previous.checkPreviousHost(host, w.website, 'pub-later', publicFetch(w), retained)).toMatchObject({ mode: 'noindex', status: 'warning', retained_by: { migration_id: live.id, project: 'oldproj' } });
+
+    const done = await cleanUp();
+    expect(done.state).toBe('completed');
+    expect(done.source_removed_at).toEqual(expect.any(String));
+    expect(w.projects.has(`${A}/oldproj`)).toBe(false);
+    expect(w.records['zone-old']).toEqual([]);
+    expect(done.history.map((item: any) => item.note)).toContain(`Previous addresses after removal: gone ${host}.`);
+    expect(done.leftovers.join(' ')).not.toContain(host);
+    const { getSiteDomains } = await import('../../lib/publishing/domain-config');
+    const config = await getSiteDomains(ORG, SITE);
+    expect(config.retired_previous_hosts).toMatchObject([{ host, migration_id: live.id, project: 'oldproj' }]);
+    expect(config.previous_hosts).toEqual([]);
+    // No later publication checks the retired address, and nothing is retained any more.
+    expect(previous.previousWebsiteHosts(config, w.website)).toEqual([]);
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toEqual([]);
+  });
+
+  it('lists an address that still serves pages after the old project was removed as a leftover, and keeps checking it', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w);
+    // An older address another service answers, without a 301 or noindex.
+    w.hosts['legacy.example.net'] = () => new Response('<h1>Old copy</h1>', { status: 200 });
+    await seed(w, { config: previousConfig(host, [{ host: 'legacy.example.net', target_host: 'www.example.com', mode: 'noindex', status: 'pending', message: 'Not verified.' }]) });
+    await toLive(w);
+    const done = await cleanUp();
+    expect(done.state).toBe('completed');
+    expect(done.cleanup).toBeNull();
+    expect(done.leftovers.join(' ')).toContain('legacy.example.net still answers after the old project oldproj was removed, without a 301 to www.example.com.');
+    const { getSiteDomains } = await import('../../lib/publishing/domain-config');
+    const config = await getSiteDomains(ORG, SITE);
+    expect(config.retired_previous_hosts!.map(item => item.host)).toEqual([host]);
+    expect((await import('../../lib/publishing/previous-hosts')).previousWebsiteHosts(config, w.website)).toEqual(['legacy.example.net']);
+  });
+
+  it('keeps accepting the copied publication while a kept old project serves the address, and not after a rollback', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w); await seed(w, { config: previousConfig(host) });
+    await toLive(w);
+    const guard = await import('../../lib/publishing/hosting-migration-guard');
+    expect(await act({ action: 'rollback', confirm_live_domains: true })).toMatchObject({ migration: { state: 'ready', committed_at: null } });
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toEqual([]);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect((await drain()).state).toBe('live');
+    expect((await act({ action: 'finish', confirm_live_domains: true }) as any).migration.state).toBe('completed');
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toMatchObject([{ project: 'oldproj', publication_id: PUBLICATION }]);
   });
 });

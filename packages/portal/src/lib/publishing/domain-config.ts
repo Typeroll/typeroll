@@ -39,6 +39,8 @@ export interface DomainConfiguration {
   /** Retained aliases are never removed as a side effect of changing the preferred host. */
   media_aliases: PublicationHosts[];
   previous_hosts?: import('./previous-hosts').PreviousHost[];
+  /** Previous addresses a hosting migration's cleanup removed with the old project; never checked again. */
+  retired_previous_hosts?: import('./previous-hosts').RetiredPreviousHost[];
   previous_host_preparations?: import('./previous-hosts').PreviousHostPreparation[] | null;
   approved_previous_host_preparations?: import('./previous-hosts').PreviousHostPreparation[] | null;
   dns_mode: 'automatic' | 'external';

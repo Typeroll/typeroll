@@ -3,11 +3,11 @@ import { freezeMediaRedirects } from './media-redirect-policy';
 import { mediaPathRedirects } from './media-path-redirects';
 import { pagesRedirectsFile, pagesBulkRedirects } from '@typeroll/shared';
 import { preflightBulkRedirects, prepareBulkRedirects, publicationBulkRedirects, saveBulkPlan, readBulkPlan, verifyBulkRedirects, rollbackBulkRedirects, releaseStagedBulkRedirects, type BulkPlanReference } from './bulk-redirects';
-import { previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
+import { previousHostHolders, previousWebsiteHosts, preparePreviousHosts, retirePreviousHosts } from './previous-hosts';
 import { refreshBuildFailure } from '../builds/failure-status';
 import { journaledDomainProvider, armDomainCutover, recordDomainCutover, readDomainCutover, completeDomainCutover, rollbackDomainCutover } from './domain-cutover-journal';
 import { domainPublicationRevision } from './domain-config';
-import { assertVerificationRetry, candidateVerificationRetry } from './verification-retry';
+import { assertVerificationRetry, candidateVerificationRetry, PREVIOUS_HOSTS_PHASE, VERIFICATION_RETRY_CODES } from './verification-retry';
 import { observePublicationServing } from './publication-serving';
 import { scheduleServingChecks, servingAlarm } from './serving-check';
 import { schedulePublication, waitForBuild as continueAfterBuild, waitForPublicationCondition as continueAfterCondition } from '../scheduling/continuation';
@@ -23,7 +23,7 @@ import { readSnapshot, saveSnapshot } from './publication-snapshot';
 import { publicationExtensionVersions } from '../extensions/published-version';
 import { siteHostingGroup, lockSiteHostingGroup } from './hosting-groups';
 import { hostingDns } from './hosting-dns';
-import { holdsPublishing } from './hosting-migration-guard';
+import { holdsPublishing, retainedSourceProjects } from './hosting-migration-guard';
 import { purgePublicationHost } from './publication-cache';
 import { recoverPublicationCache, type CacheRecovery } from './cache-recovery';
 import { randomUUID } from 'node:crypto';
@@ -141,7 +141,9 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
 }
 
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication; preview_version_id?: string }
-export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport };
+export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string } | null; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport;
+  /** When maintenance after go-live first found a previous address unprotected. */
+  previous_hosts_waiting_since?: string };
 // These spans measure scheduling RPCs, never time sleeping for a remote build.
 const waitForBuild = (...args: Parameters<typeof continueAfterBuild>) =>
   measurePublicationStep('build_wait', () => continueAfterBuild(...args));
@@ -326,19 +328,28 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     // redirect on an existing Pages host, never move DNS or change another rule.
     const maintainPrevious = !!frozen.previous_website_hosts?.length && args.versionId === 'main' && !preparingDomain && !job.verification_retry &&
       domains.dns_mode === 'automatic' && domains.active?.website_host === publication.website_host;
+    // After a hosting migration the old project keeps serving previous addresses until its cleanup.
+    const retained = args.versionId === 'main' && frozen.previous_website_hosts?.length ? await retainedSourceProjects(args.orgId, args.siteId) : [];
     const previousPreparations = maintainPrevious ? await preparePreviousHosts(args.orgId, publication.hosting_group_id ?? 'default',
       (frozen.previous_website_hosts ?? []).filter((host: string) => !publication.redirect_hosts?.includes(host) && host !== domains.desired.media_host),
-      publication.website_host, await cloudflareClient(args.orgId, fetch, undefined, publication.hosting_group_id ?? 'default'), publication.account_id, publication.project)
+      publication.website_host, await cloudflareClient(args.orgId, fetch, undefined, publication.hosting_group_id ?? 'default'), publication.account_id, publication.project,
+      await previousHostHolders(args.orgId, retained))
       : domains.approved_previous_host_preparations ?? [];
+    // A publication at an address that was already live is maintenance: the website serves it. After a bounded
+    // wait for caches, a still unprotected previous address is recorded instead of holding the publication open.
+    const afterGoLive = args.versionId === 'main' && !preparingDomain && domains.active?.website_host === publication.website_host;
+    const tolerateUnprotected = afterGoLive && !!job.previous_hosts_waiting_since && Date.now() - Date.parse(job.previous_hosts_waiting_since) >= PREVIOUS_HOST_MAINTENANCE_WAIT_MS;
     try { previousHosts = args.versionId === 'main' ? await retirePreviousHosts(args.orgId, args.siteId,
       publication.hosting_group_id ?? 'default', publication.publication_id, frozen.previous_website_hosts ?? [], publication.website_host,
       previousPreparations, maintainPrevious || preparingDomain && !job.verification_retry && domains.candidate?.id === publication.publication_id && domains.cutover_approved_revision === domains.revision && domains.dns_mode === 'automatic', undefined,
-      maintainPrevious ? jobPath : undefined) : []; }
+      maintainPrevious ? jobPath : undefined, { retained, tolerateUnprotected }) : []; }
     catch (error) {
       if (!(error instanceof ConnectionError) || error.code !== 'previous_host_unprotected') throw error;
-      await store.updateDoc(jobPath, { phase: 'verifying previous website addresses', verification_message: error.message });
-      return await waitForPublicationCondition(jobPath, 'verifying previous website addresses');
+      await store.updateDoc(jobPath, { phase: PREVIOUS_HOSTS_PHASE, verification_message: error.message,
+        ...(afterGoLive && !job.previous_hosts_waiting_since ? { previous_hosts_waiting_since: new Date().toISOString() } : {}) });
+      return await waitForPublicationCondition(jobPath, PREVIOUS_HOSTS_PHASE);
     }
+    const unprotectedPrevious = previousHosts.filter(item => item.status === 'pending');
     // The www counterpart of the live website host redirects to it by default: one check per
     // publication, and with automatic DNS only the zone's redirect rule is written. Never fails the job.
     const liveWebsiteHost = args.versionId === 'main' && !job.verification_retry && (preparingDomain
@@ -364,7 +375,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const savedDomains = await store.compareAndUpdateDoc<DomainConfiguration>(siteDomainConfigPath(args.orgId, args.siteId), current => current.revision === currentDomains.revision,
         { active, previous_hosts: previousHosts, ...(implicitRedirects ? { implicit_redirects: implicitRedirects } : {}), active_dns_mode: domains.dns_mode, published: { hosts: active, dns_mode: domains.dns_mode, publication_id: publication.publication_id, job_id: args.jobId },
           ...(becameLive ? {state: 'live'} : outdated ? {state:'outdated', cutover_approved_revision:null} : {}),
-          media_aliases: [...currentDomains.media_aliases, ...(currentDomains.active && !currentDomains.media_aliases.some(alias => samePublicationHosts(alias, currentDomains.active!)) ? [currentDomains.active] : [])] });
+          media_aliases: [...currentDomains.media_aliases, ...(currentDomains.active && !currentDomains.media_aliases.some(alias => samePublicationHosts(alias, currentDomains.active!)) ? [currentDomains.active] : [])],
+          // A retired address that is the website host again is a previous address again once it moves on.
+          ...(currentDomains.retired_previous_hosts?.length ? { retired_previous_hosts: currentDomains.retired_previous_hosts.filter(item => ![publication.website_host, currentDomains.active?.website_host].includes(item.host)) } : {}) });
       if (outdated && currentDomains.candidate?.job_id) await store.compareAndUpdateDoc<any>(paths.deploy(args.orgId, args.siteId, currentDomains.candidate.job_id),
         value => value.status === 'running', {status:'failed',phase:'superseded',finished_at:finished,error:'Newer content was published at the current address. Prepare for domain switch again before changing traffic.'});
       await store.updateDoc(paths.site(args.orgId, args.siteId), { domain: publication.website_host, domain_status: 'live', domain_verified_at: finished });
@@ -400,7 +413,8 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     await measurePublicationStep('finish_status', () => completeDomainCutover(args.orgId, args.siteId, publication.publication_id));
     const media = await measurePublicationStep('finish_media_check', () => afterPublicationMediaCheck(publication.website_host));
     await measurePublicationStep('finish_status', () => store.updateDoc(jobPath, { status: 'succeeded', phase: 'live', deploy_url: `https://${publication.website_host}`, verification_message: null, static_probe: null, finished_at: finished,
-      ...media.fields, ...(media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message } : {}) }));
+      ...media.fields, ...(media.failing ? { phase: MEDIA_NOT_SERVED_PHASE, verification_message: media.message }
+        : unprotectedPrevious.length ? { phase: PREVIOUS_HOST_UNPROTECTED_PHASE, verification_message: unprotectedPreviousMessage(unprotectedPrevious) } : {}) }));
     terminal = true;
     if (sharedPreview && !job.verification_retry && publication.deployment_id) {
       try {
@@ -1300,7 +1314,7 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     const target = await store.getDoc<Target>(targetPath);
     if (leaseLost || target?.lease_id !== lease || target.lease_until <= Date.now()) return 'deferred';
     const failedJob = await store.getDoc<GitJob>(jobPath);
-    if (failedJob?.git_publication?.deployment_id) await observePublicationServing(jobPath, failedJob.git_publication);
+    const served = failedJob?.git_publication?.deployment_id ? await observePublicationServing(jobPath, failedJob.git_publication) : undefined;
     const transportCode = (error as any)?.code;
     const temporary = error instanceof ProviderTransportError ||
       (error instanceof ProviderError && (error.status === 429 || error.status >= 500)) ||
@@ -1363,8 +1377,13 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
     }
     const failedBuild = (await store.getDoc<GitJob>(jobPath))?.git_publication?.build_task_key;
     if (failedBuild) await new OrganizationBuildQueue().cancel(args.orgId, failedBuild);
+    // The website may already serve this publication (only bookkeeping stopped): never claim it is unchanged then.
+    const live = served?.state === 'live_unverified' && !rollbackMessage;
+    const finalMessage = live ? `${withoutUnchangedClaim(message)} ${failedJob!.git_publication!.website_host} already serves this publication, but Typeroll stopped before recording it as live. ${
+      VERIFICATION_RETRY_CODES.includes(failure.code ?? '') ? 'Retry verification to finish it.' : 'Publish again to record it.'}`
+      : failure.code === 'continuation_budget_exceeded' ? `${message} The website does not serve this publication; publish again.` : message;
     await store.updateDoc(jobPath, { status: 'failed', phase: failedJob?.bulk_rollback_required ? 'rollback needs attention' : 'failed', finished_at: new Date().toISOString(),
-      error: message + rollbackMessage, verification_message: failedJob?.verification_message ? message : null, failure });
+      error: finalMessage + rollbackMessage, verification_message: failedJob?.verification_message ? finalMessage : null, failure });
     terminal = true;
     return 'ran';
   } finally {
@@ -1387,6 +1406,11 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
   }
 }
 
+/** Drop a claim that the live site did not change; callers add what is actually served. */
+export function withoutUnchangedClaim(message: string) {
+  return message.replace(/\s*(?:Nothing was published and t|T)he live site (?:is unchanged|has not changed)\./g, '').replace(/;\s*the live site is unchanged(?=\.)/g, '').trim();
+}
+
 /** Name the failed provider call and its error types (no ids, paths or provider text) for support. */
 function providerRequestNote(error: ProviderError): string {
   if (!error.operation) return '';
@@ -1395,6 +1419,15 @@ function providerRequestNote(error: ProviderError): string {
 }
 
 export const MEDIA_NOT_SERVED_PHASE = 'images not served';
+/** A finished publication whose previous address is neither redirected nor blocked from indexing. */
+export const PREVIOUS_HOST_UNPROTECTED_PHASE = 'previous address unprotected';
+/** How long maintenance after go-live waits for a previous address to show its 301 or noindex (caches, rule propagation). */
+export const PREVIOUS_HOST_MAINTENANCE_WAIT_MS = 10 * 60_000;
+
+function unprotectedPreviousMessage(hosts: Array<{ host: string; message: string }>) {
+  return `The website serves this publication, but ${hosts.map(item => item.host).join(', ')} ${hosts.length === 1 ? 'is' : 'are'} neither redirected nor blocked from indexing. ${hosts[0].message} `
+    + 'Check the previous addresses in Publishing → Domains, then repair them (repair_previous_host_redirects).';
+}
 
 /**
  * Once a publication serves its address, read its home page and request the

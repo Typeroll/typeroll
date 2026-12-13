@@ -68,6 +68,8 @@ import { artifactEntries, copyArtifactBatch, retainCopiedAssets, uniqueByHash, u
 import { applyDnsPlan, buildDnsPlan, copyTyperollRules, dnssecBlockers, ensureTargetZone, planDigest, publicDsRecords, publicNameServers, sameNameServers, zoneInventory, zoneRecords, type DnsPlan } from './hosting-migration-zone';
 import { assertSuccessfulStaticDeployment, ProviderError, type ProviderClient } from './providers.mjs';
 import { CLOSED_STATES, isOpenMigration, type HostingMigrationState } from './hosting-migration-guard';
+import { observeRemovedPreviousHost, previousHostSummary, type PreviousHost, type RetiredPreviousHost } from './previous-hosts';
+import { resumeStoppedPreviousHostVerification } from './verification-retry';
 import { DEPLOYMENT_READ_GRACE_MS } from './customer-runner';
 
 export type HostingMigrationMode = 'zone_moves' | 'dns_switch';
@@ -154,7 +156,16 @@ export interface HostingMigration {
   proof: { checked_at: string; ok: boolean; items: ProofItem[] } | null;
   committed_at: string | null;
   journal: { previous_publication: any; previous_site: { hosting_group_id: string | null; hosting_project: Site['hosting_project'] | null } } | null;
-  cleanup: { step: 'detach' | 'verify' | 'remove' | 'storage'; detached: string[]; verify_attempts: number; removal: PagesProjectRemoval | null } | null;
+  cleanup: { step: 'detach' | 'verify' | 'remove' | 'previous' | 'storage'; detached: string[]; verify_attempts: number; removal: PagesProjectRemoval | null;
+    /** Checks of the previous addresses after the old project was removed. */
+    previous_attempts?: number } | null;
+  /**
+   * The site's previous addresses at start. They are not moved: they stay custom domains of the old
+   * project and keep serving the copied publication there until cleanup removes it.
+   */
+  previous_hosts?: Array<{ host: string; mode: string; status: string; issue: string | null }>;
+  /** Cleanup removed the old project; its previous addresses were verified redirected or gone. */
+  source_removed_at?: string | null;
   warnings: string[];
   leftovers: string[];
   error: { code: string; message: string } | null;
@@ -453,6 +464,20 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
   if (analytics?.enabled && analytics.setup?.account?.account_id && analytics.setup.account.account_id !== targetAccount) {
     warnings.push({ code: 'analytics_stays_in_old_account', message: 'Web Analytics: the copied pages keep their beacon, which reports to the Web Analytics site in the old account until the next publication. After that publication, enable Analytics again in the new account. Typeroll never deletes the old Web Analytics site; it is listed as a leftover.' });
   }
+  // Previous addresses are not moved; name them, and any recorded reason why one has no 301, before approval.
+  const previous = website && config.published ? previousHostSummary(config) : [];
+  if (previous.length && publication?.project) {
+    const protection = (item: PreviousHost) => item.mode === 'redirect' && item.status === 'verified' ? `301 to ${item.target_host}` : item.mode === 'noindex' && item.status === 'warning' ? 'noindex, no 301' : 'protection not verified';
+    warnings.push({ code: 'previous_hosts_stay_on_old_project',
+      message: `Previous addresses are not moved: ${previous.map(item => `${item.host} (${protection(item)})`).join(', ')} ${previous.length === 1 ? 'stays a custom domain' : 'stay custom domains'} of the old Pages project ${publication.project} and keep${previous.length === 1 ? 's' : ''} serving the copied publication there, with its noindex header or the 301 in ${previous.length === 1 ? 'its' : 'their'} zone. Publications after the switch accept that protection. Cleanup removes the old project and then checks that each address is redirected or gone: an address Typeroll generated stops answering; another custom domain keeps the old project, which is then listed as a leftover.`,
+      details: { hosts: previous.map(item => ({ host: item.host, mode: item.mode, status: item.status, issue: item.issue?.code ?? null })) } });
+    for (const code of [...new Set(previous.map(item => item.issue?.code).filter((code): code is NonNullable<typeof code> => !!code))]) {
+      const affected = previous.filter(item => item.issue?.code === code), issue = affected[0].issue!;
+      warnings.push({ code: `previous_host_${code}`,
+        message: `${affected.map(item => item.host).join(', ')} ${affected.length === 1 ? 'answers' : 'answer'} with noindex instead of a 301 (recorded ${affected[0].checked_at ?? 'at the last publication'}): ${issue.message} The migration does not change this. ${issue.remedy.replace(/ Then run repair_previous_host_redirects\.$/, '')} Then the next publication after the switch adds the 301; until cleanup the address stays blocked from indexing.`,
+        details: { hosts: affected.map(item => item.host), remedy: issue.remedy } });
+    }
+  }
   const steps = mode === 'zone_moves'
     ? ['Copy the live output to a new Pages project in the target account and verify it.', `Create ${websiteHit?.zone.name ?? 'the zone'} pending in the target account and review its records.`, 'Acknowledge what does not move (rules, settings, products), apply the reviewed records; approve with confirm_live_domains.', 'Change the nameservers at the registrar, then tell Typeroll (expect_activation); it checks for up to a day.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group.', 'Clean up the old project when you are satisfied (confirm_live_domains).']
     : ['Copy the live output to a new Pages project in the target account and verify it.', 'Review the website host\'s one DNS record.', 'Approve with confirm_live_domains and accept the validation window: Typeroll registers the host on the new project and switches the one reviewed record.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group; it restores the record if Cloudflare does not validate in time.', 'Clean up the old project when you are satisfied (confirm_live_domains).'];
@@ -474,20 +499,27 @@ function nextAction(record: HostingMigration | null): { next_action: string; nex
         if (!zone.plan || zone.plan.expires_at < runtime.now()) return { next_action: 'review_dns', next_step: 'Review the DNS records that will be copied and what does not move (review_dns).' };
         if (!zone.applied) return { next_action: 'apply_dns', next_step: `Apply the reviewed records to the pending zone (apply_dns with plan_digest${zone.plan.manual?.length ? ` and acknowledge_manual_items: true for the ${zone.plan.manual.length} items you handle yourself` : ''}).` };
       }
-      return { next_action: 'approve', next_step: record.mode === 'zone_moves'
+      return { next_action: 'approve', next_step: (record.mode === 'zone_moves'
         ? `Approve the move (approve with confirm_live_domains: true${record.after_activation.length ? ' and accept_activation_gap: true' : ''}). Then change the nameservers at the registrar.`
-        : `Approve the switch of ${record.source.website_host} (approve with confirm_live_domains: true and accept_validation_window: true).` };
+        : `Approve the switch of ${record.source.website_host} (approve with confirm_live_domains: true and accept_validation_window: true).`) + previousNote(record) };
     case 'armed':
       if (record.activation?.next_check_at) return { next_action: 'wait', next_step: `Checking whether ${zone?.name} is active in the target account (next ${record.activation.next_check_at}). You can also run check_activation.` };
       if (record.activation?.checks) return { next_action: 'check_activation', next_step: `Typeroll checked for a day and ${zone?.name} is not active in the target account yet (zone ${record.activation.last?.zone_status ?? 'unknown'}; public nameservers ${record.activation.last?.name_servers?.join(', ') ?? 'unreadable'}). Check the nameservers at the registrar (${zone?.target_name_servers.join(', ')}), then run expect_activation or check_activation, or withdraw with rollback.` };
       return { next_action: 'expect_activation', next_step: `At the registrar, set the nameservers of ${zone?.name} to ${zone?.target_name_servers.join(', ') || 'the ones Cloudflare shows for the new zone'}. Then call expect_activation; Typeroll checks for up to a day. check_activation checks once now.` };
     case 'switching': case 'validating': return { next_action: 'wait', next_step: `Waiting until ${record.source.website_host} is proven to be served by the new project.` };
-    case 'live': return { next_action: 'cleanup', next_step: 'The new account serves the site and publishing works again. When you are satisfied, remove the old project (cleanup with confirm_live_domains: true). Until then you can roll back; finish ends the migration and keeps the old project.' };
+    case 'live': return { next_action: 'cleanup', next_step: `The new account serves the site and publishing works again. When you are satisfied, remove the old project (cleanup with confirm_live_domains: true). Until then you can roll back; finish ends the migration and keeps the old project.${previousNote(record)}` };
     case 'cleaning': return { next_action: 'wait', next_step: 'Removing the old project after proving the new one serves. Publishing waits until this ends.' };
     case 'attention': return { next_action: record.error?.code === 'zone_move_back_required' ? 'rollback' : record.committed_at ? 'retry' : 'check_activation', next_step: `${record.error?.message ?? 'Check the migration status.'}${record.committed_at ? ' Then retry, roll back, or finish to keep the new account.' : ''}` };
     case 'failed': return { next_action: 'retry', next_step: `${record.error?.message ?? 'A step failed.'} Retry, or cancel the migration; nothing changed for visitors.` };
     default: return { next_action: 'none', next_step: record.state === 'completed' ? 'The migration is complete.' : 'The migration was cancelled.' };
   }
+}
+
+/** The previous addresses stay with the old project; say so wherever the owner decides. */
+function previousNote(record: HostingMigration) {
+  const hosts = record.previous_hosts ?? [];
+  if (!hosts.length) return '';
+  return ` ${hosts.map(item => item.host).join(', ')} ${hosts.length === 1 ? 'stays' : 'stay'} on the old project ${record.source.project} until cleanup${hosts.some(item => item.issue) ? ', without a 301 (see warnings)' : ''}.`;
 }
 
 /** The response every caller gets: status, the single next step, and what was proven. */
@@ -542,6 +574,7 @@ async function startMigration(org: string, siteId: string, input: Record<string,
       source_name_servers: websiteHit.zone.name_servers ?? [], target_zone_id: null, target_status: null, target_name_servers: [], created_by_migration: false, plan: null, applied: null, rules: null } : null,
     after_activation: [], approval: null, activation: null, proof: null, committed_at: null, journal: null, cleanup: null,
     warnings: check.warnings.map(item => item.message), leftovers: [], error: null, transient_failures: 0, history: [{ at: now, state: 'copying', note: `Started (${check.mode}).` }],
+    previous_hosts: previousHostSummary(facts.config).map(item => ({ host: item.host, mode: item.mode, status: item.status, issue: item.issue?.code ?? null })),
   };
   // The task artifact expires after 7 days; the migration keeps its own copy of the receipt until it ends.
   await runtime.storage(org, storage => storage.put(record.receipt_key, bytes));
@@ -605,6 +638,7 @@ export async function hostingMigrationAction(org: string, siteId: string, input:
     const current = await currentHostingMigration(org, siteId);
     // Reading the status recovers a migration whose run went missing.
     const nextRun = current && !CLOSED_STATES.includes(current.state) ? await ensureRun(current) : null;
+    if (current?.committed_at) await resumeStoppedPublication(org, siteId);
     if (input.hosting_group_id === undefined || input.hosting_group_id === null || input.hosting_group_id === '') return hostingMigrationView(current, nextRun);
     const { facts: _facts, receipt: _receipt, hits: _hits, ...check } = await checkHostingMigration(org, siteId, input, { forStart: true });
     return { ...hostingMigrationView(current, nextRun), check, ...(current && !CLOSED_STATES.includes(current.state) ? {} : {
@@ -641,6 +675,13 @@ export async function hostingMigrationAction(org: string, siteId: string, input:
   // validating), expect_activation and check_activation (armed → switching),
   // cleanup (cleaning), retry (copying, preparing, cleaning, validating).
   return hostingMigrationView(saved, await ensureRun(saved));
+}
+
+/** After the switch, the site's latest publication may have stopped only on a previous address of the old project; resume it. */
+async function resumeStoppedPublication(org: string, siteId: string) {
+  const jobs = await getStore().listDocs<any>(paths.deploys(org, siteId));
+  const latest = jobs.filter(job => job.version_id === 'main' && !job.dry_run).sort((a, b) => String(b.started_at ?? '').localeCompare(String(a.started_at ?? '')))[0];
+  if (latest) await resumeStoppedPreviousHostVerification(org, siteId, { ...latest, id: latest.id }).catch(() => false);
 }
 
 function requireState(record: HostingMigration, states: HostingMigrationState[], action: string) {
@@ -817,7 +858,7 @@ function dueAfter(record: HostingMigration, now: number): number | null {
   if (record.state === 'copying') return after(record.step === 'wait_deploy' ? 5_000 : record.step === 'verify_wait' ? 30_000 : 1_000);
   if (record.state === 'preparing' || record.state === 'switching') return after(1_000);
   if (record.state === 'validating') return after(60_000);
-  if (record.state === 'cleaning') return after(record.cleanup?.step === 'verify' ? 60_000 : 1_000);
+  if (record.state === 'cleaning') return after(record.cleanup?.step === 'verify' || record.cleanup?.step === 'previous' ? 60_000 : 1_000);
   if (record.state === 'armed' && record.activation?.next_check_at) return Math.max(after(1_000), Date.parse(record.activation.next_check_at));
   return null;
 }
@@ -1317,9 +1358,42 @@ async function cleanupStep(record: HostingMigration): Promise<HostingMigration> 
     const removal = await removeSitePagesProject(record.org_id, old, cleanup.removal, { pages: source });
     if (removal.status === 'in_progress') return save(record, { cleanup: { ...cleanup, removal } });
     if (removal.status === 'left') leftovers.push(...removal.left);
-    return save(record, { leftovers, cleanup: { ...cleanup, step: 'storage', removal } }, removal.status === 'removed' ? `Removed the old Pages project ${record.source.project}.` : 'The old project was left; see leftovers.');
+    // A kept project still serves its previous addresses, which therefore keep the copied publication's protection.
+    return removal.status === 'removed'
+      ? save(record, { leftovers, source_removed_at: nowIso(), cleanup: { ...cleanup, step: 'previous', removal, previous_attempts: 0 } }, `Removed the old Pages project ${record.source.project}.`)
+      : save(record, { leftovers, cleanup: { ...cleanup, step: 'storage', removal } }, 'The old project was left; see leftovers.');
   }
+  if (cleanup.step === 'previous') return previousHostsStep(record);
   return complete(record, [...record.leftovers], 'Migration complete.');
+}
+
+/**
+ * The old project is gone: every previous address must now answer with its 301 or not at all (DNS
+ * removed, or an error status). A gone address is retired from the site's domain settings, so no later
+ * publication waits for it. One that still serves pages after the checks is listed as a leftover.
+ */
+async function previousHostsStep(record: HostingMigration): Promise<HostingMigration> {
+  const cleanup = record.cleanup!, store = getStore();
+  const config = await getSiteDomains(record.org_id, record.site_id);
+  const hosts = previousHostSummary(config);
+  const publication = await expectedPublication(record);
+  const observed = await Promise.all(hosts.map(async item => ({ host: item.host, target: item.target_host, state: await observeRemovedPreviousHost(item.host, item.target_host, publication, runtime.servingFetch) })));
+  const served = observed.filter(item => item.state === 'served');
+  const attempts = (cleanup.previous_attempts ?? 0) + 1;
+  // DNS answers and edge caches outlive the removal for a few minutes.
+  if (served.length && attempts < CLEANUP_VERIFY_ATTEMPTS) return save(record, { cleanup: { ...cleanup, previous_attempts: attempts } });
+  const gone = observed.filter(item => item.state === 'gone').map(item => item.host);
+  if (gone.length) {
+    const retired: RetiredPreviousHost[] = gone.map(host => ({ host, retired_at: nowIso(), migration_id: record.id, project: record.source.project }));
+    const saved = await store.compareAndUpdateDoc<DomainConfiguration>(siteDomainConfigPath(record.org_id, record.site_id), current => current.revision === config.revision,
+      { retired_previous_hosts: [...(config.retired_previous_hosts ?? []).filter(item => !gone.includes(item.host)), ...retired],
+        previous_hosts: (config.previous_hosts ?? []).filter(item => !gone.includes(item.host)) });
+    if (!saved) throw new ConnectionError('The domain settings changed during cleanup. The previous addresses are checked again.', 503, 'domain_revision_conflict');
+  }
+  const leftovers = [...record.leftovers, ...served.map(item => `${item.host} still answers after the old project ${record.source.project} was removed, without a 301 to ${item.target}. Check what serves it in Cloudflare (its DNS record and Pages custom domains), then run repair_previous_host_redirects.`)];
+  const redirected = observed.filter(item => item.state === 'redirect').map(item => item.host);
+  return save(record, { leftovers, cleanup: { ...cleanup, step: 'storage', previous_attempts: attempts } },
+    observed.length ? `Previous addresses after removal: ${[gone.length ? `gone ${gone.join(', ')}` : '', redirected.length ? `redirected ${redirected.join(', ')}` : '', served.length ? `still served ${served.map(item => item.host).join(', ')}` : ''].filter(Boolean).join('; ')}.` : undefined);
 }
 
 /** Close a committed migration: delete the receipt copy and report what stays. */

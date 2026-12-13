@@ -9,6 +9,7 @@ import { ConnectionError } from '../publishing/connections';
 import { buildFailureMessage } from './failure-message';
 import { recordProviderStatus } from './queue-state';
 import { observePublicationServing } from '../publishing/publication-serving';
+import { resumeStoppedPreviousHostVerification } from '../publishing/verification-retry';
 
 export { buildFailureMessage } from './failure-message';
 
@@ -18,6 +19,7 @@ export async function refreshBuildFailure(org: string, site: string, job: Deploy
     const serving = await observePublicationServing(paths.deploy(org, site, job.id), (job as any).git_publication);
     job = { ...job, serving };
   }
+  if (job.status === 'failed' && await resumeStoppedPreviousHostVerification(org, site, job as any)) return (await getStore().getDoc<DeployJob>(paths.deploy(org, site, job.id))) ?? job;
   if (!['queued', 'running'].includes(job.status)) return job;
   // An explicit retry is waiting for the coordinator to requeue its old failed
   // verification task. A status poll must not cancel that durable continuation.

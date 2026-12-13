@@ -45,6 +45,16 @@ changes nothing. The most common reasons:
 | `ds_record_present`            | `zone_moves` only. The registrar still publishes a DS record; remove it and wait until it has expired.                                                     |
 | `dnssec_unverified`            | `zone_moves` only. Typeroll could not read the DNSSEC state; check again.                                                                                  |
 
+`check` also warns, before you start and approve, about what the migration
+does not move:
+
+| Code                                        | What it means                                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `previous_hosts_stay_on_old_project`        | The site's previous addresses (its old generated address, older custom hosts) stay on the old project. See [Previous addresses](#previous-addresses).                                                              |
+| `previous_host_redirect_permission_missing` | A previous address answers with noindex instead of a 301, because the Cloudflare connection lacks Single Redirect. Give it Zone → Single Redirect → Edit; the next publication after the switch then adds the 301. |
+| `previous_host_redirect_rule_quota`         | The previous address's zone has no room for another Single Redirect rule. Free one or upgrade the zone's plan.                                                                                                     |
+| `analytics_stays_in_old_account`            | Web Analytics keeps reporting to the old account until the next publication. See [What stays behind](#what-stays-behind).                                                                                          |
+
 While a migration is open, its domains cannot be changed, through any route,
 and the site cannot be deleted. Publishing waits until the new account serves
 the site, then works again (to the new account), and waits once more while the
@@ -119,7 +129,8 @@ afterwards.
    and nothing is removed; if even that fails, the migration stops in
    `attention` and says what to attach by hand. Cleanup and its proof follow the
    site's current publication, also one published in the new account after the
-   move.
+   move. After the old project is deleted, Typeroll checks each previous address
+   (see below) for a few minutes.
 
 Every response carries `next_action` and `next_step`, so an agent can follow
 the migration without knowing these steps in advance. `next_run_at` says when
@@ -127,6 +138,47 @@ Typeroll next advances the migration by itself; it is `null` while the
 migration waits for you or has ended. If a scheduled step ever goes missing,
 reading the status schedules it again; a `dns_switch` past its validation
 deadline then restores the previous record.
+
+## Previous addresses
+
+A site that once lived at another address keeps that address as a _previous
+address_: its old generated address under the old group's sites domain, or an
+older custom host. Typeroll protects each one with a 301 to the website (a
+Single Redirect rule in the address's zone) or, when it cannot write that rule,
+with a noindex header from the publication that serves it.
+
+The migration moves only the website host. A previous address stays a custom
+domain of the old project and keeps serving the copied publication there, with
+the same protection as before: the 301 in its zone is not touched, and the
+noindex header names the copied publication. Moving such an address to the new
+project would change DNS that was never reviewed and leave it unanswered until
+Cloudflare validates it again, which gains nothing over a 301.
+
+- After the switch, publications in the new account accept the old project's
+  noindex on these addresses until cleanup. Each publication also tries the 301
+  again: the rule lives in the address's zone, so it works whichever project
+  serves the address, and Typeroll checks that the address belongs to the old
+  project of this site before writing it. Which connection writes it is the one
+  that reaches the zone: the organization's connection first, then the site's
+  Hosting Group. If that connection lacks Single Redirect, the address stays
+  blocked from indexing until cleanup; `check` names it as
+  `previous_host_redirect_permission_missing` before you approve.
+- `cleanup` deletes the old project together with the DNS record of the address
+  Typeroll generated for it. Typeroll then checks every previous address: one
+  that redirects keeps its 301, one that no longer answers (no DNS answer or an
+  error status) is retired and no publication checks it again, and one that
+  still serves pages after about ten minutes is listed under `leftovers`. An old
+  project that still holds another custom domain is not deleted (it is listed
+  under `leftovers`), and its addresses keep the copied publication's
+  protection, as after `finish`.
+
+A publication whose website already serves it no longer waits indefinitely for
+a previous address. When an address shows neither its 301 nor a valid noindex
+after ten minutes, the publication finishes with the phase `previous address
+unprotected` and names the address; the domain settings list it with the
+`repair_previous_host_redirects` action. A publication that stopped while
+checking previous addresses before 0.3.120, although the website served it,
+resumes its verification once when its status or the migration is read.
 
 ## Roll back
 
