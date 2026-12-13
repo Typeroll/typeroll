@@ -28,6 +28,11 @@
 .publishing-card__body > .cloudflare-connection:not(:has(> :not(.cloudflare-connection__next))):not(:has(> .cloudflare-connection__next > :not(.cloudflare-connection__visually-hidden))) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; margin: 0;
 }
+/*
+ * The collapsed GitHub body is still where focus lands on the return from GitHub (the result is announced from it).
+ * Its own focus ring would draw a lone empty circle below the status line, which already shows the result.
+ */
+.publishing-card__body > .github-connection:not(:has(> :not(.github-connection__visually-hidden))):focus-visible { outline: none; }
 .publishing-card__body > .github-connection:not(:has(> :not(.github-connection__visually-hidden))) + *,
 .publishing-card__body > .cloudflare-connection:not(:has(> :not(.cloudflare-connection__next))):not(:has(> .cloudflare-connection__next > :not(.cloudflare-connection__visually-hidden))) + * { margin-top: 0; }
 .publishing-card:has(> .publishing-card__body > .github-connection:only-child:not(:has(> :not(.github-connection__visually-hidden)))) > .publishing-card__header { margin-bottom: 0; }
