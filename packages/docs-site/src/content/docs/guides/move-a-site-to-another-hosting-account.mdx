@@ -60,7 +60,9 @@ afterwards.
   only reviews the website host's one DNS record; the host is not registered on
   the new project, so the old project's custom domain is not disturbed. At the
   switch Typeroll registers the host on the new project and changes exactly
-  that record (refused if the record changed since). Cloudflare can only
+  that record. If the record changed since the review, nothing is switched
+  (`dns_revision_conflict`): `retry` reviews the record again, and you approve
+  the new review. Cloudflare can only
   validate the host once the record points at the new project, so the site may
   not answer for a short time; you accept that window with
   `accept_validation_window: true`. If the new project is not proven to serve

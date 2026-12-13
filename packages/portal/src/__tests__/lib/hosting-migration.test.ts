@@ -767,6 +767,38 @@ describe('review fixes', () => {
     expect(w.projects.get(`${B}/${(await migration()).targetProjectName(ORG, SITE, B)}`)!.domains.has(w.website)).toBe(false);
   });
 
+  it('reviews the changed record again on retry after a refused switch, and switches after a new approval', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    w.records['zone-a'].find(record => record.id === 'r-web')!.content = 'elsewhere.example.net';
+    const refused: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(refused.migration.error.code).toBe('dns_revision_conflict');
+    expect(refused.next_action).toBe('retry');
+    expect(refused.next_step).toMatch(/Review the record again \(retry\)/);
+    // Approving the old review again is still refused; retry is the way on.
+    expect((await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true }) as any).migration.error.code).toBe('dns_revision_conflict');
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('preparing');
+    expect(retried.migration.error).toBeNull();
+    expect(await pendingRun()).not.toBeNull();
+    const reviewed = await drain();
+    expect(reviewed.state).toBe('ready');
+    expect(reviewed.error).toBeNull();
+    expect(reviewed.hosts[0].before).toMatchObject([{ type: 'CNAME', content: 'elsewhere.example.net' }]);
+    expect((await act({ action: 'check' }) as any).next_action).toBe('approve');
+    // Nothing changed for visitors until the owner approves the new review.
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('elsewhere.example.net');
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('refuses retry in ready without a refused switch', async () => {
+    const w = world(); await toReady(w);
+    await expectCode(act({ action: 'retry' }), 'hosting_migration_state');
+  });
+
   it('removes the host from the new project when the switch is not proven in time', async () => {
     const w = world(); await toReady(w);
     await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true, validation_timeout_minutes: 5 });

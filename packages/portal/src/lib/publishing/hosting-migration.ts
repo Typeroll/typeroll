@@ -465,6 +465,7 @@ function nextAction(record: HostingMigration | null): { next_action: string; nex
     case 'copying': return { next_action: 'wait', next_step: `Copying the live output to ${pagesDev(record.target.project)} (${record.copy.cursor}/${record.copy.unique} files).` };
     case 'preparing': return { next_action: 'wait', next_step: 'Reviewing the website host’s DNS record.' };
     case 'ready':
+      if (reviewOutdated(record)) return { next_action: 'retry', next_step: `${record.error!.message.replace(/ Nothing was switched;.*$/, '')} Nothing was switched. Review the record again (retry), then approve the new review.` };
       if (record.mode === 'zone_moves') {
         if (!zone?.target_zone_id) return { next_action: 'create_zone', next_step: `Create ${zone?.name ?? 'the zone'} pending in the target account (create_zone). Nothing changes for visitors.` };
         if (!zone.plan || zone.plan.expires_at < runtime.now()) return { next_action: 'review_dns', next_step: 'Review the DNS records that will be copied and what does not move (review_dns).' };
@@ -768,7 +769,14 @@ async function expectActivation(record: HostingMigration) {
   return step(saved);
 }
 
+/** A dns_switch whose switch was refused because the reviewed record changed: retry reviews it again. */
+const reviewOutdated = (record: HostingMigration) => record.state === 'ready' && record.mode === 'dns_switch' && record.error?.code === 'dns_revision_conflict';
+
 async function retry(record: HostingMigration) {
+  if (reviewOutdated(record)) {
+    // Read the website record again; the new review replaces the old one and needs a new approval.
+    return save(record, { state: 'preparing', step: null, error: null, transient_failures: 0, hosts: record.hosts.map(host => ({ ...host, preparation: null, switched_at: null })) }, 'Reviewing the website record again.');
+  }
   requireState(record, ['failed', 'attention'], 'retry');
   if (record.state === 'attention') {
     // A committed migration resumes where it stopped: cleanup if one was under way, otherwise live.
