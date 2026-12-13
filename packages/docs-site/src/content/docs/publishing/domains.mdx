@@ -439,6 +439,15 @@ previous addresses again. A warning captured before a redirect propagated can
 therefore become verified without another publication. A failed network check
 is reported as pending; it never changes DNS or redirect rules.
 
+A normal publication at an address that was already live does not wait
+indefinitely for its previous addresses. From Core 0.3.120, when an address
+shows neither its 301 nor a verified noindex after ten minutes, the publication
+finishes with the phase `previous address unprotected` and names the address;
+`previous_hosts` lists it as pending with the `repair_previous_host_redirects`
+action. A traffic switch still waits for them. After a move to another hosting
+account, previous addresses stay on the old project until cleanup; see
+[Previous addresses](../../guides/move-a-site-to-another-hosting-account/#previous-addresses).
+
 ### Rule quota and missing redirects
 
 Previous addresses usually share one hosting zone, for example every temporary

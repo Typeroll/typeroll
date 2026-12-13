@@ -2,6 +2,7 @@ import { preflightBulkRedirects } from './bulk-redirects';
 import { cloudflareClient } from './cloudflare-oauth';
 import { pagesBulkRedirects } from '@typeroll/shared';
 import { readPreviousHosts, repairPreviousHostRedirects } from './previous-hosts';
+import { retainedSourceProjects } from './hosting-migration-guard';
 import { buildMigrationLaunchReport } from '../migration-launch-report';
 import { Resolver } from 'node:dns/promises';
 import { paths, pagesRedirectsFile } from '@typeroll/shared';
@@ -123,7 +124,7 @@ export async function readDomainGuide(org: string, site: string) {
   else if (mediaReceipt) checks.push({ id: 'media_delivery', status: 'ready', message: `Media hosts served all ${mediaReceipt.checked} checked files with the published bytes (verified ${mediaReceipt.verified_at}).` });
   const cutover = config.candidate ? await readDomainCutover(org, site, config.candidate.id) : null;
   const ended = await endedDistribution(org, site, config);
-  const previousHosts = await readPreviousHosts(config);
+  const previousHosts = await readPreviousHosts(config, undefined, await retainedSourceProjects(org, site));
   for (const host of previousHosts) checks.push({ id: `previous:${host.host}`, status: host.status === 'verified' ? 'ready' : host.status === 'pending' ? 'waiting' : 'action_required', message: `${host.host}: ${host.message}`,
     ...(host.issue || host.next_action ? { details: { code: host.issue?.code ?? null, remedy: host.issue?.remedy ?? null, next_action: host.next_action ?? null } } : {}) });
   // The www counterpart of the website host redirects to it by default; its status is recorded once per publication or repair.

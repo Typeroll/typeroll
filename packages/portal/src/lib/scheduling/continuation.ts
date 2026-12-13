@@ -21,7 +21,8 @@ export async function schedulePublication(path: string, reason: string, delayMs 
   const polls = poll ? (job.continuation?.polls ?? 0) + 1 : 0;
   if (polls > MAX_POLLS_WITHOUT_PROGRESS) {
     console.info(JSON.stringify({ event: 'continuation_budget_exceeded', path, reason, polls }));
-    throw new ConnectionError(`Publication verification polled ${MAX_POLLS_WITHOUT_PROGRESS} times without progress (last: ${reason}). The live site is unchanged; retry verification or publish again.`, 409, 'continuation_budget_exceeded');
+    // Whether the website already serves this publication is observed when the job fails; never assumed here.
+    throw new ConnectionError(`Publication verification polled ${MAX_POLLS_WITHOUT_PROGRESS} times without progress (last: ${reason}).`, 409, 'continuation_budget_exceeded');
   }
   const saved = await store.compareAndReplaceDoc(path, job, { ...job, continuation: { token: randomUUID(), reason, due_at: Date.now() + delayMs, attempt, polls } satisfies Continuation });
   if (!saved) throw Object.assign(new Error('Concurrent publication update; retry this delivery'), { code: 10 });

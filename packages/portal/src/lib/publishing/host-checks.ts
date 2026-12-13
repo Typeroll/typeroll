@@ -1,4 +1,5 @@
 import { readPreviousHosts } from './previous-hosts';
+import { retainedSourceProjects } from './hosting-migration-guard';
 import { refreshServingAlarm } from './serving-check';
 import { domainPublicationIntent } from './domain-publication-intent';
 import { getConnection, ConnectionError } from './connections';
@@ -199,7 +200,7 @@ export async function siteDomainsWithChecks(orgId: string, siteId: string, confi
   }
   // A standing "served by another host" alarm is re-checked on read, so a fixed host clears.
   const current = await refreshServingAlarm(orgId, siteId, config);
-  return { ...withImplicitRedirects(current), previous_hosts: await readPreviousHosts(current), host_checks, next_publication: versionId === 'main' ? domainPublicationIntent(current) : null };
+  return { ...withImplicitRedirects(current), previous_hosts: await readPreviousHosts(current, undefined, await retainedSourceProjects(orgId, siteId)), host_checks, next_publication: versionId === 'main' ? domainPublicationIntent(current) : null };
 }
 
 /** Stop before building a candidate that Cloudflare cannot serve. */

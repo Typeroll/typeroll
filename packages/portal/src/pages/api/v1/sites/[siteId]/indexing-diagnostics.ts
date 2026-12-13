@@ -5,6 +5,7 @@ import { apiError, apiResponse, requireApiKey } from '../../../../../lib/api-aut
 import { vstore } from '../../../../../lib/version-store';
 import { diagnoseSiteIndexing } from '../../../../../lib/indexing-diagnostics';
 import { getSiteDomains } from '../../../../../lib/publishing/domain-config';
+import { retainedSourceProjects } from '../../../../../lib/publishing/hosting-migration-guard';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -19,6 +20,7 @@ export const GET: APIRoute = async ({ request, params }) => {
   const report = await diagnoseSiteIndexing(ctx.site, settings, {
     robotsBlocked: domains !== null && !domains.desired.website_host,
     previousHosts: domains ? previousHostSummary(domains) : [], publicationId: domains?.published?.publication_id,
+    retained: domains ? await retainedSourceProjects(ctx.orgId, ctx.siteId) : [],
     pagesIssue: domains?.state === 'live' && domains.serving_check?.website_host === domains.published?.hosts.website_host ? domains.serving_check?.pages_issue ?? null : null,
   });
   return apiResponse(ctx, report);

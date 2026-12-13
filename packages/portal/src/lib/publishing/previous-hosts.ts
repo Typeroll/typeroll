@@ -11,7 +11,7 @@ import { journaledDomainProvider, recordDomainCutover } from './domain-cutover-j
 import { publicationHostname, getSiteDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { createSafeFetch } from '../net/safe-fetch';
 import { getStore } from '../datastore';
-import { assertSiteNotMigrating } from './hosting-migration-guard';
+import { assertSiteNotMigrating, retainedSourceProjects, type RetainedSourceProject } from './hosting-migration-guard';
 
 // A previous website address (the temporary sites.<domain> host, an older apex) answers 301 to the
 // new website host through a Single Redirect rule in the previous host's zone. Several sites usually
@@ -24,13 +24,26 @@ import { assertSiteNotMigrating } from './hosting-migration-guard';
 // Filter Lists and Bulk URL Redirects) that Typeroll does not request. A redirect that does not fit
 // is reported (redirect_rule_quota, redirect_permission_missing) before approval and after go-live;
 // the old address stays protected by noindex and repair_previous_host_redirects retries it.
+//
+// A hosting migration moves only the website host. A previous address stays a custom domain of the old
+// project and keeps serving the copied publication there until the migration's cleanup removes that
+// project (RetainedSourceProject): its noindex header names that publication, which counts as protection
+// until then, and its 301 can still be written in its zone because ownership is checked against the
+// project that holds it. Cleanup verifies afterwards that each such address is redirected or gone, and
+// retires the gone ones (retired_previous_hosts) so no later publication waits for them.
 
 type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
 export type PreviousHostIssueCode = 'redirect_rule_quota' | 'redirect_permission_missing' | 'redirect_rule_conflict' | 'redirect_rule_rejected' | 'previous_host_redirect_unavailable';
 /** Why a previous address has no 301 yet, and what makes it possible. */
 export interface PreviousHostIssue { code: PreviousHostIssueCode; message: string; remedy: string }
 export type PreviousHost = { host: string; target_host: string; mode: 'redirect' | 'noindex'; status: 'pending' | 'verified' | 'warning'; message: string; checked_at?: string;
-  issue?: PreviousHostIssue | null; next_action?: 'repair_previous_host_redirects' | null };
+  issue?: PreviousHostIssue | null; next_action?: 'repair_previous_host_redirects' | null;
+  /** The noindex comes from the old project of a hosting migration, which serves the address until cleanup. */
+  retained_by?: { migration_id: string; project: string; publication_id: string } | null };
+/** A previous address that a hosting migration's cleanup removed with the old project; it is no longer checked. */
+export type RetiredPreviousHost = { host: string; retired_at: string; migration_id: string; project: string };
+/** Another Pages project that may hold a previous address: the old project of a hosting migration. */
+export type PreviousHostHolder = { pages: Provider; account: string; project: string };
 export type PreviousHostPreparation = { host: string; target_host: string; redirect: RedirectPreparation | null; message: string; issue?: PreviousHostIssue | null };
 const fetchPrevious = createSafeFetch({ label: 'Previous website address', maxRedirects: 0, timeoutMs: 10_000, maxBytes: 64 * 1024 });
 
@@ -136,27 +149,39 @@ const unavailableIssue = (message: string): PreviousHostIssue => ({ code: 'previ
 
 /** Only recorded website origins, never arbitrary media hosts or provider deployment URLs. */
 export function previousWebsiteHosts(config: DomainConfiguration, target: string, priorHost?: string): string[] {
+  const retired = new Set((config.retired_previous_hosts ?? []).map(item => publicationHostname(item.host)));
   return [...new Set([priorHost, config.active?.website_host, ...config.media_aliases.map(alias => alias.website_host), ...(config.previous_hosts ?? []).map(item => item.host)])]
-    .filter((host): host is string => !!host && host !== target && !host.endsWith('.pages.dev'))
+    .filter((host): host is string => !!host && host !== target && !host.endsWith('.pages.dev') && !retired.has(publicationHostname(host)))
     .map(host => publicationHostname(host)).sort();
 }
 
-/** Read-only preparation. Existing Pages certificates cover deep temporary subdomains too. */
-export async function preparePreviousHosts(org: string, group: string, hosts: string[], target: string, pages: Provider, account: string, project: string): Promise<PreviousHostPreparation[]> {
+/**
+ * Read-only preparation. Existing Pages certificates cover deep temporary subdomains too. `holders` are
+ * other projects of this site that may still hold the address (the old project of a hosting migration);
+ * the 301 is a rule in the address's zone, so it works whichever project serves the address.
+ */
+export async function preparePreviousHosts(org: string, group: string, hosts: string[], target: string, pages: Provider, account: string, project: string,
+  holders: PreviousHostHolder[] = []): Promise<PreviousHostPreparation[]> {
   const result: PreviousHostPreparation[] = [];
   for (const host of hosts) {
     const fallback = (message: string, issue: PreviousHostIssue = unavailableIssue(message)) => result.push({ host, target_host: target, redirect: null, message, issue });
     let zoneName: string | null = null;
     try {
-      const domain = await pages(`/accounts/${account}/pages/projects/${project}/domains/${encodeURIComponent(host)}`, { missing: true });
+      let domain = await pages(`/accounts/${account}/pages/projects/${project}/domains/${encodeURIComponent(host)}`, { missing: true });
+      let holder = project;
+      for (const other of domain?.status === 'active' ? [] : holders) {
+        // Evidence only: an old project that cannot be read does not hold the address for this purpose.
+        const found = await other.pages(`/accounts/${other.account}/pages/projects/${other.project}/domains/${encodeURIComponent(host)}`, { missing: true }).catch(() => null);
+        if (found?.status === 'active') { domain = found; holder = other.project; break; }
+      }
       if (domain?.status !== 'active') { fallback('The previous address has no active Pages certificate. Its publication must serve a verified noindex header.'); continue; }
       const access = await hostingDns(org, group, host);
       const zone = await findZone(access.provider, access.accountId, host);
       if (!zone || zone.status !== 'active') { fallback('Connect DNS access to the previous address to enable its automatic redirect.'); continue; }
       zoneName = zone.name;
       const records = (await access.provider(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}&per_page=100`)).filter((record: any) => ['A', 'AAAA', 'CNAME'].includes(record.type));
-      await assertTrafficNotOwnedByOtherOrganization(org, access.accountId, records, { project });
-      if (!records.length || records.some((record: any) => !record.proxied || record.type !== 'CNAME' || String(record.content).toLowerCase().replace(/\.$/, '') !== `${project}.pages.dev`)) { fallback('The previous address must keep its existing proxied Pages DNS record for the redirect.'); continue; }
+      await assertTrafficNotOwnedByOtherOrganization(org, access.accountId, records, { project: holder });
+      if (!records.length || records.some((record: any) => !record.proxied || record.type !== 'CNAME' || String(record.content).toLowerCase().replace(/\.$/, '') !== `${holder}.pages.dev`)) { fallback('The previous address must keep its existing proxied Pages DNS record for the redirect.'); continue; }
       // Separate ownership from optional www aliases; these rules belong to retirement and rollback.
       const current = await readPreviousRedirect(access.provider, zone.id, host, target);
       if (current.status === 'unverifiable') { const issue = await permissionIssue(org, group, host, zone.name); fallback(issue.message, issue); continue; }
@@ -219,22 +244,50 @@ export async function previousRedirectIssue(error: unknown, context: { org: stri
     remedy: quotaRemedy(context.host, context.target, zone) };
 }
 
-/** Never report retirement as safe based on configuration alone. Inspect the public response. */
-export async function checkPreviousHost(host: string, target: string, publication: string, fetchImpl: typeof fetch = fetchPrevious): Promise<PreviousHost> {
+/**
+ * Never report retirement as safe based on configuration alone. Inspect the public response. A noindex
+ * counts when it comes from the current publication, or from the publication that the old project of a
+ * hosting migration (`retained`) still serves until cleanup removes it.
+ */
+export async function checkPreviousHost(host: string, target: string, publication: string, fetchImpl: typeof fetch = fetchPrevious,
+  retained: readonly RetainedSourceProject[] = []): Promise<PreviousHost> {
   const redirect = await verifyRedirectHost(host, target, publication, fetchImpl);
   if (redirect.ok) return { host, target_host: target, mode: 'redirect', status: 'verified', message: '301 redirect preserves the path and query string.', checked_at: new Date().toISOString() };
   const response = await fetchImpl(`https://${host}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
   const robots = response.headers.get('x-robots-tag') ?? '';
-  if (response.status === 200 && /\bnoindex\b/i.test(robots) && /\bnofollow\b/i.test(robots) && response.headers.get('x-typeroll-publication') === publication) {
+  const noindex = response.status === 200 && /\bnoindex\b/i.test(robots) && /\bnofollow\b/i.test(robots);
+  const served = response.headers.get('x-typeroll-publication');
+  if (noindex && served === publication) {
     return { host, target_host: target, mode: 'noindex', status: 'warning', message: 'The old address is blocked from indexing. Its 301 redirect still needs attention to DNS, Single Redirect configuration or permissions.', checked_at: new Date().toISOString() };
   }
-  throw new ConnectionError(`The previous address ${host} is neither redirected to ${target} nor protected by the current publication's noindex header. Check its DNS, redirect rules and cache.`, 409, 'previous_host_unprotected');
+  const old = noindex && served ? retained.find(item => item.publication_id === served) : undefined;
+  if (old) {
+    return { host, target_host: target, mode: 'noindex', status: 'warning', checked_at: new Date().toISOString(), retained_by: { migration_id: old.migration_id, project: old.project, publication_id: old.publication_id },
+      message: retainedMessage(old.project) };
+  }
+  throw new ConnectionError(`The previous address ${host} is neither redirected to ${target} nor protected by the noindex header of the current publication${retained.length ? ' or of the old project of the hosting migration' : ''}. Check its DNS, redirect rules and cache.`, 409, 'previous_host_unprotected');
+}
+
+const retainedMessage = (project: string) => `The old address stays on the old Pages project ${project} until the hosting migration's cleanup removes that project, and is blocked from indexing there.`;
+
+/**
+ * After a hosting migration's cleanup removed the old project: a previous address is `redirect` (its 301
+ * answers), `gone` (it no longer serves pages: no answer or an error status) or still `served`.
+ */
+export async function observeRemovedPreviousHost(host: string, target: string, publication: string, fetchImpl: typeof fetch = fetchPrevious): Promise<'redirect' | 'gone' | 'served'> {
+  try { if ((await verifyRedirectHost(host, target, publication, fetchImpl)).ok) return 'redirect'; } catch { /* the plain request below decides */ }
+  let response: Response;
+  try { response = await fetchImpl(`https://${host}/`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
+  catch { return 'gone'; }
+  return response.status >= 400 ? 'gone' : 'served';
 }
 
 /** A noindex fallback with its reason. A recorded issue offers the repair action. */
 function withIssue(checked: PreviousHost, issue: PreviousHostIssue | null | undefined, preparedMessage?: string): PreviousHost {
-  if (checked.mode === 'redirect') return { ...checked, issue: null, next_action: null };
-  return { ...checked, message: issue?.message || preparedMessage || checked.message, issue: issue ?? null, next_action: issue || checked.status === 'warning' ? 'repair_previous_host_redirects' : null };
+  if (checked.mode === 'redirect') return { ...checked, issue: null, next_action: null, retained_by: null };
+  const reason = issue?.message || preparedMessage;
+  return { ...checked, message: checked.retained_by ? [reason, checked.message].filter(Boolean).join(' ') : reason || checked.message, issue: issue ?? null,
+    next_action: issue || checked.status === 'warning' ? 'repair_previous_host_redirects' : null };
 }
 
 /**
@@ -244,7 +297,7 @@ function withIssue(checked: PreviousHost, issue: PreviousHostIssue | null | unde
  */
 export async function retirePreviousHosts(org: string, site: string, group: string, publication: string, hosts: string[], target: string,
   approved: PreviousHostPreparation[] = [], apply = false, fetchImpl?: typeof fetch,
-  maintenanceJobPath?: string): Promise<PreviousHost[]> {
+  maintenanceJobPath?: string, options: { retained?: readonly RetainedSourceProject[]; tolerateUnprotected?: boolean } = {}): Promise<PreviousHost[]> {
   const result: PreviousHost[] = [];
   for (const host of hosts) {
     const preparedHost = approved.find(item => item.host === host && item.target_host === target);
@@ -270,7 +323,12 @@ export async function retirePreviousHosts(org: string, site: string, group: stri
       }
       if (!maintenanceJobPath) await recordDomainCutover(org, site, publication, host);
     }
-    result.push(withIssue(await checkPreviousHost(host, target, publication, fetchImpl), issue, preparedHost?.message));
+    try { result.push(withIssue(await checkPreviousHost(host, target, publication, fetchImpl, options.retained), issue, preparedHost?.message)); }
+    catch (error) {
+      // Maintenance after go-live records an unprotected address instead of holding a publication the website already serves.
+      if (!options.tolerateUnprotected || !(error instanceof ConnectionError) || error.code !== 'previous_host_unprotected') throw error;
+      result.push({ host, target_host: target, mode: 'noindex', status: 'pending', message: error.message, checked_at: new Date().toISOString(), issue, next_action: 'repair_previous_host_redirects' });
+    }
   }
   return result;
 }
@@ -317,11 +375,11 @@ export function previousHostSummary(config: DomainConfiguration): PreviousHost[]
 }
 
 /** Refresh observations for Publishing without starting builds or changing DNS/rules. A recorded issue stays until the 301 is seen. */
-export async function readPreviousHosts(config: DomainConfiguration, fetchImpl?: typeof fetch): Promise<PreviousHost[]> {
+export async function readPreviousHosts(config: DomainConfiguration, fetchImpl?: typeof fetch, retained: readonly RetainedSourceProject[] = []): Promise<PreviousHost[]> {
   const hosts = previousHostSummary(config);
   if (!config.published?.publication_id) return hosts;
   return Promise.all(hosts.map(async host => {
-    try { return withIssue(await checkPreviousHost(host.host, host.target_host, config.published!.publication_id, fetchImpl), host.issue); }
+    try { return withIssue(await checkPreviousHost(host.host, host.target_host, config.published!.publication_id, fetchImpl, retained), host.issue); }
     catch (error) {
       return { ...host, status: 'pending' as const, checked_at: new Date().toISOString(),
         message: error instanceof Error ? error.message : 'The previous address could not be checked. Retry the status check.' };
@@ -352,11 +410,12 @@ export async function repairPreviousHostRedirects(org: string, site: string, fet
   const hosts = previousHostSummary(config).map(item => item.host)
     .filter(host => !(publication.redirect_hosts ?? []).includes(host) && host !== config.active?.media_host);
   const pages = await cloudflareClient(org, fetch, undefined, group);
-  const preparations = await preparePreviousHosts(org, group, hosts, target, pages, publication.account_id, publication.project);
+  const retained = await retainedSourceProjects(org, site);
+  const preparations = await preparePreviousHosts(org, group, hosts, target, pages, publication.account_id, publication.project, await previousHostHolders(org, retained));
   const jobPath = `${paths.site(org, site)}/previous_host_repairs/${publication.publication_id}`;
   const previous_hosts: PreviousHost[] = [];
   for (const host of hosts) {
-    try { previous_hosts.push(...await retirePreviousHosts(org, site, group, publication.publication_id, [host], target, preparations, true, fetchImpl, jobPath)); }
+    try { previous_hosts.push(...await retirePreviousHosts(org, site, group, publication.publication_id, [host], target, preparations, true, fetchImpl, jobPath, { retained })); }
     catch (error) {
       if (!(error instanceof ConnectionError) || !['previous_host_unprotected', 'dns_revision_conflict'].includes(error.code ?? '')) throw error;
       previous_hosts.push({ host, target_host: target, mode: 'noindex', status: 'pending', message: error.message, checked_at: new Date().toISOString(),
@@ -374,4 +433,14 @@ export async function repairPreviousHostRedirects(org: string, site: string, fet
   return { action: 'repair_previous_host_redirects', previous_hosts, implicit_redirects,
     repaired: previous_hosts.filter(item => item.mode === 'redirect').map(item => item.host),
     remaining: previous_hosts.filter(item => item.mode !== 'redirect').map(item => ({ host: item.host, issue: item.issue ?? null, message: item.message })) };
+}
+
+/** Pages clients for the old projects of hosting migrations; a group whose connection is gone is skipped. */
+export async function previousHostHolders(org: string, retained: readonly RetainedSourceProject[]): Promise<PreviousHostHolder[]> {
+  const holders: PreviousHostHolder[] = [];
+  for (const item of retained) {
+    try { holders.push({ pages: await cloudflareClient(org, fetch, undefined, item.hosting_group_id), account: item.account_id, project: item.project }); }
+    catch { /* without the old connection the address keeps its noindex; nothing is written */ }
+  }
+  return holders;
 }

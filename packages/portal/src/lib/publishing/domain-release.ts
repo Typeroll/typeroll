@@ -408,7 +408,7 @@ function releasedConfiguration(config: DomainConfiguration, releaseId: string): 
   return {
     revision, publication_revision: revision, state: 'unconfigured', released_by: releaseId,
     desired: { website_host: null, media_host: null, media_path_prefix: '' }, active: null, published: null,
-    active_dns_mode: config.dns_mode, media_aliases: [], previous_hosts: [], candidate: null,
+    active_dns_mode: config.dns_mode, media_aliases: [], previous_hosts: [], retired_previous_hosts: [], candidate: null,
     preparation: null, media_preparation: null, approved_preparation: null, approved_media_preparation: null,
     redirect_preparations: null, approved_redirect_preparations: null, previous_host_preparations: null, approved_previous_host_preparations: null,
     cutover_approved_revision: null, approved_validation_window: null, rollback_requested: false, rollback_status: null,

@@ -102,6 +102,8 @@ export interface SiteIndexingDiagnosticOptions {
   robotsBlocked?: boolean;
   previousHosts?: PreviousHost[];
   publicationId?: string;
+  /** Old projects of hosting migrations that still serve previous addresses until cleanup. */
+  retained?: import('./publishing/hosting-migration-guard').RetainedSourceProject[];
   /** The last recorded Cloudflare Pages custom-domain problem of the live website host, if any. */
   pagesIssue?: { host: string; status: string; message: string; remedy: string } | null;
   fetchImpl?: typeof fetch;
@@ -146,7 +148,7 @@ export async function diagnoseSiteIndexing(
   for (const previous of opts.previousHosts ?? []) {
     try {
       await (opts.validateDestination ?? assertPublicDestination)(new URL(`https://${previous.host}/`));
-      previousHosts.push(await checkPreviousHost(previous.host, previous.target_host, opts.publicationId ?? '', opts.fetchImpl));
+      previousHosts.push(await checkPreviousHost(previous.host, previous.target_host, opts.publicationId ?? '', opts.fetchImpl, opts.retained));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Previous address could not be verified.';
       previousHosts.push({ ...previous, status: 'pending', message });

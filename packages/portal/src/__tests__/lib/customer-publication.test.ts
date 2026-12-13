@@ -55,6 +55,12 @@ const resanitize = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/media/svg-media', async original => ({ ...await original<object>(), resanitizeStoredSvgMedia: resanitize }));
 const redirectProbe = vi.hoisted(() => vi.fn(async () => ({ ok: true, status: 301, location: null as string | null })));
 vi.mock('../../lib/publishing/redirect-hosts', async original => ({ ...await original<object>(), verifyRedirectHost: redirectProbe }));
+// Previous website addresses are read through their own guarded fetch; tests answer for them here.
+const previousFetch = vi.hoisted(() => vi.fn());
+vi.mock('../../lib/net/safe-fetch', async original => {
+  const actual = await original<any>();
+  return { ...actual, createSafeFetch: (policy: any) => policy?.label === 'Previous website address' ? ((...input: any[]) => previousFetch(...input)) as typeof fetch : actual.createSafeFetch(policy) };
+});
 const prefix = createHash('sha256').update('org\0site').digest('hex').slice(0, 16);
 const project = `typeroll-${prefix}`;
 const args = { orgId: 'org', siteId: 'site', versionId: 'main', jobId: 'job', environment: 'production' as const };
@@ -2468,5 +2474,93 @@ describe('repositories with "Only select repositories"', () => {
     const job = await getStore().getDoc<any>(jobPath);
     expect(job).toMatchObject({ status: 'failed', error: expect.stringContaining(`Typeroll cannot reach Synthetic/${project}. Add it to the repositories Typeroll can access on GitHub`) });
     expect(mocks.push).not.toHaveBeenCalled();
+  });
+});
+
+describe('previous website addresses after go-live', () => {
+  const old = 'site-old.sites.old-host.com';
+  // The old project of a hosting migration still serves the copied publication there, blocked from indexing.
+  const servedByOldProject = () => new Response(null, { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': 'copied' } });
+  const migrated = () => getStore().setDoc(`${paths.site('org', 'site')}/hosting_migrations/m1`, { id: 'm1', state: 'live', committed_at: '2026-12-13T19:00:00Z',
+    source: { hosting_group_id: 'default', account_id: 'c'.repeat(32), project: 'oldproj', publication_id: 'copied' } });
+  beforeEach(async () => {
+    await getStore().updateDoc(siteDomainConfigPath('org', 'site'), { media_aliases: [{ website_host: old, media_host: null, media_path_prefix: '' }] });
+    redirectProbe.mockImplementation((async (host: string) => host === old ? { ok: false, status: 200, location: null } : { ok: true, status: 301, location: null }) as any);
+    previousFetch.mockReset().mockImplementation(async () => servedByOldProject());
+    // The token lacks Single Redirect: the address keeps its noindex fallback.
+    const original = mocks.cloudflare.getMockImplementation()!;
+    mocks.cloudflare.mockImplementation(async (route: string, options?: any) => {
+      if (route.includes('/rulesets')) throw new ProviderError('Cloudflare', 403, [10000]);
+      return original(route, options);
+    });
+    // The website answers with this publication once it is deployed.
+    mocks.probe.mockImplementation(async (_origin: string, _path: string, id: string, opts?: any) => {
+      if (!mocks.deployment) return false;
+      await opts?.observe?.({ ready: true, observed_publication: id, checked_at: new Date().toISOString() });
+      return true;
+    });
+  });
+  async function deploy() {
+    expect(await executeCustomerPublication(args)).toBe('waiting');
+    complete();
+    return executeCustomerPublication(args);
+  }
+
+  it('finishes the first publication after a hosting migration while the old project protects the previous address', async () => {
+    await migrated();
+    expect(await deploy()).toBe('ran');
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live', verification_message: null });
+    const config = await getSiteDomains('org', 'site');
+    expect(config.previous_hosts).toMatchObject([{ host: old, mode: 'noindex', status: 'warning', retained_by: { migration_id: 'm1', project: 'oldproj', publication_id: 'copied' },
+      issue: { code: 'redirect_permission_missing' }, next_action: 'repair_previous_host_redirects' }]);
+    expect(config.previous_hosts![0].message).toContain('until the hosting migration\'s cleanup removes that project');
+  });
+
+  it('records a previous address that stays unprotected after a bounded wait instead of holding a publication the website serves', async () => {
+    expect(await deploy()).toBe('waiting');
+    const waiting = await getStore().getDoc<any>(jobPath);
+    expect(waiting).toMatchObject({ status: 'running', phase: 'verifying previous website addresses', previous_hosts_waiting_since: expect.any(String) });
+    expect(waiting.verification_message).toContain(`The previous address ${old} is neither redirected`);
+    await getStore().updateDoc(jobPath, { previous_hosts_waiting_since: new Date(Date.now() - 11 * 60_000).toISOString() });
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    const job = await getStore().getDoc<any>(jobPath);
+    expect(job).toMatchObject({ status: 'succeeded', phase: 'previous address unprotected', deploy_url: 'https://www.example.com' });
+    expect(job.verification_message).toContain(`The website serves this publication, but ${old} is neither redirected nor blocked from indexing.`);
+    expect((await getSiteDomains('org', 'site')).previous_hosts).toMatchObject([{ host: old, status: 'pending', next_action: 'repair_previous_host_redirects' }]);
+  });
+
+  it('never says the live site is unchanged when it serves the stopped publication, and resumes that publication once its status is read', async () => {
+    expect(await deploy()).toBe('waiting');
+    // The observation window ends while the old project's noindex is not accepted (releases before 0.3.120).
+    await getStore().updateDoc(jobPath, { started_at: new Date(Date.now() - 46 * 60_000).toISOString() });
+    expect(await executeCustomerPublication(args)).toBe('ran');
+    const failed = await getStore().getDoc<any>(jobPath);
+    expect(failed).toMatchObject({ status: 'failed', failure: { code: 'publication_observation_timeout', stage: 'verifying previous website addresses' }, serving: { state: 'live_unverified' } });
+    expect(failed.error).toContain('www.example.com already serves this publication, but Typeroll stopped before recording it as live. Retry verification to finish it.');
+    expect(failed.error).not.toMatch(/unchanged/i);
+    // Verification-only recovery needs the job's finished build steps.
+    const publication = { ...failed.git_publication, build_task_key: 'finished-build', verification_task_key: 'finished-verification', static_checks_key: 'full', probe_checks_key: 'probes', project_prepared: true };
+    await getStore().updateDoc(jobPath, { git_publication: publication });
+    for (const key of ['finished-build', 'finished-verification']) await getStore().setDoc(`organizations/org/build_tasks/${key}`, { status: 'completed', identity: { org_id: 'org', site_id: 'site', version_id: 'main', job_id: 'job', publication_id: publication.publication_id, commit: publication.commit } });
+    await migrated();
+    const { refreshBuildFailure } = await import('../../lib/builds/failure-status');
+    const read = await refreshBuildFailure('org', 'site', { ...await getStore().getDoc<any>(jobPath), id: 'job' });
+    expect(read).toMatchObject({ status: 'running', phase: 'retrying public verification', verification_retry: { failure: { code: 'publication_observation_timeout' } } });
+    for (const mock of [mocks.push, mocks.source, mocks.enqueue, mocks.direct]) mock.mockClear();
+    mocks.verify.mockResolvedValue(true);
+    expect(await executePublicationPhase(args)).toBe('ran');
+    expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', phase: 'live' });
+    expect((await getSiteDomains('org', 'site')).published?.publication_id).toBe(publication.publication_id);
+    for (const mock of [mocks.push, mocks.source, mocks.enqueue, mocks.direct]) expect(mock).not.toHaveBeenCalled();
+    // Once only: a second read of a job that failed again resumes nothing.
+    await getStore().updateDoc(jobPath, { status: 'failed' });
+    expect((await refreshBuildFailure('org', 'site', { ...await getStore().getDoc<any>(jobPath), id: 'job' })).status).toBe('failed');
+  });
+
+  it('drops a claim that the live site is unchanged from a failure text', async () => {
+    const { withoutUnchangedClaim } = await import('../../lib/publishing/customer-runner');
+    expect(withoutUnchangedClaim('Cloudflare could not deploy the copied output. Retry; the live site is unchanged.')).toBe('Cloudflare could not deploy the copied output. Retry.');
+    expect(withoutUnchangedClaim('The fonts could not be copied. Nothing was published and the live site is unchanged. Retry the publication.')).toBe('The fonts could not be copied. Retry the publication.');
+    expect(withoutUnchangedClaim('Polled 2000 times. The live site has not changed.')).toBe('Polled 2000 times.');
   });
 });

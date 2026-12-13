@@ -23,5 +23,8 @@ it('restarts quick polling only after progress', async () => {
 it('fails a publication that polls without progress beyond its budget', async () => {
   const saved = await getStore().getDoc<any>(job);
   await getStore().setDoc(job, { ...saved, continuation: { token: 't', reason: 'distributing', due_at: 0, attempt: 0, polls: MAX_POLLS_WITHOUT_PROGRESS } });
-  await expect(waitForPublicationCondition(job, 'distributing')).rejects.toMatchObject({ code: 'continuation_budget_exceeded' });
+  const error = await waitForPublicationCondition(job, 'distributing').catch(caught => caught);
+  expect(error).toMatchObject({ code: 'continuation_budget_exceeded' });
+  // The job's failure handler observes what the website serves; the budget alone cannot know it.
+  expect(error.message).not.toMatch(/unchanged/i);
 });

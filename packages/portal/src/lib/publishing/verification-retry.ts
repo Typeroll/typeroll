@@ -8,6 +8,12 @@ import type { GitJob } from './customer-runner';
 
 const unavailable = () => new ConnectionError('This deployment cannot resume verification. A finished, already-served publication with unchanged hosting is required.', 409, 'verification_retry_unavailable');
 
+/** Failures after the deployment was verified whose public verification can be resumed without a build. */
+export const VERIFICATION_RETRY_CODES: readonly string[] = ['publication_observation_timeout', 'continuation_budget_exceeded', 'publication_cache_refresh_required', 'publication_cache_refresh_external', 'publication_cache_refresh_failed'];
+
+/** The job phase while a publication verifies the site's previous website addresses. */
+export const PREVIOUS_HOSTS_PHASE = 'verifying previous website addresses';
+
 /** Only verification capacity/transport failures, never a failed artifact build. */
 export function candidateVerificationRetry(job: GitJob, resumed = false) {
   if (resumed && job.verification_retry?.candidate === true) return true;
@@ -21,7 +27,7 @@ export async function assertVerificationRetry(org: string, site: string, job: Gi
   if (publication?.bulk_redirects?.count && !publication.bulk_activated) throw new ConnectionError('Static redirect overflow has not been activated. Retry the full publication; verification-only recovery cannot change redirect rules.', 409, 'verification_retry_unavailable');
   const failure = resumed ? job.verification_retry?.failure : job.failure;
   const candidate = candidateVerificationRetry(job, resumed);
-  if (job.status !== (resumed ? 'running' : 'failed') || job.dry_run || publication?.snapshot_pruned_at || !(candidate || ['publication_observation_timeout', 'publication_cache_refresh_required', 'publication_cache_refresh_external', 'publication_cache_refresh_failed'].includes(failure?.code ?? '')) ||
+  if (job.status !== (resumed ? 'running' : 'failed') || job.dry_run || publication?.snapshot_pruned_at || !(candidate || VERIFICATION_RETRY_CODES.includes(failure?.code ?? '')) ||
       !publication?.publication_id || !/^[a-f0-9]{64}$/.test(publication.publication_id) ||
       !publication.commit || !/^[a-f0-9]{40}$/.test(publication.commit) || publication.release_branch ||
       !publication.build_task_key || !publication.static_checks_key || !publication.probe_checks_key || !publication.project_prepared || !publication.deployment_id ||
@@ -73,4 +79,19 @@ export async function retryPublicationVerification(org: string, site: string, jo
   });
   if (!saved) throw new ConnectionError('Deployment state changed. Read its status before retrying.', 409, 'verification_retry_conflict');
   return { job_id: jobId, verification_only: true, publication_id: job.git_publication!.publication_id };
+}
+
+/**
+ * A publication that its website already serves, but that stopped while it verified the site's previous
+ * addresses, resumes that verification once when its status is read. Releases before 0.3.120 could not
+ * accept the noindex of a hosting migration's old project, so such a publication waited until it timed out.
+ * Verification only: no build, upload or DNS change, and the usual guards (no newer publication) apply.
+ */
+export async function resumeStoppedPreviousHostVerification(org: string, site: string, job: GitJob): Promise<boolean> {
+  if (job.status !== 'failed' || job.verification_retry || job.failure?.stage !== PREVIOUS_HOSTS_PHASE || !VERIFICATION_RETRY_CODES.includes(job.failure?.code ?? '') ||
+    job.serving?.state !== 'live_unverified' || !job.id) return false;
+  try { await retryPublicationVerification(org, site, job.id, job.version_id); }
+  catch { return false; }
+  console.info(JSON.stringify({ event: 'previous_host_verification_resumed', org_id: org, site_id: site, job_id: job.id }));
+  return true;
 }
