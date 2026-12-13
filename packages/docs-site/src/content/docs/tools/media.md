@@ -468,6 +468,13 @@ The library includes unfinished imports so they can be inspected or repaired;
 their presence does not mean a file exists. Only choose entries whose
 `readiness.selectable` is `true`.
 
+From Core 0.3.122, a direct upload is listed only after finalize has verified
+it, here, in the media picker and in the Media library. An upload that was never
+finalized, or whose finalize failed, is not a library item; `read_media` and
+`finalize_media` still reach it by `media_id`, so finalize can be retried until
+one day after its upload URL expired. After that it is an orphan: the next
+upload on the Site removes the record and its uploaded object.
+
 ## `read_media`
 
 Reads one media item's metadata by `media_id`. Use it to check a single file,
@@ -519,6 +526,22 @@ A picture whose bytes are not image data, such as a text file named
 uploaded under another picture type (an iPhone photo renamed to `.jpg`) is
 refused with 422 and `media_heic_renamed`. Finalize reads only the first 64
 bytes for this check. Upload the picture again as JPEG, PNG, WebP, AVIF or GIF.
+
+Finalize verifies the file through the organization's media transfer Worker in
+its Cloudflare account. From Core 0.3.122, when that Worker was deleted in
+Cloudflare (its address answers HTTP 404 without a Worker answer), finalize
+recreates it once, the same way `prepare_transfer` with `recheck: true` does, and
+continues; URL imports and media migration do the same. Other 404s, such as a
+missing upload object, never recreate the Worker. When it cannot be recreated,
+for example because Cloudflare refuses the permission, finalize answers
+`media_transfer_worker_missing` (HTTP 409, or 503 while Cloudflare is still
+setting it up) with `details.repair_code` (the setup refusal) and
+`details.action`: run
+`POST /api/v1/publishing/media-migration` with
+`{"action":"prepare_transfer","recheck":true}` and an organization API key
+(MCP `retry_organization_media_migration` with `prepare_transfer: true`, or
+**Publishing → Media storage**), then finalize the same `media_id` again. The
+uploaded file is kept; do not upload it again.
 
 Legacy files without a storage receipt use the compatibility finalize path to
 verify bytes and apply immutable cache metadata, then request migration to

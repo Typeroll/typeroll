@@ -44,16 +44,19 @@ changes nothing. The most common reasons:
 | `dnssec_enabled`               | `zone_moves` only. Disable DNSSEC in the current zone, remove the DS record at the registrar and wait until it has expired (at least a day).               |
 | `ds_record_present`            | `zone_moves` only. The registrar still publishes a DS record; remove it and wait until it has expired.                                                     |
 | `dnssec_unverified`            | `zone_moves` only. Typeroll could not read the DNSSEC state; check again.                                                                                  |
+| `registrar_move_ineligible`    | `zone_moves` only. The domain is registered with Cloudflare Registrar and Cloudflare does not allow moving it to another account now; the check says why.  |
 
 `check` also warns, before you start and approve, about what the migration
 does not move:
 
-| Code                                        | What it means                                                                                                                                                                                                      |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `previous_hosts_stay_on_old_project`        | The site's previous addresses (its old generated address, older custom hosts) stay on the old project. See [Previous addresses](#previous-addresses).                                                              |
-| `previous_host_redirect_permission_missing` | A previous address answers with noindex instead of a 301, because the Cloudflare connection lacks Single Redirect. Give it Zone → Single Redirect → Edit; the next publication after the switch then adds the 301. |
-| `previous_host_redirect_rule_quota`         | The previous address's zone has no room for another Single Redirect rule. Free one or upgrade the zone's plan.                                                                                                     |
-| `analytics_stays_in_old_account`            | Web Analytics keeps reporting to the old account until the next publication. See [What stays behind](#what-stays-behind).                                                                                          |
+| Code                                        | What it means                                                                                                                                                                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `previous_hosts_stay_on_old_project`        | The site's previous addresses (its old generated address, older custom hosts) stay on the old project. See [Previous addresses](#previous-addresses).                                                                          |
+| `previous_host_redirect_permission_missing` | A previous address answers with noindex instead of a 301, because the Cloudflare connection lacks Single Redirect. Give it Zone → Single Redirect → Edit; the next publication after the switch then adds the 301.             |
+| `previous_host_redirect_rule_quota`         | The previous address's zone has no room for another Single Redirect rule. Free one or upgrade the zone's plan.                                                                                                                 |
+| `analytics_stays_in_old_account`            | Web Analytics keeps reporting to the old account until the next publication. See [What stays behind](#what-stays-behind).                                                                                                      |
+| `cloudflare_registrar_move`                 | `zone_moves`: the domain is registered with Cloudflare Registrar, so its nameservers change by moving the domain between Cloudflare accounts. See [Cloudflare Registrar domains](#cloudflare-registrar-domains).               |
+| `registrar_unverified`                      | `zone_moves`: Typeroll could not read how the domain is registered (the connection needs Registrar read access). If it is a Cloudflare Registrar domain, follow [Cloudflare Registrar domains](#cloudflare-registrar-domains). |
 
 While a migration is open, its domains cannot be changed, through any route,
 and the site cannot be deleted. Publishing waits until the new account serves
@@ -103,9 +106,65 @@ afterwards.
   listed under `after_activation` and runs as soon as the zone is active; until
   then the host may not answer, and you accept that gap with
   `accept_activation_gap: true`. Then change the nameservers at the registrar
-  and say so with `expect_activation`. Typeroll checks 2, 10 and 30 minutes
+  (for a Cloudflare Registrar domain, move the domain between accounts instead;
+  see below) and say so with `expect_activation`. Typeroll checks 2, 10 and 30 minutes
   later and then hourly for a day; `check_activation` checks once at any time.
   Typeroll does not watch the zone before you say so, and stops after a day.
+
+### Creating the zone in the new account
+
+`create_zone` adds the zone, pending, to the target account. If the zone is
+already pending there (for example added in Cloudflare before the migration),
+Typeroll uses it as it is and never deletes it, also when the migration is
+cancelled. When Cloudflare refuses, the refusal is recorded on the migration
+(its history and `next_step`) and nothing is created:
+
+| Code                              | What to do                                                                                                                                                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target_zone_limit`               | The target account has reached Cloudflare's limit of zones waiting for activation (code 1118). `details.pending_zones` lists the pending zones the connection sees. Activate some or remove the ones you no longer need, or add the zone yourself; then run `create_zone` again. |
+| `zone_create_rate_limited`        | Cloudflare is rate limiting (HTTP 429). Run `create_zone` again after `details.retry_after_seconds` (Cloudflare's Retry-After, otherwise 60 seconds; also sent as a `Retry-After` header with HTTP 503).                                                                         |
+| `zone_create_permission_required` | The connection may not add domains. Add the zone yourself in Cloudflare (Add a domain, keep the current nameservers, skip the record scan), then run `create_zone` again.                                                                                                        |
+| `target_zone_not_visible`         | The zone exists, but the connection cannot see it. Give the connection Zone Read and Zone Write for it, or remove it from the other account.                                                                                                                                     |
+
+Records that are already in a pending zone, for example staged before the
+migration, are part of `review_dns`:
+
+- a record identical to one in the plan is kept and not created again;
+- a record the plan does not have is listed under `manual` ("already in the new
+  zone"). It stays in the new zone and goes live with it, so you acknowledge it
+  with the other items; delete it in the new account first if it should not go
+  live;
+- a record that clashes with the plan (for example another address for the
+  website host) is named in the plan's warnings, and `apply_dns` refuses with
+  `target_zone_records_conflict` until you remove it.
+
+Typeroll never deletes records it did not create. If the records in the new
+zone change after the review, `apply_dns` refuses with `dns_revision_conflict`;
+review again.
+
+### Cloudflare Registrar domains
+
+A domain registered with Cloudflare Registrar has no other registrar where you
+could change its nameservers. It moves between Cloudflare accounts: start the
+move in the current account (Domain Registration), and accept it in the target
+account within 5 days. After the move Cloudflare locks the domain against
+transfers for 30 days. Call `expect_activation` after you have accepted the
+move. `check` detects such a domain when the connection can read the
+registration and then gives these steps in `next_step`; it blocks with
+`registrar_move_ineligible` when Cloudflare names a reason the domain cannot
+move now.
+
+`check_activation` also reads the registration (in the target account, and
+otherwise still in the current one) and compares its nameservers with the new
+zone's. The result is under `activation.last.registrar` and in `next_step`: the
+move was not accepted yet, the registration uses other nameservers, or it uses
+the new zone's. The zone is active only when Cloudflare says so and public DNS
+uses the new nameservers.
+
+Cloudflare Registrar manages the DS record itself. Do not enable DNSSEC in the
+current zone before the move. Enable it in the new zone only after the
+migration has committed (`next_step` says so once the site is live in the new
+account); with DNSSEC on, a rollback first needs it off again.
 
 ## The steps
 

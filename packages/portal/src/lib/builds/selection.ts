@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { readBuildEngine } from './cloudflare';
-import { readGithubEngine, configureGithubEngine } from './github';
+import { readGithubEngine, configureGithubEngine, refreshGithubRunnerState } from './github';
 import { configureBuildEngine } from './setup';
 import { readEngineConfiguration, assertEngineConnections, selectionPath, engineRunsCurrentRuntime, engineRuntime, type BuildProvider, type BuildSelection, type EngineConfiguration } from './state';
 export { engineRunsCurrentRuntime, engineRuntime };
@@ -72,7 +72,9 @@ export async function buildEngineRuntime(org: string) {
     ...(behind ? { message: engineRuntimeMessage(node, selection.auto_update) } : {}) };
 }
 export async function readBuildSettings(org: string) {
-  const [selection, cloudflare, github] = await Promise.all([readBuildSelection(org), readBuildEngine(org), readGithubEngine(org)]);
+  const [selection, cloudflare, saved] = await Promise.all([readBuildSelection(org), readBuildEngine(org), readGithubEngine(org)]);
+  // A ready GitHub engine whose generated runner was deleted on GitHub is not ready.
+  const github = await refreshGithubRunnerState(org, saved);
   const engines = { cloudflare, github };
   for (const provider of ['cloudflare', 'github'] as const) {
     // The saved configuration may predate the provider field; the engine read here is this provider's.

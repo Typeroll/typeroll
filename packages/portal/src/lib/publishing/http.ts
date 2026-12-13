@@ -47,7 +47,13 @@ export function logConnectionFailure(error: unknown, context: Record<string, str
 export function connectionFailure(error: unknown, context: Record<string, string> = {}): Response {
   if (error instanceof OrganizationAccessError) return error.response();
   if (error instanceof R2VerificationError) return privateJson({ error: error.message, code: error.code, details: error.diagnostic }, error.status);
-  if (error instanceof ConnectionError) return privateJson({ error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.details ? { details: error.details } : {}), ...(error.code === 'import_storage_required' ? { settings_url: '/app/settings/publishing#media-title' } : {}) }, error.status);
+  if (error instanceof ConnectionError) {
+    const response = privateJson({ error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.details ? { details: error.details } : {}), ...(error.code === 'import_storage_required' ? { settings_url: '/app/settings/publishing#media-title' } : {}) }, error.status);
+    // A provider's rate limit passed on: callers wait as long as the provider asked.
+    const wait = (error.details as { retry_after_seconds?: unknown } | undefined)?.retry_after_seconds;
+    if ((error.status === 429 || error.status === 503) && typeof wait === 'number' && Number.isSafeInteger(wait) && wait > 0) response.headers.set('Retry-After', String(wait));
+    return response;
+  }
   if (error instanceof ProviderError) {
     if (error.codes.includes(10042)) return privateJson({ code: 'r2_activation_required', error: 'R2 is not activated in the connected Cloudflare account. Open Storage & databases → R2 object storage → Overview in Cloudflare and complete the R2 subscription checkout, including billing details if requested. Then return to Typeroll and select I’ve activated R2 — check again. Connecting Cloudflare to Typeroll does not activate R2.' }, 409);
     logConnectionFailure(error, context);

@@ -64,7 +64,7 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'list_media',
-    description: 'List media records (CDN URLs, alt text, mime, import status and readiness). Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file (image, video, pdf, audio, other). Pass the same q and type with the cursor.',
+    description: 'List media records (CDN URLs, alt text, mime, import status and readiness). Direct uploads appear once finalize_media has verified them. Unfinished or failed imports remain listed for repair; only choose entries with readiness.selectable true. Newest first, cursor-paginated. q keeps files whose filename, title, alt text or caption contain every word (case and accents ignored); type keeps one kind of file (image, video, pdf, audio, other). Pass the same q and type with the cursor.',
     inputSchema: {
       limit: z.number().int().min(1).max(200).optional(),
       cursor: z.string().optional(),
@@ -269,7 +269,7 @@ export const mediaTools: ToolDef[] = [
   },
   {
     name: 'finalize_media',
-    description: 'Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs need no variants. This does not publish the file. Use publish_media_file for a public PDF sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes. A picture whose bytes are not image data (a text file named .jpg) is refused with 422 media_not_an_image, and a HEIC photo uploaded as another picture type with 422 media_heic_renamed. HEIC itself is accepted, but most browsers cannot show it and no web versions are prepared: ask for a JPEG instead.',
+    description: 'Finish an upload: verify its integrity, sanitize SVG when needed, and freeze the private original. In connected organization storage, images queue background preparation; PDFs need no variants. This does not publish the file. Use publish_media_file for a public PDF sharing link, or publish the website for referenced media. Repeating finalize is safe. Pass expected_sha256 to verify the original bytes. A picture whose bytes are not image data (a text file named .jpg) is refused with 422 media_not_an_image, and a HEIC photo uploaded as another picture type with 422 media_heic_renamed. HEIC itself is accepted, but most browsers cannot show it and no web versions are prepared: ask for a JPEG instead. If the organization\'s media transfer Worker was deleted in Cloudflare, finalize recreates it once and continues; when it cannot, it answers media_transfer_worker_missing with details.action: run retry_organization_media_migration with prepare_transfer: true, then finalize the same media_id again (no new upload). An upload is left out of list_media until finalize has verified it; one never finalized is removed a day after its upload URL expired.',
     inputSchema: {
       media_id: z.string(),
       expected_sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional()

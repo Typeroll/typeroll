@@ -65,7 +65,7 @@ import { isHostedSite } from './site-hosting';
 import { removeSitePagesProject, type PagesProjectRemoval, type SitePagesProject } from './site-unpublish';
 import { publicationAddressLabel } from './site-preview';
 import { artifactEntries, copyArtifactBatch, retainCopiedAssets, uniqueByHash, uploadGrant } from './hosting-migration-artifact';
-import { applyDnsPlan, buildDnsPlan, copyTyperollRules, dnssecBlockers, ensureTargetZone, planDigest, publicDsRecords, publicNameServers, sameNameServers, zoneInventory, zoneRecords, type DnsPlan } from './hosting-migration-zone';
+import { applyDnsPlan, buildDnsPlan, copyTyperollRules, dnssecBlockers, ensureTargetZone, nameServerSteps, planDigest, publicDsRecords, publicNameServers, readRegistrar, reviewTargetRecords, sameNameServers, zoneInventory, zoneRecords, type DnsPlan, type RegistrarInfo } from './hosting-migration-zone';
 import { assertSuccessfulStaticDeployment, ProviderError, type ProviderClient } from './providers.mjs';
 import { CLOSED_STATES, isOpenMigration, type HostingMigrationState } from './hosting-migration-guard';
 import { observeRemovedPreviousHost, previousHostSummary, type PreviousHost, type RetiredPreviousHost } from './previous-hosts';
@@ -148,11 +148,15 @@ export interface HostingMigration {
     source_name_servers: string[]; target_zone_id: string | null; target_status: string | null; target_name_servers: string[];
     created_by_migration: boolean; plan: DnsPlan | null; applied: { applied_at: string; created: Array<{ id: string; type: string; name: string }>; kept: number } | null;
     rules: { copied: string[]; not_copied: string[]; refused: string | null } | null;
+    /** How the domain is registered (read at check); decides how its nameservers change. */
+    registrar?: RegistrarInfo | null;
+    /** The last refusal of create_zone, so the status names what to do. */
+    create_refusal?: { code: string; message: string; at: string; retry_after_seconds: number | null } | null;
   } | null;
   /** Steps Cloudflare refused while the target zone was pending; they run right after activation. */
   after_activation: string[];
   approval: { approved_at: string; accept_validation_window: boolean; accept_activation_gap?: boolean; validation_timeout_minutes: number; deadline_at: number | null } | null;
-  activation: { expected_at: string; started_at: number; checks: number; next_check_at: string | null; last: { checked_at: string; zone_status: string | null; name_servers: string[] | null } | null } | null;
+  activation: { expected_at: string; started_at: number; checks: number; next_check_at: string | null; last: { checked_at: string; zone_status: string | null; name_servers: string[] | null; registrar?: RegistrarCheck | null } | null } | null;
   proof: { checked_at: string; ok: boolean; items: ProofItem[] } | null;
   committed_at: string | null;
   journal: { previous_publication: any; previous_site: { hosting_group_id: string | null; hosting_project: Site['hosting_project'] | null } } | null;
@@ -177,6 +181,9 @@ export interface HostingMigration {
   lease_until?: number;
   history: Array<{ at: string; state: HostingMigrationState; note: string }>;
 }
+
+/** What Cloudflare Registrar lists as the domain's nameservers, compared with the new zone's (Cloudflare Registrar domains only). */
+export interface RegistrarCheck { account: 'target' | 'source' | null; name_servers: string[] | null; matches_target: boolean | null; message: string }
 
 /** Injected I/O, replaced in tests. */
 export interface HostingMigrationRuntime {
@@ -438,7 +445,7 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
     if (hit) hits.set(host, hit); else block('domain_zone_required', `${host} is not in a zone of a connected Cloudflare account. A guided migration needs its zone in Cloudflare.`);
   }
   const websiteHit = website ? hits.get(website) : undefined;
-  const zoneSummary = websiteHit ? { name: websiteHit.zone.name, status: websiteHit.zone.status, account_id: websiteHit.accountId, in_target_account: websiteHit.accountId === targetAccount } : null;
+  let registrar: RegistrarInfo | null = null;
   const apexInOther = [...hits.entries()].some(([host, hit]) => normal(host) === hit.zone.name && hit.accountId !== targetAccount);
   const suggested: HostingMigrationMode | null = !websiteHit ? null : websiteHit.accountId === targetAccount || !apexInOther ? 'dns_switch' : 'zone_moves';
   const mode = requested ?? suggested;
@@ -458,6 +465,13 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
     }
     for (const item of await zoneSharers(org, siteId, websiteHit.zone.name, config.active?.media_host ?? null)) block(item.code, item.message);
     for (const item of await dnssecBlockers(websiteHit.provider, websiteHit.zone.id, websiteHit.zone.name, runtime.dsRecords)) block(item.code, item.message);
+    registrar = await readRegistrar(websiteHit.provider, websiteHit.accountId, websiteHit.zone.name);
+    if (registrar.registrar === 'cloudflare') {
+      if (registrar.move_ineligible.length) block('registrar_move_ineligible', `${websiteHit.zone.name} is registered with Cloudflare Registrar, and Cloudflare does not allow moving it to another account now (${registrar.move_ineligible.join('; ')}). Resolve that in the current account (Domain Registration), then check again.`);
+      warnings.push({ code: 'cloudflare_registrar_move', message: nameServerSteps(websiteHit.zone.name, [], 'cloudflare'), details: { registrar: registrar.current_registrar } });
+    } else if (registrar.registrar === 'unknown') {
+      warnings.push({ code: 'registrar_unverified', message: `Typeroll could not read how ${websiteHit.zone.name} is registered (${registrar.error ?? 'unavailable'}; the connection needs Registrar read access to tell). If it is registered with Cloudflare Registrar, the nameservers change by moving the domain between Cloudflare accounts, not at a registrar.` });
+    }
   }
   const apps = await getStore().getDoc<SiteApps>(paths.apps(org, siteId));
   const analytics = (apps?.apps as Record<string, any> | undefined)?.analytics;
@@ -478,8 +492,11 @@ export async function checkHostingMigration(org: string, siteId: string, input: 
         details: { hosts: affected.map(item => item.host), remedy: issue.remedy } });
     }
   }
+  const zoneSummary = websiteHit ? { name: websiteHit.zone.name, status: websiteHit.zone.status, account_id: websiteHit.accountId, in_target_account: websiteHit.accountId === targetAccount, ...(registrar ? { registrar } : {}) } : null;
   const steps = mode === 'zone_moves'
-    ? ['Copy the live output to a new Pages project in the target account and verify it.', `Create ${websiteHit?.zone.name ?? 'the zone'} pending in the target account and review its records.`, 'Acknowledge what does not move (rules, settings, products), apply the reviewed records; approve with confirm_live_domains.', 'Change the nameservers at the registrar, then tell Typeroll (expect_activation); it checks for up to a day.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group.', 'Clean up the old project when you are satisfied (confirm_live_domains).']
+    ? ['Copy the live output to a new Pages project in the target account and verify it.', `Create ${websiteHit?.zone.name ?? 'the zone'} pending in the target account and review its records.`, 'Acknowledge what does not move (rules, settings, products), apply the reviewed records; approve with confirm_live_domains.', registrar?.registrar === 'cloudflare'
+      ? 'Move the domain to the target Cloudflare account (Cloudflare Registrar: start the move in the current account, accept it in the target account within 5 days), then tell Typeroll (expect_activation); it checks for up to a day. Leave DNSSEC off until the migration has committed.'
+      : 'Change the nameservers at the registrar, then tell Typeroll (expect_activation); it checks for up to a day.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group.', 'Clean up the old project when you are satisfied (confirm_live_domains).']
     : ['Copy the live output to a new Pages project in the target account and verify it.', 'Review the website host\'s one DNS record.', 'Approve with confirm_live_domains and accept the validation window: Typeroll registers the host on the new project and switches the one reviewed record.', 'Typeroll proves who serves the site, then commits it to the new Hosting Group; it restores the record if Cloudflare does not validate in time.', 'Clean up the old project when you are satisfied (confirm_live_domains).'];
   return { ...result({ mode, suggested_mode: suggested, target: targetSummary, zone: zoneSummary, steps }), facts, receipt, hits };
 }
@@ -495,19 +512,22 @@ function nextAction(record: HostingMigration | null): { next_action: string; nex
     case 'ready':
       if (reviewOutdated(record)) return { next_action: 'retry', next_step: `${record.error!.message.replace(/ Nothing was switched;.*$/, '')} Nothing was switched. Review the record again (retry), then approve the new review.` };
       if (record.mode === 'zone_moves') {
-        if (!zone?.target_zone_id) return { next_action: 'create_zone', next_step: `Create ${zone?.name ?? 'the zone'} pending in the target account (create_zone). Nothing changes for visitors.` };
+        if (!zone?.target_zone_id) {
+          const refusal = zone?.create_refusal;
+          return { next_action: 'create_zone', next_step: refusal ? `create_zone was refused at ${refusal.at}: ${refusal.message}` : `Create ${zone?.name ?? 'the zone'} pending in the target account (create_zone). Nothing changes for visitors.` };
+        }
         if (!zone.plan || zone.plan.expires_at < runtime.now()) return { next_action: 'review_dns', next_step: 'Review the DNS records that will be copied and what does not move (review_dns).' };
         if (!zone.applied) return { next_action: 'apply_dns', next_step: `Apply the reviewed records to the pending zone (apply_dns with plan_digest${zone.plan.manual?.length ? ` and acknowledge_manual_items: true for the ${zone.plan.manual.length} items you handle yourself` : ''}).` };
       }
       return { next_action: 'approve', next_step: (record.mode === 'zone_moves'
-        ? `Approve the move (approve with confirm_live_domains: true${record.after_activation.length ? ' and accept_activation_gap: true' : ''}). Then change the nameservers at the registrar.`
+        ? `Approve the move (approve with confirm_live_domains: true${record.after_activation.length ? ' and accept_activation_gap: true' : ''}). Then ${zone?.registrar?.registrar === 'cloudflare' ? 'move the domain to the target Cloudflare account (Cloudflare Registrar)' : 'change the nameservers at the registrar'}.`
         : `Approve the switch of ${record.source.website_host} (approve with confirm_live_domains: true and accept_validation_window: true).`) + previousNote(record) };
     case 'armed':
       if (record.activation?.next_check_at) return { next_action: 'wait', next_step: `Checking whether ${zone?.name} is active in the target account (next ${record.activation.next_check_at}). You can also run check_activation.` };
-      if (record.activation?.checks) return { next_action: 'check_activation', next_step: `Typeroll checked for a day and ${zone?.name} is not active in the target account yet (zone ${record.activation.last?.zone_status ?? 'unknown'}; public nameservers ${record.activation.last?.name_servers?.join(', ') ?? 'unreadable'}). Check the nameservers at the registrar (${zone?.target_name_servers.join(', ')}), then run expect_activation or check_activation, or withdraw with rollback.` };
-      return { next_action: 'expect_activation', next_step: `At the registrar, set the nameservers of ${zone?.name} to ${zone?.target_name_servers.join(', ') || 'the ones Cloudflare shows for the new zone'}. Then call expect_activation; Typeroll checks for up to a day. check_activation checks once now.` };
+      if (record.activation?.checks) return { next_action: 'check_activation', next_step: `Typeroll checked for a day and ${zone?.name} is not active in the target account yet (zone ${record.activation.last?.zone_status ?? 'unknown'}; public nameservers ${record.activation.last?.name_servers?.join(', ') ?? 'unreadable'}).${record.activation.last?.registrar ? ` ${record.activation.last.registrar.message}` : ''} ${zone?.registrar?.registrar === 'cloudflare' ? `Check that the domain move was accepted in the target account and that the registration uses ${zone?.target_name_servers.join(', ')}` : `Check the nameservers at the registrar (${zone?.target_name_servers.join(', ')})`}, then run expect_activation or check_activation, or withdraw with rollback.` };
+      return { next_action: 'expect_activation', next_step: nameServerSteps(zone?.name ?? 'the zone', zone?.target_name_servers ?? [], zone?.registrar?.registrar) };
     case 'switching': case 'validating': return { next_action: 'wait', next_step: `Waiting until ${record.source.website_host} is proven to be served by the new project.` };
-    case 'live': return { next_action: 'cleanup', next_step: `The new account serves the site and publishing works again. When you are satisfied, remove the old project (cleanup with confirm_live_domains: true). Until then you can roll back; finish ends the migration and keeps the old project.${previousNote(record)}` };
+    case 'live': return { next_action: 'cleanup', next_step: `The new account serves the site and publishing works again. When you are satisfied, remove the old project (cleanup with confirm_live_domains: true). Until then you can roll back; finish ends the migration and keeps the old project.${previousNote(record)}${zone?.registrar?.registrar === 'cloudflare' ? ` DNSSEC can now be enabled in the new zone of ${zone.name} (Cloudflare Registrar adds the DS record); enabling it makes a rollback need DNSSEC off again first.` : ''}` };
     case 'cleaning': return { next_action: 'wait', next_step: 'Removing the old project after proving the new one serves. Publishing waits until this ends.' };
     case 'attention': return { next_action: record.error?.code === 'zone_move_back_required' ? 'rollback' : record.committed_at ? 'retry' : 'check_activation', next_step: `${record.error?.message ?? 'Check the migration status.'}${record.committed_at ? ' Then retry, roll back, or finish to keep the new account.' : ''}` };
     case 'failed': return { next_action: 'retry', next_step: `${record.error?.message ?? 'A step failed.'} Retry, or cancel the migration; nothing changed for visitors.` };
@@ -571,7 +591,8 @@ async function startMigration(org: string, siteId: string, input: Record<string,
     copy: { files: Object.keys(receipt.files).length, unique: unique.length, cursor: 0, uploaded: 0, bytes: 0, verify_attempts: 0, verified_at: null, deploy_waits: 0 },
     hosts,
     zone: check.mode === 'zone_moves' ? { name: websiteHit.zone.name, source_zone_id: websiteHit.zone.id, source_account_id: websiteHit.accountId, source_group_id: websiteHit.groupId,
-      source_name_servers: websiteHit.zone.name_servers ?? [], target_zone_id: null, target_status: null, target_name_servers: [], created_by_migration: false, plan: null, applied: null, rules: null } : null,
+      source_name_servers: websiteHit.zone.name_servers ?? [], target_zone_id: null, target_status: null, target_name_servers: [], created_by_migration: false, plan: null, applied: null, rules: null,
+      registrar: (check.zone as { registrar?: RegistrarInfo } | null)?.registrar ?? null } : null,
     after_activation: [], approval: null, activation: null, proof: null, committed_at: null, journal: null, cleanup: null,
     warnings: check.warnings.map(item => item.message), leftovers: [], error: null, transient_failures: 0, history: [{ at: now, state: 'copying', note: `Started (${check.mode}).` }],
     previous_hosts: previousHostSummary(facts.config).map(item => ({ host: item.host, mode: item.mode, status: item.status, issue: item.issue?.code ?? null })),
@@ -692,8 +713,18 @@ async function createZone(record: HostingMigration) {
   requireState(record, ['ready'], 'create_zone');
   if (record.mode !== 'zone_moves' || !record.zone) throw new ConnectionError('Only a migration whose zone moves creates a zone.', 409, 'hosting_migration_state');
   const provider = await runtime.cloudflare(record.org_id, record.target.hosting_group_id);
-  const { zone, created } = await ensureTargetZone(provider, record.target.account_id, record.zone.name);
-  return save(record, { zone: { ...record.zone, target_zone_id: zone.id, target_status: zone.status, target_name_servers: zone.name_servers ?? [], created_by_migration: record.zone.created_by_migration || created } },
+  let ensured: Awaited<ReturnType<typeof ensureTargetZone>>;
+  try { ensured = await ensureTargetZone(provider, record.target.account_id, record.zone.name); }
+  catch (error) {
+    // A refusal is recorded on the migration, so its status says what to do next.
+    if (error instanceof ConnectionError && error.code) {
+      const retryAfter = typeof error.details?.retry_after_seconds === 'number' ? error.details.retry_after_seconds : null;
+      await save(record, { zone: { ...record.zone, create_refusal: { code: error.code, message: error.message, at: nowIso(), retry_after_seconds: retryAfter } } }, `create_zone refused (${error.code}): ${error.message}`).catch(() => {});
+    }
+    throw error;
+  }
+  const { zone, created } = ensured;
+  return save(record, { zone: { ...record.zone, target_zone_id: zone.id, target_status: zone.status, target_name_servers: zone.name_servers ?? [], created_by_migration: record.zone.created_by_migration || created, create_refusal: null } },
     created ? `Created ${zone.name} pending in the target account.` : `Using the pending zone ${zone.name} in the target account.`);
 }
 
@@ -704,6 +735,11 @@ async function zonePlan(record: HostingMigration) {
   const records = await zoneRecords(source, zone.source_zone_id);
   const { items, warnings } = buildDnsPlan({ records, zoneName: zone.name, websiteHost: record.source.website_host, redirectHosts: record.source.redirect_hosts, oldProject: record.source.project, newProject: record.target.project });
   const manual = await zoneInventory(source, zone.source_zone_id, records);
+  // What the pending target zone already holds (a zone added outside Typeroll may have records) is part of the review.
+  if (zone.target_zone_id) {
+    const staged = reviewTargetRecords(await zoneRecords(await runtime.cloudflare(record.org_id, record.target.hosting_group_id), zone.target_zone_id), items, zone.name);
+    manual.push(...staged.manual); warnings.push(...staged.warnings);
+  }
   return { source, items, manual, warnings, digest: planDigest(items, manual) };
 }
 
@@ -726,9 +762,9 @@ async function applyDns(record: HostingMigration, input: Record<string, unknown>
   }
   // The current zone must still hold what was reviewed; otherwise the copy would be stale.
   const fresh = await zonePlan(record);
-  if (fresh.digest !== zone.plan.digest) throw new ConnectionError('The current zone changed after review. Review the plan again; nothing was written.', 409, 'dns_revision_conflict');
+  if (fresh.digest !== zone.plan.digest) throw new ConnectionError('The current zone or the records already in the new zone changed after review. Review the plan again; nothing was written.', 409, 'dns_revision_conflict');
   const target = await runtime.cloudflare(record.org_id, record.target.hosting_group_id);
-  const applied = await applyDnsPlan(target, zone.target_zone_id, zone.plan.items);
+  const applied = await applyDnsPlan(target, zone.target_zone_id, zone.plan.items, zone.name);
   const rules = await copyTyperollRules(fresh.source, zone.source_zone_id, target, zone.target_zone_id);
   const after = new Set(record.after_activation);
   if (rules.refused) after.add('copy_rules'); else after.delete('copy_rules');
@@ -1005,11 +1041,35 @@ async function activationStep(record: HostingMigration, manual: boolean): Promis
   const active = zone?.id === record.zone.target_zone_id && zone.status === 'active' && sameNameServers(nameServers, zone.name_servers ?? record.zone.target_name_servers);
   const activation = record.activation ?? { expected_at: nowIso(), started_at: runtime.now(), checks: 0, next_check_at: null, last: null };
   const checks = activation.checks + 1;
-  const last = { checked_at: nowIso(), zone_status: zone?.status ?? null, name_servers: nameServers };
+  const last = { checked_at: nowIso(), zone_status: zone?.status ?? null, name_servers: nameServers, registrar: await registrarCheck(record, target) };
   if (active) return save(record, { state: 'switching', step: 'activate', activation: { ...activation, checks, next_check_at: null, last }, zone: { ...record.zone, target_status: 'active' } }, `${record.zone.name} is active in the target account.`);
   // The domain switch's follow-up offsets after the owner's signal, then hourly for a day; never longer.
   const next = manual ? activation.next_check_at : ACTIVATION_CHECK_OFFSETS_MINUTES.map(minutes => activation.started_at + minutes * 60_000).find(due => due > runtime.now()) ?? null;
   return save(record, { activation: { ...activation, checks, next_check_at: next ? new Date(next).toISOString() : null, last } });
+}
+
+/**
+ * For a domain registered with Cloudflare Registrar: which nameservers the
+ * registration lists, read in the target account (where it is after the
+ * accepted move) and otherwise in the current one, compared with the new zone's.
+ * Explanatory only; activation is decided by the zone and public DNS.
+ */
+async function registrarCheck(record: HostingMigration, target: ProviderClient): Promise<RegistrarCheck | null> {
+  const zone = record.zone!;
+  if (zone.registrar?.registrar !== 'cloudflare') return null;
+  const expected = zone.target_name_servers;
+  let read = await readRegistrar(target, record.target.account_id, zone.name).catch(() => null);
+  let account: RegistrarCheck['account'] = read?.registrar === 'cloudflare' ? 'target' : null;
+  if (!account) {
+    read = await readRegistrar(await runtime.cloudflare(record.org_id, zone.source_group_id), zone.source_account_id, zone.name).catch(() => null);
+    account = read?.registrar === 'cloudflare' ? 'source' : null;
+  }
+  if (!account || !read?.name_servers) return { account, name_servers: null, matches_target: null, message: `Typeroll could not read the Cloudflare Registrar registration of ${zone.name} in either account (the connections need Registrar read access), so it cannot confirm the nameservers there.` };
+  const matches = sameNameServers(read.name_servers, expected);
+  const where = account === 'target' ? 'in the target account' : 'still in the current account';
+  return { account, name_servers: read.name_servers, matches_target: matches,
+    message: matches ? `The registration (${where}) uses the new zone's nameservers ${read.name_servers.join(', ')}.`
+      : `The registration is ${where} and lists ${read.name_servers.join(', ')}, not the new zone's ${expected.join(', ')}.${account === 'source' ? ' The domain move has not been accepted in the target account yet.' : ' Set the nameservers of the registration to the new zone\'s in the target account (Domain Registration → the domain → nameservers).'}` };
 }
 
 async function switchStep(record: HostingMigration): Promise<HostingMigration> {

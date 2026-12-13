@@ -82,16 +82,30 @@ function world(options: { apex?: boolean } = {}) {
     /** Reads of a deployment that Cloudflare answers 404 for after creating it (read-after-write lag). */
     hiddenDeploymentReads: 0,
     settings: {} as Record<string, unknown>, pageRules: [] as any[],
+    /** What Cloudflare answers to POST /zones instead of creating the zone. */
+    zoneCreateError: null as null | ProviderError,
+    /** Cloudflare Registrar registrations per account (absent: 404, a number: that HTTP error). */
+    registrar: {} as Record<string, Record<string, any>>,
     client(account: string) {
       return async (route: string, opts: any = {}) => {
         const method = opts.method ?? 'GET';
         state.calls.push(`${method} ${route}`);
         if (state.refuse?.test(`${method} ${route}`)) throw new ProviderError('Cloudflare', 400, [1000]);
         const missing = () => { if (opts.missing) return null; throw new ProviderError('Cloudflare', 404, [7003]); };
-        let m = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
+        let m = /^\/zones\?account\.id=([^&]+)&status=pending/.exec(route);
+        if (m) return zones.filter(zone => zone.account === account && zone.account === decodeURIComponent(m![1]) && zone.status === 'pending').map(zone => ({ id: zone.id, name: zone.name, status: zone.status, account: { id: zone.account } }));
+        m = /^\/accounts\/([a-f0-9]{32})\/registrar\/domains\/([^/?]+)$/.exec(route);
+        if (m) {
+          if (m[1] !== account) throw new ProviderError('Cloudflare', 403, [10000]);
+          const entry = state.registrar[account]?.[decodeURIComponent(m[2])];
+          if (typeof entry === 'number') throw new ProviderError('Cloudflare', entry, [10000]);
+          return entry ? structuredClone(entry) : missing();
+        }
+        m = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
         if (m) return zones.filter(zone => zone.account === account && zone.account === decodeURIComponent(m![1]) && zone.name === decodeURIComponent(m![2]))
           .map(zone => ({ id: zone.id, name: zone.name, status: zone.status, account: { id: zone.account }, name_servers: zone.name_servers }));
         if (route === '/zones' && method === 'POST') {
+          if (state.zoneCreateError) throw state.zoneCreateError;
           const zone = { id: 'zone-b', name: opts.body.name, status: 'pending', account: opts.body.account.id, name_servers: NS_B };
           zones.push(zone); records[zone.id] = []; return { id: zone.id };
         }
@@ -1463,5 +1477,160 @@ describe('previous addresses', () => {
     expect((await drain()).state).toBe('live');
     expect((await act({ action: 'finish', confirm_live_domains: true }) as any).migration.state).toBe('completed');
     expect(await guard.retainedSourceProjects(ORG, SITE)).toMatchObject([{ project: 'oldproj', publication_id: PUBLICATION }]);
+  });
+});
+
+describe('zone_moves preparation (staging qualification of 0.3.121)', () => {
+  /** A migration whose copy is verified and which waits for create_zone. */
+  async function readyForZone(w: World) {
+    await runtime(w); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect((await drain()).state).toBe('ready');
+  }
+  const migrationRecord = async () => (await act({ action: 'check' }) as any).migration;
+
+  it('names the account\'s pending-zone limit (Cloudflare 1118), lists the pending zones and records the refusal', async () => {
+    const w = world({ apex: true });
+    w.zones.push({ id: 'zone-p1', name: 'contentcolumns.com', status: 'pending', account: B, name_servers: NS_B },
+      { id: 'zone-p2', name: 'missionlobby.com', status: 'pending', account: B, name_servers: NS_B });
+    w.zoneCreateError = new ProviderError('Cloudflare', 429, [1118], { rateLimited: true });
+    await readyForZone(w);
+    await expect(act({ action: 'create_zone' })).rejects.toMatchObject({ status: 409, code: 'target_zone_limit',
+      message: expect.stringContaining('pending now: contentcolumns.com, missionlobby.com'), details: { cloudflare_code: 1118, pending_zones: ['contentcolumns.com', 'missionlobby.com'] } });
+    expect(w.zones.filter(zone => zone.name === 'example.com' && zone.account === B)).toEqual([]);
+    const record = await migrationRecord();
+    expect(record.state).toBe('ready');
+    expect(record.zone.create_refusal).toMatchObject({ code: 'target_zone_limit', retry_after_seconds: null });
+    expect(record.history.at(-1).note).toContain('create_zone refused (target_zone_limit)');
+    const view: any = await act({ action: 'check' });
+    expect(view).toMatchObject({ next_action: 'create_zone', next_step: expect.stringContaining('Activate some of them') });
+    // Once a zone is activated or removed, create_zone succeeds and the refusal is gone.
+    w.zoneCreateError = null;
+    const created: any = await act({ action: 'create_zone' });
+    expect(created.migration.zone).toMatchObject({ target_zone_id: 'zone-b', created_by_migration: true, create_refusal: null });
+  });
+
+  it('treats any other 429 as retryable and passes Cloudflare\'s Retry-After on', async () => {
+    const { createProviderClient } = await import('../../lib/publishing/providers.mjs');
+    const limited = createProviderClient('Cloudflare', 'token', (async () => new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'rate limited' }] }),
+      { status: 429, headers: { 'retry-after': '120', 'content-type': 'application/json' } })) as typeof fetch);
+    const error = await limited('/zones', { method: 'POST', body: {} }).catch(caught => caught);
+    expect(error).toMatchObject({ status: 429, codes: [10000], rateLimited: true, retryAfter: 120 });
+
+    const w = world({ apex: true });
+    w.zoneCreateError = error;
+    await readyForZone(w);
+    await expect(act({ action: 'create_zone' })).rejects.toMatchObject({ status: 503, code: 'zone_create_rate_limited',
+      message: expect.stringContaining('again in 120 seconds'), details: { retry_after_seconds: 120, retryable: true } });
+    expect((await migrationRecord()).zone.create_refusal).toMatchObject({ code: 'zone_create_rate_limited', retry_after_seconds: 120 });
+    // The REST answer carries the wait as a Retry-After header too.
+    const { connectionFailure } = await import('../../lib/publishing/http');
+    const response = connectionFailure(await act({ action: 'create_zone' }).catch(caught => caught));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Retry-After')).toBe('120');
+    expect(await response.json()).toMatchObject({ code: 'zone_create_rate_limited', details: { retry_after_seconds: 120 } });
+  });
+
+  it('adopts a pending zone added outside Typeroll and reviews the records already in it', async () => {
+    const w = world({ apex: true });
+    // As for employedagents.com in Pulsello: a pending zone with records staged before the migration.
+    w.zones.push({ id: 'zone-staged', name: 'example.com', status: 'pending', account: B, name_servers: NS_B });
+    w.records['zone-staged'] = [
+      { id: 's-txt', type: 'TXT', name: 'example.com', content: 'v=spf1 -all', proxied: false, ttl: 3600 },
+      { id: 's-verify', type: 'TXT', name: 'example.com', content: 'google-site-verification=abc', proxied: false, ttl: 3600 },
+      { id: 's-ns', type: 'NS', name: 'example.com', content: NS_B[0], proxied: false, ttl: 3600 },
+    ];
+    await readyForZone(w);
+    const calls = w.calls.length;
+    let view: any = await act({ action: 'create_zone' });
+    expect(w.calls.slice(calls)).not.toContain('POST /zones');
+    expect(view.migration.zone).toMatchObject({ target_zone_id: 'zone-staged', created_by_migration: false });
+    expect(view.migration.history.at(-1).note).toBe('Using the pending zone example.com in the target account.');
+
+    view = await act({ action: 'review_dns' });
+    const plan = view.migration.zone.plan;
+    // The staged record the plan does not have is listed for acknowledgement; the identical one and the zone's own NS are not.
+    const staged = plan.manual.filter((item: any) => item.item.includes('already in the new zone'));
+    expect(staged.map((item: any) => item.item)).toEqual(['TXT example.com → google-site-verification=abc (already in the new zone)']);
+    await expectCode(act({ action: 'apply_dns', plan_digest: plan.digest }), 'manual_items_acknowledgement_required');
+    // A record staged after the review makes the plan stale.
+    w.records['zone-staged'].push({ id: 's-late', type: 'TXT', name: 'late.example.com', content: 'late', proxied: false, ttl: 1 });
+    await expectCode(act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true }), 'dns_revision_conflict');
+    w.records['zone-staged'].pop();
+    view = await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    // Identical records are kept, not duplicated; the staged extra stays; nothing staged was deleted.
+    expect(view.migration.zone.applied.kept).toBe(1);
+    expect(w.records['zone-staged'].map(record => record.id)).toEqual(expect.arrayContaining(['s-txt', 's-verify', 's-ns']));
+    expect(w.records['zone-staged'].filter(record => record.content === 'v=spf1 -all')).toHaveLength(1);
+
+    // Cancelling keeps the zone and the records Typeroll did not create.
+    await act({ action: 'cancel' });
+    expect(w.zones.find(zone => zone.id === 'zone-staged')).toBeTruthy();
+    expect(w.records['zone-staged'].map(record => record.id)).toEqual(expect.arrayContaining(['s-txt', 's-verify', 's-ns']));
+  });
+
+  it('names a staged record that clashes at review, and apply_dns refuses without deleting it', async () => {
+    const w = world({ apex: true });
+    w.zones.push({ id: 'zone-staged', name: 'example.com', status: 'pending', account: B, name_servers: NS_B });
+    w.records['zone-staged'] = [{ id: 's-web', type: 'A', name: 'example.com', content: '192.0.2.9', proxied: true, ttl: 1 }];
+    await readyForZone(w);
+    await act({ action: 'create_zone' });
+    const view: any = await act({ action: 'review_dns' });
+    expect(view.migration.zone.plan.warnings).toEqual(expect.arrayContaining([expect.stringContaining('already has different records for example.com')]));
+    await expectCode(act({ action: 'apply_dns', plan_digest: view.migration.zone.plan.digest, acknowledge_manual_items: true }), 'target_zone_records_conflict');
+    expect(w.records['zone-staged']).toEqual([{ id: 's-web', type: 'A', name: 'example.com', content: '192.0.2.9', proxied: true, ttl: 1 }]);
+  });
+
+  it('guides a Cloudflare Registrar domain through the move between accounts and compares the registration\'s nameservers', async () => {
+    const w = world({ apex: true });
+    w.registrar[A] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_A, domain_move: { ineligibility_reasons: [] } } };
+    await runtime(w); await seed(w);
+    const check: any = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.zone.registrar).toMatchObject({ registrar: 'cloudflare' });
+    expect(check.check.warnings.find((item: any) => item.code === 'cloudflare_registrar_move').message).toMatch(/accept it under Domain Registration within 5 days.*30 days.*expect_activation after accepting.*Leave DNSSEC off/);
+    expect(check.check.steps.join(' ')).toContain('Move the domain to the target Cloudflare account');
+    expect(check.check.steps.join(' ')).not.toContain('at the registrar');
+
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    await drain();
+    await act({ action: 'create_zone' });
+    const plan = (await act({ action: 'review_dns' }) as any).migration.zone.plan;
+    await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    let view: any = await act({ action: 'approve', confirm_live_domains: true, accept_activation_gap: true });
+    expect(view.next_action).toBe('expect_activation');
+    expect(view.next_step).toContain('move the domain between Cloudflare accounts');
+    expect(view.next_step).toContain(NS_B.join(', '));
+
+    // Not accepted yet: the registration is still in the current account with the old nameservers.
+    view = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('armed');
+    expect(view.migration.activation.last.registrar).toMatchObject({ account: 'source', matches_target: false, message: expect.stringContaining('has not been accepted in the target account') });
+
+    // Accepted: the registration is in the target account and uses the new zone's nameservers.
+    delete w.registrar[A];
+    w.registrar[B] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_B } };
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    w.refuse = null;
+    view = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('switching');
+    expect(view.migration.activation.last.registrar).toMatchObject({ account: 'target', matches_target: true });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    // DNSSEC only after commit, in the new zone.
+    expect((await act({ action: 'check' }) as any).next_step).toContain('DNSSEC can now be enabled in the new zone');
+  });
+
+  it('blocks a Cloudflare Registrar domain that cannot move now, and hints at the move when the registration is unreadable', async () => {
+    const w = world({ apex: true });
+    w.registrar[A] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_A, domain_move: { ineligibility_reasons: ['Domain transferred less than 30 days ago'] } } };
+    await runtime(w); await seed(w);
+    let check: any = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.blockers.map((item: any) => item.code)).toContain('registrar_move_ineligible');
+    w.registrar[A] = { 'example.com': 403 } as any;
+    check = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.warnings.map((item: any) => item.code)).toContain('registrar_unverified');
+    expect(check.check.steps.join(' ')).toContain('Change the nameservers at the registrar');
   });
 });

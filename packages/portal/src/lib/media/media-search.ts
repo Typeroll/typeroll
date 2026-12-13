@@ -1,4 +1,5 @@
 import type { Media } from '@typeroll/shared';
+import { listedMedia } from './readiness';
 
 /**
  * What a media item is, for its thumbnail, the kind filter, which fields may use
@@ -64,7 +65,8 @@ export function decodeMediaCursor(value: string | null): { after_id: string } | 
 
 /** One page of the items that match, after the cursor. */
 export function mediaPage(items: Media[], search: { words: string[]; kinds: MediaKind[] | null }, cursor: string | null, limit: number): { media: Media[]; next_cursor: string | null } {
-  let found = items
+  // A direct upload is listed once finalize has verified it (lib/media/readiness.ts).
+  let found = listedMedia(items)
     .filter(item => (!search.kinds || search.kinds.includes(mediaKind(item))) && mediaMatches(item, search.words))
     .sort(byNewest);
   const after = decodeMediaCursor(cursor);

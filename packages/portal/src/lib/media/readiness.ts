@@ -18,6 +18,23 @@ export function mediaReadiness(media: Media): MediaReadiness {
   return { state: 'ready', selectable: true, message: null };
 }
 
+/**
+ * A direct upload that was never finalized: the record only reserves an
+ * identity for a file that was not verified (the PUT may not even have
+ * happened). Media lists leave it out until finalize succeeds, so a failed or
+ * abandoned upload is never shown as a library item. Finalize, GET and DELETE
+ * by id still reach it, so finalize can be retried on the same id. An import
+ * in progress (source_url, import_pending) stays listed with its import status.
+ */
+export function unfinishedUpload(media: Media): boolean {
+  const item = media as ImportingMedia;
+  return item.storage?.state === 'uploading' && !item.import_pending && !item.source_url;
+}
+/** The media items a list shows: everything except unfinished direct uploads. */
+export function listedMedia<T extends Media>(items: readonly T[]): T[] {
+  return items.filter(item => !unfinishedUpload(item));
+}
+
 /** Stable private media identities, never signed object addresses. */
 export function privateMediaReferences(value: unknown): Array<{ siteId: string; mediaId: string }> {
   const found = new Map<string, { siteId: string; mediaId: string }>();
