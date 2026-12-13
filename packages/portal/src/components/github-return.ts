@@ -84,3 +84,14 @@ export function shouldAutoRecheck(input: {
 
 /** The callback values after which the page load itself already shows a fresh result. */
 export const freshReturn = (returned: string | null) => Boolean(returned) && !['installation_returned', 'install_requested'].includes(returned!);
+
+/**
+ * Whether the card offers the sign-in for an account that already has the App, after an installation this person
+ * started here never came back. For such an account GitHub's installation page shows the installation's settings,
+ * whose Save stays disabled until something changes, so GitHub never returns to Typeroll. Opening that page again
+ * (Connect GitHub) only loops; signing in finds the installations the person owns, and connects one or asks which.
+ */
+export function offerInstalledSignIn(input: { connected: boolean; attempt?: GithubAttempt | null; action: GithubDiagnosisAction | null }): boolean {
+  if (input.connected || !input.attempt?.installation_started_at) return false;
+  return !input.action || input.action.kind === 'install';
+}
