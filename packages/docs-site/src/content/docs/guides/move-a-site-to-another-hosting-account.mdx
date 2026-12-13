@@ -60,12 +60,18 @@ afterwards.
   only reviews the website host's one DNS record; the host is not registered on
   the new project, so the old project's custom domain is not disturbed. At the
   switch Typeroll registers the host on the new project and changes exactly
-  that record (refused if the record changed since). Cloudflare can only
+  that record. If the record changed since the review, nothing is switched
+  (`dns_revision_conflict`): `retry` reviews the record again, and you approve
+  the new review. Cloudflare can only
   validate the host once the record points at the new project, so the site may
   not answer for a short time; you accept that window with
   `accept_validation_window: true`. If the new project is not proven to serve
   within the chosen time (5 to 45 minutes, default 15), Typeroll restores the
-  previous record and removes the host from the new project again.
+  previous record and removes the host from the new project again. The
+  migration returns to `ready` with `validation_timeout`, and you can approve
+  again. Only a proof within that time counts: if no check succeeded in time,
+  for example after an outage, the record is restored even if the new project
+  serves by then.
 - **`zone_moves`**: the whole zone moves to the new account. This is needed when
   the website is the zone apex (`example.com`), because Pages serves an apex only
   from a project in the zone's own account. Typeroll creates the zone pending in
@@ -116,7 +122,11 @@ afterwards.
    move.
 
 Every response carries `next_action` and `next_step`, so an agent can follow
-the migration without knowing these steps in advance.
+the migration without knowing these steps in advance. `next_run_at` says when
+Typeroll next advances the migration by itself; it is `null` while the
+migration waits for you or has ended. If a scheduled step ever goes missing,
+reading the status schedules it again; a `dns_switch` past its validation
+deadline then restores the previous record.
 
 ## Roll back
 
@@ -138,7 +148,11 @@ provider that stays unreachable stops a step after a few attempts instead of
 retrying for ever.
 
 `cancel` ends a migration that has not switched anything and removes the new
-project, when the migration created it.
+project, when the migration created it. It removes nothing while the new
+project is in use: when the website's DNS record points at it, or the site's
+publication or Hosting Group refers to it (`target_project_in_use`), or when
+Typeroll cannot read the record (`target_project_unverified`). Restore first
+with `rollback`, or point the record back at the old project, then cancel.
 
 ## What stays behind
 
