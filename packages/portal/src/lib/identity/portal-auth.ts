@@ -1,5 +1,6 @@
 // The portal's Better Auth instance: email + password, optional GitHub,
-// email confirmation and password reset, database sessions without a cookie
+// optional sign-in with an external OpenID Connect provider, email
+// confirmation and password reset, database sessions without a cookie
 // cache (sign-out takes effect at once), and a store-backed rate limit.
 // Sign-up does not reveal whether an address already has an account.
 //
@@ -12,12 +13,18 @@
 //                                sign-in (development falls back to dev auth)
 //   PORTAL_PUBLIC_URL            the portal origin (base URL, trusted origin)
 //   GITHUB_SIGNIN_CLIENT_ID/_SECRET  enables "Continue with GitHub"
+//   OIDC_SIGNIN_ISSUER, OIDC_SIGNIN_CLIENT_ID, OIDC_SIGNIN_CLIENT_SECRET
+//                                enable "Continue with <OIDC_SIGNIN_NAME>"
+//                                (OIDC_SIGNIN_PROVIDER_ID, OIDC_SIGNIN_DISCOVERY_URL)
+//   AUTH_PASSWORD_SIGNUP=off     no new password accounts
+//   AUTH_PASSWORD_SIGNIN=off     no password sign-in, sign-up, reset or change
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
 //   LEGACY_FIREBASE_SCRYPT       only while imported Firebase hashes remain
 
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/generic-oauth';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
@@ -31,12 +38,40 @@ export { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX };
 const SESSION_LIFETIME_S = 14 * 24 * 60 * 60;
 const MIN_SECRET_LENGTH = 32;
 const EXISTING_SIGNUP_NOTICE_WINDOW_MS = 60 * 60 * 1000;
+/** Every request waits for provider discovery when the instance starts; see externalOidc. */
+const OIDC_DISCOVERY_TIMEOUT_MS = 5_000;
+const OIDC_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Provider ids that already mean something to Better Auth or the portal. */
+const RESERVED_PROVIDER_IDS = new Set(['credential', 'email', 'github']);
+
+/** An external OpenID Connect provider people sign in with ("Continue with …"). */
+export interface OidcSignInConfig {
+  /** Better Auth provider id; the callback is `/api/auth/callback/<providerId>`. */
+  providerId: string;
+  /** The provider's name on the sign-in button. */
+  name: string;
+  issuer: string;
+  /** OpenID Connect discovery document; by default under the issuer. */
+  discoveryUrl: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** Which password routes the deployment offers. Both on by default. */
+export interface PasswordSignInConfig {
+  signIn: boolean;
+  signUp: boolean;
+}
 
 export interface PortalAuthConfig {
   secret: string;
   baseURL: string;
   store?: () => ReadWriteStore;
   github?: { clientId: string; clientSecret: string };
+  oidc?: OidcSignInConfig;
+  password?: Partial<PasswordSignInConfig>;
+  /** Test-only: how long startup waits for the OIDC discovery document. */
+  oidcDiscoveryTimeoutMs?: number;
   /** Secure cookies (`__Secure-` prefix); on for every non-local origin. */
   secureCookies?: boolean;
 }
@@ -49,6 +84,37 @@ export function githubSignInConfigured(env: Record<string, string | undefined> =
   return !!env.GITHUB_SIGNIN_CLIENT_ID?.trim() && !!env.GITHUB_SIGNIN_CLIENT_SECRET?.trim();
 }
 
+/**
+ * The external OpenID Connect provider, or null when the issuer, client ID or
+ * client secret is missing. Throws on an invalid provider id or issuer.
+ */
+export function oidcSignInConfig(env: Record<string, string | undefined> = process.env): OidcSignInConfig | null {
+  const issuer = env.OIDC_SIGNIN_ISSUER?.trim().replace(/\/+$/, '');
+  const clientId = env.OIDC_SIGNIN_CLIENT_ID?.trim();
+  const clientSecret = env.OIDC_SIGNIN_CLIENT_SECRET?.trim();
+  if (!issuer || !clientId || !clientSecret) return null;
+  const providerId = env.OIDC_SIGNIN_PROVIDER_ID?.trim() || 'oidc';
+  if (!OIDC_PROVIDER_ID.test(providerId) || RESERVED_PROVIDER_IDS.has(providerId)) {
+    throw new Error('OIDC_SIGNIN_PROVIDER_ID must be lower-case letters, digits and hyphens, and not credential, email or github');
+  }
+  const discoveryUrl = env.OIDC_SIGNIN_DISCOVERY_URL?.trim() || `${issuer}/.well-known/openid-configuration`;
+  for (const [name, value] of [['OIDC_SIGNIN_ISSUER', issuer], ['OIDC_SIGNIN_DISCOVERY_URL', discoveryUrl]] as const) {
+    if (!isSecureUrl(value)) throw new Error(`${name} must be an https URL`);
+  }
+  return { providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret };
+}
+
+/** `AUTH_PASSWORD_SIGNIN=off` also turns off password sign-up: such an account could not sign in. */
+export function passwordSignInConfig(env: Record<string, string | undefined> = process.env): PasswordSignInConfig {
+  const signIn = switchedOn(env.AUTH_PASSWORD_SIGNIN);
+  return { signIn, signUp: signIn && switchedOn(env.AUTH_PASSWORD_SIGNUP) };
+}
+
+function switchedOn(value: string | undefined): boolean {
+  const normalized = (value ?? '').trim().toLowerCase();
+  return normalized !== 'off' && normalized !== 'false' && normalized !== '0';
+}
+
 /** Default scrypt for new hashes; Firebase's modified scrypt only for imported ones. */
 export async function verifyAccountPassword({ hash, password }: { hash: string; password: string }): Promise<boolean> {
   if (isFirebaseScryptHash(hash)) return verifyFirebaseScrypt(hash, password, firebaseScryptParamsFromEnv());
@@ -59,6 +125,8 @@ export function portalAuthOptions(config: PortalAuthConfig) {
   if (config.secret.length < MIN_SECRET_LENGTH) throw new Error(`AUTH_SECRET must be at least ${MIN_SECRET_LENGTH} characters`);
   const store = config.store ?? getStore;
   const origin = new URL(config.baseURL).origin;
+  const passwordSignIn = config.password?.signIn ?? true;
+  const passwordSignUp = passwordSignIn && (config.password?.signUp ?? true);
   return {
     appName: 'Typeroll',
     secret: config.secret,
@@ -79,6 +147,9 @@ export function portalAuthOptions(config: PortalAuthConfig) {
     },
     emailAndPassword: {
       enabled: true,
+      // AUTH_PASSWORD_SIGNUP=off; with password sign-in off, disabledPaths
+      // below also refuses the routes.
+      disableSignUp: !passwordSignUp,
       minPasswordLength: 12,
       maxPasswordLength: 128,
       // No session at sign-up: Better Auth then answers a sign-up for an
@@ -115,13 +186,17 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       github: { clientId: config.github.clientId, clientSecret: config.github.clientSecret, scope: ['read:user', 'user:email'] },
     } : {},
     account: {
+      // A GitHub or OIDC sign-in joins the existing account with the same
+      // address only when the provider asserts that the address is verified.
+      // No provider is trusted: Better Auth would link a trusted provider's
+      // unverified address too.
       // requireLocalEmailVerified is off so that a password account someone
       // created with another person's address, and never confirmed, does not
-      // lock the address's verified owner out of GitHub sign-in. The account
+      // lock the address's verified owner out of provider sign-in. The account
       // hook below removes that unconfirmed password before the link.
       accountLinking: { enabled: true, trustedProviders: [], allowDifferentEmails: false, requireLocalEmailVerified: false },
       encryptOAuthTokens: true,
-      // GitHub access tokens are not used after sign-in.
+      // Provider access tokens are not used after sign-in.
       storeAccountCookie: false,
     },
     session: {
@@ -131,8 +206,10 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       cookieCache: { enabled: false },
     },
     // Better Auth serves this route to browsers although the portal never uses it: it would check
-    // passwords outside the shared budget (password-attempts.ts).
-    disabledPaths: ['/verify-password'],
+    // passwords outside the shared budget (password-attempts.ts). Without password sign-in
+    // (AUTH_PASSWORD_SIGNIN=off) the password routes answer 404 too; existing sessions stay.
+    disabledPaths: ['/verify-password', ...passwordSignIn ? [] : PASSWORD_PATHS],
+    plugins: config.oidc ? [externalOidc(config.oidc, config.oidcDiscoveryTimeoutMs ?? OIDC_DISCOVERY_TIMEOUT_MS)] : [],
     rateLimit: {
       enabled: true,
       window: 60,
@@ -221,6 +298,48 @@ export function portalAuthOptions(config: PortalAuthConfig) {
   } satisfies BetterAuthOptions;
 }
 
+/** Better Auth routes that take or set a password. */
+const PASSWORD_PATHS = ['/sign-in/email', '/sign-up/email', '/request-password-reset', '/reset-password', '/change-password'];
+
+/**
+ * Sign-in with an external OpenID Connect provider through Better Auth's
+ * generic OAuth plugin: authorization code with PKCE and a nonce, client
+ * secret over HTTP Basic, and an ID token verified against the issuer's
+ * discovered JWKS, with the algorithms the discovery document lists (EdDSA
+ * included). The account is the token's `sub`. Linking to an existing
+ * account by email follows accountLinking above: only when the provider
+ * asserts `email_verified`; the provider is deliberately not a trusted one,
+ * because Better Auth links trusted providers without that.
+ */
+function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
+  const config: GenericOAuthConfig = {
+    providerId: oidc.providerId,
+    name: oidc.name,
+    discoveryUrl: oidc.discoveryUrl,
+    requireIdTokenVerification: true,
+    clientId: oidc.clientId,
+    clientSecret: oidc.clientSecret,
+    tokenEndpointAuth: { method: 'client_secret_basic' },
+    scopes: ['openid', 'profile', 'email'],
+    pkce: true,
+  };
+  const plugin = genericOAuth({ config: [config] });
+  const init = plugin.init;
+  // Discovery runs when the instance starts, and every request waits for
+  // that, session lookups included. A slow provider must not hold up the
+  // portal: after the timeout the provider is left out as after a failed
+  // discovery, and the next sign-in with it discovers again.
+  plugin.init = async ctx => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), discoveryTimeoutMs); });
+    const started = await Promise.race([init(ctx), timedOut]).finally(() => clearTimeout(timer));
+    if (started) return started;
+    ctx.logger.error(`Discovery for "${config.providerId}" took longer than ${discoveryTimeoutMs} ms; retrying at its next sign-in`);
+    return { context: { socialProviders: ctx.socialProviders, genericOAuthPendingDiscovery: new Map([[config.providerId, { config }]]) } };
+  };
+  return plugin;
+}
+
 type AccountAdapter = {
   findUserById(userId: string): Promise<{ emailVerified?: boolean } | null>;
   findAccounts(userId: string): Promise<Array<{ id: string; providerId: string }>>;
@@ -295,14 +414,26 @@ export function getPortalAuth(env: Record<string, string | undefined> = process.
   const baseURL = env.PORTAL_PUBLIC_URL?.trim() || (isProductionRuntime(env) ? '' : 'http://localhost:4321');
   if (!baseURL) throw new Error('PORTAL_PUBLIC_URL is required for sign-in');
   const github = githubSignInConfigured(env) ? { clientId: env.GITHUB_SIGNIN_CLIENT_ID!.trim(), clientSecret: env.GITHUB_SIGNIN_CLIENT_SECRET!.trim() } : undefined;
-  const key = JSON.stringify([env.AUTH_SECRET, baseURL, github?.clientId]);
-  if (cached?.key !== key) cached = { key, auth: createPortalAuth({ secret: env.AUTH_SECRET!.trim(), baseURL, github }) };
+  const oidc = oidcSignInConfig(env) ?? undefined;
+  const password = passwordSignInConfig(env);
+  const key = JSON.stringify([env.AUTH_SECRET, baseURL, github?.clientId, oidc, password]);
+  if (cached?.key !== key) cached = { key, auth: createPortalAuth({ secret: env.AUTH_SECRET!.trim(), baseURL, github, oidc, password }) };
   return cached.auth;
 }
 
 /** Test-only: forget the cached instance. */
 export function _resetPortalAuthForTests(): void {
   cached = null;
+}
+
+/** HTTPS, or HTTP on this computer for local development. */
+function isSecureUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || isLocalOrigin(url.origin);
+  } catch {
+    return false;
+  }
 }
 
 function isLocalOrigin(origin: string): boolean {

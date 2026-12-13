@@ -297,7 +297,10 @@ that has only been created is not yet a proven recovery path.
 
 ## Accounts and sign-in
 
-People sign up with an email address and password. The portal sends a
+People sign up with an email address and password, and can also sign in with
+[GitHub](#github-sign-in-optional) or an
+[OpenID Connect provider](#openid-connect-sign-in-optional) you configure. The
+portal sends a
 confirmation link through `ACCOUNT_EMAIL`; until the address is confirmed the
 account sees only **Check your email** and cannot open Organizations, Sites or
 API keys. Password reset uses the same provider.
@@ -315,6 +318,71 @@ an Organization connects for publishing and grants no repository access.
    OAuth App (not a GitHub App). Use the portal URL as the homepage URL and
    `https://<portal host>/api/auth/callback/github` as the callback URL.
 2. Put its client ID and a new client secret in `.env.self-host` and apply.
+
+### OpenID Connect sign-in (optional)
+
+Available in Core 0.3.119 and later. People can sign in with an external
+OpenID Connect provider, for example your organization's identity provider.
+**Continue with &lt;name&gt;** appears on the sign-in page when the issuer,
+client ID and client secret are all set:
+
+| Setting                     | Where            | Default                                        |
+| --------------------------- | ---------------- | ---------------------------------------------- |
+| `OIDC_SIGNIN_ISSUER`        | `vars`           | none; the provider's issuer URL (HTTPS)        |
+| `OIDC_SIGNIN_CLIENT_ID`     | `vars`           | none                                           |
+| `OIDC_SIGNIN_CLIENT_SECRET` | `.env.self-host` | none                                           |
+| `OIDC_SIGNIN_PROVIDER_ID`   | `vars`           | `oidc`; lower-case letters, digits and hyphens |
+| `OIDC_SIGNIN_NAME`          | `vars`           | `SSO`; the name on the button                  |
+| `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
+
+1. Register Typeroll with the provider as a confidential web client that
+   authenticates with `client_secret_basic` and uses the authorization code
+   flow with PKCE (S256). Register this redirect URI:
+   `https://<portal host>/api/auth/callback/<provider id>`, for example
+   `https://cms.example.org/api/auth/callback/oidc`.
+2. Allow the scopes `openid profile email`. The ID token must contain `sub`,
+   `email` and `email_verified`; `name` is used when present.
+3. Put the issuer, client ID and, if you change them, provider ID and name in
+   `vars`, the client secret in `.env.self-host`, and apply.
+
+Typeroll reads the provider's discovery document, verifies every ID token's
+signature against its published JWKS with the algorithms it lists (RS256,
+ES256 and EdDSA/Ed25519 among them), and checks issuer, audience, expiry and
+the nonce of the sign-in. An account belongs to the provider's `sub`, so a
+changed email address at the provider still reaches the same account. The
+provider's access tokens are not used after sign-in.
+
+The provider ID is part of every stored link between a person and the
+provider. Choose it once; changing it later makes existing people new to the
+provider, who are then linked again by verified email address.
+
+**Existing accounts.** A person who already has a Typeroll account with the
+same email address lands in that account only when the provider asserts
+`email_verified: true`. With an unverified address the sign-in is refused and
+the existing account is unchanged. As with GitHub, a password account whose
+address was never confirmed in Typeroll is taken over by the verified owner:
+its password, sessions and delegated credentials are removed. A new address
+creates a new account; an unverified one must then be confirmed by email.
+
+If the provider cannot be reached, password sign-in and existing sessions keep
+working; the provider is tried again at the next sign-in with it.
+
+### Provider-only sign-in
+
+Both switches are optional `vars`; password sign-up and sign-in stay on unless
+set to `off`:
+
+| Variable               | Effect of `off`                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_PASSWORD_SIGNUP` | No new password accounts. Existing ones sign in as before; GitHub and OIDC sign-in can still create accounts.       |
+| `AUTH_PASSWORD_SIGNIN` | No password sign-in, sign-up, reset or change: the sign-in page shows only the providers. Implies the switch above. |
+
+Existing sessions keep working when you switch password sign-in off. People
+with a password account then sign in through the provider and, with a
+verified address, land in the same account. Approving an MCP or API
+connection after a sign-in older than ten minutes no longer asks for the
+password. Configure a provider before you turn password sign-in off; without
+one, nobody can sign in.
 
 ## Cloudflare sign-in for customer publishing
 
@@ -685,6 +753,7 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `FORMS_HMAC_SECRET_PREVIOUS` (only while rotating `FORMS_HMAC_SECRET`; published forms, analytics and invites keep working) | portal, Forms | no       |
 | `CLOUDFLARE_API_TOKEN`                                                                                                      | portal        | no       |
 | `GITHUB_SIGNIN_CLIENT_ID`, `GITHUB_SIGNIN_CLIENT_SECRET`                                                                    | portal        | no       |
+| `OIDC_SIGNIN_CLIENT_SECRET` (with the `OIDC_SIGNIN_*` vars; see [OpenID Connect sign-in](#openid-connect-sign-in-optional)) | portal        | no       |
 | `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY` | portal        | no       |
 | `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
@@ -692,10 +761,12 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                    | Purpose                                                                                                                                   |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`  | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS` | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| Variable                                                                                                                  | Purpose                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                               | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                            | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

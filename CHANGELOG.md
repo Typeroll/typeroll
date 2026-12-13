@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.119
+
+- Optional sign-in with an external OpenID Connect provider ("Continue with <name>"), configured by `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID` and the secret `OIDC_SIGNIN_CLIENT_SECRET`, with `OIDC_SIGNIN_PROVIDER_ID` (default `oidc`), `OIDC_SIGNIN_NAME` (default `SSO`) and `OIDC_SIGNIN_DISCOVERY_URL` (default `<issuer>/.well-known/openid-configuration`). It uses Better Auth's generic OAuth plugin with OIDC discovery: authorization code with PKCE (S256) and a nonce, `client_secret_basic`, scopes `openid profile email`, and ID tokens verified against the discovered JWKS with the algorithms the provider lists (EdDSA/Ed25519 tested). The callback is `/api/auth/callback/<provider id>`; the account belongs to the token's `sub`.
+- An existing account with the same email address is linked only when the provider asserts `email_verified: true`; otherwise the sign-in is refused and the account is unchanged. The provider is not a trusted provider in Better Auth, which would link unverified addresses. A password account nobody confirmed is taken over by the verified owner, as with GitHub.
+- Provider discovery that fails or takes longer than five seconds no longer holds up the portal: sessions and password sign-in keep working, and the provider is discovered again at its next sign-in.
+- `AUTH_PASSWORD_SIGNUP=off` turns password sign-up off; `AUTH_PASSWORD_SIGNIN=off` turns password sign-in, sign-up, reset and change off (404) and shows only the providers on `/login`. Both stay on by default, and existing sessions keep working. With password sign-in off, approving an MCP or API connection after an older sign-in no longer asks for a password.
+- Docs: the self-hosting guide describes OpenID Connect sign-in, its callback URL and linking rule, and provider-only sign-in.
+
 ## 0.3.118
 
 - Hosting migration: a published site moves to another Hosting Group and its Cloudflare account without being rebuilt. The exact output of the live publication is read from its immutable deployment URL, checked file by file against the publication receipt (SHA-256 and size; the not-found page through a missing route), uploaded to a new Pages project in the target account and deployed with the same manifest and control files; the new deployment must pass the live publication's own static checks. When the build artifact is gone (kept 7 days) the check answers `artifact_unavailable`: review `get_publication_impact`, publish once with current Core and migrate within 7 days. Nothing is re-rendered silently. Media stays in the organization's storage.

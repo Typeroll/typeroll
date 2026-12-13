@@ -2,7 +2,7 @@
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import LoginForm from '../components/LoginForm.tsx';
 import { isDevAuthEnabled, isAccountSignInConfigured, getSessionIdentity } from '../lib/auth';
-import { githubSignInConfigured } from '../lib/identity/portal-auth';
+import { githubSignInConfigured, oidcSignInConfig, passwordSignInConfig } from '../lib/identity/portal-auth';
 import { oauthErrorMessage } from '../lib/auth-errors';
 import { safeReturnPath } from '../lib/return-path';
 
@@ -20,7 +20,12 @@ const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' :
 const accountsReady = isAccountSignInConfigured();
 const devAuthEnabled = isDevAuthEnabled();
 const githubSignIn = accountsReady && githubSignInConfigured();
-const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'));
+const oidc = accountsReady ? oidcSignInConfig() : null;
+const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name } : null;
+const password = passwordSignInConfig();
+// The OIDC button's error page names its provider; GitHub's does not.
+const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';
+const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: failedProvider, passwordSignIn: password.signIn });
 ---
 <MarketingLayout title="Sign in — Typeroll">
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
@@ -28,7 +33,7 @@ const initialError = oauthErrorMessage(Astro.url.searchParams.get('error'));
       <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
       {accountsReady ? (
         <>
-          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} initialError={initialError} />
+          <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} />
         </>
       ) : devAuthEnabled ? (
         <>

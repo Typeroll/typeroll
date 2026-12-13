@@ -10,14 +10,20 @@ export function authErrorMessage(error: unknown): string {
   return 'Could not sign in with these details. Check your email and password, or reset your password.';
 }
 
-/** Copy for `?error=` after a GitHub sign-in returns to /login. */
-export function oauthErrorMessage(code: string | null): string | null {
+/**
+ * Copy for `?error=` after a provider sign-in returns to /login. `provider`
+ * names the provider (GitHub unless the OIDC button said otherwise);
+ * `passwordSignIn` is false when the deployment has no password sign-in.
+ */
+export function oauthErrorMessage(code: string | null, { provider = 'GitHub', passwordSignIn = true }: { provider?: string; passwordSignIn?: boolean } = {}): string | null {
   if (!code) return null;
+  const github = provider === 'GitHub';
   if (code === 'unable_to_link_account' || code === 'account_not_linked') {
-    return 'An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings, or sign in with your email and password.';
+    if (github) return `An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
+    return `An account already uses this email address, and ${provider} has not confirmed that the address is verified. Verify it with ${provider}${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
   }
-  if (code === 'account_already_linked_to_different_user') return 'This GitHub account is already linked to another Typeroll account.';
-  if (code === 'email_not_found') return 'GitHub did not share an email address. Add a verified email address on GitHub and try again.';
-  if (code === 'access_denied') return 'GitHub sign-in was cancelled.';
-  return 'Could not sign in with GitHub. Please try again or use your email and password.';
+  if (code === 'account_already_linked_to_different_user') return `This ${provider} account is already linked to another Typeroll account.`;
+  if (code === 'email_not_found') return github ? 'GitHub did not share an email address. Add a verified email address on GitHub and try again.' : `${provider} did not share an email address. Try again, and allow access to your email address.`;
+  if (code === 'access_denied') return `${provider} sign-in was cancelled.`;
+  return `Could not sign in with ${provider}. Please try again${passwordSignIn ? ' or use your email and password' : ''}.`;
 }

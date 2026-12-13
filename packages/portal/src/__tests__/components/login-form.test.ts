@@ -102,3 +102,48 @@ it('explains a GitHub sign-in that could not be linked', async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('An account already uses this email address');
   expect(oauthErrorMessage(null)).toBeNull();
 });
+
+it('shows the OIDC provider only when configured and starts it on the server with the provider named for errors', async () => {
+  expect(container.textContent).not.toContain('Continue with Example ID');
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID' }, next: '/app/sites' });
+  request.mockResolvedValueOnce(reply(200, { url: 'https://id.example.test/oauth2/authorize?state=x', redirect: true }));
+  await click('Continue with Example ID');
+  expect(sent()).toEqual({ url: '/api/auth/sign-in/social', body: { provider: 'example-id', callbackURL: '/app/sites', errorCallbackURL: '/login?provider=example-id&next=%2Fapp%2Fsites' } });
+  expect(location.href).toBe('https://id.example.test/oauth2/authorize?state=x');
+  // Password sign-in stays beside it.
+  expect(container.querySelector('#login-password')).not.toBeNull();
+  expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe('or');
+});
+
+it('hides the password form when password sign-in is off', async () => {
+  await mount({ externalSignIn: { providerId: 'example-id', name: 'Example ID' }, passwordSignIn: false, initialMode: 'signup',
+    initialError: oauthErrorMessage('account_not_linked', { provider: 'Example ID', passwordSignIn: false }) });
+  expect(container.querySelector('form')).toBeNull();
+  expect(container.querySelector('#login-password')).toBeNull();
+  expect(container.textContent).not.toContain('Sign up');
+  expect(container.textContent).not.toContain('Forgot password');
+  expect(container.querySelector('h2')?.textContent).toBe('Sign in');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('An account already uses this email address, and Example ID has not confirmed that the address is verified. Verify it with Example ID and try again.');
+  expect(container.textContent).toContain('Continue with Example ID');
+});
+
+it('says so when no sign-in method is left', async () => {
+  await mount({ passwordSignIn: false });
+  expect(container.textContent).toContain('Sign-in is not available on this server');
+});
+
+it('offers no sign-up when password sign-up is off', async () => {
+  await mount({ passwordSignUp: false, initialMode: 'signup' });
+  expect(container.querySelector('h2')?.textContent).toBe('Sign in');
+  expect(container.querySelector('#login-name')).toBeNull();
+  expect(container.textContent).not.toContain('Need an account? Sign up');
+  await click('Forgot password');
+  expect(container.textContent).toContain('Already have an account? Sign in');
+});
+
+it('names the failed provider in error copy', () => {
+  expect(oauthErrorMessage('access_denied', { provider: 'Example ID' })).toBe('Example ID sign-in was cancelled.');
+  expect(oauthErrorMessage('access_denied')).toBe('GitHub sign-in was cancelled.');
+  expect(oauthErrorMessage('server_error', { provider: 'Example ID', passwordSignIn: false })).toBe('Could not sign in with Example ID. Please try again.');
+  expect(oauthErrorMessage('server_error')).toBe('Could not sign in with GitHub. Please try again or use your email and password.');
+});
