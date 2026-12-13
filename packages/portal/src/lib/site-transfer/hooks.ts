@@ -37,3 +37,25 @@ export async function runSiteTransferHooks(event: SiteTransferEvent): Promise<st
   }
   return ran;
 }
+
+/**
+ * A deployment that runs the portal bundle unchanged (Typeroll Cloud pins it
+ * by digest) cannot call registerSiteTransferHook from its own code. It binds
+ * a service instead: the portal Worker's `SITE_TRANSFER_HOOK` binding names an
+ * entrypoint with this method, and the Worker entry registers it as the hook
+ * `deployment`. The event carries the portal's Extension issuer too, so the
+ * service can find records it keyed by (issuer, org, site, installation).
+ * The same rules apply as for any hook: idempotent, and a throw retries.
+ */
+export interface SiteTransferHookService {
+  siteTransferred(event: SiteTransferEvent & { issuer: string }): Promise<void>;
+}
+
+/** The hook that calls a bound service; does nothing while none is bound. */
+export function serviceSiteTransferHook(service: () => SiteTransferHookService | null | undefined, issuer: () => string): SiteTransferHook {
+  return async (event) => {
+    const bound = service();
+    if (!bound) return;
+    await bound.siteTransferred({ ...event, issuer: issuer() });
+  };
+}

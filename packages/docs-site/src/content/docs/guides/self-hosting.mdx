@@ -661,6 +661,18 @@ registerSiteTransferHook("my-records", async (event) => {
 A hook that throws stops the transfer at that step (503
 `site_transfer_hook_failed`, retryable); continuing calls it again.
 
+A deployment that runs the released portal bundle unchanged registers its hook
+through a service binding instead. Bind `SITE_TRANSFER_HOOK` on the portal
+Worker to an entrypoint of your own Worker with a `siteTransferred(event)`
+method; the portal calls it as the hook `deployment`, with the event above plus
+`issuer` (the portal's Extension issuer, `PORTAL_PUBLIC_URL`'s origin). The
+same rules apply: it must be idempotent, and a throw retries the step. Without
+the binding the hook does nothing.
+
+```toml
+services = [{ binding = "SITE_TRANSFER_HOOK", service = "<your worker>", entrypoint = "SiteTransferHook" }]
+```
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:
