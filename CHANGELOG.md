@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.124
+
+- Organization invite links open their own page, `/join/organization?invite=…`, like site invites. It says “You are invited to join _organization_”, the role with what it allows, and the invited address when the invite is bound to one, with one **Join organization** button (the existing `POST /api/orgs/invite/join`). Nothing is used up until the person joins. Signed out, it offers **Create an account** and **Sign in** and comes back; signed in with another address than the bound one, it says so and offers **Sign out**; an existing member gets **Open _organization_**. Used, expired, withdrawn and invalid links each get a plain message. People who already work in Typeroll get a quiet **Not now, back to Typeroll** link. The page only describes the link (`describeInvite`: organization name, role, bound address, state) and is served with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+- New invites link to `/join/organization`; links to `/onboarding?invite=…` redirect there, so every link already sent keeps working. `invite_url` from the API and MCP changes accordingly.
+- Onboarding no longer shows the organization switcher, which read as if joining meant picking one of your own organizations. Creating an organization and pasting an invite link or code work as before. A person without an active organization (for example, after being removed from it) who still belongs to others gets **Continue in an organization you belong to** with one **Open _organization_** button each.
+
 ## 0.3.123
 
 - Site transfer: a deployment that runs the released portal bundle unchanged can now take part in a transfer. When the portal Worker has a `SITE_TRANSFER_HOOK` service binding, the `hooks` step calls its `siteTransferred(event)` as the hook `deployment`, with the transfer event plus `issuer` (the portal's Extension issuer). Without the binding nothing changes. The service follows the hook rules: idempotent, and a throw stops the step (`site_transfer_hook_failed`, retryable). Typeroll Cloud uses it to re-key its private app bindings. Docs: self-hosting, Operator API and deployment hooks.

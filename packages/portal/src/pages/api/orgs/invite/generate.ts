@@ -1,6 +1,6 @@
 // POST /api/orgs/invite/generate
 //
-// Creates an invite link that another person can redeem at /onboarding to
+// Creates an invite link that another person can redeem at /join/organization to
 // join the caller's organization with a role: editor by default, or builder
 // or admin. Never owner. Organization owners and admins only, whether or not the organization enforces member roles. The invite is
 // stored server-side (list and revoke at /api/orgs/invite). The public-API

@@ -54,7 +54,7 @@ describe('organization invite routes', () => {
     const created = await call(await generate(), 'POST', { ttlDays: 3 });
     expect(created.status).toBe(200);
     expect(created.json).toMatchObject({ maxUses: 1, email: null });
-    expect(created.json.inviteUrl).toMatch(/^https:\/\/portal\.test\/onboarding\?invite=/);
+    expect(created.json.inviteUrl).toMatch(/^https:\/\/portal\.test\/join\/organization\?invite=/);
 
     const listed = await call(await list(), 'GET');
     expect(listed.json.invites).toEqual([expect.objectContaining({ id: created.json.inviteId, state: 'active' })]);

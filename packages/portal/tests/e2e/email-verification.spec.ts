@@ -23,7 +23,8 @@ test('an account without a confirmed email reaches only "Check your email"', asy
     ['/app/settings/api-keys', '/app/settings/api-keys'],
     ['/app/sites/e2e-core-site', '/app/sites/e2e-core-site'],
     ['/onboarding', '/onboarding'],
-    ['/onboarding?invite=synthetic-invite', '/onboarding?invite=synthetic-invite'],
+    ['/onboarding?invite=synthetic-invite', '/join/organization?invite=synthetic-invite'],
+    ['/join/organization?invite=synthetic-invite', '/join/organization?invite=synthetic-invite'],
   ] as const) {
     await page.goto(path);
     await expectCheckEmail(page, next);

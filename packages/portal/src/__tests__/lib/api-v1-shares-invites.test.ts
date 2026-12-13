@@ -100,7 +100,7 @@ describe('organization invites through the public API', () => {
     const res = await call('invites', 'POST', token, {}, { ttl_days: 90 });
     expect(res.status).toBe(201);
     expect(res.json).toMatchObject({ ttl_days: 30, role: 'editor' });
-    expect(res.json.invite_url).toMatch(/^https:\/\/portal\.test\/onboarding\?invite=/);
+    expect(res.json.invite_url).toMatch(/^https:\/\/portal\.test\/join\/organization\?invite=/);
     const { extractTokenFromInput, verifyInviteToken } = await import('../../lib/invite');
     expect(verifyInviteToken(extractTokenFromInput(res.json.invite_url))).toMatchObject({ orgId: ORG });
   });

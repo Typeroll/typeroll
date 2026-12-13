@@ -12,7 +12,7 @@ export function safeReturnPath(value: unknown): string | null {
   try {
     const base = 'https://portal.invalid';
     const url = new URL(value, base);
-    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/join/site'
+    if (url.origin !== base || !(url.pathname === '/app' || url.pathname.startsWith('/app/') || url.pathname === '/onboarding' || url.pathname === '/join/site' || url.pathname === '/join/organization'
       || url.pathname === '/mcp/consent' || url.pathname === GITHUB_PUBLISHING_CALLBACK)) return null;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
