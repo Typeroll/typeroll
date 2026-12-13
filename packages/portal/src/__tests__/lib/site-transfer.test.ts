@@ -1036,3 +1036,70 @@ describe('backup, verification and removal from the source', () => {
     expect(transfer.cleanup!.status).toBe('remaining');
   });
 });
+
+describe('private apps of trusted developers', () => {
+  const APP_PATH = paths.extension('acme', 'acme-app');
+  async function seedPrivateApp(lists: { allowed_site_ids?: string[]; allowed_org_ids?: string[] }) {
+    await (await store()).setDoc(APP_PATH, {
+      developer_org_id: 'acme', name: 'Acme', distribution: 'private', status: 'active', client_id: 'c', trusted_origins: [],
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...lists,
+    });
+  }
+  afterEach(() => { delete process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS; });
+
+  it('moves the site grant of a trusted developer\'s private app with the site, and says so in the inventory', async () => {
+    process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS = 'acme';
+    await seed();
+    await seedPrivateApp({ allowed_site_ids: [`${SOURCE}/${SITE}`, 'elsewhere/blog'] });
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(inventory.json.needs_reconnect.find((item: { kind: string }) => item.kind === 'private_app').message).toContain('follows the site');
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+    const app = await (await store()).getDoc<any>(APP_PATH);
+    expect(app.allowed_site_ids).toEqual(['elsewhere/blog', `${TARGET}/${SITE}`]);
+    expect(app.allowed_org_ids).toBeUndefined();
+    const { listTransferAudit } = await import('../../lib/site-transfer/core');
+    expect((await listTransferAudit(TARGET, created.json.transfer.id)).map(entry => entry.detail)).toContainEqual(expect.stringContaining('acme-app'));
+  });
+
+  it('leaves the grants of other developers\' private apps to their developer', async () => {
+    await seed();
+    await seedPrivateApp({ allowed_site_ids: [`${SOURCE}/${SITE}`], allowed_org_ids: [SOURCE] });
+    const t = await tokens();
+    const inventory = await siteRoute('GET', t.owner, { query: { target_organization_id: TARGET } });
+    expect(inventory.json.needs_reconnect.find((item: { kind: string }) => item.kind === 'private_app').message).toContain('has to allow the site');
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+    const app = await (await store()).getDoc<any>(APP_PATH);
+    expect(app.allowed_site_ids).toEqual([`${SOURCE}/${SITE}`]);
+    expect(app.allowed_org_ids).toEqual([SOURCE]);
+  });
+
+  it('retries the step when the developer changes the list during the move', async () => {
+    process.env.TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS = 'acme';
+    await seed();
+    await seedPrivateApp({ allowed_org_ids: [SOURCE] });
+    const t = await tokens();
+    const created = await propose(t.owner);
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    let raced = false;
+    vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (path: string, check: any, data: any) => {
+      if (path === APP_PATH && !raced) {
+        raced = true;
+        await s.updateDoc(APP_PATH, { allowed_site_ids: ['elsewhere/blog'] });
+      }
+      return original(path, check, data);
+    });
+    const stopped = await acceptAndFinish(t.towner, created.json.transfer.id);
+    expect(stopped.status).toBe(503);
+    expect(stopped.json.code).toBe('site_transfer_app_grant_conflict');
+    let reply = await action('continue', t.towner, created.json.transfer.id);
+    for (let i = 0; i < 20 && reply.status === 202; i++) reply = await action('continue', t.towner, created.json.transfer.id);
+    expect(reply.status).toBe(200);
+    const app = await s.getDoc<any>(APP_PATH);
+    expect(app.allowed_site_ids).toEqual(['elsewhere/blog', `${TARGET}/${SITE}`]);
+    expect(app.allowed_org_ids).toEqual([SOURCE]);
+  });
+});

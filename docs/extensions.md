@@ -542,7 +542,11 @@ private key. Remove old keys after the longest token/pairing validity window.
 
 `TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS` (comma-separated organization ids)
 names the developer organizations that may publish and run
-[app contracts](#app-contracts); leave it unset to allow none.
+[app contracts](#app-contracts); leave it unset to allow none. When a site
+moves to another Organization, the `allowed_site_ids` grant of these
+organizations' private apps follows it (the source's entry becomes the
+target's, for that site only, never an Organization-wide grant); other private
+apps keep their lists and their developer allows the site again.
 
 Publishing a `public` release puts it in review (`status: "review"`). Core has
 no review surface; Typeroll Cloud reviews public releases outside this
