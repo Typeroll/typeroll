@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.123
+
+- Site transfer: a deployment that runs the released portal bundle unchanged can now take part in a transfer. When the portal Worker has a `SITE_TRANSFER_HOOK` service binding, the `hooks` step calls its `siteTransferred(event)` as the hook `deployment`, with the transfer event plus `issuer` (the portal's Extension issuer). Without the binding nothing changes. The service follows the hook rules: idempotent, and a throw stops the step (`site_transfer_hook_failed`, retryable). Typeroll Cloud uses it to re-key its private app bindings. Docs: self-hosting, Operator API and deployment hooks.
+
 ## 0.3.122
 
 - Hosting migration (`zone_moves`): `create_zone` turned Cloudflare's refusals into a bare 502 ("Cloudflare request failed (HTTP 429)") and recorded nothing. Found in a staging qualification of 0.3.121, where the target account had 4 zones pending activation. Cloudflare's code 1118 (too many zones waiting for activation) is now `target_zone_limit` (409) with the pending zones the connection can see (`details.pending_zones`) and the next step: activate or remove pending zones, or add the zone yourself. Any other 429 is `zone_create_rate_limited` (503, retryable) with Cloudflare's Retry-After as `details.retry_after_seconds` and a `Retry-After` header (Cloudflare errors now carry Retry-After like GitHub's). Code 1061 (the zone exists but the connection cannot see it) is `target_zone_not_visible`. Every refusal is recorded on the migration (`zone.create_refusal`, a history entry) and shown in `next_step`.
