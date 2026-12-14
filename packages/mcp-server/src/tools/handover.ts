@@ -14,10 +14,10 @@ import { z } from 'zod';
 import type { TyperollClient } from '../client.js';
 import { ok, withErrorBoundary, versionParam, type ToolDef } from './helpers.js';
 
-// The same limits as Core's siteHandoverErrors; the route checks them again.
+// The same limits as Core's siteHandoverErrors (and its isHandoverPortalPath); the route checks them again.
 export const MAX_HANDOVER_ITEMS = 40;
 const ITEM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const PORTAL_PATH = /^\/(?!\/)[^\s]{0,500}$/;
+const PORTAL_PATH = /^\/(?![/\\])[^\s]{0,500}$/;
 
 interface ChecklistItem { id: string; label: string; done?: boolean; href?: string }
 interface Handover { lock_structure?: boolean; start_page?: string; checklist?: ChecklistItem[]; handed_over_at?: string }
@@ -30,7 +30,7 @@ const checklistItem = z.object({
   id: z.string().regex(ITEM_ID).describe('Stable item id: lowercase letters, digits, "-" and "_", starting with a letter or digit, at most 64 characters, unique in the list. Keep an item\'s id when you change its label or done flag.'),
   label: z.string().max(200).refine(label => label.trim().length > 0, 'label must not be empty').describe('What the editor should check or do, up to 200 characters.'),
   done: z.boolean().optional().describe('Whether the item is done. Omitted means not done.'),
-  href: z.string().regex(PORTAL_PATH, 'href must be a portal path starting with /').optional().describe('A portal path where it is done, starting with a single /, e.g. /app/sites/<siteId>/media. Not a full URL.'),
+  href: z.string().regex(PORTAL_PATH, 'href must be a portal path starting with /').optional().describe('A portal path where it is done, starting with a single / (not // or /\\), e.g. /app/sites/<siteId>/media. Not a full URL.'),
 }).strict();
 
 const checklist = z.array(checklistItem).max(MAX_HANDOVER_ITEMS).superRefine((items, ctx) => {

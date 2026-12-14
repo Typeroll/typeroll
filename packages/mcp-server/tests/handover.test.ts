@@ -106,7 +106,7 @@ describe('set_site_handover input validation', () => {
     expect(parse({ checklist: Array.from({ length: MAX_HANDOVER_ITEMS }, (_, n) => item(n)) }).success).toBe(true);
     expect(parse({ checklist: Array.from({ length: MAX_HANDOVER_ITEMS + 1 }, (_, n) => item(n)) }).success).toBe(false);
     expect(parse({ checklist: [{ ...item(1), href: '/app/sites/mysite/media' }] }).success).toBe(true);
-    for (const href of ['https://example.com/media', '//evil.example/x', 'app/sites/x', '/with space'])
+    for (const href of ['https://example.com/media', '//evil.example/x', '/\\evil.example', '/\\/evil.example', 'app/sites/x', '/with space'])
       expect(parse({ checklist: [{ ...item(1), href }] }).success, href).toBe(false);
     for (const id of ['Photos', '-photos', 'pho tos', '', 'a'.repeat(65)])
       expect(parse({ checklist: [{ id, label: 'Photos' }] }).success, id).toBe(false);

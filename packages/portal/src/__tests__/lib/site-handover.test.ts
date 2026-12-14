@@ -214,7 +214,7 @@ describe('the MCP handover tools against the v1 settings route', () => {
     const { admin } = await tokens();
     const items = (count: number) => Array.from({ length: count }, (_, n) => ({ id: `item-${n}`, label: `Item ${n}` }));
     // The tool schema stops these first (see packages/mcp-server/tests/handover.test.ts); the route refuses them too.
-    for (const handover of [{ checklist: items(41) }, { checklist: [{ id: 'photos', label: 'Photos', href: 'https://example.com/media' }] }, { checklist: [{ id: 'Photos', label: 'Photos' }] }, { checklist: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }]) {
+    for (const handover of [{ checklist: items(41) }, { checklist: [{ id: 'photos', label: 'Photos', href: 'https://example.com/media' }] }, { checklist: [{ id: 'photos', label: 'Photos', href: '/\\evil.example' }] }, { checklist: [{ id: 'Photos', label: 'Photos' }] }, { checklist: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }]) {
       const res = await v1('PATCH', { authorization: `Bearer ${admin}` }, { handover });
       expect(res.status, JSON.stringify(handover).slice(0, 80)).toBe(400);
     }
