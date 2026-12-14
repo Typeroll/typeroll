@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / 'packages/mcp-server/workspace-templates/scripts/typeroll'
 sys.path.insert(0, str(ROOT))
+import content_changes
 import css_report
 import inventory
 import media_fit
@@ -583,9 +584,35 @@ class Migration(unittest.TestCase):
             self.assertIn('/about/', browse.call_args.args[1])
         report = {'launch_ready': True, 'issues': [], 'warnings': [{'id': 'w', 'detail': 'Look'}]}
         with patch.object(trlib, 'call', return_value=report):
+            with self.assertRaisesRegex(migration.StepError, 'content change log is empty'):
+                migration.handover()
+            content_changes.add('/about/', 'corrected', 'A typing error', 'Abuot', 'About')
+            # An accepted difference on every page needs a row for the whole site.
+            with self.assertRaisesRegex(migration.StepError, r'\* has an accepted difference'):
+                migration.handover()
+            content_changes.add('*', 'left_out', 'The old videos', why='The owner asked for it')
             self.assertTrue(migration.handover())
+        self.assertIn('| 1 | /about/ | A typing error | Abuot | About |  |', (migration.folder() / 'content-changes.md').read_text())
         self.assertIn('- w: Look', (migration.folder() / 'handover.md').read_text())
         self.assertTrue(all(row['done'] for row in migration.status()))
+
+    def test_content_change_log_keeps_rows_and_names_what_is_missing(self):
+        self.assertEqual(len(content_changes.problems()), 1)
+        content_changes.none('Compared word for word')
+        self.assertEqual(content_changes.problems(), [])
+        self.assertIn('Nothing was changed. Compared word for word', content_changes.write().read_text())
+        self.assertEqual(content_changes.add('/a/', 'check', 'Old price | 2019'), 1)
+        self.assertEqual(content_changes.add('/a/', 'check', 'Old price | 2019'), 1)
+        self.assertIn('Old price \\| 2019', content_changes.write().read_text())
+        with self.assertRaisesRegex(migration.StepError, 'The log has 1 changes'):
+            content_changes.none('Nothing')
+        migration.write_json(migration.folder() / 'accepted.json', {'/b/': ['text missing'], '/a/': ['images']})
+        self.assertEqual(content_changes.problems(), ['/b/ has an accepted difference that is not in the content change log'])
+        for bad in (('a', 'check', 'x'), ('/a/', 'other', 'x'), ('/a/', 'check', ' ')):
+            with self.assertRaises(migration.StepError):
+                content_changes.add(*bad)
+        content_changes.remove(1)
+        self.assertEqual(len(content_changes.load()['changes']), 0)
 
     def test_css_report_groups_findings_and_wants_reasons(self):
         answers = {'read_site_settings': {'settings': {'custom_css': '.a{color:#123456}'}},
