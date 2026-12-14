@@ -62,6 +62,39 @@ export async function readDelivery(scope: MailScope, id: string): Promise<Delive
   return receipt?.installationId === scope.installationId ? receipt : null;
 }
 
+/** The receipt id of an idempotency key: it digests the Organization and site the mail was sent from. */
+export const deliveryId = (scope: MailScope, key: string) => hash(JSON.stringify([scope.orgId, scope.siteId, scope.installationId, key]));
+
+/**
+ * Every receipt id the key may have had on this site, the current one first.
+ * Receipts keep their ids when a transfer moves the site, so a site moved by a
+ * transfer also derives the ids from the identities it had before
+ * (`Site.transferred_from`), as isSuppressedRecipient does for suppressions.
+ */
+export async function deliveryIds(scope: MailScope, key: string): Promise<string[]> {
+  const site = await getStore().getDoc<Site>(paths.site(scope.orgId, scope.siteId));
+  const ids = [deliveryId(scope, key)];
+  for (const before of [...site?.transferred_from ?? []].reverse()) {
+    if (typeof before?.org_id !== 'string' || typeof before.site_id !== 'string') continue;
+    const id = deliveryId({ ...scope, orgId: before.org_id, siteId: before.site_id }, key);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+async function firstDelivery(scope: MailScope, ids: string[]): Promise<DeliveryReceipt | null> {
+  for (const id of ids) {
+    const receipt = await readDelivery(scope, id);
+    if (receipt) return receipt;
+  }
+  return null;
+}
+
+/** The receipt of an idempotency key on this site, also one sent before the site was transferred here. */
+export async function readDeliveryByKey(scope: MailScope, key: string): Promise<DeliveryReceipt | null> {
+  return firstDelivery(scope, await deliveryIds(scope, key));
+}
+
 /** One durable reservation, one sender. Uncertain sends are never reclaimed by a timer. */
 export async function sendApplicationEmail(scope: MailScope,
   input: { idempotency_key: string; to: string; subject: string; text: string; format?: EmailBodyFormat; calendar?: EmailMessage['calendar'] },
@@ -79,7 +112,8 @@ export async function sendApplicationEmail(scope: MailScope,
   const configuration = await readSiteEmailConfiguration(scope.orgId, scope.siteId);
   if (!configuration.connector) throw new DeliveryError('Site email delivery is not configured', 409);
   const connector = configuration.connector, bulk = dependencies.category === 'bulk';
-  const id = hash(JSON.stringify([scope.orgId, scope.siteId, scope.installationId, input.idempotency_key]));
+  // A key used before the site was transferred here finds that receipt, never a second send.
+  const ids = await deliveryIds(scope, input.idempotency_key), id = ids[0]!;
   const path = receiptPath(scope, id);
   const fingerprint = hash(JSON.stringify([input.to.trim().toLowerCase(), input.subject, input.text, ...(input.calendar ? [input.calendar] : []), ...(dependencies.forwarding ? [dependencies.forwarding] : []), ...(linked ? ['format:linked_text'] : []), ...(bulk ? ['category:bulk', dependencies.deliveryGroup ?? null] : [])]));
   const recipient = hash(`${scope.orgId}\0${scope.siteId}\0${input.to.trim().toLowerCase()}`);
@@ -93,7 +127,7 @@ export async function sendApplicationEmail(scope: MailScope,
     status: 'dispatching', attempts: 0, created_at: now, updated_at: now, events: [] };
   let reserved = false;
   for (let attempt = 0; attempt < 8; attempt++) {
-    const existing = await readDelivery(scope, id);
+    const existing = await firstDelivery(scope, ids);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new DeliveryError('idempotency_key was already used for a different message', 409);
       return existing;

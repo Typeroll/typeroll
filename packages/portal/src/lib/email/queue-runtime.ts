@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret, isSecretCryptoConfigured } from '../secre
 import { resolveExtensionVersion } from '../extensions/resolution';
 import { callContractApp } from '../extensions/contract-calls';
 import { extensionIssuer } from '../extensions/auth';
-import { DeliveryError, isSuppressedRecipient, readDelivery, sendApplicationEmail, type MailScope } from './delivery';
+import { DeliveryError, isSuppressedRecipient, readDelivery, readDeliveryByKey, sendApplicationEmail, type MailScope } from './delivery';
 import { ApplicationEmailQueues, EmailQueueError, emailQueuePath, type QueueDependencies, type ApplicationEmailQueue } from './queue';
 import { queueOptoutPath, queueRecipientDigest } from './optouts';
 import { readSiteEmailConfiguration } from './configuration';
@@ -88,6 +88,7 @@ export function applicationEmailQueues() {
       }
     },
     receipt: readDelivery,
+    receiptByKey: readDeliveryByKey,
   });
 }
 

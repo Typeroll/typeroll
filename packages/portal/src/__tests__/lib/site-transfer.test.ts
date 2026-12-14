@@ -378,6 +378,41 @@ describe('execution', () => {
     expect((await sharded.listDocs<Site>(paths.sites(TARGET))).map(site => site.id)).toEqual([SITE]);
     expect((await sharded.listDocs<Site>(paths.sites(SOURCE))).map(site => site.id)).toEqual([]);
   });
+
+  it('keeps application mail idempotent across the move: a repeated key finds its receipt, a new key sends', async () => {
+    await seed();
+    const s = await store();
+    await s.setDoc(paths.integrations(SOURCE, SITE), { email: { type: 'ses', from: 'Shop <mail@shop.example.test>', config: {} } });
+    const { sendApplicationEmail, readDeliveryByKey, deliveryId, isSuppressedRecipient } = await import('../../lib/email/delivery');
+    const send = vi.fn().mockResolvedValue({ ok: true, id: 'ses-1' });
+    const message = { idempotency_key: 'order-confirmation-0001', to: 'buyer@example.test', subject: 'Your order', text: 'Thank you' };
+    const before = { orgId: SOURCE, siteId: SITE, installationId: 'inst-1' };
+    const sent = await sendApplicationEmail(before, message, { send });
+    expect(send).toHaveBeenCalledTimes(1);
+
+    const t = await tokens();
+    const created = await propose(t.owner);
+    expect((await acceptAndFinish(t.towner, created.json.transfer.id)).status).toBe(200);
+
+    const after = { orgId: TARGET, siteId: SITE, installationId: 'inst-1' };
+    // The receipt moved under its old id, which the target's own derivation does not produce.
+    expect(deliveryId(after, message.idempotency_key)).not.toBe(sent.id);
+    expect(await s.getDoc(`${paths.site(TARGET, SITE)}/mail_deliveries/${sent.id}`)).not.toBeNull();
+    // The app repeats the same key in the target: the moved receipt answers, nothing is sent again.
+    const repeated = await sendApplicationEmail(after, message, { send });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(repeated).toMatchObject({ id: sent.id, status: 'accepted', orgId: TARGET, siteId: SITE });
+    expect(await readDeliveryByKey(after, message.idempotency_key)).toMatchObject({ id: sent.id });
+    // The same key with a different message is still refused, as before the move.
+    await expect(sendApplicationEmail(after, { ...message, text: 'Changed' }, { send })).rejects.toMatchObject({ status: 409 });
+    // A new key to the same recipient sends: nothing is suppressed by the move.
+    expect(await isSuppressedRecipient(after, message.to)).toBe(false);
+    const fresh = await sendApplicationEmail(after, { ...message, idempotency_key: 'order-confirmation-0002' }, { send });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(fresh).toMatchObject({ id: deliveryId(after, 'order-confirmation-0002'), status: 'accepted' });
+    // Another installation's identical key never borrows this receipt.
+    expect(await readDeliveryByKey({ ...after, installationId: 'inst-2' }, message.idempotency_key)).toBeNull();
+  });
 });
 
 describe('races and the steps after the copy', () => {
