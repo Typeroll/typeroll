@@ -9,7 +9,7 @@ import { MAIN_VERSION_ID, paths, type ExtensionInstallation, type ExtensionManif
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION,
-  type AccessProviderMethods, type AccessResult, type PersonAccess,
+  type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
 } from '../../lib/access-provider/contract';
 
 const mocks = vi.hoisted(() => ({ session: vi.fn() }));
@@ -38,7 +38,7 @@ const SCOPES: ExtensionScope[] = ['content:read', 'submissions:read', 'forms:int
 
 let granted: string[] = [];
 const service: AccessProviderMethods = {
-  describe: vi.fn(async () => ({ ok: true as const, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null } })),
+  describe: vi.fn(async (): Promise<AccessResult<AccessProviderDescription>> => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null } })),
   signedIn: vi.fn(async () => ({ ok: true as const, value: { stored: true } })),
   access: vi.fn(async (): Promise<AccessResult<PersonAccess>> => ({ ok: true, value: { organizations: [
     { id: ORG, name: 'Acme', role: 'admin', groups: [{ id: 'default', name: 'default', default: true, internal: true, capabilities: granted as never }] },
