@@ -12,7 +12,7 @@ import {
 } from '../../lib/access-provider/contract';
 import {
   NAVIGATION_CACHE_MS, NAVIGATION_FAILURE_MS, _resetNavigationForTests, allowNavigationScript, checkNavigationAnswer, checkNavigationScript,
-  escapeJsonForHtml, navigationContext, renderNavigation, sharedNavigation, withScriptSource,
+  escapeJsonForHtml, navigationContext, navigationScript, pageNavigation, renderNavigation, sharedNavigation, withScriptSource,
 } from '../../lib/access-provider/navigation';
 
 const INTEGRITY = 'sha384-U8w+1KN8RhkwStF79LLjAnLsdfOksPRqlH65do5uXBnya/jOnJOjJic7Hz7pQgOw';
@@ -230,6 +230,24 @@ describe('asking the provider', () => {
     await bind(service);
     expect(await sharedNavigation({ user_id: 'u1' })).toBeNull();
     expect(service.navigation).not.toHaveBeenCalled();
+  });
+});
+
+describe('a provider bound only to link people (ACCESS_PROVIDER_MODE=link)', () => {
+  it('draws no shared navigation and leaves the script policy alone', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    try {
+      const service = provider();
+      await bind(service);
+      expect(await navigationScript()).toBeNull();
+      expect(await sharedNavigation({ user_id: 'u1' })).toBeNull();
+      expect(await pageNavigation('u1', { orgId: 'acme' })).toBeNull();
+      const html = new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': "script-src 'self' blob:" } });
+      expect((await allowNavigationScript('/app', html)).headers.get('content-security-policy')).toBe("script-src 'self' blob:");
+      expect(service.navigation).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
