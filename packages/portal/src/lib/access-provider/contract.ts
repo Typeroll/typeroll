@@ -30,6 +30,12 @@
 // notify, who may change DNS, whose API key this is. It is not an access
 // decision; Core decides access only with `access`.
 //
+// Optional within version 1: a provider that also draws a navigation shared
+// by several products describes its script (`describe().navigation`) and
+// answers `navigation` for a person and the Organization and group of the
+// page; Core renders it at the top of its signed-in pages. Without them Core
+// shows only its own navigation.
+//
 // Every value crossing the binding is plain data. Every method answers with
 // an envelope instead of throwing, because Workers RPC keeps only an error's
 // message: `{ ok: true, value }` or `{ ok: false, error }`.
@@ -160,6 +166,51 @@ export interface AccessProviderDescription {
   name: string;
   /** Where people manage members, invitations and roles. HTTPS. */
   manage_url: string | null;
+  /**
+   * Optional (version 1 without it is complete): the script of a shared top navigation, drawn by `navigation`
+   * answers. Absent or null: Core shows only its own navigation.
+   */
+  navigation?: AccessNavigationScript | null;
+}
+
+/**
+ * A navigation script Core loads on its signed-in pages, with Subresource Integrity, when `navigation` answers.
+ * Serve each version byte for byte unchanged; a change is a new URL with a new integrity value.
+ */
+export interface AccessNavigationScript {
+  /** `https:` (an `http:` loopback address only while the portal itself runs on one). Its origin joins Core's `script-src`. */
+  script_url: string;
+  /** Subresource Integrity of the script: `sha256-`, `sha384-` or `sha512-` and the base64 digest, e.g. `sha384-…`. */
+  integrity: string;
+  /** The custom element the script defines, e.g. `acme-nav`: lower-case, starting with a letter, with a hyphen. */
+  element: string;
+}
+
+/** Whose navigation, on a page of which Organization and access group. */
+export interface AccessNavigationQuery extends AccessPerson {
+  /** The Organization of the page: the open Site's, otherwise the person's current Organization. Absent: none. */
+  organization_id?: string;
+  /** The open Site's access group (its `access_group`, else the Organization's default group). Absent: no Site, or not known. */
+  group_id?: string;
+}
+
+/** A plain link Core renders inside the element: shown before the script draws, and without JavaScript. */
+export interface AccessNavigationLink {
+  label: string;
+  /** `https:` or a path on Core's own origin (`/…`). */
+  url: string;
+}
+
+export interface AccessNavigation {
+  /** What the element reads: Core writes it, as JSON, into a `<script type="application/json">` child of the element. */
+  data: unknown;
+  /**
+   * Further attributes of the element: lower-case names with hyphens (not `on…`, `style`, `id`, `class`, `slot`,
+   * `is`, `part`, `nonce` or other global behaviour attributes), values text or URL templates the script fills in.
+   */
+  attributes?: Record<string, string>;
+  /** The element's fallback links, in order. May be empty. */
+  fallback: AccessNavigationLink[];
 }
 
 export interface AccessProviderError {
@@ -190,6 +241,14 @@ export interface AccessProviderMethods {
    * `sign_in_required` until they sign in again. Idempotent; Core does not remove the link unless it succeeds.
    */
   forget(person: AccessPerson): Promise<AccessResult<{ forgotten: boolean }>>;
+  /**
+   * Optional: the shared navigation for a person on a page of an Organization and group (AccessNavigationQuery),
+   * drawn by `describe().navigation`. Core keeps an answer up to a minute and shows its own navigation instead
+   * of a refusal, a failure, a slow or an invalid answer.
+   */
+  navigation?(query: AccessNavigationQuery): Promise<AccessResult<AccessNavigation>>;
 }
 
 export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access', 'members', 'forget'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
+/** Methods a version 1 provider may leave out. */
+export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;

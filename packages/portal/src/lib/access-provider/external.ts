@@ -182,6 +182,7 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       peopleCache.set(key, { expires: Date.now() + ACCESS_CACHE_MS, value });
       return value;
     },
+    defaultGroup: async (userId, orgId) => (await organizationOf(userId, orgId))?.groups.find(group => group.default)?.id ?? null,
     forget: async userId => {
       if (!ID.test(userId)) return;
       let result: AccessResult<{ forgotten: boolean }>;

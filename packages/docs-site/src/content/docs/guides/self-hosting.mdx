@@ -438,7 +438,7 @@ alike, which calls the REST API.
 
 ### The contract
 
-The entrypoint implements five methods. Every answer is an envelope,
+The entrypoint implements five methods, and optionally a sixth. Every answer is an envelope,
 `{ ok: true, value }` or `{ ok: false, error: { code, status, message,
 retryable? } }`; return refusals rather than throwing them, since an error
 crossing a service binding keeps only its message. The types are in
@@ -452,6 +452,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                           |
 | `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                        |
 | `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                 |
+| `navigation(query)`   | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                    |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -566,6 +567,81 @@ The Organization's collection (templates, sections, packages) belongs to the
 whole Organization: everyone who may use it sees every entry, whichever
 group's Site it was saved from. Lists of Sites, such as the sources a new Site
 can start from, show only the Sites the person may open.
+
+### Shared navigation (optional)
+
+A provider that runs several products can draw one top navigation across
+them (a product switcher, the Organization and group, the person's account)
+at the top of Typeroll's signed-in pages. Browsers share no cookies between
+products, so Typeroll asks for the navigation server-side and renders it; the
+provider's script only draws what is already in the page. It is optional
+within contract version 1: without it Typeroll shows only its own navigation.
+
+`describe()` names the script:
+
+```json
+{
+  "navigation": {
+    "script_url": "https://accounts.example.com/nav/1.js",
+    "integrity": "sha384-…",
+    "element": "acme-nav"
+  }
+}
+```
+
+- `script_url` is `https:` (an `http:` loopback address works only while the
+  portal itself runs on one). Typeroll adds its origin to the `script-src` of
+  its signed-in pages (`/app…`) while the description names a valid script,
+  and to nothing else.
+- `integrity` is the script's Subresource Integrity value (`sha256-`,
+  `sha384-` or `sha512-` and the base64 digest). Serve each version byte for
+  byte unchanged and give a changed script a new URL.
+- `element` is the custom element the script defines: lower-case, starting
+  with a letter and containing a hyphen.
+
+For every signed-in page Typeroll calls `navigation({ user_id,
+organization_id?, group_id? })`: the page's Organization (the open Site's,
+otherwise the person's current Organization) and, with a Site open, its access
+group (its `access_group`, otherwise the Organization's default group as the
+person's `access` answer names it). The answer:
+
+| Field        | Meaning                                                                                                                                                                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data`       | Any JSON (at most 64 KB) the element reads. Typeroll writes it into a `<script type="application/json">` child, with `<`, `>`, `&`, U+2028 and U+2029 escaped.                                                                                                                                           |
+| `attributes` | Optional attributes of the element, at most 20: lower-case names with hyphens (not `on…`, `style`, `id`, `class`, `slot`, `is`, `part`, `nonce`, `tabindex` or other global behaviour attributes) and text values, for example URL templates; `javascript:`, `data:` and `vbscript:` values are refused. |
+| `fallback`   | Up to 20 links `{ label, url }` with `https:` or own-origin (`/…`) addresses, rendered inside the element as a `<nav>` named after the provider. They work before the script has drawn and without JavaScript.                                                                                           |
+
+Typeroll renders, above its own navigation:
+
+```html
+<script
+  src="https://accounts.example.com/nav/1.js"
+  integrity="sha384-…"
+  crossorigin="anonymous"
+  defer
+></script>
+<acme-nav organization-url="/app/switch?organization_id={organization_id}">
+  <script type="application/json">
+    {"version":1,…}
+  </script>
+  <nav aria-label="Example Accounts">
+    <a href="/app">Typeroll</a> ·
+    <a href="https://accounts.example.com/account">Account</a>
+  </nav>
+</acme-nav>
+```
+
+`GET /app/switch?organization_id=<id>` opens Typeroll in one of the
+person's Organizations (it selects it, like the Organization switcher, and
+shows its dashboard); use it for the element's Organization and group links.
+`group_id` is accepted and not used. An Organization the person does not work
+in leaves the selection unchanged.
+
+The navigation never holds up or fails a page. Typeroll keeps an answer for a
+minute per person, Organization and group. A refusal, a failure or an answer
+that is invalid in any part shows Typeroll's own navigation only and is asked
+again after 15 seconds; a page does not wait longer than 1.5 seconds for an
+answer, which is kept once it arrives.
 
 ### When the provider cannot answer
 

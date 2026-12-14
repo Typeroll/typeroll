@@ -96,6 +96,8 @@ export interface AccessDecisions {
   organizationPeople(orgId: string, options?: { group?: string; actingUserId?: string | null }): Promise<OrganizationPerson[]>;
   /** Core no longer links `userId` to the provider; resolves only when the provider has let go. */
   forget(userId: string): Promise<void>;
+  /** External only: the id of the Organization's default group as the person's access answer names it, or null. */
+  defaultGroup?(userId: string, orgId: string): Promise<string | null>;
 }
 
 let binding: (() => AccessProviderMethods | null | undefined) | null = null;

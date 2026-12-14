@@ -2,6 +2,7 @@ import { isPreviewHost, previewHostAllows, previewOriginConfig } from './lib/pre
 import { withAccessRequest, OrganizationAccessError } from './lib/organization-access';
 import { AccessProviderFailure, accessProviderFailureResponse } from './lib/access-provider/errors';
 import { AccessManagedExternally, managedResponse, membershipManagedResponse } from './lib/access-provider/managed';
+import { allowNavigationScript } from './lib/access-provider/navigation';
 import { requireCurrentDataSchema } from './lib/data-schema';
 import { defineMiddleware } from 'astro:middleware';
 import type { MiddlewareHandler } from 'astro';
@@ -173,7 +174,8 @@ const handleRequest = (async (context, next) => {
   }
 
   try {
-    const response = applyFramingPolicy(pathname, await withAccessRequest(context.request, next), isPreviewHost(context.url));
+    // A provider's shared navigation script may load on signed-in pages (lib/access-provider/navigation.ts).
+    const response = applyFramingPolicy(pathname, await allowNavigationScript(pathname, await withAccessRequest(context.request, next)), isPreviewHost(context.url));
     if (!isPreviewHost(context.url)) return response;
     // Preview capabilities are carried in signed URLs, never session cookies.
     const isolated = new Response(response.body, response);
