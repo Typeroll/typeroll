@@ -388,8 +388,15 @@ operation.
 
 If a person opens the installation from Typeroll and Typeroll receives no
 return within two minutes, while **Check again** finds an installation on an
-account they own, the diagnosis includes `setup_url_missing` (`who: publisher`)
-as a note that does not change the outcome or the primary action. The card
+account they own that GitHub created or updated after they started (its
+`created_at` or `updated_at`), the diagnosis includes `setup_url_missing`
+(`who: publisher`) as a note that does not change the outcome or the primary
+action. An account that already had the App gets no note: GitHub never returns
+for it, whatever the Setup URL. Neither does a check after a return without
+Typeroll's state (`installation_returned` with `installation_id`), which shows
+that GitHub calls the Setup URL. Such a check also keeps the accounts the
+person's sign-in showed for later checks; it can only add an account they prove
+they own. The card
 checks again on page load and when the tab regains focus, at most once per 10
 seconds, while the person's GitHub identity is trusted and the connection is
 not connected. `GET /api/orgs/publishing` returns `github_attempt`
