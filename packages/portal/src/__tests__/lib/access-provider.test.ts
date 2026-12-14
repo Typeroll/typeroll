@@ -472,6 +472,24 @@ describe('forgetting a person', () => {
     const { accessProviderDescription } = await import('../../lib/access-provider');
     expect(await accessProviderDescription()).toBeNull();
   });
+
+  it('keeps only an https: management address, for every page and response that links to it', async () => {
+    const { accessProviderDescription } = await import('../../lib/access-provider');
+    const { managedResponse } = await import('../../lib/access-provider/managed');
+    for (const [manage_url, expected] of [
+      ['javascript:alert(1)', null], ['JAVASCRIPT:alert(1)', null], ['data:text/html,<script>1</script>', null],
+      ['http://accounts.example.test/people', null], ['//accounts.example.test/people', null], ['https://', null],
+      ['https://accounts.example.test/people', 'https://accounts.example.test/people'],
+    ] as const) {
+      const { service } = fakeProvider(() => organizations());
+      service.describe = async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url } });
+      await bind(service);
+      expect((await accessProviderDescription())?.manage_url).toBe(expected);
+      const page = await (await managedResponse(new URL('https://portal.example.test/app/settings/members'))).text();
+      expect(page.includes('Open Example Accounts')).toBe(expected !== null);
+      expect(page).not.toContain('javascript:');
+    }
+  });
 });
 
 describe('failure responses', () => {

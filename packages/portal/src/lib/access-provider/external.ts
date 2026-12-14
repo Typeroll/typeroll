@@ -56,16 +56,24 @@ export function forgetCachedAccess(userId: string): void {
   cache.delete(userId);
 }
 
+/** A management address Typeroll links to: `https:` only, so a provider's answer never becomes a `javascript:` or other non-web link. */
+function safeManageUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^https:\/\//i.test(value)) return null;
+  try { return new URL(value).protocol === 'https:' ? value : null; } catch { return null; }
+}
+
 /**
  * The provider's name and management address for notices, or null when it does not say. A successful answer
- * is kept for the isolate; a failure is asked again next time.
+ * is kept for the isolate; a failure is asked again next time. `manage_url` is checked here, once, for every
+ * page and response that links to it: anything but an `https:` address reads as null.
  */
 export function externalAccessDescription(service: AccessProviderMethods): Promise<AccessProviderDescription | null> {
   if (description?.service !== service) {
     const entry: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } = {
       service,
       value: Promise.resolve().then(() => service.describe()).then(result =>
-        result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION ? result.value : null)
+        result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION
+          ? { ...result.value, manage_url: safeManageUrl(result.value.manage_url) } : null)
         .catch(() => null)
         .then(value => {
           if (value === null && description === entry) description = null;

@@ -55,7 +55,8 @@ export async function membershipManagedResponse(url: URL): Promise<Response | nu
 
 export async function managedResponse(url: URL, api = url.pathname.startsWith('/api/')): Promise<Response> {
   const provider = await accessProviderDescription();
-  const manageUrl = provider?.manage_url && /^https:\/\//.test(provider.manage_url) ? provider.manage_url : null;
+  // Checked once where the description is read (externalAccessDescription): `https:` or null.
+  const manageUrl = provider?.manage_url ?? null;
   const message = provider?.name ? `Members, invitations and roles are managed in ${provider.name}.` : ACCESS_MANAGED_MESSAGE;
   const headers = { 'Cache-Control': 'no-store' };
   if (api) {
