@@ -15,7 +15,8 @@
 //   GITHUB_SIGNIN_CLIENT_ID/_SECRET  enables "Continue with GitHub"
 //   OIDC_SIGNIN_ISSUER, OIDC_SIGNIN_CLIENT_ID, OIDC_SIGNIN_CLIENT_SECRET
 //                                enable "Continue with <OIDC_SIGNIN_NAME>"
-//                                (OIDC_SIGNIN_PROVIDER_ID, OIDC_SIGNIN_DISCOVERY_URL)
+//                                (OIDC_SIGNIN_PROVIDER_ID, OIDC_SIGNIN_DISCOVERY_URL,
+//                                OIDC_SIGNIN_SCOPES, OIDC_SIGNIN_RESOURCE)
 //   AUTH_PASSWORD_SIGNUP=off     no new password accounts
 //   AUTH_PASSWORD_SIGNIN=off     no password sign-in, sign-up, reset or change
 //   ACCOUNT_EMAIL                provider for confirmation and reset mail
@@ -28,6 +29,7 @@ import { genericOAuth, type GenericOAuthConfig } from 'better-auth/plugins/gener
 import { createRemoteJWKSet } from 'jose';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
+import { handOverProviderSignIn } from '../access-provider/sign-in';
 import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt } from './firebase-scrypt';
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
@@ -42,6 +44,11 @@ const EXISTING_SIGNUP_NOTICE_WINDOW_MS = 60 * 60 * 1000;
 /** Every request waits for provider discovery when the instance starts; see externalOidc. */
 const OIDC_DISCOVERY_TIMEOUT_MS = 5_000;
 const OIDC_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Always requested from an OpenID Connect provider. */
+const BASE_OIDC_SCOPES = ['openid', 'profile', 'email'];
+/** RFC 6749 scope-token characters. */
+const OIDC_SCOPE = /^[\x21\x23-\x5B\x5D-\x7E]{1,64}$/;
+
 /** Provider ids that already mean something to Better Auth or the portal. */
 const RESERVED_PROVIDER_IDS = new Set(['credential', 'email', 'github']);
 
@@ -56,6 +63,10 @@ export interface OidcSignInConfig {
   discoveryUrl: string;
   clientId: string;
   clientSecret: string;
+  /** Scopes requested besides `openid profile email` (OIDC_SIGNIN_SCOPES), e.g. `offline_access`. */
+  extraScopes?: string[];
+  /** RFC 8707 resource indicator sent with the authorization and token requests (OIDC_SIGNIN_RESOURCE). */
+  resource?: string;
 }
 
 /** Which password routes the deployment offers. Both on by default. */
@@ -103,7 +114,14 @@ export function oidcSignInConfig(env: Record<string, string | undefined> = proce
   for (const [name, value] of [['OIDC_SIGNIN_ISSUER', issuer], ['OIDC_SIGNIN_DISCOVERY_URL', discoveryUrl]] as const) {
     if (!isSecureUrl(value)) throw new Error(`${name} must be an https URL`);
   }
-  return { providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret };
+  const extraScopes = [...new Set((env.OIDC_SIGNIN_SCOPES ?? '').split(/[\s,]+/).filter(Boolean))].filter(scope => !BASE_OIDC_SCOPES.includes(scope));
+  if (extraScopes.some(scope => !OIDC_SCOPE.test(scope))) throw new Error('OIDC_SIGNIN_SCOPES must be scope names separated by spaces or commas');
+  const resource = env.OIDC_SIGNIN_RESOURCE?.trim() || undefined;
+  if (resource !== undefined && (!isSecureUrl(resource) || new URL(resource).hash)) throw new Error('OIDC_SIGNIN_RESOURCE must be an https URL without a fragment');
+  return {
+    providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret,
+    ...(extraScopes.length ? { extraScopes } : {}), ...(resource ? { resource } : {}),
+  };
 }
 
 /**
@@ -267,12 +285,18 @@ export function portalAuthOptions(config: PortalAuthConfig) {
           before: async (account, ctx) => {
             if (account.providerId === 'credential') return;
             if (ctx) await claimUnconfirmedAccount(ctx.context.internalAdapter, store, String(account.userId));
+            // An external access provider receives the sign-in's tokens before they are dropped.
+            await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
             return { data: withoutProviderTokens(account) };
           },
         },
         update: {
-          // Every provider sign-in brings fresh tokens; none is kept.
-          before: async account => ({ data: withoutProviderTokens(account) }),
+          // Every provider sign-in brings fresh tokens; none is kept (an
+          // external access provider receives them first).
+          before: async (account, ctx) => {
+            await handOverProviderSignIn(config.oidc?.providerId, account, ctx as never);
+            return { data: withoutProviderTokens(account) };
+          },
         },
       },
       session: {
@@ -416,8 +440,10 @@ function externalOidc(oidc: OidcSignInConfig, discoveryTimeoutMs: number) {
     clientId: oidc.clientId,
     clientSecret: oidc.clientSecret,
     tokenEndpointAuth: { method: 'client_secret_basic' },
-    scopes: ['openid', 'profile', 'email'],
+    scopes: [...BASE_OIDC_SCOPES, ...(oidc.extraScopes ?? [])],
     pkce: true,
+    // RFC 8707: the provider issues the access token for this resource.
+    ...(oidc.resource ? { authorizationUrlParams: { resource: oidc.resource }, tokenUrlParams: { resource: oidc.resource } } : {}),
   };
   const plugin = genericOAuth({ config: [config] });
   const init = plugin.init;

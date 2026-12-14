@@ -4,6 +4,7 @@ import LoginForm from '../components/LoginForm.tsx';
 import { isDevAuthEnabled, isAccountSignInConfigured, getSessionIdentity } from '../lib/auth';
 import { githubSignInConfigured, oidcSignInConfig, passwordSignInConfig } from '../lib/identity/portal-auth';
 import { oauthErrorMessage } from '../lib/auth-errors';
+import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
 
 // If already signed in, send where they need to go.
@@ -11,7 +12,12 @@ import { safeReturnPath } from '../lib/return-path';
 // sessions (no org yet) go to onboarding; full sessions go to the app,
 // or back to the application page that asked them to sign in again.
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
-const session = await getSessionIdentity(Astro.cookies);
+// A session whose access an external access provider cannot check (it asks
+// for a new sign-in) stays here, on the sign-in form, instead of looping.
+const session = await getSessionIdentity(Astro.cookies).catch(error => {
+  if (error instanceof AccessProviderFailure) return null;
+  throw error;
+});
 if (session && !session.emailVerified) return Astro.redirect(`/verify-email${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 if (session) return Astro.redirect(session.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 

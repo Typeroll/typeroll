@@ -19,6 +19,7 @@ import { apiError, isApiSiteOwner, type ApiContext } from '../../api-auth';
 import { getStore } from '../../datastore';
 import { requireApiSiteCapability, requireSiteCapability } from '../../site-authority';
 import { readSiteMember } from '../../site-member-access';
+import { accessDecisions } from '../../access-provider';
 
 export interface SiteDnsActor {
   kind: 'org_member' | 'site_member' | 'key' | 'platform_admin';
@@ -37,7 +38,12 @@ export interface SiteDnsActor {
 const SHARE_REFUSED = 'DNS records are managed by the organization that owns this site and by people it gives DNS access. A shared site does not include DNS.';
 const ROLE_REFUSED = 'Only owners and administrators of the organization, and people given DNS access to this site, manage its DNS records.';
 
-async function member(orgId: string, userId: string): Promise<Member | null> {
+async function member(orgId: string, userId: string): Promise<Pick<Member, 'role' | 'email'> | null> {
+  // With an external access provider the role is the provider's (lib/access-provider); it keeps no address here.
+  if (!accessDecisions().managesMembership) {
+    const role = await accessDecisions().organizationRole(userId, orgId);
+    return role ? { role, email: undefined as unknown as string } : null;
+  }
   return getStore().getDoc<Member>(`${paths.members(orgId)}/${userId}`);
 }
 

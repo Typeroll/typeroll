@@ -3,6 +3,7 @@ import { isOrganizationRole, paths, type Member, type Organization, type MemberR
 import type { Session } from './auth';
 import { getStore } from './datastore';
 import { portalCookiesSecure } from './local-e2e';
+import { accessDecisions } from './access-provider';
 
 const COOKIE = 'typeroll_organization';
 const validSegment = (value: unknown): value is string =>
@@ -11,8 +12,13 @@ const indexPath = (userId: string) => `user_organizations/${encodeURIComponent(u
 
 export interface OrganizationChoice { id: string; name: string; role: MemberRole }
 
-/** The index only discovers candidates; the member document grants access. */
-export async function organizationMembership(userId: string, orgId: string): Promise<OrganizationChoice | null> {
+/** The person's membership of an Organization, from the access decisions in effect (lib/access-provider). */
+export function organizationMembership(userId: string, orgId: string): Promise<OrganizationChoice | null> {
+  return accessDecisions().organization(userId, orgId);
+}
+
+/** Built-in: the index only discovers candidates; the member document grants access. */
+export async function builtInOrganizationMembership(userId: string, orgId: string): Promise<OrganizationChoice | null> {
   if (!validSegment(orgId) || !validSegment(userId)) return null;
   const store = getStore();
   const [org, member] = await Promise.all([
@@ -24,6 +30,8 @@ export async function organizationMembership(userId: string, orgId: string): Pro
 }
 
 export async function rememberOrganization(userId: string, orgId: string): Promise<void> {
+  // The index belongs to Core's own memberships; an external provider keeps none here.
+  if (!accessDecisions().managesMembership) return;
   if (await organizationMembership(userId, orgId)) {
     // Backup traversal visits real parent documents before their subcollections.
     await getStore().createDocIfMissing(`user_organizations/${encodeURIComponent(userId)}`, { schema_version: 1 });
@@ -40,11 +48,17 @@ export async function indexedOrganizationIds(userId: string): Promise<string[]> 
   return (await getStore().listDocs(indexPath(userId))).map(entry => entry.id).filter(validSegment);
 }
 
-export async function listOrganizations(session: Session): Promise<OrganizationChoice[]> {
+/** The Organizations the person works in, from the access decisions in effect. */
+export function listOrganizations(session: Session): Promise<OrganizationChoice[]> {
+  return accessDecisions().organizations({ userId: session.userId, orgId: session.orgId });
+}
+
+/** Built-in: the person's indexed Organizations whose member document still grants access. */
+export async function builtInListOrganizations(session: Pick<Session, 'userId' | 'orgId'>): Promise<OrganizationChoice[]> {
   // Existing accounts discover their original claim-based organization lazily.
   if (session.orgId) await rememberOrganization(session.userId, session.orgId);
   const entries = await getStore().listDocs(indexPath(session.userId));
-  const choices = await Promise.all(entries.map((entry) => organizationMembership(session.userId, entry.id)));
+  const choices = await Promise.all(entries.map((entry) => builtInOrganizationMembership(session.userId, entry.id)));
   return choices.filter((choice): choice is OrganizationChoice => choice !== null)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }

@@ -33,6 +33,8 @@ export interface SiteAuthority {
   access: SiteAccessKind;
   permission: SharePermission;
   site_member?: SiteMemberGrant | null;
+  /** Granted by an external access provider (lib/access-provider): exactly these, whatever the permission. */
+  granted_capabilities?: SiteCapability[] | null;
 }
 
 const ALL: ReadonlySet<SiteCapability> = new Set(SITE_CAPABILITIES);
@@ -41,6 +43,7 @@ const FORMS_ONLY: ReadonlySet<SiteCapability> = new Set(['forms']);
 /** The capabilities a caller holds on the site. */
 export function siteCapabilities(authority: SiteAuthority): ReadonlySet<SiteCapability> {
   if (authority.access === 'site_member') return new Set(authority.site_member?.capabilities ?? []);
+  if (authority.granted_capabilities) return new Set(authority.granted_capabilities);
   if (authority.permission === 'admin') return ALL;
   return FORMS_ONLY;
 }
@@ -101,7 +104,7 @@ export function requireApiSiteCapability(ctx: ApiContext, capability: SiteCapabi
 }
 
 /** The SiteAuthority of an API caller. */
-export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity'>): SiteAuthority {
+export function apiSiteAuthority(ctx: Pick<ApiContext, 'access' | 'permission' | 'siteMember' | 'extensionIdentity' | 'grantedCapabilities'>): SiteAuthority {
   const access: SiteAccessKind = ctx.extensionIdentity ? 'extension' : ctx.access ?? 'key';
-  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null };
+  return { access, permission: ctx.permission, site_member: ctx.siteMember ?? null, granted_capabilities: ctx.grantedCapabilities ?? null };
 }

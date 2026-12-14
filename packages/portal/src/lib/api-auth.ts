@@ -84,6 +84,8 @@ export interface ApiContext {
   access?: SiteAccessKind;
   /** A site member's role and capabilities (site-authority.ts). */
   siteMember?: SiteMemberGrant | null;
+  /** Site capabilities an external access provider granted (lib/access-provider); unset with built-in access. */
+  grantedCapabilities?: SiteCapability[];
 }
 
 /**
@@ -671,6 +673,7 @@ async function resolveApiKey(
 
   // Telemetry fire-and-forget. Failures here must NOT affect the response.
   void withoutRequestTiming(() => recordKeyUse(verified.orgId, verified.siteId, verified.prefix, clientIp(request)));
+  const grantedCapabilities = 'capabilities' in resolved ? (resolved as { capabilities?: SiteCapability[] }).capabilities : undefined;
 
   return {
     ok: true,
@@ -690,7 +693,14 @@ async function resolveApiKey(
       permission,
       design: personalGrant?.siteMember
         ? permission !== 'read' && personalGrant.siteMember.role === 'builder'
-        : siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
+        : typeof (resolved as { design?: boolean }).design === 'boolean'
+          // An external access provider's grant decides design work (lib/access-provider).
+          ? permission !== 'read' && (resolved as { design?: boolean }).design === true
+          : siteDesignAccess(permission, (resolved as { role?: MemberRole }).role),
+      ...(grantedCapabilities ? {
+        // A read-only token keeps only what reading allows.
+        grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
+      } : {}),
       request,
       path: new URL(request.url).pathname,
     },

@@ -15,6 +15,8 @@ import { deliverScheduledWork } from './lib/scheduling/worker';
 import { drainObjectOutbox, sweepScheduledObjects } from './lib/scheduling/sweep';
 import { createOperatorApi, type OperatorApiMethods } from './lib/operator-api';
 import { setSiteHostingRuntime, type SiteHostingMethods } from './lib/publishing/site-hosting';
+import { setAccessProviderRuntime } from './lib/access-provider';
+import type { AccessProviderMethods } from './lib/access-provider/contract';
 import { setLoopbackDispatch } from './lib/runtime/loopback';
 import { isPreviewHost, previewHostAllows } from './lib/preview-origin';
 import { withBackgroundTasks } from './lib/runtime/background-tasks';
@@ -49,6 +51,11 @@ registerSiteTransferHook('deployment', serviceSiteTransferHook(
   extensionIssuer,
 ));
 
+// Who may do what in which Organization and Site is decided by an external
+// access provider when the optional ACCESS_PROVIDER service is bound
+// (lib/access-provider); otherwise by Core's own members and roles.
+setAccessProviderRuntime(() => (env as unknown as { ACCESS_PROVIDER?: AccessProviderMethods }).ACCESS_PROVIDER ?? null);
+
 // A Worker cannot fetch its own hostname (Cloudflare answers 522), so
 // requests to the portal's own origin go through the self binding below.
 setLoopbackDispatch(request => (env as unknown as PortalEnv).SCHEDULER.fetch(request));
@@ -62,6 +69,8 @@ interface PortalEnv extends StoreEnv {
   SITE_HOSTING?: SiteHostingMethods;
   /** A deployment's site transfer hook service (lib/site-transfer/hooks.ts); absent on most deployments. */
   SITE_TRANSFER_HOOK?: SiteTransferHookService;
+  /** An external access provider (lib/access-provider/contract.ts); absent on most deployments. */
+  ACCESS_PROVIDER?: AccessProviderMethods;
   /** Self service binding to the `Scheduler` entrypoint below. */
   SCHEDULER: {
     deliver(delivery: ScheduledDelivery): Promise<void>;

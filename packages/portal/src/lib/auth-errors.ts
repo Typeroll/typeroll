@@ -17,6 +17,8 @@ export function authErrorMessage(error: unknown): string {
  */
 export function oauthErrorMessage(code: string | null, { provider = 'GitHub', passwordSignIn = true }: { provider?: string; passwordSignIn?: boolean } = {}): string | null {
   if (!code) return null;
+  if (code === 'access_sign_in_required') return 'Sign in again to continue: your access could not be checked with your current sign-in.';
+  if (code === 'access_provider_unavailable') return 'Your access cannot be checked right now. Please try again in a moment.';
   const github = provider === 'GitHub';
   if (code === 'unable_to_link_account' || code === 'account_not_linked') {
     if (github) return `An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;

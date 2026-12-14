@@ -33,6 +33,7 @@ import { importSitePackageIntoVersion, preparePackageImport, type PackageImportR
 import { assertNewSiteSource, type NewSiteImportOptions, type NewSiteSource, type SiteCopyExtra } from './packages/new-site-source';
 import type { PackageMediaIO } from './packages/package-media';
 import { PackageError } from './packages/package-zip';
+import { externalAccessActive } from './access-provider';
 
 export interface CreateSiteInput {
   /** Org that will own the new site. */
@@ -68,6 +69,8 @@ export interface CreateSiteInput {
   actor?: string;
   /** Tests: the media storage an import writes through. */
   media?: PackageMediaIO;
+  /** The access group decided by authorizeSiteCreation (lib/access.ts); required with an external access provider. */
+  accessGroup?: string | null;
 }
 
 export interface CreateSiteResult {
@@ -89,7 +92,13 @@ export interface CreateSiteResult {
  * A requested `id` is reserved exactly or not at all (SiteIdTakenError); an id
  * derived from the name gets a random suffix when it is taken.
  */
-export async function reserveSite(orgId: string, name: string, options: { id?: string; language?: string; publishingMode?: 'hosted'; kind?: 'demo' } = {}): Promise<{ siteId: string; site: Omit<Site, 'id'> }> {
+export async function reserveSite(orgId: string, name: string, options: { id?: string; language?: string; publishingMode?: 'hosted'; kind?: 'demo'; accessGroup?: string | null } = {}): Promise<{ siteId: string; site: Omit<Site, 'id'> }> {
+  // With an external access provider the creator's permission and the Site's
+  // group were decided before (lib/access.ts → authorizeSiteCreation); a
+  // caller that skipped that decision creates nothing.
+  if (options.accessGroup === undefined && externalAccessActive()) {
+    throw new Error('Site creation was not authorized by the access provider');
+  }
   const baseId = options.id || slugify(name) || generateDocId();
   const site: Omit<Site, 'id'> = {
     name,
@@ -100,6 +109,7 @@ export async function reserveSite(orgId: string, name: string, options: { id?: s
     media_id: randomMediaId(),
     hosting_adapter: 'cloudflare',
     ...(options.language ? { language: options.language } : {}),
+    ...(options.accessGroup ? { access_group: options.accessGroup } : {}),
     created_at: new Date().toISOString(),
   };
   const store = getStore();
@@ -141,7 +151,7 @@ export async function createSite(input: CreateSiteInput): Promise<CreateSiteResu
   const domain = input.domain?.trim() || undefined;
 
   const store = getStore();
-  const { siteId, site: reservedSite } = await reserveSite(input.orgId, name, { id: input.id, language: input.language, publishingMode: input.publishingMode, kind: input.kind });
+  const { siteId, site: reservedSite } = await reserveSite(input.orgId, name, { id: input.id, language: input.language, publishingMode: input.publishingMode, kind: input.kind, accessGroup: input.accessGroup });
   const hosted = reservedSite.publishing_mode === 'hosted';
 
   // Provision only after this request has atomically reserved a new site.
@@ -318,7 +328,7 @@ async function createSiteFromSource(input: CreateSiteInput, from: NonNullable<Cr
   const renderVersion = packageRenderVersion(pkg);
   const actor = input.actor ?? 'system';
 
-  const { siteId, site: reservedSite } = await reserveSite(orgId, name, { id: input.id, language, publishingMode: input.publishingMode, kind: input.kind });
+  const { siteId, site: reservedSite } = await reserveSite(orgId, name, { id: input.id, language, publishingMode: input.publishingMode, kind: input.kind, accessGroup: input.accessGroup });
   const hosted = reservedSite.publishing_mode === 'hosted';
   const site: Omit<Site, 'id'> = { ...reservedSite, hosting_adapter: 'cloudflare', created_at: new Date().toISOString() };
   const ctx = { orgId, siteId, versionId: MAIN_VERSION_ID };

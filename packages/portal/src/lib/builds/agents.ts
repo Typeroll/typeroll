@@ -1,6 +1,6 @@
 import { agentVersionReport } from './agent-version';
 import { randomBytes } from 'node:crypto';
-import { paths, isArchivedSite, type Member } from '@typeroll/shared';
+import { paths, isArchivedSite, type Member, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { ConnectionError } from '../publishing/connections';
 import { rateLimit } from '../rate-limit';
@@ -12,6 +12,7 @@ import { equalToken, buildTasksPath, type BuildTask } from './queue';
 import { sha256 } from './contract.mjs';
 import { buildInputPath, selectionPath, agentWrittenCachePaths, type BuildInput, type BuildSelection, type RenderCachePointer } from './state';
 import { normalizeLocalBuilds, siteUsesLocalBuilds, type LocalBuildSettings } from './local-builds';
+import { accessDecisions } from '../access-provider';
 
 /** An agent is online this long after its last heartbeat. */
 export const AGENT_ONLINE_MS = 30_000;
@@ -88,7 +89,13 @@ export async function readLocalBuilds(org: string): Promise<LocalBuildSettings> 
  * Organization without role enforcement: the Organization must enforce roles
  * and the member's role must carry the Site `admin` permission.
  */
-async function siteAdministratorByRole(org: string, userId: string): Promise<boolean> {
+async function siteAdministratorByRole(org: string, userId: string, siteId?: string): Promise<boolean> {
+  // With an external access provider, administering a Site is a grant on that Site (lib/access-provider).
+  if (!accessDecisions().managesMembership) {
+    if (!siteId) return false;
+    const site = await getStore().getDoc<Site>(paths.site(org, siteId));
+    return !!site && (await accessDecisions().organizationSite(userId, org, { ...site, id: siteId }))?.permission === 'admin';
+  }
   const access = await resolveOwnerOrgAccess(org, userId);
   // resolveOwnerOrgAccess names a role only when the Organization enforces roles.
   return access.role !== undefined && access.permission === 'admin';
@@ -105,7 +112,7 @@ export async function mayApproveBuildAgent(userId: string, org: string, siteId: 
   if (!membership) return false;
   if (['owner', 'admin'].includes(membership.role)) return siteId === null || !!await getStore().getDoc(paths.site(org, siteId));
   if (siteId === null || !await getStore().getDoc(paths.site(org, siteId))) return false;
-  return siteAdministratorByRole(org, userId);
+  return siteAdministratorByRole(org, userId, siteId);
 }
 
 /**
@@ -116,9 +123,13 @@ export async function buildAgentTargets(userId: string, organizations: Array<{ i
   const store = getStore();
   return (await Promise.all(organizations.map(async org => {
     const admin = ['owner', 'admin'].includes(org.role);
-    const siteAdmin = admin || await siteAdministratorByRole(org.id, userId);
-    const sites = siteAdmin ? (await store.listDocs<{ name?: string; lifecycle?: unknown }>(paths.sites(org.id), { limit: 200 }))
-      .filter(site => !isArchivedSite(site as never)).map(site => ({ id: site.id, name: site.name || site.id })).sort((a, b) => a.name.localeCompare(b.name)) : [];
+    const perSite = !admin && !accessDecisions().managesMembership;
+    const siteAdmin = admin || perSite || await siteAdministratorByRole(org.id, userId);
+    let listed = siteAdmin ? (await store.listDocs<{ name?: string; lifecycle?: unknown }>(paths.sites(org.id), { limit: 200 }))
+      .filter(site => !isArchivedSite(site as never)) : [];
+    // An external provider grants administration per Site.
+    if (perSite) listed = (await Promise.all(listed.map(async site => await siteAdministratorByRole(org.id, userId, site.id) ? site : null))).filter(site => site !== null);
+    const sites = listed.map(site => ({ id: site.id, name: site.name || site.id })).sort((a, b) => a.name.localeCompare(b.name));
     return { id: org.id, name: org.name, organization: admin, sites };
   }))).filter(org => org.organization || org.sites.length);
 }

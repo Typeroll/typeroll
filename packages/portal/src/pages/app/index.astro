@@ -1,4 +1,5 @@
 ---
+import { accessDecisions } from '../../lib/access-provider';
 import AppLayout from '../../layouts/AppLayout.astro';
 import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
@@ -19,7 +20,8 @@ const orgId = session.orgId ?? '';
 // organization sees only these (middleware lets them through).
 const memberships = await listSiteMemberships(session.userId);
 if (!orgId && memberships.length === 0) return Astro.redirect('/onboarding');
-const allSites = orgId ? await getStore().listDocs<Site>(paths.sites(orgId)) : [];
+// The organization's Sites the person may open (all of them with built-in access; lib/access-provider).
+const allSites = orgId ? await accessDecisions().visibleOrganizationSites(session.userId, orgId, await getStore().listDocs<Site>(paths.sites(orgId))) : [];
 // Demo sites (Site.kind) have their own list behind ?view=demos, so a few
 // hundred of them never crowd out the sites people work on. Promoting a demo
 // moves it to the main list.

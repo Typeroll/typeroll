@@ -7,6 +7,7 @@ import {
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
+import { accessDecisions } from '../access-provider';
 
 export type StoredTransfer = SiteTransfer & { id: string };
 
@@ -63,6 +64,10 @@ export async function listTransferAudit(orgId: string, transferId: string): Prom
 /** The live role of a person in an Organization, or null. */
 export async function liveRole(orgId: string, userId: string): Promise<MemberRole | null> {
   if (!isIdSegment(orgId) || !isIdSegment(userId)) return null;
+  // With an external access provider the role is the provider's (lib/access-provider).
+  if (!accessDecisions().managesMembership) {
+    return await getStore().getDoc(paths.org(orgId)) ? accessDecisions().organizationRole(userId, orgId) : null;
+  }
   const [org, member] = await Promise.all([getStore().getDoc(paths.org(orgId)), getStore().getDoc<Member>(`${paths.members(orgId)}/${userId}`)]);
   return org && member ? member.role : null;
 }

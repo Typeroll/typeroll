@@ -13,6 +13,7 @@
 import type { APIRoute } from 'astro';
 import type { SiteMemberGrant } from '../../../../lib/site-authority';
 import { requireAnyApiKey, listAllowedSites, apiResponse, apiError } from '../../../../lib/api-auth';
+import { authorizeSiteCreation } from '../../../../lib/access';
 import { parseSiteKind, siteKind, SITE_KINDS } from '@typeroll/shared';
 import { publicUrlsFor } from '../../../../lib/site-public-urls';
 import { personalSites } from '../../../../lib/personal-site-access';
@@ -94,6 +95,8 @@ export const POST: APIRoute = async ({ request }) => {
   if (ctx.tokenSiteId !== null) {
     return apiError('Creating sites requires an org-scoped API key. This key is bound to a single site.', 403);
   }
+  const creation = await authorizeSiteCreation(ctx.personalUserId ?? null, ctx.tokenOrgId);
+  if (!creation.ok) return creation.response;
 
   let body: Record<string, unknown>;
   try {
@@ -134,6 +137,7 @@ export const POST: APIRoute = async ({ request }) => {
     }
     ({ site, started_from: startedFrom } = await createSite({
       orgId: ctx.tokenOrgId, name, domain, id: options.id, language: options.language, ...(kind.kind ? { kind: kind.kind } : {}), ...(start ? { from: start } : {}), actor: apiUpdatedBy(ctx.keyPrefix),
+      accessGroup: creation.value,
     }));
   } catch (error) {
     if (error instanceof SiteIdTakenError) return apiError(error.message, 409, undefined, { code: error.code });

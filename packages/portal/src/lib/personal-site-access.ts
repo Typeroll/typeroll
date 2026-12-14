@@ -1,4 +1,5 @@
-import { paths, type Site, type SiteShare, type SharePermission } from '@typeroll/shared';
+import { paths, type Site, type SiteCapability, type SiteShare, type SharePermission } from '@typeroll/shared';
+import { accessDecisions } from './access-provider';
 import { getStore } from './datastore';
 import { listOrganizations } from './organization-session';
 import { resolveOwnerOrgAccess } from './member-role';
@@ -14,6 +15,9 @@ export interface PersonalSite {
   access: 'organization' | 'share' | 'site_member';
   permission: SharePermission; site: Site & { id: string };
   siteMember?: SiteMemberGrant;
+  /** Set by an external access provider (lib/access-provider): design work and the granted site capabilities. */
+  design?: boolean;
+  capabilities?: SiteCapability[];
 }
 
 export const personalOrganizations = (userId: string) => listOrganizations({ userId, email: '', orgId: undefined });
@@ -36,8 +40,15 @@ export async function personalSites(userId: string, allowedOrgIds?: string[]): P
         && canonical.site_id === site.id && canonical.shared_with_org_id === org.id
         && Object.hasOwn(rank, canonical.permission) ? { site, share: canonical } : null;
     }))).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    // Built in, every Site of the organization gets the member role's authority;
+    // an external provider decides per Site (its group).
+    const decisions = accessDecisions();
+    const ownedGrants = decisions.managesMembership
+      ? owned.map(site => ({ site, permission: access.permission }))
+      : (await Promise.all(owned.map(async site => ({ site, grant: await decisions.organizationSite(userId, org.id, site) }))))
+        .flatMap(({ site, grant }) => grant ? [{ site, permission: grant.permission, design: grant.design, capabilities: grant.capabilities }] : []);
     const candidates: PersonalSite[] = [
-      ...owned.map(site => ({ siteId: site.id, ownerOrgId: org.id, accessOrgId: org.id, access: 'organization' as const, permission: access.permission, site })),
+      ...ownedGrants.map(grant => ({ siteId: grant.site.id, ownerOrgId: org.id, accessOrgId: org.id, access: 'organization' as const, ...grant })),
       ...liveShared.map(({ site, share }) => ({ siteId: site.id, ownerOrgId: share.owner_org_id, accessOrgId: org.id, access: 'share' as const, permission: share.permission, site })),
     ];
     for (const candidate of candidates) {
@@ -78,14 +89,20 @@ export async function resolvePersonalSite(userId: string, ownerOrgId: string, si
     ? await organizationMembership(userId, ownerOrgId)
     : null;
   let role: import('@typeroll/shared').MemberRole | undefined;
-  if (membership) {
+  const decisions = accessDecisions();
+  if (membership && decisions.managesMembership) {
     const access = await resolveOwnerOrgAccess(ownerOrgId, userId);
     const { permission } = access;
     role = access.role;
     best = { site, siteId, ownerOrgId, accessOrgId: ownerOrgId, access: 'organization', permission };
     if (permission === 'admin') return { ...best, role };
+  } else if (membership) {
+    // An external provider decides per Site; no grant falls through to an external membership.
+    const grant = await decisions.organizationSite(userId, ownerOrgId, { ...site, id: siteId });
+    if (grant) return { site, siteId, ownerOrgId, accessOrgId: ownerOrgId, access: 'organization' as const, permission: grant.permission, role: grant.role, design: grant.design, capabilities: grant.capabilities };
   }
-  const shares = await store.listDocs<import('@typeroll/shared').SiteShare>(paths.shares(ownerOrgId, siteId));
+  // Shares are Core's own grants; an external provider replaces them.
+  const shares = decisions.managesMembership ? await store.listDocs<import('@typeroll/shared').SiteShare>(paths.shares(ownerOrgId, siteId)) : [];
   const rank = { read: 0, write: 1, admin: 2 };
   for (const share of shares) {
     if (share.revoked_at || share.owner_org_id !== ownerOrgId || share.site_id !== siteId || !Object.hasOwn(rank, share.permission)) continue;
