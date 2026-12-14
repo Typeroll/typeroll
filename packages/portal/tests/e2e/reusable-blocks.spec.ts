@@ -9,6 +9,10 @@ const written = [
   `${main}/pages/reuse-b`,
   `${main}/partials/call-to-action`,
   `${site}/block_templates/intro-starter`,
+  // The editors autosave into working copies; a leftover one makes the next
+  // run (a CI retry or --repeat-each) open on the draft-recovery screen.
+  `${main}/working_copies/page--reuse-a`,
+  `${main}/working_copies/page--reuse-b`,
 ];
 
 test('global blocks stay shared and block templates are copied', async ({ page }, info) => {
@@ -63,7 +67,10 @@ test('global blocks stay shared and block templates are copied', async ({ page }
     await expect(page.getByText('used on 2 pages')).toBeVisible();
     await expect(page.getByText('Intro starter')).toBeVisible();
     await page.screenshot({ path: info.outputPath('global-blocks-1440.png'), fullPage: true });
+    // The link loads a new document; input before its editor hydrates is lost.
     await page.getByRole('link', { name: /Call to action/ }).click();
+    await expect(page).toHaveURL(/\/partials\/call-to-action(?:[?#]|$)/);
+    await waitForHydration(page);
     await page.getByRole('button', { name: 'Structure', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Book a call', exact: true }).click();
     await page.getByLabel('Heading text').fill('Book a meeting');
@@ -97,6 +104,7 @@ test('usage covers templates and nesting blocks; a block header edits like a glo
     `${main}/partials/banner-wrap`,
     `${main}/page_templates/promo-landing`,
     `${main}/pages/promo-page`,
+    `${main}/working_copies/page--promo-page`,
     headerDraft,
     promoDraft,
   ];
