@@ -32,8 +32,10 @@ If you signed in more than ten minutes ago, the form asks you to confirm your
 password before it creates a token. You never have to sign in again. An
 account without a password, one that only uses GitHub or OpenID Connect
 sign-in, is not asked, and neither is anyone when the installation has turned
-password sign-in off. The same applies to creating an
-organization or site API key. Resetting or changing your password ends every
+password sign-in off. Where people sign in only through an access provider,
+the form sends you to sign in again at the provider instead (`prompt=login`)
+and back to the form. The same applies to creating an organization or site API
+key. Resetting or changing your password ends every
 personal API token and AI connection created before the change, whether or not
 the change also signs out your other browser sessions. The organization and read-only
 limits of a token also apply when an AI tool uses it to select a site over MCP.

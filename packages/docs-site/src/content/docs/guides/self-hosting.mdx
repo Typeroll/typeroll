@@ -439,6 +439,11 @@ password. A person cannot unlink their last GitHub or OIDC login, since the
 password left behind no longer signs in. Configure a provider before you turn
 password sign-in off; without one, nobody can sign in.
 
+With an [external access provider](#external-access-provider) deciding access
+(`ACCESS_PROVIDER_MODE=enforce`), sign-in is provider-only whatever these
+switches say, and stricter: see
+[Sign-in with an access provider](#sign-in-with-an-access-provider).
+
 ## External access provider
 
 Available in Core releases whose release manifest names
@@ -458,9 +463,11 @@ own portal Worker configuration adds it:
 services = [{ binding = "ACCESS_PROVIDER", service = "<your worker>", entrypoint = "AccessProvider" }]
 ```
 
-Sign-in stays with Typeroll's session, normally through
+Sign-in stays with Typeroll's session, through
 [OpenID Connect sign-in](#openid-connect-sign-in-optional) with the same
-service as the identity provider. Every decision about an Organization or a
+service as the identity provider; in the mode `enforce` that is the only way
+in (see [Sign-in with an access provider](#sign-in-with-an-access-provider)).
+Every decision about an Organization or a
 Site then goes through the provider: in the portal, the REST API and MCP
 alike, which calls the REST API.
 
@@ -478,6 +485,80 @@ navigation is drawn), and Organizations that a
 variable) once the provider holds everyone's access. Any other value fails
 every request while the binding exists, rather than guessing which of the two
 was meant.
+
+### Sign-in with an access provider
+
+Available in Core releases after 0.3.128. While the provider decides access
+(the mode `enforce`), signing in through the
+[OpenID Connect provider](#openid-connect-sign-in-optional) is the only way
+in. A Typeroll password, or any other way in, would open a session the
+provider never saw. In the mode `link`, or without a provider, sign-in is
+unchanged: people who are not linked yet, and test accounts, still sign in
+with their password until the migration is recorded.
+
+- **The sign-in page goes straight to the provider.** `/login`, and every
+  portal page that needs a session, starts the provider's redirect flow (with
+  state, PKCE and nonce) and returns to the page that asked; MCP and API
+  connection approvals (`/mcp/consent`) come back the same way.
+  `/login?mode=signup` asks for the provider's sign-up page when
+  `OIDC_SIGNIN_SIGNUP` is on. Typeroll shows a page of its own only when a
+  sign-in failed (the error and **Try again**, which keeps the return page and
+  the sign-up choice) and after signing out (**You are signed out**, with
+  **Sign in with &lt;name&gt;**), because continuing would sign the person in
+  again at once while they are still signed in at the provider. Neither page
+  has a password field. A sign-in that `/login` started and that comes back
+  to `/login` within a minute without a session, for example because the
+  browser refused the session cookie, shows an error instead of starting
+  again, so a provider that signs people in silently cannot loop the browser.
+- **Everything else is closed**, in the user interface and the API: password
+  sign-in and sign-up, email confirmation links (they sign in) and resending
+  them, password reset and change, changing the email address, deleting the
+  account, GitHub sign-in and linking GitHub. Requests answer 403
+  `sign_in_managed_externally`, also where `AUTH_PASSWORD_SIGNIN=off` would
+  otherwise hide the password routes (404); a link or a provider's return
+  that a browser opens lands on `/login` with that error. Better Auth routes that a later
+  release adds are closed too: only the OpenID Connect provider's own flow
+  (`/api/auth/sign-in/social`, `/api/auth/link-social` and
+  `/api/auth/callback/<provider id>`) and the routes of existing sessions
+  (reading, listing and ending them, `/api/auth/update-user`,
+  `/api/auth/list-accounts`, `/api/auth/unlink-account`) stay open. A person
+  cannot unlink their OpenID Connect login.
+- **What keeps working.** Sessions started before, also with a password,
+  until they end; there is no forced sign-out. Personal API tokens,
+  Organization and Site API keys and MCP/OAuth connections, which are not
+  interactive sign-ins.
+- **A new credential needs a fresh sign-in at the provider.** Creating a
+  personal API token, an Organization or Site API key, or approving an MCP
+  connection, after a sign-in older than ten minutes, asks the person to sign
+  in again at the provider instead of confirming a password: the forms and the
+  consent page go to `/login?reauthenticate=1&next=<the form>`, which sends
+  the provider `prompt=login` and returns to the form. The API answers 403
+  `sign_in_again_required`. A password the account still has is never
+  accepted for it. Typeroll does not check the ID token's `auth_time`, so the
+  provider must honour `prompt=login`.
+- **People with a password account** sign in through the provider. With the
+  same verified address they land in their existing account (see
+  [verified addresses](#openid-connect-sign-in-optional)); an account whose
+  address was never confirmed is taken over by the address's verified owner.
+- **Misconfiguration fails closed.** In the mode `enforce` without OpenID
+  Connect sign-in (`OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID` and
+  `OIDC_SIGNIN_CLIENT_SECRET`), or without `AUTH_SECRET`, nobody can sign in:
+  the sign-in page says **Sign-in is unavailable** (503) and every route that
+  would start a session answers 503 `sign_in_not_configured`. It never falls
+  back to passwords. Existing sessions keep working. An OpenID Connect setting
+  Typeroll cannot read closes sign-in the same way.
+- **The development user and the local E2E session exchange** are off while a
+  provider is bound in `enforce` (they exist only without `AUTH_SECRET`).
+- `/api/version` reports the flow as `sign_in`:
+  `{ "mode": "provider_only", "provider_id": "<id>", "provider_name": "<name>" }`,
+  `{ "mode": "unavailable", … }` for the misconfiguration above, otherwise
+  `{ "mode": "standard", "provider_id": null, "provider_name": null }`. Test
+  harnesses use it to choose how to sign in.
+
+Typeroll has no separate operator sign-in: its operator API is a service
+binding without a session, and persona seeding (`TYPEROLL_E2E_PERSONA_SEEDING`)
+still writes test accounts that then sign in through the provider. Signing
+out ends only the Typeroll session, not the person's session at the provider.
 
 ### The contract
 
