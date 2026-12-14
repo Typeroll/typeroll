@@ -5,6 +5,7 @@
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../../lib/access';
 import { cancelSiteWorkflow, workflowSummary, WorkflowRequestError } from '../../../../../../lib/workflows/service';
+import { canPublishSite } from '../../../../../../lib/site-authority';
 
 export const POST: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -20,6 +21,7 @@ export const POST: APIRoute = async ({ cookies, params, locals }) => {
       siteId: site.id,
       workflowId: params.workflowId,
       permission,
+      canPublish: canPublishSite(guard.value),
       cancelledBy: session.userId,
     });
     return json(workflowSummary(wf));

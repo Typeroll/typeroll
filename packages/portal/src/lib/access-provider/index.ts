@@ -122,6 +122,19 @@ export function accessProviderDescription(): Promise<AccessProviderDescription |
   return service ? externalAccessDescription(service) : Promise.resolve(null);
 }
 
+/**
+ * The site capabilities an organization or site API key created now by `userId` holds: null with built-in
+ * access (the key's permission decides, as always); with an external provider, exactly what the creator holds
+ * on `site`, or for an organization key in the Organization's default group. A key never holds more than the
+ * person who created it, and keeps what it was given (it carries no person to ask again).
+ */
+export async function apiKeyCapabilities(userId: string, orgId: string, site: (Site & { id: string }) | null): Promise<SiteCapability[] | null> {
+  const decisions = accessDecisions();
+  if (decisions.kind !== 'external') return null;
+  const grant = await decisions.organizationSite(userId, orgId, site ?? ({ id: '' } as Site & { id: string }));
+  return grant?.capabilities ?? [];
+}
+
 /** True when an external access provider decides access (Core's member management is off). */
 export function externalAccessActive(): boolean {
   return accessDecisions().kind === 'external';

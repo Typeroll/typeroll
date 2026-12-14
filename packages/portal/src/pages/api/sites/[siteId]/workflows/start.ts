@@ -9,7 +9,8 @@ import { connectionFailure } from '../../../../../lib/publishing/http';
 import { ConnectionError } from '../../../../../lib/publishing/connections';
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, json, requirePermission } from '../../../../../lib/access';
-import { resolveWorkflowType, startSiteWorkflow, workflowStartPermission, WorkflowRequestError } from '../../../../../lib/workflows/service';
+import { resolveWorkflowType, startSiteWorkflow, workflowStartRefusal, WorkflowRequestError } from '../../../../../lib/workflows/service';
+import { canPublishSite } from '../../../../../lib/site-authority';
 
 export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
@@ -21,8 +22,8 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   const body = (await request.json().catch(() => ({}))) as { type?: unknown; config?: unknown };
   try {
     const type = resolveWorkflowType(body.type);
-    const permissionCheck = requirePermission(guard.value, workflowStartPermission(type));
-    if (!permissionCheck.ok) return permissionCheck.response;
+    const refusal = workflowStartRefusal(type, guard.value.permission, canPublishSite(guard.value));
+    if (refusal) return json({ error: refusal }, 403);
     const { workflowId } = await startSiteWorkflow({
       orgId: owner_org_id,
       siteId: site.id,

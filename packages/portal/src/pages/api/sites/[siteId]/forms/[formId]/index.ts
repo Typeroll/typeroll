@@ -13,6 +13,7 @@ import type { Form, FormField } from '@typeroll/shared';
 import { applyFormNavigation, applyStepLabels, validateFields, validateFormNavigation, maskFormActionsForAdmin } from '../../../../../../lib/forms-admin';
 import { validateFormActionsInput } from '../../../../../../lib/form-actions-api';
 import { deleteAllFormSubmissions } from '../../../../../../lib/form-submissions';
+import { requireSiteCapability } from '../../../../../../lib/site-authority';
 
 function formView(form: Form, isAdmin: boolean): Form {
   return { ...form, actions: isAdmin ? maskFormActionsForAdmin(form.actions) : [] };
@@ -120,6 +121,9 @@ export const DELETE: APIRoute = async ({ request, cookies, params, locals }) => 
   }
   const url = new URL(request.url);
   if (url.searchParams.get('delete_submissions') === 'true') {
+    // Erasing submissions is work on personal data: the `forms` capability.
+    const forms = requireSiteCapability(guard.value, 'forms');
+    if (!forms.ok) return forms.response;
     await deleteAllFormSubmissions(owner_org_id, site.id, formId);
   }
   await store.deleteDoc(`${paths.forms(owner_org_id, site.id)}/${formId}`);

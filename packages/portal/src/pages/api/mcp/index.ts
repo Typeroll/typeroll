@@ -11,8 +11,7 @@ import { verifyApiToken } from '../../../lib/api-keys';
 import { rateLimit } from '../../../lib/rate-limit';
 import { verifyToken } from '../../../lib/mcp-tokens';
 import { resolvePersonalSite } from '../../../lib/personal-site-access';
-import { siteDesignAccess } from '../../../lib/member-role';
-import { siteCapabilities } from '../../../lib/site-authority';
+import { personalToolAccess } from '../../../lib/personal-tool-access';
 import { issueSiteContext, verifySiteContext } from '../../../lib/mcp-site-context';
 import { resolveRequestedVersion } from '../../../lib/access';
 import { listAllowedSites } from '../../../lib/api-auth';
@@ -92,7 +91,10 @@ async function handle(request: Request): Promise<Response> {
     if (!selected) throw new Error('This site is no longer accessible. Use list_sites.');
     const resolved = await resolveRequestedVersion(organizationId, siteId, version);
     if (!resolved.ok) throw new Error(`Unknown version "${version}". Select an existing version.`);
-    return { ...selected, ...(current.readOnly ? { permission: 'read' as const } : {}), version: resolved.versionId };
+    // A read-only token reads, and of a provider's capabilities keeps only what reading allows (api-auth.ts).
+    return { ...selected, ...(current.readOnly ? { permission: 'read' as const } : {}),
+      ...(current.readOnly && 'capabilities' in selected && selected.capabilities ? { capabilities: selected.capabilities.filter(capability => capability === 'forms') } : {}),
+      version: resolved.versionId };
   };
   const server = personalUserId ? buildServer({ client, toolMode, info: serverInfo(process.env.PORTAL_PUBLIC_URL || request.url), selection: {
     select: async (organizationId, siteId, version) => {
@@ -108,10 +110,9 @@ async function handle(request: Request): Promise<Response> {
       if (!decoded) throw new Error('Missing, expired or invalid site_context. Confirm the site and use select_site again.');
       const selected = await resolveSelection(decoded.organizationId, decoded.siteId, decoded.version);
       return { client: client.forOrganization(decoded.organizationId, decoded.siteId, decoded.version), siteId: decoded.siteId, permission: selected.permission,
-        // A builder runs the design tools (DESIGN_TOOLS); the REST routes check again.
-        design: selected.siteMember ? selected.permission !== 'read' && selected.siteMember.role === 'builder' : siteDesignAccess(selected.permission, selected.role),
-        // What the caller may do beyond the permission ladder (site-authority.ts).
-        capabilities: [...siteCapabilities({ access: selected.access, permission: selected.permission, site_member: selected.siteMember ?? null })] };
+        // A builder runs the design tools (DESIGN_TOOLS), and what the caller may do beyond the permission
+        // ladder picks the rest; with an external access provider, from its grant. The REST routes check again.
+        ...personalToolAccess(selected) };
     },
   } }) : verified.siteId !== null
     ? buildServer({ client, fixedSiteId: verified.siteId, toolMode, info: serverInfo(process.env.PORTAL_PUBLIC_URL || request.url) })

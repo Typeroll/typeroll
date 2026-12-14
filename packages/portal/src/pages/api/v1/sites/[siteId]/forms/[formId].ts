@@ -15,6 +15,7 @@ import type { Form, FormField, SiteApps } from '@typeroll/shared';
 import { applyFormNavigation, STEPS_ERROR, validateFields, validateFormNavigation, validSteps } from '../../../../../../lib/forms-admin';
 import { formActionsPermission, formActionsView, validateFormActionsInput } from '../../../../../../lib/form-actions-api';
 import { deleteAllFormSubmissions } from '../../../../../../lib/form-submissions';
+import { requireApiSiteCapability } from '../../../../../../lib/site-authority';
 
 export const GET: APIRoute = async ({ request, params }) => {
   const guard = await requireApiKey(request, params.siteId);
@@ -158,6 +159,9 @@ export const DELETE: APIRoute = async ({ request, params }) => {
     if (deleteSubmissions) return apiError('Deleting form submissions requires a site administrator', 403);
   }
   if (deleteSubmissions) {
+    // Erasing submissions is work on personal data: the `forms` capability.
+    const forms = requireApiSiteCapability(ctx, 'forms');
+    if (!forms.ok) return forms.response;
     await deleteAllFormSubmissions(ctx.orgId, ctx.siteId, formId);
   }
   await store.deleteDoc(`${paths.forms(ctx.orgId, ctx.siteId)}/${formId}`);

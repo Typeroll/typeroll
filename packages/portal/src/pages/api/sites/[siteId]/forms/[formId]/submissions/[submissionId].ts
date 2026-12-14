@@ -1,15 +1,19 @@
-// Cookie-auth: read / delete a single form submission, or (admin, PATCH
+// Cookie-auth: read / delete a single form submission (every method needs the
+// `forms` capability), or (admin, PATCH
 // { spam, run_actions? }) mark it as spam or release it. Shares
 // lib/form-submissions with the v1 API and MCP (read_form_submission,
 // delete_form_submission).
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../../../lib/access';
+import { requireSiteCapability } from '../../../../../../../lib/site-authority';
 import { deleteFormSubmission, loadSubmissionFields, readFormSubmission, setSubmissionSpam, SubmissionSpamError } from '../../../../../../../lib/form-submissions';
 
 export const GET: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
+  const forms = requireSiteCapability(guard.value, 'forms');
+  if (!forms.ok) return forms.response;
   const { site, owner_org_id } = guard.value;
   const { formId, submissionId } = params;
   if (!formId || !submissionId) return json({ error: 'Missing id' }, 400);
@@ -21,6 +25,8 @@ export const GET: APIRoute = async ({ cookies, params, locals }) => {
 export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
+  const forms = requireSiteCapability(guard.value, 'forms');
+  if (!forms.ok) return forms.response;
   const writeCheck = requirePermission(guard.value, 'write');
   if (!writeCheck.ok) return writeCheck.response;
   const { site, owner_org_id } = guard.value;
@@ -33,6 +39,8 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
 export const PATCH: APIRoute = async ({ request, cookies, params, locals }) => {
   const guard = await requireSiteAccess(cookies, params.siteId, locals);
   if (!guard.ok) return guard.response;
+  const forms = requireSiteCapability(guard.value, 'forms');
+  if (!forms.ok) return forms.response;
   const adminCheck = requirePermission(guard.value, 'admin');
   if (!adminCheck.ok) return adminCheck.response;
   const { site, owner_org_id } = guard.value;

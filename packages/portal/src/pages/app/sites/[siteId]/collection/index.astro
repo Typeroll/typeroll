@@ -3,6 +3,7 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import OrganizationCollection from '../../../../../components/OrganizationCollection.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
+import { accessDecisions } from '../../../../../lib/access-provider';
 import { isArchivedSite, paths, type Site } from '@typeroll/shared';
 
 // The organization collection, seen from one of its sites: insert entries
@@ -10,12 +11,18 @@ import { isArchivedSite, paths, type Site } from '@typeroll/shared';
 // .typeroll file. The collection API answers 404 to people who may not use
 // it (editors, and clients of a site shared from another organization); the
 // component explains that state.
+//
+// The collection belongs to the whole Organization: with an external access
+// provider, everyone who may use it (design work on a Site of the
+// Organization) sees every entry, whichever group's Site it was saved from.
+// Site names are limited to the Sites the person may open.
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, owner_org_id: orgId } = ctx;
 const canEdit = ctx.permission !== 'read' && !isArchivedSite(site);
 const siteNames: Record<string, string> = ctx.is_owner && ctx.design
-  ? Object.fromEntries((await getStore().listDocs<Site & { id: string }>(paths.sites(orgId))).map(item => [item.id, item.name]))
+  ? Object.fromEntries((await accessDecisions().visibleOrganizationSites(ctx.session.userId, orgId,
+    await getStore().listDocs<Site & { id: string }>(paths.sites(orgId)))).map(item => [item.id, item.name]))
   : {};
 ---
 <AppLayout title={`Collection — ${site.name}`} siteId={site.id}>

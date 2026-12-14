@@ -131,6 +131,11 @@ export interface AccessMembersQuery {
    * in the Organization itself (owners, administrators, builders and editors).
    */
   group_id?: string;
+  /**
+   * True asks for the Organization's default group (the one a Site without an access group belongs to), with
+   * the people holding capabilities in it, as `group_id` does. Never sent together with `group_id`.
+   */
+  default_group?: boolean;
   /** The person on whose behalf Core asks, when there is one. A provider may read with that person's authority. */
   acting_user_id?: string;
 }
@@ -144,7 +149,7 @@ export interface AccessMember {
   name: string | null;
   /** As in AccessOrganization.role. */
   role: 'owner' | 'admin' | 'builder' | 'editor' | null;
-  /** With `group_id`: the person's place in that group. */
+  /** With `group_id` or `default_group`: the person's place in that group. */
   group?: { internal: boolean; capabilities: AccessCapability[] };
 }
 

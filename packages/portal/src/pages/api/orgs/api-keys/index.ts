@@ -10,6 +10,7 @@
 import type { APIRoute } from 'astro';
 import { requireOrganizationOwnerOrAdmin, json } from '../../../../lib/access';
 import { apiKeySummary, createApiKey, createdApiKeyResponse, listApiKeys, parseApiKeyName } from '../../../../lib/api-keys';
+import { apiKeyCapabilities } from '../../../../lib/access-provider';
 import { confirmPassword } from '../../../../lib/password-confirmation';
 
 /** Organization owners and admins only, whether or not the organization
@@ -42,6 +43,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     siteId: null,
     name: parsed.name,
     createdBy: session.email ?? 'unknown',
+    // With an external access provider the key holds the creator's capabilities in the default group.
+    capabilities: await apiKeyCapabilities(session.userId, session.orgId, null),
   });
 
   return json(createdApiKeyResponse(result));

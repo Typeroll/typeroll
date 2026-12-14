@@ -36,7 +36,7 @@
 
 import crypto from 'node:crypto';
 import { paths } from '@typeroll/shared';
-import type { SiteApiKey } from '@typeroll/shared';
+import { SITE_CAPABILITIES, type SiteApiKey, type SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { accessDecisions } from './access-provider';
 import { organizationMembership } from './organization-session';
@@ -67,6 +67,12 @@ export interface ApiKeyLookupEntry {
   read_only?: boolean;
   /** Personal API tokens: optional end of validity (ISO time). */
   expires_at?: string;
+  /**
+   * Organization and site keys created while an external access provider decides access: the site
+   * capabilities (publish, dns, forms) the key holds, which are those its creator held then. Unset: the
+   * key's permission decides them (lib/site-authority.ts), as for every key created before.
+   */
+  capabilities?: SiteCapability[];
 }
 
 export interface NewKey {
@@ -130,6 +136,8 @@ export interface CreateKeyArgs {
    */
   createdByOrgId?: string;
   oauthUserId?: string;
+  /** The site capabilities the key holds (ApiKeyLookupEntry.capabilities); omit for built-in access. */
+  capabilities?: SiteCapability[] | null;
 }
 
 /** Stored key metadata. `created_by_org_id` is absent on keys minted before it was recorded. */
@@ -176,6 +184,7 @@ export async function createApiKey(args: CreateKeyArgs): Promise<CreateKeyResult
     site_id: args.siteId,
     key_hash: keyHash,
     ...(args.oauthUserId ? { oauth_user_id: args.oauthUserId, oauth_created_at: createdAt } : {}),
+    ...(args.capabilities ? { capabilities: SITE_CAPABILITIES.filter(capability => args.capabilities!.includes(capability)) } : {}),
   };
 
   // Write metadata first, lookup second. If metadata fails we never created
@@ -297,6 +306,8 @@ export interface VerifiedKey {
   /** Limits a personal API token chose when it was created. */
   allowedOrgIds?: string[];
   readOnly?: boolean;
+  /** Organization and site keys: the site capabilities recorded at creation (ApiKeyLookupEntry.capabilities). */
+  capabilities?: SiteCapability[];
 }
 
 /**
@@ -343,7 +354,8 @@ export async function verifyApiToken(token: string): Promise<VerifiedKey | null>
     if (!member || !['owner', 'admin'].includes(member.role)) return null;
     if (!await accountAllowsDelegatedAccess(lookup.oauth_user_id, createdAt)) return null;
   }
-  return { orgId: lookup.org_id, siteId: lookup.site_id, prefix: parsed.prefix };
+  return { orgId: lookup.org_id, siteId: lookup.site_id, prefix: parsed.prefix,
+    ...(Array.isArray(lookup.capabilities) ? { capabilities: SITE_CAPABILITIES.filter(capability => lookup.capabilities!.includes(capability)) } : {}) };
 }
 
 /**

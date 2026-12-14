@@ -5,8 +5,8 @@
 //      continues in the background — poll GET .../workflows/{workflowId}.
 //
 // Same rules as the portal (/api/sites/{siteId}/workflows/start): starting
-// needs write on the site, and rebuild_deploy, which publishes, needs admin
-// like every other deploy route. Types: migration, site_planning, seo_audit,
+// needs write on the site, and rebuild_deploy, which publishes, also needs the
+// publish capability like every other deploy route (lib/site-authority.ts). Types: migration, site_planning, seo_audit,
 // content_improvement, link_check, performance_audit, content_generation,
 // schema_markup, url_parity, rebuild_deploy.
 
@@ -14,9 +14,10 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { connectionFailure } from '../../../../../../lib/publishing/http';
 import { ConnectionError } from '../../../../../../lib/publishing/connections';
+import { apiSiteAuthority, canPublishSite } from '../../../../../../lib/site-authority';
 import {
-  listSiteWorkflows, listWorkflowTypes, permissionCovers, resolveWorkflowType,
-  startSiteWorkflow, workflowStartPermission, workflowSummary, WorkflowRequestError,
+  listSiteWorkflows, listWorkflowTypes, resolveWorkflowType,
+  startSiteWorkflow, workflowStartRefusal, workflowSummary, WorkflowRequestError,
 } from '../../../../../../lib/workflows/service';
 
 export const GET: APIRoute = async ({ request, params, url }) => {
@@ -38,10 +39,8 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (!body || typeof body !== 'object') return apiError('Invalid JSON body. Expected { type, config? }.', 400, ctx);
   try {
     const type = resolveWorkflowType(body.type);
-    const required = workflowStartPermission(type);
-    if (!permissionCovers(ctx.permission, required)) {
-      return apiError(`Starting a ${type} workflow requires ${required} permission on the site.`, 403, ctx);
-    }
+    const refusal = workflowStartRefusal(type, ctx.permission, canPublishSite(apiSiteAuthority(ctx)));
+    if (refusal) return apiError(refusal, 403, ctx);
     const { workflowId } = await startSiteWorkflow({
       orgId: ctx.orgId,
       siteId: ctx.siteId,

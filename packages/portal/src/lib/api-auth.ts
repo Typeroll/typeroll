@@ -673,7 +673,10 @@ async function resolveApiKey(
 
   // Telemetry fire-and-forget. Failures here must NOT affect the response.
   void withoutRequestTiming(() => recordKeyUse(verified.orgId, verified.siteId, verified.prefix, clientIp(request)));
-  const grantedCapabilities = 'capabilities' in resolved ? (resolved as { capabilities?: SiteCapability[] }).capabilities : undefined;
+  // A provider's grant for a person; for an organization or site key, what its creator held (api-keys.ts).
+  const grantedCapabilities = verified.personalUserId
+    ? 'capabilities' in resolved ? (resolved as { capabilities?: SiteCapability[] }).capabilities : undefined
+    : verified.capabilities;
 
   return {
     ok: true,

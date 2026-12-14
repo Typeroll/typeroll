@@ -43,6 +43,20 @@ export function permissionCovers(actual: SharePermission, required: SharePermiss
   return PERMISSION_RANK[actual] >= PERMISSION_RANK[required];
 }
 
+/**
+ * Why a caller may not start (or cancel) a workflow of this type, or null when it may. Rebuild & deploy
+ * publishes, so it needs `write` and the `publish` site capability (lib/site-authority.ts), exactly as the
+ * deploy routes do: with built-in access only admin permission holds `publish` (the default of
+ * `canPublish`); an external access provider grants it explicitly. Every other type needs its permission.
+ */
+export function workflowStartRefusal(type: WorkflowType, permission: SharePermission, canPublish: boolean = permission === 'admin', verb = 'Starting'): string | null {
+  if (type === 'rebuild_deploy') {
+    return permissionCovers(permission, 'write') && canPublish ? null : `${verb} a ${type} workflow requires the publish capability on the site.`;
+  }
+  const required = workflowStartPermission(type);
+  return permissionCovers(permission, required) ? null : `${verb} a ${type} workflow requires ${required} permission on the site.`;
+}
+
 /** The workflow catalog, as the UI's "Available workflows" list shows it. */
 export function listWorkflowTypes() {
   return Object.values(workflows).map((def) => ({
@@ -50,6 +64,8 @@ export function listWorkflowTypes() {
     label: def.label,
     description: def.description,
     required_permission: workflowStartPermission(def.type),
+    // Rebuild & deploy publishes: with an external access provider, `write` and the publish capability.
+    ...(def.type === 'rebuild_deploy' ? { required_capability: 'publish' } : {}),
     // Any step may pause the run for review; get the run's status to know.
     steps: def.steps.map((step) => ({ name: step.name, label: step.label })),
   }));
@@ -210,14 +226,14 @@ export async function cancelSiteWorkflow(input: {
   siteId: string;
   workflowId: string | undefined;
   permission: SharePermission;
+  /** Whether the caller holds the `publish` site capability; defaults to admin permission (built-in access). */
+  canPublish?: boolean;
   cancelledBy: string;
 }): Promise<WorkflowRecord> {
   const wf = await readSiteWorkflow(input.orgId, input.siteId, input.workflowId);
   if (!wf) throw new WorkflowRequestError('Not found', 404);
-  const required = workflowStartPermission(wf.type);
-  if (!permissionCovers(input.permission, required)) {
-    throw new WorkflowRequestError(`Cancelling a ${wf.type} workflow requires ${required} permission on the site.`, 403);
-  }
+  const refusal = workflowStartRefusal(wf.type, input.permission, input.canPublish, 'Cancelling');
+  if (refusal) throw new WorkflowRequestError(refusal, 403);
   const cancelled = await cancelRun(getStore(), workflowPath(input.orgId, wf.id), input.cancelledBy, Date.now());
   if (!cancelled) {
     const current = await readSiteWorkflow(input.orgId, input.siteId, wf.id);

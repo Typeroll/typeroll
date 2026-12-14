@@ -6,6 +6,7 @@ import { readAiSettings, settingsCoverNewSites, AI_SETTINGS_PATH } from '../../.
 import { organizationMembership } from '../../../lib/organization-session';
 import NewSiteFromTemplate from '../../../components/NewSiteFromTemplate.tsx';
 import { getStore } from '../../../lib/datastore';
+import { accessDecisions } from '../../../lib/access-provider';
 import { resolveOwnerOrgAccess, siteDesignAccess } from '../../../lib/member-role';
 import { listCollection } from '../../../lib/collections/collections';
 import { isArchivedSite, isDemoSite, paths, type Site, type SiteSettings } from '@typeroll/shared';
@@ -25,7 +26,8 @@ const canManageAi = membership?.role === 'owner' || membership?.role === 'admin'
 // builders, like the collection itself) or a .typeroll file.
 const activeSites = (await getStore().listDocs<Site>(paths.sites(session.orgId)))
   .filter(site => site.id && !isArchivedSite(site));
-const sourceSites = activeSites
+// Only the Sites the person may open (with an external access provider, those of their groups).
+const sourceSites = (await accessDecisions().visibleOrganizationSites(session.userId, orgId, activeSites as Array<Site & { id: string }>))
   .map(site => ({ id: site.id, name: site.name || site.id, ...(isDemoSite(site) ? { demo: true } : {}) }))
   .sort((a, b) => a.name.localeCompare(b.name));
 // A new site starts in the language the organization's sites already use

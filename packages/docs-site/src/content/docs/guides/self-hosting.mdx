@@ -450,8 +450,8 @@ names the contract's version as `access_provider_version` (now `1`).
 | `describe()`          | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                              |
 | `signedIn(input)`     | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean }`. A refusal or failure fails the sign-in. |
 | `access({ user_id })` | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                           |
-| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                          |
-| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                  |
+| `members(query)`      | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                        |
+| `forget({ user_id })` | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                 |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -485,7 +485,8 @@ are not kept.
 
 `members` answers who to notify and who to show; it never decides access.
 Without `group_id` it lists the people with a `role` in the Organization; with
-`group_id` (a Site's group) those holding capabilities there, each with
+`group_id` (a Site's group), or `default_group: true` for the default group of
+a Site without `access_group`, those holding capabilities there, each with
 `group: { internal, capabilities }`. `acting_user_id` names the person Typeroll
 asks for, when there is one. `user_id` is the Typeroll account id when the
 person has signed in here, otherwise `null`; Typeroll leaves those out. Email
@@ -509,9 +510,14 @@ fails the operation.
 | `typeroll.site.admin`   | Administer the Site: settings, Site API keys, lifecycle (permission `admin`; includes design). |
 | `typeroll.site.create`  | Create Sites in the Organization; they join this group. Internal groups only.                  |
 
-Publishing, DNS and form submissions need their own capability, also with
-`admin`: Typeroll's built-in rule that an administrator holds every site
-capability does not apply. For an external group (`internal: false`), `admin`
+Publishing (deploys and Rebuild & deploy), DNS records and form submissions
+(reading, deleting and erasing them with a form, and questionnaire answers)
+need their own capability, for everyone, also with `admin`: Typeroll's built-in
+rule that an administrator holds every site capability does not apply.
+Publishing needs `write` and `publish`, not `admin`. Someone who holds
+`typeroll.site.dns` changes the Site's DNS records; owners and administrators
+of the Organization who hold it also manage CAA records, enabling DNS and the
+protection rules. MCP offers each person the tools their capabilities allow. For an external group (`internal: false`), `admin`
 and `create` are ignored, and the person gets the site member role `builder`
 (write and design), `editor` (write) or `viewer` (read).
 
@@ -529,6 +535,23 @@ Organization joins the receiver's default group.
 A personal API token or MCP connection can only be created by someone the
 provider gives access to at least one Organization or Site, and every use
 reaches what the person may do at that moment.
+
+An Organization or Site API key carries no person, so it cannot be asked
+about again. One created while a provider is bound holds the site
+capabilities (`publish`, `dns`, `forms`) its creator held when creating it:
+on that Site for a Site key, in the Organization's default group for an
+Organization key. Its permission stays `admin` on the Sites it reaches.
+Revoke and recreate a key to change what it holds.
+
+Credentials created before the provider was bound keep what they were given:
+Organization and Site API keys keep every site capability, and so do
+Extension installation credentials (their scopes decide what they reach) and
+preview links. Review and revoke them when you bind a provider.
+
+The Organization's collection (templates, sections, packages) belongs to the
+whole Organization: everyone who may use it sees every entry, whichever
+group's Site it was saved from. Lists of Sites, such as the sources a new Site
+can start from, show only the Sites the person may open.
 
 ### When the provider cannot answer
 
@@ -561,7 +584,9 @@ entirely, reading included, and point to the provider's `manage_url`:
 
 The functions that write these records refuse as well, whoever calls them.
 Records already stored are kept unchanged and decide access again if the
-binding is removed.
+binding is removed. Removing the binding therefore changes who may do
+what, at once and without an error: make your deployment refuse to drop it
+once it has been enabled.
 
 ## Cloudflare sign-in for customer publishing
 

@@ -362,13 +362,14 @@ describe('people for display and email', () => {
     const { service } = fakeProvider(() => organizations(), ({ group_id }) => ({ ok: true, value: { members: group_id === undefined
       ? [member('p-owner', 'owner'), member('p-editor', 'editor')]
       : [member('p-client', null, { group: { internal: false, capabilities: ['typeroll.site.read', 'typeroll.site.dns'] } }),
+        member('p-owner', 'owner', { group: { internal: true, capabilities: ['typeroll.site.admin', 'typeroll.site.dns'] } }),
         member('p-editor', 'editor', { group: { internal: true, capabilities: ['typeroll.site.read'] } })] } }));
     await bind(service);
     const { listSiteDnsAccess } = await import('../../lib/publishing/site-dns/service');
-    // Core's own member u1 (an owner record) is not listed: the provider decides.
+    // Core's own member u1 (an owner record) is not listed: the provider decides, from who holds dns in the group.
     expect(await listSiteDnsAccess({ orgId: 'acme', siteId: 'client-site' })).toEqual([
-      { user_id: 'p-owner', email: 'owner@example.test', display_name: 'Olive Owner', level: 'manage', source: 'organization_role', role: 'owner', since: null },
       { user_id: 'p-client', email: 'client@example.test', display_name: null, level: 'edit', source: 'site_member', role: 'external', since: null },
+      { user_id: 'p-owner', email: 'owner@example.test', display_name: 'Olive Owner', level: 'manage', source: 'organization_role', role: 'owner', since: null },
     ]);
     expect(service.members).toHaveBeenCalledWith({ organization_id: 'acme', group_id: 'client' });
     const { apiKeyCreatedOutsideOwner } = await import('../../lib/api-keys');

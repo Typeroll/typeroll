@@ -51,15 +51,23 @@ export function _resetExternalAccessForTests(): void {
   description = null;
 }
 
-/** The provider's name and management address for notices, or null when it does not say. */
+/**
+ * The provider's name and management address for notices, or null when it does not say. A successful answer
+ * is kept for the isolate; a failure is asked again next time.
+ */
 export function externalAccessDescription(service: AccessProviderMethods): Promise<AccessProviderDescription | null> {
   if (description?.service !== service) {
-    description = {
+    const entry: { service: AccessProviderMethods; value: Promise<AccessProviderDescription | null> } = {
       service,
       value: Promise.resolve().then(() => service.describe()).then(result =>
         result?.ok === true && result.value?.api === ACCESS_PROVIDER_API && result.value.version === ACCESS_PROVIDER_VERSION ? result.value : null)
-        .catch(() => null),
+        .catch(() => null)
+        .then(value => {
+          if (value === null && description === entry) description = null;
+          return value;
+        }),
     };
+    description = entry;
   }
   return description.value;
 }
@@ -162,13 +170,14 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
       return { allowed: true, group: group.id };
     },
     organizationPeople: async (orgId, options = {}) => {
+      // `group` '' is the Organization's default group (a Site without access_group).
       if (!ID.test(orgId) || (options.group && !ID.test(options.group))) return [];
       const acting = options.actingUserId && ID.test(options.actingUserId) ? options.actingUserId : undefined;
       // An answer read with one person's authority is theirs; without one it is shared.
       const key = JSON.stringify([orgId, options.group ?? null, acting ?? null]);
       const hit = peopleCache.get(key);
       if (hit && hit.expires > Date.now()) return hit.value;
-      const value = await people(service, orgId, options.group || undefined, acting);
+      const value = await people(service, orgId, options.group, acting);
       if (peopleCache.size >= CACHE_LIMIT) peopleCache.delete(peopleCache.keys().next().value!);
       peopleCache.set(key, { expires: Date.now() + ACCESS_CACHE_MS, value });
       return value;
@@ -200,7 +209,11 @@ function createExternalAccess(service: AccessProviderMethods): AccessDecisions {
 async function people(service: AccessProviderMethods, orgId: string, group: string | undefined, acting: string | undefined): Promise<OrganizationPerson[]> {
   let result: AccessResult<{ members: AccessMember[] }>;
   try {
-    result = await service.members({ organization_id: orgId, ...(group ? { group_id: group } : {}), ...(acting ? { acting_user_id: acting } : {}) });
+    result = await service.members({
+      organization_id: orgId,
+      ...(group ? { group_id: group } : group === '' ? { default_group: true } : {}),
+      ...(acting ? { acting_user_id: acting } : {}),
+    });
   } catch (error) {
     console.error(JSON.stringify({ event: 'access_provider_unreachable', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
     throw AccessProviderFailure.unavailable();
