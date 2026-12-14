@@ -36,6 +36,11 @@ Record these separately per layout or page when exceptions apply.
 
 Both choices retain URL continuity, source facts and required business behavior.
 
+## Content changes
+
+Logged in `qa/migration/content-changes.json` with content_changes.py. Write here who reads
+the log, in which language, and the owner's answers to its `check` rows.
+
 ## Prototype and verification evidence
 
 Record text, design/images, links and behavior results separately. Keep private
