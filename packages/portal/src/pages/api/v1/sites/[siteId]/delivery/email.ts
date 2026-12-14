@@ -1,8 +1,7 @@
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireApiKey } from '../../../../../../lib/api-auth';
 import { DeliveryError, publicReceipt, sendApplicationEmail } from '../../../../../../lib/email/delivery';
-import { readDelivery } from '../../../../../../lib/email/delivery';
-import { applicationDeliveryId } from '../../../../../../lib/email/queue';
+import { readDeliveryByKey } from '../../../../../../lib/email/delivery';
 
 /** Lookup without resending, including when the first POST response was lost. */
 export const GET: APIRoute = async ({ request, params }) => {
@@ -13,7 +12,8 @@ export const GET: APIRoute = async ({ request, params }) => {
   const key = new URL(request.url).searchParams.get('idempotency_key') ?? '';
   if (!/^[A-Za-z0-9_-]{16,100}$/.test(key)) return apiError('Supply the original idempotency_key');
   const scope = { orgId: ctx.orgId, siteId: ctx.siteId, installationId: ctx.extensionIdentity.installationId };
-  const receipt = await readDelivery(scope, applicationDeliveryId(scope, key));
+  // Also a message sent before the site was transferred here.
+  const receipt = await readDeliveryByKey(scope, key);
   return receipt ? apiResponse(ctx, publicReceipt(receipt)) : apiError('Message not found', 404);
 };
 

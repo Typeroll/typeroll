@@ -19,6 +19,8 @@ import { setLoopbackDispatch } from './lib/runtime/loopback';
 import { isPreviewHost, previewHostAllows } from './lib/preview-origin';
 import { withBackgroundTasks } from './lib/runtime/background-tasks';
 import { advanceGithubClaimsBackfill, GITHUB_BACKFILL_SCHEDULED_STEPS } from './lib/publishing/connections';
+import { registerSiteTransferHook, serviceSiteTransferHook, type SiteTransferHookService } from './lib/site-transfer/hooks';
+import { extensionIssuer } from './lib/extensions/auth';
 
 setRuntimeStore(() => cloudflareStore(env as unknown as StoreEnv));
 // Sites in the `hosted` mode exist only on a deployment that binds a hosting service.
@@ -40,6 +42,13 @@ setPublicationTemplateLoader(async () => {
   return response.text();
 });
 
+// A deployment's own records per Organization and site follow a site transfer
+// through the optional SITE_TRANSFER_HOOK service (lib/site-transfer/hooks.ts).
+registerSiteTransferHook('deployment', serviceSiteTransferHook(
+  () => (env as unknown as { SITE_TRANSFER_HOOK?: SiteTransferHookService }).SITE_TRANSFER_HOOK ?? null,
+  extensionIssuer,
+));
+
 // A Worker cannot fetch its own hostname (Cloudflare answers 522), so
 // requests to the portal's own origin go through the self binding below.
 setLoopbackDispatch(request => (env as unknown as PortalEnv).SCHEDULER.fetch(request));
@@ -51,6 +60,8 @@ interface PortalEnv extends StoreEnv {
   TYPEROLL_MIGRATION?: string;
   /** The hosting service for sites in the `hosted` mode (publishing/site-hosting.ts); absent on most deployments. */
   SITE_HOSTING?: SiteHostingMethods;
+  /** A deployment's site transfer hook service (lib/site-transfer/hooks.ts); absent on most deployments. */
+  SITE_TRANSFER_HOOK?: SiteTransferHookService;
   /** Self service binding to the `Scheduler` entrypoint below. */
   SCHEDULER: {
     deliver(delivery: ScheduledDelivery): Promise<void>;

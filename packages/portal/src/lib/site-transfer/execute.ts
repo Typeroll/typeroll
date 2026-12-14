@@ -44,8 +44,10 @@
 //                    deployment still owns) is in place;
 //   unfreeze         lift the freeze, deliver the held form posts, send
 //                    pending invites again;
-//   hooks            deployment hooks (hooks.ts), e.g. Cloud app bindings; the
-//                    site is already usable when they run.
+//   hooks            the site permissions of trusted developers' private apps
+//                    follow the site (app-grants.ts), then the deployment
+//                    hooks (hooks.ts), e.g. Cloud app bindings; the site is
+//                    already usable when they run.
 //
 // Until revoke_access an owner or administrator of either Organization (or the
 // operator) can cancel: the next run deletes the target's copy (documents,
@@ -80,6 +82,8 @@ import { formWritesInFlight } from '../forms/write-fence';
 import { copySiteMedia, countCopiedObjects, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
 import { exportSubmissionsSlice, readSubmissionsExportHeader, reconcileSubmissionsExport } from './submissions-export';
 import { runSiteTransferHooks } from './hooks';
+import { carryTrustedAppGrants } from './app-grants';
+import { MAX_ALLOWED_SITE_IDS } from '../extensions/allowed-site-ids';
 import { chunkedDestination } from '../packages/package-storage';
 import { backupSlice, deleteBackupParts, newBackupSummary } from './backup';
 import { compareContext, compareDocument, newVerification, reconciledTarget, verifySlice, type CompareContext } from './verify';
@@ -749,6 +753,14 @@ async function finalize(run: Run): Promise<boolean> {
 
 async function hooks(run: Run): Promise<boolean> {
   const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.toOrg, run.ids.toSite));
+  const grants = await carryTrustedAppGrants(run, installations);
+  if (grants.length) {
+    const detail = grants.map(({ extension_id: app, result }) => result === 'list_full'
+      ? `${app}: its site list is full (${MAX_ALLOWED_SITE_IDS} entries), so the permission did not follow; its developer has to allow ${run.ids.toOrg}/${run.ids.toSite}.`
+      : `${app}: the permission ${result === 'moved' ? 'moved' : 'from the Organization-wide grant was given'} to ${run.ids.toOrg}/${run.ids.toSite} only.`).join(' ');
+    await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'step', step: 'hooks', detail: `Private app permissions: ${detail}` }, run.now());
+    run.ops += 2;
+  }
   try {
     await runSiteTransferHooks({
       transfer_id: run.transfer.id, from: { org_id: run.ids.fromOrg, site_id: run.ids.fromSite }, to: { org_id: run.ids.toOrg, site_id: run.ids.toSite },

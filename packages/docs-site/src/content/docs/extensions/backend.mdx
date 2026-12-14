@@ -246,7 +246,10 @@ Relative to `/api/v1/sites/{siteId}`:
   escape them in any value you did not write yourself, such as a visitor's
   name, so it cannot become a link. The format is part of the message, so
   repeating an `idempotency_key` with another format is refused like changed
-  text. Without `format` the message is plain text, as before.
+  text. Without `format` the message is plain text, as before. A key stays
+  used when the site is transferred to another Organization: repeating it
+  there returns the receipt from before the move and sends nothing, and the
+  `message_id` is unchanged.
 - `POST /forms/{formId}/actions` accepts `{ phase: "before" | "after", data,
 page_id? }` only when the form belongs to the calling installation.
 
