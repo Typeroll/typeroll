@@ -258,6 +258,11 @@ If the transfer keeps failing after access was revoked (five runs in a row,
 counting runs that stopped on an unexpected error or made no progress, or a
 failure a retry cannot fix), it shows `attention` with `needs_operator`:
 Typeroll keeps retrying, and the platform's operators see it in their list.
+When the platform's own step after the move needs a person to decide something
+(`site_transfer_decision_required`), the transfer shows `needs_operator` at
+once and lists what has to be decided under `attention.decisions`; it is not
+retried until an operator, or you, continue it after the decision. The site is
+already usable in the receiving Organization meanwhile.
 The same happens when form posts kept during the move cannot be delivered
 because their site was deleted (`held_posts_undeliverable`); the posts stay
 with the transfer.

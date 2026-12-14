@@ -276,13 +276,35 @@ export interface SiteTransfer {
   held_posts?: { held: number; delivered: number; failed: number } | null;
   /**
    * Runs that failed in a row (reset by one that makes progress). After the
-   * point of no return, a failure that persists (five runs, or one that cannot
-   * succeed by retrying) needs an operator: the transfer keeps retrying, and
-   * the operator API and both parties see it.
+   * point of no return, a failure that persists (SITE_TRANSFER_ATTENTION_ATTEMPTS
+   * runs, or one that cannot succeed by retrying) needs an operator, and the
+   * operator API and both parties see it. Ordinary failures keep being retried;
+   * a deployment hook's `decision_required` is not retried until someone
+   * continues the transfer. `message` and `decisions` are stored in full;
+   * shorten them only for display.
    */
-  attention?: { code: string; message: string; since: string; attempts: number; needs_operator: boolean } | null;
+  attention?: { code: string; message: string; since: string; attempts: number; needs_operator: boolean; decisions?: SiteTransferHookDecision[] | null } | null;
   /** Mail to the target's owners and administrators when the transfer was proposed. */
   notification?: { sent: number; status: 'sent' | 'not_configured' | 'failed' | 'none' } | null;
+}
+
+/** Failed runs in a row after which a transfer past the point of no return needs an operator. */
+export const SITE_TRANSFER_ATTENTION_ATTEMPTS = 5;
+
+/**
+ * One decision a deployment's site transfer hook needs before it can finish
+ * (lib/site-transfer/hooks.ts). `hook` is the registered hook's name, set by
+ * Core; the rest is the hook's own, stored and shown unshortened.
+ */
+export interface SiteTransferHookDecision {
+  hook: string;
+  /** Stable, machine-readable, chosen by the hook (for example `binding_conflict`). */
+  code: string;
+  /** What has to be decided, in full. */
+  message: string;
+  installation_id?: string | null;
+  extension_id?: string | null;
+  details?: Record<string, unknown> | null;
 }
 
 /** Set on the site while a transfer executes. Writes, publishing and public form posts wait. */
