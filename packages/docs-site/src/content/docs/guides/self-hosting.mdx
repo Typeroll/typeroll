@@ -1101,6 +1101,7 @@ errors:
 | `continueSiteTransfer`           | `{ operator, transferId }`: the next part of a transfer under way; on a completed one, the removal from the sender again.                                                                 |
 | `cancelSiteTransfer`             | `{ operator, transferId, reason }`: cancel a pending transfer, or roll back an executing one until access is revoked after the verification (`site_transfer_committed` later).            |
 | `confirmSiteTransferDomainMoved` | `{ operator, authority, transferId, domain }`: after completion, the sender's custom domains moved elsewhere (checked live); what served them is removed once the receiver has published. |
+| `getSiteTransferHookEvent`       | Feature `site_transfer_hook_events`. `{ operator, transferId, decisions? }`: the [hook event](#signed-hook-events) of a completed transfer, or one in its `hooks` step, for a repair run. |
 
 `authority` is `{ reason, evidence: { kind, reference, note? } }`, where `kind`
 is `both_parties_approval` (both approved outside Typeroll) or
@@ -1183,6 +1184,84 @@ deployments that trust no app developer, are not affected.
 services = [{ binding = "SITE_TRANSFER_HOOK", service = "<your worker>", entrypoint = "SiteTransferHook" }]
 ```
 
+#### Signed hook events
+
+Optional. Only the portal can call a service through its `SITE_TRANSFER_HOOK`
+binding, so the service knows who called it. Whatever the service calls next
+does not. With
+`SITE_TRANSFER_HOOK_SIGNING_KEY` set, the portal signs every event it sends,
+and the receiver can check the transfer, both Organizations and sites and the
+installations itself, with a public key that cannot sign. Without the secret
+nothing changes and events carry no signature.
+
+The secret is a private Ed25519 key as a JWK with a `kid`:
+`{ "kty": "OKP", "crv": "Ed25519", "d": "…", "x": "…", "kid": "2026-12" }`. The
+receiver gets the same JWK without `d`. To make a key pair:
+
+```sh
+node --input-type=module -e '
+const kid = process.argv[1];
+const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const { d, x } = await crypto.subtle.exportKey("jwk", pair.privateKey);
+console.log(JSON.stringify({ private: { kty: "OKP", crv: "Ed25519", d, x, kid }, public: { kty: "OKP", crv: "Ed25519", x, kid } }));
+' 2026-12
+```
+
+Store the private JWK as the portal secret and only the public JWK with the
+receiver. The event then has `signed_event` beside its other fields: a JWS in
+compact serialization with the header
+`{ "alg": "Ed25519", "typ": "typeroll-site-transfer-hook+jws", "kid": "…" }`
+and these claims:
+
+| Claim                          | Value                                                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `iss`                          | The portal's Extension issuer (`PORTAL_PUBLIC_URL`'s origin), the same as the event's `issuer`. |
+| `aud`                          | `site_transfer_hook`                                                                            |
+| `iat`, `exp`                   | Signing time and expiry in seconds; `exp` is `iat` + 300.                                       |
+| `jti`                          | A random id, new on every signature.                                                            |
+| `transfer_id`, `from`, `to`    | The transfer and both sides, `{ org_id, site_id }`.                                             |
+| `installations`                | `[{ id, extension_id, developer_org_id }]`, the target site's app installations.                |
+| `step`                         | `hooks` when the transfer's own step sent it, `repair` when the operator API built it.          |
+| `decisions` (only on a repair) | `{ "<installation>": "source" \| "target" }`, as the platform administrator passed them.        |
+
+A receiver that requires signed events verifies the signature with the public
+key named by `kid`, checks `typ`, `aud`, `iss`, that `exp` is in the future and
+that `iat` is not more than a minute ahead, that `step` is `hooks` or `repair`
+and that only a `repair` carries `decisions`, and then acts on the claims, not on
+the plain fields beside them. Typeroll signs again on every call, including each
+retry, so a signed event never needs to outlive one call; inside the five
+minutes a repeated event can only repeat the same idempotent move of the same
+transfer. `lib/site-transfer/hook-signature.ts` has `verifySiteTransferHookEvent`
+for a receiver written in TypeScript.
+
+A secret that is set but not a usable Ed25519 JWK with a `kid` (including one
+whose `x` is not the public half of its `d`) fails the `hooks` step
+(`site_transfer_hook_failed`, retried) without calling the service: the portal
+never falls back to an unsigned event.
+
+`/api/version` reports the public half of the portal's key as
+`site_transfer_hook_signing_key` (`{ kty, crv, x, kid }`, `null` without the
+secret, `"invalid"` for a secret it cannot use), so a deployment can check that
+its receiver lists the key before a new version serves traffic. The release
+manifest's `site_transfer_hook_version` (1) names the event contract a
+`SITE_TRANSFER_HOOK` service receives: signed events as described here, the
+`done` or `decision_required` result, and `getSiteTransferHookEvent`.
+
+To rotate the key, add the new public JWK to the receiver's list, then replace
+the portal's secret with the new private JWK, then remove the old public JWK
+from the receiver once no transfer is in its `hooks` step.
+
+A repair run outside the transfer (for example after a hook asked for a
+decision, or for a transfer that completed before the hook was bound) gets its
+event from the operator API: `getSiteTransferHookEvent({ operator, transferId,
+decisions? })` (feature `site_transfer_hook_events`) returns
+`{ event, signed }`. `event` is Core's record of the transfer as the portal
+would send it, with the target site's installations, the portal's `issuer`,
+the decisions and, when the secret is set, `signed_event`, signed at that
+moment with `step: "repair"`. It answers 409 `site_transfer_not_completed`
+before the site is in the target, and refuses a decision for an installation the
+target site does not have.
+
 ## Settings reference
 
 The profile sets these variables on both Workers from `self-host.cloudflare.json`:
@@ -1211,6 +1290,7 @@ deployed portal Worker without it fails `/api/readyz` and refuses sign-in.
 | `TYPEROLL_PUBLISH_CLOUDFLARE_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_SECRET`, `TYPEROLL_PUBLISH_GITHUB_PRIVATE_KEY` | portal        | no       |
 | `FORMS_TURNSTILE_SECRET_KEY` (with `FORMS_TURNSTILE_SITE_KEY`; see [Form spam protection](#form-spam-protection))           | portal, Forms | no       |
 | `EXTENSION_SIGNING_PREVIOUS_PUBLIC_JWKS`, `PAGESPEED_API_KEY`, `SCRAPER_API_KEY`                                            | portal        | no       |
+| `SITE_TRANSFER_HOOK_SIGNING_KEY` (signs site transfer hook events; see [Signed hook events](#signed-hook-events))           | portal        | no       |
 | `TYPEROLL_STORE_TRANSFER_TOKEN` (only while backing up or restoring)                                                        | portal        | no       |
 
 Optional variables go in `vars` and reach both Workers:

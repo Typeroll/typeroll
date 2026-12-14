@@ -30,7 +30,7 @@ export const OPERATOR_API_VERSION = 1;
  * feature before calling its methods, so a newer operator works against an
  * older Core without a version bump.
  */
-export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers'] as const;
+export const OPERATOR_API_FEATURES = ['site_members', 'site_dns', 'site_transfers', 'site_transfer_hook_events'] as const;
 export type OperatorApiFeature = (typeof OPERATOR_API_FEATURES)[number];
 
 export type DocumentData = Record<string, unknown>;
@@ -200,6 +200,27 @@ export type OperatorSiteTransferResult<T> =
 /** A transfer as lib/site-transfer describes it (status, parties, inventory, execution, audit). */
 export type OperatorSiteTransferView = Record<string, unknown>;
 
+/**
+ * The site transfer hook event for an operator's repair run (feature
+ * `site_transfer_hook_events`): what the portal sends its SITE_TRANSFER_HOOK
+ * service, plus the operator's `decisions`, and `signed_event` when the
+ * deployment signs hook events (`signed`).
+ */
+export interface OperatorSiteTransferHookEvent {
+  event: {
+    transfer_id: string;
+    issuer: string;
+    from: { org_id: string; site_id: string };
+    to: { org_id: string; site_id: string };
+    uid: string | null;
+    installations: Array<{ id: string; extension_id: string; developer_org_id: string }>;
+    completed_steps: string[];
+    decisions?: Record<string, 'source' | 'target'>;
+    signed_event?: string;
+  };
+  signed: boolean;
+}
+
 export interface OperatorApiDescription { api: 'typeroll-operator'; version: number; data_schema_version: number; features: OperatorApiFeature[] }
 
 /** The methods of the `OperatorApi` entrypoint. */
@@ -242,6 +263,8 @@ export interface OperatorApiMethods {
   cancelSiteTransfer(change: { operator: OperatorActor; transferId: string; reason: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
   /** After a completed transfer: the source's custom domain points elsewhere, so what served it may go once the target published. */
   confirmSiteTransferDomainMoved(change: { operator: OperatorActor; authority: OperatorSiteTransferAuthority; transferId: string; domain: string }): Promise<OperatorSiteTransferResult<OperatorSiteTransferView>>;
+  /** Feature `site_transfer_hook_events`: the hook event of a completed transfer (or one in its hooks step) for a repair run, signed when the deployment signs. */
+  getSiteTransferHookEvent(ref: { operator: OperatorActor; transferId: string; decisions?: Record<string, 'source' | 'target'> }): Promise<OperatorSiteTransferResult<OperatorSiteTransferHookEvent>>;
 }
 
 export const OPERATOR_API_METHOD_NAMES = [
@@ -252,6 +275,7 @@ export const OPERATOR_API_METHOD_NAMES = [
   'updateSiteMember', 'removeSiteMember', 'revokeSiteMemberInvite',
   'readSiteDns', 'listSiteDnsRecords', 'readSiteDnsAudit', 'listSiteDnsAccess', 'listOrganizationSiteDns', 'changeSiteDnsRecord',
   'listSiteTransfers', 'getSiteTransfer', 'readSiteTransferInventory', 'proposeSiteTransfer', 'executeSiteTransfer', 'continueSiteTransfer', 'cancelSiteTransfer', 'confirmSiteTransferDomainMoved',
+  'getSiteTransferHookEvent',
 ] as const satisfies ReadonlyArray<keyof OperatorApiMethods>;
 
 export const MAX_PAGE = 500;

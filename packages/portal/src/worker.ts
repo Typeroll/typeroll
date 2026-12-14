@@ -45,7 +45,8 @@ setPublicationTemplateLoader(async () => {
 });
 
 // A deployment's own records per Organization and site follow a site transfer
-// through the optional SITE_TRANSFER_HOOK service (lib/site-transfer/hooks.ts).
+// through the optional SITE_TRANSFER_HOOK service (lib/site-transfer/hooks.ts),
+// signed with SITE_TRANSFER_HOOK_SIGNING_KEY when it is set (hook-signature.ts).
 registerSiteTransferHook('deployment', serviceSiteTransferHook(
   () => (env as unknown as { SITE_TRANSFER_HOOK?: SiteTransferHookService }).SITE_TRANSFER_HOOK ?? null,
   extensionIssuer,
@@ -71,6 +72,8 @@ interface PortalEnv extends StoreEnv {
   SITE_TRANSFER_HOOK?: SiteTransferHookService;
   /** An external access provider (lib/access-provider/contract.ts); absent on most deployments. */
   ACCESS_PROVIDER?: AccessProviderMethods;
+  /** Optional private Ed25519 JWK (with `kid`) that signs the hook's events (lib/site-transfer/hook-signature.ts). */
+  SITE_TRANSFER_HOOK_SIGNING_KEY?: string;
   /** Self service binding to the `Scheduler` entrypoint below. */
   SCHEDULER: {
     deliver(delivery: ScheduledDelivery): Promise<void>;
@@ -166,6 +169,7 @@ export class OperatorApi extends WorkerEntrypoint<PortalEnv> implements Operator
   executeSiteTransfer(...args: Parameters<OperatorApiMethods['executeSiteTransfer']>) { return this.#api.executeSiteTransfer(...args); }
   continueSiteTransfer(...args: Parameters<OperatorApiMethods['continueSiteTransfer']>) { return this.#api.continueSiteTransfer(...args); }
   confirmSiteTransferDomainMoved(...args: Parameters<OperatorApiMethods['confirmSiteTransferDomainMoved']>) { return this.#api.confirmSiteTransferDomainMoved(...args); }
+  getSiteTransferHookEvent(...args: Parameters<OperatorApiMethods['getSiteTransferHookEvent']>) { return this.#api.getSiteTransferHookEvent(...args); }
   cancelSiteTransfer(...args: Parameters<OperatorApiMethods['cancelSiteTransfer']>) { return this.#api.cancelSiteTransfer(...args); }
 }
 

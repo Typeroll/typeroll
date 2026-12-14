@@ -103,6 +103,7 @@ test('the generated release manifest matches the runtime version sources', () =>
   assert.equal(manifest.operator_api_version, 1);
   assert.equal(manifest.site_hosting_version, 1);
   assert.equal(manifest.access_provider_version, 1);
+  assert.equal(manifest.site_transfer_hook_version, 1);
   assert.equal(manifest.image_digest, undefined);
   assert.equal(manifest.bundle.url, `https://github.com/Typeroll/typeroll/releases/download/core-v${CORE_VERSION}/typeroll-core-${CORE_VERSION}-workers.tar.gz`);
   assert.deepEqual(manifest.bundle.provenance, {

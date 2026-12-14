@@ -47,7 +47,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
   const people = new OperatorPeople(store, now);
   const siteMembers = new OperatorSiteMembers(deps.store, now);
   const siteDns = new OperatorSiteDns(deps.store);
-  const siteTransfers = new OperatorSiteTransfers(deps.store);
+  const siteTransfers = new OperatorSiteTransfers(deps.store, env);
   const personas = new OperatorPersonas({ store, now, env, auth: deps.auth ?? (() => getPortalAuth(env)) });
   return {
     describe: async () => ({ api: 'typeroll-operator', version: OPERATOR_API_VERSION, data_schema_version: DATA_SCHEMA_VERSION, features: [...OPERATOR_API_FEATURES] }),
@@ -82,6 +82,7 @@ export function createOperatorApi(deps: OperatorApiDeps = {}): OperatorApiMethod
     continueSiteTransfer: ref => siteTransfers.continueSiteTransfer(ref),
     cancelSiteTransfer: change => siteTransfers.cancelSiteTransfer(change),
     confirmSiteTransferDomainMoved: change => siteTransfers.confirmSiteTransferDomainMoved(change),
+    getSiteTransferHookEvent: ref => siteTransfers.getSiteTransferHookEvent(ref),
     runMigrationStep: async request => {
       if (!deps.migration) throw new OperatorApiError('not_enabled', 'The migration bucket is not bound on this deployment');
       return deps.migration(request);
