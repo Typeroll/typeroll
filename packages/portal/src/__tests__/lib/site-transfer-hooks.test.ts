@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  SiteTransferDecisionRequired, registerSiteTransferHook, runSiteTransferHooks, serviceSiteTransferHook,
+  SiteTransferDecisionRequired, activeSiteTransferHooks, registerSiteTransferHook, runSiteTransferHooks, serviceSiteTransferHook,
   type SiteTransferEvent, type SiteTransferHookService,
 } from '../../lib/site-transfer/hooks';
 
@@ -93,5 +93,15 @@ describe('site transfer hooks', () => {
     removals.push(registerSiteTransferHook('c', async () => { throw Object.assign(new Error('decision_required'), { code: 'site_transfer_decision_required' }); }));
     const error = await runSiteTransferHooks(event).catch(caught => caught);
     expect(error).not.toBeInstanceOf(SiteTransferDecisionRequired);
+  });
+  it('counts a bound-service hook as in effect only while a service is bound', async () => {
+    let service: SiteTransferHookService | null = null;
+    removals.push(registerSiteTransferHook('deployment', serviceSiteTransferHook(() => service, () => 'https://portal.example.test')));
+    expect(activeSiteTransferHooks()).toEqual([]);
+    service = { siteTransferred: async () => {} };
+    expect(activeSiteTransferHooks()).toEqual(['deployment']);
+    service = null;
+    removals.push(registerSiteTransferHook('my-records', async () => {}));
+    expect(activeSiteTransferHooks()).toEqual(['my-records']);
   });
 });

@@ -59,7 +59,11 @@ export interface SiteTransferEvent {
   completed_steps: string[];
 }
 
-export type SiteTransferHook = (event: SiteTransferEvent) => Promise<SiteTransferHookResult>;
+/**
+ * A hook may say whether it is in effect right now (`active`); one without it
+ * always is. The bound-service hook is active only while a service is bound.
+ */
+export type SiteTransferHook = ((event: SiteTransferEvent) => Promise<SiteTransferHookResult>) & { active?: () => boolean };
 
 const hooks = new Map<string, SiteTransferHook>();
 
@@ -67,6 +71,11 @@ const hooks = new Map<string, SiteTransferHook>();
 export function registerSiteTransferHook(name: string, hook: SiteTransferHook): () => void {
   hooks.set(name, hook);
   return () => { if (hooks.get(name) === hook) hooks.delete(name); };
+}
+
+/** The registered hooks in effect: registered, and bound when they call a service. */
+export function activeSiteTransferHooks(): string[] {
+  return [...hooks].filter(([, hook]) => { try { return hook.active ? hook.active() : true; } catch { return false; } }).map(([name]) => name).sort();
 }
 
 const text = (value: unknown) => typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value);
@@ -135,9 +144,10 @@ export interface SiteTransferHookService {
 
 /** The hook that calls a bound service; does nothing while none is bound. */
 export function serviceSiteTransferHook(service: () => SiteTransferHookService | null | undefined, issuer: () => string): SiteTransferHook {
-  return async (event) => {
+  const hook = async (event: SiteTransferEvent): Promise<SiteTransferHookResult> => {
     const bound = service();
     if (!bound) return;
     return bound.siteTransferred({ ...event, issuer: issuer() });
   };
+  return Object.assign(hook, { active: () => Boolean(service()) });
 }
