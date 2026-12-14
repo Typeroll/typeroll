@@ -4,7 +4,11 @@
 // cleanup, that each guard refuses (falsified once each), that nothing
 // changes for visitors before an approval with confirm_live_domains, and that
 // rollback restores the previous assignment. Cloudflare, the public web and
-// storage are fakes in memory: no test reaches the network.
+// storage are fakes in memory: no test reaches the network. Scheduling is
+// real: actions write the migration's scheduled-work entry through
+// putScheduledWork, and drain() delivers only what is actually pending
+// through the scheduled-work executor, so a transition that forgets to
+// schedule its run leaves the migration where it stopped.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -66,26 +70,42 @@ function world(options: { apex?: boolean } = {}) {
   };
   const state = {
     A, B, zones, records, projects, rulesets, files, receipt, website,
-    calls: [] as string[], uploaded: new Set<string>(), uploads: [] as any[], storage: new Map<string, Buffer>(), scheduled: [] as any[],
+    calls: [] as string[], uploaded: new Set<string>(), uploads: [] as any[], storage: new Map<string, Buffer>(),
     publicNs: { 'example.com': NS_A } as Record<string, string[]>,
     tamper: null as null | string, serving: 'ok' as 'ok' | 'down', verifyOk: true, receiptAvailable: true,
     refuse: null as null | RegExp,
     /** What the website answers as its publication. */
     served: PUBLICATION,
+    /** Hosts that answer differently from the website (previous addresses). */
+    hosts: {} as Record<string, (url: URL) => Response>,
     dnssec: 'disabled', ds: [] as string[] | null, emailRouting: false, deployStage: 'success',
     /** Reads of a deployment that Cloudflare answers 404 for after creating it (read-after-write lag). */
     hiddenDeploymentReads: 0,
     settings: {} as Record<string, unknown>, pageRules: [] as any[],
+    /** What Cloudflare answers to POST /zones instead of creating the zone. */
+    zoneCreateError: null as null | ProviderError,
+    /** Cloudflare Registrar registrations per account (absent: 404, a number: that HTTP error). */
+    registrar: {} as Record<string, Record<string, any>>,
     client(account: string) {
       return async (route: string, opts: any = {}) => {
         const method = opts.method ?? 'GET';
         state.calls.push(`${method} ${route}`);
         if (state.refuse?.test(`${method} ${route}`)) throw new ProviderError('Cloudflare', 400, [1000]);
         const missing = () => { if (opts.missing) return null; throw new ProviderError('Cloudflare', 404, [7003]); };
-        let m = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
+        let m = /^\/zones\?account\.id=([^&]+)&status=pending/.exec(route);
+        if (m) return zones.filter(zone => zone.account === account && zone.account === decodeURIComponent(m![1]) && zone.status === 'pending').map(zone => ({ id: zone.id, name: zone.name, status: zone.status, account: { id: zone.account } }));
+        m = /^\/accounts\/([a-f0-9]{32})\/registrar\/domains\/([^/?]+)$/.exec(route);
+        if (m) {
+          if (m[1] !== account) throw new ProviderError('Cloudflare', 403, [10000]);
+          const entry = state.registrar[account]?.[decodeURIComponent(m[2])];
+          if (typeof entry === 'number') throw new ProviderError('Cloudflare', entry, [10000]);
+          return entry ? structuredClone(entry) : missing();
+        }
+        m = /^\/zones\?account\.id=([^&]+)&name=([^&]+)/.exec(route);
         if (m) return zones.filter(zone => zone.account === account && zone.account === decodeURIComponent(m![1]) && zone.name === decodeURIComponent(m![2]))
           .map(zone => ({ id: zone.id, name: zone.name, status: zone.status, account: { id: zone.account }, name_servers: zone.name_servers }));
         if (route === '/zones' && method === 'POST') {
+          if (state.zoneCreateError) throw state.zoneCreateError;
           const zone = { id: 'zone-b', name: opts.body.name, status: 'pending', account: opts.body.account.id, name_servers: NS_B };
           zones.push(zone); records[zone.id] = []; return { id: zone.id };
         }
@@ -198,6 +218,7 @@ async function runtime(w: World, overrides: Record<string, unknown> = {}) {
     }) as typeof fetch,
     servingFetch: (async (input: string, init: RequestInit) => {
       const url = new URL(input);
+      if (w.hosts[url.hostname]) return w.hosts[url.hostname](url);
       if (w.serving === 'down') return new Response('gone', { status: 404, headers: { server: 'nginx' } });
       const headers = { 'x-typeroll-publication': w.served, server: 'cloudflare', 'cf-ray': 'x' };
       if (url.pathname === '/.well-known/typeroll/publication.json') return new Response(init.method === 'HEAD' ? null : JSON.stringify({ id: w.served }), { status: 200, headers });
@@ -212,7 +233,6 @@ async function runtime(w: World, overrides: Record<string, unknown> = {}) {
       remove: async keys => { for (const key of keys) w.storage.delete(key); return { failed: [] }; },
     }),
     verifyStatic: async () => w.verifyOk,
-    schedule: async (source, due) => { w.scheduled.push({ source, due }); },
     ...overrides,
   });
 }
@@ -239,15 +259,31 @@ async function seed(w: World, extra: { site?: Partial<Site>; publication?: Recor
 }
 
 async function act(input: Record<string, unknown>) { return (await migration()).hostingMigrationAction(ORG, SITE, input); }
-/** Run scheduled steps until the migration stops making progress or waits for the owner. */
+/** The migration's scheduled-work entry while a run is pending, or null. */
+async function pendingRun(): Promise<{ id: string; due_at: number; generation: string; payload: any } | null> {
+  const { hostingMigrationPath } = await migration();
+  const { workPath } = await import('../../lib/scheduling/index');
+  const path = workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run');
+  const work = await (await store()).getDoc<any>(path);
+  return work && work.due_at < Number.MAX_SAFE_INTEGER ? { ...work, id: path.split('/').pop() } : null;
+}
+/**
+ * Deliver the pending scheduled runs, as the store object's alarm does, until
+ * none is pending (the migration waits for the owner or has ended) or a run
+ * changes nothing. Only what an action or a previous run actually scheduled
+ * runs here.
+ */
 async function drain(limit = 20) {
-  const { runScheduledHostingMigration, hostingMigrationPath } = await migration();
-  const id = (await readSite()).hosting_migration!.id, path = hostingMigrationPath(ORG, SITE, id);
+  const { hostingMigrationPath } = await migration();
+  const { executeScheduledWork } = await import('../../lib/scheduling/worker');
+  const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
   for (let i = 0; i < limit; i++) {
     const before = (await (await store()).getDoc<any>(path))!;
-    const next = await runScheduledHostingMigration(path, { id });
+    const work = await pendingRun();
+    if (!work) return before;
+    await executeScheduledWork(work.id, work.generation, new Date(Math.max(Date.now(), work.due_at)));
     const after = (await (await store()).getDoc<any>(path))!;
-    if (next === null || after.revision === before.revision) return after;
+    if (after.revision === before.revision) return after;
   }
   return (await (await store()).getDoc<any>(path))!;
 }
@@ -747,6 +783,38 @@ describe('review fixes', () => {
     expect(w.projects.get(`${B}/${(await migration()).targetProjectName(ORG, SITE, B)}`)!.domains.has(w.website)).toBe(false);
   });
 
+  it('reviews the changed record again on retry after a refused switch, and switches after a new approval', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    w.records['zone-a'].find(record => record.id === 'r-web')!.content = 'elsewhere.example.net';
+    const refused: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(refused.migration.error.code).toBe('dns_revision_conflict');
+    expect(refused.next_action).toBe('retry');
+    expect(refused.next_step).toMatch(/Review the record again \(retry\)/);
+    // Approving the old review again is still refused; retry is the way on.
+    expect((await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true }) as any).migration.error.code).toBe('dns_revision_conflict');
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('preparing');
+    expect(retried.migration.error).toBeNull();
+    expect(await pendingRun()).not.toBeNull();
+    const reviewed = await drain();
+    expect(reviewed.state).toBe('ready');
+    expect(reviewed.error).toBeNull();
+    expect(reviewed.hosts[0].before).toMatchObject([{ type: 'CNAME', content: 'elsewhere.example.net' }]);
+    expect((await act({ action: 'check' }) as any).next_action).toBe('approve');
+    // Nothing changed for visitors until the owner approves the new review.
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('elsewhere.example.net');
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('refuses retry in ready without a refused switch', async () => {
+    const w = world(); await toReady(w);
+    await expectCode(act({ action: 'retry' }), 'hosting_migration_state');
+  });
+
   it('removes the host from the new project when the switch is not proven in time', async () => {
     const w = world(); await toReady(w);
     await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true, validation_timeout_minutes: 5 });
@@ -817,5 +885,752 @@ describe('review fixes', () => {
     const cancelled: any = await act({ action: 'cancel' });
     expect(cancelled.migration.state).toBe('cancelled');
     expect(w.projects.has(`${B}/${project}`)).toBe(true);
+  });
+});
+
+describe('scheduling', () => {
+  async function toReady(w: World, overrides: Record<string, unknown> = {}) {
+    await runtime(w, overrides); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    return drain();
+  }
+  /** What 0.3.118 left behind: the copy chain's entry delivered, nothing pending for the next state. */
+  async function loseRun() {
+    const { hostingMigrationPath } = await migration();
+    const { workPath } = await import('../../lib/scheduling/index');
+    await (await store()).updateDoc(workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run'), { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null });
+    expect(await pendingRun()).toBeNull();
+  }
+  async function zoneArmed(w: World, overrides: Record<string, unknown> = {}) {
+    await runtime(w, overrides); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    await drain();
+    await act({ action: 'create_zone' });
+    const plan = (await act({ action: 'review_dns' }) as any).migration.zone.plan;
+    await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    return act({ action: 'approve', confirm_live_domains: true }) as Promise<any>;
+  }
+
+  it('start schedules the copy, and the chain ends when the migration waits for the owner', async () => {
+    const w = world(); await runtime(w); await seed(w);
+    const started: any = await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    const work = await pendingRun();
+    expect(work).toMatchObject({ kind: 'hosting_migration_run', payload: { id: started.migration.id } });
+    expect(started.next_run_at).toBe(new Date(work!.due_at).toISOString());
+    expect((await drain()).state).toBe('ready');
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('approve (dns_switch) schedules the proof of who serves', async () => {
+    const w = world(); await toReady(w);
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    const work = await pendingRun();
+    expect(work).not.toBeNull();
+    expect(work!.due_at).toBeLessThanOrEqual(Date.parse(approved.migration.updated_at) + 60_000);
+    expect(approved.next_run_at).toBe(new Date(work!.due_at).toISOString());
+    expect((await drain()).state).toBe('live');
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('a transient failure of the switch inside approve keeps a run scheduled', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // The domain registration answers 503 once.
+    let failures = 1;
+    const original = w.client.bind(w);
+    w.client = (account: string) => { const client = original(account); return async (route: string, opts: any = {}) => {
+      if (failures > 0 && (opts.method ?? 'GET') === 'POST' && route.endsWith(`/pages/projects/${project}/domains`)) { failures--; throw new ProviderError('Cloudflare', 503, [1000]); }
+      return client(route, opts);
+    }; };
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('switching');
+    expect(approved.migration.transient_failures).toBe(1);
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('expect_activation schedules the next activation check, and check_activation hands the switch to the scheduler', async () => {
+    const w = world({ apex: true }); let now = Date.now();
+    const armed = await zoneArmed(w, { now: () => now });
+    expect(armed.migration.state).toBe('armed');
+    // Nothing polls before the owner says the nameservers moved.
+    expect(await pendingRun()).toBeNull();
+    expect(armed.next_run_at).toBeNull();
+    const expecting: any = await act({ action: 'expect_activation' });
+    expect((await pendingRun())!.due_at).toBe(Date.parse(expecting.migration.activation.next_check_at));
+    expect(expecting.next_run_at).toBe(expecting.migration.activation.next_check_at);
+    // The scheduled check runs when due and schedules the following one.
+    now = Date.parse(expecting.migration.activation.next_check_at);
+    const checked = await drain(1);
+    expect(checked.activation.checks).toBe(2);
+    expect((await pendingRun())!.due_at).toBe(Date.parse(checked.activation.next_check_at));
+    // The owner checks once by hand after the zone became active: the switch runs from the scheduler.
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    const switching: any = await act({ action: 'check_activation' });
+    expect(switching.migration.state).toBe('switching');
+    expect((await pendingRun())!.due_at).toBeLessThanOrEqual(now + 1_000);
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('expect_activation on a zone that is already active schedules the switch', async () => {
+    const w = world({ apex: true });
+    await zoneArmed(w);
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    const view: any = await act({ action: 'expect_activation' });
+    expect(view.migration.state).toBe('switching');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('cleanup schedules the detach proof and removal', async () => {
+    const w = world(); await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect((await drain()).state).toBe('live');
+    const { claimCloudflareResource } = await import('../../lib/publishing/cloudflare-account-claims');
+    await claimCloudflareResource(ORG, A, 'pages_project', 'oldproj', { siteId: SITE });
+    const cleaning: any = await act({ action: 'cleanup', confirm_live_domains: true });
+    expect(cleaning.migration.state).toBe('cleaning');
+    expect(cleaning.migration.cleanup.step).toBe('verify');
+    expect(await pendingRun()).not.toBeNull();
+    expect(cleaning.next_run_at).toEqual(expect.any(String));
+    const done = await drain();
+    expect(done.state).toBe('completed');
+    expect(w.projects.has(`${A}/oldproj`)).toBe(false);
+    expect(await pendingRun()).toBeNull();
+  });
+
+  it('retry of a failed copy schedules it again', async () => {
+    const w = world(); w.tamper = 'about.html';
+    expect((await toReady(w)).state).toBe('failed');
+    expect(await pendingRun()).toBeNull();
+    w.tamper = null;
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('copying');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('ready');
+  });
+
+  it('a status read schedules nothing and calls no provider while the migration waits for the owner', async () => {
+    const w = world(); await toReady(w);
+    const calls = w.calls.length;
+    const view: any = await act({ action: 'check' });
+    expect(view.migration.state).toBe('ready');
+    expect(view.next_run_at).toBeNull();
+    expect(await pendingRun()).toBeNull();
+    expect(w.calls.length).toBe(calls);
+  });
+
+  it('frequent status reads never postpone a pending run', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const work = (await pendingRun())!;
+    for (const step of [5_000, 20_000, 50_000]) {
+      now += step;
+      const view: any = await act({ action: 'check' });
+      expect(view.next_run_at).toBe(new Date(work.due_at).toISOString());
+      expect(await pendingRun()).toMatchObject({ due_at: work.due_at, generation: work.generation });
+    }
+  });
+
+  it('a status read recovers a validating migration that lost its run, and it commits within the window', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    now += 5 * 60_000;
+    // Overdue: the run is due right away, not one more interval later.
+    const view: any = await act({ action: 'check' });
+    expect(view.migration.state).toBe('validating');
+    expect(view.next_run_at).toBe(new Date(now).toISOString());
+    expect((await pendingRun())!.due_at).toBe(now);
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect((await readSite()).hosting_group_id).toBe('group-b');
+  });
+
+  it('any action on a stranded migration schedules its run as well', async () => {
+    const w = world(); await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    // A refused action still leaves the migration with its run.
+    await expectCode(act({ action: 'cancel' }), 'hosting_migration_state');
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  it('a stranded dns_switch past its deadline restores the previous record on recovery, even if the new project serves by now', async () => {
+    // The staging case: approved, switched, then no run until long after the 15-minute deadline.
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    await loseRun();
+    now += 2 * 3_600_000;
+    const read: any = await act({ action: 'check' });
+    expect(read.migration.state).toBe('validating');
+    expect(read.next_run_at).toBe(new Date(now).toISOString());
+    const back = await drain();
+    expect(back.state).toBe('ready');
+    expect(back.approval).toBeNull();
+    expect(back.committed_at).toBeNull();
+    expect(back.error.code).toBe('validation_timeout');
+    expect(back.error.message).toMatch(/not proven before the deadline/);
+    // The reviewed record is back, the new project gave the host up, the old project serves it.
+    const web = w.records['zone-a'].find(record => record.id === 'r-web')!;
+    expect(web).toMatchObject({ type: 'CNAME', content: 'oldproj.pages.dev', proxied: true });
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(false);
+    expect(w.projects.get(`${A}/oldproj`)!.domains.get(w.website)!.status).toBe('active');
+    expect(back.proof.items.find((item: any) => item.id === `restored:${w.website}`)).toMatchObject({ ok: true });
+    expect(back.hosts[0].switched_at).toBeNull();
+    // Nothing moved: the site and its publication stay with the old account, and nothing runs any more.
+    expect((await readSite()).hosting_group_id).toBeUndefined();
+    expect((await readSite()).hosting_migration).toMatchObject({ state: 'ready' });
+    expect(await lastPublication()).toMatchObject({ account_id: A, project: 'oldproj', deployment_id: 'dep-old' });
+    expect(await pendingRun()).toBeNull();
+    // The owner can approve again.
+    const again: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(again.migration.error).toBeNull();
+    expect(again.migration.state).toBe("validating");
+    expect((await drain()).state).toBe('live');
+  });
+
+  it.each([
+    ['without a comment', undefined],
+    ['with Typeroll\'s own comment', 'Typeroll static publication'],
+  ])('restores a record reviewed by Core 0.3.118 (no comment kept) exactly, %s, so approving again matches', async (_label, comment) => {
+    const w = world(); let now = Date.now();
+    if (comment) w.records['zone-a'].find(record => record.id === 'r-web')!.comment = comment;
+    await toReady(w, { now: () => now });
+    const { hostingMigrationPath } = await migration();
+    const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+    const record: any = await (await store()).getDoc(path);
+    // 0.3.118 kept only these fields of the reviewed record.
+    await (await store()).updateDoc(path, { hosts: record.hosts.map((host: any) => ({ ...host, before: host.before.map(({ id, type, name, content, proxied, ttl }: any) => ({ id, type, name, content, proxied, ttl })) })) });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.comment).toBe('Typeroll static publication');
+    await loseRun();
+    now += 3_600_000;
+    await act({ action: 'check' });
+    expect((await drain()).state).toBe('ready');
+    const web = w.records['zone-a'].find(item => item.id === 'r-web')!;
+    expect(web).toMatchObject({ type: 'CNAME', content: 'oldproj.pages.dev', proxied: true });
+    expect(web.comment || undefined).toBe(comment);
+    const again: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(again.migration.error).toBeNull();
+    expect(again.migration.state).toBe('validating');
+  });
+
+  it('restores only what the switch changed and keeps owner edits made during the window', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const web = w.records['zone-a'].find(item => item.id === 'r-web')!;
+    web.tags = ['owner:keep']; web.settings = { flatten_cname: false };
+    now += 3_600_000;
+    await act({ action: 'check' });
+    expect((await drain()).state).toBe('ready');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')).toMatchObject({ content: 'oldproj.pages.dev', proxied: true, ttl: 1, tags: ['owner:keep'], settings: { flatten_cname: false } });
+  });
+
+  it('finishes a commit that stopped part-way instead of restoring it after the deadline', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    // The commit dies after moving the publication, before the site and the state.
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (path: string, ...rest: any[]) => {
+      if (path === paths.site(ORG, SITE) && (rest[1] as any)?.hosting_group_id === 'group-b') throw new Error('worker died');
+      return (original as any)(path, ...rest);
+    });
+    const stopped = await drain(1);
+    spy.mockRestore();
+    expect(stopped.journal).not.toBeNull();
+    expect(stopped.committed_at).toBeNull();
+    expect(await lastPublication()).toMatchObject({ account_id: B, migrated_from: { migration_id: stopped.id } });
+    expect((await readSite()).hosting_group_id).toBeUndefined();
+    // Long past the deadline, and the new project no longer even answers: the started commit is finished, not undone.
+    now += 3_600_000; w.serving = 'down';
+    await act({ action: 'check' });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect((await readSite()).hosting_group_id).toBe('group-b');
+    expect(await lastPublication()).toMatchObject({ account_id: B, deployment_id: live.target.deployment_id });
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${live.target.project}.pages.dev`);
+    expect(w.projects.get(`${B}/${live.target.project}`)!.domains.has(w.website)).toBe(true);
+  });
+
+  it('rolls back a commit that stopped after its journal', async () => {
+    const w = world();
+    await toReady(w);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (path: string, ...rest: any[]) => {
+      if (path === `${paths.site(ORG, SITE)}/publishing_targets/main` && (rest[1] as any)?.last_publication?.migrated_from) throw new Error('worker died');
+      return (original as any)(path, ...rest);
+    });
+    await drain(1);
+    spy.mockRestore();
+    const rolled: any = await act({ action: 'rollback', confirm_live_domains: true });
+    expect(rolled.migration.state).toBe('ready');
+    expect(await lastPublication()).toMatchObject({ account_id: A, deployment_id: 'dep-old' });
+    expect((await readSite()).hosting_group_id).toBe('default');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+
+  it('does not restore automatically when the live publication changed', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await (await store()).updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...(await lastPublication()), deployment_id: 'dep-other' } });
+    now += 3_600_000;
+    const stopped = await drain();
+    expect(stopped.state).toBe('attention');
+    expect(stopped.error.code).toBe('hosting_migration_outdated');
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+  });
+
+  it('treats a record written before switched_at was saved as switched, not as a changed record', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // The run dies right after Cloudflare accepted the record change.
+    const { hostingMigrationPath } = await migration();
+    const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+    const s = await store();
+    const original = s.compareAndUpdateDoc.bind(s);
+    const spy = vi.spyOn(s, 'compareAndUpdateDoc').mockImplementation(async (target: string, ...rest: any[]) => {
+      if (target === path && (rest[1] as any)?.hosts?.some((host: any) => host.switched_at)) throw new Error('worker died');
+      return (original as any)(target, ...rest);
+    });
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    spy.mockRestore();
+    expect(approved.migration.transient_failures).toBe(1);
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe(`${project}.pages.dev`);
+    const record: any = await s.getDoc(path);
+    expect(record.state).toBe('switching');
+    expect(record.hosts[0].switched_at ?? null).toBeNull();
+    // The scheduled run picks it up: no dns_revision_conflict, no detach while DNS points at the new project.
+    expect(await pendingRun()).not.toBeNull();
+    const live = await drain();
+    expect(live.state).toBe('live');
+    expect(live.hosts[0].switched_at).toEqual(expect.any(String));
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+  });
+
+  it('stops in attention, not "nothing changed", when a refused switch already points at the new project, and retry restores', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    // Someone pointed the record at the new project before approval, outside the switch.
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+    const view: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(view.migration.state).toBe('attention');
+    expect(view.migration.error.message).toMatch(/already points at the new project/);
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+    const retried: any = await act({ action: 'retry' });
+    expect(retried.migration.state).toBe('ready');
+    expect(w.records['zone-a'].find(item => item.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+    expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(false);
+  });
+
+  it('a re-review never takes a record that points at the new project as the one to restore', async () => {
+    const w = world(); await toReady(w);
+    const project = (await migration()).targetProjectName(ORG, SITE, B);
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = 'elsewhere.example.net';
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+    await act({ action: 'retry' });
+    const stopped = await drain();
+    expect(stopped.state).toBe('failed');
+    expect(stopped.error.code).toBe('website_record_points_at_target');
+    expect(stopped.hosts[0].before).toMatchObject([{ content: 'oldproj.pages.dev' }]);
+  });
+
+  it('replaces a run that is being delivered, so its park cannot lose the next one', async () => {
+    const w = world(); await toReady(w);
+    const { workPath } = await import('../../lib/scheduling/index');
+    const { hostingMigrationPath } = await migration();
+    const path = workPath(hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id), 'hosting_migration_run');
+    const s = await store();
+    // The copy chain's last delivery is still leased by the worker (it ended at ready and is about to be parked).
+    await s.updateDoc(path, { due_at: Date.now() - 1_000, lease_until: Date.now() + 300_000, lease_owner: 'worker' });
+    const leased: any = await s.getDoc(path);
+    const approved: any = await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect(approved.migration.state).toBe('validating');
+    const replaced: any = await s.getDoc(path);
+    expect(replaced.generation).not.toBe(leased.generation);
+    // The worker's park compares the old generation and changes nothing.
+    expect(await s.compareAndUpdateDoc<any>(path, value => value.generation === leased.generation && value.lease_owner === 'worker', { due_at: Number.MAX_SAFE_INTEGER, lease_until: 0, lease_owner: null })).toBeFalsy();
+    expect(await pendingRun()).not.toBeNull();
+    expect((await drain()).state).toBe('live');
+  });
+
+  describe('cancel never removes a target project in use', () => {
+    async function inState(w: World, state: string) {
+      await toReady(w);
+      const { hostingMigrationPath } = await migration();
+      const path = hostingMigrationPath(ORG, SITE, (await readSite()).hosting_migration!.id);
+      await (await store()).updateDoc(path, { state });
+      await (await store()).updateDoc(paths.site(ORG, SITE), { hosting_migration: { ...(await readSite()).hosting_migration!, state } });
+      return (await migration()).targetProjectName(ORG, SITE, B);
+    }
+    const kept = (w: World, project: string) => {
+      expect(w.projects.has(`${B}/${project}`)).toBe(true);
+      expect(w.calls.some(call => call.startsWith('DELETE') && call.includes(project))).toBe(false);
+    };
+
+    it.each(['copying', 'preparing', 'ready', 'armed', 'failed'])('refuses in %s while live DNS points at it', async state => {
+      const w = world();
+      const project = await inState(w, state);
+      w.projects.get(`${B}/${project}`)!.domains.set(w.website, { status: 'active' });
+      w.records['zone-a'].find(item => item.id === 'r-web')!.content = `${project}.pages.dev`;
+      const calls = w.calls.length;
+      await expect(act({ action: 'cancel' })).rejects.toMatchObject({ code: 'target_project_in_use', message: expect.stringMatching(/Nothing was removed/) });
+      kept(w, project);
+      expect(w.projects.get(`${B}/${project}`)!.domains.has(w.website)).toBe(true);
+      expect(w.calls.slice(calls).every(call => call.startsWith('GET'))).toBe(true);
+      expect((await act({ action: 'check' }) as any).migration.state).toBe(state);
+    });
+
+    it('refuses when DNS cannot be read, and cancels once it can', async () => {
+      const w = world();
+      const project = await inState(w, 'ready');
+      w.refuse = /^GET \/zones\/zone-a\/dns_records\?name=/;
+      await expectCode(act({ action: 'cancel' }), 'target_project_unverified');
+      kept(w, project);
+      w.refuse = null;
+      expect((await act({ action: 'cancel' }) as any).migration.state).toBe('cancelled');
+      expect(w.projects.has(`${B}/${project}`)).toBe(false);
+    });
+
+    it.each([
+      ['the live publication is its deployment', async (project: string) => { await (await store()).updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...(await lastPublication()), account_id: B, project, deployment_id: `dep-${project}` } }); }],
+      ['the site is assigned to its Hosting Group', async () => { await (await store()).updateDoc(paths.site(ORG, SITE), { hosting_group_id: 'group-b' }); }],
+    ])('refuses when %s', async (_label, arrange) => {
+      const w = world();
+      const project = await inState(w, 'failed');
+      await arrange(project);
+      await expectCode(act({ action: 'cancel' }), 'target_project_in_use');
+      kept(w, project);
+    });
+
+    it('a zone move refuses when the nameservers cannot be read', async () => {
+      const w = world({ apex: true }); await runtime(w); await seed(w);
+      await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+      await drain();
+      await act({ action: 'create_zone' });
+      delete w.publicNs['example.com'];
+      await expectCode(act({ action: 'cancel' }), 'nameservers_unreadable');
+      expect(w.projects.has(`${B}/${(await migration()).targetProjectName(ORG, SITE, B)}`)).toBe(true);
+    });
+  });
+
+  it('a check after the deadline restores instead of waiting', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true, validation_timeout_minutes: 5 });
+    now += 6 * 60_000;
+    const view: any = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('ready');
+    expect(view.migration.error.code).toBe('validation_timeout');
+    expect(view.next_run_at).toBeNull();
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+
+  it('a restore that cannot read the zone retries from the scheduler and keeps the switch until it succeeds', async () => {
+    const w = world(); let now = Date.now();
+    await toReady(w, { now: () => now });
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    await loseRun();
+    now += 2 * 3_600_000;
+    let outages = 2;
+    const original = w.client.bind(w);
+    w.client = (account: string) => { const client = original(account); return async (route: string, opts: any = {}) => {
+      if (outages > 0 && /^\/zones\/zone-a\/dns_records\?name=/.test(route)) { outages--; throw new ProviderError('Cloudflare', 503, [1000]); }
+      return client(route, opts);
+    }; };
+    await act({ action: 'check' });
+    const back = await drain();
+    expect(back.state).toBe('ready');
+    expect(back.error.code).toBe('validation_timeout');
+    expect(w.records['zone-a'].find(record => record.id === 'r-web')!.content).toBe('oldproj.pages.dev');
+  });
+});
+
+describe('previous addresses', () => {
+  // The site's old generated address is a custom domain of the old project. The migration moves only
+  // the website host, so that address keeps serving the copied publication until cleanup.
+  async function generatedHost() {
+    const { generatedCloudflareNames } = await import('../../lib/publishing/cloudflare-account-claims');
+    const { publicationAddressLabel } = await import('../../lib/publishing/site-preview');
+    return `${publicationAddressLabel(generatedCloudflareNames(ORG, SITE).site_label!, 'main')}.sites.old-host.com`;
+  }
+  async function withPreviousAddress(w: World) {
+    const host = await generatedHost();
+    w.zones.push({ id: 'zone-old', name: 'old-host.com', status: 'active', account: A, name_servers: NS_A });
+    w.publicNs['old-host.com'] = NS_A;
+    w.records['zone-old'] = [{ id: 'r-gen', type: 'CNAME', name: host, content: 'oldproj.pages.dev', proxied: true, ttl: 1 }];
+    w.projects.get(`${A}/oldproj`)!.domains.set(host, { status: 'active' });
+    // The old project answers with the copied publication, blocked from indexing; without its record nothing answers.
+    w.hosts[host] = () => { if (!w.pointsAt(host)) throw new TypeError('fetch failed'); return new Response(null, { status: 200, headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': PUBLICATION } }); };
+    return host;
+  }
+  const issue = { code: 'redirect_permission_missing', message: 'The connected Cloudflare authorization cannot read or create redirect rules in old-host.com, so the old address answers with noindex instead of a 301.',
+    remedy: 'Give the connection Zone → Single Redirect → Edit (OAuth scopes dynamic-redirect.read and dynamic-redirect.write). Then run repair_previous_host_redirects.' };
+  const previousConfig = (host: string, extra: any[] = []) => ({ media_aliases: [{ website_host: host, media_host: null, media_path_prefix: '' }],
+    previous_hosts: [{ host, target_host: 'www.example.com', mode: 'noindex', status: 'warning', message: issue.message, issue, next_action: 'repair_previous_host_redirects', checked_at: '2026-12-13T20:32:53.707Z' }, ...extra] });
+  const publicFetch = (w: World) => (async (input: string) => w.hosts[new URL(input).hostname]?.(new URL(input)) ?? new Response(null, { status: 200, headers: { 'x-typeroll-publication': w.served } })) as typeof fetch;
+  async function toLive(w: World) {
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'dns_switch' });
+    expect((await drain()).state).toBe('ready');
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    return live;
+  }
+  /** The first publication in the new account: the website serves it, the previous address still the copied one. */
+  async function publishAgain(w: World) {
+    const s = await store();
+    await s.updateDoc(`${paths.site(ORG, SITE)}/publishing_targets/main`, { last_publication: { ...await lastPublication(), publication_id: 'pub-later', deployment_id: 'dep-later' } });
+    w.served = 'pub-later';
+  }
+  async function cleanUp() {
+    const { claimCloudflareResource } = await import('../../lib/publishing/cloudflare-account-claims');
+    await claimCloudflareResource(ORG, A, 'pages_project', 'oldproj', { siteId: SITE });
+    expect((await act({ action: 'cleanup', confirm_live_domains: true }) as any).migration.state).toBe('cleaning');
+    return drain(40);
+  }
+
+  it('names the previous address and its missing redirect permission before approval, accepts its protection after the switch and retires it at cleanup', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w); await seed(w, { config: previousConfig(host) });
+    const checked: any = await act({ action: 'check', hosting_group_id: 'group-b' });
+    expect(checked.check.blockers).toEqual([]);
+    expect(checked.check.warnings.map((item: any) => item.code)).toEqual(['previous_hosts_stay_on_old_project', 'previous_host_redirect_permission_missing']);
+    expect(checked.check.warnings[0]).toMatchObject({ message: expect.stringContaining(`${host} (noindex, no 301) stays a custom domain of the old Pages project oldproj`),
+      details: { hosts: [{ host, mode: 'noindex', status: 'warning', issue: 'redirect_permission_missing' }] } });
+    expect(checked.check.warnings[1]).toMatchObject({ details: { hosts: [host], remedy: issue.remedy }, message: expect.stringContaining('Zone → Single Redirect → Edit') });
+    expect(checked.check.warnings[1].message).not.toContain('Then run repair_previous_host_redirects');
+
+    const live = await toLive(w);
+    expect(live.previous_hosts).toEqual([{ host, mode: 'noindex', status: 'warning', issue: 'redirect_permission_missing' }]);
+    expect(live.warnings).toHaveLength(2);
+    const view: any = await act({ action: 'check' });
+    expect(view.next_step).toContain(`${host} stays on the old project oldproj until cleanup, without a 301 (see warnings).`);
+
+    await publishAgain(w);
+    const guard = await import('../../lib/publishing/hosting-migration-guard');
+    const previous = await import('../../lib/publishing/previous-hosts');
+    const retained = await guard.retainedSourceProjects(ORG, SITE);
+    expect(retained).toEqual([{ migration_id: live.id, hosting_group_id: 'default', account_id: A, project: 'oldproj', publication_id: PUBLICATION }]);
+    // The new publication's own noindex can never appear there; the copied one counts until cleanup.
+    await expectCode(previous.checkPreviousHost(host, w.website, 'pub-later', publicFetch(w)), 'previous_host_unprotected');
+    expect(await previous.checkPreviousHost(host, w.website, 'pub-later', publicFetch(w), retained)).toMatchObject({ mode: 'noindex', status: 'warning', retained_by: { migration_id: live.id, project: 'oldproj' } });
+
+    const done = await cleanUp();
+    expect(done.state).toBe('completed');
+    expect(done.source_removed_at).toEqual(expect.any(String));
+    expect(w.projects.has(`${A}/oldproj`)).toBe(false);
+    expect(w.records['zone-old']).toEqual([]);
+    expect(done.history.map((item: any) => item.note)).toContain(`Previous addresses after removal: gone ${host}.`);
+    expect(done.leftovers.join(' ')).not.toContain(host);
+    const { getSiteDomains } = await import('../../lib/publishing/domain-config');
+    const config = await getSiteDomains(ORG, SITE);
+    expect(config.retired_previous_hosts).toMatchObject([{ host, migration_id: live.id, project: 'oldproj' }]);
+    expect(config.previous_hosts).toEqual([]);
+    // No later publication checks the retired address, and nothing is retained any more.
+    expect(previous.previousWebsiteHosts(config, w.website)).toEqual([]);
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toEqual([]);
+  });
+
+  it('lists an address that still serves pages after the old project was removed as a leftover, and keeps checking it', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w);
+    // An older address another service answers, without a 301 or noindex.
+    w.hosts['legacy.example.net'] = () => new Response('<h1>Old copy</h1>', { status: 200 });
+    await seed(w, { config: previousConfig(host, [{ host: 'legacy.example.net', target_host: 'www.example.com', mode: 'noindex', status: 'pending', message: 'Not verified.' }]) });
+    await toLive(w);
+    const done = await cleanUp();
+    expect(done.state).toBe('completed');
+    expect(done.cleanup).toBeNull();
+    expect(done.leftovers.join(' ')).toContain('legacy.example.net still answers after the old project oldproj was removed, without a 301 to www.example.com.');
+    const { getSiteDomains } = await import('../../lib/publishing/domain-config');
+    const config = await getSiteDomains(ORG, SITE);
+    expect(config.retired_previous_hosts!.map(item => item.host)).toEqual([host]);
+    expect((await import('../../lib/publishing/previous-hosts')).previousWebsiteHosts(config, w.website)).toEqual(['legacy.example.net']);
+  });
+
+  it('keeps accepting the copied publication while a kept old project serves the address, and not after a rollback', async () => {
+    const w = world(); await runtime(w); const host = await withPreviousAddress(w); await seed(w, { config: previousConfig(host) });
+    await toLive(w);
+    const guard = await import('../../lib/publishing/hosting-migration-guard');
+    expect(await act({ action: 'rollback', confirm_live_domains: true })).toMatchObject({ migration: { state: 'ready', committed_at: null } });
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toEqual([]);
+    await act({ action: 'approve', confirm_live_domains: true, accept_validation_window: true });
+    expect((await drain()).state).toBe('live');
+    expect((await act({ action: 'finish', confirm_live_domains: true }) as any).migration.state).toBe('completed');
+    expect(await guard.retainedSourceProjects(ORG, SITE)).toMatchObject([{ project: 'oldproj', publication_id: PUBLICATION }]);
+  });
+});
+
+describe('zone_moves preparation (staging qualification of 0.3.121)', () => {
+  /** A migration whose copy is verified and which waits for create_zone. */
+  async function readyForZone(w: World) {
+    await runtime(w); await seed(w);
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect((await drain()).state).toBe('ready');
+  }
+  const migrationRecord = async () => (await act({ action: 'check' }) as any).migration;
+
+  it('names the account\'s pending-zone limit (Cloudflare 1118), lists the pending zones and records the refusal', async () => {
+    const w = world({ apex: true });
+    w.zones.push({ id: 'zone-p1', name: 'contentcolumns.com', status: 'pending', account: B, name_servers: NS_B },
+      { id: 'zone-p2', name: 'missionlobby.com', status: 'pending', account: B, name_servers: NS_B });
+    w.zoneCreateError = new ProviderError('Cloudflare', 429, [1118], { rateLimited: true });
+    await readyForZone(w);
+    await expect(act({ action: 'create_zone' })).rejects.toMatchObject({ status: 409, code: 'target_zone_limit',
+      message: expect.stringContaining('pending now: contentcolumns.com, missionlobby.com'), details: { cloudflare_code: 1118, pending_zones: ['contentcolumns.com', 'missionlobby.com'] } });
+    expect(w.zones.filter(zone => zone.name === 'example.com' && zone.account === B)).toEqual([]);
+    const record = await migrationRecord();
+    expect(record.state).toBe('ready');
+    expect(record.zone.create_refusal).toMatchObject({ code: 'target_zone_limit', retry_after_seconds: null });
+    expect(record.history.at(-1).note).toContain('create_zone refused (target_zone_limit)');
+    const view: any = await act({ action: 'check' });
+    expect(view).toMatchObject({ next_action: 'create_zone', next_step: expect.stringContaining('Activate some of them') });
+    // Once a zone is activated or removed, create_zone succeeds and the refusal is gone.
+    w.zoneCreateError = null;
+    const created: any = await act({ action: 'create_zone' });
+    expect(created.migration.zone).toMatchObject({ target_zone_id: 'zone-b', created_by_migration: true, create_refusal: null });
+  });
+
+  it('treats any other 429 as retryable and passes Cloudflare\'s Retry-After on', async () => {
+    const { createProviderClient } = await import('../../lib/publishing/providers.mjs');
+    const limited = createProviderClient('Cloudflare', 'token', (async () => new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'rate limited' }] }),
+      { status: 429, headers: { 'retry-after': '120', 'content-type': 'application/json' } })) as typeof fetch);
+    const error = await limited('/zones', { method: 'POST', body: {} }).catch(caught => caught);
+    expect(error).toMatchObject({ status: 429, codes: [10000], rateLimited: true, retryAfter: 120 });
+
+    const w = world({ apex: true });
+    w.zoneCreateError = error;
+    await readyForZone(w);
+    await expect(act({ action: 'create_zone' })).rejects.toMatchObject({ status: 503, code: 'zone_create_rate_limited',
+      message: expect.stringContaining('again in 120 seconds'), details: { retry_after_seconds: 120, retryable: true } });
+    expect((await migrationRecord()).zone.create_refusal).toMatchObject({ code: 'zone_create_rate_limited', retry_after_seconds: 120 });
+    // The REST answer carries the wait as a Retry-After header too.
+    const { connectionFailure } = await import('../../lib/publishing/http');
+    const response = connectionFailure(await act({ action: 'create_zone' }).catch(caught => caught));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Retry-After')).toBe('120');
+    expect(await response.json()).toMatchObject({ code: 'zone_create_rate_limited', details: { retry_after_seconds: 120 } });
+  });
+
+  it('adopts a pending zone added outside Typeroll and reviews the records already in it', async () => {
+    const w = world({ apex: true });
+    // As for employedagents.com in Pulsello: a pending zone with records staged before the migration.
+    w.zones.push({ id: 'zone-staged', name: 'example.com', status: 'pending', account: B, name_servers: NS_B });
+    w.records['zone-staged'] = [
+      { id: 's-txt', type: 'TXT', name: 'example.com', content: 'v=spf1 -all', proxied: false, ttl: 3600 },
+      { id: 's-verify', type: 'TXT', name: 'example.com', content: 'google-site-verification=abc', proxied: false, ttl: 3600 },
+      { id: 's-ns', type: 'NS', name: 'example.com', content: NS_B[0], proxied: false, ttl: 3600 },
+    ];
+    await readyForZone(w);
+    const calls = w.calls.length;
+    let view: any = await act({ action: 'create_zone' });
+    expect(w.calls.slice(calls)).not.toContain('POST /zones');
+    expect(view.migration.zone).toMatchObject({ target_zone_id: 'zone-staged', created_by_migration: false });
+    expect(view.migration.history.at(-1).note).toBe('Using the pending zone example.com in the target account.');
+
+    view = await act({ action: 'review_dns' });
+    const plan = view.migration.zone.plan;
+    // The staged record the plan does not have is listed for acknowledgement; the identical one and the zone's own NS are not.
+    const staged = plan.manual.filter((item: any) => item.item.includes('already in the new zone'));
+    expect(staged.map((item: any) => item.item)).toEqual(['TXT example.com → google-site-verification=abc (already in the new zone)']);
+    await expectCode(act({ action: 'apply_dns', plan_digest: plan.digest }), 'manual_items_acknowledgement_required');
+    // A record staged after the review makes the plan stale.
+    w.records['zone-staged'].push({ id: 's-late', type: 'TXT', name: 'late.example.com', content: 'late', proxied: false, ttl: 1 });
+    await expectCode(act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true }), 'dns_revision_conflict');
+    w.records['zone-staged'].pop();
+    view = await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    // Identical records are kept, not duplicated; the staged extra stays; nothing staged was deleted.
+    expect(view.migration.zone.applied.kept).toBe(1);
+    expect(w.records['zone-staged'].map(record => record.id)).toEqual(expect.arrayContaining(['s-txt', 's-verify', 's-ns']));
+    expect(w.records['zone-staged'].filter(record => record.content === 'v=spf1 -all')).toHaveLength(1);
+
+    // Cancelling keeps the zone and the records Typeroll did not create.
+    await act({ action: 'cancel' });
+    expect(w.zones.find(zone => zone.id === 'zone-staged')).toBeTruthy();
+    expect(w.records['zone-staged'].map(record => record.id)).toEqual(expect.arrayContaining(['s-txt', 's-verify', 's-ns']));
+  });
+
+  it('names a staged record that clashes at review, and apply_dns refuses without deleting it', async () => {
+    const w = world({ apex: true });
+    w.zones.push({ id: 'zone-staged', name: 'example.com', status: 'pending', account: B, name_servers: NS_B });
+    w.records['zone-staged'] = [{ id: 's-web', type: 'A', name: 'example.com', content: '192.0.2.9', proxied: true, ttl: 1 }];
+    await readyForZone(w);
+    await act({ action: 'create_zone' });
+    const view: any = await act({ action: 'review_dns' });
+    expect(view.migration.zone.plan.warnings).toEqual(expect.arrayContaining([expect.stringContaining('already has different records for example.com')]));
+    await expectCode(act({ action: 'apply_dns', plan_digest: view.migration.zone.plan.digest, acknowledge_manual_items: true }), 'target_zone_records_conflict');
+    expect(w.records['zone-staged']).toEqual([{ id: 's-web', type: 'A', name: 'example.com', content: '192.0.2.9', proxied: true, ttl: 1 }]);
+  });
+
+  it('guides a Cloudflare Registrar domain through the move between accounts and compares the registration\'s nameservers', async () => {
+    const w = world({ apex: true });
+    w.registrar[A] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_A, domain_move: { ineligibility_reasons: [] } } };
+    await runtime(w); await seed(w);
+    const check: any = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.zone.registrar).toMatchObject({ registrar: 'cloudflare' });
+    expect(check.check.warnings.find((item: any) => item.code === 'cloudflare_registrar_move').message).toMatch(/accept it under Domain Registration within 5 days.*30 days.*expect_activation after accepting.*Leave DNSSEC off/);
+    expect(check.check.steps.join(' ')).toContain('Move the domain to the target Cloudflare account');
+    expect(check.check.steps.join(' ')).not.toContain('at the registrar');
+
+    await act({ action: 'start', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    await drain();
+    await act({ action: 'create_zone' });
+    const plan = (await act({ action: 'review_dns' }) as any).migration.zone.plan;
+    await act({ action: 'apply_dns', plan_digest: plan.digest, acknowledge_manual_items: true });
+    let view: any = await act({ action: 'approve', confirm_live_domains: true, accept_activation_gap: true });
+    expect(view.next_action).toBe('expect_activation');
+    expect(view.next_step).toContain('move the domain between Cloudflare accounts');
+    expect(view.next_step).toContain(NS_B.join(', '));
+
+    // Not accepted yet: the registration is still in the current account with the old nameservers.
+    view = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('armed');
+    expect(view.migration.activation.last.registrar).toMatchObject({ account: 'source', matches_target: false, message: expect.stringContaining('has not been accepted in the target account') });
+
+    // Accepted: the registration is in the target account and uses the new zone's nameservers.
+    delete w.registrar[A];
+    w.registrar[B] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_B } };
+    w.publicNs['example.com'] = NS_B;
+    w.zones.find(zone => zone.account === B)!.status = 'active';
+    w.zones.find(zone => zone.account === A)!.status = 'moved';
+    w.refuse = null;
+    view = await act({ action: 'check_activation' });
+    expect(view.migration.state).toBe('switching');
+    expect(view.migration.activation.last.registrar).toMatchObject({ account: 'target', matches_target: true });
+    const live = await drain();
+    expect(live.state).toBe('live');
+    // DNSSEC only after commit, in the new zone.
+    expect((await act({ action: 'check' }) as any).next_step).toContain('DNSSEC can now be enabled in the new zone');
+  });
+
+  it('blocks a Cloudflare Registrar domain that cannot move now, and hints at the move when the registration is unreadable', async () => {
+    const w = world({ apex: true });
+    w.registrar[A] = { 'example.com': { current_registrar: 'Cloudflare', cloudflare_registration: true, name_servers: NS_A, domain_move: { ineligibility_reasons: ['Domain transferred less than 30 days ago'] } } };
+    await runtime(w); await seed(w);
+    let check: any = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.blockers.map((item: any) => item.code)).toContain('registrar_move_ineligible');
+    w.registrar[A] = { 'example.com': 403 } as any;
+    check = await act({ action: 'check', hosting_group_id: 'group-b', mode: 'zone_moves' });
+    expect(check.check.warnings.map((item: any) => item.code)).toContain('registrar_unverified');
+    expect(check.check.steps.join(' ')).toContain('Change the nameservers at the registrar');
   });
 });

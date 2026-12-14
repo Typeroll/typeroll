@@ -71,8 +71,8 @@ describe('beta authentication boundaries', () => {
     expect(await readAuthBody(new Request('https://portal.test', { method: 'POST', body: 'ok' }), 2)).toBe('ok');
   });
   it('preserves invitation and MCP continuations without allowing open redirects', () => {
-    for (const path of ['/app', '/onboarding?invite=abc', '/mcp/consent?client_id=abc']) expect(safeReturnPath(path)).toBe(path);
-    for (const path of ['//evil.test', '/app/../../api/auth/logout', '/mcp/consent/evil', '/onboarding\\evil', 'https://evil.test']) expect(safeReturnPath(path)).toBeNull();
+    for (const path of ['/app', '/onboarding?invite=abc', '/join/organization?invite=abc', '/join/site?invite=abc', '/mcp/consent?client_id=abc']) expect(safeReturnPath(path)).toBe(path);
+    for (const path of ['//evil.test', '/app/../../api/auth/logout', '/mcp/consent/evil', '/join/organization/evil', '/onboarding\\evil', 'https://evil.test']) expect(safeReturnPath(path)).toBeNull();
   });
   it('refuses unsafe callbacks while supporting HTTPS and native clients', () => {
     for (const uri of ['javascript:alert(1)', 'data:text/html,hello', 'http://evil.test/cb', 'https://client.test/cb#secret', 'https://user:pass@client.test/cb']) expect(validRedirectUri(uri)).toBe(false);

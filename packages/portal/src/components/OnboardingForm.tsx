@@ -3,20 +3,18 @@ import { useEffect, useState, useRef } from 'react';
 type Tab = 'create' | 'join';
 
 interface Props {
-  /** Pre-filled invite token from URL ?invite= param. */
-  prefillToken?: string;
   next?: string | null;
 }
 
-export default function OnboardingForm({ prefillToken, next }: Props) {
-  const [tab, setTab] = useState<Tab>(prefillToken ? 'join' : 'create');
+export default function OnboardingForm({ next }: Props) {
+  const [tab, setTab] = useState<Tab>('create');
 
   // Create org state
   const [orgName, setOrgName] = useState('');
   const creationKey = useRef<{ name: string; key: string } | null>(null);
 
   // Join state
-  const [inviteInput, setInviteInput] = useState(prefillToken ?? '');
+  const [inviteInput, setInviteInput] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,7 +153,7 @@ export default function OnboardingForm({ prefillToken, next }: Props) {
               id="invite-input"
               type="text"
               required
-              placeholder="https://…/onboarding?invite=… or paste code"
+              placeholder="https://…/join/organization?invite=… or paste code"
               value={inviteInput}
               onChange={(e) => setInviteInput(e.target.value)}
               autoComplete="off"

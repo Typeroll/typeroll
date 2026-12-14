@@ -85,9 +85,12 @@ access for the recipient and its keys immediately; the record stays listed with
 every field optional) returns the invite `id`, a signed `invite_url` and its `expires_at`.
 The lifetime is 1–30 days, 7 by default. `max_uses` (1–50, default 1) lets
 several people use one link, and `email` accepts only a person signed in with
-that address. The invited person opens the link, signs in and joins with
-`role`: `editor` (the default), `builder` or `admin`, never `owner`. The same
-options work for a portal invite.
+that address. The invited person opens the link (`/join/organization?invite=…`;
+older `/onboarding?invite=…` links still work), which names the Organization,
+the role and the invited address, signs in and chooses **Join organization**
+to join with `role`: `editor` (the default), `builder` or `admin`, never
+`owner`. Nothing is used up until they join. The same options work for a
+portal invite.
 
 `list_organization_invites` (`GET /api/v1/organization/invites`) lists the
 invites, newest first, with their `id`, `state` (`active`, `used`, `expired` or
@@ -303,8 +306,12 @@ unfrozen until that is completed or cancelled. While it moves,
 `execution` shows the step, `committed_at` once access was revoked,
 `cancellable`, `cancel_requested` and `held_posts` (form posts kept during the
 move, delivered and refused). `attention` counts runs that failed in a row
-(`code`, `attempts`, `since`); `needs_operator` is true once a transfer past
-the point of no return keeps failing, while Typeroll keeps retrying. The refusals are listed in
+(`code`, `message`, `attempts`, `since`); `needs_operator` is true once a transfer past
+the point of no return has failed five runs in a row, while Typeroll keeps retrying.
+`site_transfer_decision_required` means the deployment's own step needs a
+decision: `needs_operator` is true at once, `attention.decisions` lists each
+decision in full (`hook`, `code`, `message`, `installation_id`, `extension_id`,
+`details`), and Typeroll does not retry until the transfer is continued. The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
 
 **Cancel.** `cancel_site_transfer` ends a pending transfer. An executing one
@@ -563,7 +570,12 @@ that read and needs an organization key.
   the default provider. Read the engine status until verification finishes.
 - `check_organization_build_access` returns the exact permissions or
   qualification steps still missing. It does not enable builds. Omitting
-  `provider` checks Cloudflare.
+  `provider` checks Cloudflare. For GitHub it also confirms the generated runner
+  repository and its build workflow still exist: if either was deleted on
+  GitHub, the engine shows `setup_required` with `runner_repo_missing` or
+  `runner_workflow_missing`, and `setup_organization_build_engine` with
+  `provider: "github"` recreates it. `read_organization_build_engine` reports
+  the same, checking GitHub at most once a minute.
 - `check_organization_github_permissions` checks a connected GitHub account
   without reconnecting. It tells an update the owner can approve apart from
   permissions Typeroll has not requested yet. For a missing or failing

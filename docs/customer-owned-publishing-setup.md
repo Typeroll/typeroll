@@ -372,6 +372,12 @@ passes that `state` back to the Setup URL with `installation_id` and
   and the page opens with `?github=installation_returned` (or
   `install_requested`). The card then runs **Check again** with the identity
   the person proved within the hour.
+- No return at all: for an account that already has the App, GitHub's
+  installation page shows the installation's settings, where **Save** stays
+  disabled until something changes, so GitHub never calls the Setup URL. While
+  the installation this person started is pending (`github_attempt.installation_started_at`)
+  the card offers **Continue with GitHub**, the same PKCE sign-in, which finds
+  the installations the person owns and connects one or asks which.
 
 The `installation_id` GitHub appends is never trusted. Do not enable "Request
 user authorization (OAuth) during installation": install first, then start

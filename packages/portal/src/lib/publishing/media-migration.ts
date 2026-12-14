@@ -12,6 +12,7 @@ import { mediaTransfers, transferReservation, transferPath } from '../media/tran
 import { hostOnly, replacePublicationReferences, sourceHost } from './media-manifest';
 import { requiresSvgSanitization, sanitizeSvgObject, SvgRejectedError, SVG_MEDIA_TYPE, type SvgSanitizedMarker } from '../media/svg-media';
 import { IMPORT_RETRY_DELAYS_MS, importRetryPending, permanentImportFailure, scheduleImportRetry, type ImportingMedia } from '../media/import-retry';
+import { abandonedUpload } from '../media/abandoned-uploads';
 
 const hash = (input: string | Uint8Array) => createHash('sha256').update(input).digest('hex');
 // Each Site migrates its own library. The Organization document only holds
@@ -422,7 +423,8 @@ export async function runMediaMigrationBatch(orgId: string, siteId: string, maxF
                 }
               }
               if (media.storage?.provider !== 'organization_r2' && media.r2_key) {
-                if (media.storage?.state === 'uploading') pending++;
+                // An upload never finalized within its window is not waited for (lib/media/abandoned-uploads.ts).
+                if (media.storage?.state === 'uploading') { if (!abandonedUpload(media)) pending++; }
                 else {
                   const sourceLocation = media.storage ?? { provider: 'legacy_r2' as const, account_id: process.env.R2_ACCOUNT_ID!, bucket: process.env.R2_BUCKET!, key: media.r2_key };
                   const source = sourceLocation.provider === 'legacy_r2' ? new S3Client({ region: 'auto', endpoint: r2Endpoint(process.env.R2_ACCOUNT_ID!, sourceLocation.bucket), forcePathStyle: true,

@@ -44,8 +44,10 @@
 //                    deployment still owns) is in place;
 //   unfreeze         lift the freeze, deliver the held form posts, send
 //                    pending invites again;
-//   hooks            deployment hooks (hooks.ts), e.g. Cloud app bindings; the
-//                    site is already usable when they run.
+//   hooks            the site permissions of trusted developers' private apps
+//                    follow the site (app-grants.ts), then the deployment
+//                    hooks (hooks.ts), e.g. Cloud app bindings; the site is
+//                    already usable when they run.
 //
 // Until revoke_access an owner or administrator of either Organization (or the
 // operator) can cancel: the next run deletes the target's copy (documents,
@@ -58,10 +60,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_CONTINUE_SECONDS, SITE_TRANSFER_STEPS, canonicalJson, paths, siteMemberIndexKey, siteTransferPaths,
+  SITE_TRANSFER_ATTENTION_ATTEMPTS, SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_CONTINUE_SECONDS, SITE_TRANSFER_STEPS, canonicalJson, paths, siteMemberIndexKey, siteTransferPaths,
   type DeployJob, type ExtensionInstallation, type Member, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
   type SiteTransferActor, type SiteTransferBackup, type SiteTransferCleanup, type SiteTransferExecution, type SiteTransferHold, type SiteTransferMediaSources,
-  type SiteTransferStep, type SiteTransferVerification,
+  type SiteTransferHookDecision, type SiteTransferStep, type SiteTransferVerification,
 } from '@typeroll/shared';
 import { getDocuments, getStore } from '../datastore';
 import { revokeApiKey } from '../api-keys';
@@ -79,7 +81,10 @@ import { rearmFormWork, type FormCache } from './form-work';
 import { formWritesInFlight } from '../forms/write-fence';
 import { copySiteMedia, countCopiedObjects, ensureRecordObjects, mediaClient, organizationStorage, type CopiedObject } from './media';
 import { exportSubmissionsSlice, readSubmissionsExportHeader, reconcileSubmissionsExport } from './submissions-export';
-import { runSiteTransferHooks } from './hooks';
+import { runSiteTransferHooks, SiteTransferDecisionRequired, SITE_TRANSFER_DECISION_REQUIRED_CODE } from './hooks';
+import { siteTransferHookRequirement } from './hook-requirement';
+import { carryTrustedAppGrants } from './app-grants';
+import { MAX_ALLOWED_SITE_IDS } from '../extensions/allowed-site-ids';
 import { chunkedDestination } from '../packages/package-storage';
 import { backupSlice, deleteBackupParts, newBackupSummary } from './backup';
 import { compareContext, compareDocument, newVerification, reconciledTarget, verifySlice, type CompareContext } from './verify';
@@ -749,6 +754,14 @@ async function finalize(run: Run): Promise<boolean> {
 
 async function hooks(run: Run): Promise<boolean> {
   const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.toOrg, run.ids.toSite));
+  const grants = await carryTrustedAppGrants(run, installations);
+  if (grants.length) {
+    const detail = grants.map(({ extension_id: app, result }) => result === 'list_full'
+      ? `${app}: its site list is full (${MAX_ALLOWED_SITE_IDS} entries), so the permission did not follow; its developer has to allow ${run.ids.toOrg}/${run.ids.toSite}.`
+      : `${app}: the permission ${result === 'moved' ? 'moved' : 'from the Organization-wide grant was given'} to ${run.ids.toOrg}/${run.ids.toSite} only.`).join(' ');
+    await recordTransferAudit([run.ids.fromOrg, run.ids.toOrg], { transfer_id: run.transfer.id, event: 'step', step: 'hooks', detail: `Private app permissions: ${detail}` }, run.now());
+    run.ops += 2;
+  }
   try {
     await runSiteTransferHooks({
       transfer_id: run.transfer.id, from: { org_id: run.ids.fromOrg, site_id: run.ids.fromSite }, to: { org_id: run.ids.toOrg, site_id: run.ids.toSite },
@@ -756,7 +769,12 @@ async function hooks(run: Run): Promise<boolean> {
       completed_steps: [...run.execution.done],
     });
   } catch (error) {
-    throw new SiteTransferError(`A deployment step after the move failed (${error instanceof Error ? error.message : 'unknown error'}). The site is in the target and usable; Typeroll retries the step.`, 503, 'site_transfer_hook_failed', { retryable: true });
+    if (error instanceof SiteTransferDecisionRequired) {
+      throw new SiteTransferError(`A deployment step after the move needs a decision before it can finish. The site is in the target and usable. Typeroll does not retry this by itself: decide, then continue the transfer.\n${error.message}`,
+        409, SITE_TRANSFER_DECISION_REQUIRED_CODE, { retryable: false, decisions: error.decisions });
+    }
+    const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error';
+    throw new SiteTransferError(`A deployment step after the move failed (${reason}). The site is in the target and usable; Typeroll retries the step, and after ${SITE_TRANSFER_ATTENTION_ATTEMPTS} failed runs in a row asks an operator to look.`, 503, 'site_transfer_hook_failed', { retryable: true });
   }
   run.ops += 2;
   return true;
@@ -977,7 +995,7 @@ export async function scheduleSiteTransferRun(transfer: Pick<StoredTransfer, 'id
   await putScheduledWork({ kind: 'site_transfer_run', source: siteTransferPaths.run(transfer.source_org_id, transfer.id), due_at: dueAt, payload: { transfer_id: transfer.id } });
 }
 
-/** When the platform should continue after an outcome; null when nothing is left to run. */
+/** When the platform should continue after an outcome; null when nothing is left to run, MAX_SAFE_INTEGER to park the pending run. */
 function nextRunAfter(outcome: SiteTransferOutcome, now: number): number | null {
   const status = outcome.body.status;
   if (status === 'completed' || status === 'cancelled') return null;
@@ -985,12 +1003,15 @@ function nextRunAfter(outcome: SiteTransferOutcome, now: number): number | null 
   const code = String(outcome.body.code ?? '');
   if (code === 'site_transfer_running') return now + 60_000;
   if (code === 'site_transfer_not_executing') return null;
+  // A deployment hook waits for a person's decision: no retry until someone continues the
+  // transfer. The pending run is parked (never due) rather than left as it was.
+  if (code === SITE_TRANSFER_DECISION_REQUIRED_CODE) return Number.MAX_SAFE_INTEGER;
   // Waiting for something (a publication, storage, a person): look again in a few minutes.
   return now + ((outcome.body.details as { retryable?: boolean } | undefined)?.retryable === false ? 30 * 60_000 : 2 * 60_000);
 }
 
 /** Failed runs in a row after which a committed transfer needs an operator. */
-const ATTENTION_ATTEMPTS = 5;
+const ATTENTION_ATTEMPTS = SITE_TRANSFER_ATTENTION_ATTEMPTS;
 
 /**
  * Keep count of runs that failed in a row (`attention`); one that makes
@@ -1014,11 +1035,18 @@ export async function recordAttention(transferId: string, outcome: SiteTransferO
   const attempts = (previous?.attempts ?? 0) + 1;
   const retryable = (outcome.body.details as { retryable?: boolean } | undefined)?.retryable !== false;
   const needsOperator = Boolean(transfer.execution?.committed_at) && (attempts >= ATTENTION_ATTEMPTS || !retryable);
-  const attention = { code, message: String(outcome.body.error ?? ''), since: previous?.since ?? new Date(now).toISOString(), attempts, needs_operator: needsOperator };
+  const decisions = code === SITE_TRANSFER_DECISION_REQUIRED_CODE ? (outcome.body.details as { decisions?: SiteTransferHookDecision[] } | undefined)?.decisions ?? [] : null;
+  // Stored in full: the hook's decision list and message are never shortened here.
+  const attention = { code, message: String(outcome.body.error ?? ''), since: previous?.since ?? new Date(now).toISOString(), attempts, needs_operator: needsOperator, decisions };
   await store.compareAndUpdateDoc<StoredTransfer>(path, current => current.status === 'executing', { attention });
-  if (needsOperator && !previous?.needs_operator) {
+  // Audited once when it starts needing an operator, and again when the decisions asked for change.
+  const newDecisions = decisions !== null && canonicalJson(decisions) !== canonicalJson(previous?.decisions ?? null);
+  if (needsOperator && (!previous?.needs_operator || newDecisions)) {
     console.error(`[site-transfer] transfer ${transferId} needs an operator: ${code} after ${attempts} run(s).`);
-    await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transferId, event: 'needs_operator', detail: `Past the point of no return, the transfer keeps failing (${code}, ${attempts} run(s)): ${attention.message} Typeroll keeps retrying; an operator should look at it.` }, now);
+    const detail = decisions
+      ? `Past the point of no return, a deployment step needs a decision (${decisions.length}): ${attention.message} Typeroll does not retry it by itself; continue the transfer after deciding.`
+      : `Past the point of no return, the transfer keeps failing (${code}, ${attempts} run(s)): ${attention.message} Typeroll keeps retrying; an operator should look at it.`;
+    await recordTransferAudit([transfer.source_org_id, transfer.target_org_id], { transfer_id: transferId, event: 'needs_operator', detail }, now);
   }
 }
 
@@ -1117,6 +1145,13 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
       }
       await save(run, {}, true);
       return { status: 202, body: { status: 'cancelling', transfer: transferView(await readTransfer(transferId), options.viewerOrg ?? null), message: 'The transfer is being cancelled. Typeroll continues by itself.' } };
+    }
+    // Before the point of no return, apps whose records only a deployment hook can move wait
+    // for one (lib/site-transfer/hook-requirement.ts); past it, the transfer goes on as before.
+    if (!run.execution.committed_at) {
+      const installations = await getStore().listDocs<ExtensionInstallation>(paths.extensionInstallations(run.ids.fromOrg, run.ids.fromSite));
+      const required = siteTransferHookRequirement(installations);
+      if (required) throw new SiteTransferError(`${required.message} Cancel the transfer, or continue it once the hook is enabled.`, 409, required.code, { ...required.details, retryable: false });
     }
     while (run.execution.step !== 'done') {
       if (run.execution.step === 'rollback') throw new SiteTransferError('The transfer was being rolled back without a cancellation on record. Contact support with the transfer id.', 409, 'site_transfer_rollback_unexpected');

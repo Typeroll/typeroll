@@ -6,6 +6,8 @@
   font: inherit; font-size: 0.9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
 .github-connection__link:hover { color: var(--color-text); }
+.github-connection__hint { color: var(--color-text-muted); font-size: 0.9375rem; }
+.github-connection__hint .github-connection__link { padding: 0; }
 .github-connection__error { color: #b91c1c; font-weight: 500; }
 .github-connection__actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .github-connection__actions .btn { display: inline-flex; align-items: center; gap: 6px; }

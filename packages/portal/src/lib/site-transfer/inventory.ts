@@ -24,6 +24,8 @@ import { collectionHandling } from './registry';
 import { DOMAIN_CUTOVER_PENDING_MESSAGE, domainCutoverPending } from './cutover';
 import { hostingMigrationRefusal } from '../publishing/hosting-migration-guard';
 import { recordObjects, sameLocation, type BucketLocation } from './media-sources';
+import { isTrustedAppDeveloper } from '../extensions/trusted-developers';
+import { siteTransferHookRequirement } from './hook-requirement';
 
 export interface TransferInventoryFacts {
   /** Media and font records whose bytes are in the source Organization's own R2 bucket. */
@@ -107,6 +109,9 @@ export async function buildTransferInventory(input: {
   // The migration copies the site's live output to another hosting account and journals its domain; moving the site meanwhile would strand both.
   const migrating = hostingMigrationRefusal(site, 'transfer');
   if (migrating) blockers.push(migrating);
+  // Apps whose records only a deployment hook can move: refused while no hook is in effect.
+  const hookRequired = siteTransferHookRequirement(installations);
+  if (hookRequired) blockers.push(hookRequired);
   if (activeTransfer?.transfer_id && activeTransfer.transfer_id !== input.transferId) {
     const open = await store.getDoc<{ status?: string; expires_at?: string }>(siteTransferPaths.transfer(activeTransfer.transfer_id));
     if (open && (open.status === 'executing' || (open.status === 'pending' && Date.parse(open.expires_at ?? '') > now))) {
@@ -168,7 +173,12 @@ export async function buildTransferInventory(input: {
     }
     const extension = await store.getDoc<Extension>(paths.extension(app.developer_org_id, app.extension_id));
     if (extension?.allowed_site_ids?.length || extension?.allowed_org_ids?.length) {
-      needs.push({ kind: 'private_app', name: app.extension_id, message: `${app.extension_id} is a private app limited to named sites or Organizations. Its developer has to allow the site in the target Organization before it works there again.` });
+      needs.push({
+        kind: 'private_app', name: app.extension_id,
+        message: extension.distribution === 'private' && isTrustedAppDeveloper(app.developer_org_id)
+          ? `${app.extension_id} is a private app limited to named sites or Organizations. Its developer is trusted by this installation, so its permission follows the site automatically: the target gets it for this site only, never for the whole Organization.`
+          : `${app.extension_id} is a private app limited to named sites or Organizations. Its developer has to allow the site in the target Organization before it works there again.`,
+      });
     }
   }
   if (installations.length) needs.push({ kind: 'app_bindings', message: 'Apps that keep their own records per Organization and site are told about the move; some may ask the target to connect them again.' });

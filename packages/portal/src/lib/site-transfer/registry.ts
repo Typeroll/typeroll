@@ -83,6 +83,8 @@ export const SITE_COLLECTIONS: Readonly<Record<string, SiteCollectionHandling>> 
   publishing_build_slots: 'source',
   domain_cutovers: 'source',
   previous_host_repairs: 'source',
+  // Moves between the source's own Hosting Groups; a transfer waits while one is open, and closed ones stay.
+  hosting_migrations: 'source',
   live_files: 'source',
   media_public_paths: 'source',
   // Import and storage-copy leases keyed by the source's storage location.

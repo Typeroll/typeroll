@@ -48,18 +48,97 @@ function assertGithubRunIdentity(run: any, config: EngineConfiguration, nonce: s
   }
 }
 
+/**
+ * What recreates a missing generated runner: GitHub build setup, which the
+ * admin runs from the portal, MCP or REST. Named in every missing-runner issue.
+ */
+export const GITHUB_RUNNER_SETUP_HINT = 'Run GitHub build setup to recreate it: Finish build setup in Publishing → Builds, setup_organization_build_engine with provider github in MCP, or POST /api/v1/publishing/builds with action setup and provider github. Site repositories and published sites are not affected.';
+/** Issue codes for a generated runner that GitHub no longer has. Setup recreates both. */
+export const GITHUB_RUNNER_MISSING_CODES = ['runner_repo_missing', 'runner_workflow_missing'] as const;
+export type GithubRunnerIssue = { code: string; message: string };
+const BUILD_WORKFLOW = '.github/workflows/build.yml';
+const runnerName = (config: EngineConfiguration) => `${config.owner}/${config.github!.repo}`;
+export function githubRunnerRepoMissing(config: EngineConfiguration): GithubRunnerIssue {
+  return { code: 'runner_repo_missing', message: `The generated GitHub runner repository ${runnerName(config)} no longer exists or the GitHub App can no longer access it, so builds cannot run. ${GITHUB_RUNNER_SETUP_HINT}` };
+}
+export function githubRunnerWorkflowMissing(config: EngineConfiguration): GithubRunnerIssue {
+  return { code: 'runner_workflow_missing', message: `The build workflow ${BUILD_WORKFLOW} is missing from the generated GitHub runner repository ${runnerName(config)}, so builds cannot run. ${GITHUB_RUNNER_SETUP_HINT}` };
+}
+
+/**
+ * Whether the generated runner of a ready engine can still build: its
+ * repository (the same one setup created), the build workflow and the pinned
+ * runner commit. A resource GitHub answers 404 for is reported as missing,
+ * never as a failed request; other provider failures are thrown.
+ */
+export async function githubRunnerIssue(client: ProviderClient, config: EngineConfiguration): Promise<GithubRunnerIssue | null> {
+  const root = githubBuildRoot(config);
+  const repository = await client(root, { missing: true });
+  // A repository recreated under the same name by someone else is not the runner the engine verified.
+  if (!repository || String(repository.id) !== config.github!.repository_id) return githubRunnerRepoMissing(config);
+  const workflow = await client(`${root}/actions/workflows/${config.github!.workflow_id}`, { missing: true });
+  if (!workflow || workflow.state === 'deleted') return githubRunnerWorkflowMissing(config);
+  if (workflow.state !== 'active' || workflow.path !== BUILD_WORKFLOW) return { code: 'github_workflow_disabled', message: 'Enable Actions for the generated build repository, then check again.' };
+  const ref = await client(`${root}/git/ref/heads/main`, { missing: true });
+  if (ref?.object?.sha === config.runner_commit) return null;
+  if (ref && !await client(`${root}/contents/${BUILD_WORKFLOW}?ref=main`, { missing: true })) return githubRunnerWorkflowMissing(config);
+  return { code: 'github_runner_changed', message: 'The generated runner changed. Update the GitHub build engine before publishing.' };
+}
+
+/** A GitHub 404 outside the runner reads: a resource the engine needs is gone, not an upstream failure. */
+function githubNotFound(error: unknown) {
+  if (!(error instanceof ProviderError) || error.provider !== 'GitHub' || error.status !== 404) return error;
+  return new ConnectionError('GitHub could not find a resource the build engine needs, such as the publisher App installation. Check the GitHub connection in Publishing, then run GitHub build setup again.', 409, 'github_resource_missing');
+}
+
+/**
+ * The status read's own runner check: a ready GitHub engine whose repository
+ * or workflow GitHub no longer has is shown as needing setup. At most once a
+ * minute; a failed or inconclusive read leaves the saved state unchanged.
+ */
+export const GITHUB_RUNNER_CHECK_INTERVAL_MS = 60_000;
+export async function refreshGithubRunnerState(org: string, engine: BuildEngine): Promise<BuildEngine> {
+  if (engine.state !== 'ready' || !engine.enabled || Date.now() - (engine.runner_checked_at ?? 0) < GITHUB_RUNNER_CHECK_INTERVAL_MS) return engine;
+  const config = await readEngineConfiguration(org, 'github');
+  if (config?.status !== 'ready' || !config.github) return engine;
+  let issue: GithubRunnerIssue | null;
+  try {
+    await assertEngineConnections(org, config);
+    issue = await githubRunnerIssue(await githubBuildClient(config), config);
+  } catch { return engine; }
+  const store = getStore(), path = enginePath(org, 'github'), checked = Date.now();
+  if (!issue || !(GITHUB_RUNNER_MISSING_CODES as readonly string[]).includes(issue.code)) {
+    await store.compareAndUpdateDoc<BuildEngine>(path, value => value.revision === engine.revision, { runner_checked_at: checked });
+    return { ...engine, runner_checked_at: checked };
+  }
+  const next: BuildEngine = { ...engine, revision: randomUUID(), state: 'setup_required', enabled: false, checked_at: new Date(checked).toISOString(), runner_checked_at: checked, issue };
+  if (!await store.compareAndUpdateDoc<BuildEngine>(path, value => value.revision === engine.revision, next)) return readGithubEngine(org);
+  return next;
+}
+
+/** A build found the runner of the ready engine missing: show it as needing setup, as the status read would. */
+export async function recordGithubRunnerMissing(org: string, issue: GithubRunnerIssue) {
+  const engine = await readGithubEngine(org);
+  if (engine.state !== 'ready') return;
+  await getStore().compareAndUpdateDoc<BuildEngine>(enginePath(org, 'github'), value => value.revision === engine.revision,
+    { revision: randomUUID(), state: 'setup_required', enabled: false, checked_at: new Date().toISOString(), runner_checked_at: Date.now(), issue });
+}
+
 export async function dispatchGithubBuild(client: ProviderClient, config: EngineConfiguration, key: string, nonce: string) {
   if (!/^[a-f0-9]{64}$/.test(key) || !/^[a-f0-9-]{36}$/.test(nonce)) throw new ConnectionError('Invalid build dispatch.', 400);
   const root = githubBuildRoot(config);
-  let ref, workflow;
+  let ref, workflow, missing: GithubRunnerIssue | null = null;
   try {
-    ref = await client(`${root}/git/ref/heads/main`);
-    workflow = await client(`${root}/actions/workflows/${config.github!.workflow_id}`);
+    ref = await client(`${root}/git/ref/heads/main`, { missing: true });
+    workflow = await client(`${root}/actions/workflows/${config.github!.workflow_id}`, { missing: true });
+    // GitHub answers 404 for every route of a deleted repository: say which part is gone.
+    if (!ref || !workflow || workflow.state === 'deleted') missing = await githubRunnerIssue(client, config);
   } catch (error) {
     throw new ConnectionError(`GitHub build setup could not be read${error instanceof ProviderError ? ` (HTTP ${error.status})` : ''}. Check repository Actions access in Publishing → Builds.`, 502, 'github_runner_unavailable');
   }
-  if (ref.object?.sha !== config.runner_commit) throw new ConnectionError('The generated GitHub runner was changed. Update it in Publishing → Builds.', 409, 'github_runner_changed');
-  if (workflow.state !== 'active' || workflow.path !== '.github/workflows/build.yml') throw new ConnectionError('Enable Actions for the generated build repository, then retry.', 409, 'github_workflow_disabled');
+  if (missing && (GITHUB_RUNNER_MISSING_CODES as readonly string[]).includes(missing.code)) throw new ConnectionError(missing.message, 409, missing.code);
+  if (ref?.object?.sha !== config.runner_commit) throw new ConnectionError('The generated GitHub runner was changed. Update it in Publishing → Builds.', 409, 'github_runner_changed');
+  if (!workflow || workflow.state !== 'active' || workflow.path !== BUILD_WORKFLOW) throw new ConnectionError('Enable Actions for the generated build repository, then retry.', 409, 'github_workflow_disabled');
   let response;
   try {
     response = await client(`${root}/actions/workflows/${workflow.id}/dispatches`, {
@@ -110,7 +189,7 @@ export async function configureGithubEngine(org: string, input: Record<string, u
   }
   const connection = await getConnection(org, 'github');
   if (connection.status !== 'connected' || !connection.github) throw new ConnectionError('Connect GitHub in Publishing first.', 409, 'github_connection_required');
-  const permissions = await checkGithubPermissions(org);
+  const permissions = await checkGithubPermissions(org).catch(error => { throw githubNotFound(error); });
   const next: BuildEngine = { ...current, revision: randomUUID(), account_id: connection.github.account_id, account_name: connection.github.owner,
     checked_at: new Date().toISOString(), state: permissions.state === 'up_to_date' ? 'setup_required' : 'approval_required', enabled: false,
     issue: permissions.state === 'up_to_date' ? null : { code: 'github_build_permissions_required', message: permissions.message } };
@@ -118,11 +197,11 @@ export async function configureGithubEngine(org: string, input: Record<string, u
   if (permissions.state !== 'up_to_date' || input.action !== 'setup') {
     if (permissions.state === 'up_to_date' && previous?.status === 'ready') {
       await assertEngineConnections(org, previous);
-      const client = await githubBuildClient(previous), ref = await client(`${githubBuildRoot(previous)}/git/ref/heads/main`);
-      const workflow = await client(`${githubBuildRoot(previous)}/actions/workflows/${previous.github!.workflow_id}`);
-      if (workflow.state !== 'active' || workflow.path !== '.github/workflows/build.yml') next.issue = { code: 'github_workflow_disabled', message: 'Enable Actions for the generated build repository, then check again.' };
-      else if (ref.object?.sha === previous.runner_commit) { next.state = 'ready'; next.enabled = true; }
-      else next.issue = { code: 'github_runner_changed', message: 'The generated runner changed. Update the GitHub build engine before publishing.' };
+      try {
+        const issue = await githubRunnerIssue(await githubBuildClient(previous), previous);
+        if (issue) next.issue = issue; else { next.state = 'ready'; next.enabled = true; }
+      } catch (error) { throw githubNotFound(error); }
+      next.runner_checked_at = Date.now();
     }
     await store.createDocIfMissing(enginePath(org, 'github'), current);
     if (!await store.compareAndUpdateDoc<BuildEngine>(enginePath(org, 'github'), value => value.revision === current.revision, next)) throw buildSettingsChanged(await readGithubEngine(org));
@@ -179,6 +258,6 @@ export async function configureGithubEngine(org: string, input: Record<string, u
     const issue = { code: 'github_build_setup_failed', message: error instanceof ConnectionError ? error.message : 'GitHub setup could not finish. Check the organization connections and retry.' };
     if (await (await import('./engine-restore')).restorePreviousEngine(org, config, issue)) return readGithubEngine(org);
     await store.updateDoc(enginePath(org, 'github'), { revision: randomUUID(), state: 'error', enabled: false, issue });
-    throw error;
+    throw githubNotFound(error);
   }
 }

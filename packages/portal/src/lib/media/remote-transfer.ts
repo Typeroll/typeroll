@@ -3,7 +3,7 @@ import { GetObjectCommand, PutObjectCommand, type S3Client, getSignedUrl } from 
 import { ConnectionError } from '../publishing/connections';
 
 export interface TransferReceipt { protocol: 1; id: string; sha256: string; size: number; etag: string }
-import { customerTransferService } from './transfer-service';
+import { customerTransferService, repairTransferService, transferWorkerStillMissing } from './transfer-service';
 import { withoutRedirects } from '../net/no-redirect.mjs';
 import { organizationTransfers, remoteMediaTransfers } from './transfer';
 export { remoteTransfersEnabled } from './transfer-service';
@@ -45,7 +45,7 @@ const workerCode = (text: string): string | null => {
 const retryable = (status: number) => status === 429 || status >= 500;
 /** A receipt is accepted only from the authenticated service and for this exact, fresh request. */
 async function requestTransfer(orgId: string, input: Record<string, unknown>, fetchImpl = fetch): Promise<TransferReceipt> {
-  const service = await customerTransferService(orgId);
+  let service = await customerTransferService(orgId), repaired = false;
   const started = Date.now();
   // Host only: enough to compare sources without logging file names or signed URLs.
   let sourceHost: string | undefined;
@@ -72,6 +72,20 @@ async function requestTransfer(orgId: string, input: Record<string, unknown>, fe
     // larger than a receipt and must be retried like any other 5xx.
     if (!response.ok) {
       const status = response.status, code = workerCode(text);
+      // The Worker answers every signed POST with its own JSON code, including a
+      // missing or refused file (media_source_unavailable). A 404 without one is
+      // workers.dev reporting that no Worker is there: it was deleted in Cloudflare.
+      // Recreate it as prepare_transfer recheck does, once per request, and send the job again.
+      if (status === 404 && !code) {
+        if (repaired) { log('media_transfer_failed', { attempts: attempt + 1, reason: 'http_404:worker_missing', upstream_status: status, worker_code: null, code: 'media_transfer_worker_missing' }); throw transferWorkerStillMissing(); }
+        log('media_transfer_repair', { attempt: attempt + 1, reason: 'http_404:worker_missing', upstream_status: status });
+        try { service = await repairTransferService(orgId); }
+        catch (error) {
+          log('media_transfer_failed', { attempts: attempt + 1, reason: 'http_404:worker_missing', upstream_status: status, worker_code: null, code: error instanceof ConnectionError ? error.code : null });
+          throw error;
+        }
+        repaired = true; continue;
+      }
       // The Worker answers every error with its own JSON code. A 503 without one is Cloudflare
       // stopping the Worker, in practice its plan's CPU limit (error 1102 on Workers Free).
       const resourcesExceeded = status === 503 && !code;

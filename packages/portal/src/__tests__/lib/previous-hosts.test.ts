@@ -111,3 +111,56 @@ it('refreshes stale Publishing warnings after redirect propagation without provi
   expect(mocks.provider).not.toHaveBeenCalled();
   expect(await readPreviousHosts(input, vi.fn().mockRejectedValue(new Error('Offline')))).toMatchObject([{ status: 'pending', message: 'Offline' }]);
 });
+
+// After a hosting migration the previous address stays on the old project, which serves the copied publication.
+const retained = [{ migration_id: 'migration', hosting_group_id: 'default', account_id: 'old-account', project: 'oldproj', publication_id: 'copied' }];
+const oldNoindex = () => vi.fn(async () => new Response('page', { headers: { 'x-robots-tag': 'noindex, nofollow', 'x-typeroll-publication': 'copied' } }));
+it('accepts the noindex of the publication a hosting migration\'s old project still serves, and no other', async () => {
+  await expect(checkPreviousHost(old, target, 'current', oldNoindex())).rejects.toMatchObject({ code: 'previous_host_unprotected' });
+  expect(await checkPreviousHost(old, target, 'current', oldNoindex(), retained)).toMatchObject({ mode: 'noindex', status: 'warning',
+    retained_by: { migration_id: 'migration', project: 'oldproj' }, message: expect.stringContaining('until the hosting migration\'s cleanup') });
+  const indexable = vi.fn(async () => new Response('page', { headers: { 'x-typeroll-publication': 'copied' } }));
+  await expect(checkPreviousHost(old, target, 'current', indexable, retained)).rejects.toMatchObject({ code: 'previous_host_unprotected', message: expect.stringContaining('old project of the hosting migration') });
+  const input = { ...config, active: { website_host: target }, published: { publication_id: 'current', hosts: { website_host: target } },
+    previous_hosts: [{ host: old, target_host: target, mode: 'noindex', status: 'warning', message: 'recorded', issue: { code: 'redirect_permission_missing', message: 'No Single Redirect access.', remedy: 'Grant it.' } }] };
+  const [read] = await readPreviousHosts(input, oldNoindex(), retained);
+  expect(read).toMatchObject({ status: 'warning', next_action: 'repair_previous_host_redirects', issue: { code: 'redirect_permission_missing' } });
+  expect(read.message).toBe('No Single Redirect access. The old address stays on the old Pages project oldproj until the hosting migration\'s cleanup removes that project, and is blocked from indexing there.');
+});
+it('prepares the 301 of an address the old project still holds, with ownership checked against that project', async () => {
+  mocks.provider.mockImplementation(async route => {
+    if (route.startsWith('/zones?')) return [{ id: 'zone', name: 'example.com', status: 'active', account: { id: 'account' } }];
+    if (route.includes('/dns_records')) return [{ id: 'dns', name: old, type: 'CNAME', content: 'oldproj.pages.dev', proxied: true }];
+    if (route.includes('/rulesets')) return null;
+    throw Error(`Unexpected provider call ${route}`);
+  });
+  const current = vi.fn().mockResolvedValue(null);
+  const oldPages = vi.fn().mockResolvedValue({ status: 'active' });
+  const [without] = await preparePreviousHosts('org', 'group-b', [old], target, current, 'new-account', 'newproj');
+  expect(without.redirect).toBeNull();
+  const [prepared] = await preparePreviousHosts('org', 'group-b', [old], target, current, 'new-account', 'newproj', [{ pages: oldPages, account: 'old-account', project: 'oldproj' }]);
+  expect(oldPages).toHaveBeenCalledWith(`/accounts/old-account/pages/projects/oldproj/domains/${old}`, { missing: true });
+  expect(prepared.redirect).toMatchObject({ hostname: old, rule: { status_code: 301 } });
+  expect(mocks.ownership).toHaveBeenLastCalledWith('org', 'account', expect.any(Array), { project: 'oldproj' });
+  // An old project that cannot be read holds nothing; the address keeps its noindex.
+  const [unreadable] = await preparePreviousHosts('org', 'group-b', [old], target, current, 'new-account', 'newproj', [{ pages: vi.fn().mockRejectedValue(new ProviderError('Cloudflare', 403, [10000])), account: 'old-account', project: 'oldproj' }]);
+  expect(unreadable.redirect).toBeNull();
+});
+it('records an unprotected address only when maintenance tolerates it', async () => {
+  const indexable = vi.fn(async () => new Response('page'));
+  await expect(retirePreviousHosts('org', 'site', 'default', 'publication', [old], target, [], false, indexable)).rejects.toMatchObject({ code: 'previous_host_unprotected' });
+  expect(await retirePreviousHosts('org', 'site', 'default', 'publication', [old], target, [], false, indexable, undefined, { tolerateUnprotected: true }))
+    .toMatchObject([{ host: old, status: 'pending', next_action: 'repair_previous_host_redirects', message: expect.stringContaining('neither redirected') }]);
+});
+it('tells a removed project\'s address apart: redirected, gone or still served', async () => {
+  const { observeRemovedPreviousHost } = await import('../../lib/publishing/previous-hosts');
+  expect(await observeRemovedPreviousHost(old, target, 'p', vi.fn(async (input: any) => new Response(null, { status: 301, headers: { location: String(input).replace(old, target) } })))).toBe('redirect');
+  expect(await observeRemovedPreviousHost(old, target, 'p', vi.fn().mockRejectedValue(new Error('getaddrinfo ENOTFOUND')))).toBe('gone');
+  expect(await observeRemovedPreviousHost(old, target, 'p', vi.fn(async () => new Response('missing', { status: 404 })))).toBe('gone');
+  expect(await observeRemovedPreviousHost(old, target, 'p', vi.fn(async () => new Response('page')))).toBe('served');
+});
+it('no longer lists an address retired by a hosting migration\'s cleanup', () => {
+  const input = { ...config, active: { website_host: target }, retired_previous_hosts: [{ host: old, retired_at: '2026-12-13T00:00:00Z', migration_id: 'm', project: 'oldproj' }] };
+  expect(previousWebsiteHosts(input, target)).toEqual([]);
+  expect(previousHostSummary(input)).toEqual([]);
+});

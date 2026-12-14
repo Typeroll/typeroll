@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { encryptSecret, decryptSecret } from '../../lib/secret-crypto';
-import type { DeliveryReceipt } from '../../lib/email/delivery';
+import { readDelivery, readDeliveryByKey, type DeliveryReceipt } from '../../lib/email/delivery';
+import { createHash } from 'node:crypto';
+import { paths } from '@typeroll/shared';
 import { ApplicationEmailQueues, EmailQueueError, applicationDeliveryId, emailQueuePath, publicEmailQueue, type QueueDependencies } from '../../lib/email/queue';
 import { scheduledIndexWrites } from '../../lib/scheduling';
 
@@ -97,6 +99,29 @@ describe('shared application email queues', () => {
     await ctx.queue.reconcile(scope, q.id); await ctx.queue.run(scope, q.id);
     expect(ctx.send).toHaveBeenCalledTimes(1); expect((await ctx.queue.read(scope, q.id)).entries[0]?.status).toBe('accepted');
     expect(ctx.deps.acknowledge).toHaveBeenCalledTimes(1);
+  });
+  it('settles a delivery sent before the site was transferred from its moved receipt, and sends the rest', async () => {
+    const ctx = setup(), q = await ctx.start(2);
+    // The site came here by a transfer while entry 0 was being sent: its accepted receipt moved under the id the source derived.
+    const before = { ...scope, orgId: 'source-org', siteId: 'old-site' };
+    await getStore().setDoc(paths.site(scope.orgId, scope.siteId), { name: 'Moved', transferred_from: [{ org_id: before.orgId, site_id: before.siteId, transfer_id: 'transfer-1', at: '2026-11-22T00:00:00Z' }] });
+    const key = createHash('sha256').update(JSON.stringify(['mail_queue', q.id, 'company-0'])).digest('hex');
+    const moved = applicationDeliveryId(before, key);
+    expect(moved).not.toBe(applicationDeliveryId(scope, key));
+    await getStore().setDoc(`${paths.site(scope.orgId, scope.siteId)}/mail_deliveries/${moved}`, { ...scope, id: moved, fingerprint: 'f', recipient_digest: 'r', provider: 'ses',
+      status: 'accepted', attempts: 1, created_at: '2026-11-22T00:00:00Z', updated_at: '2026-11-22T00:00:00Z', events: [] });
+    const saved = await ctx.queue.read(scope, q.id);
+    await getStore().setDoc(emailQueuePath(scope, q.id), { ...saved, entries: saved.entries.map(entry => entry.id === 'company-0' ? { ...entry, status: 'sending' } : entry) });
+    ctx.deps.receipt = readDelivery; ctx.deps.receiptByKey = readDeliveryByKey;
+    const queue = new ApplicationEmailQueues(ctx.deps);
+    await queue.run(scope, q.id);
+    // Not delivery_unknown, and never sent again.
+    expect((await queue.read(scope, q.id)).entries[0]).toMatchObject({ status: 'accepted', message_id: moved });
+    expect(ctx.send).not.toHaveBeenCalled();
+    expect(ctx.deps.acknowledge).toHaveBeenCalledTimes(1);
+    await queue.run(scope, q.id);
+    expect(ctx.send).toHaveBeenCalledTimes(1);
+    expect(ctx.send.mock.calls[0]?.[1]).toMatchObject({ to: 'owner1@example.test' });
   });
   it('never replaces a message with an unknown or missing receipt', async () => {
     const ctx = setup(), q = await ctx.start(); ctx.send.mockRejectedValue(Error('timeout'));

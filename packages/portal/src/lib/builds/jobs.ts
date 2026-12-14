@@ -8,7 +8,7 @@ import { ConnectionError } from '../publishing/connections';
 import { buildFailureMessage } from './failure-message';
 import { cloudflareClient } from '../publishing/cloudflare-oauth';
 import { dispatchCloudflareBuild } from './cloudflare';
-import { dispatchGithubBuild, githubBuildClient, readGithubDispatch } from './github';
+import { dispatchGithubBuild, githubBuildClient, readGithubDispatch, recordGithubRunnerMissing, GITHUB_RUNNER_MISSING_CODES } from './github';
 import { BUILD_PROTOCOL, BUILD_RUNTIME, CLAIM_WAIT_MS, encodeSource, sha256, type BuildIdentity } from './contract.mjs';
 import { inspectArtifact } from './artifact-stream';
 import { OrganizationBuildQueue, buildTasksPath, buildAttemptLimit, buildDeadline, queuedBuildExpired, expireQueuedBuild, type BuildTask } from './queue';
@@ -360,6 +360,10 @@ async function dispatchPendingGithubBuild(org: string, key: string, config: Engi
   } catch (error) {
     // Known pre-dispatch failures can be shown immediately; transport failures
     // preserve the nonce so history or the OIDC claim can recover the accepted run.
+    if (error instanceof ConnectionError && (GITHUB_RUNNER_MISSING_CODES as readonly string[]).includes(error.code ?? '')) {
+      await recordGithubRunnerMissing(org, { code: error.code!, message: error.message });
+      throw error;
+    }
     if (error instanceof ConnectionError && ['github_runner_changed', 'github_workflow_disabled', 'github_runner_unavailable', 'github_dispatch_rejected'].includes(error.code ?? '')) throw error;
   }
 }

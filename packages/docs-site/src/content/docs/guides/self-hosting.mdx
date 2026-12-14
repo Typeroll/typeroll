@@ -691,7 +691,8 @@ request. Past the point of no return, a transfer whose runs fail five times in
 a row (counting runs that stop on an unexpected error or make no progress), or
 once in a way a retry cannot fix, records `attention` with
 `needs_operator: true`, logs it as an error (`[site-transfer] transfer … needs
-an operator`) and keeps retrying; list such transfers with
+an operator`) and keeps retrying, except a deployment hook's decision (below),
+which waits until someone continues the transfer; list such transfers with
 `listSiteTransfers({ needsOperator: true })`. After it has completed or been cancelled, a second task
 (`site_transfer_upkeep`) removes what is left in the sender, retries what
 could not be removed every six hours, delivers form posts still held (every five minutes while any is left, also
@@ -730,8 +731,8 @@ freeze and the wait for running publications and media work) applies as in
 the portal.
 
 A deployment that keeps its own records per Organization and site registers a
-hook from its Worker entry, which runs after the documents have moved and
-before the site is unfrozen:
+hook from its Worker entry. It runs as the last step (`hooks`), after the
+documents have moved and the site is unfrozen in the receiving Organization:
 
 ```ts
 import { registerSiteTransferHook } from "./lib/site-transfer/hooks";
@@ -744,8 +745,61 @@ registerSiteTransferHook("my-records", async (event) => {
 });
 ```
 
-A hook that throws stops the transfer at that step (503
-`site_transfer_hook_failed`, retryable); continuing calls it again.
+A hook ends in one of three ways:
+
+- **Done:** it resolves with nothing, or with `{ status: "done" }`.
+- **Ordinary failure:** it throws. The step stops with 503
+  `site_transfer_hook_failed` (retryable), and Typeroll calls the hook again
+  two minutes later, and on every continue. After **5 failed runs in a row** the
+  transfer gets `attention.needs_operator: true` and is listed by
+  `listSiteTransfers({ needsOperator: true })`; Typeroll keeps retrying.
+- **Decision required:** it resolves with
+  `{ status: "decision_required", message, decisions }`, when it cannot finish
+  until a person decides something. The transfer gets
+  `attention.needs_operator: true` at once (409
+  `site_transfer_decision_required`, not retryable), and Typeroll does **not**
+  retry it by itself. After deciding, continue the transfer
+  (`continueSiteTransfer`, or a party's continue); the hook is called again with
+  the same event and should now finish. The other hooks still run in the same
+  pass, so every decision is listed at once.
+
+Each entry of `decisions` is
+`{ code, message, installation_id?, extension_id?, details? }`: `code` is your
+own stable identifier (for example `binding_conflict`), `message` says what has
+to be decided, and `details` is any JSON object. Typeroll stores the list in
+full on the transfer as `attention.decisions`, each entry with the hook's name
+as `hook`, and `attention.message` lists them one per line. Nothing is
+shortened in storage, so a view that has little room shortens them for display
+only. A list without entries counts as one decision with the result's
+`message`. An in-process hook may throw `SiteTransferDecisionRequired(message,
+decisions)` from `lib/site-transfer/hooks.ts` instead of returning the result.
+A thrown error never counts as a decision, whatever its message or properties.
+
+A deployment that runs the released portal bundle unchanged registers its hook
+through a service binding instead. Bind `SITE_TRANSFER_HOOK` on the portal
+Worker to an entrypoint of your own Worker with a `siteTransferred(event)`
+method; the portal calls it as the hook `deployment`, with the event above plus
+`issuer` (the portal's Extension issuer, `PORTAL_PUBLIC_URL`'s origin). The
+same rules apply: it must be idempotent, a throw is an ordinary failure, and a
+decision is the returned `{ status: "decision_required", … }` value. Return it
+rather than throwing it: an error crossing a service binding keeps only its
+message. Without the binding the hook does nothing.
+
+A site with installations of a trusted app developer
+(`TYPEROLL_TRUSTED_APP_DEVELOPER_ORGS`) moves only while a hook is in effect:
+a hook registered with `registerSiteTransferHook`, or the `deployment` hook
+with its `SITE_TRANSFER_HOOK` service bound. Otherwise those apps' own records
+would stay behind. The inventory lists the blocker `site_transfer_hook_required`
+with the apps (`details.apps`), so proposing, accepting and the operator's
+`executeSiteTransfer` are refused (`site_transfer_blocked`). A run before the
+point of no return refuses with `site_transfer_hook_required` (not retryable;
+checked again every 30 minutes and on continue) and moves nothing more. Past the
+point of no return a transfer goes on as before. Sites without such apps, and
+deployments that trust no app developer, are not affected.
+
+```toml
+services = [{ binding = "SITE_TRANSFER_HOOK", service = "<your worker>", entrypoint = "SiteTransferHook" }]
+```
 
 ## Settings reference
 

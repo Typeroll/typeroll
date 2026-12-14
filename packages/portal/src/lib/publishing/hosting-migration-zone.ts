@@ -82,17 +82,54 @@ export function buildDnsPlan(input: { records: any[]; zoneName: string; websiteH
 
 const identity = (record: any) => stable([record.type, normal(record.name), record.type === 'CNAME' ? normal(record.content) : record.content, record.priority ?? null, record.data ?? null]);
 
+const ADDRESS = new Set(['A', 'AAAA', 'CNAME']);
+
+/**
+ * Planned records that clash with what the target zone already holds: a CNAME
+ * beside any other record of its name (at the zone apex, which Cloudflare
+ * flattens, only beside A, AAAA or CNAME records), or other A/AAAA records of
+ * the same name.
+ */
+function conflictingRecords(current: any[], wanted: Array<{ type: string; name: string; content?: string }>, zoneName: string) {
+  const apex = normal(zoneName);
+  return wanted.filter(record => !current.some(item => identity(item) === identity(record)) &&
+    current.some(item => normal(item.name) === normal(record.name) && (
+      ((item.type === 'CNAME' || record.type === 'CNAME') && (normal(record.name) !== apex || (ADDRESS.has(item.type) && ADDRESS.has(record.type)))) ||
+      (item.type === record.type && ['A', 'AAAA'].includes(record.type) && !wanted.some(other => identity(other) === identity(item))))));
+}
+
+/**
+ * What the pending target zone already holds when the plan is reviewed, for
+ * example records staged in a zone added outside Typeroll. Records identical to
+ * planned ones are kept as they are. Records the plan does not have stay in the
+ * new zone and go live with it, so the owner acknowledges each one with the
+ * items that do not move (they are part of the plan digest; a change before
+ * apply_dns makes the plan stale). Clashing records are named now; apply_dns
+ * refuses until they are removed. Typeroll never deletes them.
+ */
+export function reviewTargetRecords(targetRecords: any[], items: DnsPlanItem[], zoneName: string): { manual: ManualItem[]; warnings: string[] } {
+  const wanted = items.filter(item => item.action !== 'skip').map(item => item.record);
+  const own = targetRecords.filter(record => record.type !== 'SOA' && !(record.type === 'NS' && normal(record.name) === normal(zoneName)));
+  const conflicts = conflictingRecords(own, wanted, zoneName);
+  const clashing = new Set(conflicts.map(record => normal(record.name)));
+  const manual: ManualItem[] = [];
+  for (const record of own) {
+    if (wanted.some(item => identity(item) === identity(record)) || clashing.has(normal(record.name))) continue;
+    manual.push({ kind: 'record', item: `${record.type} ${record.name} → ${record.content} (already in the new zone)`, reason: 'It was added to the new zone before this migration (not by Typeroll) and is not in the current zone. It stays and goes live when the new zone becomes active; delete it in the new account if it should not, then review again.' });
+  }
+  const warnings = conflicts.length ? [`The new zone already has different records for ${[...clashing].join(', ')}. apply_dns refuses until you remove them in the new account (Typeroll does not delete records it did not create); then review again.`] : [];
+  return { manual: manual.sort((a, b) => a.item.localeCompare(b.item)), warnings };
+}
+
 /**
  * Create the reviewed records in the pending target zone. An identical record
  * already there is kept; a different record with the same name and type (or a
  * CNAME clash) stops before anything is written.
  */
-export async function applyDnsPlan(provider: ProviderClient, zoneId: string, items: DnsPlanItem[]): Promise<{ created: Array<{ id: string; type: string; name: string }>; kept: number }> {
+export async function applyDnsPlan(provider: ProviderClient, zoneId: string, items: DnsPlanItem[], zoneName: string): Promise<{ created: Array<{ id: string; type: string; name: string }>; kept: number }> {
   const current = await zoneRecords(provider, zoneId);
   const wanted = items.filter(item => item.action !== 'skip').map(item => item.record);
-  const conflicts = wanted.filter(record => !current.some(item => identity(item) === identity(record)) &&
-    current.some(item => normal(item.name) === normal(record.name) && (item.type === 'CNAME' || record.type === 'CNAME' ||
-      (item.type === record.type && ['A', 'AAAA'].includes(record.type) && !wanted.some(other => identity(other) === identity(item))))));
+  const conflicts = conflictingRecords(current, wanted, zoneName);
   if (conflicts.length) throw new ConnectionError(`The new zone already has different records for ${[...new Set(conflicts.map(record => record.name))].join(', ')}. Remove them in the new account or review the DNS plan again; nothing was written.`, 409, 'target_zone_records_conflict');
   const created: Array<{ id: string; type: string; name: string }> = [];
   let kept = 0;
@@ -145,18 +182,53 @@ export async function copyTyperollRules(source: ProviderClient, sourceZoneId: st
   return { copied, not_copied: notCopied, refused: null };
 }
 
-/** Create the zone, pending, in the target account; an existing pending zone of the same name is used as it is. */
+/** Cloudflare's error codes for a zone that cannot be added. */
+const ZONE_LIMIT_CODE = 1118;      // "You have exceeded the limit for adding zones. Please activate some zones."
+const ZONE_EXISTS_CODE = 1061;     // "<name> already exists"
+
+/** Names of the pending zones this connection can see in the account; null when they cannot be listed. */
+export async function pendingZoneNames(provider: ProviderClient, accountId: string): Promise<string[] | null> {
+  try {
+    const zones = await provider(`/zones?account.id=${encodeURIComponent(accountId)}&status=pending&per_page=50`);
+    return Array.isArray(zones) ? zones.filter((zone: any) => zone?.status === 'pending' && typeof zone.name === 'string').map((zone: any) => String(zone.name)).sort() : null;
+  } catch { return null; }
+}
+
+/**
+ * Create the zone, pending, in the target account. An existing pending zone of
+ * the same name (also one created outside Typeroll) is adopted as it is; its
+ * records are reviewed with the plan. Cloudflare's refusals become actionable
+ * codes: the account's limit on pending zones (1118), a rate limit (any other
+ * 429, with Retry-After), missing permission (403) and a zone this connection
+ * cannot see (1061).
+ */
 export async function ensureTargetZone(provider: ProviderClient, accountId: string, name: string): Promise<{ zone: ZoneSummary; created: boolean }> {
   const existing = await findZone(provider, accountId, name);
   if (existing && existing.name === name) {
     if (existing.status === 'active') throw new ConnectionError(`${name} is already active in the target account. Choose the DNS switch mode instead.`, 409, 'target_zone_already_active');
     return { zone: existing, created: false };
   }
+  const addYourself = `add ${name} yourself in Cloudflare → Add a domain (keep the current nameservers and skip the record scan), then run create_zone again; Typeroll uses that pending zone`;
   try {
     // jump_start false: Cloudflare must not import records on its own; only the reviewed plan is written.
     await provider('/zones', { method: 'POST', body: { account: { id: accountId }, name, type: 'full', jump_start: false } });
   } catch (error) {
-    if (error instanceof ProviderError && error.status === 403) throw new ConnectionError(`Cloudflare refused to create the zone ${name} in the target account: this connection may not add domains. Add ${name} yourself in Cloudflare → Add a domain (keep the current nameservers and skip the record scan), then run create_zone again; Typeroll uses that pending zone.`, 409, 'zone_create_permission_required');
+    if (!(error instanceof ProviderError)) throw error;
+    if (error.codes.includes(ZONE_LIMIT_CODE)) {
+      const pending = await pendingZoneNames(provider, accountId);
+      const listed = pending === null ? 'Typeroll cannot list them with this connection' : pending.length ? `pending now: ${pending.join(', ')}` : 'this connection sees none of them';
+      throw new ConnectionError(`Cloudflare refuses to add another zone to the target account: it has reached its limit of zones waiting for activation (Cloudflare code ${ZONE_LIMIT_CODE}; ${listed}). Activate some of them (finish their nameserver change) or remove the ones you no longer need in Cloudflare, or ${addYourself}.`,
+        409, 'target_zone_limit', { cloudflare_code: ZONE_LIMIT_CODE, pending_zones: pending ?? null, retryable: false });
+    }
+    if (error.status === 429) {
+      const wait = error.retryAfter ?? 60;
+      throw new ConnectionError(`Cloudflare is rate limiting zone creation in the target account (HTTP 429${error.codes.length ? `, code ${error.codes.join(', ')}` : ''}). Nothing was created. Run create_zone again in ${wait} seconds.`,
+        503, 'zone_create_rate_limited', { cloudflare_codes: error.codes, retry_after_seconds: wait, retryable: true });
+    }
+    if (error.codes.includes(ZONE_EXISTS_CODE)) {
+      throw new ConnectionError(`${name} already exists in Cloudflare, but this connection cannot see it in the target account. If it is in the target account, give the connection Zone Read and Zone Write for it and run create_zone again; if it belongs to another account, remove it there first.`, 409, 'target_zone_not_visible', { cloudflare_code: ZONE_EXISTS_CODE });
+    }
+    if (error.status === 403) throw new ConnectionError(`Cloudflare refused to create the zone ${name} in the target account: this connection may not add domains. Add ${name} yourself in Cloudflare → Add a domain (keep the current nameservers and skip the record scan), then run create_zone again; Typeroll uses that pending zone.`, 409, 'zone_create_permission_required');
     throw error;
   }
   const zone = await findZone(provider, accountId, name);
@@ -250,4 +322,45 @@ export async function publicDsRecords(zoneName: string, fetchImpl: typeof fetch 
     if (body.Status !== 0 && body.Status !== 3) return null;
     return (body.Answer ?? []).filter(answer => answer.type === 43).map(answer => String(answer.data ?? ''));
   } catch { return null; }
+}
+
+/**
+ * Where the domain is registered, read from Cloudflare Registrar in one account.
+ * A domain registered with Cloudflare does not change nameservers at a
+ * registrar: it moves between accounts (start in the current account, accept in
+ * the new one), and Cloudflare manages its DS record.
+ */
+export interface RegistrarInfo {
+  /** cloudflare: registered with Cloudflare Registrar in the account read; other: not there; unknown: could not be read. */
+  registrar: 'cloudflare' | 'other' | 'unknown';
+  current_registrar: string | null;
+  /** The nameservers the registration delegates to. */
+  name_servers: string[] | null;
+  /** Reasons Cloudflare gives why the domain cannot move between accounts now. */
+  move_ineligible: string[];
+  error?: string;
+}
+
+export async function readRegistrar(provider: ProviderClient, accountId: string, name: string): Promise<RegistrarInfo> {
+  try {
+    const domain = await provider(`/accounts/${encodeURIComponent(accountId)}/registrar/domains/${encodeURIComponent(name)}`, { missing: true });
+    if (!domain) return { registrar: 'other', current_registrar: null, name_servers: null, move_ineligible: [] };
+    const cloudflare = domain.cloudflare_registration === true || /^cloudflare/i.test(String(domain.current_registrar ?? ''));
+    const reasons = Array.isArray(domain.domain_move?.ineligibility_reasons) ? domain.domain_move.ineligibility_reasons.map((reason: unknown) => typeof reason === 'string' ? reason : JSON.stringify(reason)) : [];
+    return { registrar: cloudflare ? 'cloudflare' : 'other', current_registrar: typeof domain.current_registrar === 'string' ? domain.current_registrar : null,
+      name_servers: Array.isArray(domain.name_servers) ? domain.name_servers.map(normal).sort() : null, move_ineligible: cloudflare ? reasons : [] };
+  } catch (error) {
+    if (error instanceof ProviderError && error.status >= 500) throw error;
+    return { registrar: 'unknown', current_registrar: null, name_servers: null, move_ineligible: [], error: error instanceof ProviderError ? `HTTP ${error.status}` : 'unavailable' };
+  }
+}
+
+/** The steps that change who serves the zone, for the way the domain is registered. */
+export function nameServerSteps(zoneName: string, targetNameServers: string[], registrar: RegistrarInfo['registrar'] | null | undefined): string {
+  const servers = targetNameServers.length ? targetNameServers.join(', ') : 'the ones Cloudflare shows for the new zone';
+  if (registrar === 'cloudflare') {
+    return `${zoneName} is registered with Cloudflare Registrar, so its nameservers do not change at a registrar: move the domain between Cloudflare accounts. In the current account start the move to the target account (Domain Registration → Manage domains → ${zoneName}); in the target account accept it under Domain Registration within 5 days. After the move Cloudflare locks the domain against transfers for 30 days. Call expect_activation after accepting; Typeroll then checks that the registration and public DNS use the new zone's nameservers (${servers}). Leave DNSSEC off in the current zone; enable it in the new zone only after the migration has committed (Cloudflare Registrar adds the DS record).`;
+  }
+  const hint = registrar === 'unknown' ? ` (If ${zoneName} is registered with Cloudflare Registrar, move it between Cloudflare accounts instead: start the move in the current account and accept it in the target account within 5 days; Typeroll could not read the registration.)` : '';
+  return `At the registrar, set the nameservers of ${zoneName} to ${servers}. Then call expect_activation; Typeroll checks for up to a day. check_activation checks once now.${hint}`;
 }

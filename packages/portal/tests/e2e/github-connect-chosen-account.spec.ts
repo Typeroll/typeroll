@@ -274,3 +274,32 @@ test('account change with dependent sites: one question with Switch and Keep', a
   await expect.poll(() => posts).toEqual([{ action: 'dismiss_choice' }, { installation_id: '555', confirm_account_change: '203' }]);
   expect(errors).toEqual([]);
 });
+
+// Staging 2026-12-13: the App was already installed on the account, so GitHub's installation page showed the
+// installation's settings, where Save stays disabled until something changes. GitHub never returned, and Connect
+// GitHub opened the same page again. The card now signs in instead, which finds the installation the person owns.
+test('back from an installation GitHub never returned from: Continue with GitHub signs in instead of looping', async ({ page }, testInfo) => {
+  await authenticatePersona(page, 'owner');
+  let phase: 'pending' | 'connected' = 'pending';
+  await mockPublishing(page, { attempt: { recheck_available: false, installation_started_at: '2026-12-13T09:58:00.000Z' }, current: () => phase === 'connected' ? connectedPulsello
+    : { github_choices: [], github_diagnosis: diagnosis('sign_in_required', { github_user: null, primary_action: { kind: 'install', label: 'Connect GitHub' } }) } });
+  const posts: unknown[] = [];
+  await page.route('**/api/orgs/publishing/github', route => { posts.push(route.request().postDataJSON());
+    // The sign-in returns through the callback, which connects the one installation the person owns.
+    phase = 'connected';
+    return route.fulfill({ json: { authorization_url: '/app/settings/publishing?github=connected#github' } }); });
+  await page.goto('/app/settings/publishing#github');
+  const card = cardOf(page);
+  await expect(card.locator('[data-github-summary]')).toHaveText('Already installed on GitHub? Continue with GitHub to connect it.');
+  expect(await visibleButtons(card)).toEqual(['Continue with GitHub', 'Install on another account']);
+  await page.screenshot({ path: testInfo.outputPath('github-installed-continue-mobile.png') });
+  // Installing elsewhere asks the access question again, which offers the same way out.
+  await card.getByRole('button', { name: 'Install on another account', exact: true }).tap();
+  await expect(card.locator('[data-github-summary]')).toHaveText('How should Typeroll reach your repositories?');
+  await expect(card.locator('[data-github-installed]')).toHaveText('Typeroll is already installed on the account? Continue with GitHub');
+  expect(posts).toEqual([]);
+  await card.locator('[data-github-installed]').getByRole('button', { name: 'Continue with GitHub', exact: true }).tap();
+  await expect(card.locator('.publishing-card__status')).toContainText('Connected to Pulsello');
+  // The PKCE sign-in (no `action: install`): GitHub's installation page is not opened again.
+  expect(posts).toEqual([{}]);
+});

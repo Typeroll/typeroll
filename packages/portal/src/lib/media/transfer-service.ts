@@ -12,6 +12,73 @@ const sourceHash = hash(workerSource);
 const path = (org: string) => `organizations/${org}/publishing_private/media_transfer`;
 interface Configuration { connection_revision?: string; state: 'preparing' | 'ready' | 'error'; account_id: string; origin: string; name: string; url: string; source_hash: string; encrypted_credentials: string; lease: string | null; lease_until: number; error?: string | null; error_code?: string | null }
 export interface TransferService { url: string; secret: string }
+
+/**
+ * What to run when the transfer Worker cannot be recreated automatically.
+ * The same action as Publishing → Media storage → recheck.
+ */
+export const TRANSFER_RECHECK_ACTION = {
+  method: 'POST', path: '/api/v1/publishing/media-migration', body: { action: 'prepare_transfer', recheck: true },
+  mcp_tool: 'retry_organization_media_migration', mcp_arguments: { prepare_transfer: true }, requires: 'organization API key',
+} as const;
+const RECHECK_INSTRUCTION = 'Run prepare_transfer with recheck: true (POST /api/v1/publishing/media-migration {"action":"prepare_transfer","recheck":true} with an organization API key, MCP retry_organization_media_migration with prepare_transfer: true, or Publishing → Media storage), then retry.';
+
+/**
+ * One signed health request to a deployed transfer Worker. `missing` means
+ * nothing answered at its address: workers.dev returns 404 when the script was
+ * deleted or its workers.dev route was turned off, whereas the Worker itself
+ * answers every signed POST /health. Anything else that is not a valid,
+ * current answer is `unhealthy`.
+ */
+export async function probeTransferService(service: TransferService): Promise<'healthy' | 'missing' | 'unhealthy'> {
+  const health = JSON.stringify({ protocol: 1, id: randomUUID(), expires_at: Date.now() + 90000 });
+  try {
+    const response = await withoutRedirects()(service.url.replace(/\/transfer$/, '/health'), { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', 'x-typeroll-signature': createHmac('sha256', service.secret).update(health).digest('hex') }, body: health });
+    const text = await response.text(), supplied = response.headers.get('x-typeroll-signature');
+    if (response.status === 404) return 'missing';
+    const healthy = response.ok && text.length < 1024 && /^[a-f0-9]{64}$/.test(supplied ?? '') && timingSafeEqual(Buffer.from(supplied!, 'hex'), createHmac('sha256', service.secret).update(text).digest()) && JSON.parse(text).worker_sha === sourceHash && JSON.parse(text).id === JSON.parse(health).id;
+    return healthy ? 'healthy' : 'unhealthy';
+  } catch { return 'unhealthy'; }
+}
+
+/** Repairs running in this process, by organization: concurrent copies that find the Worker missing share one. */
+const repairs = new Map<string, Promise<TransferService>>();
+/**
+ * Recreate a transfer Worker that is missing in the organization's Cloudflare
+ * account (deleted out of band), exactly as prepare_transfer with recheck
+ * does. Callers repair at most once per request. When it cannot be recreated
+ * (Cloudflare permission, a name conflict, storage changed), the refusal is
+ * media_transfer_worker_missing and names the action to run.
+ */
+export function repairTransferService(org: string): Promise<TransferService> {
+  const running = repairs.get(org);
+  if (running) return running;
+  const repair = customerTransferService(org, true).catch(error => {
+    const cause = error instanceof ConnectionError ? error : null;
+    throw new ConnectionError(`The organization’s media transfer Worker is missing in Cloudflare and Typeroll could not recreate it${cause ? `: ${cause.message}` : '.'} ${RECHECK_INSTRUCTION}`,
+      // Missing permission or a name conflict needs someone to act (409); a setup Cloudflare did not finish may pass (503).
+      ['media_transfer_setup_pending', 'media_transfer_setup_failed'].includes(cause?.code ?? 'media_transfer_setup_failed') ? 503 : 409, 'media_transfer_worker_missing',
+      { upstream_status: 404, worker_code: null, repair_code: cause?.code ?? 'media_transfer_setup_failed', action: TRANSFER_RECHECK_ACTION });
+  }).finally(() => repairs.delete(org));
+  repairs.set(org, repair);
+  return repair;
+}
+/** The refusal when the Worker still does not answer after it was recreated in this request. */
+export function transferWorkerStillMissing(): ConnectionError {
+  return new ConnectionError(`The organization’s media transfer Worker was recreated in Cloudflare but its address still answers HTTP 404. ${RECHECK_INSTRUCTION}`, 503, 'media_transfer_worker_missing',
+    { upstream_status: 404, worker_code: null, repair_code: null, action: TRANSFER_RECHECK_ACTION });
+}
+
+/**
+ * prepare_transfer: set up the Worker, or with `recheck` redeploy it. Without
+ * `recheck` a Worker recorded as ready is asked once whether it still answers;
+ * one that was deleted in Cloudflare is recreated.
+ */
+export async function prepareTransferService(org: string, recheck: boolean): Promise<TransferService> {
+  if (recheck) return customerTransferService(org, true);
+  const service = await customerTransferService(org);
+  return await probeTransferService(service) === 'missing' ? repairTransferService(org) : service;
+}
 export async function transferServiceStatus(org: string) {
   const [config, connection] = await Promise.all([getStore().getDoc<Configuration>(path(org)), getConnection(org, 'cloudflare')]);
   if (!connection.media_ready || connection.status !== 'connected') return { state: 'storage_required', message: 'Connect R2 to copy and verify files in your Cloudflare account.' };
@@ -74,13 +141,9 @@ export async function customerTransferService(org: string, force = false): Promi
       const url = `https://${name}.${subdomain.subdomain}.workers.dev/transfer`;
       let healthy = false;
       for (let attempt = 0; attempt < 6; attempt++) {
-        const health = JSON.stringify({ protocol: 1, id: randomUUID(), expires_at: Date.now() + 90000 });
-        try {
-          const response = await withoutRedirects()(url.replace('/transfer', '/health'), { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', 'x-typeroll-signature': createHmac('sha256', secret).update(health).digest('hex') }, body: health });
-          const text = await response.text(), supplied = response.headers.get('x-typeroll-signature');
-          healthy = response.ok && text.length < 1024 && /^[a-f0-9]{64}$/.test(supplied ?? '') && timingSafeEqual(Buffer.from(supplied!, 'hex'), createHmac('sha256', secret).update(text).digest()) && JSON.parse(text).worker_sha === sourceHash && JSON.parse(text).id === JSON.parse(health).id;
-          if (healthy) break;
-        } catch { /* A newly deployed workers.dev hostname may still be propagating. */ }
+        // A newly deployed workers.dev hostname may still be propagating.
+        healthy = await probeTransferService({ url, secret }) === 'healthy';
+        if (healthy) break;
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
       if (!healthy) throw new ConnectionError('Cloudflare is activating the media transfer service. Retry shortly; your original files are unchanged.', 503, 'media_transfer_setup_pending');

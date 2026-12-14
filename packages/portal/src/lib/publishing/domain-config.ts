@@ -39,6 +39,8 @@ export interface DomainConfiguration {
   /** Retained aliases are never removed as a side effect of changing the preferred host. */
   media_aliases: PublicationHosts[];
   previous_hosts?: import('./previous-hosts').PreviousHost[];
+  /** Previous addresses a hosting migration's cleanup removed with the old project; never checked again. */
+  retired_previous_hosts?: import('./previous-hosts').RetiredPreviousHost[];
   previous_host_preparations?: import('./previous-hosts').PreviousHostPreparation[] | null;
   approved_previous_host_preparations?: import('./previous-hosts').PreviousHostPreparation[] | null;
   dns_mode: 'automatic' | 'external';
@@ -230,14 +232,17 @@ export function domainPublicationRevision(config: DomainConfiguration): string {
 export function siteDomainHosts(config: DomainConfiguration): { exclusive: Set<string>; media: Array<{ host: string; prefix: string }> } {
   const exclusive = new Set<string>();
   const media: Array<{ host: string; prefix: string }> = [];
-  const add = (value?: PublicationHosts | null) => {
+  // A previous address a hosting migration retired (nothing serves it any more) is no longer held,
+  // even though an older publication's hosts in media_aliases still name it.
+  const retired = new Set((config.retired_previous_hosts ?? []).map(item => item.host?.toLowerCase()).filter(Boolean));
+  const add = (value?: PublicationHosts | null, skipRetired = false) => {
     if (!value) return;
-    for (const host of [value.website_host, ...value.redirect_hosts ?? []]) if (host) exclusive.add(host);
+    for (const host of [value.website_host, ...value.redirect_hosts ?? []]) if (host && !(skipRetired && retired.has(host.toLowerCase()))) exclusive.add(host);
     if (value.media_host) media.push({ host: value.media_host, prefix: value.media_path_prefix ?? '' });
   };
   add(config.desired); add(config.active); add(config.published?.hosts);
-  for (const alias of config.media_aliases ?? []) add(alias);
-  for (const previous of config.previous_hosts ?? []) if (previous.host) exclusive.add(previous.host);
+  for (const alias of config.media_aliases ?? []) add(alias, true);
+  for (const previous of config.previous_hosts ?? []) if (previous.host && !retired.has(previous.host.toLowerCase())) exclusive.add(previous.host);
   return { exclusive, media };
 }
 

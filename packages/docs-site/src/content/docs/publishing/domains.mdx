@@ -439,6 +439,15 @@ previous addresses again. A warning captured before a redirect propagated can
 therefore become verified without another publication. A failed network check
 is reported as pending; it never changes DNS or redirect rules.
 
+A normal publication at an address that was already live does not wait
+indefinitely for its previous addresses. From Core 0.3.120, when an address
+shows neither its 301 nor a verified noindex after ten minutes, the publication
+finishes with the phase `previous address unprotected` and names the address;
+`previous_hosts` lists it as pending with the `repair_previous_host_redirects`
+action. A traffic switch still waits for them. After a move to another hosting
+account, previous addresses stay on the old project until cleanup; see
+[Previous addresses](../../guides/move-a-site-to-another-hosting-account/#previous-addresses).
+
 ### Rule quota and missing redirects
 
 Previous addresses usually share one hosting zone, for example every temporary
@@ -573,10 +582,20 @@ all of this:
 - **The website host does not serve this site.** Another host answers, or a
   Typeroll publication answers that is not one of this site's publications
   (compared with the site's publication history). An HTTP 401, 403 or 429
-  without a recognisable provider does not count as another host.
+  without a recognisable provider does not count as another host. A host that
+  no longer resolves at all is served by nobody, so it counts as well, but only
+  when DNS proves it: Cloudflare DNS and Google Public DNS (DNS over HTTPS) both
+  answer NXDOMAIN or no address for A and AAAA, or the host's Cloudflare zone,
+  read through a connection of your organization or its Hosting Groups, has no
+  A, AAAA or CNAME record for it, no wildcard above it and no delegation, and
+  one of those resolvers agrees. A lookup that fails, times out or answers
+  SERVFAIL proves nothing and stays inconclusive. The dry run shows each
+  source's answer under `evidence.dns`.
 - **No other address of the site reaches it.** No redirect host or previous
   address answers with one of this site's publications, and each of them that
-  is your own domain answered at all.
+  is your own domain answered at all (or, as above, provably no longer
+  resolves). Previous addresses a hosting migration retired after removing the
+  old project are no longer held and are not checked or listed.
 - **No Pages project of the site has the hosts.** None of the custom hosts the
   site holds is a custom domain of any Cloudflare Pages project the site has
   published to; a project may also no longer exist. Every project is read
@@ -587,16 +606,16 @@ all of this:
 Anything else is refused with HTTP 409 and the observed evidence in
 `details.evidence`, and nothing changes:
 
-| Code                          | Meaning                                                                                                                           |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `domain_release_inconclusive` | A host could not be checked (a network or edge error, a challenge, or an unexplained 401, 403 or 429). Try again when it answers. |
-| `domain_still_serving_site`   | The website host, a redirect host or a previous address still serves one of this site's publications.                             |
-| `domain_release_unproven`     | Another Typeroll publication answers, but the site's publication history is incomplete, so it cannot be proven foreign.           |
-| `pages_domain_attached`       | A host is still a custom domain of one of the site's Pages projects. Remove it there or move the domain with the domain settings. |
-| `pages_domain_unreadable`     | A Pages project of the site could not be read (no recorded project, missing permission or an unreachable account).                |
-| `publication_in_progress`     | A publication of the site is queued, running or waiting. Wait for it to finish or cancel it.                                      |
-| `domain_cutover_in_progress`  | A traffic switch is running. Wait for it to finish.                                                                               |
-| `domain_release_hosted_site`  | The site is hosted by Typeroll. Use `remove_domain` instead.                                                                      |
+| Code                          | Meaning                                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `domain_release_inconclusive` | A host could not be checked (a network or edge error, a challenge, an unexplained 401, 403 or 429, or a host that does not answer while DNS cannot prove it resolves to nothing). Try again when it answers or its DNS answers. |
+| `domain_still_serving_site`   | The website host, a redirect host or a previous address still serves one of this site's publications.                                                                                                                           |
+| `domain_release_unproven`     | Another Typeroll publication answers, but the site's publication history is incomplete, so it cannot be proven foreign.                                                                                                         |
+| `pages_domain_attached`       | A host is still a custom domain of one of the site's Pages projects. Remove it there or move the domain with the domain settings.                                                                                               |
+| `pages_domain_unreadable`     | A Pages project of the site could not be read (no recorded project, missing permission or an unreachable account).                                                                                                              |
+| `publication_in_progress`     | A publication of the site is queued, running or waiting. Wait for it to finish or cancel it.                                                                                                                                    |
+| `domain_cutover_in_progress`  | A traffic switch is running. Wait for it to finish.                                                                                                                                                                             |
+| `domain_release_hosted_site`  | The site is hosted by Typeroll. Use `remove_domain` instead.                                                                                                                                                                    |
 
 Send `dry_run: true` first: it runs the same checks and returns the evidence and
 the hosts a release would clear (`would_release`). To release, send

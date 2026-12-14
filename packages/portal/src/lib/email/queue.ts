@@ -49,10 +49,14 @@ export interface QueueDependencies {
   unsubscribe: (scope: MailScope, group: string, recipient: string, key: string) => Promise<string>;
   send: (scope: MailScope, intent: Intent) => Promise<DeliveryReceipt>;
   receipt: (scope: MailScope, id: string) => Promise<DeliveryReceipt | null>;
+  /** The receipt sent with an idempotency key, under any id the key had on this site (lib/email/delivery.ts readDeliveryByKey). */
+  receiptByKey?: (scope: MailScope, key: string) => Promise<DeliveryReceipt | null>;
 }
 export const emailQueuePath = (scope: MailScope, id: string) => `${paths.site(scope.orgId, scope.siteId)}/mail_queues/${id}`;
 const groupPath = (scope: MailScope, group: string) => `${paths.site(scope.orgId, scope.siteId)}/mail_queue_groups/${hash(JSON.stringify([scope.installationId, group]))}`;
 export const applicationDeliveryId = (scope: MailScope, key: string) => hash(JSON.stringify([scope.orgId, scope.siteId, scope.installationId, key]));
+/** The receipt of a delivery key, also one sent before the site was transferred (readDeliveryByKey); by its current id when the runtime gives no lookup by key. */
+const receiptForKey = (deps: QueueDependencies, scope: MailScope, key: string) => deps.receiptByKey ? deps.receiptByKey(scope, key) : deps.receipt(scope, applicationDeliveryId(scope, key));
 const deliveryKey = (q: ApplicationEmailQueue, entry: QueueEntry) => hash(JSON.stringify(['mail_queue', q.id, entry.id]));
 const isPending = (entry: QueueEntry) => ['queued', 'preparing', 'sending'].includes(entry.status);
 const needsAcknowledgement = (entry: QueueEntry) => !!entry.preparation && !!entry.message_id &&
@@ -139,7 +143,7 @@ export class ApplicationEmailQueues {
     await this.deps.authorize(scope);
     const q = await this.read(scope, id);
     for (const entry of q.entries.filter(entry => ['sending', 'delivery_unknown', 'accepted', 'delivered', 'bounced', 'complained'].includes(entry.status))) {
-      const receipt = await this.deps.receipt(scope, applicationDeliveryId(scope, deliveryKey(q, entry)));
+      const receipt = await receiptForKey(this.deps, scope, deliveryKey(q, entry));
       if (receipt) await this.settle(scope, id, entry.id, receipt);
     }
     await this.wake(scope, id, this.deps.now());
@@ -175,7 +179,7 @@ export class ApplicationEmailQueues {
     let q = await this.read(scope, id);
     const interrupted = q.entries.find(entry => entry.status === 'sending');
     if (interrupted) {
-      const receipt = await this.deps.receipt(scope, applicationDeliveryId(scope, deliveryKey(q, interrupted)));
+      const receipt = await receiptForKey(this.deps, scope, deliveryKey(q, interrupted));
       if (receipt) await this.settle(scope, id, interrupted.id, receipt);
       else await this.updateEntry(scope, id, interrupted.id, entry => entry.status === 'sending' ? { ...entry, status: 'delivery_unknown' } : entry);
       await this.wake(scope, id, this.deps.now()); return;

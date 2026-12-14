@@ -4,6 +4,7 @@ import { paths } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import {
   createInvite,
+  describeInvite,
   extractTokenFromInput,
   generateInviteToken,
   invitePaths,
@@ -158,5 +159,65 @@ describe('stored invites', () => {
     const listed = await listInvites(ORG);
     expect(listed).toEqual([expect.objectContaining({ id: invite.inviteId, state: 'active', max_uses: 1, used_count: 0, created_by: 'owner@example.com' })]);
     expect(JSON.stringify(listed)).not.toContain(tokenFrom(invite.inviteUrl));
+  });
+});
+
+describe('describeInvite', () => {
+  const ORG = 'acme';
+  const creator = { id: 'owner-1', email: 'owner@example.com' };
+
+  beforeEach(async () => {
+    makeTmpFixtures();
+    await resetDatastore();
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.org(ORG), { name: 'Acme Corp' });
+  });
+
+  it('names the organization, role and bound email without redeeming the invite', async () => {
+    const invite = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator, email: 'named@example.com', role: 'builder' });
+    const token = tokenFrom(invite.inviteUrl);
+    const described = await describeInvite(token);
+    expect(described).toEqual({ organization_name: 'Acme Corp', role: 'builder', email: 'named@example.com', state: 'active', already_member: false });
+    const { getStore } = await import('../../lib/datastore');
+    expect(await getStore().getDoc(invitePaths.invite(ORG, invite.inviteId))).toMatchObject({ used_count: 0, used_by: [] });
+  });
+
+  it('defaults to an editor invite open to anyone with the link', async () => {
+    const invite = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    expect(await describeInvite(tokenFrom(invite.inviteUrl))).toMatchObject({ role: 'editor', email: null, state: 'active' });
+  });
+
+  it('reports used, expired and revoked invites', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    const used = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    await getStore().updateDoc(invitePaths.invite(ORG, used.inviteId), { used_count: 1, used_by: ['someone'] });
+    expect(await describeInvite(tokenFrom(used.inviteUrl))).toMatchObject({ state: 'used' });
+    const expired = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    expect(await describeInvite(tokenFrom(expired.inviteUrl), null, Date.parse(expired.expiresAt) + 1)).toMatchObject({ state: 'expired' });
+    const revoked = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    await revokeInvite(ORG, revoked.inviteId, creator);
+    expect(await describeInvite(tokenFrom(revoked.inviteUrl))).toMatchObject({ state: 'revoked' });
+  });
+
+  it('tells a signed-in person whether they are already a member', async () => {
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(`${paths.members(ORG)}/member-1`, { role: 'owner' });
+    const invite = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    const token = tokenFrom(invite.inviteUrl);
+    expect(await describeInvite(token, { userId: 'member-1' })).toMatchObject({ already_member: true });
+    expect(await describeInvite(token, { userId: 'newcomer' })).toMatchObject({ already_member: false });
+  });
+
+  it('returns null for a malformed, forged or orphaned token', async () => {
+    expect(await describeInvite('')).toBeNull();
+    expect(await describeInvite('not-a-token')).toBeNull();
+    expect(await describeInvite(generateInviteToken(ORG, INVITE_ID))).toBeNull();
+    const invite = await createInvite({ orgId: 'gone', ttlDays: 7, createdBy: creator });
+    expect(await describeInvite(tokenFrom(invite.inviteUrl))).toBeNull();
+  });
+
+  it('links new invites to the invitation page', async () => {
+    const invite = await createInvite({ orgId: ORG, ttlDays: 7, createdBy: creator });
+    expect(new URL(invite.inviteUrl, 'https://portal.test').pathname).toBe('/join/organization');
   });
 });

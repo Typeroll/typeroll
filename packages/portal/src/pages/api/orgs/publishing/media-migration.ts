@@ -1,4 +1,4 @@
-import { customerTransferService, transferServiceStatus } from '../../../../lib/media/transfer-service';
+import { prepareTransferService, transferServiceStatus } from '../../../../lib/media/transfer-service';
 import type { APIRoute } from 'astro';
 import { publishingAdmin, privateJson, connectionFailure, connectionBody } from '../../../../lib/publishing/http';
 import { mediaMigrationStatus, retryMediaMigration } from '../../../../lib/publishing/media-migration';
@@ -14,7 +14,7 @@ export const POST: APIRoute = async context => {
   if (!guard.ok) return guard.response;
   try {
     const body = await connectionBody(context.request) as Record<string, unknown>;
-    if (body.action === 'prepare_transfer') await customerTransferService(guard.value.orgId, body.recheck === true);
+    if (body.action === 'prepare_transfer') await prepareTransferService(guard.value.orgId, body.recheck === true);
     else await retryMediaMigration(guard.value.orgId);
     return privateJson({ migration: await mediaMigrationStatus(guard.value.orgId), transfer: await transferServiceStatus(guard.value.orgId) });
   } catch (error) { return connectionFailure(error); }

@@ -15,6 +15,8 @@ export interface BuildEngine {
   account_name: string | null;
   state: 'not_configured' | 'approval_required' | 'build_token_required' | 'setup_required' | 'qualification_required' | 'ready' | 'error';
   checked_at: string | null;
+  /** GitHub engines: when a check or status read last confirmed the generated runner repository and workflow exist (ms). */
+  runner_checked_at?: number;
   issue: { code: string; message: string; http_status?: number; provider_codes?: number[]; cause_code?: string } | null;
   worker_name: string;
   worker_found?: boolean;

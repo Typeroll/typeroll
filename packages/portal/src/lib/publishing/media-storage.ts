@@ -10,6 +10,7 @@ import type { CloudflareCredentials } from './cloudflare-connection';
 import { r2Endpoint } from '../r2-endpoint';
 
 import { requiresSvgSanitization, withMediaExtension } from '../media/file-types';
+import { sweepAbandonedUploads } from '../media/abandoned-uploads';
 import { checksImageContent, IMAGE_HEADER_BYTES, imageContentProblem } from '../media/image-content';
 import { preparedImageReceiptKey, validPreparedImageReceipt } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
@@ -97,6 +98,8 @@ export async function createMediaUpload(orgId: string, siteId: string, input: { 
       filename, mime_type: input.contentType, size_bytes: input.size, alt_text: input.altText,
       uploaded_by: input.actor, created_at: new Date().toISOString(), cdn_url: cdnUrl, r2_key: key, storage,
     });
+    // Uploads on this Site that were never finalized and whose finalize window ended are removed.
+    await sweepAbandonedUploads(orgId, siteId);
     return { uploadUrl, cdnUrl, key, mediaId: id, filename, storage: destination.provider, expiresIn: uploadTtl };
   } finally { r2.destroy(); }
 }
