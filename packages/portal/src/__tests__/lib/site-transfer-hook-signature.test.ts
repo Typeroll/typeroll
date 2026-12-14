@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   SITE_TRANSFER_HOOK_EVENT_TTL_SECONDS, SITE_TRANSFER_HOOK_EVENT_TYPE, SiteTransferHookSignatureError,
-  signSiteTransferHookEvent, verifySiteTransferHookEvent,
+  signSiteTransferHookEvent, siteTransferHookSigningPublicKey, verifySiteTransferHookEvent,
 } from '../../lib/site-transfer/hook-signature';
 import {
   registerSiteTransferHook, runSiteTransferHooks, serviceSiteTransferHook,
@@ -79,6 +79,21 @@ describe('signing a site transfer hook event', () => {
   });
 });
 
+describe('the public half of the signing key', () => {
+  it('is the key receivers list, null without a key, and refused when unusable', async () => {
+    expect(await siteTransferHookSigningPublicKey(env(privateJwk))).toEqual(publicJwk);
+    expect(await siteTransferHookSigningPublicKey({})).toBeNull();
+    await expect(siteTransferHookSigningPublicKey(env('not json'))).rejects.toThrow(SiteTransferHookSignatureError);
+  });
+
+  it('refuses a key whose x is not the public half of its d, so the reported key is the one that signs', async () => {
+    const mismatched = { ...privateJwk, x: otherPrivateJwk.x };
+    // Node refuses it at import; the probe signature catches runtimes that do not.
+    await expect(siteTransferHookSigningPublicKey(env(mismatched))).rejects.toThrow('signing_key_invalid');
+    await expect(signSiteTransferHookEvent(event, { issuer: ISSUER, step: 'hooks', env: env(mismatched) })).rejects.toThrow('signing_key_invalid');
+  });
+});
+
 describe('verifying a site transfer hook event', () => {
   const sign = (options: { now?: Date; key?: Jwk; issuer?: string } = {}) =>
     signSiteTransferHookEvent(event, { issuer: options.issuer ?? ISSUER, step: 'hooks', now: options.now ?? NOW, env: env(options.key ?? privateJwk) }) as Promise<string>;
@@ -95,6 +110,26 @@ describe('verifying a site transfer hook event', () => {
     await expect(verify(token, { issuer: 'https://other.example.test' })).rejects.toThrow('wrong audience or issuer');
     await expect(verify('a.b')).rejects.toThrow('not a compact JWS');
     await expect(verify(undefined)).rejects.toThrow('not a compact JWS');
+  });
+
+  it('refuses decisions outside a repair run and an unknown step, as the hook Worker does', async () => {
+    // Claims Core would not sign, signed with Core's key all the same.
+    const [header, payload] = (await sign()).split('.');
+    const key = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', d: privateJwk.d, x: privateJwk.x }, { name: 'Ed25519' }, false, ['sign']);
+    const signed = async (patch: Record<string, unknown>) => {
+      const input = `${header}.${Buffer.from(JSON.stringify({ ...decode(payload), ...patch })).toString('base64url')}`;
+      return `${input}.${Buffer.from(await crypto.subtle.sign({ name: 'Ed25519' }, key, new TextEncoder().encode(input))).toString('base64url')}`;
+    };
+    await expect(verify(await signed({ step: 'hooks', decisions: { 'inst-1': 'target' } }))).rejects.toThrow('decisions outside a repair run');
+    await expect(verify(await signed({ step: 'repair', decisions: { 'inst-1': 'target' } }))).resolves.toMatchObject({ decisions: { 'inst-1': 'target' } });
+    await expect(verify(await signed({ step: 'other' }))).rejects.toThrow('unknown step');
+  });
+
+  it('answers a malformed listed key with a signature error, not a crypto error', async () => {
+    const token = await sign();
+    for (const x of ['AA', '!!!', 'A'.repeat(44)]) {
+      await expect(verify(token, { keys: [{ ...publicJwk, x }] })).rejects.toThrow(SiteTransferHookSignatureError);
+    }
   });
 
   it('accepts any listed key, so a new key can be added before it signs', async () => {

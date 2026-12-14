@@ -758,16 +758,26 @@ and these claims:
 
 A receiver that requires signed events verifies the signature with the public
 key named by `kid`, checks `typ`, `aud`, `iss`, that `exp` is in the future and
-that `iat` is not more than a minute ahead, and then acts on the claims, not on
+that `iat` is not more than a minute ahead, that `step` is `hooks` or `repair`
+and that only a `repair` carries `decisions`, and then acts on the claims, not on
 the plain fields beside them. Typeroll signs again on every call, including each
 retry, so a signed event never needs to outlive one call; inside the five
 minutes a repeated event can only repeat the same idempotent move of the same
 transfer. `lib/site-transfer/hook-signature.ts` has `verifySiteTransferHookEvent`
 for a receiver written in TypeScript.
 
-A secret that is set but not a usable Ed25519 JWK with a `kid` fails the `hooks`
-step (`site_transfer_hook_failed`, retried) without calling the service: the
-portal never falls back to an unsigned event.
+A secret that is set but not a usable Ed25519 JWK with a `kid` (including one
+whose `x` is not the public half of its `d`) fails the `hooks` step
+(`site_transfer_hook_failed`, retried) without calling the service: the portal
+never falls back to an unsigned event.
+
+`/api/version` reports the public half of the portal's key as
+`site_transfer_hook_signing_key` (`{ kty, crv, x, kid }`, `null` without the
+secret, `"invalid"` for a secret it cannot use), so a deployment can check that
+its receiver lists the key before a new version serves traffic. The release
+manifest's `site_transfer_hook_version` (1) names the event contract a
+`SITE_TRANSFER_HOOK` service receives: signed events as described here, the
+`done` or `decision_required` result, and `getSiteTransferHookEvent`.
 
 To rotate the key, add the new public JWK to the receiver's list, then replace
 the portal's secret with the new private JWK, then remove the old public JWK

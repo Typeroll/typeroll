@@ -32,6 +32,17 @@ import type { SiteTransferHookDecision } from '@typeroll/shared';
 import { signSiteTransferHookEvent } from './hook-signature';
 export type { SiteTransferHookDecision };
 
+/**
+ * The contract a service bound as SITE_TRANSFER_HOOK receives, recorded in
+ * the release manifest (`site_transfer_hook_version`) so a deployment can
+ * tell what its pinned Core sends without reading versions. 1: the event
+ * carries `signed_event` (hook-signature.ts) whenever
+ * SITE_TRANSFER_HOOK_SIGNING_KEY is set, the result is done or
+ * decision_required, and the operator API has `getSiteTransferHookEvent`
+ * (feature `site_transfer_hook_events`). Raise it when a receiver must change.
+ */
+export const SITE_TRANSFER_HOOK_VERSION = 1;
+
 /** `status` of a hook result that needs a person's decision. */
 export const SITE_TRANSFER_DECISION_REQUIRED = 'decision_required';
 /** The transfer's `attention.code` (and the run's error code) while decisions are pending. */
