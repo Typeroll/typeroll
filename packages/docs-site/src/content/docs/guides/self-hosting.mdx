@@ -444,7 +444,8 @@ over access: Typeroll then only calls `signedIn` for every OpenID Connect
 sign-in and `forget` before it removes a person's link, so the provider can
 record which of its accounts each person is. Every decision, every member,
 invitation and role screen, and Organization creation stay Typeroll's own;
-`access`, `members` and `describe` are not asked, and Organizations that a
+`access`, `members`, `describe` and `navigation` are not asked (no shared
+navigation is drawn), and Organizations that a
 `signedIn` answer names are not created. Switch to `enforce` (or remove the
 variable) once the provider holds everyone's access. Any other value fails
 every request while the binding exists, rather than guessing which of the two
