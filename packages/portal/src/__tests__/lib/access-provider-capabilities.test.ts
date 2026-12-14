@@ -32,6 +32,12 @@ import { POST as deploy } from '../../pages/api/sites/[siteId]/deploy';
 import { POST as apiDeploy } from '../../pages/api/v1/sites/[siteId]/deploy';
 import { POST as startWorkflow } from '../../pages/api/sites/[siteId]/workflows/start';
 import { POST as apiStartWorkflow } from '../../pages/api/v1/sites/[siteId]/workflows/index';
+import { POST as declareDomain } from '../../pages/api/sites/[siteId]/domain/index';
+import { POST as activateDomain } from '../../pages/api/sites/[siteId]/domain/activate';
+import { POST as apiDeclareDomain } from '../../pages/api/v1/sites/[siteId]/domain/index';
+import { POST as apiActivateDomain } from '../../pages/api/v1/sites/[siteId]/domain/activate';
+import { POST as publishFile } from '../../pages/api/sites/[siteId]/media/[mediaId]/publish';
+import { POST as apiPublishFile } from '../../pages/api/v1/sites/[siteId]/media/[mediaId]/publish';
 
 type Handler = (context: never) => Promise<Response> | Response;
 const cookies = { get: () => undefined, set: vi.fn(), delete: vi.fn() };
@@ -179,6 +185,54 @@ describe('publishing needs publish, not admin', () => {
     _resetExternalAccessForTests();
     setAccessProviderRuntime(null);
     expect(await apiKeyCapabilities('u1', 'acme', null)).toBeNull();
+  });
+});
+
+describe('domain changes that publish, and PDF publication, need publish as well', () => {
+  const ADMIN = [...READ_WRITE, 'typeroll.site.admin'];
+  const domain = `/api/sites/${SITE}/domain`;
+  const domainOf = async () => (await getStore().getDoc<Site>(paths.site('acme', SITE)))?.domain ?? null;
+
+  it('refuses an administrator without publish before the domain changes, and says how to go without the deploy', async () => {
+    bind(ADMIN, 'admin');
+    const { token } = await createPersonalConnection('u1', 'agent');
+    for (const response of [
+      await call(declareDomain as Handler, domain, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' } }),
+      await call(activateDomain as Handler, `${domain}/activate`, { siteId: SITE }, { method: 'POST', body: {} }),
+      await call(apiDeclareDomain as Handler, `/api/v1${domain}`, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' }, token }),
+      await call(apiActivateDomain as Handler, `/api/v1${domain}/activate`, { siteId: SITE }, { method: 'POST', body: {}, token }),
+    ]) {
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ ...refusedFor('publish'), error: expect.stringContaining('auto_deploy: false') });
+    }
+    expect(await domainOf()).toBeNull();
+    expect(await getStore().listDocs(paths.deploys('acme', SITE))).toEqual([]);
+
+    // Without the deploy, admin permission is enough, as before (past every gate: this Site has no publishing set up).
+    const declared = await call(declareDomain as Handler, domain, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test', auto_deploy: false } });
+    expect(declared.status).not.toBe(403);
+    const api = await call(apiActivateDomain as Handler, `/api/v1${domain}/activate`, { siteId: SITE }, { method: 'POST', body: { auto_deploy: false }, token });
+    expect(api.status).not.toBe(403);
+  });
+
+  it('lets an administrator with publish declare the domain and deploy', async () => {
+    bind([...ADMIN, 'typeroll.site.publish'], 'admin');
+    const declared = await call(declareDomain as Handler, domain, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' } });
+    expect(declared.status).not.toBe(403);
+    const { token } = await createPersonalConnection('u1', 'agent');
+    const api = await call(apiDeclareDomain as Handler, `/api/v1${domain}`, { siteId: SITE }, { method: 'POST', body: { hostname: 'shop.example.test' }, token });
+    expect(api.status).not.toBe(403);
+  });
+
+  it('refuses to publish a PDF to the live media host without publish', async () => {
+    bind(ADMIN, 'admin');
+    const portal = await call(publishFile as Handler, `/api/sites/${SITE}/media/file-1/publish`, { siteId: SITE, mediaId: 'file-1' }, { method: 'POST', body: {} });
+    expect(portal.status).toBe(403);
+    expect(await portal.json()).toMatchObject(refusedFor('publish'));
+    const { token } = await createPersonalConnection('u1', 'agent');
+    const api = await call(apiPublishFile as Handler, `/api/v1/sites/${SITE}/media/file-1/publish`, { siteId: SITE, mediaId: 'file-1' }, { method: 'POST', body: {}, token });
+    expect(api.status).toBe(403);
+    expect(await api.json()).toMatchObject(refusedFor('publish'));
   });
 });
 

@@ -559,7 +559,12 @@ Publishing (deploys and Rebuild & deploy), DNS records and form submissions
 (reading, deleting and erasing them with a form, and questionnaire answers)
 need their own capability, for everyone, also with `admin`: Typeroll's built-in
 rule that an administrator holds every site capability does not apply.
-Publishing needs `write` and `publish`, not `admin`. Someone who holds
+Publishing needs `write` and `publish`, not `admin`. Declaring or activating a
+custom domain needs `admin`, and also `publish` while `auto_deploy` (the
+default) queues the production deploy; without `publish` the call is refused
+with `capability_required` before anything changes, and `auto_deploy: false`
+changes the domain without publishing. Publishing a PDF to the media host
+needs `admin` and `publish`. Someone who holds
 `typeroll.site.dns` changes the Site's DNS records; owners and administrators
 of the Organization who hold it also manage CAA records, enabling DNS and the
 protection rules. MCP offers each person the tools their capabilities allow. For an external group (`internal: false`), `admin`

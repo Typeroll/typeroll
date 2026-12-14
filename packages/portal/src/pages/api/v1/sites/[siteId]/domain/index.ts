@@ -3,11 +3,14 @@
 //
 // Admin-only on the share permission level; site-scoped keys are
 // implicitly admin, org-scoped keys forward the share's permission.
+// Declaring with auto_deploy (the default) also needs the publish capability.
 // Lifecycle docs in docs/domain-lifecycle-plan.md.
 
 import type { APIRoute } from 'astro';
 import { MAIN_VERSION_ID, paths } from '@typeroll/shared';
-import { requireApiKey, apiResponse, apiError } from '../../../../../../lib/api-auth';
+import { requireApiKey, apiResponse, apiError, withApiIdentity } from '../../../../../../lib/api-auth';
+import { json } from '../../../../../../lib/access';
+import { DOMAIN_AUTO_DEPLOY_REFUSAL, apiSiteAuthority, canPublishSite, publishRequiredRefusal } from '../../../../../../lib/site-authority';
 import {
   requestDomain,
   removeDomain,
@@ -49,6 +52,10 @@ export const POST: APIRoute = async ({ request, params }) => {
   } | null;
   if (!body?.hostname || typeof body.hostname !== 'string') {
     return apiError('hostname is required', 400);
+  }
+  // The republish is a production deploy: it needs `publish`, checked before anything changes.
+  if (body.auto_deploy !== false && !canPublishSite(apiSiteAuthority(ctx))) {
+    return withApiIdentity(ctx, json(publishRequiredRefusal(DOMAIN_AUTO_DEPLOY_REFUSAL), 403));
   }
   try {
     const prefer = body.prefer === 'www' ? 'www' : 'apex';

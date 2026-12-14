@@ -348,7 +348,7 @@ export const domainTools: ToolDef[] = [
       auto_deploy: z
         .boolean()
         .optional()
-        .describe('Default true. Publish the canonical/sitemap change before DNS cutover.'),
+        .describe('Default true. Publish the canonical/sitemap change before DNS cutover. Publishing needs the publish capability (admin permission holds it unless an external access provider grants capabilities); without it the call is refused with capability_required and nothing changes. Pass false to declare the domain without publishing.'),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.post(siteId, 'domain', args);
@@ -383,7 +383,7 @@ export const domainTools: ToolDef[] = [
       auto_deploy: z
         .boolean()
         .optional()
-        .describe('Default true. Enqueue a production deploy after activation so canonical URLs update.'),
+        .describe('Default true. Enqueue a production deploy after activation so canonical URLs update. The deploy needs the publish capability; without it the call is refused with capability_required and nothing changes.'),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.post(siteId, 'domain/activate', args);

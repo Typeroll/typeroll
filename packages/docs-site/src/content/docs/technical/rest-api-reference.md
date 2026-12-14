@@ -1731,7 +1731,7 @@ Attach a custom domain to this site. The site MUST NOT already have a domain set
 | --- | --- | --- | --- | --- |
 | `hostname` | body | string | yes | Hostname to attach, e.g. "www.example.com". Leading https:// and trailing slashes are stripped. |
 | `prefer` | body | "apex" \| "www" | no | Canonical host for an apex/www pair. Defaults to apex. |
-| `auto_deploy` | body | boolean | no | Default true. Publish the canonical/sitemap change before DNS cutover. |
+| `auto_deploy` | body | boolean | no | Default true. Publish the canonical/sitemap change before DNS cutover. Publishing needs the publish capability (admin permission holds it unless an external access provider grants capabilities); without it the call is refused with capability_required and nothing changes. Pass false to declare the domain without publishing. |
 
 ### `poll_domain`
 
@@ -1751,7 +1751,7 @@ Legacy compatibility tool; new workflows should not call it. A declared domain i
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `auto_deploy` | body | boolean | no | Default true. Enqueue a production deploy after activation so canonical URLs update. |
+| `auto_deploy` | body | boolean | no | Default true. Enqueue a production deploy after activation so canonical URLs update. The deploy needs the publish capability; without it the call is refused with capability_required and nothing changes. |
 
 ### `remove_domain`
 
@@ -2347,7 +2347,7 @@ Restore an archived site so it accepts writes and publishing again, the same act
 
 Permission: `admin`
 
-Make a finalized PDF publicly accessible on the organization media domain, independently of website builds and image preparation. Requires site admin permission, like a deploy (editors, write shares and Extension installation credentials are refused), and connected organization storage/media domain. Upload and finalize first; uploading alone stays private. This explicitly publishes the file: obtain the owner’s authorization before sharing private material. Returns public_url only after anonymous delivery and SHA-256 verification. Retry the same media id after a transient copy or verification failure. Repeated publication preserves the link, including after display-name edits. The link remains until the file is deleted; website releases do not remove it. Do not share the authenticated cdn_url for private uploads.
+Make a finalized PDF publicly accessible on the organization media domain, independently of website builds and image preparation. Requires site admin permission and the publish capability, like a deploy (editors, write shares and Extension installation credentials are refused; admin permission holds publish unless an external access provider grants capabilities), and connected organization storage/media domain. Upload and finalize first; uploading alone stays private. This explicitly publishes the file: obtain the owner’s authorization before sharing private material. Returns public_url only after anonymous delivery and SHA-256 verification. Retry the same media id after a transient copy or verification failure. Repeated publication preserves the link, including after display-name edits. The link remains until the file is deleted; website releases do not remove it. Do not share the authenticated cdn_url for private uploads.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

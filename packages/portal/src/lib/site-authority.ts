@@ -63,6 +63,19 @@ export function canPublishSite(authority: SiteAuthority): boolean {
 }
 
 /**
+ * The refusal of a change that would also publish (a domain declared or
+ * activated with auto_deploy, a file published to the live media host) when
+ * the caller does not hold `publish`. Admin permission alone is not enough
+ * once an access provider grants capabilities separately. The change is
+ * refused, never carried out without its publication.
+ */
+export function publishRequiredRefusal(message: string): ReturnType<typeof capabilityRefusal> {
+  return { ...capabilityRefusal('publish'), error: message };
+}
+
+export const DOMAIN_AUTO_DEPLOY_REFUSAL = 'This also publishes the site (auto_deploy), which needs the publish capability on the site. Send auto_deploy: false to change the domain without publishing, and let someone who can publish deploy it.';
+
+/**
  * The built-in AI assistant and the workflows that call the organization's
  * own AI key. Closed to site members in v1: the key is the organization's and
  * so is its bill. A later `ai` capability opens it here.

@@ -1,4 +1,5 @@
-// Custom-domain CRUD for a site. Admin-only.
+// Custom-domain CRUD for a site. Admin-only; declaring with auto_deploy also
+// needs the publish capability.
 //
 //   GET    /api/sites/{siteId}/domain   — read current state
 //   POST   /api/sites/{siteId}/domain   — declare the domain. In the
@@ -17,6 +18,7 @@
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
+import { DOMAIN_AUTO_DEPLOY_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
 import {
   requestDomain,
   removeDomain,
@@ -70,6 +72,8 @@ export const POST: APIRoute = async ({ request, cookies, params, locals }) => {
   }
   const prefer = body.prefer === 'www' ? 'www' : 'apex';
   const autoDeploy = body.auto_deploy !== false; // default true
+  // The republish is a production deploy: it needs `publish`, checked before anything changes.
+  if (autoDeploy && !canPublishSite(guard.value)) return json(publishRequiredRefusal(DOMAIN_AUTO_DEPLOY_REFUSAL), 403);
   try {
     const state = await requestDomain(owner_org_id, site.id, body.hostname, { prefer });
 

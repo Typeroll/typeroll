@@ -10,10 +10,12 @@
 // Body: { auto_deploy?: boolean } — defaults to true. When true, also
 // enqueues a production deploy so the canonical URL + sitemap update
 // in the next build. The deploy's job_id is returned alongside the
-// domain state so the caller can poll progress.
+// domain state so the caller can poll progress. The deploy needs the
+// publish capability; without it the call is refused before anything changes.
 
 import type { APIRoute } from 'astro';
 import { requireSiteAccess, requirePermission, json } from '../../../../../lib/access';
+import { DOMAIN_AUTO_DEPLOY_REFUSAL, canPublishSite, publishRequiredRefusal } from '../../../../../lib/site-authority';
 import { activateDomain, DomainServiceError } from '../../../../../lib/site-domain';
 import { getStore } from '../../../../../lib/datastore';
 import { getDeployQueue } from '../../../../../lib/deploy/queue';
@@ -28,6 +30,8 @@ export const POST: APIRoute = async ({ cookies, params, request, locals }) => {
 
   const body = (await request.json().catch(() => ({}))) as { auto_deploy?: boolean };
   const autoDeploy = body.auto_deploy !== false; // default true
+  // The deploy is a production publication: it needs `publish`, checked before anything changes.
+  if (autoDeploy && !canPublishSite(guard.value)) return json(publishRequiredRefusal(DOMAIN_AUTO_DEPLOY_REFUSAL), 403);
 
   try {
     const state = await activateDomain(owner_org_id, site.id);
