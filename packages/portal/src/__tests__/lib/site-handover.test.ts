@@ -15,6 +15,8 @@ import { vstore } from '../../lib/version-store';
 import { extensionGrantedScope, extensionScopeForApiRequest } from '../../lib/api-auth';
 import { createExtension, installExtension, publishExtensionVersion, saveExtensionVersion } from '../../lib/extensions/registry';
 import { rotateInstallationCredential } from '../../lib/extensions/auth';
+import { ALL_TOOLS } from '@typeroll/mcp-server/server';
+import { TyperollClient } from '@typeroll/mcp-server/client';
 
 const ORG = 'default', SITE = 'client-site';
 const cookies = { get: () => undefined, set: () => {}, delete: () => {} } as never;
@@ -160,5 +162,82 @@ describe('the site:handover scope', () => {
     expect(refused.status).toBe(403);
     expect(((await refused.json()) as { error: string }).error).toContain('site:handover');
     expect(await stored(OWNER)).toBeUndefined();
+  });
+});
+
+describe('the MCP handover tools against the v1 settings route', () => {
+  const READER = 'reader-org', WRITER = 'writer-org';
+  const mcpTool = (name: string) => ALL_TOOLS.find(tool => tool.name === name)!;
+  /** An MCP client whose requests go to the real v1 settings route. */
+  function client(token: string) {
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const route = await settingsV1();
+      const method = init?.method ?? 'GET';
+      return route[method]!({ request: new Request(String(input), init), params: { siteId: SITE }, cookies, locals: {} } as never);
+    }) as typeof fetch;
+    return new TyperollClient({ baseUrl: 'https://portal.example', apiKey: token, fetchImpl });
+  }
+  async function tokens() {
+    const { createApiKey } = await import('../../lib/api-keys');
+    const { writeShare } = await import('../../lib/shares');
+    await writeShare({ id: 'share-r', site_id: SITE, owner_org_id: ORG, shared_with_org_id: READER, permission: 'read', created_at: Date.now(), created_by: 'owner@example.com' });
+    await writeShare({ id: 'share-w', site_id: SITE, owner_org_id: ORG, shared_with_org_id: WRITER, permission: 'write', created_at: Date.now(), created_by: 'owner@example.com' });
+    return {
+      admin: (await createApiKey({ orgId: ORG, siteId: SITE, name: 'admin', createdBy: 'admin' })).token,
+      reader: (await createApiKey({ orgId: READER, siteId: null, name: 'reader', createdBy: 'reader' })).token,
+      writer: (await createApiKey({ orgId: WRITER, siteId: null, name: 'writer', createdBy: 'writer' })).token,
+    };
+  }
+  const call = async (name: string, token: string, args: Record<string, unknown> = {}) => {
+    const result = await mcpTool(name).handler(args as never, { client: client(token), siteId: SITE });
+    return { error: result.isError === true, body: JSON.parse(result.content[0]!.text) as Record<string, any> };
+  };
+
+  it('reads for read and write shares and writes only with design rights', async () => {
+    await seed();
+    const keys = await tokens();
+    expect((await call('set_site_handover', keys.admin, { checklist: HANDOVER.checklist, start_page: 'home' })).error).toBe(false);
+    for (const token of [keys.reader, keys.writer]) {
+      const read = await call('get_site_handover', token);
+      expect(read).toMatchObject({ error: false, body: { exists: true, start_page: 'home', checklist: HANDOVER.checklist, progress: { done: 1, total: 2 } } });
+    }
+    const readOnly = await call('set_site_handover', keys.reader, { lock_structure: true });
+    expect(readOnly).toMatchObject({ error: true, body: { status: 403 } });
+    // A write share is an editor here: no design rights.
+    const editor = await call('set_site_handover', keys.writer, { lock_structure: true });
+    expect(editor).toMatchObject({ error: true, body: { status: 403 } });
+    expect((await stored())?.lock_structure).toBeUndefined();
+  });
+
+  it('is validated by Core: 41 items, a full URL, bad ids and a missing start page', async () => {
+    await seed();
+    const { admin } = await tokens();
+    const items = (count: number) => Array.from({ length: count }, (_, n) => ({ id: `item-${n}`, label: `Item ${n}` }));
+    // The tool schema stops these first (see packages/mcp-server/tests/handover.test.ts); the route refuses them too.
+    for (const handover of [{ checklist: items(41) }, { checklist: [{ id: 'photos', label: 'Photos', href: 'https://example.com/media' }] }, { checklist: [{ id: 'Photos', label: 'Photos' }] }, { checklist: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }]) {
+      const res = await v1('PATCH', { authorization: `Bearer ${admin}` }, { handover });
+      expect(res.status, JSON.stringify(handover).slice(0, 80)).toBe(400);
+    }
+    expect((await call('set_site_handover', admin, { checklist: items(40) })).error).toBe(false);
+    const missing = await call('set_site_handover', admin, { start_page: 'gone' });
+    expect(missing).toMatchObject({ error: true, body: { status: 400 } });
+    expect(missing.body.body.details.errors).toEqual(['handover.start_page "gone" is not a page of this site']);
+    expect((await stored())?.checklist).toHaveLength(40);
+  });
+
+  it('round-trips the lock and the hand-over through the route', async () => {
+    await seed();
+    const { admin, reader } = await tokens();
+    await call('set_site_handover', admin, { checklist: HANDOVER.checklist, start_page: 'home', lock_structure: true });
+    const handed = await call('set_site_handover', admin, { action: 'hand_over' });
+    expect(handed.error).toBe(false);
+    const stamp = (await stored())?.handed_over_at;
+    expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect((await call('get_site_handover', reader)).body).toMatchObject({ handed_over: true, handed_over_at: stamp, lock_structure: true, start_page: 'home', checklist: HANDOVER.checklist });
+    expect((await call('set_site_handover', admin, { action: 'reopen', lock_structure: false })).error).toBe(false);
+    expect(await stored()).toEqual({ lock_structure: false, start_page: 'home', checklist: HANDOVER.checklist });
+    expect((await call('set_site_handover', admin, { action: 'remove' })).error).toBe(false);
+    expect(await stored()).toBeUndefined();
+    expect((await call('get_site_handover', reader)).body).toMatchObject({ exists: false });
   });
 });

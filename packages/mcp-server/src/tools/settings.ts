@@ -172,7 +172,7 @@ export const settingsTools: ToolDef[] = [
           href: z.string().max(501).optional().describe('A portal path starting with /, e.g. /app/sites/<siteId>/media.'),
         }).strict()).max(40).optional(),
         handed_over_at: z.string().optional().describe('ISO date when the site was handed over; absent while it is being built.'),
-      }).strict().nullable().optional().describe('Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder).'),
+      }).strict().nullable().optional().describe('Handing the site over to its editors: a checklist, the start page and an optional structure lock. Replaces the whole object (not merged); null removes it. Needs design rights (an administrator or builder). Prefer get_site_handover and set_site_handover, which change only the parts you name.'),
     },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const { version, ...body } = args;
