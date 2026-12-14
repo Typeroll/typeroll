@@ -13,6 +13,14 @@
 //   roles, shares and site members; Core's own management of those is then
 //   switched off (managesMembership is false).
 //
+// A bound provider decides access only in the mode `enforce` (the default).
+// In the mode `link` (ACCESS_PROVIDER_MODE=link) Core only tells it who signed
+// in through OpenID Connect (`signedIn`) and who it should forget (`forget`),
+// so a deployment can link people to the provider's accounts before it hands
+// over access; every decision, every management screen and Organization
+// creation stay built in, and Organizations a `signedIn` answer names are not
+// created.
+//
 // Callers do not use this module directly: the guards and lookups they
 // already use (lib/access.ts, lib/api-auth.ts, lib/organization-session.ts,
 // lib/member-role.ts, lib/site-member-access.ts, lib/personal-site-access.ts)
@@ -105,20 +113,43 @@ export function setAccessProviderRuntime(factory: (() => AccessProviderMethods |
   binding = factory;
 }
 
-/** The bound provider service, or null. */
+/**
+ * What a bound provider is for (ACCESS_PROVIDER_MODE): `enforce` (the default) decides access; `link` only
+ * receives sign-ins and forget requests while Core keeps deciding. Any other value throws, so a misspelt mode
+ * never hands over access, nor silently keeps it.
+ */
+export type AccessProviderMode = 'link' | 'enforce';
+
+export function accessProviderMode(env: Record<string, string | undefined> = process.env): AccessProviderMode {
+  const value = env.ACCESS_PROVIDER_MODE?.trim().toLowerCase();
+  if (!value) return 'enforce';
+  if (value === 'link' || value === 'enforce') return value;
+  throw new Error('ACCESS_PROVIDER_MODE must be "link" or "enforce"');
+}
+
+/** The bound provider service in either mode, for sign-ins and forget requests; or null. */
+export function linkedAccessProvider(): AccessProviderMethods | null {
+  const service = binding?.() ?? null;
+  // Checked even here, so that a misspelt mode fails every path alike.
+  if (service) accessProviderMode();
+  return service;
+}
+
+/** The bound provider service when it decides access (mode `enforce`), or null. */
 export function boundAccessProvider(): AccessProviderMethods | null {
-  return binding?.() ?? null;
+  const service = linkedAccessProvider();
+  return service && accessProviderMode() === 'enforce' ? service : null;
 }
 
 /** The access decisions in effect for this deployment. */
 export function accessDecisions(): AccessDecisions {
-  const service = binding?.();
+  const service = boundAccessProvider();
   return service ? externalAccess(service) : builtInAccess;
 }
 
-/** The bound provider's name and management address, or null (none bound, or it does not say). */
+/** The deciding provider's name and management address, or null (none deciding, or it does not say). */
 export function accessProviderDescription(): Promise<AccessProviderDescription | null> {
-  const service = binding?.();
+  const service = boundAccessProvider();
   return service ? externalAccessDescription(service) : Promise.resolve(null);
 }
 

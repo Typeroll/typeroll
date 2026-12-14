@@ -111,6 +111,67 @@ describe('built-in access (nothing bound)', () => {
   });
 });
 
+describe('a provider bound only to link people (ACCESS_PROVIDER_MODE=link)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('reads the mode: enforce by default, link or enforce in any case, anything else throws', async () => {
+    const { accessProviderMode } = await import('../../lib/access-provider');
+    expect(accessProviderMode({})).toBe('enforce');
+    expect(accessProviderMode({ ACCESS_PROVIDER_MODE: '' })).toBe('enforce');
+    expect(accessProviderMode({ ACCESS_PROVIDER_MODE: ' Link ' })).toBe('link');
+    expect(accessProviderMode({ ACCESS_PROVIDER_MODE: 'enforce' })).toBe('enforce');
+    for (const value of ['enforced', 'off', 'on', 'link,enforce']) {
+      expect(() => accessProviderMode({ ACCESS_PROVIDER_MODE: value }), value).toThrow(/ACCESS_PROVIDER_MODE/);
+    }
+  });
+
+  it('keeps every decision, the management screens and the description built in, and never asks for access', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    const { service, calls } = fakeProvider(() => organizations({ id: 'globex', name: 'Globex', role: 'owner', groups: [] }));
+    await bind(service);
+    const index = await import('../../lib/access-provider');
+    const { resolveSiteContext } = await import('../../lib/access');
+    const { membershipManagedResponse } = await import('../../lib/access-provider/managed');
+    expect(index.accessDecisions()).toMatchObject({ kind: 'built-in', managesMembership: true });
+    expect(index.externalAccessActive()).toBe(false);
+    expect(index.boundAccessProvider()).toBeNull();
+    expect(index.linkedAccessProvider()).toBe(service);
+    // Core's own owner record decides; the provider's answer (owner of globex) is not asked.
+    expect(await resolveSiteContext(session('u1', 'acme'), 'client-site', undefined)).toMatchObject({ access: 'organization', permission: 'admin', is_owner: true });
+    expect(await index.accessDecisions().organizationRole('u1', 'acme')).toBe('owner');
+    expect(await index.accessDecisions().organizationRole('u1', 'globex')).toBeNull();
+    expect(await index.accessDecisions().siteCreation('u1', 'acme')).toEqual({ allowed: true, group: null });
+    expect(await index.apiKeyCapabilities('u1', 'acme', null)).toBeNull();
+    expect(await index.accessProviderDescription()).toBeNull();
+    expect(await membershipManagedResponse(new URL('https://portal.example.test/api/orgs/create'))).toBeNull();
+    expect(await membershipManagedResponse(new URL('https://portal.example.test/app/settings/members'))).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('still asks the provider to forget a person before Core removes the link', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'link');
+    const { service } = fakeProvider(() => organizations());
+    await bind(service);
+    const { forgetProviderPerson } = await import('../../lib/access-provider/sign-in');
+    await forgetProviderPerson('accounts', { providerId: 'accounts', userId: 'u1' });
+    expect(service.forget).toHaveBeenCalledWith({ user_id: 'u1' });
+    vi.mocked(service.forget).mockResolvedValueOnce({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'down' } });
+    await expect(forgetProviderPerson('accounts', { id: 'u1' })).rejects.toMatchObject({ body: { code: 'access_provider_unavailable' } });
+  });
+
+  it('fails every path on a misspelt mode instead of guessing', async () => {
+    vi.stubEnv('ACCESS_PROVIDER_MODE', 'enforced');
+    const { service } = fakeProvider(() => organizations());
+    await bind(service);
+    const index = await import('../../lib/access-provider');
+    expect(() => index.accessDecisions()).toThrow(/ACCESS_PROVIDER_MODE/);
+    expect(() => index.linkedAccessProvider()).toThrow(/ACCESS_PROVIDER_MODE/);
+    // Nothing bound: the mode is not read.
+    await bind(null);
+    expect(index.accessDecisions().kind).toBe('built-in');
+  });
+});
+
 describe('external access provider', () => {
   const acme = (groups: AccessGroup[], role: AccessOrganization['role'] = 'editor'): AccessOrganization => ({ id: 'acme', name: 'Acme', role, groups });
 

@@ -11,7 +11,8 @@
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
-import { accessDecisions, boundAccessProvider } from './index';
+import { linkedAccessProvider } from './index';
+import { externalAccess } from './external';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
 
@@ -44,7 +45,8 @@ const failed = (message: string) => new APIError('SERVICE_UNAVAILABLE', { code: 
  */
 export async function handOverProviderSignIn(oidcProviderId: string | undefined, account: ProviderAccountWrite, ctx: HookContext): Promise<void> {
   if (!oidcProviderId || account.providerId !== oidcProviderId) return;
-  const service = boundAccessProvider();
+  // In either mode: linking people to the provider's accounts is what the mode `link` is for.
+  const service = linkedAccessProvider();
   if (!service) return;
   if (!ctx) throw failed('Sign-in could not be completed. Try again.');
   const claims = typeof account.idToken === 'string' ? safeClaims(account.idToken) : null;
@@ -88,13 +90,15 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
  * (claimUnconfirmedAccount). The removal fails when the provider cannot confirm it.
  */
 export async function forgetProviderPerson(oidcProviderId: string | undefined, removed: { providerId?: unknown; userId?: unknown } | { id?: unknown }): Promise<void> {
-  if (!boundAccessProvider()) return;
+  const service = linkedAccessProvider();
+  if (!service) return;
   const userId = 'providerId' in removed
     ? (oidcProviderId && removed.providerId === oidcProviderId && typeof removed.userId === 'string' ? removed.userId : null)
     : typeof (removed as { id?: unknown }).id === 'string' ? (removed as { id: string }).id : null;
   if (!userId) return;
   try {
-    await accessDecisions().forget(userId);
+    // The provider's own forget, also in the mode `link` (where built-in access decides and forgets nothing).
+    await externalAccess(service).forget(userId);
   } catch {
     throw failed('This account cannot be changed right now. Try again in a moment.');
   }
