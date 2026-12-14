@@ -22,7 +22,8 @@
 import { isSiteTransferSubmissions, paths, siteTransferPaths, type Site, type SiteTransfer, type SiteTransferActor, type SiteTransferOperatorAuthority } from '@typeroll/shared';
 import { getStore, withStore, type ReadWriteStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
-import { readTransfer, siteTransferFailure, transferView } from '../site-transfer/core';
+import { accessProviderRefusal, readTransfer, siteTransferFailure, transferView } from '../site-transfer/core';
+import { AccessProviderFailure } from '../access-provider';
 import {
   acceptSiteTransfer, cancelSiteTransfer, confirmSiteTransferDomainMoved, continueSiteTransfer, createSiteTransfer, describeSiteTransferForOperator, readSiteTransferInventory,
 } from '../site-transfer/service';
@@ -77,7 +78,9 @@ function authorityOf(operator: OperatorActor, authority: OperatorSiteTransferAut
 async function outcome<T>(work: () => Promise<T>): Promise<OperatorSiteTransferResult<T>> {
   try {
     return { ok: true, value: await work() };
-  } catch (error) {
+  } catch (caught) {
+    // An access provider that cannot answer (lib/access-provider) is a refusal the operator can retry.
+    const error = caught instanceof AccessProviderFailure ? accessProviderRefusal(caught) : caught;
     const failure = siteTransferFailure(error);
     if (!failure) throw error;
     return { ok: false, status: failure.status, code: failure.body.code, error: failure.body.error, ...(failure.body.details ? { details: failure.body.details } : {}) };

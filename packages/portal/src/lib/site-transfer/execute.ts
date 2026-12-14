@@ -61,7 +61,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   SITE_TRANSFER_ATTENTION_ATTEMPTS, SITE_TRANSFER_BACKUP_RETENTION_DAYS, SITE_TRANSFER_CONTINUE_SECONDS, SITE_TRANSFER_STEPS, canonicalJson, paths, siteMemberIndexKey, siteTransferPaths,
-  type DeployJob, type ExtensionInstallation, type Member, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
+  type DeployJob, type ExtensionInstallation, type Site, type SiteApiKey, type SiteMember, type SiteMemberInvite, type SiteShare,
   type SiteTransferActor, type SiteTransferBackup, type SiteTransferCleanup, type SiteTransferExecution, type SiteTransferHold, type SiteTransferMediaSources,
   type SiteTransferHookDecision, type SiteTransferStep, type SiteTransferVerification,
 } from '@typeroll/shared';
@@ -74,7 +74,8 @@ import { ownerPath } from '../store/sharded-store';
 import { buildTasksPath } from '../builds/queue';
 import { generatedCloudflareNames } from '../publishing/cloudflare-account-claims';
 import { getHostingGroup } from '../publishing/hosting-groups';
-import { SiteTransferError, readTransfer, recordTransferAudit, transferView, type StoredTransfer } from './core';
+import { SiteTransferError, accessProviderRefusal, organizationPeopleIndex, readTransfer, recordTransferAudit, transferView, type StoredTransfer } from './core';
+import { AccessProviderFailure, accessDecisions } from '../access-provider';
 import { collectionHandling } from './registry';
 import { relativePath, rewriteDocument, targetPath, targetSiteDocument, type TransferIds } from './transform';
 import { rearmFormWork, type FormCache } from './form-work';
@@ -509,13 +510,13 @@ async function writeSite(run: Run): Promise<boolean> {
 async function writeIndexes(run: Run): Promise<boolean> {
   const store = getStore();
   const { toOrg, toSite } = run.ids;
-  const [members, invites, orgMembers] = await Promise.all([
+  const [members, invites, people] = await Promise.all([
     store.listDocs<SiteMember>(paths.siteMembers(toOrg, toSite)),
     store.listDocs<SiteMemberInvite>(paths.siteMemberInvites(toOrg, toSite)),
-    store.listDocs<Member>(paths.members(toOrg)),
+    // Core's members, or an external access provider's people of the target (lib/access-provider).
+    organizationPeopleIndex(toOrg),
   ]);
-  const orgUsers = new Set(orgMembers.map(member => member.id));
-  const orgEmails = new Set(orgMembers.map(member => (member.email ?? '').trim().toLowerCase()).filter(Boolean));
+  const { users: orgUsers, emails: orgEmails } = people;
   for (const member of members) {
     // A member of the owning Organization is never also a site member there.
     if (orgUsers.has(member.id) || orgEmails.has(member.email.trim().toLowerCase())) {
@@ -809,7 +810,10 @@ async function unfreeze(run: Run): Promise<boolean> {
   // Pending invites: the same people, roles and expiry, with links under the target.
   const invites = await store.listDocs<SiteMemberInvite>(paths.siteMemberInvites(run.ids.toOrg, run.ids.toSite));
   const active = invites.filter(invite => siteInviteState(invite, run.now()) === 'active');
-  if (active.length && run.inviteActor) {
+  if (active.length && !accessDecisions().managesMembership) {
+    // Core's own invitations are switched off: the access provider decides who reaches the site in the target.
+    run.execution.notes.push(`${active.length} pending site invite${active.length === 1 ? ' was' : 's were'} not sent again: people are managed in this deployment's access provider, which decides who reaches the site in the target Organization.`);
+  } else if (active.length && run.inviteActor) {
     let sent = 0;
     for (const invite of active) {
       try { await resendSiteInvite({ ref: { orgId: run.ids.toOrg, siteId: run.ids.toSite }, actor: run.inviteActor, via: run.inviteActor.kind === 'platform_admin' ? 'operator' : 'portal', inviteId: invite.id }); sent++; }
@@ -1182,7 +1186,9 @@ async function runSlice(transferId: string, options: RunOptions = {}): Promise<S
         message: `The site now belongs to ${transfer.target_org_name} as "${run.ids.toSite}". ${run.execution.notes.join(' ')}`.trim(),
       },
     };
-  } catch (error) {
+  } catch (caught) {
+    // An access provider that cannot answer stops the step like any refusal; the next run asks again.
+    const error = caught instanceof AccessProviderFailure ? accessProviderRefusal(caught) : caught;
     if (error instanceof LeaseLost) {
       return { status: 409, body: { error: 'Another run of this transfer took over. Try again in a minute.', code: 'site_transfer_running', details: { transfer_id: transferId, retryable: true } } };
     }

@@ -7,7 +7,7 @@ import {
 } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { isIdSegment } from '../id-segment';
-import { accessDecisions } from '../access-provider';
+import { AccessProviderFailure, accessDecisions } from '../access-provider';
 
 export type StoredTransfer = SiteTransfer & { id: string };
 
@@ -78,6 +78,32 @@ export async function assertMemberRole(actor: SiteTransferActor, orgId: string, 
   const role = await liveRole(orgId, actor.id);
   const allowed = roles === 'owner' ? role === 'owner' : role !== null && roleCanManageOrganization(role);
   if (!allowed) throw new SiteTransferError(refusal, 403, 'site_transfer_permission');
+}
+
+/**
+ * The people who work in an Organization (a role in the Organization itself), by user id and by email: a site
+ * member among them keeps access through that role, so a transfer into it drops the site membership. Core's
+ * member records, or with an external access provider the provider's people (lib/access-provider), with email
+ * addresses from this deployment's accounts. A provider that cannot answer stops the step with a retryable
+ * refusal; the answer is never taken from Core's switched-off member records.
+ */
+export async function organizationPeopleIndex(orgId: string): Promise<{ users: Set<string>; emails: Set<string> }> {
+  let people: Awaited<ReturnType<ReturnType<typeof accessDecisions>['organizationPeople']>>;
+  try {
+    people = await accessDecisions().organizationPeople(orgId);
+  } catch (error) {
+    if (error instanceof AccessProviderFailure) throw accessProviderRefusal(error);
+    throw error;
+  }
+  return {
+    users: new Set(people.map(person => person.user_id)),
+    emails: new Set(people.map(person => (person.email ?? '').trim().toLowerCase()).filter(Boolean)),
+  };
+}
+
+/** An access provider failure as a transfer refusal: nothing was decided, and the step runs again. */
+export function accessProviderRefusal(error: AccessProviderFailure): SiteTransferError {
+  return new SiteTransferError(error.message, error.status, error.code, { retryable: true });
 }
 
 export async function organizationExists(orgId: unknown): Promise<{ id: string; name: string } | null> {

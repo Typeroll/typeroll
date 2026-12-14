@@ -492,7 +492,8 @@ asks for, when there is one. `user_id` is the Typeroll account id when the
 person has signed in here, otherwise `null`; Typeroll leaves those out. Email
 addresses come from Typeroll's own accounts (confirmed addresses only), never
 from the provider. Typeroll uses it for: trial and access notices to owners and
-administrators, incoming site transfer mail, the list of people who may change
+administrators, incoming site transfer mail, the receiving Organization's
+people during a site transfer, the list of people who may change
 a Site's DNS, the owner check of the Organization email API, and attributing
 older API keys to their creator. Answers are kept for 30 seconds; a failure
 fails the operation.
@@ -531,6 +532,19 @@ A new Site is created in the creator's default group when it grants
 creation is refused with `site_create_not_allowed`. A Site created with an
 Organization API key goes to the default group. A Site transferred to another
 Organization joins the receiver's default group.
+
+[Site transfers](#site-transfers) ask the provider too. Proposing needs the
+role `owner` in the sending Organization; accepting, declining, cancelling and
+continuing need `owner` or `admin` in the Organization acting, read again at
+each step. The receiving Organization's people (`members` without a group)
+take the place of its member records while the transfer runs: a site member
+who has a role there keeps access through it, so the copy drops that site
+membership, and a pending site invitation to one of their addresses is
+revoked. Typeroll's stored site members and invitations move with the Site but
+decide nothing, and pending invitations are not sent again. When the provider
+cannot answer, the transfer stops where it is with
+`access_provider_unavailable` (retryable, nothing removed from the sender) and
+continues by itself once it can.
 
 A personal API token or MCP connection can only be created by someone the
 provider gives access to at least one Organization or Site, and every use
