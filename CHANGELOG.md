@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.128
 
 - Optional sign-in with an external OpenID Connect provider ("Continue with <name>"), configured by `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID` and the secret `OIDC_SIGNIN_CLIENT_SECRET`, with `OIDC_SIGNIN_PROVIDER_ID` (default `oidc`), `OIDC_SIGNIN_NAME` (default `SSO`) and `OIDC_SIGNIN_DISCOVERY_URL` (default `<issuer>/.well-known/openid-configuration`). It uses Better Auth's generic OAuth plugin: authorization code with PKCE (S256) and a nonce, `client_secret_basic`, scopes `openid profile email`, and ID tokens verified against the discovered JWKS with the algorithms the provider lists (EdDSA/Ed25519 tested). The callback is `/api/auth/callback/<provider id>`; the account belongs to the token's `sub`.
 - The discovery document must name exactly the configured issuer, use HTTPS for its authorization, token, userinfo and JWKS endpoints and list signature algorithms; otherwise the provider is left out with a logged reason. Only the redirect flow signs in or links: an ID token posted to `/api/auth/sign-in/social` or `/api/auth/link-social` is refused (`ID_TOKEN_SIGN_IN_NOT_SUPPORTED`), for every provider. Provider ID, access and refresh tokens are no longer stored (GitHub's included).
