@@ -85,9 +85,12 @@ access for the recipient and its keys immediately; the record stays listed with
 every field optional) returns the invite `id`, a signed `invite_url` and its `expires_at`.
 The lifetime is 1–30 days, 7 by default. `max_uses` (1–50, default 1) lets
 several people use one link, and `email` accepts only a person signed in with
-that address. The invited person opens the link, signs in and joins with
-`role`: `editor` (the default), `builder` or `admin`, never `owner`. The same
-options work for a portal invite.
+that address. The invited person opens the link (`/join/organization?invite=…`;
+older `/onboarding?invite=…` links still work), which names the Organization,
+the role and the invited address, signs in and chooses **Join organization**
+to join with `role`: `editor` (the default), `builder` or `admin`, never
+`owner`. Nothing is used up until they join. The same options work for a
+portal invite.
 
 `list_organization_invites` (`GET /api/v1/organization/invites`) lists the
 invites, newest first, with their `id`, `state` (`active`, `used`, `expired` or

@@ -12,7 +12,7 @@
 // Organization API keys only. Only organization owners and admins can create
 // one, so an organization key acts with that authority; a site-scoped key is
 // bound to one site and has no say over membership. Redeeming the link still
-// requires the invited person to sign in at /onboarding; they join with the
+// requires the invited person to sign in at /join/organization; they join with the
 // invite's role (editor by default, or builder or admin), never as an owner,
 // so the key never grants more than it holds. Same options and stored records as POST /api/orgs/invite/generate.
 

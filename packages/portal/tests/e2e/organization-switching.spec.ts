@@ -19,6 +19,9 @@ test('creates another organization, switches back on desktop and mobile, and rej
   expect((await page.request.get('/api/sites/e2e-core-site/pages')).status()).toBe(200);
   await switcher(page).click();
   await page.getByRole('link', { name: 'Create or join organization' }).click();
+  // Onboarding offers create or paste-a-code only; no list of the person's own organizations.
+  await expect(page.getByRole('link', { name: 'Back to dashboard', exact: true })).toBeVisible();
+  await expect(switcher(page)).toHaveCount(0);
   await page.getByLabel('Organization name', { exact: true }).fill('Browser Customer');
   await page.getByRole('button', { name: 'Create organization', exact: true }).last().click();
   await expect(page).toHaveURL(`${origin}/app`);
@@ -49,8 +52,27 @@ test('an existing owner joins as editor, keeps their first membership, and loses
   const invite = await customer.request.post('/api/orgs/invite/generate', { headers: { Origin: origin }, data: {} });
   expect(invite.status()).toBe(200);
   const { inviteUrl } = await invite.json();
+  const invitePath = new URL(inviteUrl).pathname + new URL(inviteUrl).search;
+  expect(new URL(inviteUrl).pathname).toBe('/join/organization');
   await authenticatePersona(page, 'owner');
-  await page.goto(inviteUrl);
+  // An invite bound to another address names it and offers no Join button.
+  const bound = await customer.request.post('/api/orgs/invite/generate', { headers: { Origin: origin }, data: { email: 'someone-else@e2e.typeroll.local', role: 'builder' } });
+  expect(bound.status()).toBe(200);
+  const boundUrl = new URL((await bound.json()).inviteUrl);
+  const boundResponse = await page.goto(boundUrl.pathname + boundUrl.search);
+  expect(boundResponse!.headers()['cache-control']).toBe('no-store');
+  expect(boundResponse!.headers()['referrer-policy']).toBe('no-referrer');
+  await expect(page.getByText('Builder', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('This invitation is for someone-else@e2e.typeroll.local');
+  await expect(page.getByRole('button', { name: 'Join organization', exact: true })).toHaveCount(0);
+  // Links from before the invitation page still open it.
+  await page.goto(invitePath.replace('/join/organization', '/onboarding'));
+  await expect(page).toHaveURL(`${origin}${invitePath}`);
+  await expect(page.getByRole('heading', { name: 'You are invited to join Typeroll E2E Outsider' })).toBeVisible();
+  await expect(page.getByText('Editor', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Not now, back to Typeroll', exact: true })).toHaveAttribute('href', '/app');
+  await expect(switcher(page)).toHaveCount(0);
+  expect(await e2eStore.get('organizations/e2e-outsider/members/typeroll-e2e-owner')).toBeNull();
   await page.getByRole('button', { name: 'Join organization', exact: true }).click();
   await expect(page).toHaveURL(`${origin}/app`);
   expect((await page.request.get('/api/orgs/publishing')).status()).toBe(403);
@@ -61,7 +83,10 @@ test('an existing owner joins as editor, keeps their first membership, and loses
   expect((await page.request.get('/api/orgs/publishing')).status()).toBe(403);
   await page.goto('/app');
   await expect(page).toHaveURL(`${origin}/onboarding`);
-  await switchOrganization(page, 'Typeroll E2E Core');
+  // Without the removed organization, onboarding offers the ones the person still belongs to.
+  await page.getByRole('button', { name: 'Open Typeroll E2E Core', exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/app`);
+  await expect(switcher(page)).toContainText('Typeroll E2E Core');
   await customer.close();
 });
 

@@ -1,34 +1,40 @@
 ---
 // /onboarding — Shown to authenticated users who have no org yet.
 // Redirect to /login if there's no session at all.
-// Existing members can add another organization or accept an invite.
+// Existing members can add another organization or paste an invite code.
+// Invite links (?invite=) open the invitation page instead.
 import { organizationAccessPolicy } from '../lib/organization-access';
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import OnboardingForm from '../components/OnboardingForm.tsx';
-import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
+import OrganizationContinue from '../components/OrganizationContinue.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import { safeReturnPath } from '../lib/return-path';
 import { getSession } from '../lib/auth';
+import { ORGANIZATION_INVITE_PATH } from '../lib/invite';
 import { hasSiteMemberships } from '../lib/site-member-access';
 import { isSiteMemberAppPath } from '../lib/site-member-surface';
+
+const next = safeReturnPath(Astro.url.searchParams.get('next'));
+// Invite links created before /join/organization pointed here.
+const invite = Astro.url.searchParams.get('invite');
+if (invite !== null) {
+  const target = `${ORGANIZATION_INVITE_PATH}?invite=${encodeURIComponent(invite.slice(0, 512))}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
+  return new Response(null, { status: 302, headers: { Location: target, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+}
 
 const session = await getSession(Astro.cookies);
 
 // No session at all → send to login.
 if (!session) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
-const next = safeReturnPath(Astro.url.searchParams.get('next'));
 
-if (session.orgId && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite')) return Astro.redirect(next ?? '/app');
+if (session.orgId && !Astro.url.searchParams.has('add')) return Astro.redirect(next ?? '/app');
 // A site member without an organization works on their sites; creating an organization is optional (?add).
 const siteMember = !session.orgId && await hasSiteMemberships(session.userId);
 // Only to pages a site member may open; any other page needs an organization, so this page stays.
-if (siteMember && !Astro.url.searchParams.has('add') && !Astro.url.searchParams.has('invite') && (!next || isSiteMemberAppPath(new URL(next, Astro.url).pathname))) return Astro.redirect(next ?? '/app');
-const organizations = await listOrganizations(session);
+if (siteMember && !Astro.url.searchParams.has('add') && (!next || isSiteMemberAppPath(new URL(next, Astro.url).pathname))) return Astro.redirect(next ?? '/app');
 const accessPolicy = organizationAccessPolicy();
-
-// Pick up a pre-filled invite token from ?invite= so the Join tab is
-// activated automatically when someone follows an invite link.
-const prefillToken = Astro.url.searchParams.get('invite') ?? undefined;
+// Without an active organization (e.g. removed from it), offer the others the person still belongs to.
+const otherOrganizations = session.orgId ? [] : (await listOrganizations(session)).map(({ id, name }) => ({ id, name }));
 ---
 <MarketingLayout title="Set up your organization — Typeroll">
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
@@ -36,13 +42,13 @@ const prefillToken = Astro.url.searchParams.get('invite') ?? undefined;
       <div>
         <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Welcome to Typeroll</h1>
         <p class="muted text-sm">
-          Create a new organization or join an existing one. Your current memberships will be kept.
+          Create a new organization, or join one with an invite link or code. Your current memberships will be kept.
         </p>
       </div>
-      {organizations.length > 0 && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId} />}
       {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
       {accessPolicy?.mode === 'free' ? <p class="text-sm">Build and preview with a free account for as long as you need. Activate a subscription when you are ready to publish. No payment card or automatic charge.</p> : accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
-      <OnboardingForm client:load prefillToken={prefillToken} next={next} />
+      <OnboardingForm client:load next={next} />
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
     </div>
   </section>
 </MarketingLayout>

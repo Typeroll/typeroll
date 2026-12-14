@@ -17,13 +17,16 @@
 
 import crypto from 'node:crypto';
 import { signatureMatches } from './forms-secrets';
-import { ASSIGNABLE_ROLES, type MemberRole } from '@typeroll/shared';
+import { ASSIGNABLE_ROLES, paths, type MemberRole, type Organization } from '@typeroll/shared';
 import { getStore } from './datastore';
 
 const SEPARATOR = '::';
 const TOKEN_VERSION = 'v2';
 const INVITE_KEY_LABEL = 'typeroll/invite/v1';
 const INVITE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Where an invite link opens. Older links to /onboarding?invite= redirect here. */
+export const ORGANIZATION_INVITE_PATH = '/join/organization';
 
 export const DEFAULT_INVITE_TTL_DAYS = 7;
 export const MAX_INVITE_TTL_DAYS = 30;
@@ -182,7 +185,7 @@ export interface CreatedInvite {
 
 /**
  * Store an invite to `orgId` and return its link. Redeeming it at
- * /onboarding, signed in as a person, adds that person to the organization
+ * /join/organization, signed in as a person, adds that person to the organization
  * with the invite's role (an editor unless the creator chose another). Throws when the signing secret is missing; callers check
  * isFormsSigningConfigured() first to return a clear error.
  */
@@ -219,7 +222,7 @@ export async function createInvite(args: {
   const baseUrl = (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '');
   return {
     inviteId,
-    inviteUrl: `${baseUrl}/onboarding?invite=${encodeURIComponent(token)}`,
+    inviteUrl: `${baseUrl}${ORGANIZATION_INVITE_PATH}?invite=${encodeURIComponent(token)}`,
     expiresAt,
     maxUses: record.max_uses,
     email: record.email,
@@ -240,6 +243,47 @@ export function inviteState(invite: OrganizationInvite, now = Date.now()): Invit
   if (!(Date.parse(invite.expires_at) > now)) return 'expired';
   if (invite.used_count >= invite.max_uses) return 'used';
   return 'active';
+}
+
+/** What the holder of an invite link sees before joining. */
+export interface OrganizationInviteDescription {
+  organization_name: string;
+  role: InviteRole;
+  /** The address the invite is bound to, or null when anyone with the link may use it. */
+  email: string | null;
+  state: InviteState;
+  /** Whether `person` is already a member (false when no person is given). */
+  already_member: boolean;
+}
+
+/**
+ * Describe an invite link without redeeming it: the organization's name, the
+ * role, the bound email address and the invite's state. Null for a token
+ * that is malformed, wrongly signed or names no stored invite or no
+ * organization. Nothing else about the invite or the organization (creator,
+ * uses, other members) is returned, because anyone holding the link sees it.
+ */
+export async function describeInvite(
+  token: string,
+  person?: { userId: string } | null,
+  now = Date.now(),
+): Promise<OrganizationInviteDescription | null> {
+  const verified = verifyInviteToken(token);
+  if (!verified) return null;
+  const store = getStore();
+  const [invite, org, member] = await Promise.all([
+    store.getDoc<OrganizationInvite>(invitePaths.invite(verified.orgId, verified.inviteId)),
+    store.getDoc<Organization>(paths.org(verified.orgId)),
+    person?.userId ? store.getDoc(`${paths.members(verified.orgId)}/${person.userId}`) : Promise.resolve(null),
+  ]);
+  if (!invite || invite.org_id !== verified.orgId || !org) return null;
+  return {
+    organization_name: org.name || verified.orgId,
+    role: isInviteRole(invite.role) ? invite.role : DEFAULT_INVITE_ROLE,
+    email: invite.email ?? null,
+    state: inviteState(invite, now),
+    already_member: !!member,
+  };
 }
 
 /** What an organization admin sees about an invite. Never the token. */
