@@ -190,6 +190,30 @@ describe('site transfers with an external access provider', () => {
     expect(service.members).toHaveBeenCalledWith({ organization_id: TARGET });
   });
 
+  it('ends a share the site still has from before the provider was bound, past the commit, without refusing', async () => {
+    await seed();
+    const s = await store();
+    const share = { site_id: SITE, owner_org_id: SOURCE, shared_with_org_id: 'partner-org', permission: 'admin', created_at: 1, created_by: 'owner', revoked_at: null };
+    await s.setDoc(paths.share(SOURCE, SITE, 'share-1'), share);
+    await s.setDoc(paths.sharesWithOrgEntry('partner-org', 'share-1'), share);
+    const { service } = fakeProvider();
+    await bind(service);
+    const { accessDecisions } = await import('../../lib/access-provider');
+    // Core's own people management is switched off: the API boundary refuses a revocation.
+    expect(accessDecisions().managesMembership).toBe(false);
+    const { revokeShare } = await import('../../lib/shares');
+    await expect(revokeShare(SOURCE, SITE, 'share-1')).rejects.toMatchObject({ code: 'access_managed_externally' });
+    const t = await tokens();
+    const created = await propose(t.owner!);
+    const id = created.json.transfer.id;
+    const done = await finish(t.tadmin!, id, await action('accept', t.tadmin!, id, { confirm_digest: created.json.transfer.digest }));
+    expect(done).toMatchObject({ status: 200, json: { status: 'completed' } });
+    // The share no longer reaches the site anywhere: the recipient's index entry is gone and nothing moved to the target.
+    expect(await s.getDoc(paths.sharesWithOrgEntry('partner-org', 'share-1'))).toBeNull();
+    expect(await s.getDoc(paths.share(TARGET, SITE, 'share-1'))).toBeNull();
+    expect((await stored(id)).execution!.done).toContain('revoke_access');
+  });
+
   it('stops where it is when the provider cannot name the target\'s people, and goes on once it can', async () => {
     await seed();
     const { service, setMembers } = fakeProvider();

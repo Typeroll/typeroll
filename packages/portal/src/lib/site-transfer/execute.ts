@@ -67,7 +67,7 @@ import {
 } from '@typeroll/shared';
 import { getDocuments, getStore } from '../datastore';
 import { revokeApiKey } from '../api-keys';
-import { revokeShare } from '../shares';
+import { endShare } from '../shares';
 import { findActiveDeploy } from '../deploy/in-flight';
 import { forgetSiteMembers, resendSiteInvite, siteInviteState, type SiteMemberActor } from '../site-members';
 import { ownerPath } from '../store/sharded-store';
@@ -405,7 +405,8 @@ async function revokeAccess(run: Run): Promise<boolean> {
   ]);
   for (const key of keys.filter(key => !key.revoked_at)) { await revokeApiKey(fromOrg, fromSite, key.id); run.ops += 3; }
   for (const share of shares) {
-    if (!share.revoked_at) await revokeShare(fromOrg, fromSite, share.id);
+    // Unguarded: past the commit nothing may refuse, and a share from before a provider was bound still grants access.
+    if (!share.revoked_at) await endShare(fromOrg, fromSite, share.id);
     else {
       const entry = await store.getDoc<SiteShare>(paths.sharesWithOrgEntry(share.shared_with_org_id, share.id));
       if (entry && entry.site_id === fromSite && entry.owner_org_id === fromOrg) await store.deleteDoc(paths.sharesWithOrgEntry(share.shared_with_org_id, share.id));

@@ -123,6 +123,20 @@ export async function revokeShare(
 ): Promise<SiteShare | null> {
   // Core's own people management is off while an external access provider decides access.
   assertCoreManagesMembership();
+  return endShare(ownerOrgId, siteId, shareId);
+}
+
+/**
+ * Revoke a share without the people-management check. For the platform's own
+ * clean-up (a site transfer past its commit), which must end every access
+ * the site had whether or not Core manages people on this deployment: a
+ * share left over from before a provider was bound still grants access.
+ */
+export async function endShare(
+  ownerOrgId: string,
+  siteId: string,
+  shareId: string,
+): Promise<SiteShare | null> {
   const store = getStore();
   const canonical = await store.getDoc<SiteShare>(paths.share(ownerOrgId, siteId, shareId));
   if (!canonical) return null;
