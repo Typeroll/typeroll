@@ -522,10 +522,11 @@ protection rules. MCP offers each person the tools their capabilities allow. For
 and `create` are ignored, and the person gets the site member role `builder`
 (write and design), `editor` (write) or `viewer` (read).
 
-How a provider derives `role` is its own decision; Typeroll only reads it.
-Typeroll Cloud with Pulsello, for example, makes the Pulsello organization
-owner `owner`, and an internal member whose profile in the organization's
-default workspace is Typeroll's `admin`, `builder` or `editor` gets that role.
+How a provider derives `role` is its own decision; Typeroll only reads it. A
+provider might, for example, make the owner of its own organization `owner`,
+and give an internal member the role whose capabilities their grant in the
+default group fully covers: all of them `admin`, read, write, design, forms and
+create `builder`, anything else `editor`.
 
 A new Site is created in the creator's default group when it grants
 `typeroll.site.create`, otherwise in the first group that does; without one,

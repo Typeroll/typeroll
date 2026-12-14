@@ -395,12 +395,12 @@ describe('forgetting a person', () => {
     await expect(accessDecisions().forget('u1')).rejects.toBeInstanceOf(AccessProviderFailure);
     const { forgetProviderPerson } = await import('../../lib/access-provider/sign-in');
     vi.mocked(service.forget).mockRejectedValueOnce(new Error('unreachable'));
-    await expect(forgetProviderPerson('pulsello', { providerId: 'pulsello', userId: 'u1' })).rejects.toMatchObject({ body: { code: 'access_provider_unavailable' } });
+    await expect(forgetProviderPerson('accounts', { providerId: 'accounts', userId: 'u1' })).rejects.toMatchObject({ body: { code: 'access_provider_unavailable' } });
     // Another provider's account, or no provider bound, asks nothing.
     vi.mocked(service.forget).mockClear();
-    await forgetProviderPerson('pulsello', { providerId: 'github', userId: 'u1' });
+    await forgetProviderPerson('accounts', { providerId: 'github', userId: 'u1' });
     expect(service.forget).not.toHaveBeenCalled();
-    await forgetProviderPerson('pulsello', { id: 'u1' });
+    await forgetProviderPerson('accounts', { id: 'u1' });
     expect(service.forget).toHaveBeenCalledWith({ user_id: 'u1' });
   });
 
