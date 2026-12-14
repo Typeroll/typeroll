@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.129
+
+- MCP 0.45.202: every migration now keeps a content change log. The workspace generator adds `scripts/typeroll/content_changes.py`, where the migrating agent records each change in the content compared with the old site as it is made: corrected, rewritten, left out, added, moved, given another form, or kept but in need of a check. `content_changes.py write` makes `qa/migration/content-changes.md` for the owner, and `migration.py handover` refuses while the log is empty or a difference in `accepted.json` is missing from it. The `typeroll-migrate` skill, `workflows/migration.md` and `brief/migration.md` describe the routine. Existing workspaces get it with `npx @typeroll/mcp-server init . --update`.
+
 ## 0.3.128
 
 - Optional sign-in with an external OpenID Connect provider ("Continue with <name>"), configured by `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID` and the secret `OIDC_SIGNIN_CLIENT_SECRET`, with `OIDC_SIGNIN_PROVIDER_ID` (default `oidc`), `OIDC_SIGNIN_NAME` (default `SSO`) and `OIDC_SIGNIN_DISCOVERY_URL` (default `<issuer>/.well-known/openid-configuration`). It uses Better Auth's generic OAuth plugin: authorization code with PKCE (S256) and a nonce, `client_secret_basic`, scopes `openid profile email`, and ID tokens verified against the discovered JWKS with the algorithms the provider lists (EdDSA/Ed25519 tested). The callback is `/api/auth/callback/<provider id>`; the account belongs to the token's `sub`.
