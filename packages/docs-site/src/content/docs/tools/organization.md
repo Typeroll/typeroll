@@ -306,8 +306,12 @@ unfrozen until that is completed or cancelled. While it moves,
 `execution` shows the step, `committed_at` once access was revoked,
 `cancellable`, `cancel_requested` and `held_posts` (form posts kept during the
 move, delivered and refused). `attention` counts runs that failed in a row
-(`code`, `attempts`, `since`); `needs_operator` is true once a transfer past
-the point of no return keeps failing, while Typeroll keeps retrying. The refusals are listed in
+(`code`, `message`, `attempts`, `since`); `needs_operator` is true once a transfer past
+the point of no return has failed five runs in a row, while Typeroll keeps retrying.
+`site_transfer_decision_required` means the deployment's own step needs a
+decision: `needs_operator` is true at once, `attention.decisions` lists each
+decision in full (`hook`, `code`, `message`, `installation_id`, `extension_id`,
+`details`), and Typeroll does not retry until the transfer is continued. The refusals are listed in
 [Transfer a site](../../guides/transfer-a-site/#answers).
 
 **Cancel.** `cancel_site_transfer` ends a pending transfer. An executing one

@@ -1106,3 +1106,69 @@ describe('form posts held for a site that no longer exists', () => {
     expect((await events(id)).filter(event => event === 'needs_operator')).toHaveLength(1);
   });
 });
+
+describe('a deployment hook that fails after the move', () => {
+  it('needs an operator at once when it asks for a decision, keeps the full list, and is not retried until continued', async () => {
+    await seed();
+    const id = await start();
+    await runUntil(id, transfer => transfer.execution.step === 'hooks');
+    const long = `binding of directory ${'x'.repeat(5000)} end`;
+    let decided = false, calls = 0;
+    const { registerSiteTransferHook } = await import('../../lib/site-transfer/hooks');
+    const remove = registerSiteTransferHook('deployment', async () => {
+      calls++;
+      return decided ? undefined : { status: 'decision_required' as const, message: 'Bindings conflict', decisions: [
+        { code: 'binding_conflict', message: long, installation_id: 'inst-1', extension_id: 'directory' },
+        { code: 'binding_conflict', message: 'second', installation_id: 'inst-2', extension_id: 'booking' },
+      ] };
+    });
+    try {
+      const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+      const outcome = await runSiteTransfer(id);
+      expect(outcome.body).toMatchObject({ code: 'site_transfer_decision_required', details: { retryable: false } });
+      const attention = (await stored(id)).attention!;
+      expect(attention).toMatchObject({ code: 'site_transfer_decision_required', attempts: 1, needs_operator: true });
+      // Stored in full: the message and the structured list.
+      expect(attention.message).toContain(long);
+      expect(attention.decisions).toEqual([
+        { hook: 'deployment', code: 'binding_conflict', message: long, installation_id: 'inst-1', extension_id: 'directory', details: null },
+        { hook: 'deployment', code: 'binding_conflict', message: 'second', installation_id: 'inst-2', extension_id: 'booking', details: null },
+      ]);
+      expect((await events(id)).filter(event => event === 'needs_operator')).toHaveLength(1);
+      // No automatic retry: the pending run is parked.
+      expect((await scheduled(siteTransferPaths.run(SOURCE, id), 'site_transfer_run'))!.due_at).toBe(Number.MAX_SAFE_INTEGER);
+      const { createOperatorApi } = await import('../../lib/operator-api');
+      const operator = { id: 'ops-1', email: 'ops@typeroll.test' };
+      const listed = await createOperatorApi().listSiteTransfers({ operator, needsOperator: true });
+      expect(listed).toMatchObject({ ok: true, value: { transfers: [expect.objectContaining({ id, attention: expect.objectContaining({ needs_operator: true, decisions: expect.arrayContaining([expect.objectContaining({ message: long })]) }) })] } });
+      // Once decided, the operator continues the transfer and it finishes.
+      decided = true;
+      expect(await createOperatorApi().continueSiteTransfer({ operator, transferId: id })).toMatchObject({ ok: true });
+      expect((await stored(id)).status).toBe('completed');
+      expect((await stored(id)).attention ?? null).toBeNull();
+      expect(calls).toBe(2);
+    } finally { remove(); }
+  });
+
+  it('needs an operator after five ordinary failures in a row, and keeps retrying', async () => {
+    await seed();
+    const id = await start();
+    await runUntil(id, transfer => transfer.execution.step === 'hooks');
+    const { registerSiteTransferHook } = await import('../../lib/site-transfer/hooks');
+    const reason = `app service unavailable ${'y'.repeat(3000)}`;
+    const remove = registerSiteTransferHook('deployment', async () => { throw new Error(reason); });
+    try {
+      const { runSiteTransfer } = await import('../../lib/site-transfer/execute');
+      for (let i = 0; i < 4; i++) expect((await runSiteTransfer(id)).body.code).toBe('site_transfer_hook_failed');
+      expect((await stored(id)).attention).toMatchObject({ attempts: 4, needs_operator: false, decisions: null });
+      await runSiteTransfer(id);
+      const attention = (await stored(id)).attention!;
+      expect(attention).toMatchObject({ code: 'site_transfer_hook_failed', attempts: 5, needs_operator: true });
+      expect(attention.message).toContain(reason);
+      expect(attention.message).toContain('after 5 failed runs in a row');
+      // Still retried every few minutes.
+      expect((await scheduled(siteTransferPaths.run(SOURCE, id), 'site_transfer_run'))!.due_at).toBeLessThan(Date.now() + 3 * 60_000);
+    } finally { remove(); }
+    expect((await finish(id)).status).toBe(200);
+  });
+});
