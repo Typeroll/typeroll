@@ -252,14 +252,15 @@ describe('a provider bound only to link people (ACCESS_PROVIDER_MODE=link)', () 
 });
 
 describe('switching Organization from a link', () => {
-  async function get(url: string, cookies: Map<string, string>) {
+  async function get(url: string, cookies: Map<string, string>, site?: string) {
     const { GET } = await import('../../pages/app/switch');
     const jar = {
       get: (name: string) => cookies.has(name) ? { value: cookies.get(name)! } : undefined,
       set: (name: string, value: string) => { cookies.set(name, value); },
       delete: (name: string) => { cookies.delete(name); },
     };
-    return GET({ cookies: jar, url: new URL(url) } as never) as Promise<Response>;
+    const request = new Request(url, { headers: site ? { 'Sec-Fetch-Site': site } : {} });
+    return GET({ cookies: jar, url: new URL(url), request } as never) as Promise<Response>;
   }
 
   it('selects an Organization the person works in and opens the dashboard', async () => {
@@ -274,6 +275,27 @@ describe('switching Organization from a link', () => {
     const other = new Map<string, string>();
     await get('https://portal.test/app/switch?organization_id=globex', other);
     expect(other.has('typeroll_organization')).toBe(false);
+  });
+
+  it('asks before switching for a link from another site, and switches from this one or the same site', async () => {
+    await bind(provider());
+    const auth = await import('../../lib/auth');
+    vi.spyOn(auth, 'getSession').mockResolvedValue({ userId: 'u1', email: 'u1@example.test', orgId: undefined });
+    const cookies = new Map<string, string>();
+    const asked = await get('https://portal.test/app/switch?organization_id=acme', cookies, 'cross-site');
+    expect(asked.status).toBe(200);
+    expect(asked.headers.get('cache-control')).toBe('no-store');
+    const page = await asked.text();
+    expect(page).toContain('<a href="/app/switch?organization_id=acme">Open Acme</a>');
+    expect(cookies.has('typeroll_organization')).toBe(false);
+    // An Organization the person does not work in: nothing to ask, nothing changes.
+    const unknown = await get('https://portal.test/app/switch?organization_id=globex', cookies, 'cross-site');
+    expect(unknown.headers.get('location')).toBe('/app');
+    for (const site of ['same-origin', 'same-site', 'none']) {
+      const jar = new Map<string, string>();
+      expect((await get('https://portal.test/app/switch?organization_id=acme', jar, site)).headers.get('location')).toBe('/app');
+      expect(JSON.parse(jar.get('typeroll_organization')!)).toEqual({ userId: 'u1', orgId: 'acme' });
+    }
   });
 
   it('sends a signed-out person to sign in first', async () => {

@@ -693,7 +693,11 @@ Typeroll renders, above its own navigation:
 person's Organizations (it selects it, like the Organization switcher, and
 shows its dashboard); use it for the element's Organization and group links.
 `group_id` is accepted and not used. An Organization the person does not work
-in leaves the selection unchanged.
+in leaves the selection unchanged. A link from another site
+(`Sec-Fetch-Site: cross-site`), such as the provider's other products on
+their own domain, first shows a page asking the person to confirm, so another
+site cannot change the selection unnoticed; links in the navigation drawn
+inside Typeroll, and from the same site, switch at once.
 
 The navigation never holds up or fails a page. Typeroll keeps an answer for a
 minute per person, Organization and group. A refusal, a failure or an answer
